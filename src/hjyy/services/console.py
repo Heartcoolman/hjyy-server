@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions, chapter, chat_social, equipment, stacks
+from . import actions, chapter, equipment, friends, stacks
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -176,8 +176,7 @@ class Console:
             target = self._player(int(args[0]))
             enabled = args[1] == '1'
             if world.chat.persistent:
-                async with player.lock:
-                    await chat_social.block(player.session, target.session.char.id, enabled)
+                await friends.block(player.session, target.session.char.id, enabled)
             else:
                 world.chat.block(roster(world), player.session.session_id, target.session.char.id, enabled)
             return dict(blocked=enabled)

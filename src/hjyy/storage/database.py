@@ -34,7 +34,8 @@ class Database:
             self.db = sqlite3.connect(self.path)
             self.db.row_factory = sqlite3.Row
             self.db.execute('PRAGMA foreign_keys=ON')
-            for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql'):
+            for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql',
+                              '004_friends.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
         await self._run(init)
 

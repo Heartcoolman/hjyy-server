@@ -66,13 +66,14 @@ def _position(xyz):
     return None
 
 
-def roster(world):
+def roster(world, *, include_loading=False):
     """Snapshot only active players. Never use the client's sender or nearby set."""
     peers = {}
     for guid, player in world.players.items():
         session, actor = player.session, player.actor
         char, body = session.char, actor.body
-        if (player.pending or session.state != 'IN_GAME' or char is None or session.entity is None
+        if ((player.pending and not include_loading) or session.state != 'IN_GAME'
+                or char is None or session.entity is None
                 or world.app.space.occupants.get(char.id) is not char
                 or body.id != char.id or actor.guid != guid or session.entity.guid != guid
                 or session.entity.wire_id != world.app.codec.wire(char.id)
@@ -160,12 +161,13 @@ class Chat:
         self._read = {}
 
     async def restore(self, db, pid, codec):
-        """avatar/{chat,friends}.py:84/12 mark these three properties owner-only."""
-        blocked, recent, unread = await db.chat(store.snapshot, pid)
+        """avatar/{chat,friends}.py:84/12 mark these properties owner-only."""
+        blocked, recent, unread, requests = await db.chat(store.snapshot, pid)
         self._blocks = {pair for pair in self._blocks if pair[0] != pid}
         self._blocks.update((pid, other) for other in blocked)
         self.persistent = True
-        return dict(friends=dict(blacklist={codec.wire(k): self.hostnum for k in blocked},
+        return dict(friends=dict(friend_requests=[[codec.wire(k), *r] for k, *r in requests],
+                                 blacklist={codec.wire(k): self.hostnum for k in blocked},
                                  chat_history=[codec.wire(k) for k in recent]),
                     chat=dict(personal_unread={codec.wire(k): n for k, n in unread.items()}))
 
@@ -212,6 +214,11 @@ class Chat:
             return Result('unsupported_content')
         target = None
         if 'to_pid' in data:
+            # friend_chat_handler.py:307 forwards the selected contact's server.
+            # A foreign target must never resolve to a local character by accident.
+            if (self.persistent and 'to_hostnum' in data
+                    and (type(data['to_hostnum']) is not int or data['to_hostnum'] != self.hostnum)):
+                return Result('invalid_target')
             try:
                 target = codec.parse(data['to_pid'])
             except ValueError:
@@ -254,7 +261,9 @@ class Chat:
             other = peers.get(target)
             if other is None:
                 if not self.persistent or offline is None or offline.pid != target:
-                    return Result('offline' if target in self._known else 'unknown_target')
+                    if self.persistent or target not in self._known:
+                        return Result('unknown_target')
+                    return Result('offline')
                 recipients = (sender,)
             else:
                 if other.pid != target or other.session_id == sender.session_id:

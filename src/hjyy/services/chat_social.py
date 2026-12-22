@@ -4,9 +4,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.storage import chat as store
 from .chat import Profile, wall_ms
-from .chat_contract import (
-    ADD_BLACKLIST, CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, REMOVE_BLACKLIST, SET_HISTORY,
-)
+from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
 
 
 async def refresh(session):
@@ -16,9 +14,9 @@ async def refresh(session):
     await session.conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())
 
 
-def _info(pid, base, peers, codec):
+def info(pid, base, peers, codec):
     return dict(id=codec.wire(pid), base=base, hostnum=base['server_hostnum'],
-                online=int(pid in peers))
+                online=int(pid in peers), chat=dict(custom_show={}))
 
 
 async def _profiles(session, peers, name, args):
@@ -40,41 +38,20 @@ async def _profiles(session, peers, name, args):
     if type(host) is int and host in (0, app.config.server_id):
         rows = await app.db.chat(store.profiles, app.config.server_id, ids)
         for pid, base in rows.items():
-            records[app.codec.wire(pid)] = _info(pid, base, peers, app.codec)
+            records[app.codec.wire(pid)] = info(pid, base, peers, app.codec)
     await session.reply('rpc_helper_from_server', callback, records)
 
 
-async def block(session, target, enabled):
+async def _recent(session, peers, target, host):
     app = session.app
-    status = await app.db.chat(store.contact, app.config.server_id, session.char.id, target, enabled)
-    if status != FRIEND_OK:
-        raise ValueError('contact_rejected')
-    await refresh(session)
-
-
-async def _contacts(session, peers, name, target, args):
-    # FriendService.friend_do_event:860. The remove event uses pid, while
-    # _handle_set_chat_history and _blacklist_cache use player data with id.
-    app = session.app
-    host = app.config.server_id
-    if len(args) > 1 and (type(args[1]) is not int or args[1] != host):
+    if type(host) is not int or host != app.config.server_id:
         return 'invalid_target'
-    event, block = {
-        'friend_set_chat_history': (SET_HISTORY, None),
-        'friend_add_blacklist': (ADD_BLACKLIST, True),
-        'friend_remove_blacklist': (REMOVE_BLACKLIST, False),
-    }[name]
-    status = await app.db.chat(store.contact, host, session.char.id, target, block)
-    if status is None:
+    base = await app.db.chat(store.remember, host, session.char.id, target)
+    if not base:
         return 'unknown_target'
-    if status == FRIEND_OK:
-        await refresh(session)
-    if event == REMOVE_BLACKLIST:
-        data = dict(pid=app.codec.wire(target))
-    else:
-        rows = await app.db.chat(store.profiles, host, (target,))
-        data = _info(target, rows[target], peers, app.codec)
-    await session.reply('friend_do_event', dict(event=event, errcode=status, data=data))
+    await refresh(session)
+    data = info(target, base, peers, app.codec)
+    await session.reply('friend_do_event', dict(event=SET_HISTORY, errcode=FRIEND_OK, data=data))
 
 
 async def control(session, peers, name, args):
@@ -87,8 +64,8 @@ async def control(session, peers, name, args):
         return 'invalid_target'
     if target == pid:
         return 'invalid_target'
-    if name.startswith('friend_'):
-        return await _contacts(session, peers, name, target, args)
+    if name == 'friend_set_chat_history':
+        return await _recent(session, peers, target, args[1])
     value = args[1]
     if type(value) is not int or not 0 <= value < 2**63:
         return 'invalid_request'
