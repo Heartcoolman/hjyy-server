@@ -10,4 +10,6 @@
 - `team_data[1]` 的 join_team_level、invite_time、apply_time、find_teams_limit 和 `TeamInviteHandler:13` 的 3 项接收队列校验等级、期限和列表。`common/consts/team` 定义 TARGET_ALL=0、事件码和错误码。`TeamHandler:296–345,834–869` 与 `TeamState:666` 按 team_task 约束目标、人数及等级，带 team_target_require 同帮派要求的目标不作无条件放行。
 - `TeamHandler.get_lev_range:834` 按 team_task.link_gameplay 关联 play_index.require_level。`LeaderState._try_change_target:447` 切换容量后清除不符合 need_team_type 的目标。只同步手动目标和自动匹配开关，不自动接纳申请。
 - `SimpleAreaMap:521–540,855` 发送 team_pull_member_position，按同场景角色编号读取三维坐标。`TeamService:192` 同时比对 space_no 和 space_id。本机服仅给拉取过的同队会话推送已接受的同场景位置变化。
+- `world_map.py:1013–1037` 查当前区域打开普通地图，`area_map.py:2145–2155` 直接读取视野内队员位置。查其他区域进入简图，才会出现上述位置请求。
+- `gui/handler/team_handler.py:73–85` 的邀请结果直接读取 nickname 和 opt，拒绝才显示文字。非队员不能依赖 `TeamService:60–64` 补名。按 `common/consts/team.py:139–140` 选项为字符串 0 或 1。请离时本人通知读 leader_nickname。
 - 本机策略为每个世界按角色保留队伍至成员离开，掉线只标离线，重登重发当前投影。队长主动离队后优先选最前的在线成员，末位离队即解散。没有独立解散调用或跨重启持久化证据。不接入跨服、外部资料服务或副本匹配。
