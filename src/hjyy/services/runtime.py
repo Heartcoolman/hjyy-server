@@ -30,6 +30,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .shop import refresh_shop
+from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
 from .tw_data import ChatPrice, TwData
@@ -51,6 +52,8 @@ class Player:
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
+    glider: tuple[str, int, bytes | None] | None = None  # task instance, scene epoch, client cutscene ID
+    roof: Flight | None = None
 
     @property
     def actor(self):
@@ -390,6 +393,7 @@ class World:
         if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
             raise MoveError('expired_player')
         now = time.monotonic()
+        player.roof = None
         player.air.cancel(player, now)
         if self.app.config.catalog_items:
             await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)

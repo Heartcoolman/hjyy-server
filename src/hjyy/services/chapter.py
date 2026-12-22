@@ -21,6 +21,7 @@ FINISHED = 'tasks_finish_map'
 ENTERED = 'finish_enter_trap'
 # xinshou_info[*].task_start, chapter_task_end_no and the reciprocal post_task/pre_task.
 START, NEXT = 15229, 15251
+GLIDER, GLIDER_SCENE = 15259, 15242
 # common/consts/task_const: CLIENT_TASK_EVENT_* and E_OK / E_TASK_*.
 CAN_TAKE, INSERT, MODIFY, DELETE = 7970001, 7970002, 7970003, 7970005
 OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
@@ -29,6 +30,21 @@ INDEPENDENT = {side.NUMBER, *adventure.CHAIN}
 
 def instances(tasks):
     return ((key, row) for key, row in tasks.items() if key != CURRENT)
+
+
+def transit_diagnostic(player, xyz, now):
+    """On a rate-limited correction, retain coordinates only for scene-74 routes."""
+    body = player.actor.body
+    if body.spaceno != rules.SHIP or player.pending:
+        return {}
+    tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    item = tasks.get(tasks.get(CURRENT), {})
+    if item.get('No') not in (GLIDER, 50605, 50606, 50608) or item.get('state') != DOING:
+        return {}
+    return dict(story_task=item['No'], candidate=tuple(round(n, 4) for n in xyz),
+                distance=round(math.dist(body.position, xyz), 4),
+                elapsed_ms=round((now - player.travel.updated) * 1000),
+                remaining=round(player.travel.remaining, 4))
 
 
 def instance_key(value):
@@ -242,7 +258,8 @@ def completed_updates(props, delivery):
         yield message, (tid, {'task_no': item['No']}, DELETE, [])
 
 
-async def _announce(session, tw, tid, number, event, keys=(), *, client=False, replay=False):
+async def _announce(player, tw, tid, number, event, keys=(), *, client=False, replay=False):
+    session = player.session
     data = {'task_no': number}
     if event != DELETE:  # DELETE accompanies the transient STATE_DONE above.
         await session.reply('task_event_from_server', tid, data, event, list(keys))
@@ -251,6 +268,8 @@ async def _announce(session, tw, tid, number, event, keys=(), *, client=False, r
             await session.reply('fetch_task_back', True, OK)
         if not replay and 2 in tw.get('tasks', number).get('animation_type', ()):
             await session.reply('task_play_fetch_animation', data)
+            if number == GLIDER and tw.get('tasks', number).get('animation_no') == (GLIDER_SCENE,):
+                player.glider = (tid, player.view.epoch, None)
     elif event == DELETE:
         await session.reply('finish_task_back', True, OK, data, tid)
 
@@ -263,14 +282,14 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
         story_monsters.reconcile(world, player)
     async with movement_delivery(session):
         await world.flush_owner(player)
-        await _announce(session, world.tw, tid, number, event, keys, client=client)
+        await _announce(player, world.tw, tid, number, event, keys, client=client)
         if event == DELETE:
             tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
             for follow_id, item in instances(tasks):
                 if (item['No'] == side.NUMBER or number == side.NUMBER
                         or (item['No'] in adventure.CHAIN) != (number in adventure.CHAIN)):
                     continue
-                await _announce(session, world.tw, follow_id, item['No'],
+                await _announce(player, world.tw, follow_id, item['No'],
                                 INSERT if item['state'] == DOING else CAN_TAKE)
         elif event == MODIFY and rules.EVENT in keys:
             await session.reply('finish_task_event_back', True, OK, tid, {'task_no': number})
@@ -342,7 +361,7 @@ async def replay_locked(world, player):
         await world.flush_owner(player)
         for tid, item in instances(tasks):
             event = INSERT if item['state'] == DOING else CAN_TAKE
-            await _announce(player.session, world.tw, tid, item['No'], event, replay=True)
+            await _announce(player, world.tw, tid, item['No'], event, replay=True)
 
 
 def target(tw, player):
@@ -417,7 +436,7 @@ async def notify_kills_locked(world, player, killed_numbers):
         if fields:
             async with movement_delivery(player.session):
                 await world.flush_owner(player)
-                await _announce(player.session, world.tw, tid, item['No'], MODIFY, fields)
+                await _announce(player, world.tw, tid, item['No'], MODIFY, fields)
             player.session.log('protocol', event='chapter_change', template=item['No'],
                                action=MODIFY, changed=fields, client_request=False,
                                revision=player.actor.properties.revision)
