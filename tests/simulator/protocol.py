@@ -146,3 +146,37 @@ def rpc_frame(entity, method, *args):
     if args:
         call.param.CopyFrom(prop(args))
     return game_frame(9, call)
+
+
+def apply_area_updates(properties, items):
+    """Apply path-based client operations independently, returning affected roots."""
+    from copy import deepcopy
+
+    def key(part):
+        raw = _read_scalar(part)
+        require(type(raw) in (bytes, int), 'unsupported property key')
+        if type(raw) is bytes:
+            try:
+                return raw.decode()
+            except UnicodeDecodeError:
+                pass
+        return raw
+
+    draft = deepcopy(properties)
+    roots = set()
+    for item in items:
+        path = [key(part) for part in item.path]
+        name = key(item.name)
+        roots.add(path[0] if path else name)
+        target = draft
+        for part in path:
+            require(part in target and type(target[part]) is dict, 'missing property parent')
+            target = target[part]
+        if item.oper == 4:
+            require(name in target and not item.HasField('value') and not item.HasField('dict'),
+                    'bad deletion')
+            del target[name]
+        else:
+            target.update(read_area_fields([item]))
+    properties.update(draft)
+    return {name: draft[name] for name in roots}

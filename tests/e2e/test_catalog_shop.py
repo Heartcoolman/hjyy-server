@@ -7,7 +7,7 @@ from generated import common_pb2 as pb
 from hjyy.services import shop
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
@@ -54,16 +54,16 @@ class Trade(WorldCase):
             await self.admin.execute(f'@fixture gold {price}', guid=owner.actor.guid)
             await a.expect(10, pb.AoiProp)
             await a.call(buy, 644, 1)
-            update = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+            update = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
             self.assertEqual(update[shop.SHOP], {644: dict(ID=644, count=1)})
-            self.assertEqual(update['gold'], 0)
+            self.assertEqual(update['base']['gold'], 0)
             (_, book), = item_entries(update[NORMAL_BAG])
             await reply(a, 'rpc_npcshop', b'buy', 0, dict(errcode=0))
             await b.call(sell, book['ID'], 1)
             await reply(b, 'rpc_stuff_operation_back', 5, shop.BAD_ID, {})
             await a.call(sell, book['ID'], 1)
-            update = read_area_fields((await a.expect(10, pb.AoiProp)).props)
-            self.assertEqual((update['gold'], update[NORMAL_BAG]['count']), (1, 0))
+            update = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
+            self.assertEqual((update['base']['gold'], update[NORMAL_BAG]['count']), (1, 0))
             await reply(a, 'rpc_stuff_operation_back', 5, 0, {})
         await self.wait_empty()
         async with self.client() as a:

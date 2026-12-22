@@ -45,9 +45,10 @@ class Database:
         if self.checkpoints is None:
             self.checkpoints = await self._run(Checkpoints(self.path).__enter__)
 
-    async def load_properties(self, entity, guid, schema, version, defaults, *, post_restore=None):
+    async def load_properties(self, entity, guid, schema, version, defaults, *,
+                              post_restore=None, migrations=None):
         return await self._run(lambda: self.checkpoints.load(
-            entity, guid, schema, version, defaults, post_restore=post_restore))
+            entity, guid, schema, version, defaults, post_restore=post_restore, migrations=migrations))
 
     async def commit_properties(self, state, operation, change):
         def update_level(db, entity, saved):

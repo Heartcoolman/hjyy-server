@@ -6,23 +6,19 @@ from hjyy.app import Server
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from scripts.emulator_report import world_report
 from tests.simulator.peer import apply_outfit, catalog_views
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
 class CatalogOutfits(WorldCase):
     async def update(self, viewer):
         packet = await viewer.expect(10, pb.AoiProp)
-        fields = read_area_fields([p for p in packet.props if not p.path])
-        self.assertNotIn('equip_views', fields)
+        if packet.guid == viewer.entity.guid:
+            return apply_area_updates(viewer.properties, packet.props)
+        fields = {}
         for prop in packet.props:
-            if prop.path:
-                if packet.guid == viewer.entity.guid:
-                    equip = viewer.properties['equip_views']
-                else:
-                    equip = viewer.public_outfit
-                apply_outfit(equip, prop)
-                fields['equip_views'] = dict(equip)
+            apply_outfit(viewer.public_outfit, prop)
+            fields['equip_views'] = dict(viewer.public_outfit)
         return fields
 
     async def event(self, client, event, **data):
