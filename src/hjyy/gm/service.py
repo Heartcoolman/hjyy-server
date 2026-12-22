@@ -42,6 +42,53 @@ def _safe_str(payload: dict, key: str, *, max_len: int = 64) -> str:
     return val
 
 
+ATTR_SUMMARY_FIELDS = (
+    'XIUWEI', 'HP', 'HP_MAX', 'MP', 'MP_MAX', 'QINGGONG_VALUE',
+    'P_ATK_MIN', 'P_ATK_MAX', 'M_ATK_MIN', 'M_ATK_MAX', 'P_DEF', 'M_DEF', 'CRI', 'HIT',
+)
+
+
+def _attr_summary(raw: dict) -> dict:
+    attr = raw.get('attr') if isinstance(raw, dict) else None
+    attr = attr if isinstance(attr, dict) else {}
+    summary = {'XIUWEI': attr.get('XIUWEI'), 'max_xiuwei': raw.get('max_xiuwei')}
+    for key in ATTR_SUMMARY_FIELDS:
+        if key != 'XIUWEI':
+            summary[key] = attr.get(key)
+    return summary
+
+
+def _outfit_items(raw: dict, cat: GmCatalog) -> tuple[list[dict], list[dict]]:
+    """Flatten @outfit views into unique real single items with TW names."""
+    views = raw.get('views') if isinstance(raw, dict) else None
+    if type(views) is not list:
+        return [], []
+    items: list[dict] = []
+    by_no: dict[int, dict] = {}
+    duplicates: list[dict] = []
+    for entry in views:
+        if not isinstance(entry, dict):
+            continue
+        view_no = entry.get('view')
+        numbers = entry.get('items')
+        if type(numbers) is not list:
+            continue
+        for no in numbers:
+            if type(no) is not int:
+                continue
+            if no in by_no:
+                item = by_no[no]
+                if view_no not in item['views']:
+                    item['views'].append(view_no)
+                duplicates.append({'no': no, 'view': view_no, 'reason': 'duplicate'})
+                continue
+            name, source = cat.item_name(no)
+            item = {'no': no, 'name': name, 'source': source, 'views': [view_no]}
+            by_no[no] = item
+            items.append(item)
+    return items, duplicates
+
+
 class GmService:
     def __init__(self, *, app=None, console=None, mode: str = 'offline',
                  db_path: Path | None = None, catalog: GmCatalog | None = None,
@@ -319,6 +366,7 @@ class GmService:
         result['normal_items_named'] = enrich_items(raw.get('normal_items', ()))
         result['diamond_items_named'] = enrich_items(raw.get('diamond_items', ()))
         result['task_items_named'] = enrich_items(raw.get('task_items', ()))
+        result['attr_summary'] = _attr_summary(raw)
         if 'tasks' in raw:
             result['tasks_named'] = [{
                 'no': no,
@@ -573,4 +621,91 @@ class GmService:
             target = _safe_str(payload, 'target', max_len=64)
             return await self._exec_audited(action='reload', line=f'@reload {target}', guid=None,
                                             summary=f'热重载模块 → {target}')
+        if action in ('chapter_status', 'chapter_replay', 'chapter_side_19080'):
+            if action == 'chapter_status':
+                line, summary = '@chapter', '查看章节与任务状态'
+            elif action == 'chapter_replay':
+                line, summary = '@chapter replay', '回放当前任务通知 (@chapter replay)'
+            else:
+                line, summary = '@chapter offer 19080', '提供支线任务 19080'
+            return await self._exec_audited(action=action, line=line, guid=guid, summary=summary)
+        if action == 'outfit_inspect':
+            suit_id = _int_arg(payload, 'suit_id', minimum=1)
+            res = await self._exec_audited(
+                action='outfit_inspect', line=f'@outfit {suit_id}', guid=guid,
+                summary=f'查看套装 {suit_id} 适配单件')
+            if res.get('ok') and isinstance(res.get('result'), dict):
+                cat = await self.get_catalog()
+                items, _ = _outfit_items(res['result'], cat)
+                res['result']['items'] = items
+            return res
+        if action == 'outfit_grant_suit':
+            suit_id = _int_arg(payload, 'suit_id', minimum=1)
+            cat = await self.get_catalog()
+            inspect = await self._exec_audited(
+                action='outfit_grant_suit', line=f'@outfit {suit_id}', guid=guid,
+                summary=f'套装 {suit_id} · 查询适配单件')
+            audits = [inspect.get('audit')]
+            if not inspect.get('ok'):
+                inspect.update(suit_id=suit_id, granted=[], skipped=[], audits=audits)
+                return inspect
+            raw = inspect.get('result') if isinstance(inspect.get('result'), dict) else {}
+            items, duplicates = _outfit_items(raw, cat)
+            granted: list[dict] = []
+            skipped: list[dict] = [dict(dup) for dup in duplicates]
+            if not items:
+                error = '该套装没有适配当前角色的可发单件'
+                failure_audit = self.audit.record(
+                    action='outfit_grant_suit', target_guid=guid,
+                    summary=f'套装 {suit_id} 无可发单件', ok=False,
+                    elapsed_ms=0.0, error=error)
+                audits.append(failure_audit)
+                return {
+                    'ok': False, 'error': error, 'type': 'ValueError',
+                    'suit_id': suit_id, 'granted': granted, 'skipped': skipped,
+                    'audits': audits, 'audit': failure_audit,
+                }
+            failures: list[str] = []
+            for item in items:
+                step = await self._exec_audited(
+                    action='outfit_grant_suit', line=f'@add {item["no"]} 1', guid=guid,
+                    summary=f'套装 {suit_id} 发放单件 {item["no"]}'
+                            f' ({item.get("name") or "未命名"}) × 1')
+                audits.append(step.get('audit'))
+                if step.get('ok'):
+                    granted.append({**item, 'result': step.get('result'),
+                                    'audit': step.get('audit')})
+                else:
+                    reason = step.get('error') or 'grant_failed'
+                    failures.append(reason)
+                    skipped.append({**item, 'reason': reason, 'type': step.get('type')})
+            ok = not failures
+            result = {
+                'ok': ok, 'suit_id': suit_id, 'granted': granted,
+                'skipped': skipped, 'audits': audits, 'audit': audits[-1],
+            }
+            if failures:
+                result['error'] = '；'.join(dict.fromkeys(failures))
+                result['type'] = 'ValueError'
+            return result
+        if action in ('reservation', 'unreservation'):
+            scene = _int_arg(payload, 'scene', minimum=1)
+            serial = _int_arg(payload, 'serial', minimum=1)
+            verb = '预留怪物' if action == 'reservation' else '取消预留怪物'
+            return await self._exec_audited(action=action, line=f'@{action} {scene} {serial}',
+                                            guid=None, summary=f'{verb} {scene}:{serial}')
+        if action in ('stack_split', 'stack_move', 'stack_merge'):
+            source = _int_arg(payload, 'source', minimum=1)
+            target = _int_arg(payload, 'target', minimum=1)
+            if action == 'stack_split':
+                split = _int_arg(payload, 'split', minimum=1)
+                line = f'@split {source} {split} {target}'
+                summary = f'拆分背包格 {source} → {target}（数量 {split}）'
+            elif action == 'stack_move':
+                line = f'@move {source} {target}'
+                summary = f'移动/交换背包格 {source} → {target}'
+            else:
+                line = f'@merge {source} {target}'
+                summary = f'合并背包格 {source} → {target}'
+            return await self._exec_audited(action=action, line=line, guid=guid, summary=summary)
         raise ValueError(f'不支持的操作: {action}')

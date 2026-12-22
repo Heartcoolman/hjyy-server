@@ -164,6 +164,31 @@ class GmCatalog:
                 return name, table
         return None, None
 
+    def mount_unlocks(self, mount_no: int | None) -> dict:
+        """Reverse lookup real TW mount_stuffs.stuff_nos rows for one ride_data mount_no."""
+        stuff_nos: list[int] = []
+        if type(mount_no) is int:
+            for row in self.tw.rows.get('mount_stuffs', {}).values():
+                if not isinstance(row, Mapping) or row.get('mount_no') != mount_no:
+                    continue
+                values = row.get('stuff_nos')
+                if type(values) is not tuple:
+                    continue
+                for no in values:
+                    if type(no) is int and no > 0 and no not in stuff_nos:
+                        stuff_nos.append(no)
+        items = []
+        for no in stuff_nos:
+            name, source = self.item_name(no)
+            items.append({'no': no, 'name': name, 'source': source})
+        return {
+            'mount_no': mount_no if type(mount_no) is int else None,
+            'table': 'mount_stuffs',
+            'found': bool(stuff_nos),
+            'stuff_nos': stuff_nos,
+            'items': items,
+        }
+
     def token_name(self, token_id: int | None) -> str | None:
         if type(token_id) is not int:
             return None
@@ -409,6 +434,8 @@ class GmCatalog:
                 ])
             elif category == 'monsters':
                 extra['monsters_show'] = to_jsonable(self.tw.rows.get('monsters_show', {}).get(key))
+            elif category == 'ride_data':
+                extra['mount_unlocks'] = self.mount_unlocks(key)
         except OutfitError as exc:
             extra['link_error'] = exc.reason
         except TableError as exc:

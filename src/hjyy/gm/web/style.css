@@ -491,6 +491,27 @@ table.grid tbody tr.selected { background: var(--jade-soft); }
 .kv-v { font-size: 13.5px; color: var(--ink); font-weight: 550; margin-top: 2px; word-break: break-word; }
 .kv-v.mono { font-size: 12px; word-break: normal; overflow-wrap: anywhere; }
 
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+.stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  min-width: 0;
+}
+.stat-k {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-v { font-size: 14px; font-weight: 650; color: var(--ink); margin-top: 2px; }
+
 .json-box {
   font-family: var(--mono);
   font-size: 12px;
@@ -554,7 +575,7 @@ table.grid tbody tr.selected { background: var(--jade-soft); }
   justify-content: space-between;
   gap: 12px;
 }
-.drawer-head-actions { display: flex; align-items: center; gap: 6px; }
+.drawer-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .drawer-body {
   flex: 1;
   overflow-y: auto;
