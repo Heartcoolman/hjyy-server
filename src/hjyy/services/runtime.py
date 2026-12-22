@@ -322,8 +322,10 @@ class World:
             props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         player = Player(session, view, travel)
-        if self.app.config.catalog_items and restored['base'].get('dead_client_info'):
-            player.combat.restore_death(player)
+        if self.app.config.catalog_items:
+            if restored['base'].get('dead_client_info'):
+                player.combat.restore_death(player)
+            player.combat.enter_scene(self.tw, char.spaceno)
         return player, delivery, props
 
     async def relocate(self, player, args):

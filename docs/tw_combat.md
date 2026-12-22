@@ -25,3 +25,6 @@
 - avatar/skill_item.py:63 的 COST_MP 先套技能、角色与减耗增益，再向上取整。hit_consts.py:6 固定命中点等级为 1。
 - 普通野怪未查到通用奖励数量表。序章部分怪物缺追击速度，只做原地反击，未加入未核实的助战伤害。
 - 以等级、原型和模板相乘时，两个金刀刹模板得到 600000 生命，仍需核实实例修正和剧情助战。
+- scene_info.entre_add_buff 在 74 载入强化 31188，在 2104 载入标记 30321。两者换图移除，死亡只保留 30321，重登按当前地图和生死状态重建。
+- buff_service.py:200 只展示 show=1。两种入场效果均为 2，只参与会话计算，不改变持久属性或额外发送图标。
+- formula_player 的 RATE_UP_FINAL 上限为 4。31188 的 RATE_UP_FINAL=100 作为 BUFF_RATE_UP_FINAL 输入，未再叠加图中未引用的 RATE_UP_FINAL_REAL。

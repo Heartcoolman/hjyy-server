@@ -2,9 +2,13 @@
 from typing import NamedTuple
 
 from hjyy.sync.battle import PUBLIC_COUNTERS
+from .formula import evaluate
 from .tables import TableError
 
 _TS_BASE = 1561910400  # common/consts/buff_consts.TS_BASE
+# scene_info.entre_add_buff on the two reviewed maps. Both are hidden
+# (buff_service.is_show:200 compares show with buff_consts.BUFF_SHOW=1).
+_ENTRY = {31188, 30321}
 
 
 class Effect(NamedTuple):
@@ -19,6 +23,8 @@ def fields(effects, innate=()):
     # battle_members/imp_common:7 and buff_item2:35,74,78 use tenths.
     result = {}
     for no, (row, start, _, duration, stacks) in effects.items():
+        if no in _ENTRY:
+            continue
         data = dict(No=no, level=row['level'], duration=round(duration * 10) if duration else 999999,
                     start_ts=int((start - _TS_BASE) * 10))
         if row.get('buff_level_coefficient'):
@@ -55,6 +61,20 @@ def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, 
     effects[no] = Effect(row, now, scene, duration, stacks)
 
 
+def enter_scene(effects, tw, scene, now, *, dead):
+    """Build the hidden entry effects without projecting or persisting them."""
+    result = {no: fx for no, fx in effects.items() if no not in _ENTRY}
+    for no in tw.get('scene_info', scene).get('entre_add_buff', ()):
+        if no not in _ENTRY:
+            continue
+        row = tw.get('buffs', f'{no}_1')
+        if row.get('show') != 2 or not row.get('change_space_delete') or row.get('rm_cond') != 3:
+            raise TableError('buffs', no, reason='invalid_scene_effect')
+        if not dead or not row.get('die_delete', 1):
+            apply(result, tw, no, now, scene)
+    return result
+
+
 def active(effects, now, scene, *, battle, death=False, casting=False):
     return {no: fx for no, fx in effects.items()
             if not ((fx.duration and now >= fx.start + fx.duration)
@@ -80,19 +100,28 @@ def modifier(effects, key):
     return value
 
 
-def adjust(attrs, effects):
+def adjust(attrs, effects, *, player_tw=None):
     if not effects:
         return attrs
     result = dict(attrs)
     for key in ('M_DEF', 'P_DEF'):
         result[key] *= 1 + modifier(effects, key + '_RATE')
-    for key in ('RATE_RE_FINAL', 'RATE_UP_FINAL', 'RATE_RE_CRI', 'M_DMG_RATE_UP', 'P_DMG_RATE_UP'):
+    for key in ('RATE_RE_FINAL', 'RATE_RE_CRI', 'M_DMG_RATE_UP', 'P_DMG_RATE_UP'):
         result[key] = attrs.get(key, 0) + modifier(effects, key)
+    base, bonus = attrs.get('RATE_UP_FINAL', 0), modifier(effects, 'RATE_UP_FINAL')
+    if player_tw is not None and bonus:
+        # The saved growth projection already accounts for school and gear.
+        # Reuse the player cap without applying it to monster templates.
+        result.update(evaluate(player_tw, 'player', ('RATE_UP_FINAL',), {
+            'STEADY_RATE_UP_FINAL': base, 'BUFF_RATE_UP_FINAL': bonus,
+        }))
+    else:
+        result['RATE_UP_FINAL'] = base + bonus
     return result
 
 
-def against(attrs, effects, template):
-    result = adjust(attrs, effects)
+def against(tw, attrs, effects, template):
+    result = adjust(attrs, effects, player_tw=tw)
     if template.get('base_type') != 'BOSS':
         return result
     # skill[324_1].des_show: each 破敌 layer adds the greater of 8% water
