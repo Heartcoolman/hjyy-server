@@ -278,7 +278,10 @@ class Console:
                 handler(data, world.tables, tuple(args))
             return name.encode('ascii')
 
-        receipt = await world.change(actor.guid, operation or uuid4().hex, change)
+        if name == 'move':
+            receipt = await stacks.move_and_refresh(world, player, operation or uuid4().hex, change)
+        else:
+            receipt = await world.change(actor.guid, operation or uuid4().hex, change)
         # This receipt acknowledges a local console result, not a client-side update.
         await world.app.db.delivered(receipt)
         return dict(command=receipt.result.decode('ascii'), revision=receipt.revision)

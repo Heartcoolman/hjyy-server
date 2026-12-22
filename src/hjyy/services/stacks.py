@@ -4,6 +4,7 @@ from uuid import uuid4
 from hjyy.sync import equipment
 from hjyy.sync.live import FieldError
 from .chapter import instance_key
+from .movement import movement_delivery
 from .tables import positive
 from .task_items import BAG, NORMAL_BAG, item_entries
 
@@ -66,6 +67,21 @@ def relocate(state, items, source, target, *, split=None, merge=False):
         if dest:
             dest['index'] = source
         src['index'] = target
+
+
+async def move_and_refresh(world, player, operation, change):
+    """Commit a console move or swap before asking the owner to reread the grid."""
+    async with player.lock:
+        before = player.actor.properties.revision
+        receipt = await world.change_locked(player, operation, change)
+        if receipt.revision > before and not player.pending:
+            # StuffService:147,174 drops key='index'. BagMain:1104,1458 reloads
+            # the active grid in index order on CLEAR success. Reuse that display
+            # notification only. compact() would undo gaps and merge split stacks.
+            async with movement_delivery(player.session):
+                await world.flush_owner(player)
+                await player.session.reply('rpc_stuff_operation_back', CLEAR, OK, {'stuff_type': ORDINARY})
+        return receipt
 
 
 def _ordered(bag):
