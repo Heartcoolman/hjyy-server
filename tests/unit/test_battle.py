@@ -1,11 +1,12 @@
 """TW combat table contracts, without sockets or persistent worlds."""
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 from hjyy.services import battle_effects as buffs
 from hjyy.services.battle_math import calculate, monster_attrs
 from hjyy.services.battle_range import collision_radius, in_reach
-from hjyy.services.combat import Cast, mana_cost
+from hjyy.services.combat import Cast, Combat, mana_cost
 from hjyy.services.battle_hits import _point
 from hjyy.services.monsters import MonsterPoint
 from hjyy.services.tw_data import TwData
@@ -25,6 +26,54 @@ class BattleTables(unittest.TestCase):
         point = self.tw.get('hit_points', f'{no}_1_{cue}')
         return calculate(self.tw, 'player', self.fighter, self.foe, skill, growth, point,
                          random_float=iter(samples).__next__)
+
+    def _cast(self):
+        row = self.tw.get('skill', '101_1')
+        player = SimpleNamespace(view=SimpleNamespace(epoch=1), actor=Mock())
+        state = Combat(cast=Cast(row, self.tw.get('skill_dmg', '101_1'), 101, 7, 1, b'', 12),
+                       last_tid=7, combo=row['combo'], pending_cd=101, duration=row['cd'])
+        return state, player
+
+    def test_ended_interrupt_and_late_cooldown_never_extend_deadline(self):
+        state, player = self._cast()
+        self.assertEqual(state.end(player, [101, 130, 7], 10), 'unmatched_skill_end')
+        self.assertEqual(state.end(player, [101, True, 8], 10), 'unmatched_skill_end')
+        self.assertEqual(state.start_cd([130], 10), 'unmatched_cooldown')
+        self.assertFalse(state.deadlines)
+        self.assertIsNone(state.end(player, [101, 130, 8], 10))
+        self.assertIsNone(state.cast)
+        self.assertIsNone(state.combo)
+        self.assertIsNone(state.start_cd([101], 10.1))
+        self.assertIsNone(state.end(player, [101, 130, 8], 10.2))
+        self.assertEqual(state.deadlines, {101: 10.5})
+        player.actor.sync.assert_called_once()
+        player.view.epoch += 1
+        self.assertEqual(state.end(player, [101, 130, 8], 10.3), 'unmatched_skill_end')
+
+    def test_followup_window_cannot_survive_expiry_or_a_map_change(self):
+        for change_map in (False, True):
+            state, player = self._cast()
+            self.assertIsNone(state.end(player, [101, 102, 8], 11))
+            self.assertEqual((state.combo, state.combo_until), (102, 12))
+            state._expire_cast(player, 11.1)
+            self.assertFalse(state.deadlines)
+            now = 11.2 if change_map else 12
+            player.view.epoch += int(change_map)
+            state._expire_cast(player, now)
+            self.assertEqual(state.deadlines, {101: now + .5})
+            self.assertIsNone(state.combo)
+            player.actor.sync.assert_called_once()
+
+    def test_server_timeout_then_end_notice_and_cooldown_in_either_order(self):
+        for early in (True, False):
+            state, player = self._cast()
+            if early:
+                self.assertIsNone(state.start_cd([101], 11))
+            state._expire_cast(player, 12)
+            self.assertIsNone(state.end(player, [101, 0, 8], 12.1))
+            self.assertIsNone(state.start_cd([101], 12.2))
+            self.assertEqual(state.deadlines, {101: 11.5 if early else 12.5})
+            player.actor.sync.assert_called_once()
 
     def test_real_health_damage_and_rolls(self):
         self.assertEqual(self.foe['HP_MAX'], 12)

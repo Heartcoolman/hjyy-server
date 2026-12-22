@@ -124,6 +124,8 @@ def avatar_death(hit=None):
 class Combat:
     last_tid: int = 0
     pending_cd: int | None = None
+    reported_cd: tuple | None = None
+    last_ended: tuple | None = None
     duration: float = 0
     deadlines: dict = field(default_factory=dict)
     common_id: int | None = None
@@ -211,6 +213,12 @@ class Combat:
             return b'combat'
 
         receipt = await world.change_locked(player, operation or uuid4().hex, change)
+        for no in self.effects.keys() | effects.keys():
+            previous, current = self.effects.get(no), effects.get(no)
+            if ((current or previous).row.get('buff_level_coefficient')
+                    and (not previous or not current or previous.stacks != current.stacks)):
+                player.session.log('protocol', event='buff_stack', buff=no,
+                                   stacks=current.stacks if current else 0)
         self.effects, self.in_battle, self.target = effects, battle, target
         self.manual_epoch = epoch
         return receipt
@@ -218,34 +226,54 @@ class Combat:
     def start_cd(self, value, now):
         # SkillService.report_skill_cd:482 sends skill_id=[main_id] at the
         # end of a combo or on interrupt (SkillStatePre:24, SkillBase:214).
-        if (type(value) is not list or len(value) != 1 or not positive(value[0])
-                or value[0] != self.pending_cd):
+        if type(value) is not list or len(value) != 1 or not positive(value[0]):
+            return 'unmatched_cooldown'
+        if not self.pending_cd and self.reported_cd == (value[0], self.last_tid):
+            return  # The server already closed the same cast. Never extend the deadline.
+        if value[0] != self.pending_cd:
             return 'unmatched_cooldown'
         self.deadlines[value[0]] = now + self.duration
+        self.reported_cd = value[0], self.last_tid
         self.pending_cd = self.combo = None
         self.combo_until = 0
 
     def end(self, player, data, now):
         cast = self.cast
-        if (not cast or type(data) is not list or len(data) != 3
-                or any(type(x) is not int for x in data)
-                or data[0] not in (cast.main, cast.row['id']) or data[2] != cast.tid + 1
+        if (type(data) is not list or len(data) != 3
+                or any(type(x) is not int or x < 0 for x in data)):
+            return 'unmatched_skill_end'
+        if not cast and self.last_ended:
+            epoch, main, combo, tid = self.last_ended
+            if epoch == player.view.epoch and data[0] in (main, combo) and data[2] == tid + 1:
+                return  # Expiry or server-side control already sent SkillEnd.
+        if (not cast or data[0] not in (cast.main, cast.row['id']) or data[2] != cast.tid + 1
                 or cast.epoch != player.view.epoch):
             return 'unmatched_skill_end'
-        if data[1] or not self.combo:
+        # SkillBase.clear:236 only reports cooldown when leaving the main skill.
+        if not self.combo or data[1] not in (0, cast.main, self.combo):
             self.stop(player, now)
         else:
             self.combo_until = cast.expiry
-            self.cast = None
+            self._finish_cast(player)
+
+    def _finish_cast(self, player):
+        cast = self.cast
+        self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
+        if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
+        self.cast = None
 
     def stop(self, player, now):
         if self.cast:
-            if self.cast.epoch == player.view.epoch:
-                player.actor.sync(sync_event('SkillEnd'), {})
-            self.cast = None
+            self._finish_cast(player)
         if self.pending_cd:
             self.start_cd([self.pending_cd], now)
+
+    def _expire_cast(self, player, now):
+        if (self.cast and (self.cast.epoch != player.view.epoch or now >= self.cast.expiry)
+                or self.combo_until and (now >= self.combo_until
+                                        or self.last_ended[0] != player.view.epoch)):
+            self.stop(player, now)
 
     async def begin(self, world, player, data, now):
         # skill_helper.py:139-283, AvatarSkillBeginInfo.__slots__. Reported
@@ -259,6 +287,8 @@ class Combat:
             return 'invalid_cast'
         if self.dead or buffs.has(self.effects, 'fb_skill'):
             return 'disabled_cast'
+        # A packet may arrive just before the next service tick.
+        self._expire_cast(player, now)
         tw, actor = world.tw, player.actor
         school = actor.body.school
         row = _row(tw, school, no)
@@ -342,9 +372,7 @@ class Combat:
         from .battle_hits import monster_strike
         world, now = player.session.app.world, time.time()
         actor, scene = player.actor, player.actor.body.spaceno
-        if (self.cast and (self.cast.epoch != player.view.epoch or now >= self.cast.expiry)
-                or self.combo_until and now >= self.combo_until):
-            self.stop(player, now)
+        self._expire_cast(player, now)
         refresh(world, now)
         story_monsters.tick(world, player, now)
         if self.fields:

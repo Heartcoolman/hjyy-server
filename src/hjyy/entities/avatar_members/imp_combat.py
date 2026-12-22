@@ -22,6 +22,31 @@ def _participants(world, player, name, args):
     return (player,)
 
 
+def _rejected_cue(session, state, name, args, reason):
+    """Diagnose cue timing and optional targets without storing payloads or entity IDs."""
+    if name not in ('combat_hit', 'combat_magic_field', 'rpc_combat_skill_end',
+                    'combat_skill_start_cd', 'combat_change_target'):
+        return
+    cast = state.cast
+    details = dict(active=bool(cast), pending=bool(state.pending_cd))
+    if cast:
+        details['skill'] = cast.row['id']
+    data = args[int(name == 'combat_hit')]
+    if type(data) is list:
+        details['arity'] = len(data)
+        details['types'] = [type(v).__name__ for v in data[:15]]
+        if name == 'rpc_combat_skill_end' and len(data) == 3 and cast:
+            details.update(same_skill=data[0] in (cast.main, cast.row['id']),
+                           same_sequence=data[2] == cast.tid + 1)
+        if name in ('combat_hit', 'combat_magic_field'):
+            slot = 5 if name == 'combat_hit' else 8
+            if len(data) > slot:
+                details['empty_selection'] = not data[slot]
+    else:
+        details['types'] = [type(data).__name__]
+    session.log('protocol', event='combat_cue_rejected', rpc_name=name, reason=reason, **details)
+
+
 async def combat(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
@@ -75,6 +100,7 @@ async def combat(session, name, args):
             else:
                 session.log('protocol', event='skill_begin', skill=args[0][8], effects=sorted(state.effects))
         if reason:
+            _rejected_cue(session, state, name, args, reason)
             session.app.gaps.record('combat', name, reason, session=session)
 
 
