@@ -154,6 +154,12 @@ class EmulatorReport(unittest.TestCase):
         self.write('protocol.jsonl', state='IN_GAME', event='team_event', code=1001, result='PRIVATE')
         for count in (1, 2, 0, 'PRIVATE'):
             self.write('protocol.jsonl', state='IN_GAME', event='buff_stack', buff=3168196, stacks=count)
+        for skill in (101, True, 'PRIVATE'):
+            self.write('protocol.jsonl', state='IN_GAME', event='skill_begin', skill=skill)
+            self.write('protocol.jsonl', state='IN_GAME', event='damage_component_unavailable',
+                       component='PRO_DMG', skill=skill)
+        for reason in ('unmatched_hit', 'PRIVATE', None):
+            self.write('protocol.jsonl', state='IN_GAME', event='combat_cue_rejected', reason=reason)
         row = dict(epoch=2, observer=3, target=4, kind='Avatar')
         from scripts.emulator_report import CATALOG_VITALS, PEER_FIELDS
         self.write('world.jsonl', **row, event='create', catalog_vitals=True,
@@ -168,6 +174,9 @@ class EmulatorReport(unittest.TestCase):
         self.assertEqual(result['sent'], {'team_member_update_position': 1})
         self.assertEqual(result['team_results'], {1001: {1: 1}})
         self.assertEqual(result['buff_stacks'], {3168196: {1: 1, 2: 1, 0: 1}})
+        self.assertEqual(result['skill_starts'], {101: 1})
+        self.assertEqual(result['casts_without_element_damage'], {101: 1})
+        self.assertEqual(result['rejected_combat_cues'], {'unmatched_hit': 1})
         self.assertEqual(result['replay']['peer']['nested'], 1)
         self.assertEqual(result['sync'], {'peer': {18: 1}, 'owner': {41: 1}})
         self.assertEqual(result['sessions'][0]['field_issues'], ['unexpected_update'])
