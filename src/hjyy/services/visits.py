@@ -70,6 +70,7 @@ class Visits:
         player.view.owner.actor = replacement
         player.view.owner.motion = replacement.motion(now)
         player.view.owner.action_cursor = replacement.activity.seq
+        player.view.owner.sync_cursor = replacement.stream.cursor
         player.travel = Travel.start(limits, now)
         player.return_unconfirmed = False
         player.arrival_deadline = now + ARRIVAL_TIMEOUT
