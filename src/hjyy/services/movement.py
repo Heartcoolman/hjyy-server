@@ -72,7 +72,8 @@ class Travel:
         self.updated, self.remaining = now, min(self.limits.burst, 0.5)
         self.correct_after = 0.0
 
-    def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None):
+    def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None,
+              vertical_return=0.0):
         self.limits.destination(xyz, yaw)
         maximum = max(self.limits.max_speed, speed_limit or 0)
         if not 0 <= speed <= maximum:
@@ -88,9 +89,13 @@ class Travel:
         elapsed = max(now - self.updated, 0.0)
         burst = self.limits.burst * maximum / self.limits.max_speed
         available = min(burst, self.remaining + elapsed * maximum)
-        if distance > available:
+        # A standing jump may use at most one more burst strictly downwards.
+        # Always debit the full distance, leaving no credit for ground motion.
+        if distance > available and not (
+                arrival_yaw is None and old[::2] == xyz[::2] and xyz[1] < old[1]
+                and distance <= available + min(vertical_return, self.limits.burst)):
             raise MoveError('distance_limit')
-        self.updated, self.remaining = max(now, self.updated), available - distance
+        self.updated, self.remaining = max(now, self.updated), max(0.0, available - distance)
 
     def should_correct(self, now):
         if now < self.correct_after:
