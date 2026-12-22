@@ -161,7 +161,6 @@ class Friends(WorldCase):
                 await b.call('chat_send_message', dict(c='personal', to_pid=aid, msg='江南见'))
                 self.assertEqual((await self.fields(b))['chat']['personal_unread'], {})
                 self.assertEqual((await self.chat(b))['to_pid'], aid)
-                self.assertEqual((await self.event(b, 27))['id'], aid)
             await self.wait_empty()
         async with Server(self.config) as server:
             self.attach(server)
@@ -172,7 +171,6 @@ class Friends(WorldCase):
                 row = (await self.event(a, 12))[bid.decode()]
                 self.assertEqual((row['id'], row['online'], row['chat']),
                                  (bid, 0, {'custom_show': {}}))
-                self.assertEqual(await self.event(a, 27), row)
                 await a.call('chat_get_personal_chat_history', bid, 0)
                 data = await self.event(a, 1, 0, method='chat_do_event')
                 self.assertEqual([(v['msg'], v['unread']) for v in data['c']],
@@ -184,7 +182,6 @@ class Friends(WorldCase):
                 async with self.client() as b:
                     pb_ = await self.load(b, 2)
                     self.assertEqual((await self.event(b, 12))[aid.decode()]['online'], 1)
-                    self.assertEqual((await self.event(b, 27))['id'], aid)
                     self.assertEqual(await self.event(a, 8), dict(id=bid))
                     await b.call('loading_completed', {})
                     await b.time_sync()
@@ -205,8 +202,6 @@ class Friends(WorldCase):
                             msg = await self.chat(viewer)
                             self.assertEqual((msg['user_id'], msg['to_pid'], msg['unread']),
                                              (src.entity.id, dst.entity.id, int(viewer is dst)))
-                            peer = dst if viewer is src else src
-                            self.assertEqual((await self.event(viewer, 27))['id'], peer.entity.id)
                     await witness.time_sync()
                 self.assertEqual(await self.event(a, 9), dict(id=bid))
                 await a.call(1345617681, bid)
@@ -217,7 +212,6 @@ class Friends(WorldCase):
             async with self.client() as b:
                 await self.load(b, 2)
                 self.assertEqual(b.properties['friends']['friend_requests'], [])
-                self.assertEqual((await self.event(b, 27))['id'], aid)
                 await b.call('chat_send_message', dict(c='personal', to_pid=aid, msg='陌生人'))
                 self.assertEqual((await b._receive_rpc('client_sync', 2))[1]['status'],
                                  b'level_required')

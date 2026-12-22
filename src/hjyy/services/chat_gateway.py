@@ -99,16 +99,12 @@ async def _deliver(world, result, recipient):
         async with asyncio.timeout(DELIVERY_TIMEOUT), player.lock:
             if world.players.get(recipient.guid) is not player:
                 return
-            peers = roster(world)
-            data = world.chat.payload(peers, result, recipient, world.app.codec)
+            data = world.chat.payload(roster(world), result, recipient, world.app.codec)
             if data is not None:
-                recent = None
                 if world.chat.persistent and result.message.channel == 'personal':
-                    recent = await chat_social.refresh(player.session)
+                    await chat_social.refresh(player.session)
                 await player.session.reply('chat_rpc_receive_chat_message', data)
                 player.session.log('protocol', event='chat_delivered', channel=result.message.channel)
-                if recent and player.friends_ready:
-                    await chat_social.recent_message(player.session, result.message, peers, recent)
     except (OSError, EOFError, sqlite3.Error):
         # Timeout, closed socket or backpressure affects only this recipient.
         # A timed-out write may already be queued, so never replay it here.
