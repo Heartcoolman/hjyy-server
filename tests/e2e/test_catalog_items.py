@@ -13,7 +13,7 @@ from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.services.tw_data import TwData
-from tests.simulator.protocol import read_area_fields
+from tests.simulator.protocol import read_area_fields, read_prop
 from .test_android_local import android_identity
 from .world_case import WorldCase
 
@@ -249,6 +249,16 @@ class CatalogItems(WorldCase):
                 self.assertEqual(a.properties['base']['level'], 40)
             await self.wait_empty()
 
+    async def task_rpc(self, client, name, *expected):
+        message = await client.expect(11, pb.AreaMessage)
+        self.assertEqual((message.method.md5, message.method.index, message.guid),
+                         (name.encode(), self.server.rpc_catalog.get(name).index, client.entity.guid))
+        self.assertEqual(read_prop(message.param), list(expected))
+
+    async def task_event(self, client, tid, event, no=15229, *keys):
+        await self.task_rpc(client, 'task_event_from_server', tid.encode(),
+                            {'task_no': no}, event, [k.encode() for k in keys])
+
     async def test_offer_survives_restart_and_is_not_a_completion(self):
         async with Server(self.config) as server:
             self.attach(server)
@@ -263,23 +273,23 @@ class CatalogItems(WorldCase):
                 self.assertEqual(set(fields), {'tasks_data'})
                 (tid, instance), = fields['tasks_data'].items()
                 self.assertEqual(instance, dict(ID=tid.encode(), No=15229, state=2))
+                await self.task_event(a, tid, 7970001)
                 self.assertEqual(result, await self.admin.execute('@offer dress', **command))
                 with self.assertRaises(FieldError):
                     await self.admin.execute('@offer bag', guid=owner.actor.guid)
                 await b.time_sync()
                 index = server.rpc_catalog.get('fetch_task').index
-                await self.observed_call(a, index, tid.encode())
-                await self.observed_call(b, index, tid.encode())
+                await a.call(index, 15229)  # Template numbers cannot claim an instance.
+                await b.call(index, tid.encode())
+                await b.time_sync()
+                async with asyncio.timeout(3):
+                    while server.gaps.counts['task', 'fetch_task', 'no_owner_task'] < 2:
+                        await asyncio.sleep(.01)
                 snapshot = owner.actor.properties.snapshot(View.OWNER)
                 self.assertEqual(snapshot['tasks_finish_map'], {})
                 self.assertEqual(snapshot['tasks_data'][tid]['state'], 2)
             await self.wait_empty()
-        data = (self.root / 'logs/unknown_rpc.jsonl').read_text()
-        observed = [json.loads(s)['observation'] for s in data.splitlines()
-                    if json.loads(s).get('rpc_name') == 'fetch_task']
-        self.assertEqual(observed, [dict(match='owner_task', template=15229, task_state=2),
-                                    dict(match='no_owner_task')])
-        self.assertNotIn(tid, data)
+        self.assertNotIn(tid, (self.root / 'logs/gaps.jsonl').read_text())
         async with Server(self.config) as server:
             self.attach(server)
             async with self.client() as a:
@@ -292,6 +302,8 @@ class CatalogItems(WorldCase):
                 await self.admin.execute('@accept dress', guid=guid)
                 doing = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(doing, {tid: dict(instance, state=3)})
+                await self.task_event(a, tid, 7970002)
+                await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': 15229})
                 await self.admin.execute('@track dress', guid=guid)
                 tracked = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(tracked, dict(doing, current_task_id=tid.encode()))
@@ -303,6 +315,68 @@ class CatalogItems(WorldCase):
                 self.assertEqual(a.properties['tasks_data'], tracked)
                 self.assertEqual(a.properties['tasks_finish_map'], {})
             await self.wait_empty()
+
+    async def test_opening_traps_are_private_and_only_successor_pays_once(self):
+        server = await self.start()
+        fetch = server.rpc_catalog.get('fetch_task').index
+        finish = server.rpc_catalog.get('finish_task').index
+        tw = self.world.tw
+        async with self.client() as a:
+            owner = await self.enter(a)
+            await self.admin.execute('@offer bag', guid=owner.actor.guid)
+            fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+            (tid,) = fields['tasks_data']
+            await self.task_event(a, tid, 7970001)
+            # One real waypoint between the entrance and the first trap.
+            await a.send(a.movement(*tw.get('spaces.s74.npc', 1)['position']))
+            completed = {}
+            for number in (15229, 15251):
+                row = tw.get('tasks', number)
+                await a.call(fetch, tid.encode())
+                tasks = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                self.assertEqual(tasks[tid]['state'], 3)
+                await self.task_event(a, tid, 7970002, number)
+                await self.task_rpc(a, 'fetch_task_back', 1, 0)
+                if number == 15229:
+                    await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': number})
+                await a.call(finish, tid.encode())
+                await self.task_rpc(a, 'finish_task_back', 0, 24, {'task_no': number}, tid.encode())
+                xyz = tw.get('spaces.s74.trap', row['target_trap'])['position']
+                limits = owner.travel.limits
+                await asyncio.sleep(limits.burst / limits.max_speed)
+                await a.send(a.movement(*xyz))
+                tasks = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                self.assertEqual(tasks[tid]['finish_enter_trap'], 1)
+                await self.task_event(a, tid, 7970003, number, 'finish_enter_trap')
+                await a.send(a.movement(*xyz))
+                await a.call(finish, tid.encode())
+                await a.call(finish, tid.encode())
+                fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+                completed[number] = 1
+                self.assertEqual(fields['tasks_finish_map'], completed)
+                await self.task_event(a, tid, 7970005, number)
+                await self.task_rpc(a, 'finish_task_back', 1, 0, {'task_no': number}, tid.encode())
+                if number == 15229:
+                    self.assertNotIn('gold', fields)
+                    (tid,) = fields['tasks_data']
+                    await self.task_event(a, tid, 7970001, 15251)
+                else:
+                    self.assertEqual(fields['gold'], row['gold'])
+                    self.assertEqual(fields['tasks_data'], {})
+                await a.time_sync()
+            peer = owner.actor.properties.snapshot(View.OBSERVER)
+            self.assertNotIn('tasks_finish_map', peer)
+            self.assertNotIn('gold', peer['base'])
+        await self.wait_empty()
+        async with self.client() as a:
+            owner = await self.enter(a)
+            await a.call(finish, tid.encode())
+            await a.time_sync()
+            self.assertEqual(a.properties['tasks_finish_map'], completed)
+            self.assertEqual(owner.actor.properties.snapshot(View.OWNER)['base']['gold'],
+                             tw.get('tasks', 15251)['gold'])
+            with self.assertRaises(FieldError):
+                await self.admin.execute('@offer dress', guid=owner.actor.guid)
 
     async def test_android_task_selection_commits_only_the_owned_doing_instance(self):
         async def processed(client, session):
@@ -324,6 +398,7 @@ class CatalogItems(WorldCase):
                 await query('@offer bag', guid=owner.actor.guid)
                 offered = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 (tid,) = offered
+                await self.task_event(a, tid, 7970001)
                 pair = [b'', tid.encode()]
                 await a.call(index, pair)
                 await b.call(index, pair)
@@ -333,6 +408,8 @@ class CatalogItems(WorldCase):
                 self.assertEqual((await query('@dump', guid=b.entity.guid))['tasks'], [])
                 await query('@accept bag', guid=owner.actor.guid)
                 doing = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                await self.task_event(a, tid, 7970002)
+                await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': 15229})
                 before = owner.actor.properties.revision
                 await a.call(index, pair[1:])
                 await a.call(index, [pair[1], pair[1]])

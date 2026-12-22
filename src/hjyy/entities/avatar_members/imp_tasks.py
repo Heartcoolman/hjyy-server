@@ -1,7 +1,7 @@
-"""One observed TW task selection, owner-only. See docs/tw_contracts.md."""
+"""Owner-only TW task requests and tracking."""
 from uuid import uuid4
 
-from hjyy.services.chapter import CURRENT, TASKS, instance_key, tracking_change
+from hjyy.services.chapter import CURRENT, TASKS, instance_key, request_locked, tracking_change
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -22,7 +22,7 @@ def _shape(value, tasks):
     return type(value).__name__
 
 
-async def track(session, name, args):
+async def task(session, name, args):
     world = session.app.world
     guid = session.entity.guid
     player = world.players.get(guid)
@@ -34,8 +34,13 @@ async def track(session, name, args):
         if player.pending:
             session.app.gaps.record('task', name, 'transition', session=session)
             return
+        if name in ('fetch_task', 'finish_task'):
+            reason = await request_locked(world, player, name, args[0])
+            if reason:
+                session.app.gaps.record('task', name, reason, session=session)
+            return
         props = player.actor.properties
-        tasks = props.snapshot(View.OWNER)[TASKS]
+        tasks = props.snapshot_root(TASKS, View.OWNER)
         result, key = tracking_change(tasks, args[0])
         if type(args[0]) is list and len(args[0]) == 2:
             session.log('protocol', event='task_selection_shape',
@@ -55,4 +60,5 @@ async def track(session, name, args):
                     template=tasks[key]['No'], revision=props.revision)
 
 
-ROUTES = {'rpc_change_current_task': Method(track, (1,), 'catalog')}
+ROUTES = {name: Method(task, (1,), 'catalog')
+          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task')}
