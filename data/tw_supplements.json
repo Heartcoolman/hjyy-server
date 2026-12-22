@@ -898,6 +898,53 @@
         "sha256": "4849200bbeeb7cb3dc41045dd0dd2ec4423484fb9e92b8063fc60bcdfadb564a",
         "file_sha256": "c7ccd784d71411d0d4b08bd0ee2dd287446fc30c18c053af227eb99f0631ad2c"
       }
+    },
+    "tw-typed-canghai": {
+      "spaces.s23.npc": {
+        "source_ref": "HD/bin_table/index167#48",
+        "key_type": "int",
+        "row_count": 201,
+        "col_count": 12,
+        "bytes": 41414,
+        "sha256": "8481f1cb14f70455aa4388f9650683be7a427dfc98f81ad69ba22ef5959eca13",
+        "file_sha256": "4c18743d9a281e923421531a75392720f2ddc8ab6181db559f11a2d7b7c85681"
+      },
+      "spaces.s23.trap": {
+        "source_ref": "HD/bin_table/index33#24",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 13,
+        "bytes": 1270,
+        "sha256": "6c38cb347cbc3b459f543bbd5493e33713f41b3fbd0c4cb45f06f4706a244cf1",
+        "file_sha256": "b534978300f2ada10d2e699e73c74b6d0e70f0c4ae08a9f78685c4c28f36afb3"
+      },
+      "task_letters": {
+        "source_ref": "HD/bin_table/index82#108",
+        "key_type": "int",
+        "row_count": 564,
+        "col_count": 10,
+        "bytes": 107107,
+        "sha256": "9e8daed15f23d74fb19bff684ef5ba3206fe123a7a8077d5cd83c8c4fc23d540",
+        "file_sha256": "5be5248d38e970e255ed1a281930718e1cd1ec570541c177f1d85924098f4594"
+      },
+      "task_letters_template": {
+        "source_ref": "HD/bin_table/index19#234",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 4,
+        "bytes": 799,
+        "sha256": "2d5e7b49eb8f0bae22ef837539f8dcc035fd68258d2e41944bdeeda078fc4e7c",
+        "file_sha256": "b4670a2181b8d0ac375ba68e488dc2712214e403a559deb127e72bc6ac973e51"
+      },
+      "spaces.s23.navipoint": {
+        "source_ref": "HD/bin_table/index178#64",
+        "key_type": "int",
+        "row_count": 334,
+        "col_count": 8,
+        "bytes": 53691,
+        "sha256": "f767c873feb13c7c9e7f41fc52b10100e8ab290ef290fa5825625b5277ff9fef",
+        "file_sha256": "162f9a800076895b11bb001c170156ba89ee0a3c2f16bbce7643d07e795cd9d1"
+      }
     }
   }
 }
