@@ -108,6 +108,8 @@ async def move(session, msg):
                 world.visits.landed(player)
                 player.actor.stop_run(now, landing=True)
             actor = player.actor
+            if player.view.collection:
+                player.view.collection.observe(actor)
             if info.HasField('speed'):
                 actor.set_speed(info.speed, now)
             elif math.hypot(previous[0] - xyz[0], previous[2] - xyz[2]) > 0.001:

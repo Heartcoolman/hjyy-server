@@ -16,6 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
+from . import adventure, task_collection
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
@@ -194,11 +195,13 @@ class World:
                 planned[key] = self._npc(tables, row, None)
         chat = self.chat or Chat(limits=candidate.chat_limits, hostnum=config.server_id)
         outfits, gameplay, opening = Outfits(tw), GameplayCatalog(tw), Opening(tw)
-        receiver = None
+        receiver = npc = None
         if config.catalog_items and config.auto_chapter and task_receiver.SCENE in tables.rows['scenes']:
             receiver = (self.task_receiver if self.tables and tw.rows.entries == self.tw.rows.entries
                         else task_receiver.actor(self.app, scenes))
-        self.task_receiver = receiver
+            npc = (self.adventure_npc if self.tables and tw.rows.entries == self.tw.rows.entries
+                   else adventure.actor(self.app, scenes))
+        self.task_receiver, self.adventure_npc = receiver, npc
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
@@ -352,6 +355,9 @@ class World:
                 if mob is None or mob.body.retired or mob.body.died is not None:
                     raise MoveError('invalid_destination')
                 xyz, yaw = mob.body.position, mob.body.yaw
+            elif (self.adventure_npc and scene_id == adventure.SCENE
+                  and args == [f'point{adventure.SERIAL}']):
+                xyz, yaw = self.adventure_npc.body.position, self.adventure_npc.body.yaw
             elif args == ['task'] and self.app.config.catalog_items:
                 xyz, yaw = task_target(self.tw, player)
             elif len(args) == 1:
@@ -385,6 +391,8 @@ class World:
             await mounts.check_ground_locked(self, player)
         actor.activity.finish(cancelled=True)
         actor.body.position, actor.body.yaw = xyz, yaw
+        if player.view.collection:
+            player.view.collection.observe(actor)
         actor.stop_run(now, landing=True)
         if player.travel:
             player.travel.relocate(now)
@@ -407,6 +415,8 @@ class World:
                   if scene_id == self.scene['id'] else {})
         if scene_id == task_receiver.SCENE and self.task_receiver:
             result[self.task_receiver.guid] = self.task_receiver
+        if scene_id == adventure.SCENE and self.adventure_npc:
+            result[self.adventure_npc.guid] = self.adventure_npc
         result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
                        if scene == scene_id and not actor.body.retired})
         if self.app.config.share_avatars:
@@ -442,6 +452,9 @@ class World:
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
                             await recovery.tick(self, player)
+                            if self.adventure_npc and player.actor.properties.has_root('adventure'):
+                                await adventure.expire_locked(self, player)
+                                await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)

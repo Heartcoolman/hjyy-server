@@ -151,6 +151,7 @@ class Visibility:
         # Story monsters never enter the global candidate set. Keeping them
         # on this subscription also covers immediate inventory/quest flushes.
         self.dialog_npc = None
+        self.collection = None
         self.private_monsters = {}
         self.expired_monsters = set()
         self.story_revision = -1
@@ -158,6 +159,7 @@ class Visibility:
 
     def _leave_story(self):
         self.dialog_npc = None
+        self.collection = None
         self.private_monsters.clear()
         self.expired_monsters.clear()
         self.story_revision = -1
@@ -170,6 +172,8 @@ class Visibility:
 
     async def depart(self, epoch):
         """Drop all map-local subscriptions, keeping the global owner cursor."""
+        if self.collection and self.collection.deadline is not None:
+            await self.session.reply('rpc_hide_collect_bar')
         if self.members:
             packet = pb.AoiGuid(guid=self.owner.actor.guid, remove=sorted(self.members))
             await self.session.conn.send(*frame('update_aoi_guid', packet))
@@ -195,8 +199,11 @@ class Visibility:
 
         current = {}
         final_revives = set()
-        if self.private_monsters:
+        if self.private_monsters or self.collection:
             candidates = dict(candidates)
+            if self.collection:
+                actor = self.collection.actor
+                candidates[actor.guid] = actor
             candidates.update({mob.guid: mob for mob in self.private_monsters.values()
                                if mob.body.point.scene == me.body.spaceno})
         for guid, actor in candidates.items():
