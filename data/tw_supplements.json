@@ -351,6 +351,44 @@
         "sha256": "8563662e3f822baf563e3bdee2cd3fdb323475420c329c57afe8a7cb44bd9d49",
         "file_sha256": "0acc2c7c0daf8411da4382f40b98ad7a16f606b1db86b5f83d019e3949286937"
       }
+    },
+    "tw-typed-chapter": {
+      "xinshou_info": {
+        "source_ref": "HD/bin_table/index99#28",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 30,
+        "bytes": 19148,
+        "sha256": "6d95f5e69ddfef241173e6d8919fa40a592078cfb5fd0520923815033a6ebc20",
+        "file_sha256": "d34aa0e2a88cc55740c1464f4fd2ffa9d35ef25c3ffc911e424ee9b59195d01d"
+      },
+      "rewards": {
+        "source_ref": "HD/bin_table/index9#0",
+        "key_type": "int",
+        "row_count": 32684,
+        "col_count": 102,
+        "bytes": 11726354,
+        "sha256": "39e1fac36e6e2b019a92b6d87bc39d3ea6b0bbf8e50635889000ffb898f11cc6",
+        "file_sha256": "6e3e0136aa2943213aae09ce8594267c17f9832edbc387ec51d8331177f6d0e7"
+      },
+      "guider_section": {
+        "source_ref": "HD/bin_table/index141#98",
+        "key_type": "int",
+        "row_count": 176,
+        "col_count": 16,
+        "bytes": 27636,
+        "sha256": "2613a3e141820d9b31002fb94b9c9bead4b71f08e91e0a2e45959284f570c670",
+        "file_sha256": "e94f093560a08ff133e55c478729c530902fd2a1e8a13abc4dac8b1adefea9aa"
+      },
+      "guider_task": {
+        "source_ref": "HD/bin_table/index102#54",
+        "key_type": "int",
+        "row_count": 540,
+        "col_count": 38,
+        "bytes": 172964,
+        "sha256": "8fc513b1f02c5dd072a0f66e35894edefe4ccc24bfe358df2f14bf1e3ff12305",
+        "file_sha256": "bb728844178f5bad563b0b537525f1a165c013e896176a72070b75179d98f2ba"
+      }
     }
   }
 }
