@@ -1,0 +1,1378 @@
+(() => {
+  'use strict';
+
+  const state = {
+    csrf: null,
+    csrfHeader: 'x-gm-csrf',
+    live: false,
+    mode: 'offline',
+    view: 'overview',
+    overview: null,
+    players: [],
+    playerScenes: [],
+    consoleFlags: {},
+    selectedGuid: null,
+    playerTab: 'stats',
+    playerDump: null,
+    sceneId: 74,
+    sceneData: null,
+    sceneSubtab: 'live',
+    npcQuery: '',
+    npcOnlySpawnable: true,
+    npcOffset: 0,
+    npcData: null,
+    mobQuery: '',
+    mobOffset: 0,
+    mobData: null,
+    dbKey: '',
+    dbData: null,
+    categories: [],
+    catId: 'stuff_items',
+    catQuery: '',
+    catOffset: 0,
+    catData: null,
+    auditItems: [],
+    lastCmdResult: null,
+    autoTimer: null,
+  };
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'class') node.className = v;
+        else if (k === 'text') node.textContent = String(v);
+        else if (k.startsWith('on') && typeof v === 'function') {
+          node.addEventListener(k.slice(2).toLowerCase(), v);
+        } else if (v === true) {
+          node.setAttribute(k, '');
+        } else {
+          node.setAttribute(k, String(v));
+        }
+      }
+    }
+    for (const child of children.flat()) {
+      if (child === null || child === undefined || child === false) continue;
+      node.appendChild(typeof child === 'string' || typeof child === 'number'
+        ? document.createTextNode(String(child))
+        : child);
+    }
+    return node;
+  }
+
+  function clearAndAppend(container, ...nodes) {
+    container.replaceChildren(...nodes.flat().filter(Boolean));
+  }
+
+  function fmtTime(secOrMs, isMs = false) {
+    if (!secOrMs) return '-';
+    const d = new Date(isMs ? secOrMs : secOrMs * 1000);
+    return d.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function fmtBytes(n) {
+    if (typeof n !== 'number') return '-';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  }
+
+  function fmtPos(pos) {
+    if (!Array.isArray(pos) || pos.length < 3) return '-';
+    return pos.map((v) => Number(v).toFixed(2)).join(', ');
+  }
+
+  function toast(msg, kind = 'info') {
+    const host = document.getElementById('toastHost');
+    const cls = kind === 'ok' ? 'toast toast-ok' : kind === 'err' ? 'toast toast-err' : 'toast';
+    const node = el('div', { class: cls, text: msg });
+    host.appendChild(node);
+    setTimeout(() => node.remove(), 3600);
+  }
+
+  function openDrawer(title, meta, bodyNodes, extraActions = null) {
+    document.getElementById('drawerTitle').textContent = title;
+    document.getElementById('drawerMeta').textContent = meta || '';
+    clearAndAppend(document.getElementById('drawerBody'), bodyNodes);
+    clearAndAppend(document.getElementById('drawerExtraActions'), extraActions);
+    document.getElementById('drawerBackdrop').hidden = false;
+    document.getElementById('detailDrawer').hidden = false;
+  }
+
+  function closeDrawer() {
+    document.getElementById('drawerBackdrop').hidden = true;
+    document.getElementById('detailDrawer').hidden = true;
+  }
+
+  async function api(path, opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (opts.method === 'POST') {
+      headers['Content-Type'] = 'application/json';
+      if (state.csrf) headers[state.csrfHeader] = state.csrf;
+    }
+    const resp = await fetch(path, {
+      credentials: 'same-origin',
+      ...opts,
+      headers,
+    });
+    const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+    if (resp.status === 401 && path !== '/api/login') {
+      showAuthGate();
+      throw new Error(data.error || '未登录');
+    }
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `请求失败 (${resp.status})`);
+    }
+    return data;
+  }
+
+  async function postAction(payload, okLabel) {
+    const res = await api('/api/action', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    state.lastCmdResult = res;
+    toast(okLabel || '操作已执行', 'ok');
+    return res;
+  }
+
+  function showAuthGate() {
+    document.getElementById('appShell').hidden = true;
+    document.getElementById('authGate').hidden = false;
+  }
+
+  function showShell() {
+    document.getElementById('authGate').hidden = true;
+    document.getElementById('appShell').hidden = false;
+  }
+
+  function updateHeader() {
+    const badge = document.getElementById('modeBadge');
+    const ep = document.getElementById('endpointText');
+    const autoWrap = document.getElementById('autoRefreshWrap');
+    if (state.live) {
+      badge.className = 'pill pill-jade';
+      badge.textContent = `联调可操控 · ${state.mode}`;
+      const ov = state.overview;
+      ep.textContent = ov ? `游戏 ${ov.server_host}:${ov.server_port} · GM 127.0.0.1:${ov.gm_port}` : '';
+      autoWrap.hidden = false;
+    } else {
+      badge.className = 'pill pill-amber';
+      badge.textContent = '离线只读模式';
+      const ov = state.overview;
+      ep.textContent = ov ? `GM 127.0.0.1:${ov.gm_port} · 仅查表与看库` : '';
+      autoWrap.hidden = true;
+    }
+    const online = state.overview?.counts?.online ?? state.players.length ?? 0;
+    document.getElementById('onlineBadge').textContent = String(state.live ? online : '-');
+  }
+
+  function setView(viewName) {
+    state.view = viewName;
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.view === viewName);
+    });
+    document.querySelectorAll('.view').forEach((sec) => {
+      const match = sec.id === `view-${viewName}`;
+      sec.hidden = !match;
+      sec.classList.toggle('active', match);
+    });
+    refreshCurrentView().catch((err) => toast(err.message, 'err'));
+  }
+
+  async function loadOverview() {
+    const res = await api('/api/overview');
+    state.overview = res.data;
+    state.live = Boolean(res.data.live);
+    state.mode = res.data.mode;
+    if (res.data.home_scene && !state.sceneData) {
+      state.sceneId = res.data.home_scene.id;
+    }
+    updateHeader();
+    renderOverview();
+  }
+
+  function renderOverview() {
+    const root = document.getElementById('view-overview');
+    const ov = state.overview;
+    if (!ov) return;
+
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '总览与运维' }),
+        el('p', { text: ov.live ? '当前直连本机隔离游戏服务端，所有操控复用 Console 安全事务。' : '未挂载运行中的游戏服务端；可正常使用台服 63.1.1.79 查表器与只读存档浏览。' })
+      )
+    );
+
+    const banner = ov.live
+      ? el('div', { class: 'banner banner-jade' },
+          '联调服务监听 ', el('code', { text: `${ov.server_host}:${ov.server_port}` }),
+          '，当前存档 ', el('code', { text: ov.db?.path || '未创建' }),
+          '。未经过真实台服客户端实测的玩法均视为 ', el('strong', { text: 'server-only draft' }), '。')
+      : el('div', { class: 'banner' },
+          '要操控在线角色或刷怪，请在本机终端运行 ',
+          el('code', { text: 'python3 -B scripts/serve_lab.py --catalog-copy --gm-port 19080' }),
+          '（或 ', el('code', { text: 'python3 -B scripts/serve_gm.py --live --catalog-copy' }), '）。');
+
+    const metrics = el('div', { class: 'metrics' },
+      el('div', { class: 'metric' },
+        el('div', { class: 'metric-label', text: '在线角色' }),
+        el('div', { class: 'metric-value', text: ov.live ? ov.counts.online : '-' }),
+        el('div', { class: 'metric-sub', text: ov.live ? `TCP 会话 ${ov.counts.sessions}` : '离线模式' })
+      ),
+      el('div', { class: 'metric' },
+        el('div', { class: 'metric-label', text: '场景 NPC / 怪物' }),
+        el('div', { class: 'metric-value', text: ov.live ? `${ov.counts.npcs} / ${ov.counts.monsters}` : '-' }),
+        el('div', { class: 'metric-sub', text: ov.home_scene ? `主图 ${ov.home_scene.id} ${ov.home_scene.name || ''}` : '主图 74 玄沙舵' })
+      ),
+      el('div', { class: 'metric' },
+        el('div', { class: 'metric-label', text: '已加载台服实表' }),
+        el('div', { class: 'metric-value', text: ov.catalog_table_count }),
+        el('div', { class: 'metric-sub', text: `基准 ${ov.build} · RPC ${ov.rpc_count}` })
+      ),
+      el('div', { class: 'metric' },
+        el('div', { class: 'metric-label', text: '运行时长' }),
+        el('div', { class: 'metric-value', text: `${ov.uptime_sec}s` }),
+        el('div', { class: 'metric-sub', text: ov.db?.exists ? `存档 ${fmtBytes(ov.db.size_bytes)}` : '未连接存档' })
+      )
+    );
+
+    const flagsPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' }, el('h2', { text: '运行参数与热重载' })),
+      ov.live
+        ? el('div', {},
+            el('div', { class: 'chips' },
+              ...Object.entries(ov.flags || {}).map(([k, v]) =>
+                el('span', { class: v ? 'pill pill-jade' : 'pill pill-neutral', text: `${k}: ${v ? '开' : '关'}` })
+              ),
+              ...Object.entries(ov.console_flags || {}).map(([k, v]) =>
+                el('span', { class: v ? 'pill pill-amber' : 'pill pill-neutral', text: `${k}: ${v ? '开' : '关'}` })
+              )
+            ),
+            el('div', { class: 'form-row mt-14' },
+              el('button', {
+                type: 'button', class: 'btn', text: '重载策划表',
+                onclick: async () => {
+                  try {
+                    await postAction({ action: 'reload', target: 'tables' }, '已重载策划表');
+                    await loadOverview();
+                  } catch (e) { toast(e.message, 'err'); }
+                },
+              }),
+              el('button', {
+                type: 'button', class: 'btn', text: '重载训练逻辑',
+                onclick: async () => {
+                  try {
+                    await postAction({ action: 'reload', target: 'training' }, '已重载训练逻辑');
+                    await loadOverview();
+                  } catch (e) { toast(e.message, 'err'); }
+                },
+              })
+            ),
+            el('div', { class: 'mt-12' },
+              el('div', { class: 'meta-text', text: `Avatar 路由模块（当前代次 ${ov.avatar_members.generation}）` }),
+              el('div', { class: 'chips mt-6' },
+                ...ov.avatar_members.modules.map((mod) =>
+                  el('button', {
+                    type: 'button', class: 'chip', text: `重载 ${mod}`,
+                    onclick: async () => {
+                      try {
+                        await postAction({ action: 'reload', target: mod }, `已重载 ${mod}`);
+                        await loadOverview();
+                      } catch (e) { toast(e.message, 'err'); }
+                    },
+                  })
+                )
+              )
+            )
+          )
+        : el('div', { class: 'kv-grid' },
+            el('div', { class: 'kv' },
+              el('div', { class: 'kv-k', text: '已发现本地存档库' }),
+              el('div', { class: 'kv-v', text: `${ov.databases.length} 个` })
+            ),
+            el('div', { class: 'kv' },
+              el('div', { class: 'kv-k', text: '快捷入口' }),
+              el('div', { class: 'kv-v' },
+                el('button', { type: 'button', class: 'btn btn-sm', text: '打开查表器', onclick: () => setView('catalog') }),
+                ' ',
+                el('button', { type: 'button', class: 'btn btn-sm', text: '浏览存档', onclick: () => setView('db') })
+              )
+            )
+          )
+    );
+
+    const gapsList = ov.gaps || [];
+    const gapsPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' },
+        el('h2', { text: '运行缺口汇总' }),
+        el('span', { class: 'meta-text', text: ov.live ? `Top ${gapsList.length}` : '离线不可用' })
+      ),
+      !ov.live
+        ? el('div', { class: 'empty-state', text: '连接运行中的游戏服后，此处实时汇总未知 RPC、缺表与属性校验异常。' })
+        : gapsList.length === 0
+          ? el('div', { class: 'empty-state', text: '本次运行暂无缺口记录。' })
+          : el('div', { class: 'table-wrap' },
+              el('table', { class: 'grid' },
+                el('thead', {}, el('tr', {},
+                  el('th', { text: '类别' }),
+                  el('th', { text: '对象' }),
+                  el('th', { text: '原因 / 名称' }),
+                  el('th', { text: '次数' })
+                )),
+                el('tbody', {}, ...gapsList.map((g) => el('tr', {},
+                  el('td', {}, el('span', { class: g.category === 'rpc' ? 'pill pill-amber' : 'pill pill-neutral', text: g.category })),
+                  el('td', { class: 'mono wrap-break', text: g.subject }),
+                  el('td', { class: 'mono wrap-break', text: g.reason }),
+                  el('td', { text: g.count })
+                )))
+              )
+            )
+    );
+
+    const auditPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' },
+        el('h2', { text: '最近 GM 操作' }),
+        el('button', { type: 'button', class: 'btn btn-sm btn-ghost', text: '查看全部', onclick: () => setView('console') })
+      ),
+      renderAuditTable(ov.recent_audit || [])
+    );
+
+    clearAndAppend(root, head, banner, metrics, el('div', { class: 'two-col' }, flagsPanel, gapsPanel), auditPanel);
+  }
+
+  function renderAuditTable(items) {
+    if (!items.length) {
+      return el('div', { class: 'empty-state', text: '尚无 GM 操作记录。' });
+    }
+    return el('div', { class: 'table-wrap' },
+      el('table', { class: 'grid' },
+        el('thead', {}, el('tr', {},
+          el('th', { text: '时间' }),
+          el('th', { text: '操作' }),
+          el('th', { text: '目标' }),
+          el('th', { text: '摘要' }),
+          el('th', { text: '状态' }),
+          el('th', { text: '耗时' })
+        )),
+        el('tbody', {}, ...items.map((a) => el('tr', {},
+          el('td', { class: 'mono', text: fmtTime(a.ts, true) }),
+          el('td', { class: 'mono', text: a.action }),
+          el('td', { class: 'mono', text: a.target_guid ?? '-' }),
+          el('td', { class: 'wrap-break', text: a.error ? `${a.summary} · ${a.error}` : a.summary }),
+          el('td', {}, el('span', { class: a.ok ? 'pill pill-jade' : 'pill pill-crimson', text: a.ok ? (a.revision !== null ? `成功 r${a.revision}` : '成功') : '失败' })),
+          el('td', { class: 'mono', text: `${a.elapsed_ms}ms` })
+        )))
+      )
+    );
+  }
+
+  async function loadPlayers() {
+    if (!state.live) {
+      renderPlayersOffline();
+      return;
+    }
+    const res = await api('/api/players');
+    state.players = res.data.players || [];
+    state.playerScenes = res.data.scenes || [];
+    state.consoleFlags = res.data.console_flags || {};
+    if (state.players.length && !state.players.some((p) => p.guid === state.selectedGuid)) {
+      state.selectedGuid = state.players[0].guid;
+    }
+    if (!state.players.length) state.selectedGuid = null;
+    updateHeader();
+    renderPlayers();
+  }
+
+  function renderPlayersOffline() {
+    const root = document.getElementById('view-players');
+    clearAndAppend(root,
+      el('div', { class: 'view-head' },
+        el('div', {}, el('h1', { text: '在线玩家操控' }), el('p', { text: '实时操控需要挂载运行中的游戏服务端。' }))
+      ),
+      el('div', { class: 'empty-state' },
+        el('strong', { text: '当前为离线只读模式' }),
+        '请通过 ', el('code', { class: 'code-inline', text: 'python3 -B scripts/serve_lab.py --catalog-copy --gm-port 19080' }),
+        ' 启动联调模式后操控在线角色。离线时你可以先去「存档浏览器」查看历史角色数据。'
+      )
+    );
+  }
+
+  function buildCatalogPicker(category, placeholder, onPick) {
+    const input = el('input', { type: 'search', class: 'input grow', placeholder, autocomplete: 'off' });
+    const box = el('div', { class: 'picker-results', hidden: true });
+    let timer = null;
+    async function runSearch() {
+      const q = input.value.trim();
+      if (!q) { box.hidden = true; return; }
+      try {
+        const res = await api(`/api/catalog/search?category=${encodeURIComponent(category)}&q=${encodeURIComponent(q)}&limit=12`);
+        const items = res.data.items || [];
+        if (!items.length) {
+          clearAndAppend(box, el('div', { class: 'picker-item' }, el('span', { class: 'picker-sub', text: '没有匹配记录' })));
+        } else {
+          clearAndAppend(box, ...items.map((it) => el('button', {
+            type: 'button',
+            class: 'picker-item',
+            onclick: () => {
+              onPick(it);
+              box.hidden = true;
+            },
+          },
+          el('div', {},
+            el('div', { class: 'picker-name', text: `${it.name || '(无名)'} · #${it.key}` }),
+            el('div', { class: 'picker-sub', text: it.subtitle || it.meta })
+          ),
+          el('span', { class: 'picker-sub', text: it.meta })
+          )));
+        }
+        box.hidden = false;
+      } catch (e) { toast(e.message, 'err'); }
+    }
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(runSearch, 180);
+    });
+    return el('div', { class: 'stack-6' }, input, box);
+  }
+
+  function renderPlayers() {
+    const root = document.getElementById('view-players');
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '在线玩家操控' }),
+        el('p', { text: '选中角色后通过现有 Console 接口执行，变更自动触发属性差量同步与 SQLite 事务。' })
+      )
+    );
+    if (!state.players.length) {
+      clearAndAppend(root, head, el('div', { class: 'empty-state' },
+        el('strong', { text: '目前没有在线角色' }),
+        '用离线安卓模拟器或 Python 模拟客户端登录进入场景后，角色会实时出现在这里。'
+      ));
+      return;
+    }
+
+    const list = el('div', { class: 'player-list' }, ...state.players.map((p) =>
+      el('button', {
+        type: 'button',
+        class: `player-card${p.guid === state.selectedGuid ? ' selected' : ''}`,
+        onclick: () => {
+          state.selectedGuid = p.guid;
+          state.playerDump = null;
+          renderPlayers();
+        },
+      },
+      el('div', { class: 'player-card-top' },
+        el('strong', { text: p.nickname || `角色 ${p.guid}` }),
+        el('span', { class: 'pill pill-jade', text: `Lv.${p.level ?? '-'}` })
+      ),
+      el('div', { class: 'player-card-meta' },
+        el('span', { text: `GUID ${p.guid}` }),
+        el('span', { text: p.school_name || `门派 ${p.school}` }),
+        el('span', { text: `${p.scene_name || '图' + p.map} (${p.map})` })
+      ),
+      el('div', { class: 'player-card-meta' },
+        el('span', { text: `HP ${p.hp ?? '-'}/${p.hp_max ?? '-'}` }),
+        el('span', { text: `r${p.revision}` }),
+        p.muted ? el('span', { class: 'pill pill-crimson', text: '禁言' }) : null,
+        p.chat_gm ? el('span', { class: 'pill pill-amber', text: '聊天GM' }) : null
+      )
+      )
+    ));
+
+    const player = state.players.find((p) => p.guid === state.selectedGuid);
+    const detail = el('div', { class: 'panel' });
+    if (player) {
+      const top = el('div', { class: 'panel-head' },
+        el('div', {},
+          el('h2', { text: `${player.nickname} (GUID ${player.guid})` }),
+          el('div', { class: 'meta-text', text: `${player.school_name || '门派 ' + player.school} · 体型编码 ${player.body_type} · ${player.scene_name || ''} (${player.map}) · 坐标 ${fmtPos(player.position)} · 朝向 ${player.yaw}` })
+        ),
+        el('span', { class: 'pill pill-neutral', text: `版本 r${player.revision}` })
+      );
+      const summary = el('div', { class: 'kv-grid mb-14' },
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '等级 / 经验' }), el('div', { class: 'kv-v', text: `Lv.${player.level ?? '-'} · ${player.exp ?? '-'}` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: 'HP / MP / GP' }), el('div', { class: 'kv-v', text: `${player.hp ?? '-'}/${player.hp_max ?? '-'} · ${player.mp ?? '-'}/${player.mp_max ?? '-'} · ${player.gp ?? '-'}/${player.gp_max ?? '-'}` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '铜钱 / 银两' }), el('div', { class: 'kv-v', text: `${player.gold} / ${player.silver}` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '背包 / 任务包' }), el('div', { class: 'kv-v', text: `${player.normal_stacks} 叠 / ${player.task_stacks} 叠` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '装备包 / 宝石包' }), el('div', { class: 'kv-v', text: `${player.equipment_count} 件 / ${player.gem_stacks} 叠` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '坐骑 / 队伍' }), el('div', { class: 'kv-v', text: `${player.riding ? '骑乘中' : '未骑乘'} / ${player.team_size ? player.team_size + ' 人' : '未组队'}` })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '可见实体 GUID' }), el('div', { class: 'kv-v mono', text: player.visible.length ? player.visible.join(', ') : '无' }))
+      );
+
+      const tabs = el('div', { class: 'tabs' },
+        ...[
+          ['stats', '属性与状态'],
+          ['items', '发放物品与装备'],
+          ['travel', '传送与序章'],
+          ['social', '社交与快照'],
+        ].map(([id, label]) => el('button', {
+          type: 'button',
+          class: `tab${state.playerTab === id ? ' active' : ''}`,
+          text: label,
+          onclick: () => {
+            state.playerTab = id;
+            renderPlayers();
+          },
+        }))
+      );
+
+      let pane = null;
+      if (state.playerTab === 'stats') pane = renderPlayerStatsTab(player);
+      else if (state.playerTab === 'items') pane = renderPlayerItemsTab(player);
+      else if (state.playerTab === 'travel') pane = renderPlayerTravelTab(player);
+      else pane = renderPlayerSocialTab(player);
+
+      clearAndAppend(detail, top, summary, tabs, pane);
+    }
+
+    clearAndAppend(root, head, el('div', { class: 'players-grid' }, list, detail));
+  }
+
+  function renderPlayerStatsTab(p) {
+    const lvInput = el('input', { type: 'number', min: 1, max: 255, value: p.level ?? 1, class: 'input' });
+    const expInput = el('input', { type: 'number', min: 1, value: 1000, class: 'input' });
+    const hpInput = el('input', { type: 'number', min: 1, value: p.hp ?? 1, class: 'input' });
+    const curSel = el('select', { class: 'select' },
+      el('option', { value: 'gold', text: '铜钱 (gold)' }),
+      el('option', { value: 'silver', text: '银两 (silver)' })
+    );
+    const curAmt = el('input', { type: 'number', min: 0, max: 100000, value: p.gold ?? 0, class: 'input' });
+
+    const run = async (payload, okMsg) => {
+      try {
+        await postAction({ guid: p.guid, ...payload }, okMsg);
+        await loadPlayers();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+
+    return el('div', { class: 'form-grid' },
+      el('div', { class: 'action-box' },
+        el('h3', { text: '调整等级 (@lv)' }),
+        el('div', { class: 'form-row' }, lvInput,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '设置等级', onclick: () => run({ action: 'lv', level: Number(lvInput.value) }, '已设置等级') })
+        )
+      ),
+      el('div', { class: 'action-box' },
+        el('h3', { text: '发放经验 (@exp)' }),
+        el('div', { class: 'form-row' }, expInput,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '发放经验', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'exp', amount: Number(expInput.value) }, '已发放经验') })
+        ),
+        !state.consoleFlags.catalog_items ? el('span', { class: 'meta-text', text: '需要 catalog_items 模式' }) : null
+      ),
+      el('div', { class: 'action-box' },
+        el('h3', { text: '调整当前生命值 (@hp)' }),
+        el('div', { class: 'form-row' }, hpInput,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '设置生命值', onclick: () => run({ action: 'hp', hp: Number(hpInput.value) }, '已设置生命值') })
+        )
+      ),
+      el('div', { class: 'action-box' },
+        el('h3', { text: '武器显隐 (@weapon)' }),
+        el('div', { class: 'form-row' },
+          el('button', { type: 'button', class: 'btn', text: '显示武器', onclick: () => run({ action: 'weapon', hidden: 0 }, '已显示武器') }),
+          el('button', { type: 'button', class: 'btn', text: '隐藏武器', onclick: () => run({ action: 'weapon', hidden: 1 }, '已隐藏武器') })
+        )
+      ),
+      el('div', { class: 'action-box action-box-amber' },
+        el('div', { class: 'row-between' },
+          el('h3', { text: '调试余额覆写 (@fixture)' }),
+          el('span', { class: 'pill pill-amber', text: '调试覆写' })
+        ),
+        el('div', { class: 'form-row' }, curSel, curAmt,
+          el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.test_balances, text: '覆写余额', onclick: () => run({ action: 'fixture', currency: curSel.value, amount: Number(curAmt.value) }, '已覆写调试余额') })
+        ),
+        !state.consoleFlags.test_balances ? el('span', { class: 'meta-text', text: '当前模式未启用 test_balances' }) : null
+      )
+    );
+  }
+
+  function renderPlayerItemsTab(p) {
+    const itemId = el('input', { type: 'number', min: 1, placeholder: '物品编号，如 313001', class: 'input grow' });
+    const itemQty = el('input', { type: 'number', min: 1, max: 9999, value: 1, class: 'input w-qty' });
+    const itemNameHint = el('div', { class: 'meta-text', text: '时装和坐骑用激活道具编号发放，在背包中使用。宝石自动进宝石包。' });
+
+    const equipId = el('input', { type: 'number', min: 1, placeholder: '装备编号，如 101172', class: 'input grow' });
+    const equipNameHint = el('div', { class: 'meta-text', text: '仅支持无强化基础装备模板。' });
+
+    const run = async (payload, okMsg) => {
+      try {
+        await postAction({ guid: p.guid, ...payload }, okMsg);
+        await loadPlayers();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+
+    return el('div', { class: 'stack-14' },
+      el('div', { class: 'action-box' },
+        el('h3', { text: '发放物品、时装、坐骑与宝石 (@add)' }),
+        buildCatalogPicker('stuff_items', '搜普通物品（中文名或 ID）', (it) => {
+          itemId.value = it.key;
+          itemNameHint.textContent = `已选普通物品：${it.name} (#${it.key}) · ${it.meta}`;
+        }),
+        buildCatalogPicker('task_stuffs', '搜任务物品（中文名或 ID）', (it) => {
+          itemId.value = it.key;
+          itemNameHint.textContent = `已选任务物品：${it.name} (#${it.key}) · ${it.meta}`;
+        }),
+        itemNameHint,
+        el('div', { class: 'form-row' }, itemId, itemQty,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '发放物品', onclick: () => run({ action: 'add', item_no: Number(itemId.value), qty: Number(itemQty.value) }, '已发放物品') })
+        )
+      ),
+      el('div', { class: 'action-box' },
+        el('h3', { text: '发放装备 (@equip)' }),
+        buildCatalogPicker('equips', '搜装备（中文名或 ID）', (it) => {
+          equipId.value = it.key;
+          equipNameHint.textContent = `已选装备：${it.name} (#${it.key}) · ${it.meta}`;
+        }),
+        equipNameHint,
+        el('div', { class: 'form-row' }, equipId,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '发放装备', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'equip', equip_no: Number(equipId.value) }, '已发放装备') })
+        )
+      )
+    );
+  }
+
+  function renderPlayerTravelTab(p) {
+    const markerInput = el('input', { type: 'text', value: 'home', placeholder: 'home 或标记点名', class: 'input grow' });
+    const mapSel = el('select', { class: 'select grow' },
+      el('option', { value: 'home', text: 'home（返回主场景）' }),
+      ...state.playerScenes.filter((s) => !s.is_home).map((s) =>
+        el('option', { value: String(s.id), text: `${s.id} · ${s.name || '未知场景'}` })
+      )
+    );
+    const btnSel = el('select', { class: 'select' },
+      el('option', { value: 'dress', text: 'dress (外观入口 → 15229)' }),
+      el('option', { value: 'bag', text: 'bag (背包入口 → 15229)' })
+    );
+
+    const run = async (payload, okMsg) => {
+      try {
+        await postAction({ guid: p.guid, ...payload }, okMsg);
+        await loadPlayers();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+
+    return el('div', { class: 'form-grid' },
+      el('div', { class: 'action-box' },
+        el('h3', { text: '同图传送 (@tp)' }),
+        el('div', { class: 'form-row' }, markerInput,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '传送到标记点', onclick: () => run({ action: 'tp', target: markerInput.value.trim() }, '已传送到标记点') })
+        )
+      ),
+      el('div', { class: 'action-box' },
+        el('h3', { text: '跨图传送 (@map)' }),
+        el('div', { class: 'form-row' }, mapSel,
+          el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景', onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') })
+        )
+      ),
+      el('div', { class: 'action-box action-box-amber' },
+        el('div', { class: 'row-between' },
+          el('h3', { text: '序章任务快捷调试' }),
+          el('span', { class: 'pill pill-amber', text: '调试指令' })
+        ),
+        btnSel,
+        el('div', { class: 'form-row' },
+          el('button', { type: 'button', class: 'btn', text: '提供 (@offer)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'offer', button: btnSel.value }, '已提供序章任务') }),
+          el('button', { type: 'button', class: 'btn', text: '接取 (@accept)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'accept', button: btnSel.value }, '已设为进行中') }),
+          el('button', { type: 'button', class: 'btn', text: '追踪 (@track)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'track', button: btnSel.value }, '已设置追踪') })
+        )
+      )
+    );
+  }
+
+  function renderPlayerSocialTab(p) {
+    const others = state.players.filter((x) => x.guid !== p.guid);
+    const targetSel = el('select', { class: 'select grow' },
+      ...others.map((o) => el('option', { value: String(o.guid), text: `${o.nickname} (GUID ${o.guid})` }))
+    );
+
+    const run = async (payload, okMsg) => {
+      try {
+        await postAction({ guid: p.guid, ...payload }, okMsg);
+        await loadPlayers();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+
+    const dumpBtn = el('button', {
+      type: 'button', class: 'btn btn-primary', text: '读取实时快照 (@dump)',
+      onclick: async () => {
+        try {
+          const res = await api(`/api/player/dump?guid=${p.guid}`);
+          state.playerDump = res.data;
+          renderPlayers();
+        } catch (e) { toast(e.message, 'err'); }
+      },
+    });
+
+    return el('div', { class: 'stack-14' },
+      el('div', { class: 'form-grid' },
+        el('div', { class: 'action-box' },
+          el('h3', { text: '禁言与聊天指令权限' }),
+          el('div', { class: 'form-row' },
+            el('button', { type: 'button', class: 'btn', text: p.muted ? '解除禁言' : '开启禁言', onclick: () => run({ action: 'mute', enabled: p.muted ? 0 : 1 }, p.muted ? '已解除禁言' : '已开启禁言') }),
+            el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.chat_controls, text: p.chat_gm ? '收回聊天GM' : '授予聊天GM', onclick: () => run({ action: 'gm', enabled: p.chat_gm ? 0 : 1 }, p.chat_gm ? '已收回聊天GM权限' : '已授予聊天GM权限') })
+          )
+        ),
+        el('div', { class: 'action-box' },
+          el('h3', { text: '黑名单 (@block)' }),
+          others.length
+            ? el('div', { class: 'form-row' }, targetSel,
+                el('button', { type: 'button', class: 'btn', text: '屏蔽', onclick: () => run({ action: 'block', target_guid: Number(targetSel.value), enabled: 1 }, '已屏蔽目标') }),
+                el('button', { type: 'button', class: 'btn', text: '取消屏蔽', onclick: () => run({ action: 'block', target_guid: Number(targetSel.value), enabled: 0 }, '已取消屏蔽') })
+              )
+            : el('span', { class: 'meta-text', text: '需至少两名在线玩家。' })
+        )
+      ),
+      el('div', { class: 'action-box' },
+        el('div', { class: 'panel-head mb-4' }, el('h3', { text: '实时属性与背包快照' }), dumpBtn),
+        state.playerDump
+          ? el('div', { class: 'stack-10' },
+              el('div', { class: 'kv-grid' },
+                el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '普通背包物品' }), el('div', { class: 'kv-v', text: (state.playerDump.normal_items_named || []).length ? `${state.playerDump.normal_items_named.length} 叠` : '空' })),
+                el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '任务背包物品' }), el('div', { class: 'kv-v', text: (state.playerDump.task_items_named || []).length ? `${state.playerDump.task_items_named.length} 叠` : '空' })),
+                el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '当前任务' }), el('div', { class: 'kv-v', text: (state.playerDump.tasks_named || []).map((t) => `${t.no} ${t.name || ''}(s=${t.state})`).join('；') || '无' }))
+              ),
+              el('pre', { class: 'json-box', text: JSON.stringify(state.playerDump, null, 2) })
+            )
+          : el('span', { class: 'meta-text', text: '点击上方按钮读取该角色当前 @dump（含实表中文名匹配）。' })
+      )
+    );
+  }
+
+  async function loadScenes() {
+    const res = await api(`/api/scene?scene_id=${state.sceneId}`);
+    state.sceneData = res.data;
+    if (state.sceneSubtab === 'npcs') {
+      const nres = await api(`/api/scene/npcs?scene_id=${state.sceneId}&q=${encodeURIComponent(state.npcQuery)}&offset=${state.npcOffset}&limit=30&spawnable=${state.npcOnlySpawnable ? 1 : 0}`);
+      state.npcData = nres.data;
+    } else if (state.sceneSubtab === 'monsters') {
+      const mres = await api(`/api/scene/monsters?scene_id=${state.sceneId}&q=${encodeURIComponent(state.mobQuery)}&offset=${state.mobOffset}&limit=30`);
+      state.mobData = mres.data;
+    }
+    renderScenes();
+  }
+
+  function renderScenes() {
+    const root = document.getElementById('view-scenes');
+    const sd = state.sceneData;
+    if (!sd) return;
+
+    const sceneSel = el('select', {
+      class: 'select',
+      onchange: () => {
+        state.sceneId = Number(sceneSel.value);
+        state.npcOffset = 0;
+        state.mobOffset = 0;
+        loadScenes().catch((e) => toast(e.message, 'err'));
+      },
+    }, ...(sd.scenes || []).map((s) =>
+      el('option', {
+        value: String(s.id),
+        selected: s.id === state.sceneId,
+        text: `${s.id} · ${s.name || '未知'}${s.is_home ? ' (主图)' : ''}`,
+      })
+    ));
+
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '场景与刷怪' }),
+        el('p', { text: '仅展示台服 spaces.s*.npc 与 spaces.s*.monster 实表点位；带阻断原因的点位不绕过校验。' })
+      ),
+      sceneSel
+    );
+
+    const tabs = el('div', { class: 'tabs' },
+      ...[
+        ['live', `当前实体 (${sd.npcs.length} NPC / ${sd.monsters.length} 怪)`],
+        ['npcs', '实表 NPC 点位'],
+        ['monsters', '实表怪物点位'],
+      ].map(([id, label]) => el('button', {
+        type: 'button',
+        class: `tab${state.sceneSubtab === id ? ' active' : ''}`,
+        text: label,
+        onclick: () => {
+          state.sceneSubtab = id;
+          loadScenes().catch((e) => toast(e.message, 'err'));
+        },
+      }))
+    );
+
+    const body = el('div', { class: 'panel' });
+    if (state.sceneSubtab === 'live') {
+      if (!sd.live) {
+        clearAndAppend(body, el('div', { class: 'empty-state', text: '当前为离线只读模式；切换上方「实表 NPC 点位」或「实表怪物点位」可浏览台服点位数据。' }));
+      } else {
+        const npcTbl = sd.npcs.length
+          ? el('table', { class: 'grid' },
+              el('thead', {}, el('tr', {}, el('th', { text: '点位' }), el('th', { text: 'GUID' }), el('th', { text: '模板 / 名称' }), el('th', { text: '坐标' }), el('th', { text: '操作' }))),
+              el('tbody', {}, ...sd.npcs.map((n) => el('tr', {},
+                el('td', { class: 'mono', text: n.placement }),
+                el('td', { class: 'mono', text: n.guid }),
+                el('td', { text: `${n.name || '(无名)'} #${n.template}${n.title ? ' · ' + n.title : ''}` }),
+                el('td', { class: 'mono', text: fmtPos(n.position) }),
+                el('td', {}, el('button', {
+                  type: 'button', class: 'btn btn-sm btn-danger', text: '移除',
+                  onclick: async () => {
+                    try {
+                      await postAction({ action: 'despawn', placement: n.placement }, `已移除 NPC 点位 ${n.placement}`);
+                      await loadScenes();
+                    } catch (e) { toast(e.message, 'err'); }
+                  },
+                }))
+              )))
+            )
+          : el('div', { class: 'empty-state', text: '当前主图没有已生成的服务端 NPC。' });
+
+        const mobTbl = sd.monsters.length
+          ? el('table', { class: 'grid' },
+              el('thead', {}, el('tr', {}, el('th', { text: '场景:点位' }), el('th', { text: 'GUID' }), el('th', { text: '模板 / 名称' }), el('th', { text: '坐标' }), el('th', { text: '操作' }))),
+              el('tbody', {}, ...sd.monsters.map((m) => el('tr', {},
+                el('td', { class: 'mono', text: `${m.scene}:${m.serial}` }),
+                el('td', { class: 'mono', text: m.guid }),
+                el('td', { text: `${m.name || '(无名)'} #${m.template}` }),
+                el('td', { class: 'mono', text: fmtPos(m.position) }),
+                el('td', {}, el('button', {
+                  type: 'button', class: 'btn btn-sm btn-danger', text: '移除',
+                  onclick: async () => {
+                    try {
+                      await postAction({ action: 'unmonster', scene: m.scene, serial: m.serial }, `已移除怪物 ${m.scene}:${m.serial}`);
+                      await loadScenes();
+                    } catch (e) { toast(e.message, 'err'); }
+                  },
+                }))
+              )))
+            )
+          : el('div', { class: 'empty-state', text: '当前没有已生成的怪物。' });
+
+        clearAndAppend(body,
+          el('div', { class: 'panel-head' }, el('h2', { text: '已生成 NPC' })),
+          el('div', { class: 'table-wrap' }, npcTbl),
+          el('div', { class: 'panel-head mt-18' }, el('h2', { text: '已生成怪物' })),
+          el('div', { class: 'table-wrap' }, mobTbl)
+        );
+      }
+    } else if (state.sceneSubtab === 'npcs') {
+      const nd = state.npcData;
+      const qInput = el('input', { type: 'search', class: 'input grow', value: state.npcQuery, placeholder: '搜点位编号 / NPC 编号 / 中文名' });
+      const onlyChk = el('input', { type: 'checkbox', checked: state.npcOnlySpawnable });
+      const searchBtn = el('button', {
+        type: 'button', class: 'btn btn-primary', text: '筛选',
+        onclick: () => {
+          state.npcQuery = qInput.value.trim();
+          state.npcOnlySpawnable = onlyChk.checked;
+          state.npcOffset = 0;
+          loadScenes().catch((e) => toast(e.message, 'err'));
+        },
+      });
+      qInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') searchBtn.click(); });
+      const toolbar = el('div', { class: 'form-row mb-12' },
+        qInput,
+        el('label', { class: 'toggle-chip' }, onlyChk, el('span', { text: '仅看无阻断可生成' })),
+        searchBtn
+      );
+      if (!nd || !nd.exists) {
+        clearAndAppend(body, toolbar, el('div', { class: 'empty-state', text: `未导出 ${nd?.table || 'NPC 点位表'}。` }));
+      } else {
+        const table = el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+          el('thead', {}, el('tr', {}, el('th', { text: '点位' }), el('th', { text: 'NPC 名称 / ID' }), el('th', { text: '坐标' }), el('th', { text: '状态 / 阻断' }), el('th', { text: '操作' }))),
+          el('tbody', {}, ...nd.items.map((it) => el('tr', {},
+            el('td', { class: 'mono', text: it.serial }),
+            el('td', { text: `${it.name || '(无名)'} #${it.npc_no}${it.title ? ' · ' + it.title : ''}` }),
+            el('td', { class: 'mono', text: fmtPos(it.position) }),
+            el('td', {}, it.spawned
+              ? el('span', { class: 'pill pill-jade', text: '已生成' })
+              : it.blocked.length
+                ? el('span', { class: 'pill pill-amber', text: it.blocked.join(', ') })
+                : el('span', { class: 'pill pill-neutral', text: '可生成' })
+            ),
+            el('td', {},
+              it.spawned
+                ? el('button', {
+                    type: 'button', class: 'btn btn-sm btn-danger', disabled: !state.live, text: '移除',
+                    onclick: async () => {
+                      try {
+                        await postAction({ action: 'despawn', placement: it.serial }, `已移除 NPC ${it.serial}`);
+                        await loadScenes();
+                      } catch (e) { toast(e.message, 'err'); }
+                    },
+                  })
+                : el('button', {
+                    type: 'button', class: 'btn btn-sm btn-primary',
+                    disabled: !state.live || state.sceneId !== sd.home_scene || it.blocked.length > 0,
+                    text: '生成 NPC',
+                    onclick: async () => {
+                      try {
+                        await postAction({ action: 'spawn', placement: it.serial }, `已生成 NPC 点位 ${it.serial}`);
+                        await loadScenes();
+                      } catch (e) { toast(e.message, 'err'); }
+                    },
+                  })
+            )
+          )))
+        ));
+        clearAndAppend(body, toolbar, table, buildPager(nd.total, state.npcOffset, 30, (off) => {
+          state.npcOffset = off;
+          loadScenes().catch((e) => toast(e.message, 'err'));
+        }));
+      }
+    } else {
+      const md = state.mobData;
+      const qInput = el('input', { type: 'search', class: 'input grow', value: state.mobQuery, placeholder: '搜点位编号 / 怪物编号 / 中文名' });
+      const searchBtn = el('button', {
+        type: 'button', class: 'btn btn-primary', text: '筛选',
+        onclick: () => {
+          state.mobQuery = qInput.value.trim();
+          state.mobOffset = 0;
+          loadScenes().catch((e) => toast(e.message, 'err'));
+        },
+      });
+      qInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') searchBtn.click(); });
+      const toolbar = el('div', { class: 'form-row mb-12' }, qInput, searchBtn);
+      if (!md || !md.exists || !md.total) {
+        clearAndAppend(body, toolbar, el('div', { class: 'empty-state', text: `场景 ${state.sceneId} 的 ${md?.table || '怪物表'} 为空或未导出。可切换到 2104（惊变铁衣堡）或 5（江南）。` }));
+      } else {
+        const table = el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+          el('thead', {}, el('tr', {}, el('th', { text: '点位' }), el('th', { text: '怪物名称 / ID' }), el('th', { text: '类型 / 等级' }), el('th', { text: '坐标' }), el('th', { text: '操作' }))),
+          el('tbody', {}, ...md.items.map((it) => el('tr', {},
+            el('td', { class: 'mono', text: it.serial }),
+            el('td', { text: `${it.name || '(无名)'} #${it.monster_no}` }),
+            el('td', { text: `${it.base_type || '-'} · Lv.${it.level ?? '-'}` }),
+            el('td', { class: 'mono', text: fmtPos(it.position) }),
+            el('td', {}, it.spawned
+              ? el('button', {
+                  type: 'button', class: 'btn btn-sm btn-danger', disabled: !state.live, text: '移除',
+                  onclick: async () => {
+                    try {
+                      await postAction({ action: 'unmonster', scene: it.scene, serial: it.serial }, `已移除怪物 ${it.scene}:${it.serial}`);
+                      await loadScenes();
+                    } catch (e) { toast(e.message, 'err'); }
+                  },
+                })
+              : el('button', {
+                  type: 'button', class: 'btn btn-sm btn-primary', disabled: !state.live || !it.valid, text: '生成怪物',
+                  onclick: async () => {
+                    try {
+                      await postAction({ action: 'monster', scene: it.scene, serial: it.serial }, `已生成怪物 ${it.scene}:${it.serial}`);
+                      await loadScenes();
+                    } catch (e) { toast(e.message, 'err'); }
+                  },
+                })
+            )
+          )))
+        ));
+        clearAndAppend(body, toolbar, table, buildPager(md.total, state.mobOffset, 30, (off) => {
+          state.mobOffset = off;
+          loadScenes().catch((e) => toast(e.message, 'err'));
+        }));
+      }
+    }
+
+    clearAndAppend(root, head, tabs, body);
+  }
+
+  async function loadDb() {
+    const qs = state.dbKey ? `?db=${encodeURIComponent(state.dbKey)}` : '';
+    const res = await api(`/api/db${qs}`);
+    state.dbData = res.data;
+    state.dbKey = res.data.selected_key || '';
+    renderDb();
+  }
+
+  function renderDb() {
+    const root = document.getElementById('view-db');
+    const data = state.dbData;
+    if (!data) return;
+
+    const dbSel = el('select', {
+      class: 'select',
+      onchange: () => {
+        state.dbKey = dbSel.value;
+        loadDb().catch((e) => toast(e.message, 'err'));
+      },
+    },
+    ...(state.live ? [el('option', { value: 'active', selected: state.dbKey === 'active', text: '当前运行库 (active)' })] : []),
+    ...(data.databases || []).map((d) =>
+      el('option', { value: d.key, selected: state.dbKey === d.key, text: `${d.label} (${fmtBytes(d.size_bytes)})` })
+    ));
+
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '存档浏览器' }),
+        el('p', { text: 'SQLite 以 mode=ro 只读打开，避免绕过内存事务直接修改存档。' })
+      ),
+      dbSel
+    );
+
+    const ov = data.overview || {};
+    if (!ov.exists) {
+      clearAndAppend(root, head, el('div', { class: 'empty-state', text: ov.reason || '当前没有可读取的数据库文件。' }));
+      return;
+    }
+
+    const summary = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' },
+        el('h2', { text: '库结构摘要' }),
+        el('span', { class: 'mono meta-text wrap-break', text: ov.path })
+      ),
+      el('div', { class: 'chips' },
+        el('span', { class: 'pill pill-jade', text: `Schema 版本: ${(ov.schema_versions || []).join(', ') || '-'}` }),
+        el('span', { class: 'pill pill-neutral', text: `文件大小 ${fmtBytes(ov.size_bytes)}` }),
+        ...Object.entries(ov.tables || {}).map(([t, c]) => el('span', { class: 'pill pill-neutral', text: `${t}: ${c}` }))
+      )
+    );
+
+    const avatarsPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' },
+        el('h2', { text: `角色存档 (${data.avatars.length})` }),
+        el('span', { class: 'meta-text', text: '点击任意行查看 checkpoint 只读摘要' })
+      ),
+      data.avatars.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+            el('thead', {}, el('tr', {}, el('th', { text: '昵称' }), el('th', { text: '账号' }), el('th', { text: '等级' }), el('th', { text: '门派 / 体型' }), el('th', { text: '场景与坐标' }), el('th', { text: 'Sync 版本' }), el('th', { text: '最后登录' }))),
+            el('tbody', {}, ...data.avatars.map((a) => el('tr', {
+              class: 'clickable',
+              onclick: async () => {
+                try {
+                  const qs = state.dbKey ? `&db=${encodeURIComponent(state.dbKey)}` : '';
+                  const res = await api(`/api/db/avatar?id=${encodeURIComponent(a.id_hex)}${qs}`);
+                  const d = res.data;
+                  openDrawer(
+                    d.nickname,
+                    `ID ${d.id_hex} · ${d.local_uid || '-'}`,
+                    [
+                      el('div', { class: 'kv-grid' },
+                        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '门派 / 体型编码' }), el('div', { class: 'kv-v', text: `${d.school_name || d.school} / ${d.body_type}` })),
+                        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '等级' }), el('div', { class: 'kv-v', text: d.level })),
+                        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '场景' }), el('div', { class: 'kv-v', text: `${d.spaceno} ${d.scene_name || ''}` })),
+                        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '坐标' }), el('div', { class: 'kv-v mono', text: fmtPos(d.position) }))
+                      ),
+                      el('h3', { text: 'Checkpoint 状态（只读摘要）' }),
+                      el('pre', { class: 'json-box', text: JSON.stringify(d.checkpoint || { note: '无 sync_state 记录' }, null, 2) }),
+                      el('h3', { text: '最近事务回执 (sync_results)' }),
+                      el('pre', { class: 'json-box', text: JSON.stringify(d.recent_results || [], null, 2) }),
+                    ]
+                  );
+                } catch (e) { toast(e.message, 'err'); }
+              },
+            },
+            el('td', {}, el('strong', { text: a.nickname }), a.removed ? el('span', { class: 'pill pill-crimson ml-6', text: '已删' }) : null),
+            el('td', { class: 'mono', text: a.local_uid || '-' }),
+            el('td', { text: `Lv.${a.level}` }),
+            el('td', { text: `${a.school_name || a.school} / ${a.body_type}` }),
+            el('td', { class: 'mono', text: `${a.spaceno} ${a.scene_name || ''} (${fmtPos(a.position)})` }),
+            el('td', { class: 'mono', text: a.sync_revision !== null ? `r${a.sync_revision} (v${a.sync_schema_version})` : '-' }),
+            el('td', { class: 'mono', text: fmtTime(a.last_login_at) })
+            )))
+          ))
+        : el('div', { class: 'empty-state', text: '该库尚无角色存档。' })
+    );
+
+    const accountsPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' }, el('h2', { text: `本地测试账号 (${data.accounts.length})` })),
+      data.accounts.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+            el('thead', {}, el('tr', {}, el('th', { text: 'local_uid' }), el('th', { text: '角色数' }), el('th', { text: '状态' }), el('th', { text: '最近登录' }), el('th', { text: 'account_id' }))),
+            el('tbody', {}, ...data.accounts.map((acc) => el('tr', {},
+              el('td', { class: 'mono', text: acc.local_uid }),
+              el('td', { text: acc.avatar_count }),
+              el('td', { text: acc.status === 1 ? '正常' : String(acc.status) }),
+              el('td', { class: 'mono', text: fmtTime(acc.last_login_at) }),
+              el('td', { class: 'mono', text: acc.id_hex })
+            )))
+          ))
+        : el('div', { class: 'empty-state', text: '无账号记录。' })
+    );
+
+    clearAndAppend(root, head, summary, avatarsPanel, accountsPanel);
+  }
+
+  async function loadCatalog() {
+    if (!state.categories.length) {
+      const cres = await api('/api/catalog/categories');
+      state.categories = cres.data.categories || [];
+    }
+    const res = await api(`/api/catalog/search?category=${encodeURIComponent(state.catId)}&q=${encodeURIComponent(state.catQuery)}&offset=${state.catOffset}&limit=30`);
+    state.catData = res.data;
+    renderCatalog();
+  }
+
+  function renderCatalog() {
+    const root = document.getElementById('view-catalog');
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '台服 63.1.1.79 查表器' }),
+        el('p', { text: '直接读取已校验的离线台服实表与全量 RPC 反查目录，按中文名或编号精确/模糊检索。' })
+      )
+    );
+
+    const chips = el('div', { class: 'chips' }, ...state.categories.map((c) =>
+      el('button', {
+        type: 'button',
+        class: `chip${state.catId === c.id ? ' active' : ''}`,
+        onclick: () => {
+          state.catId = c.id;
+          state.catOffset = 0;
+          loadCatalog().catch((e) => toast(e.message, 'err'));
+        },
+      },
+      el('span', { text: c.label }),
+      el('span', { class: 'chip-count', text: c.count })
+      )
+    ));
+
+    const qInput = el('input', {
+      id: 'catalogSearchInput',
+      type: 'search',
+      class: 'input grow',
+      value: state.catQuery,
+      placeholder: '输入编号或中文关键词（按 / 聚焦，Enter 检索）',
+    });
+    const goBtn = el('button', {
+      type: 'button', class: 'btn btn-primary', text: '检索',
+      onclick: () => {
+        state.catQuery = qInput.value.trim();
+        state.catOffset = 0;
+        loadCatalog().catch((e) => toast(e.message, 'err'));
+      },
+    });
+    qInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') goBtn.click(); });
+
+    const cd = state.catData;
+    const panel = el('div', { class: 'panel' },
+      el('div', { class: 'form-row mb-12' }, qInput, goBtn,
+        cd ? el('span', { class: 'meta-text', text: `共匹配 ${cd.total} 条` }) : null
+      ),
+      cd && cd.items.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+            el('thead', {}, el('tr', {}, el('th', { text: '主键' }), el('th', { text: '名称' }), el('th', { text: '摘要' }), el('th', { text: '元数据' }))),
+            el('tbody', {}, ...cd.items.map((it) => el('tr', {
+              class: 'clickable',
+              onclick: () => openCatalogDetail(state.catId, it.key),
+            },
+            el('td', { class: 'mono', text: it.key }),
+            el('td', {}, el('strong', { text: it.name || '-' })),
+            el('td', { class: 'truncate', title: it.subtitle, text: it.subtitle || '-' }),
+            el('td', { class: 'mono meta-text', text: it.meta || '-' })
+            )))
+          ))
+        : el('div', { class: 'empty-state', text: '没有匹配的记录。' }),
+      cd ? buildPager(cd.total, state.catOffset, 30, (off) => {
+        state.catOffset = off;
+        loadCatalog().catch((e) => toast(e.message, 'err'));
+      }) : null
+    );
+
+    clearAndAppend(root, head, chips, panel);
+  }
+
+  async function openCatalogDetail(category, key) {
+    try {
+      const res = await api(`/api/catalog/detail?category=${encodeURIComponent(category)}&key=${encodeURIComponent(key)}`);
+      const d = res.data;
+      const extras = [];
+      const guid = state.selectedGuid;
+      const sources = category === 'ride_data' ? [d.data.stuff_no]
+        : category === 'equip_views' ? d.links?.outfit_info?.verified_items || []
+        : ['stuff_items', 'task_stuffs'].includes(category) ? [Number(key)] : [];
+      if (state.live && guid) {
+        for (const no of sources.filter((n) => Number.isInteger(n) && n > 0)) {
+          extras.push(el('button', {
+            type: 'button', class: 'btn btn-sm btn-primary', text: `发放物品 #${no} 给 GUID ${guid}`,
+            onclick: async () => {
+              try {
+                await postAction({ action: 'add', guid, item_no: no, qty: 1 }, `已发放 #${no}`);
+              } catch (e) { toast(e.message, 'err'); }
+            },
+          }));
+        }
+        if (category === 'equips') {
+          extras.push(el('button', {
+            type: 'button', class: 'btn btn-sm btn-primary', text: `发装备给 GUID ${guid}`,
+            onclick: async () => {
+              try {
+                await postAction({ action: 'equip', guid, equip_no: Number(key) }, `已发放装备 #${key}`);
+              } catch (e) { toast(e.message, 'err'); }
+            },
+          }));
+        }
+      }
+      const nodes = [];
+      if (d.links && Object.keys(d.links).length) {
+        nodes.push(el('h3', { text: '关联解析（只读）' }));
+        nodes.push(el('pre', { class: 'json-box', text: JSON.stringify(d.links, null, 2) }));
+      }
+      nodes.push(el('h3', { text: '原始表记录' }));
+      nodes.push(el('pre', { class: 'json-box', text: JSON.stringify(d.data, null, 2) }));
+      openDrawer(`${category} · ${d.key}`, `来源: ${d.source}`, nodes, extras);
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
+  async function loadConsole() {
+    const res = await api('/api/audit?limit=100');
+    state.auditItems = res.data.items || [];
+    renderConsole(res.data.path);
+  }
+
+  function renderConsole(auditPath) {
+    const root = document.getElementById('view-console');
+    const head = el('div', { class: 'view-head' },
+      el('div', {},
+        el('h1', { text: '命令台与审计' }),
+        el('p', { text: '命令由实验服控制台执行，操作记录保存在 gm_audit.jsonl。网页不支持 @quit。' })
+      )
+    );
+
+    const cmdInput = el('input', {
+      type: 'text',
+      class: 'input grow mono',
+      placeholder: '输入受控命令，如 @status / @gaps / @lookup stuff_items 313001',
+    });
+    const guidInput = el('input', {
+      type: 'number',
+      class: 'input w-guid',
+      placeholder: 'GUID (可选)',
+      value: state.selectedGuid ?? '',
+    });
+    const runBtn = el('button', {
+      type: 'button',
+      class: 'btn btn-primary',
+      disabled: !state.live,
+      text: '执行命令',
+      onclick: async () => {
+        const line = cmdInput.value.trim();
+        if (!line) return;
+        try {
+          const guid = guidInput.value.trim() ? Number(guidInput.value.trim()) : null;
+          const res = await api('/api/command', {
+            method: 'POST',
+            body: JSON.stringify({ line, guid }),
+          });
+          state.lastCmdResult = res;
+          toast('命令已执行', 'ok');
+          await loadConsole();
+        } catch (e) { toast(e.message, 'err'); }
+      },
+    });
+    cmdInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !runBtn.disabled) runBtn.click(); });
+
+    const quick = ['@status', '@gaps', '@dump', '@reload tables', '@reload training'];
+    const cmdPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' }, el('h2', { text: '受控命令执行' })),
+      !state.live ? el('div', { class: 'banner mb-10', text: '离线模式无法执行服务端命令，仅可查看历史审计（如有）。' }) : null,
+      el('div', { class: 'form-row' }, cmdInput, guidInput, runBtn),
+      el('div', { class: 'chips mt-10' }, ...quick.map((cmd) =>
+        el('button', { type: 'button', class: 'chip mono', text: cmd, onclick: () => { cmdInput.value = cmd; cmdInput.focus(); } })
+      )),
+      state.lastCmdResult
+        ? el('div', { class: 'mt-12' },
+            el('div', { class: 'meta-text', text: '最近返回结果' }),
+            el('pre', { class: 'json-box mt-6', text: JSON.stringify(state.lastCmdResult, null, 2) })
+          )
+        : null
+    );
+
+    const auditPanel = el('div', { class: 'panel' },
+      el('div', { class: 'panel-head' },
+        el('h2', { text: `操作审计 (${state.auditItems.length})` }),
+        auditPath ? el('span', { class: 'mono meta-text', text: auditPath }) : null
+      ),
+      renderAuditTable(state.auditItems)
+    );
+
+    clearAndAppend(root, head, cmdPanel, auditPanel);
+  }
+
+  function buildPager(total, offset, limit, onChange) {
+    const start = total ? offset + 1 : 0;
+    const end = Math.min(total, offset + limit);
+    return el('div', { class: 'pager' },
+      el('span', { text: `显示 ${start}–${end} / 共 ${total} 条` }),
+      el('div', { class: 'gap-6' },
+        el('button', { type: 'button', class: 'btn btn-sm', disabled: offset <= 0, text: '上一页', onclick: () => onChange(Math.max(0, offset - limit)) }),
+        el('button', { type: 'button', class: 'btn btn-sm', disabled: offset + limit >= total, text: '下一页', onclick: () => onChange(offset + limit) })
+      )
+    );
+  }
+
+  async function refreshCurrentView() {
+    await loadOverview();
+    if (state.view === 'players') await loadPlayers();
+    else if (state.view === 'scenes') await loadScenes();
+    else if (state.view === 'db') await loadDb();
+    else if (state.view === 'catalog') await loadCatalog();
+    else if (state.view === 'console') await loadConsole();
+  }
+
+  function syncAutoRefresh(enabled) {
+    if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
+    if (enabled && state.live) {
+      state.autoTimer = setInterval(() => {
+        if (document.hidden) return;
+        loadOverview().catch(() => {});
+        if (state.view === 'players' && !document.activeElement.closest('#view-players')) loadPlayers().catch(() => {});
+        else if (state.view === 'scenes' && state.sceneSubtab === 'live') loadScenes().catch(() => {});
+      }, 3000);
+    }
+  }
+
+  async function boot() {
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => setView(btn.dataset.view));
+    });
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      refreshCurrentView().then(() => toast('已刷新', 'ok')).catch((e) => toast(e.message, 'err'));
+    });
+    document.getElementById('autoRefreshToggle').addEventListener('change', (ev) => {
+      syncAutoRefresh(ev.target.checked);
+    });
+    document.getElementById('drawerCloseBtn').addEventListener('click', closeDrawer);
+    document.getElementById('drawerBackdrop').addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeDrawer();
+      if (ev.key === '/' && state.view === 'catalog' && document.activeElement.tagName !== 'INPUT') {
+        const inp = document.getElementById('catalogSearchInput');
+        if (inp) { ev.preventDefault(); inp.focus(); }
+      }
+    });
+    document.getElementById('authForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const errBox = document.getElementById('authError');
+      errBox.hidden = true;
+      try {
+        const token = document.getElementById('authTokenInput').value.trim();
+        await api('/api/login', { method: 'POST', body: JSON.stringify({ token }) });
+        await initSession();
+      } catch (e) {
+        errBox.textContent = e.message;
+        errBox.hidden = false;
+      }
+    });
+    await initSession();
+  }
+
+  async function initSession() {
+    try {
+      const res = await api('/api/session');
+      state.csrf = res.csrf;
+      state.csrfHeader = res.csrf_header || 'x-gm-csrf';
+      state.live = Boolean(res.live);
+      state.mode = res.mode;
+      showShell();
+      await loadOverview();
+      // Preload player list so sidebar count stays accurate.
+      if (state.live) {
+        api('/api/players').then((p) => {
+          state.players = p.data.players || [];
+          state.playerScenes = p.data.scenes || [];
+          state.consoleFlags = p.data.console_flags || {};
+          if (state.players.length && !state.selectedGuid) state.selectedGuid = state.players[0].guid;
+          updateHeader();
+        }).catch(() => {});
+      }
+    } catch {
+      showAuthGate();
+    }
+  }
+
+  boot();
+})();
