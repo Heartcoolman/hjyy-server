@@ -180,6 +180,10 @@ async def _change(world, player, code, *, force_fall=False):
         # Never expose a new airborne body before its charge has committed.
         if not old:
             air.begin(player, tick)
+        # StateJump._change_state:149 plays fly_stand_1003. Its final descent
+        # can precede both FALL and LAND cues (:504,520). Arm only after payment.
+        if code == (STAND | JUMP | START | 3):
+            air.start_standing_return(tick)
         air.jump_state = 0 if end else code
         air.speed_limit = speed_limit
         air.glide_until = 0.0

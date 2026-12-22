@@ -23,6 +23,36 @@ def _near_ground(origin, pos):
 
 
 @dataclass(slots=True)
+class _StandingArc:
+    """Local transport allowance for a previously observed vertical return."""
+    start: tuple
+    peak: float
+    height: float
+    updated: float
+    descent_rate: float = 0.0
+
+    def record(self, height, now):
+        # Only accepted positions and server time contribute. Animation velocity
+        # is sampled by StateJump._set_speed:274, not sent as a movement speed.
+        elapsed = now - self.updated
+        self.descent_rate = max(0.0, (self.height - height) / elapsed) if elapsed > 0 else 0.0
+        if height > self.height:
+            self.peak = height
+        self.height, self.updated = height, now
+
+    def allowance(self, travel, now):
+        if self.peak <= self.start[1] or not self.descent_rate:
+            return 0.0
+        # Project the last accepted descent over the next packet interval.
+        # Bound short-interval jitter by the confirmed rise and descent over
+        # one transport burst window. Never use a client clock or land_pos.
+        window = travel.limits.burst / travel.limits.max_speed
+        confirmed = min(self.peak - self.start[1], self.peak - self.height)
+        rate = min(self.descent_rate, confirmed / window)
+        return min(travel.limits.burst, rate * max(0.0, now - travel.updated))
+
+
+@dataclass(slots=True)
 class Airborne:
     deadline: float = 0.0
     jump_state: int = 0
@@ -36,6 +66,7 @@ class Airborne:
     _last_y: float | None = None
     _stable: bool = False
     _guard_until: float = 0.0
+    _standing_arc: _StandingArc | None = None
 
     @property
     def active(self):
@@ -52,11 +83,21 @@ class Airborne:
         self._last_y = None
         return True
 
+    def start_standing_return(self, now):
+        pos = self._flight.position
+        self._standing_arc = _StandingArc(pos, pos[1], pos[1], now)
+
     def check(self, player, xyz, now):
-        """A late, in-range position must not undo a recent correction."""
+        """Reject stale heights and bound any return to the saved ground."""
         if (not self.active and not player.pending and now < self._guard_until
                 and not _near_ground(player.actor.body.position, xyz)):
             raise MoveError('stale_airborne_position')
+        arc = self._standing_arc
+        if (arc and self._lifted and not player.pending and now < self.deadline
+                and player.actor.body is self._flight and xyz[::2] == arc.start[::2]
+                and self._ground.position[1] - STABLE_HEIGHT <= xyz[1] < arc.height):
+            return arc.allowance(player.travel, now)
+        return 0.0
 
     def land(self, player, now, *, stationary=False):
         """An end event may precede or follow the final movement samples."""
@@ -75,6 +116,11 @@ class Airborne:
             return False
         pos = self._flight.position
         ground = self._ground.position
+        if self._standing_arc:
+            if pos[::2] == self._standing_arc.start[::2]:
+                self._standing_arc.record(pos[1], now)
+            else:
+                self._standing_arc = None
         if not _near_ground(ground, pos):
             self._lifted = self._lifted or pos[1] > ground[1]
             self._last_y = None
@@ -100,6 +146,7 @@ class Airborne:
         self._ground.level = self._flight.level
         player.actor.body = self._ground
         self._ground = self._flight = None
+        self._standing_arc = None
         self.deadline = 0.0
         self.on_land = True
         self.speed_limit = None

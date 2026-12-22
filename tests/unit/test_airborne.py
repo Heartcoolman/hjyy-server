@@ -24,6 +24,44 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         self.actor.body.position, self.actor.body.yaw = (x, y, 1.), 1.75
         return self.air.observe(self.player, when)
 
+    def test_vertical_return_stays_ground_bound_and_cannot_fund_horizontal_motion(self):
+        travel = self.player.travel
+
+        def check(when, y, *, x=3., speed=0.):
+            old, pos = self.actor.body.position, (x, y, 1.)
+            extra = self.air.check(self.player, pos, when)
+            travel.check(old, pos, 0., speed, when, vertical_return=extra)
+            return self.sample(when, x, y)
+
+        self.air.begin(self.player, 1.)
+        check(1.4, 6.)
+        self.air.start_standing_return(1.4)
+        for when, y in ((1.8, 10.), (2.2, 14.), (2.51, 17.), (2.66, 15.5),
+                        (2.8, 13.5), (2.95, 11.)):
+            self.assertFalse(check(when, y))
+        before = travel.updated, travel.remaining
+        for when, y, kw, reason in (
+                (3.1, 7.25, {'speed': 11}, 'speed_range'),
+                (3.1, -51., {}, 'outside_test_area'),
+                (3.1, 7.25, {'x': 3.01}, 'distance_limit'),
+                (3.1, 14., {}, 'distance_limit'),
+                (2.95, 7.25, {}, 'distance_limit'),
+                (3.1, 2., {}, 'distance_limit'),
+                (3.5, 2., {}, 'distance_limit')):
+            with self.assertRaisesRegex(MoveError, reason):
+                check(when, y, **kw)
+            self.assertEqual((travel.updated, travel.remaining), before)
+        self.assertFalse(check(3.11, 7.25))
+        self.assertEqual(travel.remaining, 0.)
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            check(3.11, 7.25, x=3.01)
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            check(3.4, 1.75)  # No credit below the original ground.
+        self.assertFalse(self.air.land(self.player, 3.35))
+        self.assertFalse(check(3.4, 2.))
+        self.assertTrue(check(3.45, 2.))
+        self.assertIs(self.actor.body, self.home)
+
     def test_early_end_waits_for_two_near_ground_samples(self):
         self.assertTrue(self.air.begin(self.player, 1))
         self.assertIsNot(self.actor.body, self.home)

@@ -17,6 +17,7 @@
 - `bag_new/stuff_func.activate_mount:1293` 对 206116 走 fake_activate_mount。普通激活按钮取 `stuff_button_config[stuff_items[no].click_button_config].button1_function=65`。缺失真实坐骑记录、特殊入口和重复永久激活均保留原道具。
 - `RideMainPlayer.get_dress_pos:95` 按深水切到水上槽。换骑、失效、进入禁骑区或不可用地形时采用先下马的保守处理。永久解锁覆盖临时解锁，同一限时道具无确证续期公式时保留实例。
 - `StateJump.__cue_jump_fly:484` 读取本人 FLY_SPD，取 `jump_cost[{school}_fast_4].fly_speed`。实表快速动作的位移检查保留原累计距离上限机制，以 `jump_operation.qg_fast*_sp_add/qg_fast_change_fly_speed` 与门派飞行速度限定空中窗口。常规走路、落地和跨图仍走原地图约束。
+- `StateJump._change_state:149` 中原地第三段 307 播放 `fly_stand_1003`，`_set_speed:274` 读取动画纵向速度，`__cue_jump_fall:504` 和 `__cue_jump_land:520` 可晚于下降位置。安卓云梦在 74 从 77.602 降至 70.135 时仍离地 8.126 米。离线服只在已扣费、确认上升后原地直降时按最近已验下降速度和服务端时间补偿距离，最多补一个突发窗口。此为本地校验策略。拒绝记录没有最后四个高度，回归测试仅用已知高度差分段验证，安卓重测前保留草稿。
 - `JumpAttr.__handle_big_jump:580` 在持续耗尽气力后 0.1 秒触发下落。登录只在 JP 为 -1 时补满并重设起算时间。未实证的离线恢复、沙地滑翔、双人轻功和飞檐走壁不启用。
 - `JumpAttr.update_new_jp:610` 的在线耗气和恢复在动作、速率变化、耗尽、回满或退出时结算。退出先按连接结束时刻结算，防止滑翔途中退出免除耗气。此为本地存档策略，离线时间不计入。写入失败时不发布新的动作或坐骑。
 - `RideMainPlayer.can_ride:113–115` 检查场景 fb_riding。临时访问不保存访问地图，断线后仍从原场景登录。本服在返回禁骑场景时把下马、速度还原和气力结算一起写入存档，保留永久坐骑及选择。原场景允许骑乘时沿用原规则。

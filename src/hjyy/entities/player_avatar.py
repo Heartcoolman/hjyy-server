@@ -90,13 +90,21 @@ async def move(session, msg):
                     raise MoveError('awaiting_position')
                 if player.pending and not info.dir.HasField('yaw'):
                     raise MoveError('arrival_direction')
-                player.air.check(player, xyz, now)
+                vertical_return = player.air.check(player, xyz, now)
                 player.travel.check(char.position, xyz, yaw, info.speed, now,
                                     arrival_yaw=char.yaw if player.pending else None,
-                                    speed_limit=player.air.speed_limit)
+                                    speed_limit=player.air.speed_limit, vertical_return=vertical_return)
         except MoveError as exc:
             session.app.counters['rejected_moves'] += 1
-            session.log('protocol', event='rejected_move', reason=str(exc),
+            detail = {}
+            if (str(exc) == 'distance_limit' and session.app.config.catalog_items
+                    and player.air.active and now >= player.travel.correct_after):
+                detail = dict(jump_state=player.air.jump_state, height=round(xyz[1], 4),
+                              horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
+                              elapsed_ms=round((now - player.travel.updated) * 1000),
+                              remaining=round(player.travel.remaining, 4),
+                              vertical_return=round(vertical_return, 4))
+            session.log('protocol', event='rejected_move', reason=str(exc), **detail,
                         entity_match=msg.entityid == session.entity.wire_id,
                         has_guid=info.HasField('guid'), guid_match=info.guid == session.entity.guid,
                         eid_match=not info.HasField('eid') or info.eid == session.entity.wire_id,

@@ -5,12 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
+from hjyy.entities import player_avatar
 from hjyy.services import mounts, qinggong, runtime
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from hjyy.sync.store import Checkpoints
+from tests.simulator.client import CHARACTER
 from tests.simulator.peer import public_fields
-from tests.simulator.protocol import apply_area_updates, read_prop
+from tests.simulator.protocol import apply_area_updates, game_frame, read_prop
 from .world_case import WorldCase
 
 JUMP, GROUND, ROLL, WATER = 355002958, 1263982498, 796547199, 347357744
@@ -168,6 +170,62 @@ class CatalogMobility(WorldCase):
             self.assertEqual(player.actor.body.position, a.xyz)
             self.assertEqual(player.air.jump_state, 0)
             await b.time_sync()
+
+    async def test_yunmeng_standing_third_jump_returns_before_and_after_land_cue(self):
+        await self.start()
+        async with self.client() as a:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                player = await self.enter(a)
+            x, y, z = a.xyz
+            start = time.monotonic()
+            clock = SimpleNamespace(monotonic=lambda: start + ms / 1000, time=time.time)
+
+            async def move(offset):
+                info = pb.PositionInfo(pos=pb.Position(x=x, y=y+offset, z=z),
+                                       dir=pb.Direction(yaw=a.yaw))
+                await a.send(game_frame(7, pb.ForwardPosInfo(entityid=a.entity.id, pos=info)))
+                await a.time_sync()
+                self.assertAlmostEqual(player.actor.body.position[1], y+offset, places=4)
+
+            # TW 63.1.1.79 Android scene 74. Replay the observed intervals and
+            # relative heights, with no optional speed, on a fresh local spawn.
+            with patch.object(player_avatar, 'time', clock), patch.object(qinggong, 'time', clock):
+                ms = 0
+                await self.jump(a, None, 305, 18)
+                ms = 10
+                await move(-.0058)
+                await a.call(GROUND, 0)
+                for ms, height in ((117, .906), (238, 2.4276), (360, 3.1143)):
+                    await move(height)
+                ms = 441
+                await self.jump(a, None, 306, 19)
+                for ms, height in ((481, 3.2666), (602, 3.7805), (723, 5.0966),
+                                   (843, 7.0954), (963, 7.6081), (1084, 7.2707)):
+                    await move(height)
+                ms = 1165
+                self.assertEqual((await self.jump(a, None, 307, 19))['JP'], 240)
+                for ms, height in ((1204, 7.4101), (1322, 9.2253), (1443, 11.4645),
+                                   (1563, 13.5347), (1683, 15.1549), (1800, 15.5934),
+                                   (1918, 15.3769), (2037, 14.7865), (2158, 13.4954),
+                                   (2278, 11.3123), (2401, 8.1262)):
+                    await move(height)
+                # Only the times survived for the rejected packets. Divide the
+                # known remaining height evenly to exercise the old 4 m limit.
+                ms = 2522
+                await move(8.1262 / 2)
+                ms = 2641
+                await move(0)
+                self.assertTrue(player.air.active)
+                await a.call(GROUND, 1)
+                ms = 2682
+                await self.jump(a, None, 1075, 19)
+                ms = 2722
+                await self.jump(a, None, 2083, 21)
+                self.assertTrue(player.air.active)
+                ms = 2761
+                await move(0)
+                self.assertFalse(player.air.active)
+                self.assertEqual(self.server.counters['rejected_moves'], 0)
 
     async def item(self, a, number):
         await self.admin.execute(f'@add {number} 1', guid=a.entity.guid)
