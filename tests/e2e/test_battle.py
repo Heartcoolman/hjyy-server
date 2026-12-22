@@ -128,6 +128,7 @@ class Battle(WorldCase):
             player = await self.enter(a)
             created = await self.visit(a, 'monster', 2104, 1)
             await self.die(a, 1, created)
+            self.assertEqual(set(player.combat.effects), {30321})
             await self.rpc(a, 'revive_inplace')
             _, _, error = await self.event(a, 'revive_error')
             self.assertEqual(error, [b'revive_inplace', 10301, {}])
@@ -143,6 +144,7 @@ class Battle(WorldCase):
             self.assertFalse(document['base']['dead_client_info'])
             self.assertFalse(list(item_entries(document[NORMAL_BAG])))
             self.assertEqual(player.combat.effects[11].duration, 8)
+            self.assertIn(30321, player.combat.effects)
             await self.rpc(a, 'revive_inplace')
             await self.rpc(a, 'revive_nearest_place')
             await a.time_sync()
@@ -155,6 +157,7 @@ class Battle(WorldCase):
         async with self.client() as again:
             player = await self.enter(again)
             self.assertTrue(player.combat.dead)
+            self.assertFalse(player.combat.effects)
             _, _, data = await self.event(again, 'sync_by_id', 10)
             self.assertEqual(data[2], [None, 0, []])
             await self.rpc(again, 'revive_nearest_place')
@@ -165,6 +168,27 @@ class Battle(WorldCase):
             self.assertEqual(attr['MP'], attr['MP_MAX'])
             self.assertEqual(data[2]['pos'], list(self.world.scene['spawn']))
             self.assertFalse(player.combat.dead)
+
+    async def test_hidden_entry_effects_follow_map_and_relogin_without_extra_packets(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.enter(a)
+            self.assertEqual(set(player.combat.effects), {31188})
+            self.assertNotIn('buffs_data', a.properties)
+            for dest, expected in ((2104, {30321}), (74, {31188}), (5, set())):
+                await self.admin.execute(f'@map {dest}', guid=a.entity.guid)
+                self.assertEqual(await a.transferred(), dest)
+                self.assertEqual(set(player.combat.effects), expected)
+                await self.arrived(a)
+                self.assertEqual(set(player.combat.effects), expected)
+                self.assertEqual(player.actor.properties.snapshot(View.STORE)['attr']['RATE_UP_FINAL'], 0)
+        await self.wait_empty()
+        async with self.client() as again:
+            player = await self.enter(again)
+            self.assertEqual(player.actor.body.spaceno, 74)
+            self.assertEqual(set(player.combat.effects), {31188})
+            self.assertNotIn('buffs_data', again.properties)
+            await again.time_sync()
 
     async def test_friendly_heal_cost_and_visible_critical_popup(self):
         await self.start()

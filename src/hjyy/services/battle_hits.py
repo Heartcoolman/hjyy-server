@@ -146,8 +146,8 @@ async def strike(world, player, targets, cast, point, now):
 
 async def _heal(world, player, ally, cast, point, now):
     src, dst, tw = player.actor, ally.actor, world.tw
-    attacker = buffs.adjust(player_attrs(src), player.combat.effects)
-    victim = buffs.adjust(player_attrs(dst), ally.combat.effects)
+    attacker = buffs.adjust(player_attrs(src), player.combat.effects, player_tw=tw)
+    victim = buffs.adjust(player_attrs(dst), ally.combat.effects, player_tw=tw)
     hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point)
     effects = player.combat.effects.copy()
     _apply(tw, effects, point, 1, 0, now, src.body.spaceno, player.combat.in_battle)
@@ -183,7 +183,7 @@ async def _strike(world, player, targets, cast, point, now):
     strikes = []
     for index, target in enumerate(targets):
         body = target.body
-        attacker = buffs.against(attrs, effects, body.point.template)
+        attacker = buffs.against(tw, attrs, effects, body.point.template)
         victim = buffs.adjust(body.attrs, body.effects)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
                         boss=body.point.template.get('base_type') == 'BOSS')
@@ -255,7 +255,7 @@ async def _monster_strike(world, player, mob, now):
     actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
     skill, point, _, delay = body.point.attack
     attacker = buffs.adjust(body.attrs, body.effects)
-    attrs = buffs.adjust(player_attrs(actor), state.effects)
+    attrs = buffs.adjust(player_attrs(actor), state.effects, player_tw=tw)
     hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point)
     hp = max(0, attrs['HP'] - hit.amount)
     effects = buffs.active(state.effects, now, actor.body.spaceno, battle=bool(hp), death=not hp)

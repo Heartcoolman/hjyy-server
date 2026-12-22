@@ -139,6 +139,9 @@ class Combat:
         self.dead = True
         player.actor.sync(sync_event('Die'), [None, False, []], observers=False)
 
+    def enter_scene(self, tw, scene):
+        self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
+
     @staticmethod
     def skills(tw, base):
         # avatar/skills.py:169,334,346 indexes slot by integer. A locked slot
@@ -175,7 +178,9 @@ class Combat:
 
         def change(state):
             if effects != self.effects:
-                state['buffs_data'] = buffs.fields(effects)
+                fields = buffs.fields(effects)
+                if fields != buffs.fields(self.effects):
+                    state['buffs_data'] = fields
             if status:
                 state['combat'] = {'in_battle': battle, 'target_id': public_target}
             if edit:

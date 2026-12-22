@@ -50,6 +50,31 @@ class BattleTables(unittest.TestCase):
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '115_1'), {}, {}, effects), 100)
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '322_1'), {}, {}, effects), 67)
 
+    def test_ship_boost_is_capped_by_the_player_graph_and_does_not_reduce_boss_hp(self):
+        ship = buffs.enter_scene({}, self.tw, 74, 1, dead=False)
+        self.assertEqual(buffs.modifier(ship, 'RATE_UP_FINAL'), 100)
+        self.assertEqual(buffs.fields(ship), buffs.fields({}))
+        for no in (81022, 81023):
+            template = self.tw.get('monsters', no)
+            self.foe = monster_attrs(self.tw, template)
+            self.assertEqual(self.foe['HP'], 600000)
+            self.fighter = dict(self.tw.get('avatar_attrs', '1_1_0'))
+            self.assertEqual(self.resolve(101, 10101, [.5] * 8).amount, 19)
+            self.fighter = buffs.against(self.tw, self.fighter, ship, template)
+            self.assertEqual(self.fighter['RATE_UP_FINAL'], 4)
+            self.assertEqual(self.resolve(101, 10101, [.5] * 8).amount, 79)
+
+    def test_scene_effects_follow_death_and_map_flags(self):
+        ship = buffs.enter_scene({}, self.tw, 74, 1, dead=False)
+        self.assertFalse(buffs.active(ship, 2, 74, battle=False, death=True))
+        self.assertFalse(buffs.enter_scene({}, self.tw, 74, 2, dead=True))
+        marker = buffs.enter_scene(ship, self.tw, 2104, 3, dead=False)
+        self.assertEqual(set(marker), {30321})
+        self.assertEqual(buffs.active(marker, 4, 2104, battle=False, death=True), marker)
+        self.assertEqual(buffs.enter_scene({}, self.tw, 2104, 3, dead=True), marker)
+        self.assertFalse(buffs.enter_scene(marker, self.tw, 5, 5, dead=False))
+        self.assertEqual(buffs.adjust(self.fighter, marker, player_tw=self.tw)['RATE_UP_FINAL'], 0)
+
     def test_point_is_bound_to_the_actual_combo(self):
         cast = Cast(self.tw.get('skill', '102_1'), self.tw.get('skill_dmg', '101_1'),
                     101, 1, 1, b'', 0)
