@@ -6,7 +6,7 @@ from random import randint
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.equipment import ATTRS, BAG, WORN
 from hjyy.sync.live import FieldError
-from . import equip_refine, equip_upgrade
+from . import equip_gems, equip_refine, equip_upgrade
 from .tables import positive
 
 
@@ -107,6 +107,7 @@ def validate(state, tw):
             expected = _entry(row, item['BASE_ATTR'])
             expected.update(equip_upgrade.saved_fields(item, tw, row))
             expected.update(equip_refine.saved_fields(item, tw, row))
+            expected.update(equip_gems.saved_fields(item, tw, row, state))
             if container is bag:
                 slot = item.get('index')
                 _require(slot in range(bag['capacity']), 'invalid_slot')
@@ -153,4 +154,7 @@ def bonuses(state, tw=None):
                         result[key] += item['BASE_ATTR'][key + '_rat'] * item['enhance_level']
             for prop, value in item.get('refine_info', {}).values():
                 result[tw.get('attr_name_consts', prop)['prop_name_en']] += value
+            for no in item.get('diamond_info', {}).values():
+                gem = tw.get('stuff_items', no)
+                result[tw.get('attr_name_consts', gem['gem_prop'])['prop_name_en']] += gem['num_prop']
     return dict(result)

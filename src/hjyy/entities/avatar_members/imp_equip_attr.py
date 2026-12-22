@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import equip_refine, equip_upgrade as upgrade
+from hjyy.services import chamber, diamonds, equip_gems, equip_refine, equip_upgrade as upgrade
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG, WORN
@@ -25,6 +25,12 @@ async def operate(session, name, args):
                                        created=session.char.created_at, in_battle=player.combat.in_battle)
         elif name == 'rpc_confirm_refine':
             err = equip_refine.confirm(draft, world.tw, *args)
+        elif name in ('rpc_take_on_diamond', 'rpc_take_off_diamond'):
+            err, extra = equip_gems.socket(draft, world.tw, *args, remove=name == 'rpc_take_off_diamond')
+        elif name in ('rpc_sym_diamond', 'rpc_quick_sym_diamond'):
+            err, info = equip_gems.combine(draft, world.tw, *args, now=int(time.time()),
+                                          quick=name == 'rpc_quick_sym_diamond')
+            extra = (info,)
         else:
             err = upgrade.enhance(draft, world.tw, *args, multi=name.endswith('_multi'))
             # EquipEnhance:441–456. No fortune bonus without an evidenced active benefit.
@@ -35,12 +41,18 @@ async def operate(session, name, args):
                 state[BAG], state[WORN] = draft[BAG], draft[WORN]
                 if 'gold' in draft['base']:
                     state['base']['gold'] = draft['base']['gold']
+                if name == 'rpc_quick_sym_diamond':
+                    state[chamber.BOOK] = draft[chamber.BOOK]
                 # Preserve transient metadata on partially consumed stacks.
-                old, new = state[NORMAL_BAG], draft[NORMAL_BAG]
-                for key in old.keys() - new.keys():
-                    del old[key]
-                for key, stack in item_entries(new):
-                    old[key]['wrap_count'] = stack['wrap_count']
+                for root in (NORMAL_BAG, diamonds.BAG):
+                    old, new = state[root], draft[root]
+                    for key in old.keys() - new.keys():
+                        del old[key]
+                    for key, stack in item_entries(new):
+                        if key in old:
+                            old[key]['wrap_count'] = stack['wrap_count']
+                        else:
+                            old[key] = stack
                 return name.encode('ascii')
 
             receipt = await world.change_locked(player, uuid4().hex, save)
@@ -48,7 +60,9 @@ async def operate(session, name, args):
             if receipt:
                 await world.flush_owner(player)
             action = upgrade.FAILED if err else upgrade.SUCCEED
-            await session.reply(name + '_back', action, err, *extra)
+            # imp_equip_attr:66,81 refresh the required list on errcode == SUCCEED.
+            code = upgrade.SUCCEED if not err and name.endswith('_diamond') else err
+            await session.reply(name + '_back', action, code, *extra)
         if receipt:
             await session.app.db.delivered(receipt)
 
@@ -56,4 +70,6 @@ async def operate(session, name, args):
 ROUTES = {name: Method(operate, (arity,), 'catalog') for name, arity in (
     ('rpc_enhance_equip', 3), ('rpc_enhance_equip_multi', 3),
     ('rpc_refine_equip', 5), ('rpc_confirm_refine', 3),
+    ('rpc_take_on_diamond', 3), ('rpc_take_off_diamond', 2),
+    ('rpc_sym_diamond', 3), ('rpc_quick_sym_diamond', 4),
 )}
