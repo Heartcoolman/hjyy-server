@@ -13,7 +13,7 @@
 - 玩家死亡将零生命和 `base.dead_client_info` 一起持久化。重登入保留死亡，避免恢复为满血。
 - `revive_inplace` 从背包扣除 `dead_revive[1].i_revive_item`，按表恢复生命、内力和无敌时间。
 - `revive_nearest_place` 读取本场景出生点。两种复活只接受死亡角色，重复请求不再消耗。
-- 关键依据为 `combat_net_info(2)`、`skill_helper`、`hit_server`、`sync_die`、`dead_page_new`、`revive_consts`。
+- `state_die.py:30` 和 `player_other/sync_die.py:24` 先读死亡事件第三项。按 `fushen_dead_net_info.py:8`、`net_info_base.py:11,17,25`，未附身也应为 baby_id、pos、yaw 三个空串；传空列表会在 OPEN_DEAD_UI 前越界。
 - 序章的 15238、15256、15244、50607、15248 各按任务表的 special_monsters_world、pos、yaw 与 live_time 投放。
 - monster/task.py:14 的 task_data.task_id 绑定任务实例，序章无刷点 serial_id，沿用客户端缺省值 0。
 - task_checker.py:146 以 kill_special_monsters_num[怪物编号] 判定进度，重登只恢复未击杀者。

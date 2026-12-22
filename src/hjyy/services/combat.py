@@ -112,6 +112,13 @@ async def dismount(world, player):
         await dismount_locked(world, player)
 
 
+def avatar_death(hit=None):
+    # state_die.enter and player_other/sync_die.die both deserialize
+    # FushenDeadInfo before continuing. InfoBase indexes all three slots
+    # even when baby_id is empty (no possession).
+    return [hit, False, [b'', b'', b'']]
+
+
 @dataclass
 class Combat:
     last_tid: int = 0
@@ -136,7 +143,7 @@ class Combat:
 
     def restore_death(self, player):
         self.dead = True
-        player.actor.sync(sync_event('Die'), [None, False, []], observers=False)
+        player.actor.sync(sync_event('Die'), avatar_death(), observers=False)
 
     def enter_scene(self, tw, scene):
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
