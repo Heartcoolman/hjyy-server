@@ -818,6 +818,35 @@
         "sha256": "8910c18818b4be5fc346a52546caa45c401af43ee344f0f51c5d34bdab21999f",
         "file_sha256": "a9d810d17eed37b8a720bf348943f89682bcfef0a67edbc85bbaa0fff54a7f87"
       }
+    },
+    "tw-typed-equip-team-links": {
+      "refine_hudong": {
+        "source_ref": "HD/bin_table/index192#148",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 34,
+        "bytes": 3227,
+        "sha256": "1cdb08c6d85fb81a42700819fbe31024940e873a4a8ea63e78839bf0577eaf6d",
+        "file_sha256": "1d2185d2c6ce9462629d3a28cd810f4c1d1e7d31b9d842aa6cfb29cf7a8787d7"
+      },
+      "jewel_type_level": {
+        "source_ref": "HD/bin_table/index204#158",
+        "key_type": "str",
+        "row_count": 298,
+        "col_count": 2,
+        "bytes": 21452,
+        "sha256": "df255a488c178a3137faa99bb273e27916340abcf4679f702b520beaaa047573",
+        "file_sha256": "83cb62c14315e4ec489d247c2f0f481b113bd2bd14c0d0bf80e92cad1fdaa8ad"
+      },
+      "play_index": {
+        "source_ref": "HD/bin_table/index163#76",
+        "key_type": "int",
+        "row_count": 549,
+        "col_count": 121,
+        "bytes": 533218,
+        "sha256": "f6c8903887d34842c16b13f4a62d21a5e5d4682a6d570446b99556c191cd835f",
+        "file_sha256": "409d470c6abbe1bd154adff7a8ee6329452511cab86ccf5729cdfb020437924f"
+      }
     }
   }
 }
