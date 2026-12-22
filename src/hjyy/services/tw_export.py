@@ -178,9 +178,9 @@ def _checked(entry):
     return rows
 
 
-# A catalog startup touches 28 tables before gameplay. Keep a full generation
+# The catalog now reads more than 48 tables at login. Keep a full generation
 # hot across isolated servers. Entry includes both file stamps and digests.
-_cached = lru_cache(maxsize=48)(_checked)
+_cached = lru_cache(maxsize=160)(_checked)
 
 
 def catalog_files(root=EXPORT, *, extra=None, m2=False):

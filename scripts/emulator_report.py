@@ -12,6 +12,7 @@ TRAVEL_LOGS = LOGS.parents[1] / 'm1d-server/logs'
 TOUR_LOGS = LOGS.parents[1] / 'm1g-server/logs'
 PEER_FIELDS = {'base.level', 'base.school', 'base.nickname', 'base.body_type',
                'equip_views.hide_weapon'}
+CATALOG_VITALS = {'attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE'}
 ALLOWED_PEER_FIELDS = PEER_FIELDS | {
     'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
 }
@@ -94,7 +95,7 @@ def world_report(directory, session=None):
     result['unhandled'] = sorted(methods.values(), key=lambda x: (-x['calls_at_least'], x['index']))
     live, events, changed = set(), Counter(), Counter()
     timeline, anomalies = [], []
-    peers, previous = {}, {}
+    peers, previous, catalog = {}, {}, set()
     for record in selected('world.jsonl'):
         action = record['event']
         key = record['epoch'], record['observer'], record['target']
@@ -107,14 +108,23 @@ def world_report(directory, session=None):
                 peer['events'].append(dict(event=action, distance=record.get('distance')))
                 previous.pop(key, None)
             if action == 'create':
-                if (not PEER_FIELDS <= set(record.get('fields', [])) <= ALLOWED_PEER_FIELDS
-                        or record.get('alive_marker') is not True):
+                fields = set(record.get('fields', []))
+                catalog.discard(key)
+                if record.get('catalog_vitals') is True:
+                    catalog.add(key)
+                    good = (PEER_FIELDS | CATALOG_VITALS <= fields <= ALLOWED_PEER_FIELDS | CATALOG_VITALS
+                            and 'alive_marker' not in record)
+                else:
+                    good = (PEER_FIELDS <= fields <= ALLOWED_PEER_FIELDS
+                            and record.get('alive_marker') is True)
+                if not good:
                     peer['field_issues'].append('unexpected_snapshot')
             if action == 'update':
                 fields = set(record.get('fields', []))
-                if not fields or not fields <= ALLOWED_PEER_FIELDS:
+                allowed = ALLOWED_PEER_FIELDS | CATALOG_VITALS if key in catalog else ALLOWED_PEER_FIELDS
+                if not fields or not fields <= allowed:
                     peer['field_issues'].append('unexpected_update')
-                peer['updates'].extend(sorted(fields & ALLOWED_PEER_FIELDS))
+                peer['updates'].extend(sorted(fields & allowed))
             if action == 'position':
                 if key not in live:
                     anomalies.append('position_without_create')

@@ -5,6 +5,7 @@ from .protocol import read_area_fields, require
 NOTICES = {8: pb.AoiInfo, 9: pb.AoiGuid, 10: pb.AoiProp, 12: pb.AreaCreateEntityMsg}
 PUBLIC = {'base': {'nickname', 'level', 'school', 'body_type'},
           'equip_views': {'hide_weapon'}}
+VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'}
 
 
 def worn_views(views):
@@ -50,7 +51,7 @@ def apply_outfit(equip, item):
     return 'EquipView' if key.isdecimal() else key
 
 
-def public_fields(items, *, initial, outfit=None):
+def public_fields(items, *, initial, outfit=None, catalog=False):
     """Fail closed on unexpected paths. Return names only, never log the values."""
     fields = set()
     for item in items:
@@ -64,6 +65,24 @@ def public_fields(items, *, initial, outfit=None):
             root, leaves = path[0], {key: value}
         else:
             root, leaves = key, value
+        if catalog and root == 'jingmai_data':
+            require(initial and not path and leaves == {
+                no: {'ID': no, 'No': no, 'points': {}, 'lines': {}} for no in range(1, 11)},
+                'unexpected peer meridian data')
+            require('jingmai_data' not in fields, 'duplicate meridian data')
+            fields.add('jingmai_data')
+            continue
+        if catalog and root == 'attr':
+            require(type(leaves) is dict and leaves and leaves.keys() <= VITALS
+                    and all(type(value) is int and 0 <= value < 2**31 for value in leaves.values()),
+                    'unexpected peer attributes')
+            if initial:
+                require(not path and leaves.keys() == VITALS and leaves['HP'] <= leaves['HP_MAX']
+                        and leaves['HP_MAX'] and leaves['QINGGONG_VALUE'], 'invalid peer vitals')
+            for child in leaves:
+                require('attr.' + child not in fields, 'duplicate peer vitality')
+                fields.add('attr.' + child)
+            continue
         if root == 'attr':
             require(initial and not path and leaves == {'HP': 1, 'HP_MAX': 1},
                     'actual health on a public connection')
@@ -87,8 +106,9 @@ def public_fields(items, *, initial, outfit=None):
     if outfit is not None:
         catalog_views(outfit)
     if initial:
-        require(fields - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
-                {'alive'} | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
+        health = {'attr.' + name for name in VITALS} if catalog else {'alive'}
+        require(fields - {'equip_views.dress_views', 'equip_views.dress_pos', 'jingmai_data'} ==
+                health | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
     return sorted(fields)
 
@@ -122,7 +142,7 @@ class PeerView:
             fields = []
             if packet.name == b'Avatar':
                 equip = read_area_fields(packet.props.props).get('equip_views', {})
-                fields = public_fields(packet.props.props, initial=True)
+                fields = public_fields(packet.props.props, initial=True, catalog='dress_pos' in equip)
                 if 'dress_pos' in equip:
                     self.outfits[guid] = equip
             self.announced.remove(guid)
@@ -141,4 +161,5 @@ class PeerView:
         require(packet.guid in self.present and self.present[packet.guid][0] == b'Avatar',
                 'update for an absent peer')
         return dict(event='peer_update', guid=packet.guid,
-                    fields=public_fields(packet.props, initial=False, outfit=self.outfits.get(packet.guid)))
+                    fields=public_fields(packet.props, initial=False, outfit=self.outfits.get(packet.guid),
+                                         catalog=packet.guid in self.outfits))
