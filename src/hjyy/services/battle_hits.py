@@ -272,7 +272,7 @@ async def _monster_strike(world, player, mob, now):
                                                     killer_id=mob.entity.wire_id)
 
     receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
-                                 target=None if hp else b'', edit=hurt)
+                                 target=None if hp else b'', manual=None if hp else False, edit=hurt)
     body.next_attack, body.sequence = now + delay, body.sequence + 1
     # combat_net_info.SyncSkillBeginInfo: no client arbiter owns a server hit.
     mob.sync(sync_event('ServerSkill'), [body.sequence, skill['id'], body.yaw,

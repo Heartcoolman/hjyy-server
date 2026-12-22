@@ -109,6 +109,9 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **mobility.ROOTS,
+    'gameplay_opening': Rule(dict, PRIVATE | KEEP, children={
+        'has_open': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
+    }),
     item_settings.DATA: Rule(dict, PRIVATE | KEEP, children={
         key: Rule(kind, PRIVATE | KEEP) for group in item_settings.FIELDS.values()
         for key, kind in zip(group, item_settings.TYPES, strict=True)
@@ -154,7 +157,7 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'combat', 'buffs_data', 'skills', 'guides', equipment.BAG, equipment.WORN,
+                'combat', 'buffs_data', 'skills', 'guides', 'gameplay_opening', equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
