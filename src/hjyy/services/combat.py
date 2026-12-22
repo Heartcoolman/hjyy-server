@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from hjyy.sync.schema import View
-from . import battle_effects as buffs
+from . import battle_effects as buffs, skill_panel
 from .battle_math import elements, player_attrs, within
 from .monsters import refresh
 from .movement import movement_delivery
@@ -33,11 +33,6 @@ def mana_cost(growth, skill, attrs, effects):
     cost *= 1 + attrs.get('RATE_UP_MP', 0)
     cost *= 1 + buffs.modifier(effects, 'vam_mp_reduce')
     return max(0, math.ceil(cost))
-
-
-def _panel(tw, school):
-    return sorted((slot, row) for (sid, slot), row in tw.rows['skill_panel'].items()
-                  if sid == school and row['id'] == (school, slot) and row['school_id'] == sid)
 
 
 def visible(world, player, eid):
@@ -128,6 +123,7 @@ class Combat:
     effects: dict = field(default_factory=dict)
     dead: bool = False
     in_battle: bool = False
+    manual_epoch: int | None = None
     target: bytes = b''
     cast: Cast | None = None
 
@@ -150,7 +146,7 @@ class Combat:
         school = base['school']
         slots = []
         result = {'slot': slots}
-        for slot, panel in _panel(tw, school):
+        for slot, panel in skill_panel.rows(tw, school):
             if slot != len(slots):
                 break
             no = panel['default_skill']
@@ -164,14 +160,18 @@ class Combat:
                 no = row.get('combo')
         return result
 
-    async def commit(self, world, player, *, effects=None, battle=None, target=None,
+    async def commit(self, world, player, *, effects=None, battle=None, target=None, manual=None,
                      edit=None, operation=None):
         """Project session changes in the same revision as a debit, heal or kill."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
         target = self.target if target is None else target
+        # combat_service.py:507 clears the local button mode on world load.
+        if manual is None:
+            manual = self.manual_epoch == player.view.epoch
+        epoch = player.view.epoch if manual else None
         status = battle != self.in_battle or target != self.target
-        if effects == self.effects and not status and not edit:
+        if effects == self.effects and not status and self.manual_epoch == epoch and not edit:
             return
 
         public_target = _public_target(player, target)
@@ -182,13 +182,16 @@ class Combat:
                 if fields != buffs.fields(self.effects):
                     state['buffs_data'] = fields
             if status:
-                state['combat'] = {'in_battle': battle, 'target_id': public_target}
+                state.setdefault('combat', {}).update(in_battle=battle, target_id=public_target)
+            if self.manual_epoch != epoch:
+                state.setdefault('combat', {})['in_manual_battle'] = manual
             if edit:
                 edit(state)
             return b'combat'
 
         receipt = await world.change_locked(player, operation or uuid4().hex, change)
         self.effects, self.in_battle, self.target = effects, battle, target
+        self.manual_epoch = epoch
         return receipt
 
     def start_cd(self, value, now):
@@ -247,8 +250,7 @@ class Combat:
                 return 'invalid_roll'
             target, growth, cost = b'', None, 0  # rpc_server_jump_cost_by_roll owns QP.
         else:
-            panel = next((item for slot, item in _panel(tw, school)
-                          if item['default_skill'] == main), None)
+            panel = skill_panel.native(tw, school, main)
             replacements = {}
             for effect in self.effects.values():
                 pairs = effect.row.get('skill_replace', ())
@@ -269,8 +271,10 @@ class Combat:
                 return 'cooldown'
             skills = actor.properties.snapshot_root('skills', View.OWNER)
             learned = skills.get(main, {}).get('_level')
-            if not positive(learned):
+            if not positive(learned) or main not in skills['slot']:
                 return 'unlearned_skill'
+            if actor.body.level < tw.get('skill_panel', (school, skills['slot'].index(main)))['level']:
+                return 'locked_skill'
             growth = tw.get('skill_dmg', f'{main}_{learned}')
             attrs = player_attrs(actor)
             cost = mana_cost(growth, skills[main], attrs, self.effects) if no != self.combo else 0

@@ -1,7 +1,7 @@
 """TW stable equipment, skill and level contributions to the player formula."""
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment
+from . import equipment, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -71,8 +71,8 @@ def enhance(state, tw, request, *, quick=False):
     for no in ids:
         if no not in skills or no not in skills['slot']:
             return CANNOT_ENHANCE
-        panel = tw.get('skill_panel', (base['school'], skills['slot'].index(no)))
-        if panel['default_skill'] != no or not panel.get('xiuwei_weight'):
+        panel = skill_panel.native(tw, base['school'], no)
+        if not panel or not panel.get('xiuwei_weight'):
             return CANNOT_ENHANCE
         if not _unlocked(tw, base, panel):
             return LEVEL_TOO_LOW
@@ -104,9 +104,11 @@ def enhance(state, tw, request, *, quick=False):
 
 
 def _skill_inputs(tw, base, skills):
-    for slot, no in enumerate(skills['slot']):
+    # Hotbar order never changes the skill's native level gate or score weight.
+    for slot in range(len(skills['slot'])):
         panel = tw.get('skill_panel', (base['school'], slot))
-        if no != panel['default_skill'] or no not in skills:
+        no = panel['default_skill']
+        if no not in skills or no not in skills['slot']:
             raise FieldError(('skills', 'slot'), 'unexpected_skill')
         weight = panel.get('xiuwei_weight')
         if weight and _unlocked(tw, base, panel):
@@ -119,7 +121,8 @@ def initialize(state, tw):
     base = state['base']
     default = Combat.skills(tw, base)
     skills = state.setdefault('skills', default)
-    if skills.keys() != default.keys() or skills['slot'] != default['slot']:
+    if (skills.keys() != default.keys() or
+            skill_panel.slot_error(tw, base, default['slot'], skills['slot'], restoring=True)):
         raise FieldError(('skills',), 'unexpected_panel')
     for no, item in skills.items():
         if no == 'slot':
