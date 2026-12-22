@@ -149,7 +149,9 @@ def _checked(entry):
     return rows
 
 
-_cached = lru_cache(maxsize=20)(_checked)
+# A catalog startup touches 28 tables before gameplay. Keep a full generation
+# hot across isolated servers. Entry includes both file stamps and digests.
+_cached = lru_cache(maxsize=48)(_checked)
 
 
 def catalog_files(root=EXPORT, *, extra=None):
