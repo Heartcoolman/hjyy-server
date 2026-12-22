@@ -31,6 +31,7 @@ LOCAL_NPC = ROOT / 'runtime/HJYY-Dev/tw-typed-local-npc'
 CORE_ATTRS = ROOT / 'runtime/HJYY-Dev/tw-typed-core-attrs'
 ADVENTURE = ROOT / 'runtime/HJYY-Dev/tw-typed-adventure'
 ADVENTURE_LINKS = ROOT / 'runtime/HJYY-Dev/tw-typed-adventure-links'
+COLLISION = ROOT / 'runtime/HJYY-Dev/tw-typed-collision'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -40,7 +41,8 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                DIALOGS: 4,
                LOCAL_NPC: 4,
                CORE_ATTRS: 1,
-               ADVENTURE: 4, ADVENTURE_LINKS: 3}
+               ADVENTURE: 4, ADVENTURE_LINKS: 3,
+               COLLISION: 1}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)

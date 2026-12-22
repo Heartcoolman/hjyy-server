@@ -550,6 +550,17 @@
         "file_sha256": "23321a3de91309ef4ada39a684563d66e7f9e6591163ec4b348e9738b73f08f0",
         "source": "pyc_static:columns_index_table"
       }
+    },
+    "tw-typed-collision": {
+      "model": {
+        "source_ref": "HD/bin_table/index202#0",
+        "key_type": "int",
+        "row_count": 9028,
+        "col_count": 183,
+        "bytes": 4588862,
+        "sha256": "8ab6f3a905bb5367a0a1abdc7c5d0f7e4767d18e8959c6b249d39f274a3120a6",
+        "file_sha256": "328d83ae10d636de004a747a96ba92b47e465bd259735d99e3771ed30c77580d"
+      }
     }
   }
 }
