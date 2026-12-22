@@ -1,4 +1,8 @@
-# 台服 63.1.1.79 装备养成（server-only draft）
+# 台服 63.1.1.79 装备养成
+
+独立安卓实测武器单次及批量强化、发冠强化、无材料提示、普通洗练预览和替换、宝石镶嵌、取下、替换、普通和快速合成。实验角色材料与部分铜钱由本地控制台补充。重启后武器保留强化等级、宝石和洗练预览。强化和镶嵌后的修为、最高修为与属性见看板。
+
+元素攻击影响角色属性与修为。战斗缺少门派元素系数，暂时只结算已核实的伤害项，见[战斗契约](tw_combat.md)。
 
 - `gameplay_opening_rule` 2、4、6 分别为强化 22 级、镶嵌 35 级、洗练 39 级。仅接受本角色装备包或穿戴栏的实例。材料、铜钱、装备数据和人物属性由同一角色事务提交，成功后先发属性再回执。
 - `equip_attr_service.py:434–457`、`equip_new/equip_enhance.py:714–746` 调用 `rpc_enhance_equip(ID,No,count)` 或 `rpc_enhance_equip_multi(ID,[[No,count],…],1)`。`imp_equip_attr.py:20–37` 同名加 `_back`，传 action、errcode、bonus_value 三个整数。`equip_attr_consts.py:50–75` 定义成功 112026、失败 112027 及各类错误。
