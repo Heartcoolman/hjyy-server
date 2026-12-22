@@ -123,6 +123,7 @@ def changed_fields(message):
             name = part.svalue
             if (not name.isascii() or not name
                     or path == ['guides'] and name not in (b'capacity', b'count')
+                    or path in (['team', 'players_base'], ['team', 'apply_data']) and name != b'ids'
                     or len(name) == 24 and all(c in b'0123456789abcdef' for c in name)):
                 path.append('item')
             else:
@@ -133,7 +134,7 @@ def changed_fields(message):
             for child in prop.dict.item:
                 field = child.name.svalue.decode('ascii')
                 yield 'equip_views.' + ('EquipView' if field.isdecimal() else field)
-        elif path[0] in ('jump', 'mount', 'mounts_data', 'attr', 'combat', 'buffs_data'):
+        elif path[0] in ('jump', 'mount', 'mounts_data', 'attr', 'combat', 'buffs_data', 'team'):
             if len(path) > 1:
                 yield '.'.join(path[:2])
             else:

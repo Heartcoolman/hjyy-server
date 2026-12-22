@@ -189,6 +189,10 @@ class Chat:
             raise ValueError('unknown_target')
         (self._blocks.add if enabled else self._blocks.discard)((pid, target))
 
+    def blocked_pair(self, first, second):
+        """The same owner-loaded blacklist governs direct invitations."""
+        return (first, second) in self._blocks or (second, first) in self._blocks
+
     def _allowed(self, sender, recipient, channel, instance, axis):
         if (recipient.pid, sender) in self._blocks:
             return False

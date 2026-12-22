@@ -15,6 +15,7 @@ from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldEr
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
+from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict
 from . import adventure, friends, task_collection
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
@@ -36,6 +37,7 @@ from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
 from .tw_data import ChatPrice, TwData
 from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems
+from .teams import Teams
 from .visibility import Actor, Stationary, Visibility
 from .visits import Visits
 from .wardrobe import Wardrobe
@@ -90,6 +92,7 @@ class World:
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)
+        self.teams = Teams(self)
         self.chat = None
         self.friends_lock = asyncio.Lock()
         self._reload_lock = asyncio.Lock()
@@ -140,7 +143,7 @@ class World:
                          'chamber_items', 'chamber_limit_modes', 'chamber_parent_types', 'chamber_setting',
                          'chamber_type_items', 'chamber_types_name', 'stuff_item_no_to_type',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule', 'guider_section',
-                         'guider_task'):
+                         'guider_task', 'team_data', 'team_task', 'team_target_require', 'play_index'):
                 if not tw.rows.get(name):
                     raise TableError(name, reason='missing_catalog')
             if tw.rows['equip_views'].keys() != tw.rows['equip_views_keys'].keys():
@@ -303,6 +306,7 @@ class World:
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
                     growth.initialize(data, tw)
+                    data['team'] = empty_team()
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
                     now = time.time()
@@ -425,6 +429,8 @@ class World:
         key = player.actor.guid
         self.chat.remember(player.session.char.id)
         self.players[key] = player
+        if self.app.config.catalog_items:
+            self.teams.online(player)
         player.task = asyncio.create_task(self._watch(player), name=f'world-view-{key}')
 
     def candidates(self, scene_id=None, *, simulator=None):
@@ -474,6 +480,7 @@ class World:
                                 await adventure.expire_locked(self, player)
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
+                            await self.teams.tick_locked(player)
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
         except (ConnectionError, TimeoutError):
@@ -487,6 +494,8 @@ class World:
         player = self.players.pop(session.entity.guid, None)
         if player is None:
             return
+        if self.app.config.catalog_items:
+            self.teams.offline(player)
         ended = time.time()
         player.task.cancel()
         await asyncio.gather(player.task, return_exceptions=True)

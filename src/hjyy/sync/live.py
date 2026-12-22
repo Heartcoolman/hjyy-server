@@ -5,7 +5,7 @@ from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import adventure, battle, equipment, growth, guides, mobility, recovery
+from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from .nested import child_writes
 from .tw_permissions import empty_plans
 from .schema import Rule, View
@@ -127,6 +127,7 @@ CATALOG = replace(LIVE, children={
     'attr': growth.PUBLIC_ATTRS,
     'guides': guides.GUIDES,
     'adventure': adventure.ADVENTURE,
+    'team': teams.TEAM,
 })
 NPC = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
@@ -166,8 +167,8 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'diamond_stuffs_data', 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening',
-                equipment.BAG, equipment.WORN,
+                'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team',
+                'diamond_stuffs_data', equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
