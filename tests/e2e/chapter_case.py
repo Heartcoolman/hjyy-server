@@ -45,13 +45,20 @@ class ChapterCase(WorldCase):
                          [key, {'task_no': no}, code, list(fields)])
 
     async def completed(self, c, key, no):
-        shown = (await self.delta(c))['tasks_data']
+        terminal = await self.delta(c)
+        self.assertEqual(terminal['tasks_finish_map'][no], 1)
+        shown = terminal['tasks_data']
         self.assertEqual(shown[key.decode()]['state'], 4)
         self.assertEqual(shown['current_task_id'][0], key)
         await self.notice(c, key, no, 7970005)
-        result = await self.delta(c)
+        # A bulk fixture may also finish unrelated intermediate tasks.
+        packet = await c.expect(10, pb.AoiProp)
+        self.assertEqual(packet.guid, c.entity.guid)
+        self.assertFalse(any(len(p.path) == 1 and p.path[0].svalue == b'tasks_finish_map'
+                             and p.name.ivalue == no for p in packet.props))
+        result = apply_area_updates(c.properties, packet.props)
         self.assertNotIn(key.decode(), result['tasks_data'])
-        return result
+        return terminal | result
 
     async def finish(self, c, no, post):
         key = self.tid(c, no)

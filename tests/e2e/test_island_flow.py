@@ -3,6 +3,7 @@ import asyncio
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
+from hjyy.protocol.entity_id import new_id
 from hjyy.services.task_items import item_entries
 from hjyy.sync.equipment import BAG
 from tests.simulator.client import CHARACTER
@@ -110,6 +111,14 @@ class IslandFlow(ChapterCase):
             await self.approach(c)
             await self.mark(c, 15403, 'finish_task_position', 'finish_target_position')
             await self.finish(c, 15403, 15404)
+            local = dict(npc_id=self.server.codec.wire(new_id()), npc_no=15227)
+            revision = player.actor.properties.revision
+            for name in ('chat_with_npc_begin', 'chat_with_npc_end'):
+                await self.call(c, name, local)
+                await c.time_sync()
+                self.assertIsNone(player.view.dialog_npc)
+                self.assertEqual(player.actor.properties.revision, revision)
+            await self.blocked(c, 15404, 10)
             await self.mark(c, 15404, 'finish_npc_dialog', 'finish_dialog')
             await self.first_battle(c, player)
             key = self.tid(c, 15405)

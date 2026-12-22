@@ -370,10 +370,11 @@ class CatalogItems(WorldCase):
                 await a.call(finish, tid.encode())
                 shown = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 self.assertEqual(shown['tasks_data'][tid]['state'], 4)
+                completed[number] = 1
+                self.assertEqual(shown['tasks_finish_map'], completed)
                 await self.task_event(a, tid, 7970005, number)
                 fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
-                completed[number] = 1
-                self.assertEqual(fields['tasks_finish_map'], completed)
+                self.assertNotIn('tasks_finish_map', fields)
                 await self.task_rpc(a, 'finish_task_back', 1, 0, {'task_no': number}, tid.encode())
                 if number == 15229:
                     self.assertNotIn('gold', fields.get('base', {}))

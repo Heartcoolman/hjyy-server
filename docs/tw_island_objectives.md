@@ -1,4 +1,6 @@
-# 沧海任务目标（台服 63.1.1.79，server-only draft）
+# 沧海任务目标（台服 63.1.1.79，独立安卓已验）
+
+独立安卓 A 在 15402 读完信后退出，两端重启保留已读标记，点击任务直接开始独白。15403 自动寻路过桥先记进区，再记到点。15404 触发六句对话，随后进入 15405。任务结束时的本地人物显隐另见 [沧海初章战斗](tw_island_combat.md)。
 
 - `tasks[15400..15405]` 仅供沧海门派 6 在场景 23 推进。15400 要看结束动画 15400，15401 在油纸包处触发 515104。后者的 pre_task_dialogs 属于接取，不是交付。
 - 15402 的 letter_no=259。普通信件用 `task_letters[259].type=3` 取 `task_letters_template[3]` 的信纸。`state_open_letter.py:25–61` 与 `task_letter.py:235–240,325–330` 在关闭信件时执行回调。`TaskService.finish_open_letter:1746–1755` 向服务端发送 finish_task_open_letter(tid)，编号 1511240764。
