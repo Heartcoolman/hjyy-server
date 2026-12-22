@@ -1,11 +1,12 @@
-"""Ordinary TW stacks. Server slots are one-based, unlike projected item.index."""
+"""TW stacks. Server slots are one-based, unlike projected item.index."""
 from uuid import uuid4
 
 from hjyy.sync import equipment
 from hjyy.sync.live import FieldError
+from . import diamonds
 from .chapter import instance_key
 from .movement import movement_delivery
-from .tables import positive
+from .tables import TableError, positive
 from .task_items import BAG, NORMAL_BAG, item_entries
 
 # common/consts/stuff_consts.py:7–10,257–270,286–298.
@@ -18,7 +19,7 @@ OK, BAD_COUNT, BAD_TYPE, BAD_INPUT, BAD_ID, BAD_ITEM = 0, 105077, 105093, 105094
 # to a separate bag. Never redirect a request for an empty tab to normal items.
 _EXTRA_TABS = {
     3167: 'shenbing_stuffs_data', 3168: 'dragon_diamond_stuffs_data',
-    303: 'diamond_stuffs_data', 3190: 'canbing_stuffs_data', 3192: 'mold_stuffs_data',
+    3190: 'canbing_stuffs_data', 3192: 'mold_stuffs_data',
     341: 'identity_stuffs_data', -1: 'homeworld_stuffs_data', 3102: 'activity_stuffs_data',
     384: 'offline_work_stuffs_data', 3130: 'hj_stuffs_data', 375: 'mentor_stuffs_data',
     3118: 'saodang_fuben_stuffs_data', 32: 'secret_book_stuffs_data',
@@ -54,7 +55,7 @@ def relocate(state, items, source, target, *, split=None, merge=False):
         _require(positive(split) and split < src['wrap_count'], 'invalid_quantity')
         new = uuid4().hex[:24]
         _require(not any(new in state.get(name, {}) for name in (
-            NORMAL_BAG, BAG, equipment.BAG, equipment.WORN)), 'instance_conflict')
+            NORMAL_BAG, BAG, diamonds.BAG, equipment.BAG, equipment.WORN)), 'instance_conflict')
         bag[new] = dict(src, index=target, wrap_count=split)
         src['wrap_count'] -= split
     elif merge:
@@ -113,15 +114,23 @@ def _combine(bag, items, pairs):
 
 def organize(state, items, ids):
     """StuffService.force_wrap_stuff:1468 sends all owned IDs for one number."""
-    bag = state[NORMAL_BAG]
-    if type(ids) is not list or not 2 <= len(ids) <= bag['capacity']:
+    capacity = max(state[NORMAL_BAG]['capacity'], state.get(diamonds.BAG, {}).get('capacity', 0))
+    if type(ids) is not list or not 2 <= len(ids) <= capacity:
         return BAD_COUNT
     keys = {instance_key(raw) for raw in ids}
-    if (None in keys or not keys <= bag.keys()
-            or any(keys & state.get(name, {}).keys() for name in (BAG, equipment.BAG, equipment.WORN))):
+    roots = (NORMAL_BAG, diamonds.BAG, BAG, equipment.BAG, equipment.WORN)
+    found = [name for name in roots if keys & state.get(name, {}).keys()]
+    if None in keys or len(found) != 1 or found[0] not in (NORMAL_BAG, diamonds.BAG):
         return BAD_ID
+    bag = state[found[0]]
+    if not keys <= bag.keys():
+        return BAD_ID
+    if len(ids) > bag['capacity']:
+        return BAD_COUNT
     if len(keys) != len(ids):
         return BAD_INPUT
+    if found[0] == diamonds.BAG:
+        items = diamonds.DiamondItems.load(items.data)
     no = bag[next(iter(keys))]['No']
     pairs = [(key, stack) for key, stack in _ordered(bag) if stack['No'] == no]
     if keys != {key for key, _ in pairs} or items.limits(no)[0] < 2:
@@ -141,10 +150,20 @@ def compact(state, items, kind):
         for key in _EXTRA_TABS[kind].split('.'):
             extra = extra.get(key, {})
         return OK if type(extra) is dict and not (extra.keys() - {'capacity'}) else BAD_TYPE
-    if kind not in (ORDINARY, EQUIPMENT, TASK):
-        return BAD_TYPE
-    bag = state[{ORDINARY: NORMAL_BAG, EQUIPMENT: equipment.BAG, TASK: BAG}[kind]]
-    if kind == ORDINARY:
+    if kind == diamonds.KIND:
+        bag = state.get(diamonds.BAG, {})
+        if type(bag) is dict and not bag.keys() - {'capacity'}:
+            return OK
+        items = diamonds.DiamondItems.load(items.data)
+        try:
+            items.validate_inventory(state)
+        except (FieldError, TableError):
+            return BAD_TYPE
+    else:
+        if kind not in (ORDINARY, EQUIPMENT, TASK):
+            return BAD_TYPE
+        bag = state[{ORDINARY: NORMAL_BAG, EQUIPMENT: equipment.BAG, TASK: BAG}[kind]]
+    if kind in (ORDINARY, diamonds.KIND):
         _combine(bag, items, _ordered(bag))
     for index, (_, item) in enumerate(_ordered(bag), start=int(kind != EQUIPMENT)):
         item['index'] = index

@@ -20,6 +20,7 @@ from . import adventure, task_collection
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
+from .diamonds import DiamondItems
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chamber import refresh_chamber
@@ -75,6 +76,7 @@ class _TableSet:
     chat_limits: tuple[int, int]
     task_items: TaskItems | None
     normal_items: NormalItems | None
+    diamond_items: DiamondItems | None
     limits: Limits | None
 
 
@@ -115,6 +117,7 @@ class World:
         tariff = tw.chat_price() if config.chat_tariff else None
         task_items = TaskItems.load(tw) if config.catalog_items else None
         normal_items = NormalItems.load(tw) if config.catalog_items else None
+        diamond_items = DiamondItems.load(tw) if config.catalog_items else None
         if config.catalog_items:
             verify_catalog(CATALOG, tw)
             growth.check_tables(tw)
@@ -142,7 +145,7 @@ class World:
                 raise TableError('equip_views_keys', reason='view_ids')
         limits = Limits.from_row(tables.get('movement', number)) if config.travel_checks else None
         return _TableSet(config, tables, scenes, tw, tariff, tw.chat_limits(), task_items,
-                         normal_items, limits)
+                         normal_items, diamond_items, limits)
 
     def reload_tables(self):
         """Synchronous startup or offline check. Live consoles use refresh_tables."""
@@ -173,7 +176,8 @@ class World:
             if (tariff != self.chat_tariff or tables.schools != self.tables.schools
                     or candidate.chat_limits != self.chat.limits
                     or task_items and (task_items.slots != self.task_items.slots
-                                       or normal_items.slots != self.normal_items.slots)):
+                                       or normal_items.slots != self.normal_items.slots
+                                       or candidate.diamond_items.slots != self.diamond_items.slots)):
                 raise TableError('facts', reason='players_in_scene')
             if limits != self.limits:
                 raise TableError('movement', scene['id'], reason='players_in_scene')
@@ -214,6 +218,7 @@ class World:
         self.chat.space_cooldown = tw.space_cooldown if config.catalog_items and tariff else None
         self.tw, self.chat_tariff = tw, tariff
         self.task_items, self.normal_items = task_items, normal_items
+        self.diamond_items = candidate.diamond_items
         self.scenes, self.outfits, self.gameplay = scenes, outfits, gameplay
         self.opening = opening
         self.limits = limits
@@ -276,6 +281,7 @@ class World:
             wardrobe = (self.wardrobe if session.is_simulator
                         and not self.app.config.exported_world else None)
             ordinary, tasks, tw = self.normal_items, self.task_items, self.tw
+            diamonds = self.diamond_items
 
             schema = CATALOG if ordinary is not None else LIVE
 
@@ -284,6 +290,7 @@ class World:
                     wardrobe.restore(data)
                 if ordinary is not None:
                     ordinary.initialize(data)
+                    diamonds.initialize(data)
                     equipment.initialize(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
@@ -498,6 +505,7 @@ class World:
         if self.app.config.catalog_items:
             guides.validate(state, self.tw)
             item_settings.validate(state, self.tw)
+            self.diamond_items.validate_inventory(state)
         if BAG in state:
             if self.task_items is None:
                 raise FieldError((BAG,), 'catalog_required')
