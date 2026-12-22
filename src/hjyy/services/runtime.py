@@ -16,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment, growth, mounts, qinggong, recovery
+from . import equipment, growth, guides, mounts, qinggong, recovery
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -48,6 +48,7 @@ class Player:
     task: asyncio.Task | None = None
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
+    guide_progress: guides.Progress = field(default_factory=guides.Progress)
 
     @property
     def actor(self):
@@ -126,7 +127,8 @@ class World:
                          'mount_stuffs', 'ride_data', 'riding_mode_data', 'stuff_button_config',
                          'skill_panel', 'skill', 'avatar_skill_base', 'operation_config', 'buffs',
                          'npcshop_items', 'npcshop_open_time', 'refresh_config',
-                         'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
+                         'gameplay_opening_btn_rule', 'gameplay_opening_rule', 'guider_section',
+                         'guider_task'):
                 if not tw.rows.get(name):
                     raise TableError(name, reason='missing_catalog')
             if tw.rows['equip_views'].keys() != tw.rows['equip_views_keys'].keys():
@@ -281,6 +283,8 @@ class World:
                     now = time.time()
                     qinggong.initialize(data, tw, now)
                     mounts.initialize(data, tw, char.spaceno, int(now))
+                    if self.app.config.auto_chapter:
+                        data.setdefault('guides', guides.empty_bag())
 
                 # Keep a failed migration from committing a checkpoint that
                 # can no longer be opened with the previous server.
@@ -449,6 +453,8 @@ class World:
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)
+        if self.app.config.catalog_items:
+            guides.validate(state, self.tw)
         if BAG in state:
             if self.task_items is None:
                 raise FieldError((BAG,), 'catalog_required')

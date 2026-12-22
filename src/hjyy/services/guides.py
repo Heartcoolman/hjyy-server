@@ -1,0 +1,193 @@
+"""TW 63.1.1.79 mobile guides, verified offline. Server-only draft.
+
+* avatar/guide.py:19–61, common/container/{item,bag}.py and
+  engine/common/IdManager.py:18–22: GuideTask.No is the section number. The
+  Bag key and ID are the same Base64 ObjectId. Bag.add charges wrap_size=1.
+  The start helper takes kwargs. Server clock and current level for its
+  begin fields are inferred. finish_time follows DateTimeManager.now.
+* guider_manager.py:139,194,201,304,541 checks the inclusive period_range,
+  level bounds, previous section, task state, school and world. The local
+  camera setting can hide 72 on one client; it is not a server completion.
+  UI widgets and local events are client-only. They never grant task credit.
+* Guider.pre_exec_task:727 reports start at the first step, then step(True).
+  Guider.end_task:774 reports finish at end_mark BEFORE step(False).
+  GuiderService:43–73 reads only completed sections on reconnect. Step
+  cursors are per session, outside the saved bag. No implicit skip or grant.
+* imp_guide.py:11 receives guide_finish_back(Int). Local ordering sends
+  this after the owner update. Confirm it on the Android client.
+"""
+from dataclasses import dataclass, field
+
+from hjyy.protocol.entity_id import IdCodec, new_id
+from hjyy.sync.guides import FIELDS, GUIDES
+from hjyy.sync.live import FieldError
+
+# common/container/bag.py:20. Tasks in this Bag never stack.
+CAPACITY = 1000
+_IDS = IdCodec('base64')
+# GuiderManager.TASK_STATE_TO_STATE and avatar/tasks.py Task.STATE_*.
+_TASK_STATES = {2: 2, 3: 3, 4: 4, 5: 4, 8: 4}
+START, STEP, FINISH = 'guide_start', 'guide_process_step', 'guide_finish'
+
+
+class GuideError(ValueError):
+    """A bounded rejection label. Never echo a supplied argument or instance key."""
+
+
+@dataclass(slots=True)
+class Progress:
+    epoch: int = 0
+    expected: dict[int, int] = field(default_factory=dict)
+    active: tuple[int, int] | None = None
+
+    def for_epoch(self, epoch):
+        if self.epoch != epoch:
+            return Progress(epoch)
+        return Progress(epoch, self.expected.copy(), self.active)
+
+
+def empty_bag():
+    return dict(capacity=CAPACITY, count=0)
+
+
+def _records(bag):
+    return (v for key, v in bag.items() if key not in FIELDS)
+
+
+def _section(tw, no):
+    if type(no) is not int:
+        raise GuideError('invalid_section')
+    section = tw.rows['guider_section'].get(no)
+    if not section or section.get('id') != no or len(section.get('period_range', ())) != 2:
+        raise GuideError('invalid_section')
+    first, last = section['period_range']
+    tasks = tw.rows['guider_task']
+    # GuiderSection:139 indexes by range. The period column is not always
+    # equal to section.id. Some unavailable sections have no exported steps.
+    if (first > last or not all(tasks.get(step, {}).get('id') == step
+                                for step in range(first, last + 1))
+            or not any(tasks[step].get('end_mark') for step in range(first, last + 1))):
+        raise GuideError('missing_steps')
+    return section
+
+
+def validate(state, tw):
+    if 'guides' not in state:
+        return
+    bag = state['guides']
+    try:
+        GUIDES.validate(bag)
+    except ValueError:
+        raise FieldError(('guides',), 'invalid_bag') from None
+    if (bag.get('capacity') != CAPACITY or bag.get('count') != len(bag) - len(FIELDS)
+            or not 0 <= bag['count'] <= CAPACITY):
+        raise FieldError(('guides',), 'invalid_count')
+    seen = set()
+    for key, item in bag.items():
+        if key in FIELDS:
+            continue
+        if (item.keys() != GUIDES.item.children.keys() or item['ID'] != key
+                or item['No'] in seen or item['begin_time'] <= 0
+                or not 1 <= item['begin_role_level'] <= 255
+                or (item['finish_time'] < item['begin_time'] if item['is_finished']
+                    else item['finish_time'] != 0)):
+            raise FieldError(('guides',), 'invalid_guide')
+        try:
+            _section(tw, item['No'])
+        except GuideError as exc:
+            raise FieldError(('guides', 'No'), str(exc)) from None
+        seen.add(item['No'])
+
+
+def _eligible(state, tw, scene, section, task, dead):
+    level = state['base']['level']
+    if not section.get('level_lowerbound', 0) <= level <= section.get('level_upperbound', 999):
+        raise GuideError('level')
+    # Offline accounts do not attest a distribution channel.
+    if section.get('if_official'):
+        raise GuideError('channel')
+    previous = section.get('pre_finished_guide')
+    if previous:
+        # Guider.create_section_list omits sections above their upper bound.
+        # is_section_finished then allows progression without awarding them.
+        prerequisite = _section(tw, previous)
+        if level <= prerequisite.get('level_upperbound', 999) and not any(
+                v['No'] == previous and v['is_finished'] for v in _records(state.get('guides', {}))):
+            raise GuideError('prerequisite')
+    if task.get('school') and state['base']['school'] not in task['school']:
+        raise GuideError('school')
+    if dead and not task.get('trigger_interface'):
+        raise GuideError('dead')
+    if task.get('world_no') and scene not in task['world_no']:
+        raise GuideError('scene')
+    if task.get('activate_mode') == 7 and state.get('jump', {}).get('InWater'):
+        raise GuideError('in_water')
+    no = task.get('related_task_id')
+    if no:
+        required = task.get('related_task_state')
+        item = next((v for v in state['tasks_data'].values()
+                     if isinstance(v, dict) and v.get('No') == no), None)
+        if item:
+            if item['state'] not in _TASK_STATES or _TASK_STATES[item['state']] != required:
+                raise GuideError('task_state')
+        else:
+            finished = no in state['tasks_finish_map']
+            if required == 3 or required == 4 and not finished or required == 2 and finished:
+                raise GuideError('task_state')
+
+
+def apply(state, tw, scene, progress, name, args, now, *, dead=False):
+    """Apply to detached session and character copies. Return whether the Bag changed."""
+    if name not in (START, STEP, FINISH) or len(args) != (3 if name == STEP else 1):
+        raise GuideError('invalid_request')
+    no = args[0]
+    section = _section(tw, no)
+    first, last = section['period_range']
+    steps = tw.rows['guider_task']
+    bag = state.get('guides', {})
+    item = next((v for v in _records(bag) if v['No'] == no), None)
+    if item and item['is_finished']:
+        # Includes the expected final step(False) after guide_finish.
+        return False
+    if name == START:
+        _eligible(state, tw, scene, section, steps[first], dead)
+        if item is None:
+            bag = state.setdefault('guides', empty_bag())
+            key = _IDS.text(new_id())
+            if key in bag or bag['count'] >= bag['capacity']:
+                raise GuideError('cannot_insert')
+            bag[key] = dict(ID=key, No=no, is_finished=False, begin_time=float(now),
+                            begin_role_level=state['base']['level'], finish_time=0.0)
+            bag['count'] += 1
+        # on_guider_end(err) clears the client's task without sending
+        # completion. Switching back to an unfinished section works too.
+        if progress.active and progress.active[0] != no:
+            progress.active = None
+        progress.expected.setdefault(no, first)
+        return item is None
+    if item is None or no not in progress.expected:
+        raise GuideError('not_started')
+    expected = progress.expected[no]
+    if name == STEP:
+        _, step, start = args
+        if (type(step) is not int or step != expected or not first <= step <= last
+                or type(start) is not int or start not in (0, 1)):
+            raise GuideError('invalid_step')
+        if start:
+            _eligible(state, tw, scene, section, steps[step], dead)
+            if progress.active not in (None, (no, step)):
+                raise GuideError('step_busy')
+            progress.active = (no, step)
+        else:
+            if progress.active != (no, step) or steps[step].get('end_mark'):
+                raise GuideError('invalid_step_end')
+            progress.active = None
+            progress.expected[no] += 1
+        return False
+    if (name != FINISH or progress.active != (no, expected)
+            or not steps[expected].get('end_mark')):
+        raise GuideError('premature_finish')
+    item.update(is_finished=True, finish_time=max(item['begin_time'], float(now)))
+    progress.active = None
+    del progress.expected[no]
+    return True
