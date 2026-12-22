@@ -232,3 +232,38 @@ class Prologue(WorldCase):
                 with self.assertRaises(ValueError):
                     await self.admin.execute('@chapter offer 19080', guid=c.entity.guid)
             await self.wait_empty()
+
+    async def test_validated_chapter_exit_uses_the_archived_position_once(self):
+        from hjyy.services import chapter, chapter_rules
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as c:
+                player = await self.enter(c)
+                guid = player.actor.guid
+
+                def prepare(state):
+                    chain = chapter_rules.route(self.world.tw, state['base']['school'])
+                    state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(15246)], True)
+                    chapter._start(state[chapter.TASKS], 15246)
+                    return b'prepared'
+
+                await self.world.change(guid, 'test.exit', prepare)
+                await self.delta(c)
+                key = self.tid(c, 15246)
+                expected_yaw = player.actor.body.yaw
+                for _ in range(2):
+                    await self.call(c, 'finish_task', key)
+                xyz, yaw = await c.correction()
+                expected = self.world.tw.get('tasks', 15246)['finish_space_position']
+                for a, b in zip(xyz, expected, strict=True):
+                    self.assertAlmostEqual(a, b, places=4)
+                self.assertAlmostEqual(yaw, expected_yaw, places=4)
+                await self.delta(c)
+                await self.notice(c, key, 15246, 7970005)
+                await self.packet(c, 'finish_task_back')
+                await self.notice(c, self.tid(c, 15247), 15247, 7970002)
+                if 2 in self.world.tw.get('tasks', 15247).get('animation_type', ()):
+                    await self.packet(c, 'task_play_fetch_animation')
+                await c.time_sync()
+                self.assertEqual(player.actor.body.position, expected)
+            await self.wait_empty()

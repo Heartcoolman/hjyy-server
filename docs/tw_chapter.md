@@ -6,3 +6,4 @@
 - `LocalNpcManager:191–208,501` 在客户端创建本人的事件目标，`npc_interaction:253–263` 交互后只发 try_finish_task_event(tid)。匹配事件号、场景、位置和本人未完成目标。`NpcManager:20,405–423` 默认交互半径为 5，`binary_event_npc:31–38` 将完成状态读作 0 或 1，`imp_tasks:349–356` 回传成功位、错误码、实例号和 task_no。未将客户端本地物体复制为全服人物。
 - `misc:818–831` 区分接取、完成和滑动对话。滑动对话按触发区事件打开，不假定还要发送 finish_npc_dialog。`task_const:347–348` 区分任务结束动画 1 和接取动画 2。客户端 `TaskService:1318–1328` 上报结束回调。
 - 奖励按任务行读取 gold、exp、reward_stuffs_no/num 和按门派排列的 reward_stuff_by_school_no/num。15252 发 315000、316001 各 30，15237 和 15240 给华山 101172、103172、104172。15250 的 rewards[112094] 只给固定物品 3391049 一件。只支持核实过的固定奖励，整次交付失败回滚。
+- 50606、15246 的 `finish_space_no=74` 和 `finish_space_position` 指向同一张地图内的两个剧情位置。按 Avatar:131 和 PlayerAvatar:247 的 `on_transform_updated(pos, yaw)` 回调执行。表中没有方向值，沿用角色完成时朝向。角色提交任务后才移动，不能由请求指定坐标。
