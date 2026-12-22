@@ -2,6 +2,7 @@
 import time
 from uuid import uuid4
 
+from hjyy.services import dyeing
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError
 from hjyy.services.task_items import BAG, NORMAL_BAG
@@ -37,8 +38,9 @@ def _apply(outfits, state, name, args, now):
     if type(nos) is not list or type(source) is not int or source != 0:
         raise OutfitError('unsupported_request')
     off = name == 'rpc_take_off_equip_view'
-    equip['dress_views'] = outfits.plan(state['base'], equip['has_views'], equip['dress_views'],
+    equip['dress_views'] = outfits.plan(state['base'], equip['has_views'], outfits.slots(state),
                                         nos, take_off=off)
+    dyeing.refresh(outfits.tw, state)
     return dict(event=2, errcode=0, data=dict(type=2 if off else 1, No=nos, from_type=source))
 
 

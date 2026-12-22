@@ -24,7 +24,7 @@ from .chapter import validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
-from .outfits import Outfits
+from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .shop import refresh_shop
 from .movement import Limits, MoveError, Travel, movement_delivery
@@ -114,6 +114,7 @@ class World:
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
+                         'cloth_color', 'cloth_color_plan_cost', 'cloth2_color', 'cloth3_color', 'part_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
                          'equips', 'equip_type_name',
                          'skill_panel', 'skill', 'avatar_skill_base', 'operation_config', 'buffs',
@@ -455,7 +456,7 @@ class World:
             previous = player.actor.body.level
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked)
-            except TariffRejected:
+            except (TariffRejected, OutfitError):
                 raise
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)

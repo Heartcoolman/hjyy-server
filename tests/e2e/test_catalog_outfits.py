@@ -120,3 +120,94 @@ class CatalogOutfits(WorldCase):
                 await self.enter(a)
                 self.assertEqual(a.properties['equip_views']['dress_pos'], {'3747': 1})
             await self.wait_empty()
+
+    async def test_dye_weapon_material_guard_observer_rewear_and_restart(self):
+        self.config = replace(self.config, catalog_items=True)
+        async with Server(self.config) as server:
+            self.attach(server)
+            def rpc(name):
+                return server.rpc_catalog.get(name).index
+
+            async with self.client() as a, self.client() as b:
+                owner, _ = await self.pair(a, b)
+                b.public_outfit = dict(hide_weapon=0, dress_views={}, dress_pos={})
+                guid = owner.actor.guid
+
+                async def grant(no, amount):
+                    await self.admin.execute(f'@add {no} {amount}', guid=guid)
+                    bag = (await self.update(a))[NORMAL_BAG]
+                    return next(v for _, v in item_entries(bag) if v['No'] == no)
+
+                for no, view in ((202095, 176), (203043, 177)):
+                    item = await grant(no, 1)
+                    await a.call(rpc('rpc_use_stuff'), item['ID'])
+                    await self.update(a)
+                    await self.event(a, 1, No=view, first_active=1)
+                await a.call(rpc('rpc_dress_equip_view'), [176, 177], 0)
+                await self.update(a)
+                await self.update(b)
+                await self.event(a, 2, type=1, No=[176, 177], from_type=0)
+                show = rpc('rpc_equip_view_hide_weapon')
+                await a.call(show, 1)
+                for who in (a, b):
+                    self.assertEqual((await self.update(who))['equip_views']['hide_weapon'], 1)
+                packet = await a.expect(11, pb.AreaMessage)
+                self.assertEqual(packet.method.index, rpc('rpc_equip_view_hide_weapon_back'))
+                self.assertEqual(read_prop(packet.param), [0])
+                dye = rpc('rpc_equip_view_dyeing')
+                values = [.25, .75, .75]
+                await grant(366003, 10)
+                rev = owner.actor.properties.revision
+                for args in ((176, 0, [0, 0, 0]), (176, 1, values), (176, 0, [1, 2, 0]),
+                             (176, 0, [1, 0]), (175, 0, values), (176, -1, values)):
+                    await a.call(dye, *args)
+                await a.call(show, 2)
+                await a.time_sync()
+                self.assertEqual(owner.actor.properties.revision, rev)
+                await a.call(dye, 176, 0, values)
+                fields = await self.update(a)
+                self.assertEqual(fields[NORMAL_BAG]['count'], 0)
+                own = fields['equip_views']
+                self.assertEqual(own['dyeing'][176]['dyeing_plan_cost'], [10])
+                await self.event(a, 9, view_no=176)
+                public = (await self.update(b))['equip_views']
+                catalog_views(public)
+                self.assertEqual(own['176'], public['176'])
+                self.assertEqual(public['176']['dyeing_color'], [118, 167, 0])
+                self.assertEqual(len(public['176']['dyeing_param']), 13)
+                for name, kind in (('rpc_take_off_equip_view', 2), ('rpc_dress_equip_view', 1)):
+                    await a.call(rpc(name), [176], 0)
+                    await self.update(a)
+                    await self.event(a, 2, type=kind, No=[176], from_type=0)
+                    view = (await self.update(b))['equip_views']
+                    catalog_views(view)
+                    self.assertEqual('176' in view, kind == 1)
+                self.assertEqual(view, public)
+                price = self.world.tw.get('cloth_color_plan_cost', 2)['price']
+                def seed(draft):
+                    draft['base']['gold'] = price
+                    return b'fixture'
+                await self.world.change(guid, 'test.plan.budget', seed)
+                await self.update(a)
+                await a.call(rpc('rpc_unlock_dyeing_plan'), 176, 1)
+                self.assertEqual((await self.update(a))['base']['gold'], 0)
+                await self.event(a, 7, view_no=176)
+                for idx in (1, 0):
+                    await a.call(rpc('rpc_use_dyeing_plan'), 176, idx)
+                    own = (await self.update(a))['equip_views']
+                    await self.event(a, 8, view_no=176)
+                    view = (await self.update(b))['equip_views']
+                    catalog_views(view)
+                    self.assertEqual('dyeing_param' in view['176'], idx == 0)
+            await self.wait_empty()
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a, self.client() as b:
+                await self.enter(a)
+                self.assertEqual(a.properties['equip_views'], own)
+                await self.enter(b, 2)
+                await self.appears(a, b)
+                seen = (await self.appears(b, a))['equip_views']
+                self.assertEqual(seen, public)
+                catalog_views(seen)
+            await self.wait_empty()

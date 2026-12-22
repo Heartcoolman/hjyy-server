@@ -69,7 +69,9 @@ class OutfitTests(unittest.TestCase):
         self.assertEqual(self.catalog.suit(217, base=self.huashan), (481, 482))
         self.assertEqual(self.catalog.suit(217, base=self.yunmeng), (483, 484))
         self.reject('unverified_preview', self.huashan, {481, 482}, {}, [481, 482])
-        self.reject('unsupported_slot', {'school': 2, 'body_type': 1}, {4}, {}, [4])
+        self.assertEqual(self.catalog.plan({'school': 2, 'body_type': 1}, {4}, {}, [4]),
+                         {4: {'index': 4}})
+        self.reject('ineligible', {'school': 2, 'body_type': 1}, {177}, {}, [177])
         self.reject('unverified_item', self.huashan, {317}, {}, [317])
         for number in (1593, 1632):
             self.assertIn(number, self.tw.rows['cloth3_color'])

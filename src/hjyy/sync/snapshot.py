@@ -38,8 +38,12 @@ def outfit_fields(fields):
         return fields
     worn = equip['dress_views']
     wire = dict(equip, dress_views={str(item['index']): no for no, item in worn.items()})
-    for no in worn:
-        wire[str(no)] = dict(ID=str(no), No=no)
+    for no, item in worn.items():
+        wire[str(no)] = entry = dict(ID=str(no), No=no)
+        if 'dyeing_param' in item:
+            param = item['dyeing_param']
+            entry.update(dyeing_param=param['meshes'] + param['transform'],
+                         dyeing_color=item['dyeing_color'])
     # attach_view._dress_pos_set:455 reads a position by str(view_no).
     wire['dress_pos'] = {str(no): pos for no, pos in equip['dress_pos'].items()
                          if 'has_views' in equip or no in worn}
