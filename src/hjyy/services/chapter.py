@@ -198,6 +198,22 @@ def _inside(tw, row, xyz):
     return abs(xyz[1] - y) <= height and math.hypot(xyz[0] - x, xyz[2] - z) <= radius
 
 
+def material_updates(props, delivery):
+    """imp_tasks.task_event_from_server:390–391 refreshes the mini task panel
+    after get_normal_stuffs_data (mini_task_util:542) can see updated counts.
+    Insert and hand-in already send their own, more specific notifications.
+    """
+    if delivery.audience.view is not View.OWNER or not any(
+            change.path[0] == TASKS for change in delivery.delta):
+        return
+    before = props.previous_root(delivery, TASKS) or {}
+    for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
+        key = 'normal_stuffs_num'
+        if (tid in before and item['No'] == side.NUMBER and item['state'] == DOING
+                and not item.get(side.HANDED) and before[tid].get(key) != item.get(key)):
+            yield tid, {'task_no': side.NUMBER}, MODIFY, [key]
+
+
 def completed_updates(props, delivery):
     """Retire a visible task while the UI can still read the item and its type.
 
