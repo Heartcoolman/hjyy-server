@@ -20,6 +20,7 @@ from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chapter import TASKS, validate_offer
+from .chat_contract import JINGMAI_PLANS
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
@@ -285,7 +286,12 @@ class World:
         # Opaque appearance is attached only to the verified owner's login.
         props.props.extend(assignments({'appearance': char.appearance}))
         if self.app.config.catalog_items:
-            props.props.extend(assignments({'skills': Combat.skills(self.tw, restored['base'])}))
+            # avatar/jingmai.py:106-125. The profile popup reads plan.points
+            # on the viewer. Empty plans grant no active points or bonuses.
+            props.props.extend(assignments({
+                'skills': Combat.skills(self.tw, restored['base']),
+                'jingmai_data': {n: dict(ID=n, points={}, lines={}) for n in JINGMAI_PLANS},
+            }))
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
             props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None

@@ -180,11 +180,20 @@ def inventory(*, full=True):
 
 
 def social_contract():
-    """Collect indirect RPCs omitted by the direct-call catalog, plus friends[1]."""
+    """Collect indirect friend RPCs and tables read when opening a player card."""
     path = CLIENT + 'service/friend/friend_service.py'
     with reader() as source:
         module = pyc_tool.convert_code_to_std27(source.load_module_code(path))
-        table = BinTableReader(source).read_table('friends')
+        tables = BinTableReader(source)
+        table = tables.read_table('friends')
+        # CommonPopPlayerInfo:2229 -> JingmaiService:82-94,274 checks
+        # the viewer's own plan before deciding which actions to display.
+        graph = tables.read_table('jingmai_graph')
+        plans = tables.read_table('jingmai_data')
+        ids = {row['jingmai_plan_id'] for _, row in graph['rows']}
+        if (not ids or ids != {k for k, _ in plans['rows']}
+                or any(k != row['jingmai_id'] for k, row in plans['rows'])):
+            raise ValueError('unverified jingmai plans')
     cls, = (c for c in module.consts if getattr(c, 'name', None) == b'FriendService')
     calls, forward = {}, None
     for method in cls.consts:
@@ -213,6 +222,7 @@ def social_contract():
               'stranger_send_message_cd', 'outline_send_message_cd')
     row = dict(table['rows'])[1]
     return dict(build=standard.BUILD, module=path, forward_line=forward, c2s=calls,
+                jingmai=dict(plans=sorted(ids), sources=[plans['source_ref'], graph['source_ref']]),
                 source=table['source_ref'], friends_1={k: row[k] for k in fields})
 
 

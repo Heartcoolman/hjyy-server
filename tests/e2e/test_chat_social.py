@@ -43,6 +43,10 @@ class Social(WorldCase):
                     await b.check_version()
                     await b.authenticate_identity(android_identity(self.config.users[1]))
                     await b.enter(await b.create('清月'))
+                    plans = b.properties['jingmai_data']
+                    self.assertEqual(set(plans), set(range(1, 11)))
+                    for key, plan in plans.items():
+                        self.assertEqual(plan, dict(ID=key, points={}, lines={}))
                     bid, guid = b.entity.id, b.entity.guid
                     for viewer in (a, b):
                         await self.admin.execute(f"@lv {FRIENDS['stranger_send_message_lv_limit']}",

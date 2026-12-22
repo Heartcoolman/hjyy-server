@@ -6,10 +6,11 @@ from types import MappingProxyType
 from hjyy.config import ROOT
 
 _raw = (ROOT / 'data/tw_social.json').read_bytes()
-if sha256(_raw).hexdigest() != 'cdbf6f9253b133cbaac5e3e6c414e91dc253cf30a14d9506b50a613bf9902b5b':
+if sha256(_raw).hexdigest() != '3f333694e4a188099464d4bdd5eff2e4485ec6ab1abadf66b4418de2b325b926':
     raise ValueError('Changed TW social evidence')
 _source = json.loads(_raw)
 FRIENDS = MappingProxyType(_source['friends_1'])
+JINGMAI_PLANS = tuple(_source['jingmai']['plans'])
 # FriendService.call_server_with_hostnum:207 forwards just (pid, hostnum).
 # The direct-call catalog doesn't see the name passed through the local wrapper.
 INDIRECT = frozenset(_source['c2s'])
