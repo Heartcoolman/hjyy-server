@@ -148,6 +148,12 @@ class Properties:
         if cursor.pending is None or delivery != cursor.pending:
             raise ValueError('Stale or changed delivery')
 
+    def previous_root(self, delivery: Delivery, name):
+        """Use this viewer's last sent projection, even across coalesced commits."""
+        self.check_pending(delivery)
+        visible = self._cursor(delivery.audience).visible
+        return deepcopy(visible.get(name)) if visible is not None else None
+
     def sent(self, delivery: Delivery):
         """Call only after the ordered writer succeeds. This is not a client ACK."""
         self.check_pending(delivery)

@@ -5,14 +5,25 @@ from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from scripts.emulator_report import world_report
-from tests.simulator.peer import catalog_views
+from tests.simulator.peer import apply_outfit, catalog_views
 from tests.simulator.protocol import read_area_fields, read_prop
 from .world_case import WorldCase
 
 
 class CatalogOutfits(WorldCase):
     async def update(self, viewer):
-        return read_area_fields((await viewer.expect(10, pb.AoiProp)).props)
+        packet = await viewer.expect(10, pb.AoiProp)
+        fields = read_area_fields([p for p in packet.props if not p.path])
+        self.assertNotIn('equip_views', fields)
+        for prop in packet.props:
+            if prop.path:
+                if packet.guid == viewer.entity.guid:
+                    equip = viewer.properties['equip_views']
+                else:
+                    equip = viewer.public_outfit
+                apply_outfit(equip, prop)
+                fields['equip_views'] = dict(equip)
+        return fields
 
     async def event(self, client, event, **data):
         packet = await client.expect(11, pb.AreaMessage)
@@ -27,6 +38,7 @@ class CatalogOutfits(WorldCase):
                               ('rpc_use_stuff', 'rpc_dress_equip_view', 'rpc_take_off_equip_view')]
             async with self.client() as a, self.client() as b:
                 owner, peer = await self.pair(a, b)
+                b.public_outfit = dict(hide_weapon=0, dress_views={}, dress_pos={})
                 guid = owner.actor.guid
                 await self.admin.execute('@add 201043 1', guid=guid)
                 (_, item), = item_entries((await self.update(a))[NORMAL_BAG])
@@ -67,6 +79,7 @@ class CatalogOutfits(WorldCase):
                 await self.enter(b, 2)
                 await self.appears(a, b)
                 self.assertEqual((await self.appears(b, a))['equip_views'], public)
+                b.public_outfit = public.copy()
                 await a.call(off, [175], 0)
                 bare = dict(hide_weapon=0, dress_views={}, dress_pos={})
                 self.assertEqual(await self.update(a), {'equip_views': dict(bare, has_views=deadlines)})
@@ -83,6 +96,7 @@ class CatalogOutfits(WorldCase):
 
             async with self.client() as a, self.client() as b:
                 owner, _ = await self.pair(a, b)
+                b.public_outfit = dict(hide_weapon=0, dress_views={}, dress_pos={})
                 await self.admin.execute('@add 205924 1', guid=owner.actor.guid)
                 (_, item), = item_entries((await self.update(a))[NORMAL_BAG])
                 await a.call(index('rpc_use_stuff'), item['ID'])
@@ -101,6 +115,7 @@ class CatalogOutfits(WorldCase):
                     for viewer in (a, b):
                         equip = (await self.update(viewer))['equip_views']
                         self.assertEqual(equip['dress_pos'], {'3747': pos})
+                        self.assertEqual(equip['3747'], dict(ID=b'3747', No=3747))
                     await self.event(a, 34, view_no=3747, pos=pos, is_offset=0)
             await self.wait_empty()
         async with Server(self.config) as server:

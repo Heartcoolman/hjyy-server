@@ -179,6 +179,29 @@ LEAF_UPDATES = frozenset({('attr', 'HP'), ('base', 'level'), ('base', 'gold'),
                           ('equip_views', 'hide_weapon')})
 
 
+def _outfit_updates(before, after):
+    # view.on_data_event_EquipView:1222 and EquipFunctionHandler:75 react
+    # to item insert/delete, not a replacement of the whole container.
+    old, new = (outfit_fields({'equip_views': e})['equip_views'] for e in (before, after))
+    # AttachView._on_change_view:281 only listens for insert/delete.
+    # Reinsert a moved item after publishing the new dress_pos map.
+    moved = {k for k in old.keys() & new.keys() if k.isdecimal()
+             and old['dress_pos'].get(k) != new['dress_pos'].get(k)}
+    changed = {k: v for k, v in new.items() if old.get(k) != v or k in moved}
+    # TW libGame.so 0x147f190 and 0x147f664: oper 4 deletes the map
+    # key and dispatches on_setattr(key, old, None). 2 leaves stale models.
+    for key in sorted((old.keys() - new.keys()) | moved):
+        if not key.isdecimal():
+            raise FieldError(('equip_views',), 'deleted_wardrobe_field')
+        item = pb.PropItem(oper=4)
+        item.name.svalue = key.encode('ascii')
+        item.path.add(svalue=b'equip_views')
+        yield item
+    for item in assignments(changed):
+        item.path.add(svalue=b'equip_views')
+        yield item
+
+
 def replacements(state, batch):
     """Preserve client bindings on known scalar fields. Other edits are grouped
     by root and replace the corresponding view, including typed empty maps.
@@ -194,7 +217,9 @@ def replacements(state, batch):
     for key, edits in roots.items():
         if key not in view:
             raise FieldError((key,), 'deleted_root')
-        if all(c.op is Op.SET and c.path in LEAF_UPDATES for c in edits):
+        if key == 'equip_views' and 'dress_pos' in view[key]:
+            message.props.extend(_outfit_updates(state.previous_root(batch, key), view[key]))
+        elif all(c.op is Op.SET and c.path in LEAF_UPDATES for c in edits):
             for change in edits:
                 leaf = change.path[1]
                 item, = assignments({leaf: view[key][leaf]})

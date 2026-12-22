@@ -104,7 +104,9 @@ def changed_fields(message):
     """List declared property names without instance IDs or inventory contents."""
     for prop in message.props:
         path = [k.svalue.decode('ascii') for k in (*prop.path, prop.name)]
-        if path == ['equip_views'] and prop.dict.item:
+        if len(path) == 2 and path[0] == 'equip_views' and path[1].isdecimal():
+            yield 'equip_views.EquipView'
+        elif path == ['equip_views'] and prop.dict.item:
             for child in prop.dict.item:
                 field = child.name.svalue.decode('ascii')
                 yield 'equip_views.' + ('EquipView' if field.isdecimal() else field)

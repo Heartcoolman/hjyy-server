@@ -38,11 +38,26 @@ def catalog_views(equip):
     return {'hide_weapon', 'dress_views', 'dress_pos'}
 
 
-def public_fields(items, *, initial):
+def apply_outfit(equip, item):
+    require([p.svalue for p in item.path] == [b'equip_views'], 'wrong wardrobe path')
+    key = item.name.svalue.decode('ascii')
+    if item.oper == 4:
+        require(key.isdecimal() and key in equip and not item.HasField('value')
+                and not item.HasField('dict'), 'bad clothing removal')
+        del equip[key]
+    else:
+        equip.update(read_area_fields([item]))
+    return 'EquipView' if key.isdecimal() else key
+
+
+def public_fields(items, *, initial, outfit=None):
     """Fail closed on unexpected paths. Return names only, never log the values."""
     fields = set()
     for item in items:
         path = [key.svalue.decode('ascii') for key in item.path]
+        if not initial and path == ['equip_views'] and outfit is not None:
+            fields.add('equip_views.' + apply_outfit(outfit, item))
+            continue
         key, value = next(iter(read_area_fields([item]).items()))
         if path:
             require(not initial and len(path) == 1, 'unexpected peer field path')
@@ -58,6 +73,8 @@ def public_fields(items, *, initial):
         require(root in PUBLIC and type(leaves) is dict, 'unexpected peer property')
         permitted = PUBLIC[root]
         if root == 'equip_views' and 'dress_pos' in leaves:
+            if outfit is not None:
+                outfit.update(leaves)
             leaves = permitted = catalog_views(leaves)
         elif root == 'equip_views' and 'dress_views' in leaves:
             worn_views(leaves['dress_views'])
@@ -67,6 +84,8 @@ def public_fields(items, *, initial):
             full = root + '.' + child
             require(full not in fields, 'duplicate peer property')
             fields.add(full)
+    if outfit is not None:
+        catalog_views(outfit)
     if initial:
         require(fields - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
                 {'alive'} | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
@@ -79,6 +98,7 @@ class PeerView:
         self.owner = owner
         self.announced = set()
         self.present = {}
+        self.outfits = {}
 
     def consume(self, method, packet):
         if method == 9:
@@ -86,6 +106,7 @@ class PeerView:
             for guid in (*packet.leave, *packet.remove):
                 require(guid in self.present, 'unmatched removal')
                 del self.present[guid]
+                self.outfits.pop(guid, None)
             for guid in (*packet.init, *packet.enter):
                 require(guid not in (0, self.owner) and guid not in self.announced
                         and guid not in self.present, 'duplicate nearby entry')
@@ -98,7 +119,12 @@ class PeerView:
                     'unexpected entity')
             require(packet.props.pos.eid == packet.id and packet.name in (b'Avatar', b'Npc', b'Monster'),
                     'wrong entity type or id')
-            fields = public_fields(packet.props.props, initial=True) if packet.name == b'Avatar' else []
+            fields = []
+            if packet.name == b'Avatar':
+                equip = read_area_fields(packet.props.props).get('equip_views', {})
+                fields = public_fields(packet.props.props, initial=True)
+                if 'dress_pos' in equip:
+                    self.outfits[guid] = equip
             self.announced.remove(guid)
             self.present[guid] = packet.name, packet.id
             return dict(event='create', kind=packet.name.decode(), guid=guid, fields=fields)
@@ -115,4 +141,4 @@ class PeerView:
         require(packet.guid in self.present and self.present[packet.guid][0] == b'Avatar',
                 'update for an absent peer')
         return dict(event='peer_update', guid=packet.guid,
-                    fields=public_fields(packet.props, initial=False))
+                    fields=public_fields(packet.props, initial=False, outfit=self.outfits.get(packet.guid)))
