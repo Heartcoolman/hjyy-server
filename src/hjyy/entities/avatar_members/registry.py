@@ -31,10 +31,10 @@ class Method:
     arity: tuple[int, ...]
     requires: str = 'world'
 
-    def enabled(self, *, world, travel, simulator):
+    def enabled(self, *, world, travel, simulator, catalog=False):
         return self.requires == 'base' or world and (
             self.requires == 'world' or self.requires == 'travel' and travel
-            or self.requires == 'simulator' and simulator)
+            or self.requires == 'simulator' and simulator or self.requires == 'catalog' and catalog)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +61,7 @@ def _read(path, name):
     for key, method in routes.items():
         if type(key) is not str or not _METHOD.fullmatch(key) or not isinstance(method, Method):
             raise ValueError('Invalid member declaration')
-        if (method.requires not in ('base', 'world', 'travel', 'simulator')
+        if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog')
                 or type(method.arity) is not tuple or not method.arity
                 or not all(type(n) is int and 0 <= n <= 64 for n in method.arity)
                 or len(set(method.arity)) != len(method.arity)
@@ -74,7 +74,7 @@ def _read(path, name):
     return MappingProxyType(dict(routes))
 
 
-def _snapshot(modules, generation, diagnostics):
+def _snapshot(modules, generation, diagnostics, catalog=None):
     methods, indices = {}, {}
     for owner, routes in modules.items():
         for key, (gate, count) in _RESERVED.get(owner, {}).items():
@@ -89,6 +89,11 @@ def _snapshot(modules, generation, diagnostics):
                 raise ValueError('New avatar methods require a world')
             if diagnostics.get(index, name) != name or name in methods or index in indices:
                 raise ValueError('Ambiguous avatar method')
+            if catalog is not None:
+                evidence = catalog.get(index)
+                if (evidence is None or evidence.name != name or 'C2S' not in evidence.directions
+                        or not all((count, 0) in evidence.sampled_arities for count in method.arity)):
+                    raise ValueError('No matching TW client call site')
             indices[index] = name
             methods[name] = method
     return Snapshot(generation, MappingProxyType(dict(modules)),
@@ -97,19 +102,20 @@ def _snapshot(modules, generation, diagnostics):
 
 class Registry:
     """A request captures one immutable generation before its first await."""
-    def __init__(self, diagnostics=None, *, directory=ROOT):
+    def __init__(self, diagnostics=None, *, directory=ROOT, catalog=None):
         self._directory = directory.resolve(strict=True)
         self._diagnostics = dict(diagnostics or {})
+        self._catalog = catalog
         modules = {name: _read(self._directory, name) for name in _RESERVED}
         for path in sorted(self._directory.glob('imp_*.py')):
             if path.stem not in modules:
                 modules[path.stem] = _read(self._directory, path.stem)
-        self.current = _snapshot(modules, 1, self._diagnostics)
+        self.current = _snapshot(modules, 1, self._diagnostics, self._catalog)
 
     def reload(self, name):
         previous = self.current
         modules = dict(previous.modules)
         modules[name] = _read(self._directory, name)
-        candidate = _snapshot(modules, previous.generation + 1, self._diagnostics)
+        candidate = _snapshot(modules, previous.generation + 1, self._diagnostics, self._catalog)
         self.current = candidate
         return candidate

@@ -1,21 +1,24 @@
-"""Create a diagnostic-only name list. Text inputs are never loaded as code."""
+"""Verify or emit the diagnostic names from the complete local TW JSON pair."""
 import argparse
-from collections import Counter, defaultdict
 import json
 from pathlib import Path
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from hjyy.diagnostics.gaps import load_rpc_names
-from hjyy.protocol.rpc_index import calculate_rpc_index, lookup
-from hjyy.services.tables import BUILD
-from scripts.rpc_inventory import SYMBOL, from_listing, from_source, scan
+from hjyy.diagnostics.rpc_catalog import RpcCatalog
+from hjyy.services.tw_export import EXPORT
+
+INSTALLED = ROOT / 'data/rpc_names.json'
+# Reviewed totals in rpc_catalog_full.json, stats, for 63.1.1.79. A smaller
+# internally consistent pair cannot stand in for the full supplied catalog.
+TOTALS = dict(total_unique_rpc_names=6787, total_s2c_decls=2168, total_c2s_call_sites=6609)
 
 
 def _indices(path, session=None):
     """Use sampled entity identifiers only, never arguments or logged name guesses."""
+    path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError('Expected a local journal')
     with path.open('rb') as source:
@@ -33,99 +36,53 @@ def _indices(path, session=None):
                 yield index
 
 
-def observed(trace, journal, session):
-    """Accept identifiers only when the same offline session logged the index."""
-    if not re.fullmatch(r'[0-9a-f]{32}', session):
-        raise ValueError('Expected a single laboratory session')
-    indices = set(_indices(journal, session))
-    if trace.is_symlink() or not trace.is_file():
-        raise ValueError('Expected a local trace')
-    with trace.open(encoding='utf8') as source:
-        symbols = {match[1] for line in source if
-                   (match := re.fullmatch(r'[0-9]+\.[0-9]+ api (' + SYMBOL + r')', line.rstrip()))}
-    return {name for name in symbols if calculate_rpc_index(name) in indices}
+def _json_file(path):
+    if path.suffix != '.json' or path.is_symlink() or not path.is_file():
+        raise ValueError('Expected a local JSON file')
+    return path
 
 
-def coverage(path, before, after):
-    sampled = Counter(_indices(path))
-    pending = {index for index in sampled if lookup(index) is None}
-    unknown = sorted(pending.difference(after))
-    return dict(records=sampled.total(), distinct=len(sampled),
-                before=len(sampled) - len(pending.difference(before)),
-                after=len(sampled) - len(unknown),
-                unresolved=[dict(rpc_index=i, records=sampled[i]) for i in unknown])
-
-
-def catalog(inputs, *, base=None, extra=(), journal=None):
-    """Preserve the validated baseline. Ambiguous and document-only names never expand it."""
-    direct, mentions, report = scan(inputs)
-    if base and (base.is_symlink() or not base.is_file()):
-        raise ValueError('Expected a local baseline')
-    baseline = load_rpc_names(base) if base else {}
-    observed_names = set(extra)
-    claims = defaultdict(set)
-    for name in direct | observed_names:
-        if not isinstance(name, str) or not re.fullmatch(SYMBOL, name):
-            raise ValueError('Invalid method name')
-        claims[calculate_rpc_index(name)].add(name)
-    result = baseline.copy()
-    conflicts, added = [], []
-    for index, names in sorted(claims.items()):
-        existing = lookup(index) or baseline.get(index)
-        if existing:
-            names.add(existing)
-        if len(names) > 1:
-            conflicts.append(dict(rpc_index=index, names=sorted(names)))
-        elif not existing:
-            result[index], = names
-            added.append(result[index])
-    spec_only = mentions - direct - observed_names
-    review = sorted(name for name in spec_only if name not in baseline.values()
-                    and lookup(calculate_rpc_index(name)) is None)
-    report.update(build=BUILD, added=sorted(added), conflicts=conflicts,
-                  observed=sorted(observed_names), spec_only=sorted(spec_only), review=review,
-                  counts=dict(baseline=len(baseline), direct=len(direct),
-                              mentions=len(mentions), spec_only=len(spec_only),
-                              review=len(review),
-                              observed=len(observed_names), conflicts=len(conflicts),
-                              added=len(added), candidate=len(result)))
-    if journal:
-        report['coverage'] = coverage(journal, baseline, result)
-    return dict(build=BUILD, names=sorted(result.values())), report
-
-
-def collect(inputs, *, extra=()):
-    candidate, report = catalog(inputs, extra=extra)
-    if report['conflicts']:
-        raise ValueError('Conflicting RPC identifiers')
-    return candidate['names']
+def catalog(export=EXPORT, *, check=None):
+    """Require matching forward, reverse and compatibility entries for every name."""
+    root = Path(export)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('Expected a local export directory')
+    full = _json_file(root / 'rpc_catalog_full.json')
+    compat = _json_file(root / 'rpc_names_compat.json')
+    methods = RpcCatalog.load(full, compat=compat)
+    if any(methods.summary[key] != count for key, count in TOTALS.items()):
+        raise ValueError('Incomplete TW RPC export')
+    if check is not None:
+        methods.verify_names(load_rpc_names(_json_file(Path(check))))
+    return dict(build=methods.build, names=sorted(methods.by_name))
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='只从本地可读资料收集诊断用的方法名')
-    parser.add_argument('files', type=Path, nargs='+', help='本地文件或目录，目录按路径排序递归扫描')
-    parser.add_argument('--base', type=Path, help='保留现有诊断目录的有效名称')
-    parser.add_argument('--coverage', type=Path, help='只统计本机日志的实体方法编号')
-    parser.add_argument('--report', type=Path, help='另存来源序号、计数、冲突和未识别编号，不覆盖旧文件')
-    parser.add_argument('--trace', type=Path, help='可选的本地开发方法名日志')
-    parser.add_argument('--journal', type=Path, help='对应的 unknown_rpc.jsonl')
-    parser.add_argument('--session', help='本次联调的完整会话编号')
-    options = parser.parse_args(argv)
-    pairing = options.trace, options.journal, options.session
-    if any(pairing) and not all(pairing):
-        parser.error('--trace、--journal 和 --session 需要一起提供')
+    parser = argparse.ArgumentParser(description='用完整台服明文目录核验或生成诊断名单。')
+    parser.add_argument('--export', type=Path, default=EXPORT, help='包含两份完整 JSON 的目录')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', type=Path, help='核对指定名单，默认核对 data/rpc_names.json')
+    mode.add_argument('--output', type=Path, help='生成新的 JSON 名单，已有文件不会被覆盖')
+    mode.add_argument('--stdout', action='store_true', help='只向终端输出完整 JSON 名单')
+    args = parser.parse_args(argv)
+    check = None if args.output or args.stdout else args.check or INSTALLED
     try:
-        extra = observed(*pairing) if all(pairing) else ()
-        candidate, report = catalog(options.files, base=options.base, extra=extra,
-                                    journal=options.coverage)
-        if options.report:
-            with options.report.open('x', encoding='utf8') as output:
-                print(json.dumps(report, indent=2, sort_keys=True), file=output)
-        elif report['conflicts']:
-            parser.error('有方法编号冲突，请指定 --report 查看')
-    except (OSError, ValueError):
-        parser.error('无法读取本机输入或创建新报告，请核对目录及文件是否已存在')
-    print(json.dumps(candidate, indent=2, sort_keys=True))
+        result = catalog(args.export, check=check)
+        if check is None:
+            payload = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.stdout:
+                sys.stdout.write(payload)
+                return
+            if args.output.suffix != '.json':
+                parser.error('输出文件需要使用 .json 后缀。')
+            with args.output.open('x', encoding='utf8') as out:
+                out.write(payload)
+    except FileExistsError:
+        parser.error('目标文件已存在，请指定新文件。')
+    except (OSError, ValueError, RecursionError):
+        parser.error('请检查完整导出包、诊断名单和文件路径。')
+    print(json.dumps(dict(build=result['build'], names=len(result['names']),
+                          action='checked' if check else 'created')))
 
 
 if __name__ == '__main__':
