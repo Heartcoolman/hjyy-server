@@ -305,6 +305,12 @@ class Chat:
             return None
         return self._fields(message, current.pid, codec)
 
+    def notice(self, sender, detail, codec):
+        """Private feedback for the current operator. No chat state is changed."""
+        message = Message(0, 'space', sender.profile, None, detail, int(time.time()),
+                          sender.instance, sender.position)
+        return self._fields(message, sender.pid, codec)
+
     def _fields(self, message, pid, codec):
         sender = message.sender
         sender_id = codec.wire(sender.pid)

@@ -1,7 +1,8 @@
-"""Local developer commands. No game RPC or network endpoint can execute them."""
+"""Local developer console. A lab operator can grant a session a small subset."""
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
+import re
 import time
 from uuid import uuid4
 
@@ -11,18 +12,22 @@ from . import actions
 from .chat import roster
 from .tables import TableError
 
-ACTIONS = frozenset(training.HANDLERS)
+# Terminal controls never become editable training actions.
+CONTROLS = frozenset(('as', 'gm', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+                      'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
 def load_handlers():
-    # This single server-owned module is the only permitted code reload target.
+    # This compatibility hook loads only local, synchronous property operations.
     path = Path(training.__file__)
     spec = spec_from_file_location(training.__name__, path)
     candidate = module_from_spec(spec)
     # Read the trusted source each time, even for two same-size edits in one second.
     exec(compile(path.read_bytes(), str(path), 'exec'), vars(candidate))
     handlers = candidate.HANDLERS
-    if not isinstance(handlers, dict) or set(handlers) != ACTIONS:
+    if (type(handlers) is not dict or CONTROLS.intersection(handlers)
+            or any(type(k) is not str or not re.fullmatch('[a-z][a-z0-9_]{0,47}', k)
+                   for k in handlers)):
         raise ValueError('Changed command interface')
     for fn in handlers.values():
         if iscoroutinefunction(fn):
@@ -32,11 +37,13 @@ def load_handlers():
 
 
 class Console:
-    def __init__(self, world, *, test_inventory=False, test_actions=False, test_balances=False):
+    def __init__(self, world, *, test_inventory=False, test_actions=False, test_balances=False,
+                 chat_controls=False):
         self.world = world
         self.test_inventory = test_inventory
         self.test_actions = test_actions
         self.test_balances = test_balances
+        self.chat_controls = chat_controls
         self.handlers = dict(training.HANDLERS)
 
     def _player(self, guid):
@@ -64,12 +71,16 @@ class Console:
                         npcs={k: dict(guid=v.guid, pose=v.pose) for k, v in world.npcs.items()})
         if name == 'gaps' and not args:
             return world.app.gaps.summary()
-        if name == 'reload' and args in (['tables'], ['training']):
+        if name == 'reload' and len(args) == 1:
             try:
                 if args[0] == 'tables':
                     world.reload_tables()
-                else:
+                elif args[0] == 'training':
                     self.handlers = load_handlers()
+                else:
+                    routes = world.app.avatar_members.reload(args[0])
+                    return dict(reloaded=args[0], generation=routes.generation,
+                                methods=len(routes.modules[args[0]]))
             except Exception as exc:
                 world.app.gaps.error(exc)
                 raise
@@ -88,6 +99,9 @@ class Console:
             return dict(placement=actor.placement, guid=actor.guid, pose=actor.pose)
         player = self._player(guid)
         actor = player.actor
+        if name == 'gm' and self.chat_controls and args in (['0'], ['1']):
+            player.session.lab_console = self if args[0] == '1' else None
+            return dict(guid=actor.guid, chat_controls=player.session.lab_console is self)
         if name == 'dump' and not args:
             data = actor.properties.snapshot(View.OWNER)
             return dict(level=data['base']['level'], hp=data['attr']['HP'],
@@ -129,6 +143,9 @@ class Console:
         elif name not in self.handlers:
             raise ValueError('Unsupported local command')
 
+        # Bind now. The lock/SQLite queue can outlive a concurrent reload.
+        handler = self.handlers.get(name)
+
         def change(data):
             if name == 'fixture':
                 data['base'][currency] = amount
@@ -139,7 +156,7 @@ class Console:
                 world.tables.get('items', number)
                 world.wardrobe.apply(data, 'grant', number, count)
             else:
-                self.handlers[name](data, world.tables, tuple(args))
+                handler(data, world.tables, tuple(args))
             return name.encode('ascii')
 
         receipt = await world.change(actor.guid, operation or uuid4().hex, change)

@@ -8,6 +8,7 @@ import traceback
 from hjyy.config import Config, ROOT
 from hjyy.diagnostics.gaps import Gaps, load_rpc_names
 from hjyy.diagnostics.logging import Journal
+from hjyy.entities.avatar_members.registry import Registry
 from hjyy.entities.base import Entity
 from hjyy.gateway.handshake import make_key
 from hjyy.gateway.session import Session
@@ -44,6 +45,7 @@ class Server:
         try:
             names = load_rpc_names(ROOT / 'data/rpc_names.json') if self.config.framework else {}
             self.gaps = Gaps(self.logs, names)
+            self.avatar_members = Registry(names)
             if self.config.framework:
                 from hjyy.services.runtime import World
                 self.world = World(self)

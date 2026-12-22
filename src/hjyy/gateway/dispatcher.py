@@ -24,16 +24,18 @@ async def dispatch(session, method, payload):
     if msg.type != pb.AreaMessage.MT_CLIENT_GAME or not session.entity.matches(msg):
         raise ValueError('Wrong RPC direction or target')
     index = msg.method.index
-    name = rpc_router.resolve(session.entity.kind, session.state, index)
+    members = session.app.avatar_members.current
+    name = rpc_router.resolve(session.entity.kind, session.state, index, members=members)
+    member = members.by_name.get(name)
     args, kwargs = decode_args(msg.param)
-    if not name or not rpc_router.enabled(name, world=session.app.world is not None,
-                                          travel=session.app.config.travel_checks,
-                                          simulator=session.is_simulator):
-        session.unknown('entity', index, len(body), lookup(index), args, kwargs)
+    if not name or member and not member.enabled(world=session.app.world is not None,
+                                                  travel=session.app.config.travel_checks,
+                                                  simulator=session.is_simulator):
+        session.unknown('entity', index, len(body), name or lookup(index), args, kwargs)
         return
     if kwargs or (msg.method.md5 and msg.method.md5 != name.encode()):
         raise ValueError('Unexpected RPC signature')
-    rpc_router.validate_arity(name, args)
+    rpc_router.validate_arity(name, args, members=members)
     session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
     if name == 'space_sync_not_download':
         # Missing resources can cancel a pending visit. Never start a download.
@@ -54,5 +56,7 @@ async def dispatch(session, method, payload):
                     if player.actor.body.spaceno == current:
                         await world.visits.failed(player, 'missing_resource')
         return
-    handler = account if session.entity.kind == 'Account' else player_avatar
-    await handler.handle(session, name, args)
+    if member:
+        await member.handler(session, name, args)
+    else:
+        await account.handle(session, name, args)

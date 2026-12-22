@@ -22,6 +22,7 @@ class Session:
         self.state = 'WAIT_SEED'
         self.client_id = self.account_id = self.entity = self.char = None
         self.is_simulator = False
+        self.lab_console = None
         self.connected_at = time.time()
         self.last_activity = time.monotonic()
         self.last_heartbeat = self.last_move_stamp = self.version = None
@@ -73,6 +74,7 @@ class Session:
                 await dispatch(self, method, payload)
 
     async def cleanup(self):
+        self.lab_console = None
         self.transition('CLOSED')
         try:
             if self.app.world and self.unknown_counts:

@@ -101,7 +101,8 @@ async def main(pair=False, *, travel=False, tour=False):
         task = None
         if sys.stdin.isatty():
             print('本地控制台已启用。输入 @status 查看场景，@quit 退出。', flush=True)
-            task = asyncio.create_task(interact(Console(app.world, test_balances=tour), done))
+            console = Console(app.world, test_balances=tour, chat_controls=tour)
+            task = asyncio.create_task(interact(console, done))
         await done.wait()
         if task:
             task.cancel()

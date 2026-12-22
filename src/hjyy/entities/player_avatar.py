@@ -3,13 +3,10 @@ import time
 from contextlib import nullcontext
 
 from generated import common_pb2 as pb
-from hjyy.services import actions, chat_gateway
+from hjyy.services import actions
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
-
-# This event is a local simulator convention only. The TW event ID is unverified.
-LOCAL_TIME_EVENT = 900001
 
 
 def initial_props(state, batch, char):
@@ -48,56 +45,6 @@ async def enter(session, char):
     session.transition('IN_GAME')
     if app.world:
         app.world.activate(player)
-
-
-async def handle(session, name, args):
-    if name in chat_gateway.CHAT_METHODS:
-        await chat_gateway.handle(session, name, args)
-        return
-    if name in actions.NOTICES:
-        await actions.notice(session, name, args)
-        return
-    if name == 'loading_completed':
-        if not isinstance(args[0], dict):
-            raise ValueError('Expected loading information')
-        if session.app.world:
-            player = session.app.world.players[session.entity.guid]
-            async with player.lock:
-                # A local load notification is only a chance to resend the
-                # server pose. It never confirms the map or changes the timer.
-                if (player.arrival_deadline and player.travel
-                        and not player.travel.loading_hint_seen):
-                    player.travel.loading_hint_seen = True
-                    await correct(player, 'loaded_without_position', time.monotonic())
-        return
-    if name == 'space_force_enter_space':
-        if session.app.world:
-            player = session.app.world.players[session.entity.guid]
-            async with player.lock:
-                await session.app.world.visits.failed(player, 'client_load_failure')
-        return
-    if name == 'rpc_stop_run':
-        if session.app.world:
-            player = session.app.world.players[session.entity.guid]
-            async with player.lock:
-                if not player.pending:
-                    player.actor.stop_run(time.monotonic())
-        session.app.counters['run_stops'] += 1
-        return
-    stamp = args[0]
-    if name == 'avatar_heart_bit':
-        if type(stamp) is not int or stamp < 0:
-            raise ValueError('Bad heartbeat')
-        session.heartbeat('avatar')
-    elif name == 'time_sync':
-        if not isinstance(stamp, (float, int)) or not math.isfinite(stamp):
-            raise ValueError('Bad time sync')
-        session.app.counters['time_syncs'] += 1
-        if session.is_simulator:
-            await session.reply('client_sync', LOCAL_TIME_EVENT,
-                                {'s': stamp, 't': time.time(), 'tz': -28800})
-    else:
-        raise ValueError('Missing avatar handler')
 
 
 async def correct(player, reason, now):
