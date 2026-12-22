@@ -1,5 +1,4 @@
 """TW prologue: fresh character, movement, correct ownership, replay and rollback."""
-from dataclasses import replace
 from unittest.mock import patch
 from generated import common_pb2 as pb
 from hjyy.app import Server
@@ -8,76 +7,10 @@ from hjyy.services.movement import MoveError
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from tests.simulator.client import CHARACTER
-from tests.simulator.protocol import apply_area_updates, game_frame, prop, read_prop
-from .world_case import WorldCase
+from .chapter_case import ChapterCase
 
 
-class Prologue(WorldCase):
-    share = False
-
-    def setUp(self):
-        super().setUp()
-        self.config = replace(self.config, catalog_items=True, auto_chapter=True)
-
-    async def packet(self, c, name):
-        message = await c.expect(11, pb.AreaMessage)
-        self.assertEqual(message.method.index, self.server.rpc_catalog.get(name).index)
-        return read_prop(message.param)
-
-    async def delta(self, c):
-        msg = await c.expect(10, pb.AoiProp)
-        self.assertEqual(msg.guid, c.entity.guid)
-        return apply_area_updates(c.properties, msg.props)
-
-    def tid(self, c, number):
-        tasks = c.properties['tasks_data']
-        previous, key = tasks['current_task_id']
-        self.assertEqual(previous, b'')
-        self.assertEqual(tasks[key.decode()]['No'], number)
-        self.assertEqual(tasks[key.decode()]['state'], 3)
-        return key
-
-    async def call(self, c, name, *args):
-        await c.call(self.server.rpc_catalog.get(name).index, *args)
-
-    async def named(self, c, name, **values):
-        request = pb.AreaMessage(type=pb.AreaMessage.MT_CLIENT_GAME, id=c.entity.id, guid=c.entity.guid,
-                                 method=pb.Md5OrIndex(index=self.server.rpc_catalog.get(name).index),
-                                 param=prop(values))
-        await c.send(game_frame(9, request))
-
-    async def notice(self, c, key, no, code, fields=()):
-        self.assertEqual(await self.packet(c, 'task_event_from_server'),
-                         [key, {'task_no': no}, code, list(fields)])
-
-    async def completed(self, c, key, no):
-        shown = (await self.delta(c))['tasks_data']
-        self.assertEqual(shown[key.decode()]['state'], 4)
-        self.assertEqual(shown['current_task_id'][0], key)
-        await self.notice(c, key, no, 7970005)
-        result = await self.delta(c)
-        self.assertNotIn(key.decode(), result['tasks_data'])
-        return result
-
-    async def finish(self, c, no, post):
-        key = self.tid(c, no)
-        for _ in range(2):
-            await self.call(c, 'finish_task', key)
-        result = await self.completed(c, key, no)
-        self.assertEqual(result['tasks_finish_map'][no], 1)
-        self.assertNotIn(key.decode(), result['tasks_data'])
-        self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': no}, key])
-        await self.notice(c, self.tid(c, post), post, 7970002)
-        await c.time_sync()
-        return result
-
-    async def approach(self, c):
-        target = await self.admin.execute('@tp task', guid=c.entity.guid)
-        xyz, yaw = await self.packet(c, 'on_transform_updated')
-        for actual, expected in zip(xyz, target['position'], strict=True):
-            self.assertAlmostEqual(actual, expected, places=3)
-        await c.send(c.movement(*xyz, yaw=yaw, speed=0))
-
+class Prologue(ChapterCase):
     async def test_fresh_offer_and_successor_replay_wrong_distance_and_relogin(self):
         async with Server(self.config) as server:
             self.attach(server)
@@ -531,22 +464,6 @@ class Prologue(WorldCase):
                 await c.time_sync()
                 self.assertEqual(player.actor.body.position, expected)
             await self.wait_empty()
-
-    async def last_stage(self, c, number=15250):
-        from hjyy.services import chapter, chapter_rules
-
-        def prepare(state):
-            chain = chapter_rules.route(self.world.tw, state['base']['school'])
-            state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(number)], True)
-            chapter._start(state[chapter.TASKS], number)
-            if number == 15248:
-                chapter.on_kill(state, self.world.tw, 81023)
-            return b'prepared'
-
-        receipt = await self.world.change(c.entity.guid, 'test.last_stage', prepare)
-        await self.delta(c)
-        await self.server.db.delivered(receipt)
-        return self.tid(c, number)
 
     async def school_arrival(self, c, task):
         row = self.world.tw.get('tasks', task)
