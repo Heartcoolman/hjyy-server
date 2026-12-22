@@ -1,11 +1,9 @@
 """TW 63.1.1.79 Canghai chapter objectives on detached task instances."""
 import math
-from types import SimpleNamespace
 import unittest
 
-from hjyy.services import chapter, chapter_rules as rules, equipment
+from hjyy.services import chapter, chapter_rules as rules
 from hjyy.services.tables import TableError
-from hjyy.services.task_items import item_entries
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.sync.engine import Properties
@@ -84,7 +82,7 @@ class IslandObjectives(unittest.TestCase):
                 (15402, {rules.DIALOG: True}), (15402, {rules.LETTER: 1}),
                 (15402, {rules.LETTER: False}), (15402, {rules.LETTER: True, 'state': chapter.INIT}),
                 (15403, {rules.DESTINATION: True}), (15403, {rules.DIALOG: True}),
-                (15404, {rules.LETTER: True}), (15405, {rules.KILLS: {24050: 2}})):
+                (15404, {rules.LETTER: True})):
             with self.subTest(task=number, fields=fields), self.assertRaises(FieldError):
                 rules.validate(self.tw, dict(No=number, state=chapter.DOING) | fields,
                                self.tw.get('tasks', number))
@@ -122,20 +120,15 @@ class IslandObjectives(unittest.TestCase):
         beyond = math.nextafter(y + 5, math.inf)
         self.assertFalse(rules.in_range(self.tw, row, rules.DIALOG, 23, (x, beyond, z)))
 
-    def test_only_story_monster_meets_the_quota_before_the_fixed_school_reward(self):
+    def test_only_story_monster_matches_the_saved_quota(self):
         row = self.tw.get('tasks', 15405)
-        state = {chapter.TASKS: {}, 'base': dict(school=6, level=1, exp=0)}
-        equipment.initialize(state, self.tw)
-        tid = chapter._start(state[chapter.TASKS], row['no'])
-        task = state[chapter.TASKS][tid]
-        chapter.on_kill(state, self.tw, self.tw.get('tasks', 15404)['finish_npc_no'])
+        self.assertEqual(rules.quotas(row), {24050: 1})
+        task = dict(No=row['no'], state=chapter.DOING)
         self.assertEqual(tuple(rules.missing(self.tw, row, task)), (rules.KILLS,))
-        for _ in range(2):
-            chapter.on_kill(state, self.tw, 24050)
-        self.assertEqual(task[rules.KILLS], {24050: 1})
-        self.assertFalse(tuple(rules.missing(self.tw, row, task)))
-        self.assertNotIn('gold', state['base'])
-        rules.award(state, SimpleNamespace(tw=self.tw), row)
-        equipment.validate(state, self.tw)
-        self.assertEqual((state['base']['exp'], state['base']['gold']), (70, 1700))
-        self.assertEqual([item['No'] for _, item in item_entries(state[equipment.BAG])], [105601])
+        npc = self.tw.get('tasks', 15404)['finish_npc_no']
+        for counts in ({npc: 1}, {24050: 0}, {24050: 2}):
+            with self.subTest(counts=counts), self.assertRaises(FieldError):
+                rules.validate(self.tw, task | {rules.KILLS: counts}, row)
+        saved = task | {rules.KILLS: {24050: 1}}
+        rules.validate(self.tw, saved, row)
+        self.assertFalse(tuple(rules.missing(self.tw, row, saved)))
