@@ -82,6 +82,17 @@ class TwData:
             raise TableError(table, 1, reason='invalid_limits')
         return lengths
 
+    def space_cooldown(self, level):
+        row = self.get('chat_channel_params', 4)
+        levels, seconds = row.get('lv_fenduan'), row.get('cd_fenduan')
+        if (not all(type(seq) is tuple and seq and all(map(positive, seq))
+                    for seq in (levels, seconds)) or len(levels) != len(seconds)
+                or tuple(sorted(set(levels))) != levels):
+            raise TableError('chat_channel_params', 4, reason='invalid_bands')
+        # ChatManager.__get_channel_cd:202 advances only when level > upper.
+        pos = bisect_left(levels, level)
+        return seconds[pos] if pos < len(seconds) else 0
+
     def chat_price(self):
         channel = 3
         row = self.get('chat_channel_params', channel)

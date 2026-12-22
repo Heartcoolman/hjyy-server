@@ -2,6 +2,7 @@
 import time
 
 from hjyy.entities.player_avatar import correct
+from hjyy.services import chapter
 from .registry import Method
 
 
@@ -15,6 +16,8 @@ async def loading(session, name, args):
             if player.arrival_deadline and player.travel and not player.travel.loading_hint_seen:
                 player.travel.loading_hint_seen = True
                 await correct(player, 'loaded_without_position', time.monotonic())
+            if session.app.config.auto_chapter:
+                await chapter.begin_locked(world, player)
 
 
 async def failure(session, name, args):

@@ -178,6 +178,25 @@ class LabDatabase(unittest.TestCase):
             self.assertEqual(db.execute('SELECT n FROM counter').fetchone(), (7,))
         self.assertEqual(src.read_bytes(), original)
 
+    def test_catalog_fresh_resume_requires_marked_unshared_copy(self):
+        lab = self.lab()
+        config, _ = lab_config(lab, False, catalog_fresh=True)
+        self.assertTrue(config.auto_chapter and config.catalog_items)
+        self.assertFalse(config.database.exists())
+        name = config.runtime.name
+        for other in (name, 'catalog-server', '../' + name, str(config.runtime)):
+            with self.assertRaises(ValueError):
+                lab_config(lab, False, catalog_resume=other)
+        seed(self.source.resolve(), config.database)
+        self.assertEqual(lab_config(lab, False, catalog_resume=name)[0], config)
+        os.link(config.database, lab / 'another.sqlite3')
+        with self.assertRaises(ValueError):
+            lab_config(lab, False, catalog_resume=name)
+        (lab / 'another.sqlite3').unlink()
+        (config.runtime / '.lab-session').unlink()
+        with self.assertRaises(ValueError):
+            lab_config(lab, False, catalog_resume=name)
+
     def test_pair_refuses_existing_lab_and_daily_save_aliases(self):
         lab = self.lab()
         solo, _ = lab_config(lab, False)

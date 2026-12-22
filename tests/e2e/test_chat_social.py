@@ -48,6 +48,10 @@ class Social(WorldCase):
                     for key, plan in plans.items():
                         self.assertEqual(plan, dict(ID=key, No=key, points={}, lines={}))
                     bid, guid = b.entity.id, b.entity.guid
+                    for peer, code in ((bid, 116118), (aid, 116059)):
+                        await b.call('chat_send_message', dict(c='personal', to_pid=peer, msg='试送'))
+                        self.assertEqual(await self.callback(b, 'chat_do_event'),
+                                         [dict(event=3, errcode=code, data={})])
                     for viewer in (a, b):
                         await self.admin.execute(f"@lv {FRIENDS['stranger_send_message_lv_limit']}",
                                                  guid=viewer.entity.guid)
@@ -67,6 +71,14 @@ class Social(WorldCase):
                         self.assertEqual((info['id'], info['online']), (aid, 1))
                         self.assertEqual(set(info['base']),
                                          {'nickname', 'school', 'body_type', 'server_hostnum', 'level'})
+                    await b.call(518824059, aid, host)
+                    await self.fields(b)
+                    await self.callback(b, 'friend_do_event')
+                    await b.call('chat_send_message', dict(c='personal', to_pid=aid, msg='不应出现'))
+                    self.assertEqual((await self.callback(b, 'chat_do_event'))[0]['errcode'], 112072)
+                    await b.call(server.rpc_catalog.get('friend_remove_blacklist').index, aid)
+                    self.assertEqual((await self.fields(b))['friends']['blacklist'], {})
+                    self.assertEqual((await self.callback(b, 'friend_do_event'))[0]['event'], 11)
                     await b.call(472666853, aid, host)  # FriendService.friend_set_chat_history
                     self.assertEqual((await self.fields(b))['friends']['chat_history'], [aid])
                     event, = await self.callback(b, 'friend_do_event')
@@ -83,7 +95,10 @@ class Social(WorldCase):
                     self.assertEqual((await self.fields(b))['chat']['personal_unread'], {})
                     self.assertEqual((await self.callback(b, 'chat_do_event'))[0]['event'], 2)
                 await self.wait_left(guid)
-                now += FRIENDS['outline_send_message_cd'] * 1000
+                # Same timestamp as the last online text, including a second offline delivery.
+                await a.call('chat_send_message', dict(c='personal', to_pid=bid, msg='第一封'))
+                await self.fields(a)
+                self.assertEqual((await self.chat(a))['msg'], '第一封'.encode())
                 await a.call('chat_send_message', dict(c='personal', to_pid=bid, msg='离线'))
                 await self.fields(a)
                 self.assertEqual((await self.chat(a))['msg'], '离线'.encode())
@@ -94,10 +109,10 @@ class Social(WorldCase):
             self.attach(server)
             async with self.client() as b:
                 await self.enter(b, 2)
-                self.assertEqual(b.properties['chat']['personal_unread'], {aid.decode(): 1})
+                self.assertEqual(b.properties['chat']['personal_unread'], {aid.decode(): 2})
                 await b.call('chat_get_personal_chat_history', aid, 0)
                 history, = await self.callback(b, 'chat_do_event')
-                self.assertEqual([r['unread'] for r in history['data']['c']], [0, 0, 1])
+                self.assertEqual([r['unread'] for r in history['data']['c']], [0, 0, 1, 1])
                 await b.call(518824059, aid, host)  # FriendService.add_blacklist
                 self.assertEqual((await self.fields(b))['friends']['blacklist'], {aid.decode(): host})
                 self.assertEqual((await self.callback(b, 'friend_do_event'))[0]['event'], 10)

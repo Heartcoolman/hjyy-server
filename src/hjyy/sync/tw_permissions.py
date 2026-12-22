@@ -2,7 +2,7 @@
 from functools import cache
 
 from hjyy.services.tw_contracts import property_schema
-from hjyy.services.chat_contract import JINGMAI_PLANS
+from hjyy.services.chat_contract import FRIENDS, JINGMAI_PLANS
 from hjyy.services.tables import TableError
 from .schema import View
 
@@ -85,6 +85,11 @@ def verify_permissions(schema):
 
 def verify_catalog(schema, tw):
     verify_permissions(schema)
+    friends = tw.get('friends', 1)
+    if (any(friends.get(k) != v for k, v in FRIENDS.items())
+            or friends.get('stranger_send_message_lv_limit_error_code') != 116059):
+        raise TableError('friends', 1, reason='social_contract')
+    tw.space_cooldown(1)
     # Query the actual plan IDs rather than inferring them from the number
     # of rows. Both the graph and the individual meridians must agree.
     plans = {row['jingmai_plan_id'] for row in tw.rows['jingmai_graph'].values()}

@@ -259,3 +259,24 @@ class ChatTests(unittest.TestCase):
         for args in (dict(interval=-1), dict(history_limit=0), dict(limit=100)):
             with self.assertRaisesRegex(ValueError, 'invalid_chat_config'):
                 Chat(**args)
+
+    def test_public_thresholds_and_persistent_text_without_generic_delay(self):
+        from hjyy.services.tw_data import TwData
+        tw = TwData.load()
+        levels = (3, 10, 11, 20, 21)
+        self.assertEqual([tw.space_cooldown(v) for v in levels], [45, 45, 30, 30, 10])
+        self.assertEqual([tw.chat_price().cooldown(v) for v in levels], [60, 60, 45, 45, 30])
+        now = 0
+        self.chat = Chat(interval=60, clock=lambda: now)
+        self.chat.persistent = True
+        self.chat.space_cooldown = tw.space_cooldown
+        msg = dict(c='space', msg='同一地点')
+        self.assertEqual(self.submit(msg).status, 'ok')
+        for _ in range(3):
+            result = self.send(self.a, self.b)
+            self.assertEqual(result.status, 'ok')
+            self.chat.accept(result.message, None)
+        now = 29.999
+        self.rejected(self.submit(msg), 'rate_limited')
+        now = 30
+        self.assertEqual(self.submit(msg).status, 'ok')

@@ -7,9 +7,9 @@ from hjyy.sync.schema import View
 from .tables import positive
 from .task_items import NORMAL_BAG
 
-# These four categories have direct hair/clothing evidence. The item subtype
+# Hair, clothing and weapon appearances are linked by both item indices. The subtype
 # describes the source item, not an instance ID, a view number, or a suit ID.
-_SUBTYPES = {1: 1, 2: 2, 6: 1, 7: 2}
+_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2}
 
 
 class OutfitError(ValueError):
@@ -241,21 +241,36 @@ class Outfits:
         for no, end in owned.items():
             _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
             self.eligible_items(state['base'], no)
-        self.validate(state['base'], owned, equip['dress_views'])
+        from . import dyeing
+        dyeing.validate(self.tw, state)
+        self.validate(state['base'], owned, self.slots(state))
+        for no, item in equip['dress_views'].items():
+            plan = equip.get('dyeing', {}).get(no)
+            public = dyeing.projection(self.tw, state['base'], no, plan)
+            _require(item == dict(index=item['index'], **public), 'invalid_projection')
         for no, pos in equip['dress_pos'].items():
             _require(no in owned and self.info(no).view_type == 24
                      and type(pos) is int and pos in (0, 1), 'invalid_attachment')
 
+    @staticmethod
+    def slots(state):
+        return {no: {'index': item['index']}
+                for no, item in state['equip_views']['dress_views'].items()}
+
     def restore_live(self, state, now):
+        from . import dyeing
         equip = state['equip_views']
         if not {'has_views', 'dress_views', 'dress_pos'}.intersection(equip):
             equip.update(has_views={}, dress_views={}, dress_pos={})
+        if 'dyeing' in equip:
+            dyeing.refresh(self.tw, state)
         self.validate_live(state)
         for no, end in tuple(equip['has_views'].items()):
             if end != -1 and end <= now:
                 equip['has_views'].pop(no)
                 equip['dress_views'].pop(no, None)
                 equip['dress_pos'].pop(no, None)
+                equip.get('dyeing', {}).pop(no, None)
 
     async def expire(self, world, player, now):
         """Called with the character lock. Persist the removal before broadcasting."""

@@ -48,7 +48,23 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
     }),
     'equip_views': Rule(dict, PUBLIC | KEEP, children={
         'hide_weapon': Rule(bool, PUBLIC | KEEP),
-        'dress_views': AVATAR.children['equip_views'].children['dress_views'],
+        'dress_views': Rule(dict, PUBLIC | KEEP, keys=(int,), item=Rule(
+            dict, PUBLIC | KEEP, children={
+                **AVATAR.children['equip_views'].children['dress_views'].item.children,
+                # Typed subsequences for the mixed mesh + float list. Never stored.
+                'dyeing_param': Rule(dict, PUBLIC, children={
+                    'meshes': Rule(list, PUBLIC, item=Rule(str, PUBLIC)),
+                    'transform': Rule(list, PUBLIC, item=Rule(float, PUBLIC)),
+                }),
+            })),
+        'dyeing': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
+            dict, PRIVATE | KEEP, children={
+                'used_dyeing_plan': Rule(int, PRIVATE | KEEP),
+                'dyeing_plans': Rule(list, PRIVATE | KEEP, item=Rule(
+                    list, PRIVATE | KEEP, item=Rule(float, PRIVATE | KEEP))),
+                **{k: Rule(list, PRIVATE | KEEP, item=Rule(int, PRIVATE | KEEP))
+                   for k in ('adjust_end_time', 'dyeing_plan_cost')},
+            })),
         # avatar/equip_views.py:132 owner deadlines, other_avatar/equip_views.py:39
         # public attachment overrides. Hair and clothing have no offset entries.
         'has_views': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
@@ -62,7 +78,13 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                            'No': Rule(int, PRIVATE | KEEP),
                            'state': Rule(int, PRIVATE | KEEP),
                            # avatar/tasks.Task and task_checker.check_has_enter_trap
-                           'finish_enter_trap': Rule(bool, PRIVATE | KEEP),
+                           **{key: Rule(bool, PRIVATE | KEEP) for key in (
+                               'finish_enter_trap', 'finish_target_position', 'finish_animation',
+                               'finish_dialog')},
+                           'finish_task_event': Rule(int, PRIVATE | KEEP),
+                           **{key: Rule(dict, PRIVATE | KEEP, keys=(int,),
+                                        item=Rule(int, PRIVATE | KEEP)) for key in (
+                               'kill_special_monsters_num', 'normal_monsters_num')},
                        })),
     # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
     'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
@@ -223,7 +245,7 @@ def _outfit_updates(before, after):
     # AttachView._on_change_view:281 only listens for insert/delete.
     # Reinsert a moved item after publishing the new dress_pos map.
     moved = {k for k in old.keys() & new.keys() if k.isdecimal()
-             and old['dress_pos'].get(k) != new['dress_pos'].get(k)}
+             and (old['dress_pos'].get(k) != new['dress_pos'].get(k) or old[k] != new[k])}
     changed = {k: v for k, v in new.items() if old.get(k) != v or k in moved}
     # TW libGame.so 0x147f190 and 0x147f664: oper 4 deletes the map
     # key and dispatches on_setattr(key, old, None). 2 leaves stale models.

@@ -29,14 +29,18 @@ class Config:
     travel_checks: bool = False
     chat_tariff: bool = False
     catalog_items: bool = False
+    auto_chapter: bool = False
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
     tick_seconds: float = 0.1
 
     def __post_init__(self):
         if any(type(v) is not bool for v in (self.framework, self.share_avatars,
-                                             self.travel_checks, self.chat_tariff, self.catalog_items)):
+                                             self.travel_checks, self.chat_tariff, self.catalog_items,
+                                             self.auto_chapter)):
             raise ValueError('Invalid framework switches')
+        if self.auto_chapter and not self.catalog_items:
+            raise ValueError('Automatic chapters require a TW catalog')
         if (self.share_avatars or self.travel_checks or self.chat_tariff
                 or self.catalog_items) and not self.framework:
             raise ValueError('World features require the world framework')

@@ -6,6 +6,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sqlite3
 import sys
@@ -62,8 +63,12 @@ async def interact(console, done):
         done.set()
 
 
-def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False):
-    catalog = catalog or catalog_copy
+def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False,
+               catalog_fresh=False, catalog_resume=None):
+    if sum((catalog_copy, catalog_fresh, catalog_resume is not None)) > 1:
+        raise ValueError('一次只能选择一个新档或副本')
+    isolated = catalog_copy or catalog_fresh or catalog_resume is not None
+    catalog = catalog or isolated
     if sum((pair, travel, tour, catalog)) > 1:
         raise ValueError('同时只能选择一个实验库')
     template = Config.load(lab / 'emulator.toml', lab / 'server')
@@ -83,26 +88,51 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
                    (combined, movement.database) if tour else
                    (movement, dual.database) if travel else
                    (dual, single.database) if pair else (single, template.database))
+    if catalog_copy and (not trial.database.is_file() or trial.database.resolve() != trial.database):
+        raise ValueError('缺少独立的实表实验库')
+    if isolated:
+        if lab.resolve() != lab:
+            raise ValueError('实验目录不能是链接')
+        if catalog_resume is not None:
+            if not re.fullmatch(r'catalog-(copy|fresh)-[a-z0-9_]{8}', catalog_resume):
+                raise ValueError('仅允许使用本机新建的实验副本目录名')
+            run = lab / catalog_resume
+            marker = run / '.lab-session'
+            if (run.resolve() != run or not marker.is_file() or marker.is_symlink()
+                    or marker.read_text() != run.name):
+                raise ValueError('该目录不是本轮工具建立的实验副本')
+        else:
+            prefix = 'catalog-copy-' if catalog_copy else 'catalog-fresh-'
+            run = Path(tempfile.mkdtemp(dir=lab, prefix=prefix))
+        cfg = replace(trial, runtime=run, auto_chapter=True)
     if catalog_copy:
-        if not trial.database.is_file() or trial.database.resolve() != trial.database:
-            raise ValueError('缺少独立的实表实验库')
         source = trial.database
-        cfg = replace(trial, runtime=Path(tempfile.mkdtemp(dir=lab, prefix='catalog-copy-')))
     protected = {lab.parent / 'data/hjyy.sqlite3', template.database,
                  single.database, dual.database, movement.database, combined.database,
                  trial.database} - {cfg.database}
     if (cfg.database.resolve() != cfg.database or source.resolve() != source
             or cfg.database.exists() and any(f.exists() and cfg.database.samefile(f) for f in protected)):
         raise ValueError('实验库路径与既有存档冲突')
-    seed(source, cfg.database)
+    if catalog_resume is not None:
+        if not cfg.database.is_file() or cfg.database.stat().st_nlink != 1:
+            raise ValueError('实验副本存档不存在或与其他文件共用')
+        for child in ('data', 'logs'):
+            if (cfg.runtime / child).is_symlink():
+                raise ValueError('禁止链接实验副本数据')
+    elif not catalog_fresh:
+        seed(source, cfg.database)
+    if catalog_copy or catalog_fresh:
+        (cfg.runtime / '.lab-session').write_text(cfg.runtime.name)
     return cfg, keys
 
 
-async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_copy=False):
+async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_copy=False,
+               catalog_fresh=False, catalog_resume=None):
     os.umask(0o077)
     cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog,
-                           catalog_copy=catalog_copy)
-    if catalog_copy:
+                           catalog_copy=catalog_copy, catalog_fresh=catalog_fresh,
+                           catalog_resume=catalog_resume)
+    if catalog_copy or catalog_fresh or catalog_resume is not None:
         print('本轮独立实验目录', cfg.runtime, flush=True)
         catalog = True
     done = asyncio.Event()
@@ -131,6 +161,9 @@ if __name__ == '__main__':
     mode.add_argument('--tour', action='store_true', help='从定位服复制独立存档，整批验证双人游玩')
     mode.add_argument('--catalog', action='store_true', help='独立双人实验库，使用台服实表验证物品、聊天、场景和任务')
     mode.add_argument('--catalog-copy', action='store_true', help='从实表实验库建立新副本，存档和日志均独立保留')
+    mode.add_argument('--catalog-fresh', action='store_true', help='全新隔离的实表空库，从创建角色开始')
+    mode.add_argument('--catalog-resume', metavar='DIRNAME', help='仅重开工具新建的实验副本，传入目录名')
     options = parser.parse_args()
     asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
-                     catalog_copy=options.catalog_copy))
+                     catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
+                     catalog_resume=options.catalog_resume))

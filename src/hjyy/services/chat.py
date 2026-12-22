@@ -151,6 +151,7 @@ class Chat:
         self._numbers = count(1)
         self._known = set()
         self.persistent = False
+        self.space_cooldown = None
         self._muted = set()
         self._blocks = set()
         self._recent = {}
@@ -267,7 +268,12 @@ class Chat:
             recipients = tuple(p for key, p in peers.items() if p.pid == key
                                and self._allowed(pid, p, channel, sender.instance, axis))
         now = self._clock()
-        if now - self._last.get((pid, channel), -math.inf) < self.interval:
+        delay = self.interval
+        if self.persistent and channel == 'personal':
+            delay = 0
+        if channel == 'space' and self.space_cooldown:
+            delay = self.space_cooldown(sender.profile.level)
+        if now - self._last.get((pid, channel), -math.inf) < delay:
             return Result('rate_limited')
         message = Message(next(self._numbers), channel, sender.profile,
                           other.profile if other else offline, text, int(time.time()),

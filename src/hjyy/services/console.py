@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions, chat_social, equipment, stacks
+from . import actions, chapter, chat_social, equipment, stacks
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -20,7 +20,7 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
 STACK_COMMANDS = frozenset(('split', 'move', 'merge'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | STACK_COMMANDS | frozenset((
-    'as', 'gm', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+    'as', 'gm', 'chapter', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
     'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
@@ -150,6 +150,14 @@ class Console:
                                       for _, item in normal],
                         task_items=[(item['No'], item['wrap_count'], item['index'])
                                     for _, item in tasks])
+        if name == 'chapter' and args in ([], ['replay']) and world.normal_items:
+            async with player.lock:
+                if args:
+                    await chapter.replay_locked(world, player)
+                data = player.actor.properties.snapshot(View.OWNER)
+                return dict(completed=sorted(data[chapter.FINISHED]), active=[
+                    {k: v for k, v in task.items() if k != 'ID'}
+                    for _, task in instances(data[TASKS])], tracking=CURRENT in data[TASKS])
         if name == 'tp':
             return await world.relocate(player, args)
         if name == 'block' and len(args) == 2 and args[1] in ('0', '1'):

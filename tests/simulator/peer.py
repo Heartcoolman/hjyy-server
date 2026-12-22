@@ -1,4 +1,5 @@
 """Independent consumer of the lab's nearby-player stream. No server imports."""
+import math
 from generated import common_pb2 as pb
 from .protocol import read_area_fields, require
 
@@ -33,7 +34,17 @@ def catalog_views(equip):
         require(type(slot) is str and slot.isdecimal() and type(number) is int and number > 0,
                 'invalid public clothing slot')
         key = str(number)
-        require(key not in ids and equip.get(key) == {'ID': key.encode(), 'No': number},
+        item = dict(equip.get(key, {}))
+        if 'dyeing_param' in item:
+            rgb, params = item.pop('dyeing_color', None), item.pop('dyeing_param')
+            require(type(rgb) is list and len(rgb) == 3
+                    and all(type(v) is int and 0 <= v <= 255 for v in rgb), 'invalid color')
+            require(type(params) is list, 'invalid dye list')
+            n = next((i for i, v in enumerate(params) if type(v) is not bytes), len(params))
+            require(0 < n < 12 and all(params[:n]) and len(params) - n in (12, 24, 36)
+                    and all(type(v) is float and math.isfinite(v) for v in params[n:]),
+                    'invalid dye transform')
+        require(key not in ids and item == {'ID': key.encode(), 'No': number},
                 'missing or repeated public clothing instance')
         ids.add(key)
     require(positions.keys() <= ids and all(v in (0, 1) for v in positions.values()),

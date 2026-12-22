@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from hjyy.sync.store import Conflict
 from . import chat_social
+from .chat_contract import SEND_ERRORS, SEND_MESSAGE
 from .chat import TariffRejected, debit_world_chat, roster
 
 
@@ -47,6 +48,24 @@ async def _feedback(session, status, **fields):
     if status != 'ok':
         session.log('protocol', event='chat_rejected', reason=status)
     await _local_reply(session, 'client_sync', LOCAL_CHAT_EVENT, dict(status=status, **fields))
+
+
+async def _reject_send(session, status, request):
+    await _feedback(session, status)
+    if session.is_simulator or not session.app.world.chat.persistent or not isinstance(request, dict):
+        return
+    code = SEND_ERRORS.get(status)
+    if request.get('c', request.get('channel')) in (b'personal', 'personal'):
+        if status == 'level_required':
+            code = session.app.world.tw.get('friends', 1)['stranger_send_message_lv_limit_error_code']
+        elif status == 'invalid_target':
+            try:
+                if session.app.codec.parse(request.get('to_pid')) == session.char.id:
+                    code = 116118
+            except ValueError:
+                pass
+    if code:
+        await session.reply('chat_do_event', dict(event=SEND_MESSAGE, errcode=code, data={}))
 
 
 async def _personal(session, peers, name, args):
@@ -145,7 +164,7 @@ async def handle(session, name, args):
         result = world.chat.submit(peers, session.session_id, args[0], world.app.codec,
                                    request_id=key, defer_world=tariff is not None, offline=offline)
         if result.status != 'ok':
-            return await _feedback(session, result.status)
+            return await _reject_send(session, result.status, args[0])
         if world.chat.persistent and result.message.channel == 'personal':
             retry = _operation(key) if key is not None else None
             try:
@@ -153,7 +172,7 @@ async def handle(session, name, args):
             except sqlite3.Error:
                 status = 'storage_unavailable'
             if status != 'ok':
-                return await _feedback(session, status)
+                return await _reject_send(session, status, args[0])
             world.chat.accept(result.message, key)
         if tariff is not None and result.message.channel == 'world':
             # SQLite checks the character-scoped receipt BEFORE the balance.
@@ -164,7 +183,7 @@ async def handle(session, name, args):
                 receipt = await world.change_locked(
                     owner, _operation(key), lambda draft: debit_world_chat(draft, tariff))
             except TariffRejected as exc:
-                return await _feedback(session, str(exc))
+                return await _reject_send(session, str(exc), args[0])
             except (sqlite3.Error, Conflict, OSError):
                 return await _feedback(session, 'storage_unavailable')
             if state.revision == before:

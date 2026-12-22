@@ -21,11 +21,11 @@ from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
-from .chapter import validate_offer
+from .chapter import target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
-from .outfits import Outfits
+from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .shop import refresh_shop
 from .movement import Limits, MoveError, Travel, movement_delivery
@@ -112,9 +112,15 @@ class World:
         if config.catalog_items:
             verify_catalog(CATALOG, tw)
             growth.check_tables(tw)
+            if config.auto_chapter:
+                for name in ('xinshou_info', 'npc_navigate', 'pre_task_dialogs',
+                             'slide_task_dialogs', 'finish_task_dialogs', 'rewards'):
+                    if not tw.rows.get(name):
+                        raise TableError(name, reason='missing_chapter_table')
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
+                         'cloth_color', 'cloth_color_plan_cost', 'cloth2_color', 'cloth3_color', 'part_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
                          'equips', 'equip_type_name', 'jump_resume', 'jump_cost', 'jump_operation',
                          'mount_stuffs', 'ride_data', 'riding_mode_data', 'stuff_button_config',
@@ -189,6 +195,7 @@ class World:
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
+        self.chat.space_cooldown = tw.space_cooldown if config.catalog_items and tariff else None
         self.tw, self.chat_tariff = tw, tariff
         self.task_items, self.normal_items = task_items, normal_items
         self.scenes, self.outfits, self.gameplay = scenes, outfits, gameplay
@@ -334,6 +341,8 @@ class World:
                 if mob is None or mob.body.retired or mob.body.died is not None:
                     raise MoveError('invalid_destination')
                 xyz, yaw = mob.body.position, mob.body.yaw
+            elif args == ['task'] and self.app.config.catalog_items:
+                xyz, yaw = task_target(self.tw, player)
             elif len(args) == 1:
                 xyz, yaw = self.tables.marker(scene_id, args[0])
             elif len(args) in (3, 4) and player.travel and not self.app.config.exported_world:
@@ -365,6 +374,9 @@ class World:
             return dict(map=scene_id, position=xyz, yaw=yaw)
 
     def activate(self, player):
+        if self.app.config.catalog_items:
+            from . import story_monsters
+            story_monsters.reconcile(self, player)
         key = player.actor.guid
         self.chat.remember(player.session.char.id)
         self.players[key] = player
@@ -496,7 +508,7 @@ class World:
             previous = player.actor.body.level
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked)
-            except TariffRejected:
+            except (TariffRejected, OutfitError):
                 raise
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)

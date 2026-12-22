@@ -208,10 +208,8 @@ async def _strike(world, player, targets, cast, point, now):
             data['attr']['HP'] += drain
         # drop_ascription gives ownership, not reward quantities. Task hooks
         # resolve verified objectives, currencies and item grants atomically.
-        on_kill = getattr(chapter, 'on_kill', None)
-        if on_kill:
-            for monster in defeated:
-                on_kill(data, tw, monster.template)
+        for monster in defeated:
+            chapter.on_kill(data, tw, monster.template)
 
     operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
@@ -240,9 +238,8 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
-    notify = getattr(chapter, 'notify_kills_locked', None)
-    if defeated and notify:
-        await notify(world, player, [mob.template for mob in defeated])
+    if defeated:
+        await chapter.notify_kills_locked(world, player, [mob.template for mob in defeated])
 
 
 async def monster_strike(world, player, mob, now):

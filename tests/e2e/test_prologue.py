@@ -1,0 +1,144 @@
+"""TW prologue: fresh character, movement, correct ownership, replay and rollback."""
+from dataclasses import replace
+from generated import common_pb2 as pb
+from hjyy.app import Server
+from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.sync.schema import View
+from tests.simulator.protocol import apply_area_updates, read_prop
+from .world_case import WorldCase
+
+
+class Prologue(WorldCase):
+    share = False
+
+    def setUp(self):
+        super().setUp()
+        self.config = replace(self.config, catalog_items=True, auto_chapter=True)
+
+    async def packet(self, c, name):
+        message = await c.expect(11, pb.AreaMessage)
+        self.assertEqual(message.method.index, self.server.rpc_catalog.get(name).index)
+        return read_prop(message.param)
+
+    async def delta(self, c):
+        msg = await c.expect(10, pb.AoiProp)
+        self.assertEqual(msg.guid, c.entity.guid)
+        return apply_area_updates(c.properties, msg.props)
+
+    def tid(self, c, number):
+        tasks = c.properties['tasks_data']
+        key = tasks['current_task_id']
+        self.assertEqual(tasks[key.decode()]['No'], number)
+        self.assertEqual(tasks[key.decode()]['state'], 3)
+        return key
+
+    async def call(self, c, name, *args):
+        await c.call(self.server.rpc_catalog.get(name).index, *args)
+
+    async def notice(self, c, key, no, code, fields=()):
+        self.assertEqual(await self.packet(c, 'task_event_from_server'),
+                         [key, {'task_no': no}, code, list(fields)])
+
+    async def finish(self, c, no, post):
+        key = self.tid(c, no)
+        for _ in range(2):
+            await self.call(c, 'finish_task', key)
+        result = await self.delta(c)
+        self.assertEqual(result['tasks_finish_map'][no], 1)
+        self.assertNotIn(key.decode(), result['tasks_data'])
+        await self.notice(c, key, no, 7970005)
+        self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': no}, key])
+        await self.notice(c, self.tid(c, post), post, 7970002)
+        await c.time_sync()
+        return result
+
+    async def approach(self, c):
+        target = await self.admin.execute('@tp task', guid=c.entity.guid)
+        xyz, yaw = await self.packet(c, 'on_transform_updated')
+        for actual, expected in zip(xyz, target['position'], strict=True):
+            self.assertAlmostEqual(actual, expected, places=3)
+        await c.send(c.movement(*xyz, yaw=yaw, speed=0))
+
+    async def test_fresh_offer_and_successor_replay_wrong_distance_and_relogin(self):
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a, self.client() as b:
+                owner, _ = await self.pair(a, b)
+                await self.call(a, 'loading_completed', {})
+                await self.delta(a)
+                tid = self.tid(a, 15229)
+                await self.notice(a, tid, 15229, 7970002)
+                self.assertEqual(await self.packet(a, 'task_play_fetch_animation'), [{'task_no': 15229}])
+                before = owner.actor.properties.revision
+                await self.call(a, 'loading_completed', {})
+                await self.call(a, 'fetch_task', tid)
+                self.assertEqual(await self.packet(a, 'fetch_task_back'), [0, 5])
+                await self.call(b, 'finish_task', tid)
+                await b.time_sync()
+                await self.admin.execute('@chapter replay', guid=a.entity.guid)
+                await self.notice(a, tid, 15229, 7970002)
+                self.assertEqual(owner.actor.properties.revision, before)
+                for number, post in ((15229, 15251), (15251, 50591)):
+                    tid = self.tid(a, number)
+                    await self.approach(a)
+                    await self.delta(a)
+                    await self.notice(a, tid, number, 7970003, [b'finish_enter_trap'])
+                    await self.finish(a, number, post)
+                self.assertEqual(a.properties['base']['gold'], 1000)
+                key = self.tid(a, 50591)
+                self.assertNotIn('tasks_data', owner.actor.properties.snapshot(View.OBSERVER))
+            await self.wait_empty()
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a:
+                owner = await self.enter(a)
+                self.assertEqual(self.tid(a, 50591), key)
+                await self.call(a, 'loading_completed', {})
+                await self.admin.execute('@tp task', guid=a.entity.guid)
+                await self.packet(a, 'on_transform_updated')
+                await self.call(a, 'finish_task_position', key)
+                await self.delta(a)
+                await self.notice(a, key, 50591, 7970003, [b'finish_target_position'])
+                await self.finish(a, 50591, 15230)
+                key = self.tid(a, 15230)
+                await self.admin.execute('@tp home', guid=a.entity.guid)
+                await self.packet(a, 'on_transform_updated')
+                rev = owner.actor.properties.revision
+                await self.call(a, 'try_finish_task_event', key)
+                self.assertEqual(await self.packet(a, 'finish_task_event_back'),
+                                 [0, 18, key, {'task_no': 15230}])
+                self.assertEqual(owner.actor.properties.revision, rev)
+                await self.approach(a)
+                await self.call(a, 'try_finish_task_event', key)
+                await self.delta(a)
+                await self.notice(a, key, 15230, 7970003, [b'finish_task_event'])
+                self.assertEqual(await self.packet(a, 'finish_task_event_back'),
+                                 [1, 0, key, {'task_no': 15230}])
+                await self.finish(a, 15230, 15252)
+                normal = self.world.normal_items
+                size = normal.limits(366003)[0]
+
+                def fill(draft):
+                    normal.grant(draft, 366003, (normal.slots - 1) * size)
+                    return b'filled'
+
+                await self.world.change(owner.actor.guid, 'test.capacity', fill)
+                await self.delta(a)
+                before = owner.actor.properties.snapshot(View.STORE)
+                key = self.tid(a, 15252)
+                await self.call(a, 'finish_task', key)
+                self.assertEqual(await self.packet(a, 'finish_task_back'),
+                                 [0, 119, {'task_no': 15252}, key])
+                self.assertEqual(owner.actor.properties.snapshot(View.STORE), before)
+
+                def free(draft):
+                    draft[NORMAL_BAG] = {'capacity': normal.slots}
+                    return b'freed'
+
+                await self.world.change(owner.actor.guid, 'test.release', free)
+                await self.delta(a)
+                result = await self.finish(a, 15252, 15235)
+                self.assertEqual(result['base']['gold'], 2000)
+                self.assertEqual({v['No']: v['wc'] for _, v in item_entries(result[NORMAL_BAG])},
+                                 {315000: 30, 316001: 30})
+            await self.wait_empty()
