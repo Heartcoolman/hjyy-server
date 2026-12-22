@@ -1,0 +1,75 @@
+"""In-memory round trip of outbound area updates. No values leave the check."""
+from collections import Counter
+
+from generated import common_pb2 as pb
+from hjyy.protocol.area_props import assignments
+from hjyy.sync.schema import View
+from hjyy.sync.snapshot import outfit_fields, owner_fields
+
+
+def _key(part):
+    fields = part.ListFields()
+    if len(fields) != 1 or fields[0][0].name not in ('ivalue', 'svalue'):
+        raise ValueError('Invalid area key')
+    return fields[0][1]
+
+
+def _read(item, top=False):
+    tag = item.oper - (6 if top else 34)
+    if tag in (0, 1, 2):
+        fields = item.value.ListFields()
+        if (item.HasField('dict') or len(fields) != 1
+                or type(fields[0][1]) is not (int, float, bytes)[tag]):
+            raise ValueError('Invalid area value')
+        return item.value.SerializeToString()
+    if tag not in (3, 4) or not item.HasField('dict') or item.HasField('value'):
+        raise ValueError('Invalid area container')
+    if tag == 3:
+        return [_read(child) for child in item.dict.item]
+    return _mapping(item.dict.item)
+
+
+def _mapping(items, top=False):
+    result = {}
+    for item in items:
+        key = _key(item.name)
+        if key in result:
+            raise ValueError('Duplicate area key')
+        result[key] = _read(item, top)
+    return result
+
+
+def check(state, batch, payload):
+    """Apply the accepted wire operations to this recipient's prior projection."""
+    packet = pb.AoiProp.FromString(payload)
+    if packet.guid != state.guid:
+        raise ValueError('Wrong area target')
+    project = owner_fields if batch.audience.view is View.OWNER else outfit_fields
+    names = {change.path[0] for change in batch.delta}
+    before = {k: old for k in names if (old := state.previous_root(batch, k)) is not None}
+    current = {k: state.snapshot_root(k, batch.audience.view) for k in names}
+    actual = _mapping(assignments(project(before)), True)
+    expected = _mapping(assignments(project(current)), True)
+    counts = Counter(batches=1)
+    for item in packet.props:
+        target = actual
+        for part in item.path:
+            target = target.get(_key(part))
+            if type(target) is not dict:
+                raise ValueError('Missing area parent')
+        if item.path:
+            counts['nested'] += 1
+        name = _key(item.name)
+        if item.oper == 4:
+            if name not in target or item.HasField('value') or item.HasField('dict'):
+                raise ValueError('Invalid area removal')
+            del target[name]
+            counts['delete'] += 1
+            continue
+        counts['replace' if name in target else 'insert'] += 1
+        if item.oper in (9, 10):
+            counts['list' if item.oper == 9 else 'map'] += 1
+        target[name] = _read(item, True)
+    if actual != expected:
+        raise ValueError('Incremental area update differs from full projection')
+    return dict(counts)

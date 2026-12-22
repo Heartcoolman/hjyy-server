@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.emulator_report import report, world_report
+from scripts.emulator_report import catalog_logs, catalog_summary, report, world_report
 
 
 class EmulatorReport(unittest.TestCase):
@@ -122,3 +122,38 @@ class EmulatorReport(unittest.TestCase):
         peer = world_report(self.logs)['world']['peers'][7]
         self.assertEqual(peer['updates'], sorted(mobility))
         self.assertEqual(peer['field_issues'], ['unexpected_update'] * 5)
+
+    def test_isolated_run_summary_distinguishes_private_effects_and_observer_sync(self):
+        (self.logs / 'gaps.jsonl').touch()
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=2)
+        self.write('protocol.jsonl', state='IN_GAME', timestamp=3, event='receive',
+                   rpc_name='finish_task', arguments=['PRIVATE'])
+        row = dict(epoch=2, observer=3, target=4, kind='Avatar')
+        from scripts.emulator_report import CATALOG_VITALS, PEER_FIELDS
+        self.write('world.jsonl', **row, event='create', catalog_vitals=True,
+                   fields=list(PEER_FIELDS | CATALOG_VITALS | {'combat.in_battle'}))
+        self.write('world.jsonl', **row, event='update', fields=['buffs_data.control'],
+                   replay=dict(batches=1, nested=1, replace=1))
+        self.write('world.jsonl', **row, event='update', fields=['buffs_data.oc_buffs'])
+        self.write('world.jsonl', **row, event='sync', sync_event=18)
+        self.write('world.jsonl', **dict(row, target=3), event='sync', sync_event=41)
+        result = catalog_summary(self.logs)
+        self.assertEqual(result['received'], {'finish_task': 1})
+        self.assertEqual(result['replay']['peer']['nested'], 1)
+        self.assertEqual(result['sync'], {'peer': {18: 1}, 'owner': {41: 1}})
+        self.assertEqual(result['sessions'][0]['field_issues'], ['unexpected_update'])
+        self.assertNotIn('PRIVATE', json.dumps(result))
+
+    def test_catalog_logs_reject_wrong_or_linked_sessions(self):
+        name = 'catalog-fresh-abcdefgh'
+        run = self.logs / name
+        (run / 'logs').mkdir(parents=True)
+        for bad in ('../' + name, 'catalog-server', name):
+            with self.assertRaises(ValueError):
+                catalog_logs(bad, self.logs.resolve())
+        (run / '.lab-session').write_text(name)
+        self.assertEqual(catalog_logs(name, self.logs.resolve()), run.resolve() / 'logs')
+        (run / 'logs').rmdir()
+        (run / 'logs').symlink_to(self.logs)
+        with self.assertRaises(ValueError):
+            catalog_logs(name, self.logs.resolve())

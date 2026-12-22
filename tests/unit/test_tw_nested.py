@@ -2,6 +2,7 @@
 from dataclasses import replace
 import unittest
 
+from hjyy.diagnostics import replay
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.services.tables import TableError
@@ -70,6 +71,33 @@ class Projection(unittest.TestCase):
         apply_area_updates(wire, packet.props)
         self.assertEqual(wire, {bag: {'capacity': 40, 'count': 0}})
         self.assertIsNone(state.prepare(other))
+
+    def test_replay_detects_lost_and_mistyped_bytes_without_advancing_the_cursor(self):
+        schema = Rule(dict, PUBLIC, children={
+            'groups': Rule(dict, PUBLIC, keys=(int, str), item=Rule(
+                list, PUBLIC, item=Rule(int, PUBLIC))),
+        })
+        state = Properties(1, schema, 1, {'groups': {1: [2], '1': [3]}})
+        viewer = state.join('own', 1, 1)
+        state.sent(state.prepare(viewer))
+        with state.edit() as data:
+            data['groups'] = {'1': [4], 2: [3, 4]}
+        batch = state.prepare(viewer)
+        packet = replacements(state, batch)
+        counts = replay.check(state, batch, packet.SerializeToString())
+        self.assertEqual(counts, dict(batches=1, nested=3, delete=1, insert=1, replace=1, list=2))
+        packet.guid = 2
+        with self.assertRaises(ValueError):
+            replay.check(state, batch, packet.SerializeToString())
+        packet.guid = 1
+        del packet.props[-1]
+        with self.assertRaises(ValueError):
+            replay.check(state, batch, packet.SerializeToString())
+        state.check_pending(batch)
+        packet = replacements(state, batch)
+        next(item for item in packet.props if item.oper == 9).oper = 8
+        with self.assertRaises(ValueError):
+            replay.check(state, batch, packet.SerializeToString())
 
     def test_owner_data_and_public_plan_placeholders_never_alias(self):
         own, public = empty_plans(), empty_plans()

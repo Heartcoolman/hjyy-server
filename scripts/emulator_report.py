@@ -1,6 +1,6 @@
 """Read one HJYY-Dev session. Rendering and actual travel require separate evidence."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import re
@@ -14,6 +14,10 @@ PEER_FIELDS = {'base.level', 'base.school', 'base.nickname', 'base.body_type',
                'equip_views.hide_weapon'}
 ALLOWED_PEER_FIELDS = PEER_FIELDS | {
     'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
+}
+CATALOG_COMBAT = {
+    'combat.in_battle', 'combat.target_id', 'buffs_data.control', 'buffs_data.pt_attack',
+    'buffs_data.pt_skill', 'buffs_data.pt_hit', 'buffs_data.pt_normal_hit', 'buffs_data.pt_special_hit',
 }
 CATALOG_VITALS = {
     'attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE',
@@ -101,11 +105,19 @@ def world_report(directory, session=None):
     result['unhandled'] = sorted(methods.values(), key=lambda x: (-x['calls_at_least'], x['index']))
     live, events, changed = set(), Counter(), Counter()
     timeline, anomalies = [], []
+    replay = {k: Counter() for k in ('owner', 'peer', 'monster', 'npc')}
+    sync = {k: Counter() for k in replay}
     peers, previous, catalog = {}, {}, set()
     for record in selected('world.jsonl'):
         action = record['event']
         key = record['epoch'], record['observer'], record['target']
         events[action] += 1
+        role = ('owner' if key[1] == key[2] else 'peer') if record['kind'] == 'Avatar' else record['kind'].lower()
+        if role in replay:
+            if action == 'update' and 'replay' in record:
+                replay[role].update(record['replay'])
+            if action == 'sync':
+                sync[role][record['sync_event']] += 1
         if record['kind'] == 'Avatar' and key[1] != key[2]:
             peer = peers.setdefault(key[2], dict(observer=key[1], events=[], positions=0,
                                                 stop_frames=0, turns=0, updates=[],
@@ -118,7 +130,7 @@ def world_report(directory, session=None):
                 catalog.discard(key)
                 if record.get('catalog_vitals') is True:
                     catalog.add(key)
-                    good = (PEER_FIELDS | CATALOG_VITALS <= fields <= ALLOWED_PEER_FIELDS | CATALOG_VITALS
+                    good = (PEER_FIELDS | CATALOG_VITALS <= fields <= ALLOWED_PEER_FIELDS | CATALOG_VITALS | CATALOG_COMBAT
                             and 'alive_marker' not in record)
                 else:
                     good = (PEER_FIELDS <= fields <= ALLOWED_PEER_FIELDS
@@ -127,7 +139,9 @@ def world_report(directory, session=None):
                     peer['field_issues'].append('unexpected_snapshot')
             if action == 'update':
                 fields = set(record.get('fields', []))
-                allowed = ALLOWED_PEER_FIELDS | CATALOG_VITALS if key in catalog else ALLOWED_PEER_FIELDS
+                allowed = ALLOWED_PEER_FIELDS
+                if key in catalog:
+                    allowed = allowed | CATALOG_VITALS | CATALOG_COMBAT
                 if not fields or not fields <= allowed:
                     peer['field_issues'].append('unexpected_update')
                 peer['updates'].extend(sorted(fields & allowed))
@@ -163,7 +177,9 @@ def world_report(directory, session=None):
             timeline.append({k: record[k] for k in (
                 'event', 'target', 'placement', 'template', 'distance', 'epoch') if k in record})
     result['world'] = dict(events=dict(events), changed_fields=dict(changed),
-                           npc_events=timeline, peers=peers, sequence_issues=anomalies)
+                           npc_events=timeline, peers=peers, sequence_issues=anomalies,
+                           replay={k: dict(v) for k, v in replay.items() if v},
+                           sync={k: dict(v) for k, v in sync.items() if v})
     result['non_rpc_gaps'] = [{k: row[k] for k in ('category', 'subject', 'reason')}
                               for row in selected('gaps.jsonl') if row['category'] != 'rpc']
     return result
@@ -192,6 +208,49 @@ def travel_report(directory, session=None):
     return result
 
 
+def catalog_logs(name, lab=LOGS.parents[1]):
+    if not re.fullmatch(r'catalog-(copy|fresh)-[a-z0-9_]{8}', name):
+        raise ValueError('仅支持独立实验目录名')
+    directory = lab / name
+    marker = directory / '.lab-session'
+    logs = directory / 'logs'
+    if (logs.resolve() != logs or not marker.is_file() or marker.is_symlink()
+            or marker.read_text() != name or not logs.is_dir()):
+        raise ValueError('未找到独立实验标记或日志')
+    return logs
+
+
+def catalog_summary(directory):
+    """Count recorded deliveries across restarts without exposing account or instance IDs."""
+    sessions = list(dict.fromkeys(row['session_id'] for row in rows(directory, 'sessions.jsonl')
+                                 if row['state'] == 'IN_GAME'))
+    calls, protocol, replay, sync = Counter(), Counter(), defaultdict(Counter), defaultdict(Counter)
+    summaries = []
+    for sid in sessions:
+        report = world_report(directory, sid)
+        world = report['world']
+        for name, data in world['replay'].items():
+            replay[name].update(data)
+        for name, data in world['sync'].items():
+            sync[name].update(data)
+        issues = [issue for peer in world['peers'].values() for issue in peer['field_issues']]
+        summaries.append(dict(moves=report['accepted_moves'], rejected=report['rejected_moves'],
+                              simulated=report['simulated'], connected='CLOSED' not in report['states'],
+                              events=world['events'], peers=len(world['peers']), field_issues=issues,
+                              sequence_issues=world['sequence_issues'], errors=report['server_errors'],
+                              unhandled=report['unhandled_methods']))
+    for record in rows(directory, 'protocol.jsonl'):
+        if record.get('session_id') not in sessions:
+            continue
+        protocol[record['event']] += 1
+        name = record.get('rpc_name')
+        if (record['event'] == 'receive' and isinstance(name, str)
+                and re.fullmatch('[A-Za-z_][A-Za-z_0-9]{0,99}', name)):
+            calls[name] += 1
+    return dict(sessions=summaries, replay=dict(replay), sync=dict(sync),
+                protocol=dict(protocol), received=dict(calls))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='只读检查实验服的单次会话，时间从进入 IN_GAME 开始计算。')
     parser.add_argument('--session', help='完整 session_id，默认取最后一条会话记录')
@@ -200,9 +259,13 @@ if __name__ == '__main__':
     lab.add_argument('--pair', action='store_true', help='检查双人实验服的视野、移动、停步和公开字段')
     lab.add_argument('--travel', action='store_true', help='检查定位实验服的位置、速度、拒绝原因和纠偏')
     lab.add_argument('--tour', action='store_true', help='检查连续游玩实验服的会话')
+    lab.add_argument('--catalog-run', help='指定独立副本目录名，默认汇总所有进场会话')
     args = parser.parse_args()
     try:
-        if args.travel or args.tour:
+        if args.catalog_run:
+            directory = catalog_logs(args.catalog_run)
+            result = world_report(directory, args.session) if args.session else catalog_summary(directory)
+        elif args.travel or args.tour:
             result = travel_report(TOUR_LOGS if args.tour else TRAVEL_LOGS, args.session)
         elif args.pair:
             result = world_report(PAIR_LOGS, args.session)
