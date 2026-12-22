@@ -118,8 +118,9 @@ def changed_fields(message):
         path = []
         for part in (*prop.path, prop.name):
             name = part.svalue
-            if (not name.isascii() or not name or len(name) == 24
-                    and all(c in b'0123456789abcdef' for c in name)):
+            if (not name.isascii() or not name
+                    or path == ['guides'] and name not in (b'capacity', b'count')
+                    or len(name) == 24 and all(c in b'0123456789abcdef' for c in name)):
                 path.append('item')
             else:
                 path.append(name.decode('ascii'))
