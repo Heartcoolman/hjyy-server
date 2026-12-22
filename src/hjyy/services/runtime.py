@@ -24,6 +24,7 @@ from .monsters import MonsterPoint
 from .opening import Opening
 from .outfits import Outfits
 from .scene_catalog import SceneCatalog
+from .shop import refresh_shop
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
 from .tw_data import ChatPrice, TwData
@@ -110,6 +111,7 @@ class World:
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
                          'equips', 'equip_type_name',
+                         'npcshop_items', 'npcshop_open_time', 'refresh_config',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
                 if not tw.rows.get(name):
                     raise TableError(name, reason='missing_catalog')
@@ -255,6 +257,7 @@ class World:
                     ordinary.initialize(data)
                     equipment.initialize(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
+                    refresh_shop(data, tw, int(time.time()))
                     tasks.initialize(data)
                     base = data['base']
                     if 'exp' not in base:
