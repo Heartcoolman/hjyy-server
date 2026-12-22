@@ -14,6 +14,7 @@ from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
 from .tables import TableError
+from . import diamonds
 from .task_items import BAG, NORMAL_BAG, item_entries
 
 # Terminal controls never become editable training actions.
@@ -140,6 +141,8 @@ class Console:
                 details = dict(equipment=equipment.bonuses(data, world.tw), exp=data['base']['exp'],
                                attr=data['attr'], max_xiuwei=data['base']['max_xiuwei'],
                                normal_capacity=data[NORMAL_BAG]['capacity'],
+                               diamond_items=[(s['No'], s['wrap_count'], s['index'])
+                                              for _, s in item_entries(data[diamonds.BAG])],
                                task_capacity=data[BAG]['capacity'],
                                tracking=CURRENT in data[TASKS],
                                tasks=[(row['No'], row['state']) for _, row in instances(data[TASKS])])
@@ -274,7 +277,8 @@ class Console:
                            if number in world.tw.rows[items.table]]
                 if len(matches) != 1:
                     raise TableError('items', number, reason='no_unique_template')
-                matches[0].grant(data, number, quantity)
+                catalog = world.diamond_items if diamonds.is_diamond(world.tw, number) else matches[0]
+                catalog.grant(data, number, quantity)
             elif name == 'add' and 'wardrobe' in data:
                 item, count = map(int, args)
                 world.tables.get('items', item)

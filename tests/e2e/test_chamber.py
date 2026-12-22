@@ -2,6 +2,7 @@ from dataclasses import replace
 
 from generated import common_pb2 as pb
 from hjyy.services.chamber import BOOK
+from hjyy.services.diamonds import BAG as DIAMONDS
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from tests.simulator.protocol import apply_area_updates, read_prop
@@ -19,6 +20,37 @@ class Chamber(WorldCase):
     async def props(self, client):
         msg = await client.expect(10, pb.AoiProp)
         return apply_area_updates(client.properties, msg.props)
+
+    async def test_diamond_bag_owner_delta_and_reentry(self):
+        self.config = replace(self.config, catalog_items=True)
+        await self.start()
+        self.admin.test_balances = True
+        async with self.client() as a, self.client() as b:
+            owner, _ = await self.pair(a, b)
+            self.assertEqual(a.properties[DIAMONDS], dict(capacity=200, count=0))
+            await self.admin.execute('@add 303002 1', guid=owner.actor.guid)
+            update = await self.props(a)
+            self.assertNotIn(NORMAL_BAG, update)
+            (key, entry), = item_entries(update[DIAMONDS])
+            self.assertEqual((entry['No'], entry['index'], entry['wc']), (303002, 0, 1))
+            await self.admin.execute('@fixture gold 60000', guid=owner.actor.guid)
+            await self.props(a)
+            await a.call(115237396, 303002, 1, 60000)
+            change = await self.props(a)
+            self.assertEqual((change['base']['gold'], change[DIAMONDS][key]['wc']), (0, 2))
+            self.assertEqual(await self.reply(a, b'buy'), dict(No=303002, count=1, already_buy=1))
+            await b.call(723461240, 303002, 1, -1)
+            self.assertEqual(await self.reply(b, b'sell', 112048), dict(No=303002))
+            await b.time_sync()
+            self.assertNotIn(DIAMONDS, owner.actor.properties.snapshot(View.OBSERVER))
+        await self.wait_empty()
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.properties[DIAMONDS][key]['wc'], 2)
+            await a.call(723461240, 303002, 2, -1)
+            change = await self.props(a)
+            self.assertEqual((change[DIAMONDS]['count'], change['base']['gold']), (0, 96000))
+            self.assertEqual(await self.reply(a, b'sell'), dict(No=303002, gold=96000))
 
     async def test_quotes_and_personal_trades(self):
         self.config = replace(self.config, catalog_items=True)

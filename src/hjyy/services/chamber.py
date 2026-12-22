@@ -1,5 +1,6 @@
-"""TW chamber quotes and ordinary-bag settlement. See docs/tw_chamber.md."""
+"""TW chamber settlement. See docs/tw_chamber.md and docs/tw_diamond_bag.md."""
 from hjyy.sync.live import FieldError
+from . import diamonds
 from .shop import INVALID, OK, _day
 from .stacks import ORDINARY
 from .tables import positive
@@ -73,8 +74,13 @@ def _find(tw, event, key):
     return OK, dict(type_no=key, server_level=SERVER_LEVEL, items=quotes)
 
 
-def _check(tw, no, count, price):
-    if not all(map(positive, (no, count, price))):
+def _check(state, tw, no, count, price, *, selling=False):
+    if not positive(no) or not positive(count):
+        return INVALID
+    gem = diamonds.BAG in state and diamonds.is_diamond(tw, no)
+    # diamond_sell_float.py:508 requests the server quote on a bulk sale.
+    at_market = selling and gem and type(price) is int and price == -1
+    if not at_market and not positive(price):
         return INVALID
     row = tw.rows['chamber_items'].get(no)
     route = tw.rows['stuff_item_no_to_type'].get(no)
@@ -82,10 +88,10 @@ def _check(tw, no, count, price):
     # stuff_consts.get_type_by_No:540. A stuff_items row alone is not proof
     # that a gem, pet item etc. belongs to the ordinary bag.
     if (not row or row['stuff_no'] != no or row['type_id'] not in tw.rows['chamber_types_name']
-            or not route or route['stuff_no'] != no or route['stuff_type'] != ORDINARY
+            or not route or route['stuff_no'] != no or not (gem or route['stuff_type'] == ORDINARY)
             or not item or item['no'] != no or 'cycle_max_num' in item):
         return MISSING
-    return OK if price == row['price'] else PRICE
+    return OK if at_market or price == row['price'] else PRICE
 
 
 def _buy(state, bag, lines, now):
@@ -100,7 +106,7 @@ def _buy(state, bag, lines, now):
         if type(line) is not dict or line.keys() != {'No', 'count', 'price'}:
             return INVALID
         no, count, price = line['No'], line['count'], line['price']
-        if err := _check(tw, no, count, price):
+        if err := _check(state, tw, no, count, price):
             return err
         if no in goods:
             return INVALID
@@ -112,28 +118,33 @@ def _buy(state, bag, lines, now):
         cost += price * count
     if state['base'].get('gold', 0) < cost:
         return LACK
-    trial = {NORMAL_BAG: state[NORMAL_BAG]}
+    trial = {root: state[root] for root in (NORMAL_BAG, diamonds.BAG) if root in state}
+    gems = diamonds.DiamondItems.load(tw) if diamonds.BAG in trial else None
     try:
         for no, count in goods.items():
-            bag.grant(trial, no, count)
+            target = gems if diamonds.is_diamond(tw, no) else bag
+            target.grant(trial, no, count)
     except FieldError as exc:
         if exc.reason in ('bag_full', 'over_limit'):
             return ADD_FAILED
         raise
-    state[NORMAL_BAG], state[BOOK] = trial[NORMAL_BAG], book
+    state.update(trial)
+    state[BOOK] = book
     state['base']['gold'] -= cost
     return OK
 
 
 def _sell(state, tw, no, count, price):
-    if err := _check(tw, no, count, price):
+    if err := _check(state, tw, no, count, price, selling=True):
         return err, dict(No=no if positive(no) else 0)
     # ShopItemDetailNew.sell:1174–1188 sends _buy_price even for a sale.
-    credit = int(price * tw.get('chamber_setting', 1)['sale_rate']) * count
+    quote = tw.get('chamber_items', no)['price']
+    credit = int(quote * tw.get('chamber_setting', 1)['sale_rate']) * count
     balance = state['base'].get('gold', 0) + credit
     if balance >= 2**63:
         return INVALID, dict(No=no)
-    stacks = [(key, v) for key, v in item_entries(state[NORMAL_BAG]) if v['No'] == no]
+    bag = state[diamonds.BAG if diamonds.is_diamond(tw, no) else NORMAL_BAG]
+    stacks = [(key, v) for key, v in item_entries(bag) if v['No'] == no]
     if sum(v['wrap_count'] for _, v in stacks) < count:
         return TOO_FEW, dict(No=no)
     for key, stack in sorted(stacks, key=lambda pair: pair[1]['index']):
@@ -141,7 +152,7 @@ def _sell(state, tw, no, count, price):
         count -= taken
         stack['wrap_count'] -= taken
         if not stack['wrap_count']:
-            del state[NORMAL_BAG][key]
+            del bag[key]
         if not count:
             break
     state['base']['gold'] = balance

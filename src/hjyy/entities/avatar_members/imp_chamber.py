@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import chamber
+from hjyy.services import chamber, diamonds
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
@@ -30,14 +30,15 @@ async def request(session, name, args):
                 if trade:
                     state['base']['gold'] = draft['base']['gold']
                     # Keep transient per-instance metadata on existing stacks.
-                    old, new = state[NORMAL_BAG], draft[NORMAL_BAG]
-                    for key in old.keys() - new.keys():
-                        del old[key]
-                    for key, stack in item_entries(new):
-                        if key in old:
-                            old[key]['wrap_count'] = stack['wrap_count']
-                        else:
-                            old[key] = stack
+                    for root in (NORMAL_BAG, diamonds.BAG):
+                        old, new = state[root], draft[root]
+                        for key in old.keys() - new.keys():
+                            del old[key]
+                        for key, stack in item_entries(new):
+                            if key in old:
+                                old[key]['wrap_count'] = stack['wrap_count']
+                            else:
+                                old[key] = stack
                 return name.encode('ascii')
 
             receipt = await world.change_locked(player, uuid4().hex, apply)
