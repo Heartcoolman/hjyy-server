@@ -186,6 +186,10 @@ class Visibility:
                 mode = 'leave' if candidates.get(guid) is self.members[guid].actor else 'remove'
                 getattr(packet, mode).append(guid)
                 member = self.members.pop(guid)
+                if mode == 'remove' and member.actor.entity.kind == 'Monster':
+                    # SelectTargetService._on_entity_destroyed clears a matching
+                    # entity id. A guid-only AOI exit leaves the target selected.
+                    frames.append(member.actor.entity.destroy())
                 member.actor.properties.leave(member.audience)
                 events.append((mode, member.actor, {'distance': round(separation(member.actor), 3)}))
             frames.append(frame('update_aoi_guid', packet))

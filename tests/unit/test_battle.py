@@ -1,0 +1,111 @@
+"""TW combat table contracts, without sockets or persistent worlds."""
+from types import SimpleNamespace
+import unittest
+
+from hjyy.services import battle_effects as buffs
+from hjyy.services.battle_math import calculate, monster_attrs
+from hjyy.services.combat import Cast
+from hjyy.services.battle_hits import _point
+from hjyy.services.monsters import MonsterPoint
+from hjyy.services.tw_data import TwData
+from hjyy.sync.schema import View
+
+
+class BattleTables(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tw = TwData.load()
+        cls.fighter = dict(cls.tw.get('avatar_attrs', '1_1_0'))
+        cls.foe = monster_attrs(cls.tw, cls.tw.get('monsters', 10114))
+
+    def resolve(self, no, cue, samples, level=1):
+        skill = self.tw.get('skill', f'{no}_1')
+        growth = self.tw.get('skill_dmg', f"{skill.get('main_skill', no)}_{level}")
+        point = self.tw.get('hit_points', f'{no}_1_{cue}')
+        return calculate(self.tw, 'player', self.fighter, self.foe, skill, growth, point,
+                         random_float=iter(samples).__next__)
+
+    def test_real_health_damage_and_rolls(self):
+        self.assertEqual(self.foe['HP_MAX'], 12)
+        self.assertEqual(monster_attrs(self.tw, self.tw.get('monsters', 3061))['HP'], 3282000)
+        # Both random judgements are resolved exactly once before calculating.
+        normal = self.resolve(101, 10101, [.5] * 8)
+        self.assertEqual((normal.amount, normal.critical, normal.blocked), (19, False, False))
+        # Both judgements refer to the same random(0, 100, _RANDOM_PRE)
+        # graph node. The second level's crit threshold exceeds the 5% block floor.
+        self.fighter = dict(self.tw.get('avatar_attrs', '1_2_0'))
+        normal = self.resolve(101, 10101, [.5] * 8)
+        critical = self.resolve(101, 10101, [.06] + [.5] * 7)
+        self.assertTrue(critical.critical)
+        self.assertGreater(critical.amount, normal.amount)
+        self.assertTrue(self.resolve(101, 10101, [0] * 8).blocked)
+        self.assertGreater(self.resolve(130, 13002, [.5] * 8).amount,
+                           self.resolve(130, 13001, [.5] * 8).amount)
+        self.assertGreater(self.resolve(130, 13002, [.5] * 8, level=2).amount,
+                           self.resolve(130, 13002, [.5] * 8).amount)
+
+    def test_point_is_bound_to_the_actual_combo(self):
+        cast = Cast(self.tw.get('skill', '102_1'), self.tw.get('skill_dmg', '101_1'),
+                    101, 1, 1, b'', 0)
+        p = _point(self.tw, cast, b'102_1_10201')
+        self.assertIs(_point(self.tw, cast, 10201), p)
+        self.assertEqual(p['damage_pct'], .5)
+        for key in [10101, b'101_1_10101', b'102_2_10201', True, [], b'\xff']:
+            self.assertIsNone(_point(self.tw, cast, key))
+
+    def test_stun_immunity_lifetime_and_stacking(self):
+        fx = {}
+        apply = lambda number, **kw: buffs.apply(fx, self.tw, number, 1, 5, **kw)
+        apply(1000001, duration=2, innate=[self.tw.get('buffs', '103_1')])
+        self.assertFalse(fx)
+        apply(1000001, duration=2)
+        self.assertTrue(buffs.has(fx, 'fb_move'))
+        self.assertTrue(buffs.has(fx, 'fb_skill'))
+        self.assertEqual(buffs.fields(fx)['control'], 1)
+        self.assertFalse(buffs.active(fx, 3, 5, battle=True))
+        apply(11, duration=self.tw.get('dead_revive', 1)['i_invincible_time'])
+        self.assertEqual(set(fx), {11})
+        self.assertFalse(buffs.active(fx, 2, 5, battle=False, casting=True))
+        fx.clear()
+        apply(3003)
+        apply(3004)
+        self.assertEqual(set(fx), {3004})
+        apply(3168196)
+        self.assertNotIn(3168196, fx)
+        for _ in range(12):
+            apply(3168196, battle=True)
+        self.assertEqual(buffs.modifier(fx, 'YM_MATK'), 10)
+        self.assertEqual(buffs.fields(fx)['oc_buffs']['3168196']['charge_level'], 10)
+        self.assertNotIn(3168196, buffs.active(fx, 2, 5, battle=False))
+        self.assertNotIn(3168196, buffs.active(fx, 2, 5, battle=True, death=True))
+
+    def test_authoritative_aggro_chase_return_and_no_dormant_hits(self):
+        point = MonsterPoint.load(self.tw, 5, 10006, True)
+        mob = point.create(SimpleNamespace(entity=lambda *a: SimpleNamespace(guid=1)))
+        body = mob.body
+        x, y, z = body.position
+        hero = SimpleNamespace(entity=SimpleNamespace(wire_id=b'hero'), guid=2,
+                               body=SimpleNamespace(position=(x, y, z + 10), spaceno=5))
+        player = SimpleNamespace(actor=hero, pending=False, view=SimpleNamespace(members={1: mob}),
+                                 combat=SimpleNamespace(dead=False, effects={}))
+        world = SimpleNamespace(players={hero.guid: player})
+        self.assertFalse(body.advance(world, player, mob, 0))
+        skill = self.tw.get('skill', '101_1')
+        body.provoke(hero, skill, 1, 0)
+        body.attrs['HP'] -= 1
+        self.assertFalse(body.advance(world, player, mob, 1))
+        self.assertAlmostEqual(body.position[2] - z, point.template['run_move_speed'])
+        buffs.apply(body.effects, self.tw, 1000001, 1, 5, duration=2)
+        previous = body.position
+        self.assertFalse(body.advance(world, player, mob, 2))
+        self.assertEqual(previous, body.position)
+        body.advance(world, player, mob, 3)
+        self.assertTrue(body.advance(world, player, mob, 4))
+        hero.body.position = (x, y, z + point.template['reservation_range'] + 1)
+        self.assertFalse(body.advance(world, player, mob, 5))
+        self.assertFalse(body.hate)
+        self.assertFalse(body.target)
+        body.advance(world, player, mob, 6)
+        self.assertEqual((body.position, body.yaw), (point.location.position, point.location.yaw))
+        self.assertEqual(body.attrs['HP'], point.attrs['HP_MAX'])
+        self.assertEqual(mob.properties.snapshot(View.OBSERVER)['attr']['HP'], body.attrs['HP'])

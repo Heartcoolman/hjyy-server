@@ -29,8 +29,11 @@ class Monsters(WorldCase):
             self.assertEqual([*notice.init, *notice.enter], [spawn['guid']])
             created = await a.expect(12, pb.AreaCreateEntityMsg)
             self.assertEqual(created.name, b'Monster')
-            self.assertEqual(read_area_fields(created.props.props),
-                             dict(No=point['monster_no'], serial_id=point['serial_id']))
+            data = read_area_fields(created.props.props)
+            self.assertEqual(data['No'], point['monster_no'])
+            self.assertEqual(data['serial_id'], point['serial_id'])
+            self.assertEqual(data['base']['level'], 160)
+            self.assertEqual(data['attr'], {'HP': 3282000, 'HP_MAX': 3282000})
             self.assertEqual(a.xyz, point['position'])
             player = self.world.players[a.entity.guid]
             attack = self.world.tw.get('skill_panel', (player.actor.body.school, 0))
@@ -38,4 +41,5 @@ class Monsters(WorldCase):
             self.assertTrue(_visible_target(self.world, player, created.id, row))
             await self.admin.execute('@unmonster 2104 1')
             self.assertFalse(_visible_target(self.world, player, created.id, row))
+            self.assertEqual((await a.expect(4, pb.EntityInfo)).id, created.id)
             self.assertEqual(list((await a.expect(9, pb.AoiGuid)).remove), [spawn['guid']])

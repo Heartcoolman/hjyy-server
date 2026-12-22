@@ -224,15 +224,15 @@ class World:
         self._automatic.discard(placement)
         return self.npcs.pop(placement, None)
 
-    async def spawn_monster(self, scene, serial):
+    async def spawn_monster(self, scene, serial, *, reservation=False):
         if not self.app.config.catalog_items:
             raise TableError('monsters', reason='catalog_required')
         self.tables.get('scenes', scene)
         tw = self.tw
-        point = await asyncio.to_thread(MonsterPoint.load, tw, scene, serial)
+        point = await asyncio.to_thread(MonsterPoint.load, tw, scene, serial, reservation)
         if tw is not self.tw:
             raise TableError('monsters', reason='stale_generation')
-        key = (scene, serial)
+        key = point.key
         if key not in self.monsters:
             self.monsters[key] = point.create(self.app)
         return self.monsters[key]
@@ -295,7 +295,10 @@ class World:
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
             props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
-        return Player(session, view, travel), delivery, props
+        player = Player(session, view, travel)
+        if self.app.config.catalog_items and restored['base'].get('dead_client_info'):
+            player.combat.restore_death(player)
+        return player, delivery, props
 
     async def relocate(self, player, args):
         """Local console only. Ordinary movement uses the same lock and scene."""
@@ -307,9 +310,14 @@ class World:
             if player.pending:
                 raise MoveError('awaiting_arrival')
             scene_id = actor.body.spaceno
-            if len(args) == 1 and args[0].startswith('monster:') and self.app.config.catalog_items:
-                mob = self.monsters.get((scene_id, int(args[0].partition(':')[2])))
-                if mob is None:
+            if (len(args) == 1 and args[0].startswith(('monster:', 'reservation:'))
+                    and self.app.config.catalog_items):
+                kind, _, value = args[0].partition(':')
+                if not value.isdecimal() or not int(value):
+                    raise MoveError('invalid_destination')
+                key = -int(value) if kind == 'reservation' else int(value)
+                mob = self.monsters.get((scene_id, key))
+                if mob is None or mob.body.retired:
                     raise MoveError('invalid_destination')
                 xyz, yaw = mob.body.position, mob.body.yaw
             elif len(args) == 1:
@@ -350,7 +358,7 @@ class World:
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
         result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
-                       if scene == scene_id})
+                       if scene == scene_id and not actor.body.retired})
         if self.app.config.share_avatars:
             result.update({key: p.actor for key, p in self.players.items()
                            if not p.pending and p.actor.body.spaceno == scene_id

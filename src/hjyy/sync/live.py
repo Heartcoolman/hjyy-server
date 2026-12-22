@@ -3,7 +3,7 @@ import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import equipment
+from . import battle, equipment
 from .delta import Op
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
@@ -19,6 +19,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
+        'dead_client_info': battle.DEAD_INFO,
         # Optional. Only offline tests populate it. Don't invent a starting
         # balance or change the login snapshot of a pre-existing character.
         'gold': Rule(int, PRIVATE | KEEP),
@@ -26,7 +27,9 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'school': Rule(int, PUBLIC),
         'body_type': Rule(int, PUBLIC),
     }),
+    'combat': battle.COMBAT, 'buffs_data': battle.BUFFS,
     'attr': Rule(dict, PRIVATE | KEEP, children={
+        'MP': Rule(int, PRIVATE | KEEP), 'MP_MAX': Rule(int, PRIVATE | KEEP),
         'HP': Rule(int, PRIVATE | KEEP), 'HP_MAX': Rule(int, PRIVATE | KEEP),
         'QINGGONG_VALUE': Rule(int, PRIVATE),
     }),
@@ -111,7 +114,7 @@ def validate_live(data):
     for field in LIVE.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                equipment.BAG, equipment.WORN):
+                'combat', 'buffs_data', equipment.BAG, equipment.WORN):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
@@ -124,8 +127,15 @@ def validate_live(data):
         for key in keys:
             if key not in data[root]:
                 raise FieldError((root, key), 'missing')
-    if not 0 < data['attr']['HP'] <= data['attr']['HP_MAX'] <= 2**31-1:
+    attr = data['attr']
+    death = data['base'].get('dead_client_info', {})
+    if (not 0 <= attr['HP'] <= attr['HP_MAX'] < 2**31 or attr['HP_MAX'] <= 0
+            or bool(death) != (attr['HP'] == 0)
+            or death and (death.get('is_monster') != 1 or death.get('killer', 0) <= 0
+                          or len(death.get('killer_id', b'')) not in (12, 16))):
         raise FieldError(('attr', 'HP'), 'range')
+    if ('MP' in attr or 'MP_MAX' in attr) and not 0 <= attr.get('MP', -1) <= attr.get('MP_MAX', -1) < 2**31:
+        raise FieldError(('attr', 'MP'), 'range')
     if 'jump' in data or 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})

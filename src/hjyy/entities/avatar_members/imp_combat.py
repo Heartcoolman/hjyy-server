@@ -1,8 +1,25 @@
-"""Owner-only casts. imp_combat.py:21-29 -> SkillService:620,661,674."""
+"""TW skill_helper, imp_combat and main_player revival RPCs."""
+from contextlib import AsyncExitStack
 import time
 
+from hjyy.services import battle_hits
+from hjyy.services.combat import finish, visible
+from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
 from .registry import Method
+
+
+def _participants(world, player, name, args):
+    """A friendly heal locks both owners in GUID order before rechecking the cast."""
+    if name == 'combat_hit' and player.combat.cast and player.combat.cast.row.get('type') == 6:
+        data = args[1]
+        if type(data) is list and len(data) == 6 and type(data[4]) is list and len(data[4]) == 1:
+            entry = data[4][0]
+            if type(entry) is list and entry:
+                target = visible(world, player, entry[-1])
+                if target and target is not player.actor and target.entity.kind == 'Avatar':
+                    return sorted((player, world.players[target.guid]), key=lambda p: p.actor.guid)
+    return (player,)
 
 
 async def combat(session, name, args):
@@ -10,29 +27,42 @@ async def combat(session, name, args):
     player = world.players.get(guid)
     if player is None or player.session is not session:
         return
-    async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+    async with AsyncExitStack() as locks:
+        participants = _participants(world, player, name, args)
+        for owner in participants:
+            await locks.enter_async_context(owner.lock)
+        if any(world.players.get(owner.actor.guid) is not owner
+               or owner.session.state != 'IN_GAME' or owner.pending for owner in participants):
             return
-        now = time.time()
-        state, data = player.combat, args[0]
-        if name == 'combat_skill_start_cd':
-            reason = state.start_cd(data, now)
-        else:
-            previous = state.effects.copy()
-            try:
-                reason = state.begin(world, player, data, now)
-            except TableError:
-                reason = 'unavailable_skill'
+        now, state = time.time(), player.combat
+        reason = None
+        try:
+            if name == 'combat_skill_start_cd':
+                reason = state.start_cd(args[0], now)
+            elif name == 'rpc_combat_skill_end':
+                reason = state.end(player, args[0], now)
+            elif name == 'combat_change_target':
+                target, = args
+                if type(target) is not bytes or target and (state.dead or not visible(world, player, target)):
+                    reason = 'invalid_target'
+                else:
+                    receipt = await state.commit(world, player, target=target)
+                    await finish(world, player, receipt)
+            elif name == 'combat_hit':
+                reason = await battle_hits.report(world, player, args, now)
+            elif name.startswith('revive_'):
+                reason = await revive(world, player, name, now)
+            else:
+                reason = await state.begin(world, player, args[0], now)
+        except TableError as exc:
+            reason = exc.reason
+        if name == 'combat_skill_begin':
             if reason == 'cooldown':
-                await session.reply('rpc_combat_skill_begin_report_in_cd', dict(skill_id=data[8], ts=now))
+                await session.reply('rpc_combat_skill_begin_report_in_cd', dict(skill_id=args[0][8], ts=now))
             elif reason:
                 await session.reply('rpc_combat_skill_begin_error', {})
             else:
-                if data[7]:
-                    await session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=state.last_tid))
-                if previous != state.effects:
-                    await state.send_effects(player)
-                session.log('protocol', event='skill_begin', skill=data[8], effects=sorted(state.effects))
+                session.log('protocol', event='skill_begin', skill=args[0][8], effects=sorted(state.effects))
         if reason:
             session.app.gaps.record('combat', name, reason, session=session)
 
@@ -40,4 +70,9 @@ async def combat(session, name, args):
 ROUTES = {
     'combat_skill_begin': Method(combat, (1,), 'catalog'),
     'combat_skill_start_cd': Method(combat, (0,), 'catalog', ('skill_id',)),
+    'rpc_combat_skill_end': Method(combat, (1,), 'catalog'),
+    'combat_change_target': Method(combat, (1,), 'catalog'),
+    'combat_hit': Method(combat, (3,), 'catalog'),
+    'revive_inplace': Method(combat, (0,), 'catalog'),
+    'revive_nearest_place': Method(combat, (0,), 'catalog'),
 }
