@@ -44,9 +44,11 @@ async def dispatch(session, method, payload):
         session.unknown('entity', index, len(body), name or lookup(index), args, kwargs)
         return
     keys = member.keywords if member else ()
-    # SkillService:486 supplies only skill_id. imp_rpc_helper:9,30 adds
-    # the initial or reset callback id even when no callback was requested.
-    if (name == 'combat_skill_start_cd' and type(kwargs.get('callback_id')) is int
+    # SkillService:486 and SelectTargetService:301,313 use avatar.rpc_helper
+    # without a callback. NetCallHelper:12,15,33-38 still appends its
+    # initial or reset marker. Never discard unrelated keyword arguments.
+    if (name in ('combat_skill_start_cd', 'combat_change_target')
+            and type(kwargs.get('callback_id')) is int
             and kwargs['callback_id'] in (1, -1)):
         del kwargs['callback_id']
     if kwargs.keys() != set(keys) or (msg.method.md5 and msg.method.md5 != name.encode()):

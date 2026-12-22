@@ -11,6 +11,35 @@ class Casts(WorldCase):
         super().setUp()
         self.config = replace(self.config, catalog_items=True)
 
+    async def test_select_and_clear_with_net_call_helper(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            player, peer = await self.pair(a, b)
+            index = self.server.rpc_catalog.get('combat_change_target').index
+            for callback, target in ((1, peer.actor.entity.wire_id), (-1, b'')):
+                msg = pb.AreaMessage(type=pb.AreaMessage.MT_CLIENT_GAME, id=a.entity.id,
+                                     guid=a.entity.guid, method=pb.Md5OrIndex(index=index),
+                                     param=prop({'__args': [target], 'callback_id': callback}))
+                await a.send(game_frame(9, msg))
+                own = await a.expect(10, pb.AoiProp)
+                seen = await b.expect(10, pb.AoiProp)
+                self.assertEqual(seen.guid, a.entity.guid)
+                update = apply_area_updates(a.properties, own.props)
+                self.assertEqual(update['combat']['target_id'], target)
+                self.assertEqual(player.combat.target, target)
+            await a.time_sync()
+
+    async def test_invalid_target_callback_still_rejected(self):
+        await self.start()
+        async with self.client() as a:
+            await self.enter(a)
+            index = self.server.rpc_catalog.get('combat_change_target').index
+            msg = pb.AreaMessage(type=pb.AreaMessage.MT_CLIENT_GAME, id=a.entity.id,
+                                 guid=a.entity.guid, method=pb.Md5OrIndex(index=index),
+                                 param=prop({'__args': [b''], 'callback_id': '1'}))
+            await a.send(game_frame(9, msg))
+            await self.expect_closed(a)
+
     async def test_skill_start_effect_expiry_and_cd_report(self):
         await self.start()
         async with self.client() as client:
