@@ -12,7 +12,7 @@ class EntityEvents(WorldCase):
         msg = await viewer.expect(11, pb.AreaMessage)
         self.assertEqual((msg.id, msg.guid), (viewer.entity.id, viewer.entity.guid))
         self.assertEqual(msg.method.index, self.server.rpc_catalog.get('sync_by_id').index)
-        self.assertEqual(read_prop(msg.param), [source.entity.id, sync_event(name), data])
+        self.assertEqual(read_prop(msg.param), [source.entity.id, sync_event(name), [data]])
 
     async def test_interleaved_sources_recipient_flags_and_fresh_subscriptions(self):
         self.config = replace(self.config, catalog_items=True)

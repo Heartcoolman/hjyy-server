@@ -252,7 +252,7 @@ class CatalogItems(WorldCase):
                 self.assertIn('attr.HP_MAX', fields)
                 fx = await b.expect(11, pb.AreaMessage)
                 self.assertEqual((fx.guid, fx.method.md5), (b.entity.guid, b'sync_by_id'))
-                self.assertEqual(read_prop(fx.param), [a.entity.id, 39, {'No': 44}])
+                self.assertEqual(read_prop(fx.param), [a.entity.id, 39, [{'No': 44}]])
                 with self.assertRaises(TableError):
                     await self.admin.execute(f'@lv {max(levels) + 1}', guid=owner.actor.guid)
             await self.wait_empty()

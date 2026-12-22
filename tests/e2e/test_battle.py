@@ -29,6 +29,10 @@ class Battle(WorldCase):
                                                   12: pb.AreaCreateEntityMsg})
                 if kind == 11:
                     data = read_prop(msg.param)
+                    if msg.method.md5 in (b'sync_by_id', b'rpc_sync'):
+                        self.assertIsInstance(data[-1], list)
+                        self.assertEqual(len(data[-1]), 1)
+                        data[-1] = data[-1][0]  # SyncBase.__do_sync passes this to the worker.
                     if msg.method.md5 == name.encode() and (number is None or data[-2] == number):
                         return before, msg.id, data
                 before.append((kind, msg))

@@ -229,10 +229,10 @@ async def request(session, name, args):
             no = data['dress_mounts'].get(_slot(jump))
             if not _valid(data, no, now):
                 return await _ride_failure(world, player, ERR_NO_MOUNT)
+            ride = tw.get('ride_data', no)
             data['dress_mount'] = no
-            mount.update(is_riding=True, used_mount=str(no),
-                         riding_mode=_modes(tw.get('ride_data', no))[0])
-            event = ('Ride', {'model_id': no, 'e_c': 0})
+            mount.update(is_riding=True, used_mount=str(no), riding_mode=_modes(ride)[0])
+            event = ('Ride', {'model_id': ride['model'], 'e_c': 0})
         elif name == 'rpc_change_riding_mode':
             mode, = args
             if (not mount['is_riding'] or blocked(player) or type(mode) is not int
