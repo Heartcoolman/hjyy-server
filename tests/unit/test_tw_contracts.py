@@ -1,0 +1,53 @@
+"""Integration of the unmodified 63.1.1.79 research exports."""
+import unittest
+from unittest.mock import patch
+
+from hjyy.services import tw_contracts
+from hjyy.services.tables import TableError
+from hjyy.services.tw_data import TwData
+from hjyy.services.tw_export import EXTRA, M2DE, ExportRows, SUPPLEMENTS, files
+
+
+class ResearchTests(unittest.TestCase):
+    def test_default_core_preserved_and_supplements_coexist(self):
+        primary = ExportRows()
+        self.assertEqual(len(primary), 73)
+        self.assertNotIn('hit_points', primary)
+        m2 = files(M2DE)
+        self.assertEqual((len(m2), sum(e.rows for e in m2.values())), (23, 46799))
+        all_rows = TwData.load().rows
+        self.assertEqual(len(all_rows), 73 + 23 + sum(
+            len(files(folder)) for folder in SUPPLEMENTS if folder.exists()) - int(EXTRA.exists()))
+        self.assertTrue(m2.keys() <= all_rows.keys())
+        self.assertEqual(set(map(type, all_rows['hit_points'])), {int, str})
+        self.assertEqual(all_rows['equip_attr_name'][1]['prop_name_en'], 'CON')
+        self.assertEqual(all_rows['jump_resume'][1]['QP_total'], 300)
+        if EXTRA.exists():
+            self.assertEqual(all_rows.entries['move_speed'].path.parent.parent, EXTRA)
+
+    def test_reviewed_inputs_cannot_be_silently_substituted(self):
+        lock = dict(tw_contracts.research_lock())
+        lock['tw_sync_events.json'] = '0' * 64
+        with patch.object(tw_contracts, 'research_lock', return_value=lock):
+            with self.assertRaisesRegex(TableError, 'file_checksum'):
+                tw_contracts.read_reviewed('tw_sync_events.json')
+        with self.assertRaisesRegex(TableError, 'unexpected_contract'):
+            tw_contracts.read_reviewed('../tw_sync_events.json')
+
+    def test_event_ids_and_read_only_declarations(self):
+        events = tw_contracts.sync_events()
+        self.assertEqual(len(events), 190)
+        self.assertEqual([tw_contracts.sync_event(k) for k in
+                          ('ChangePos', 'BehitPacked', 'Die', 'Revive', 'Jump', 'Ride')],
+                         [0, 9, 10, 11, 18, 41])
+        with self.assertRaises(TypeError):
+            events['Die']['id'] = 11
+        doc = tw_contracts.property_schema()
+        self.assertEqual(doc['stats']['unresolved_flag_count'], 8)
+        self.assertEqual(len(doc['modules']), 671)
+        roots = doc['root_entities']
+        self.assertEqual(roots['avatar']['properties']['jingmai_data']['flag_mask'], 10)
+        self.assertNotIn('jingmai_data', roots['other_avatar']['properties'])
+        self.assertEqual(roots['monster']['properties']['buffs_data']['flag_mask'], 4)
+        with self.assertRaises(TypeError):
+            roots['avatar']['properties']['jingmai_data']['flag_mask'] = 4

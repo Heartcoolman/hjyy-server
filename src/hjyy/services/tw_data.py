@@ -36,7 +36,7 @@ class TwData:
     @classmethod
     def load(cls, *, root=EXPORT):
         extra = tuple(p for p in SUPPLEMENTS if p.exists()) if root == EXPORT else None
-        return cls(ExportRows(root, extra=extra))
+        return cls(ExportRows(root, extra=extra, m2=root == EXPORT))
 
     def get(self, table, key):
         if type(table) is not str or not TABLE_NAME.fullmatch(table) or not valid_key(key):

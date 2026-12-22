@@ -10,9 +10,9 @@ from types import MappingProxyType
 
 from hjyy.config import ROOT
 from .tables import BUILD, TableError, unique
+from .tw_contracts import EXPORT, M2DE, read_reviewed, research_lock
 from .tw_table_loader import load_table_with_meta
 
-EXPORT = ROOT.parent / 'hjyy-server-research' / 'exported_tw_data'
 EXTRA = ROOT / 'runtime/HJYY-Dev/tw-typed-extra'
 OPENING = ROOT / 'runtime/HJYY-Dev/tw-typed-opening'
 STUFFS = ROOT / 'runtime/HJYY-Dev/tw-typed-stuffs'
@@ -76,13 +76,17 @@ def supplement_lock():
 
 
 def files(root, *, locked=None):
-    if locked is not None and Path(root).resolve() != Path(root).absolute():
+    if (locked is not None or root == M2DE) and Path(root).resolve() != Path(root).absolute():
         raise TableError('supplements', reason='redirected_directory')
     root = Path(root).resolve(strict=True)
     manifest = root / 'exported_tables_manifest.json'
     if locked is not None and manifest.is_symlink():
         raise TableError('supplements', reason='redirected_manifest')
-    catalog = json.loads(manifest.read_bytes(), object_pairs_hook=unique)
+    reviewed = root == M2DE
+    if reviewed:
+        catalog = read_reviewed('m2de_supplement/exported_tables_manifest.json')
+    else:
+        catalog = json.loads(manifest.read_bytes(), object_pairs_hook=unique)
     if (not isinstance(catalog, dict) or catalog.get('build') != BUILD
             or catalog.get('encoding') != 'typed' or catalog.get('failed_count') != 0
             or not isinstance(catalog.get('exported'), list) or not catalog['exported']):
@@ -100,6 +104,11 @@ def files(root, *, locked=None):
         if file.resolve() != file or not file.is_file() or file.stat().st_size != item['bytes']:
             raise TableError(name, reason='file_mismatch')
         stamp = _stamp(file)
+        if reviewed:
+            expected_sha = research_lock()['tables'].get(name)
+            if (hashlib.sha256(file.read_bytes()).hexdigest() != expected_sha
+                    or _stamp(file) != stamp):
+                raise TableError(name, reason='file_checksum')
         expected = {}
         if locked is not None:
             expected = locked.get(name)
@@ -115,6 +124,8 @@ def files(root, *, locked=None):
         entries[name] = Entry(name, file, item['row_count'], item['source'], item['sha256'],
                               item['bytes'], stamp, expected.get('source_ref'),
                               expected.get('key_type'), expected.get('col_count'))
+    if reviewed and entries.keys() != research_lock()['tables'].keys():
+        raise TableError(root.name, reason='incomplete_group')
     if locked is not None and entries.keys() != locked.keys():
         raise TableError(root.name, reason='incomplete_group')
     if (len(entries) != catalog.get('exported_count')
@@ -155,7 +166,7 @@ def _checked(entry):
 _cached = lru_cache(maxsize=48)(_checked)
 
 
-def catalog_files(root=EXPORT, *, extra=None):
+def catalog_files(root=EXPORT, *, extra=None, m2=False):
     """Only the reviewed supplement directories may extend the original export."""
     entries = dict(files(root))
     folders = extra if isinstance(extra, (tuple, list)) else (() if extra is None else (extra,))
@@ -171,13 +182,24 @@ def catalog_files(root=EXPORT, *, extra=None):
         if duplicate:
             raise TableError(min(duplicate), reason='duplicate_table_source')
         entries.update(additional)
+    if m2:
+        if Path(root) != EXPORT:
+            raise TableError('m2de', reason='unexpected_directory')
+        for name, entry in files(M2DE).items():
+            if name in entries:
+                prior = entries[name]
+                if (name != 'move_speed' or prior.path.parent.parent != EXTRA
+                        or prior.path.read_bytes() != entry.path.read_bytes()):
+                    raise TableError(name, reason='duplicate_table_source')
+                continue
+            entries[name] = entry
     return MappingProxyType(entries)
 
 
 class ExportRows(Mapping):
     """One generation of a manifest. Eager file checks, lazy immutable table bodies."""
-    def __init__(self, root=EXPORT, *, extra=None):
-        self.entries = catalog_files(root, extra=extra)
+    def __init__(self, root=EXPORT, *, extra=None, m2=False):
+        self.entries = catalog_files(root, extra=extra, m2=m2)
         self._loaded = {}
 
     def __iter__(self):
