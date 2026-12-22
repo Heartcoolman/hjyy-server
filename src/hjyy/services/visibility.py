@@ -4,6 +4,7 @@ import math
 import time
 
 from generated import common_pb2 as pb
+from hjyy.diagnostics import replay
 from hjyy.entities.base import Entity
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.sync.delta import Audience
@@ -131,7 +132,7 @@ def changed_fields(message):
             for child in prop.dict.item:
                 field = child.name.svalue.decode('ascii')
                 yield 'equip_views.' + ('EquipView' if field.isdecimal() else field)
-        elif path[0] in ('jump', 'mount', 'mounts_data', 'attr'):
+        elif path[0] in ('jump', 'mount', 'mounts_data', 'attr', 'combat', 'buffs_data'):
             if len(path) > 1:
                 yield '.'.join(path[:2])
             else:
@@ -277,10 +278,13 @@ class Visibility:
             if delivery is None:
                 continue
             message = replacements(state, delivery)
-            frames.append(frame('update_aoi_props', message))
+            update = frame('update_aoi_props', message)
+            details = dict(revision=delivery.revision, fields=list(changed_fields(message)))
+            if session.app.config.auto_chapter:
+                details['replay'] = replay.check(state, delivery, update[1])
+            frames.append(update)
             sent.append((state, delivery))
-            events.append(('update', member.actor, dict(revision=delivery.revision,
-                                                        fields=list(changed_fields(message)))))
+            events.append(('update', member.actor, details))
 
         # The receiving avatar owns sync_by_id. A newly created observer
         # already has the current snapshot and must not replay prior events.
