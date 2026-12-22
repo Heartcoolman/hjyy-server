@@ -1,10 +1,12 @@
 """TW 63.1.1.79 try-on checks against the local typed export, without a client."""
 from collections import ChainMap, Counter
+from copy import deepcopy
 from dataclasses import FrozenInstanceError
 from types import MappingProxyType
 import unittest
 
 from hjyy.services.outfits import OutfitError, Outfits
+from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
 
 
@@ -170,7 +172,6 @@ class OutfitTests(unittest.TestCase):
             overlay('equip_view_suits', 38, item_ids=(160, 176)).suit(38)
 
     def test_partial_stack_expiry_and_permanent_unlock(self):
-        from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
         from hjyy.sync.snapshot import owner_fields
 
         state = dict(base=self.yunmeng, equip_views={'hide_weapon': False})
@@ -195,3 +196,88 @@ class OutfitTests(unittest.TestCase):
         self.catalog.restore_live(state, expiry)
         self.assertEqual(equip['has_views'], {182: -1})
         self.assertEqual(set(equip['dress_views']), {182})
+
+    def test_visible_direct_weapon_sources(self):
+        items = NormalItems.load(self.tw)
+        activated = set()
+        for no, row in self.tw.rows['equip_views'].items():
+            if row['view_type'] != 4 or row.get('is_show') or row.get('is_independent'):
+                continue
+            style = self.catalog.info(no)
+            if not style.meshes_valid or not style.verified_items:
+                continue
+            school, = style.school_require
+            base = dict(school=school, body_type=self.tw.get('school_show', school)['bodytype'][0], level=1)
+            for source in self.catalog.eligible_items(base, no):
+                item = self.tw.get('stuff_items', source)
+                self.assertEqual((item['meshes'], item['unlock_mode'], item['add_time_num']), (no, 1, 30))
+                state = dict(base=base, equip_views={'hide_weapon': False})
+                items.initialize(state)
+                self.catalog.restore_live(state, 0)
+                items.grant(state, source, 1)
+                (key, _), = item_entries(state[NORMAL_BAG])
+                self.assertEqual(self.catalog.unlock(state, key, 0), no)
+                self.assertEqual(state['equip_views']['has_views'], {no: item['add_time_num'] * 86400})
+                self.assertNotIn(key, state[NORMAL_BAG])
+                activated.add(source)
+        self.assertEqual(len(activated), 75)
+
+    def test_weapon_variant_is_private_to_one_school_and_expires_by_view(self):
+        items = NormalItems.load(self.tw)
+        for base, sources, views in ((self.huashan, (203023, 203003), (63, 33)),
+                                     (self.yunmeng, (203025, 203005), (68, 28))):
+            state = dict(base=dict(base), equip_views={'hide_weapon': False})
+            self.catalog.restore_live(state, 0)
+            items.initialize(state)
+            equip = state['equip_views']
+            owned = equip['has_views']
+
+            def add(source):
+                items.grant(state, source, 1)
+                return next(key for key, stack in item_entries(state[NORMAL_BAG]) if stack['No'] == source)
+
+            other = 203025 if base == self.huashan else 203023
+            wrong = add(other)
+            before = deepcopy(state)
+            with self.assertRaisesRegex(OutfitError, 'ineligible'):
+                self.catalog.unlock(state, wrong, 0)
+            self.assertEqual(state, before)
+            for start, (source, no) in enumerate(zip(sources, views, strict=True)):
+                self.assertEqual(self.catalog.unlock(state, add(source), start), no)
+                self.assertEqual(set(owned), set(views[:start+1]))
+                equip['dress_views'] = self.catalog.plan(base, owned, equip['dress_views'], [no])
+                self.assertEqual(equip['dress_views'], {no: {'index': 4}})
+            self.reject('slot_conflict', base, owned, equip['dress_views'], list(views))
+            first, second = views
+            expiry = self.tw.get('stuff_items', sources[0])['add_time_num'] * 86400
+            again = add(sources[0])
+            before = deepcopy(state)
+            with self.assertRaisesRegex(OutfitError, 'already_unlocked'):
+                self.catalog.unlock(state, again, expiry - 1)
+            self.assertEqual(state, before)
+            self.catalog.restore_live(state, expiry - 1)
+            self.assertEqual(owned, {first: expiry, second: expiry + 1})
+            self.catalog.restore_live(state, expiry)
+            self.assertEqual(owned, {second: expiry + 1})
+            self.assertEqual(equip['dress_views'], {second: {'index': 4}})
+            self.reject('locked', base, owned, equip['dress_views'], [first])
+            self.catalog.restore_live(state, expiry + 1)
+            self.assertEqual((owned, equip['dress_views']), ({}, {}))
+            self.assertEqual(self.catalog.unlock(state, again, expiry + 1), first)
+            self.assertEqual(owned, {first: 2 * expiry + 1})
+
+    def test_weapon_days_do_not_enable_other_slots_or_hidden_sources(self):
+        items = NormalItems.load(self.tw)
+        state = dict(base=dict(self.huashan), equip_views={'hide_weapon': False})
+        self.catalog.restore_live(state, 0)
+        items.initialize(state)
+        rows = self.tw.rows['equip_views']
+        hidden = ChainMap({63: ChainMap({'is_show': rows[177]['is_show']}, rows[63])}, rows)
+        changed = Outfits(TwData(ChainMap({'equip_views': hidden}, self.tw.rows)))
+        for source, catalog in ((201023, self.catalog), (202023, self.catalog), (203023, changed)):
+            items.grant(state, source, 1)
+            key = next(k for k, stack in item_entries(state[NORMAL_BAG]) if stack['No'] == source)
+            before = deepcopy(state)
+            with self.assertRaisesRegex(OutfitError, 'unsupported_duration'):
+                catalog.unlock(state, key, 0)
+            self.assertEqual(state, before)

@@ -1,10 +1,12 @@
 """TW view ownership and public rendering data on two local Python clients."""
 from dataclasses import replace
+from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from scripts.emulator_report import world_report
+from tests.simulator.client import CHARACTER
 from tests.simulator.peer import apply_outfit, catalog_views
 from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
@@ -25,6 +27,56 @@ class CatalogOutfits(WorldCase):
         packet = await client.expect(11, pb.AreaMessage)
         self.assertEqual(packet.method.index, self.server.rpc_catalog.get('equips_do_event').index)
         self.assertEqual(read_prop(packet.param), [dict(event=event, errcode=0, data=data)])
+
+    async def test_visible_school_weapons_replace_one_slot_and_survive_rejoin(self):
+        self.config = replace(self.config, catalog_items=True)
+        await self.start()
+        use, wear = (self.server.rpc_catalog.get(name).index
+                     for name in ('rpc_use_stuff', 'rpc_dress_equip_view'))
+        saved = []
+        async with self.client() as a, self.client() as b:
+            await self.enter(a)
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                await self.enter(b, 2)
+            a.public_outfit = (await self.appears(a, b))['equip_views']
+            b.public_outfit = (await self.appears(b, a))['equip_views']
+            for owner, peer, pairs in ((a, b, ((203023, 63), (203003, 33))),
+                                       (b, a, ((203025, 68), (203005, 28)))):
+                for source, no in pairs:
+                    await self.admin.execute(f'@add {source} 1', guid=owner.entity.guid)
+                    (_, item), = item_entries((await self.update(owner))[NORMAL_BAG])
+                    await owner.call(use, item['ID'])
+                    fields = await self.update(owner)
+                    self.assertEqual(fields[NORMAL_BAG]['count'], 0)
+                    self.assertGreater(fields['equip_views']['has_views'][str(no)], 1)
+                    await self.event(owner, 1, No=no, first_active=1)
+                    await peer.time_sync()
+                    await owner.call(wear, [no], 0)
+                    worn = (await self.update(owner))['equip_views']
+                    self.assertEqual(worn['dress_views'], {'4': no})
+                    await self.event(owner, 2, type=1, No=[no], from_type=0)
+                    seen = (await self.update(peer))['equip_views']
+                    self.assertEqual(seen, {k: v for k, v in worn.items() if k != 'has_views'})
+                self.assertEqual(set(worn['has_views']), {str(n) for _, n in pairs})
+                saved.append(worn)
+        await self.wait_empty()
+        async with self.client() as a, self.client() as b:
+            owner, _ = await self.pair(a, b)
+            self.assertEqual([c.properties['equip_views'] for c in (a, b)], saved)
+            b.public_outfit = {k: v for k, v in saved[0].items() if k != 'has_views'}
+            deadline = max(saved[0]['has_views'].values())
+            async with owner.lock:
+                await self.world.outfits.expire(self.world, owner, deadline)
+            self.assertEqual((await self.update(a))['equip_views']['has_views'], {})
+            self.assertEqual((await self.update(b))['equip_views']['dress_views'], {})
+            await a.call(wear, [33], 0)
+            await a.time_sync()
+            self.assertEqual(a.properties['equip_views']['dress_views'], {})
+        await self.wait_empty()
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.properties['equip_views']['has_views'], {})
+            self.assertEqual(a.properties['equip_views']['dress_views'], {})
 
     async def test_use_wear_rejoin_take_off(self):
         self.config = replace(self.config, catalog_items=True)
