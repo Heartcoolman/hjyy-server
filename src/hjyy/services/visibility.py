@@ -271,6 +271,8 @@ class Visibility:
                                            for child in fields)
                 if 'attr' in delivery.snapshot:
                     details['catalog_vitals'] = True
+                    if session.app.config.auto_chapter:
+                        details['empty_plans'] = replay.check_avatar(frames[-1][1], delivery.snapshot)
                 else:
                     details['alive_marker'] = True
                 details['motion'] = logged_motion(motion)

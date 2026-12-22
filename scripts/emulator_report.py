@@ -16,7 +16,7 @@ ALLOWED_PEER_FIELDS = PEER_FIELDS | {
     'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
 }
 CATALOG_COMBAT = {
-    'combat.in_battle', 'combat.target_id', 'buffs_data.control', 'buffs_data.pt_attack',
+    'combat.in_battle', 'combat.in_manual_battle', 'combat.target_id', 'buffs_data.control', 'buffs_data.pt_attack',
     'buffs_data.pt_skill', 'buffs_data.pt_hit', 'buffs_data.pt_normal_hit', 'buffs_data.pt_special_hit',
 }
 CATALOG_VITALS = {
@@ -220,10 +220,17 @@ def catalog_logs(name, lab=LOGS.parents[1]):
     return logs
 
 
-def catalog_summary(directory):
+def catalog_summary(directory, *, latest=False):
     """Count recorded deliveries across restarts without exposing account or instance IDs."""
+    since = None
+    if latest:
+        for record in rows(directory, 'server.log') if (directory / 'server.log').is_file() else ():
+            if record['event'] == 'started':
+                since = record['timestamp']
+        if since is None:
+            raise ValueError('未找到本轮服务的启动时间')
     sessions = list(dict.fromkeys(row['session_id'] for row in rows(directory, 'sessions.jsonl')
-                                 if row['state'] == 'IN_GAME'))
+                                 if row['state'] == 'IN_GAME' and (since is None or row['timestamp'] >= since)))
     calls, protocol, replay, sync = Counter(), Counter(), defaultdict(Counter), defaultdict(Counter)
     summaries = []
     for sid in sessions:
@@ -239,16 +246,23 @@ def catalog_summary(directory):
                               events=world['events'], peers=len(world['peers']), field_issues=issues,
                               sequence_issues=world['sequence_issues'], errors=report['server_errors'],
                               unhandled=report['unhandled_methods']))
+    snapshots = Counter()
+    for record in rows(directory, 'world.jsonl'):
+        if (record.get('session_id') in sessions and record['event'] == 'create'
+                and record.get('kind') == 'Avatar' and record.get('empty_plans') == 10):
+            snapshots['peer'] += 1
     for record in rows(directory, 'protocol.jsonl'):
         if record.get('session_id') not in sessions:
             continue
         protocol[record['event']] += 1
+        if record['event'] == 'avatar_snapshot' and record.get('empty_plans') == 10:
+            snapshots['owner'] += 1
         name = record.get('rpc_name')
         if (record['event'] == 'receive' and isinstance(name, str)
                 and re.fullmatch('[A-Za-z_][A-Za-z_0-9]{0,99}', name)):
             calls[name] += 1
     return dict(sessions=summaries, replay=dict(replay), sync=dict(sync),
-                protocol=dict(protocol), received=dict(calls))
+                protocol=dict(protocol), received=dict(calls), empty_plan_snapshots=dict(snapshots))
 
 
 if __name__ == '__main__':
@@ -260,11 +274,15 @@ if __name__ == '__main__':
     lab.add_argument('--travel', action='store_true', help='检查定位实验服的位置、速度、拒绝原因和纠偏')
     lab.add_argument('--tour', action='store_true', help='检查连续游玩实验服的会话')
     lab.add_argument('--catalog-run', help='指定独立副本目录名，默认汇总所有进场会话')
+    parser.add_argument('--latest', action='store_true', help='仅汇总独立副本最近一次启动后的进场会话')
     args = parser.parse_args()
+    if args.latest and (not args.catalog_run or args.session):
+        parser.error('--latest 只适用于未指定会话的 --catalog-run 汇总')
     try:
         if args.catalog_run:
             directory = catalog_logs(args.catalog_run)
-            result = world_report(directory, args.session) if args.session else catalog_summary(directory)
+            result = world_report(directory, args.session) if args.session else catalog_summary(
+                directory, latest=args.latest)
         elif args.travel or args.tour:
             result = travel_report(TOUR_LOGS if args.tour else TRAVEL_LOGS, args.session)
         elif args.pair:

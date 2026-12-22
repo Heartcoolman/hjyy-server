@@ -5,6 +5,7 @@ from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.sync.schema import View
 from hjyy.sync.snapshot import outfit_fields, owner_fields
+from hjyy.sync.tw_permissions import empty_plans
 
 
 def _key(part):
@@ -37,6 +38,23 @@ def _mapping(items, top=False):
             raise ValueError('Duplicate area key')
         result[key] = _read(item, top)
     return result
+
+
+def check_avatar(payload, peer=None):
+    """Check the encoded avatar, including the empty viewer-side plan template."""
+    msg = pb.AreaCreateEntityMsg.FromString(payload)
+    name = b'jingmai_data'
+    plans = empty_plans()
+    expected = _mapping(assignments({'jingmai_data': plans}), True)
+    if peer is None:
+        fields = (field for field in msg.props.props if field.name.svalue == name)
+    else:
+        # Compare every extra and omitted key, not just a list of source fields.
+        fields = msg.props.props
+        expected.update(_mapping(assignments(outfit_fields(peer)), True))
+    if _mapping(fields, True) != expected:
+        raise ValueError('Unexpected avatar snapshot')
+    return len(plans)
 
 
 def check(state, batch, payload, *, prior=()):

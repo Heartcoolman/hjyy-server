@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.emulator_report import catalog_logs, catalog_summary, report, world_report
+from scripts.emulator_report import CATALOG_VITALS, PEER_FIELDS, catalog_logs, catalog_summary, report, world_report
 
 
 class EmulatorReport(unittest.TestCase):
@@ -122,6 +122,25 @@ class EmulatorReport(unittest.TestCase):
         peer = world_report(self.logs)['world']['peers'][7]
         self.assertEqual(peer['updates'], sorted(mobility))
         self.assertEqual(peer['field_issues'], ['unexpected_update'] * 5)
+
+    def test_latest_catalog_only_counts_snapshots_from_this_start(self):
+        (self.logs / 'gaps.jsonl').touch()
+        with self.assertRaises(ValueError):
+            catalog_summary(self.logs, latest=True)
+        self.write('server.log', event='started', timestamp=1)
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=2)
+        self.write('errors.log', event='reject', timestamp=3)
+        self.write('protocol.jsonl', state='IN_GAME', event='avatar_snapshot', empty_plans=10)
+        self.write('server.log', event='started', timestamp=4)
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=5, session_id='b')
+        self.write('protocol.jsonl', session_id='b', state='IN_GAME', event='avatar_snapshot', empty_plans=10)
+        self.write('world.jsonl', event='create', session_id='b', epoch=1,
+                   observer=3, target=7, kind='Avatar', catalog_vitals=True,
+                   fields=sorted(PEER_FIELDS | CATALOG_VITALS), empty_plans=10)
+        latest = catalog_summary(self.logs, latest=True)
+        self.assertEqual([s['errors'] for s in latest['sessions']], [0])
+        self.assertEqual(latest['empty_plan_snapshots'], {'peer': 1, 'owner': 1})
+        self.assertEqual(catalog_summary(self.logs)['empty_plan_snapshots']['owner'], 2)
 
     def test_isolated_run_summary_distinguishes_private_effects_and_observer_sync(self):
         (self.logs / 'gaps.jsonl').touch()

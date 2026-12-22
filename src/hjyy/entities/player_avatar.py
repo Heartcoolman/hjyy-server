@@ -3,6 +3,7 @@ import time
 from contextlib import nullcontext
 
 from generated import common_pb2 as pb
+from hjyy.diagnostics import replay
 from hjyy.services import actions, chapter
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
@@ -40,9 +41,13 @@ async def enter(session, char):
     batch = [account.destroy(), avatar.create(props), avatar.rpc('become_player'),
              avatar.rpc('on_teleport_in', char.spaceno, app.codec.wire(app.space.id),
                         list(char.position), char.yaw)]
+    if app.config.auto_chapter:
+        plans = replay.check_avatar(batch[1][1])
     await session.conn.send_batch(batch)
     state.sent(snapshot)
     session.transition('IN_GAME')
+    if app.config.auto_chapter:
+        session.log('protocol', event='avatar_snapshot', empty_plans=plans)
     if app.world:
         app.world.activate(player)
 

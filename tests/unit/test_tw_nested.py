@@ -2,6 +2,7 @@
 from dataclasses import replace
 import unittest
 
+from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
@@ -18,6 +19,23 @@ from tests.simulator.protocol import apply_area_updates, read_area_fields
 
 
 class Projection(unittest.TestCase):
+    def test_avatar_checks_wire_plans_and_rejects_extra_private_fields(self):
+        def encode(fields):
+            message = pb.AreaCreateEntityMsg()
+            message.props.props.extend(assignments(fields))
+            return message.SerializePartialToString()
+
+        public = {'base': {'level': 1}}
+        fields = dict(public, jingmai_data=empty_plans())
+        private = dict(fields, friends={'chat_history': []})
+        self.assertEqual(replay.check_avatar(encode(private)), 10)
+        self.assertEqual(replay.check_avatar(encode(fields), public), 10)
+        for bad in (private, public, dict(fields, jingmai_data={})):
+            with self.assertRaises(ValueError):
+                replay.check_avatar(encode(bad), public)
+        with self.assertRaises(ValueError):
+            replay.check_avatar(encode(public))
+
     def test_map_operations_and_lists_preserve_key_types(self):
         before = {'chat_history': [], 'blacklist': {}}
         target = new_id()

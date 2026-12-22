@@ -36,7 +36,7 @@ class Growth(WorldCase):
                 await a.expect(10, pb.AoiProp)
                 await b.expect(10, pb.AoiProp)
                 self.assertEqual(read_prop((await b.expect(11, pb.AreaMessage)).param),
-                                 [a.entity.id, 39, {'No': 44}])
+                                 [a.entity.id, 39, [{'No': 44}]])
                 self.assertEqual(props.snapshot_root('base', View.OWNER)['level'], 4)
                 await admin.execute('@fixture gold 300', guid=guid)
                 await a.expect(10, pb.AoiProp)
