@@ -1,0 +1,91 @@
+"""TW 63.1.1.79. Only catalog characters have the verified clothing inventory."""
+import time
+from uuid import uuid4
+
+from hjyy.services.chapter import instance_key
+from hjyy.services.outfits import OutfitError
+from hjyy.services.task_items import BAG, NORMAL_BAG
+from hjyy.sync.schema import View
+from .registry import Method
+
+
+def _apply(outfits, state, name, args, now):
+    # common/consts/equip_consts.py: E_UNLOCK_EQUIP_VIEW, E_REFRESH_EQUIP_YIGUI,
+    # PARAM_TYPE_DRESS_UP_EQUIP_VIEW, PARAM_TYPE_TAKE_OFF_EUIQP_VIEW, ERR_OK.
+    # imp_equips.py:16 -> EquipService.equips_do_event:175 consumes one Dict.
+    outfits.restore_live(state, now)
+    if name == 'rpc_use_stuff':
+        no = outfits.unlock(state, instance_key(args[0]), now)
+        return dict(event=1, errcode=0, data=dict(first_active=True, No=no))
+    equip = state['equip_views']
+    if name == 'rpc_equip_view_no2pos':
+        # MultiAttachStateView:98,118,136 selects 0/1 on an unlocked view.
+        # EquipService:2382 sends the four values, equip_consts event 34
+        # feeds cloth_content._on_multi_attach_state:917. No custom offsets.
+        no, pos, offset, values = args
+        if (type(no) is not int or no not in equip['has_views'] or outfits.info(no).view_type != 24
+                or type(pos) is not int or pos not in (0, 1)
+                or type(offset) is not int or offset != 0 or values != []):
+            raise OutfitError('invalid_attachment')
+        equip['dress_pos'][no] = pos
+        return dict(event=34, errcode=0, data=dict(view_no=no, pos=pos, is_offset=False))
+    # cloth_utility.equip:1567 / demount:1648 pass a list and source to
+    # EquipService:878-886. Only CALL_FROM_NORMAL is handled here.
+    if len(args) != 2:  # The single-argument variant belongs to MidAutumnVisitMain.
+        raise OutfitError('unsupported_event')
+    nos, source = args
+    if type(nos) is not list or type(source) is not int or source != 0:
+        raise OutfitError('unsupported_request')
+    off = name == 'rpc_take_off_equip_view'
+    equip['dress_views'] = outfits.plan(state['base'], equip['has_views'], equip['dress_views'],
+                                        nos, take_off=off)
+    return dict(event=2, errcode=0, data=dict(type=2 if off else 1, No=nos, from_type=source))
+
+
+async def apply_outfit(session, name, args):
+    world = session.app.world
+    guid = session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    async with player.lock:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+            return
+        state = player.actor.properties.snapshot(View.OWNER)
+        if name == 'rpc_use_stuff':
+            key = instance_key(args[0])
+            if key not in state[NORMAL_BAG] or key in state[BAG]:
+                # Keep unsupported task-item requests in the existing redacted diagnostics.
+                session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
+                return
+        try:
+            event = _apply(world.outfits, state, name, args, int(time.time()))
+        except OutfitError as exc:
+            session.app.gaps.record('outfit', name, exc.reason, session=session)
+            return
+
+        def save(draft):
+            draft['equip_views'] = state['equip_views']
+            if name == 'rpc_use_stuff':
+                # Keep private stack metadata absent from the owner projection.
+                if key in state[NORMAL_BAG]:
+                    draft[NORMAL_BAG][key]['wrap_count'] = state[NORMAL_BAG][key]['wrap_count']
+                else:
+                    del draft[NORMAL_BAG][key]
+            return b'outfit'
+
+        receipt = await world.change_locked(player, uuid4().hex, save)
+        # The unlock callback opens the wardrobe immediately and reads has_views.
+        scene = player.actor.body.spaceno
+        await player.view.flush(world.candidates(scene, simulator=session.is_simulator),
+                                world.tables.get('scenes', scene))
+        await session.reply('equips_do_event', event)
+        await session.app.db.delivered(receipt)
+
+
+ROUTES = {
+    'rpc_equip_view_no2pos': Method(apply_outfit, (4,), 'catalog'),
+    'rpc_use_stuff': Method(apply_outfit, (1,), 'catalog'),
+    'rpc_dress_equip_view': Method(apply_outfit, (1, 2), 'catalog'),
+    'rpc_take_off_equip_view': Method(apply_outfit, (1, 2), 'catalog'),
+}

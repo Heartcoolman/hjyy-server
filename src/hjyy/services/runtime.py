@@ -104,7 +104,7 @@ class World:
         if config.catalog_items:
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
-                         'equip_view_suits', 'equip_views_keys', 'equip_view_change_data',
+                         'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
                 if not tw.rows.get(name):
@@ -234,6 +234,7 @@ class World:
                     wardrobe.restore(data)
                 if ordinary is not None:
                     ordinary.initialize(data)
+                    self.outfits.restore_live(data, int(time.time()))
                     tasks.initialize(data)
                     base = data['base']
                     if 'exp' not in base:
@@ -324,6 +325,8 @@ class World:
                     if player.arrival_deadline and now >= player.arrival_deadline:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
+                        if self.app.config.catalog_items:
+                            await self.outfits.expire(self, player, int(time.time()))
                         number = player.actor.body.spaceno
                         scene = self.tables.get('scenes', number)
                         candidates = self.candidates(number, simulator=session.is_simulator)
@@ -356,6 +359,8 @@ class World:
         if self.app.config.exported_world:
             if 'wardrobe' in state:
                 raise FieldError(('wardrobe',), 'fixture_disabled')
+            if self.app.config.catalog_items:
+                self.outfits.validate_live(state)
             if state[NORMAL_BAG]:
                 if self.normal_items is None:
                     raise FieldError((NORMAL_BAG,), 'catalog_required')

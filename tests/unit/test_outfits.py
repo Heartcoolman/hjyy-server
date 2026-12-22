@@ -166,3 +166,30 @@ class OutfitTests(unittest.TestCase):
             overlay('equip_views', 160, body_require=(False,)).info(160)
         with self.assertRaisesRegex(OutfitError, 'invalid_suit'):
             overlay('equip_view_suits', 38, item_ids=(160, 176)).suit(38)
+
+    def test_partial_stack_expiry_and_permanent_unlock(self):
+        from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
+        from hjyy.sync.snapshot import owner_fields
+
+        state = dict(base=self.yunmeng, equip_views={'hide_weapon': False})
+        items = NormalItems.load(self.tw)
+        items.initialize(state)
+        self.catalog.restore_live(state, 0)
+        equip = state['equip_views']
+        for source, no in ((201045, 181), (202096, 182)):
+            items.grant(state, source, 2)
+            key = next(k for k, row in item_entries(state[NORMAL_BAG]) if row['No'] == source)
+            self.assertEqual(self.catalog.unlock(state, key, 0), no)
+            with self.assertRaisesRegex(OutfitError, 'already_unlocked'):
+                self.catalog.unlock(state, key, 0)
+            bag = owner_fields(state)[NORMAL_BAG]
+            self.assertEqual(bag[key]['wc'], 1)
+            self.assertEqual(bag['count'], len(equip['has_views']))
+        expiry = self.tw.get('stuff_items', 201045)['add_time_num'] * 86400
+        self.assertEqual(equip['has_views'], {181: expiry, 182: -1})
+        equip['dress_views'] = self.catalog.plan(self.yunmeng, equip['has_views'], {}, [181, 182])
+        self.catalog.restore_live(state, expiry - 1)
+        self.assertEqual(set(equip['dress_views']), {181, 182})
+        self.catalog.restore_live(state, expiry)
+        self.assertEqual(equip['has_views'], {182: -1})
+        self.assertEqual(set(equip['dress_views']), {182})

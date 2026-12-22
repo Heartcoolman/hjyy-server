@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=3, tables=15, rows=7179,
-                                      bytes=2140782, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=4, tables=16, rows=8904,
+                                      bytes=2691278, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 15)
+        self.assertEqual(len(rows), 73 + 16)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -142,9 +142,9 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, 'SUPPLEMENTS', self.targets), \
                 patch.object(tool, '_export', side_effect=copy_export) as export:
             result = tool.prepare()
-            self.assertEqual(result['installed'], [self.targets[0].name, self.targets[2].name])
+            self.assertEqual(result['installed'], [p.name for p in self.targets if p != existing])
             self.assertEqual(tool.prepare()['installed'], [])
-            self.assertEqual(export.call_count, 2)
+            self.assertEqual(export.call_count, len(self.targets) - 1)
         self.assertEqual(tw_export._stamp(existing / MANIFEST), before)
         self.assertCountEqual(self.root.iterdir(), self.targets)
 
@@ -165,7 +165,7 @@ class SupplementTests(unittest.TestCase):
         def incomplete(stage, tables):
             copy_export(stage, tables)
             if stage.name == self.targets[-1].name:
-                (stage / 'tables/stuff_button_config.json').unlink()
+                next((stage / 'tables').glob('*.json')).unlink()
 
         with patch.object(tool, 'SUPPLEMENTS', self.targets):
             with patch.object(tool, '_export', side_effect=copy_export):

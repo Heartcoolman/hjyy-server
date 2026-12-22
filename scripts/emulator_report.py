@@ -12,7 +12,9 @@ TRAVEL_LOGS = LOGS.parents[1] / 'm1d-server/logs'
 TOUR_LOGS = LOGS.parents[1] / 'm1g-server/logs'
 PEER_FIELDS = {'base.level', 'base.school', 'base.nickname', 'base.body_type',
                'equip_views.hide_weapon'}
-ALLOWED_PEER_FIELDS = PEER_FIELDS | {'equip_views.dress_views'}
+ALLOWED_PEER_FIELDS = PEER_FIELDS | {
+    'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
+}
 
 
 def rows(directory, name):
