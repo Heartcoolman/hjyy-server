@@ -83,10 +83,30 @@ class Lifecycle(OfflineTest):
             await c.login()
             account = c.entity
             await c.enter(await c.create())
+            await c.heartbeat()
             await c.send(rpc_frame(account, 'time_sync', 0.0))
             await self.expect_closed(c)
         await self.wait_empty()
         self.assertEqual(self.server.snapshot()['counters']['time_syncs'], 0)
+        row = json.loads((self.root / 'logs' / 'errors.log').read_text())
+        self.assertNotIn('rpc_index', row)
+
+    async def test_rejected_game_call_records_bounded_signature_without_values(self):
+        await self.start()
+        async with self.client() as c:
+            await c.login()
+            await c.enter(await c.create())
+            await c.call('time_sync', 0.0, 'HIDDEN-VALUE')
+            await self.expect_closed(c)
+        await self.wait_empty()
+        lines = (self.root / 'logs' / 'errors.log').read_text()
+        self.assertNotIn('HIDDEN-VALUE', lines)
+        row = json.loads(lines)
+        self.assertEqual(row['event'], 'reject')
+        self.assertEqual(row['rpc_name'], 'time_sync')
+        self.assertEqual((row['positional_count'], row['keyword_count']), (2, 0))
+        self.assertEqual(row['arguments'], ['float', 'bytes'])
+        self.assertIn('validate_arity', [fun for fun, _ in row['stack']])
 
     async def test_known_but_unhandled_method_aggregates_without_payload(self):
         await self.start()

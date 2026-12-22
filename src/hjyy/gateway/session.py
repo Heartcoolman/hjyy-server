@@ -29,6 +29,7 @@ class Session:
         self.move_count = 0
         self.missing_maps = frozenset()
         self.unknown_counts = Counter()
+        self.rpc_shape = {}
 
     def log(self, category, **fields):
         self.app.logs.write(category, session_id=self.session_id, state=self.state, **fields)
@@ -78,6 +79,7 @@ class Session:
                 method, payload = await self.conn.read_frame()
                 self.last_activity = time.monotonic()
                 await dispatch(self, method, payload)
+                self.rpc_shape.clear()
 
     async def cleanup(self):
         self.lab_console = None

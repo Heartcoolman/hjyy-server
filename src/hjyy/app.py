@@ -90,7 +90,9 @@ class Server:
                 pass
             except (ValueError, TimeoutError) as err:
                 self.counters['rejected_sessions'] += 1
-                session.log('errors', event='reject', reason=type(err).__name__)
+                session.log('errors', event='reject', reason=type(err).__name__,
+                            stack=[(f.name, f.lineno) for f in traceback.extract_tb(err.__traceback__, limit=-8)],
+                            **session.rpc_shape)
             finally:
                 await session.cleanup()
         except Exception as err:

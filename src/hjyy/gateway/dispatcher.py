@@ -24,10 +24,19 @@ async def dispatch(session, method, payload):
     if msg.type != pb.AreaMessage.MT_CLIENT_GAME or not session.entity.matches(msg):
         raise ValueError('Wrong RPC direction or target')
     index = msg.method.index
+    # Match unknown_rpc diagnostics without recording the argument values,
+    # client-supplied names, or anything from the account login exchange.
+    if session.state == 'IN_GAME':
+        session.rpc_shape.update(rpc_index=index, payload_size=len(body))
     members = session.app.avatar_members.current
     name = rpc_router.resolve(session.entity.kind, session.state, index, members=members)
     member = members.by_name.get(name)
     args, kwargs = decode_args(msg.param)
+    if session.rpc_shape:
+        session.rpc_shape.update(rpc_name=name or lookup(index),
+                                 arguments=[type(arg).__name__ for arg in args[:32]],
+                                 positional_count=len(args), keyword_count=len(kwargs),
+                                 has_callback_id='callback_id' in kwargs)
     if not name or member and not member.enabled(world=session.app.world is not None,
                                                   travel=session.app.config.travel_checks,
                                                   simulator=session.is_simulator,
