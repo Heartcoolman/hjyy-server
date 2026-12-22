@@ -258,6 +258,9 @@ class World:
         props = creation_props(state, delivery, position=actor.transform())
         # Opaque appearance is attached only to the verified owner's login.
         props.props.extend(assignments({'appearance': char.appearance}))
+        if self.app.config.catalog_items:
+            social = await self.chat.restore(self.app.db, char.id, self.app.codec)
+            props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         return Player(session, view, travel), delivery, props
 

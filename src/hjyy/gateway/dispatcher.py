@@ -34,7 +34,8 @@ async def dispatch(session, method, payload):
                                                   catalog=session.app.config.catalog_items):
         session.unknown('entity', index, len(body), name or lookup(index), args, kwargs)
         return
-    if kwargs or (msg.method.md5 and msg.method.md5 != name.encode()):
+    keys = member.keywords if member else ()
+    if kwargs.keys() != set(keys) or (msg.method.md5 and msg.method.md5 != name.encode()):
         raise ValueError('Unexpected RPC signature')
     rpc_router.validate_arity(name, args, members=members)
     session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
@@ -58,6 +59,8 @@ async def dispatch(session, method, payload):
                         await world.visits.failed(player, 'missing_resource')
         return
     if member:
+        if keys:
+            args.extend(kwargs[key] for key in keys)
         await member.handler(session, name, args)
     else:
         await account.handle(session, name, args)

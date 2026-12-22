@@ -16,6 +16,7 @@ sys.path.insert(0, str(standard.RESEARCH / 'tools'))
 try:
     import pyc_tool
     import tw_archive
+    from export_tw_tables import BinTableReader
 finally:
     sys.path.pop(0)
 
@@ -178,11 +179,52 @@ def inventory(*, full=True):
                 rejected=rejected, modules=included)
 
 
+def social_contract():
+    """Collect indirect RPCs omitted by the direct-call catalog, plus friends[1]."""
+    path = CLIENT + 'service/friend/friend_service.py'
+    with reader() as source:
+        module = pyc_tool.convert_code_to_std27(source.load_module_code(path))
+        table = BinTableReader(source).read_table('friends')
+    cls, = (c for c in module.consts if getattr(c, 'name', None) == b'FriendService')
+    calls, forward = {}, None
+    for method in cls.consts:
+        if not isinstance(method, pyc_tool.Py2Code):
+            continue
+        ops = list(standard._instructions(method))
+        for i, op in enumerate(ops):
+            if method.name == b'call_server_with_hostnum' and op.arg == 'call_server':
+                # G.net.call_server(rpc_name, pid, hostnum) drops the local from_s.
+                if [(o.op, o.arg) for o in ops[i-2:i+5]] == [
+                    (116, 'G'), (106, 'net'), (106, 'call_server'),
+                    (124, 1), (124, 2), (124, 3), (131, 3)
+                ]:
+                    forward = op.line
+            if op.op != 106 or op.arg != 'call_server_with_hostnum':
+                continue
+            if ([o.op for o in ops[i-1:i+6]] != [124, 106, 100, 124, 124, 124, 131]
+                    or ops[i-1].arg != 0 or ops[i+5].arg != 4
+                    or [method.varnames[o.arg].data for o in ops[i+2:i+5]]
+                    != [b'pid', b'hostnum', b'from_s']):
+                raise ValueError('unresolved friend call')
+            calls[ops[i+1].arg] = dict(scope=method.name.decode(), line=op.line)
+    if not forward or not calls or module.filename.decode() != path:
+        raise ValueError('unverified friend RPC wrapper')
+    fields = ('blacklist_limit', 'contact_limit', 'stranger_send_message_lv_limit',
+              'stranger_send_message_cd', 'outline_send_message_cd')
+    row = dict(table['rows'])[1]
+    return dict(build=standard.BUILD, module=path, forward_line=forward, c2s=calls,
+                source=table['source_ref'], friends_1={k: row[k] for k in fields})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--review', action='store_true', help='Limit the scan to reviewed groups')
     parser.add_argument('--json', action='store_true', help='Print locations and symbols to stdout')
+    parser.add_argument('--social', action='store_true', help='Export social RPC and table evidence')
     args = parser.parse_args()
+    if args.social:
+        print(json.dumps(social_contract(), sort_keys=True, separators=(',', ':')))
+        return 0
     result = inventory(full=not args.review)
     if not args.json:
         del result['modules'], result['rejected']

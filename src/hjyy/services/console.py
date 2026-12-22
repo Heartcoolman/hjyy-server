@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions
+from . import actions, chat_social
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -138,7 +138,11 @@ class Console:
         if name == 'block' and len(args) == 2 and args[1] in ('0', '1'):
             target = self._player(int(args[0]))
             enabled = args[1] == '1'
-            world.chat.block(roster(world), player.session.session_id, target.session.char.id, enabled)
+            if world.chat.persistent:
+                async with player.lock:
+                    await chat_social.block(player.session, target.session.char.id, enabled)
+            else:
+                world.chat.block(roster(world), player.session.session_id, target.session.char.id, enabled)
             return dict(blocked=enabled)
         if name == 'mute' and args in (['0'], ['1']):
             world.chat.mute(player.session.char.id, args[0] == '1')

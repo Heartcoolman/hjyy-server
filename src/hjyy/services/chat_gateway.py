@@ -5,6 +5,7 @@ import sqlite3
 from uuid import uuid4
 
 from hjyy.sync.store import Conflict
+from . import chat_social
 from .chat import TariffRejected, debit_world_chat, roster
 
 
@@ -49,7 +50,7 @@ async def _feedback(session, status, **fields):
 
 
 async def _personal(session, peers, name, args):
-    """History packing and unread events are unverified outside the simulator."""
+    """Compatibility for a simulator world without persistent social data."""
     if not session.is_simulator:
         return
     codec, chat = session.app.codec, session.app.world.chat
@@ -81,9 +82,11 @@ async def _deliver(world, result, recipient):
                 return
             data = world.chat.payload(roster(world), result, recipient, world.app.codec)
             if data is not None:
+                if world.chat.persistent and result.message.channel == 'personal':
+                    await chat_social.refresh(player.session)
                 await player.session.reply('chat_rpc_receive_chat_message', data)
                 player.session.log('protocol', event='chat_delivered', channel=result.message.channel)
-    except (OSError, EOFError):
+    except (OSError, EOFError, sqlite3.Error):
         # Timeout, closed socket or backpressure affects only this recipient.
         # A timed-out write may already be queued, so never replay it here.
         world.app.counters['chat_delivery_failed'] += 1
@@ -116,6 +119,14 @@ async def handle(session, name, args):
         sender = peers.get(char.id) if char else None
         if not sender or sender.guid != guid or sender.session_id != session.session_id:
             return await _feedback(session, 'not_online')
+        if world.chat.persistent and name != 'chat_send_message':
+            try:
+                status = await chat_social.control(session, peers, name, args)
+            except sqlite3.Error:
+                status = 'storage_unavailable'
+            if status:
+                return await _feedback(session, status)
+            return
         if name not in CHAT_METHODS or len(args) != CHAT_METHODS[name]:
             return await _feedback(session, 'invalid_request')
         if name != 'chat_send_message':
@@ -125,10 +136,25 @@ async def handle(session, name, args):
         except ValueError:
             return await _feedback(session, 'invalid_request')
         tariff = getattr(world, 'chat_tariff', None)
+        offline = None
+        if world.chat.persistent:
+            try:
+                offline = await chat_social.offline_profile(session.app, peers, args[0])
+            except sqlite3.Error:
+                return await _feedback(session, 'storage_unavailable')
         result = world.chat.submit(peers, session.session_id, args[0], world.app.codec,
-                                   request_id=key, defer_world=tariff is not None)
+                                   request_id=key, defer_world=tariff is not None, offline=offline)
         if result.status != 'ok':
             return await _feedback(session, result.status)
+        if world.chat.persistent and result.message.channel == 'personal':
+            retry = _operation(key) if key is not None else None
+            try:
+                status = await chat_social.post(session.app, result, retry)
+            except sqlite3.Error:
+                status = 'storage_unavailable'
+            if status != 'ok':
+                return await _feedback(session, status)
+            world.chat.accept(result.message, key)
         if tariff is not None and result.message.channel == 'world':
             # SQLite checks the character-scoped receipt BEFORE the balance.
             # An old receipt leaves the live revision unchanged, even after restart.
