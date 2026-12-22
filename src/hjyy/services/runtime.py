@@ -89,6 +89,7 @@ class World:
         self.players = {}
         self.npcs = {}
         self.monsters = {}
+        self.reward_encounters = {}
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)

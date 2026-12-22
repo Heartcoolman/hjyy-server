@@ -5,4 +5,4 @@ visibility_enter = 8.0
 visibility_leave = 11.0
 burst_distance = 4.0
 # 入口和朝向均取自 scene_info。这里只列允许本机调试往返的场景。
-visit_scenes = [2104, 7, 5, 11]
+visit_scenes = [2104, 7, 5, 11, 2096]
