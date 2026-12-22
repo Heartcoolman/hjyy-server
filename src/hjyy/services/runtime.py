@@ -16,6 +16,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
 from . import equipment
 from .airborne import Airborne
+from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chapter import TASKS, validate_offer
@@ -44,6 +45,7 @@ class Player:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     task: asyncio.Task | None = None
     air: Airborne = field(default_factory=Airborne)
+    combat: Combat = field(default_factory=Combat)
 
     @property
     def actor(self):
@@ -111,6 +113,7 @@ class World:
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
                          'equips', 'equip_type_name',
+                         'skill_panel', 'skill', 'avatar_skill_base', 'operation_config', 'buffs',
                          'npcshop_items', 'npcshop_open_time', 'refresh_config',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
                 if not tw.rows.get(name):
@@ -282,6 +285,7 @@ class World:
         # Opaque appearance is attached only to the verified owner's login.
         props.props.extend(assignments({'appearance': char.appearance}))
         if self.app.config.catalog_items:
+            props.props.extend(assignments({'skills': Combat.skills(self.tw, restored['base'])}))
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
             props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
@@ -359,6 +363,7 @@ class World:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
                         if self.app.config.catalog_items:
+                            await player.combat.tick(player)
                             await self.outfits.expire(self, player, int(time.time()))
                         number = player.actor.body.spaceno
                         scene = self.tables.get('scenes', number)
