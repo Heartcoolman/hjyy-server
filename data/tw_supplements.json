@@ -262,6 +262,26 @@
         "file_sha256": "2d4dab03488b5a06e5231cf7acdb3e4e810e38831a1533271bb9d4c3c95ae50d",
         "source": "pyc_static:tagged"
       }
+    },
+    "tw-typed-jiangnan": {
+      "spaces.s5.reservation": {
+        "source_ref": "HD/bin_table/index147#48",
+        "key_type": "int",
+        "row_count": 44,
+        "col_count": 18,
+        "bytes": 12815,
+        "sha256": "2e55864fd82376ca0a47d92bbe3f8ad2269b0a0ef19d202a1227d75d61fafcc3",
+        "file_sha256": "435c96f15582706b4581e88a995f70fa1a60ed44242d300afd8f21cba772ded8"
+      },
+      "spaces.s5.monster": {
+        "source_ref": "HD/bin_table/index154#92",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 6,
+        "bytes": 1061,
+        "sha256": "9d5aa5ed0b782406e3cb5ba73ad0e5be9eec3f67dad29542d8514299d8eeba7a",
+        "file_sha256": "a53f36961bbc3e093dc0b553cfe754848be7950cac06c17e4b35ea15968fb4c5"
+      }
     }
   }
 }
