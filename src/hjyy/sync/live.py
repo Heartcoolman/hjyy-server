@@ -78,10 +78,11 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                            'ID': Rule(str, PRIVATE | KEEP),
                            'No': Rule(int, PRIVATE | KEEP),
                            'state': Rule(int, PRIVATE | KEEP),
-                           # avatar/tasks.Task and task_checker.check_has_enter_trap
+                           # avatar/tasks.Task:56,59,78,98 (OWN_CLIENT | PERSISTENT).
                            **{key: Rule(bool, PRIVATE | KEEP) for key in (
                                'finish_enter_trap', 'finish_target_position', 'finish_animation',
-                               'finish_dialog', 'finish_hand_in_npc', 'finish_hand_normal_stuffs')},
+                               'finish_open_letter', 'finish_dialog', 'finish_hand_in_npc',
+                               'finish_hand_normal_stuffs')},
                            'finish_task_event': Rule(int, PRIVATE | KEEP),
                            **{key: Rule(dict, PRIVATE | KEEP, keys=(int,),
                                         item=Rule(int, PRIVATE | KEEP)) for key in (

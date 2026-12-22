@@ -10,16 +10,18 @@ ENTERED = 'finish_enter_trap'
 DESTINATION = 'finish_target_position'
 EVENT = 'finish_task_event'
 CUTSCENE = 'finish_animation'
+LETTER = 'finish_open_letter'
 DIALOG = 'finish_dialog'
 KILLS = 'kill_special_monsters_num'
 NORMAL = 'normal_monsters_num'
 # npc_manager.py:20,405–423. The interaction check uses squared 3D distance.
 NPC_RADIUS = 5
 REQUESTS = {'finish_task_position': DESTINATION, 'try_finish_task_event': EVENT,
-            'finish_task_animation': CUTSCENE, 'finish_npc_dialog': DIALOG}
-# common/consts/task_const.py:14–45.
+            'finish_task_animation': CUTSCENE, 'finish_npc_dialog': DIALOG,
+            'finish_task_open_letter': LETTER}
+# common/consts/task_const.py:14–63.
 REQUIRED = {ENTERED: 24, DESTINATION: 26, EVENT: 20, CUTSCENE: 32, DIALOG: 10,
-            KILLS: 7, NORMAL: 6}
+            KILLS: 7, NORMAL: 6, LETTER: 50}
 
 
 def route(tw, school):
@@ -73,6 +75,16 @@ def quotas(row, field=KILLS):
 
 
 def requirements(tw, row):
+    if row.get('letter_no'):
+        # StateOpenLetter:40–61 and TaskLetter:235–240. Only ordinary letters
+        # are supported. The hawk branch uses a different client panel.
+        number = row['letter_no']
+        letter = tw.get('task_letters', number)
+        kind = letter.get('type', 1)
+        if (row.get('hawk') or letter.get('no') != number
+                or tw.get('task_letters_template', kind).get('type_no') != kind):
+            raise TableError('task_letters', number, reason='unsupported_letter')
+        yield LETTER
     if row.get('target_trap'):
         yield ENTERED
     if row.get('target_position'):
@@ -82,8 +94,12 @@ def requirements(tw, row):
     for key in (KILLS, NORMAL):
         if row.get(key):
             yield key
-    if row.get('finish_npc_no') and row['no'] in tw.rows['finish_task_dialogs']:
-        yield DIALOG
+    # TaskService:1146–1161 and NpcTalk:819–843 also report the monologue
+    # after opening a letter. A trap slide is a separate type of dialog.
+    if row.get('finish_npc_no') or row.get('letter_no'):
+        dialog = tw.rows['finish_task_dialogs'].get(row['no'])
+        if dialog and dialog.get('type') == 2:
+            yield DIALOG
     if 1 in row.get('animation_type', ()):
         yield CUTSCENE
 
@@ -99,10 +115,15 @@ def missing(tw, row, item):
 
 def validate(tw, item, row):
     fields = set(item) - {'No', 'ID', 'state'}
-    if (not fields <= set(requirements(tw, row)) or fields and item['state'] != 3
+    objectives = tuple(requirements(tw, row))
+    if (not fields <= set(objectives) or fields and item['state'] != 3
             or any(item[k] is not True for k in fields - {EVENT, KILLS, NORMAL})
             or EVENT in fields and item[EVENT] != 1):
         raise FieldError(('tasks_data',), 'invalid_objective')
+    # StateNavigate:363,405,656,776. Island saves resume after the letter
+    # or the trap, never with only the following objective marked complete.
+    if row.get('parallel_universes') == 23 and fields != set(objectives[:len(fields)]):
+        raise FieldError(('tasks_data',), 'out_of_order_objective')
     for field in fields & {KILLS, NORMAL}:
         target = quotas(row, field)
         if any(n not in target or not 0 < done <= target[n] for n, done in item[field].items()):
@@ -120,7 +141,7 @@ def destination(tw, row, key):
         no = row['event_npc_no']
         if no == row.get('need_event_no') and tw.get('npcs', no)['npc_id'] == no:
             return row['event_npc_pos'], row['event_npc_world']
-    if key == DIALOG:
+    if key == DIALOG and row.get('finish_npc_no'):
         scene = row['task_npc_world']
         hits = [v['position'] for v in tw.rows[f'spaces.s{scene}.npc'].values()
                 if v.get('npc_no') == row['finish_npc_no']]
