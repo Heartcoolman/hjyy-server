@@ -348,40 +348,84 @@ class Battle(WorldCase):
             self.assertTrue(self.has_hp(before, a.entity.guid, cap))
             self.assertEqual(list((await b.expect(9, pb.AoiGuid)).leave), [a.entity.guid])
 
-    async def test_real_prologue_kill_counts_once_and_reentry_excludes_the_dead(self):
+    async def prologue_wave(self, client, number, level):
         from hjyy.services import chapter, chapter_rules, story_monsters
+        player = await self.enter(client)
+        await self.admin.execute(f'@lv {level}', guid=client.entity.guid)
+        await client.expect(10, pb.AoiProp)
+
+        # Supply only the legitimate preceding tasks in this disposable test.
+        def prepare(state):
+            chain = chapter_rules.route(self.world.tw, state['base']['school'])
+            state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(number)], True)
+            chapter._start(state[chapter.TASKS], number)
+            return b'prepared'
+
+        async with player.lock:
+            await self.world.change_locked(player, 'test.battle', prepare)
+            story_monsters.reconcile(self.world, player)
+            await self.world.flush_owner(player)
+        await client.expect(10, pb.AoiProp)
+        tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+        return player, tasks[chapter.CURRENT]
+
+    async def test_115_area_uses_server_positions_and_the_locked_boss_direction(self):
+        self.config = replace(self.config, auto_chapter=True)
+        await self.start()
+        async with self.client() as a:
+            player, key = await self.prologue_wave(a, 15256, 39)
+            xyz = (337.446533203125, 76.17986297607422, 417.9350280761719)
+            async with player.lock:
+                await self.world.transform_locked(player, xyz, -.4402867555618286, source='test')
+            await a.correction()
+            members = await a.expect(9, pb.AoiGuid)
+            for _ in members.enter:
+                await a.expect(12, pb.AreaCreateEntityMsg)
+            mobs = {no: mob for (tid, no), mob in player.view.private_monsters.items() if tid == key}
+            locked = mobs[81012].entity.wire_id
+            await self.begin(a, 115, 1, locked)
+            # The report faces the opposite way at another monster's position.
+            # Only server geometry can place the area or authorize its targets.
+            wrong = mobs[81020]
+            before = wrong.body.attrs['HP']
+            targets = [[mob.entity.wire_id] for mob in mobs.values()]
+            await self.rpc(a, 'combat_hit', 2, [115, 11501, list(wrong.body.position),
+                           wrong.body.yaw, targets, locked], {})
+            _, _, data = await self.event(a, 'sync_by_id', 9)
+            attack, hits = data[2]
+            self.assertEqual(attack[3], list(xyz))
+            self.assertAlmostEqual(attack[4], a.yaw, places=5)
+            self.assertEqual({record[0] for record, _ in hits},
+                             {mobs[n].entity.wire_id for n in (81012, 81017, 81018, 81019)})
+            self.assertEqual(wrong.body.attrs['HP'], before)
+
+    async def test_real_prologue_kill_counts_once_and_reentry_excludes_the_dead(self):
+        from hjyy.services import chapter, chapter_rules
 
         self.config = replace(self.config, auto_chapter=True)
         await self.start()
         async with self.client() as a:
-            player = await self.enter(a)
+            player, key = await self.prologue_wave(a, 15238, 159)
             guid = a.entity.guid
-            await self.admin.execute('@lv 159', guid=guid)
-            await a.expect(10, pb.AoiProp)
-
-            # Only this unit's setup supplies a valid archived prefix. The actual hit,
-            # duplicate, event and removal follow the same route as an Android report.
-            def prepare(state):
-                chain = chapter_rules.route(self.world.tw, state['base']['school'])
-                state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(15238)], True)
-                chapter._start(state[chapter.TASKS], 15238)
-                return b'prepared'
-
-            async with player.lock:
-                await self.world.change_locked(player, 'test.battle', prepare)
-                story_monsters.reconcile(self.world, player)
-                await self.world.flush_owner(player)
-            await a.expect(10, pb.AoiProp)
-            tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
-            key = tasks[chapter.CURRENT]
             mob = player.view.private_monsters[key, 81013]
             self.assertNotIn(mob.guid, self.world.candidates(74))
-            await self.admin.execute('@tp story:81013', guid=guid)
+            # At another monster's location, pretending to stand on the target
+            # in combat_skill_begin cannot authorize the attack.
+            await self.admin.execute('@tp story:81015', guid=guid)
             await a.correction()
             members = await a.expect(9, pb.AoiGuid)
             for _ in members.enter:
                 await a.expect(12, pb.AreaCreateEntityMsg)
             self.assertIn(mob.guid, player.view.members)
+            await self.rpc(a, 'combat_skill_begin', [mob.body.yaw, list(mob.body.position),
+                           b'', 0, mob.entity.wire_id, b'', 0, 1, 101, 1, [], b'', []])
+            await self.event(a, 'rpc_combat_skill_begin_error')
+            self.assertIsNone(player.combat.cast)
+            self.assertEqual(self.server.gaps.counts['combat', 'combat_skill_begin', 'cast_out_of_reach'], 1)
+            stopped = (396.6138610839844, 62.16825866699219, 385.2635803222656)
+            async with player.lock:
+                await self.world.transform_locked(player, stopped, a.yaw, source='test')
+            await a.correction()
             await self.begin(a, 101, 1, mob.entity.wire_id)
             with patch('hjyy.services.formula.random.random', return_value=.5):
                 await self.hit(a, 101, 1, 10101, mob.entity.wire_id)

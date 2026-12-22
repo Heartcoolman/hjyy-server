@@ -4,6 +4,7 @@ import unittest
 
 from hjyy.services import battle_effects as buffs
 from hjyy.services.battle_math import calculate, monster_attrs
+from hjyy.services.battle_range import collision_radius, in_reach
 from hjyy.services.combat import Cast, mana_cost
 from hjyy.services.battle_hits import _point
 from hjyy.services.monsters import MonsterPoint
@@ -49,6 +50,20 @@ class BattleTables(unittest.TestCase):
         buffs.apply(effects, self.tw, 1040, 1, 5)
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '115_1'), {}, {}, effects), 100)
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '322_1'), {}, {}, effects), 67)
+
+    def test_yunmeng_heal_uses_the_friendly_avatar_model_and_strict_boundary(self):
+        skill = self.tw.get('skill', '324_1')
+        caster = SimpleNamespace(body=SimpleNamespace(position=(0, 0, 0)))
+        friend = SimpleNamespace(entity=SimpleNamespace(kind='Avatar'),
+                                 body=SimpleNamespace(school=1, body_type=1))
+        radius = collision_radius(self.tw, friend)
+        self.assertEqual(radius, .3)
+        distance = skill['attack_distance_horizontal']
+        friend.body.position = (0, 0, distance + radius / 2)
+        self.assertTrue(in_reach(self.tw, caster, friend, skill))
+        friend.body.position = (0, 0, distance + radius)
+        self.assertFalse(in_reach(self.tw, caster, friend, skill))
+        self.assertTrue(in_reach(self.tw, caster, caster, skill))
 
     def test_ship_boost_is_capped_by_the_player_graph_and_does_not_reduce_boss_hp(self):
         ship = buffs.enter_scene({}, self.tw, 74, 1, dead=False)

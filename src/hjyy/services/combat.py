@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, skill_panel
-from .battle_math import elements, player_attrs, within
+from .battle_math import elements, player_attrs
+from .battle_range import facing, in_reach
 from .monsters import refresh
 from .movement import movement_delivery
 from .tables import TableError, positive
@@ -60,28 +61,29 @@ def _public_target(player, eid):
     return eid
 
 
-def _visible_target(world, player, target_id, row):
-    if not target_id:
-        return type(target_id) is bytes and row.get('target_type') == 0
-    actor = visible(world, player, target_id)
-    if actor is None:
-        return False
-    # target.py:479 -> common/formula.py:413. Validate the server positions.
+def valid_party(player, actor, row):
     if row.get('type') == 6:
         if actor.entity.kind != 'Avatar':
             return False
         # common/consts/combat_consts: TARGET_FRIEND=1, TARGET_SELF=4,
         # TARGET_TEAM_FRIEND=3. Local PvE avatars are friendly, not teammates.
-        if (4 if actor is player.actor else 1) not in row.get('target_party', ()):
-            return False
-    elif actor.entity.kind != 'Monster':
-        return False
-    if actor is player.actor:
-        return True
-    horizontal = row.get('attack_distance_horizontal')
-    vertical = row.get('attack_distance_vertical')
-    return bool(horizontal and vertical and within(player.actor.body.position, actor.body.position,
-                                                  horizontal, vertical))
+        return (4 if actor is player.actor else 1) in row.get('target_party', ())
+    return actor.entity.kind == 'Monster'
+
+
+def _cast_error(tw, player, actor, row):
+    if actor is None:
+        return 'cast_target_not_visible'
+    if not valid_party(player, actor, row):
+        return 'cast_target_party'
+    if not in_reach(tw, player.actor, actor, row):
+        return 'cast_out_of_reach'
+
+
+def _visible_target(world, player, target_id, row):
+    if not target_id:
+        return type(target_id) is bytes and row.get('target_type') == 0
+    return _cast_error(world.tw, player, visible(world, player, target_id), row) is None
 
 
 @dataclass(slots=True)
@@ -94,6 +96,7 @@ class Cast:
     target: bytes
     expiry: float
     points: set = field(default_factory=set)
+    yaw: float = 0.0
 
 
 async def finish(world, player, receipt=None):
@@ -244,6 +247,7 @@ class Combat:
         main = row.get('main_skill', no)
         first = _row(tw, school, main)
         roll = row.get('mode') == 'roll'
+        locked = None
         if roll:
             jump = tw.get('jump_cost', f'{school}_roll_1')
             if jump['id'] != no or jump['mode'] != row['mode'] or buffs.has(self.effects, 'fb_roll'):
@@ -263,8 +267,11 @@ class Combat:
                     or first.get('ignore_gcd') or row.get('target_type') != 0
                     or panel['skill_slot'] != 'attack' and not panel['skill_slot'].startswith('skill_')):
                 return 'unsupported_skill'
-            if not _visible_target(world, player, target, row):
-                return 'invalid_target'
+            if target:
+                locked = visible(world, player, target)
+                error = _cast_error(tw, player, locked, row)
+                if error:
+                    return error
             if (now + 0.2 <= self.deadlines.get(main, -math.inf)
                     or self.common_id != main and now <= self.common_end
                     or self.pending_cd is not None and no != self.combo):
@@ -303,8 +310,9 @@ class Combat:
         # Allow the configured cue buffer after the skill's common/combination window.
         window = max(row.get('common_cd', 0), row.get('comb_duration', 0))
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
-                         now + window + tw.get('operation_config', 1)['skill_save_time'])
-        actor.sync(sync_event('Skill'), [actor.body.yaw, list(actor.body.position), b'', 0,
+                         now + window + tw.get('operation_config', 1)['skill_save_time'],
+                         yaw=facing(actor, locked, row))
+        actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])
         if waiting:
