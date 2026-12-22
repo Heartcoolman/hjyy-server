@@ -1,6 +1,8 @@
 {
   "build": "63.1.1.79",
   "names": [
+    "_on_spectate_prepared",
+    "_prepare_spectate",
     "aa_kick_off",
     "anti_addiction_confirm_kick_off",
     "area_create_entity",
@@ -21,6 +23,7 @@
     "confirm_relay_other",
     "create_space_ctrl",
     "damage_stat_clear_self",
+    "destroy",
     "dress_equip_views",
     "face_info_fetch_avatar_data",
     "face_info_fetch_avatar_data_back",
@@ -63,6 +66,7 @@
     "on_relay_to_account",
     "on_soul_avatar_teleport_in",
     "on_soul_avatar_teleport_out",
+    "on_spectator_leaved",
     "on_syn_space_sep_info",
     "on_syn_space_sep_info_minimal",
     "on_update_direction",
