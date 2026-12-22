@@ -51,6 +51,22 @@ def route(tw, school):
         number = options[0]
 
 
+def school_landing(tw, school):
+    """Use the next main task's fetch point without accepting that task."""
+    options = [n for n in tw.get('tasks', END).get('post_task', ())
+               if school in tw.get('tasks', n).get('school_no', ())]
+    if len(options) != 1 or school not in tw.rows['xinshou_info']:
+        raise TableError('tasks', END, reason='ambiguous_school_exit')
+    number, = options
+    task = tw.get('tasks', number)
+    scene, xyz = task.get('fetch_space_no'), task.get('fetch_space_position')
+    if (task.get('no') != number or task.get('pre_task') != (END,)
+            or task.get('task_type') != 1 or task.get('school_no') != (school,)
+            or not positive(scene) or scene in (19, SHIP) or not position(xyz)):
+        raise TableError('tasks', number, reason='invalid_school_exit')
+    return scene, xyz
+
+
 def quotas(row, field=KILLS):
     name = 'kill_special_monsters_no' if field == KILLS else 'normal_monsters_no'
     return dict(zip(row.get(name, ()), row.get(field, ()), strict=True))

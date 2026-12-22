@@ -28,6 +28,14 @@ OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
 INDEPENDENT = {side.NUMBER, *adventure.CHAIN}
 
 
+@dataclass(slots=True)
+class StoryMovie:
+    number: int
+    tid: str
+    epoch: int
+    client_id: bytes | None = None
+
+
 def instances(tasks):
     return ((key, row) for key, row in tasks.items() if key != CURRENT)
 
@@ -268,8 +276,9 @@ async def _announce(player, tw, tid, number, event, keys=(), *, client=False, re
             await session.reply('fetch_task_back', True, OK)
         if not replay and 2 in tw.get('tasks', number).get('animation_type', ()):
             await session.reply('task_play_fetch_animation', data)
-            if number == GLIDER and tw.get('tasks', number).get('animation_no') == (GLIDER_SCENE,):
-                player.glider = (tid, player.view.epoch, None)
+            movie = {GLIDER: GLIDER_SCENE, rules.END: rules.END}.get(number)
+            if movie and tw.get('tasks', number).get('animation_no') == (movie,):
+                player.story_movie = StoryMovie(movie, tid, player.view.epoch)
     elif event == DELETE:
         await session.reply('finish_task_back', True, OK, data, tid)
 
@@ -350,6 +359,7 @@ async def recover_locked(world, player):
             await world.app.db.delivered(receipt)
         session.log('protocol', event='chapter_recovered', count=len(receipts), revision=props.revision)
     session.chapter_recovered = True
+    await world.visits.leave_ship(player)
 
 
 async def replay_locked(world, player):
@@ -645,3 +655,10 @@ async def request_locked(world, player, name, value, stuffs=None):
         raise SettlementInterrupted()
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
+    if not fetching and number == rules.END and world.app.config.auto_chapter:
+        if session.chapter_recovered:
+            await world.visits.leave_ship(player)
+        else:
+            # A movement sample may have started the chapter before the first
+            # loading_completed. Consume the same one-shot recovery in that case.
+            await recover_locked(world, player)

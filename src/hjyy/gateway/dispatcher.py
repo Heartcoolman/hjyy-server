@@ -63,11 +63,17 @@ async def dispatch(session, method, payload):
         world = session.app.world
         player = world.players.get(session.entity.guid) if world else None
         current = player.actor.body.spaceno if player else session.app.space.number
+        unavailable = missing
         if world and session.app.config.travel_checks:
-            session.missing_maps = frozenset(world.tables.rows['scenes']).intersection(missing)
+            # Net.update_invalid_world sends map batch numbers, not scene IDs.
+            # The original simulator fixtures only have a scene ID.
+            batches = frozenset(missing)
+            unavailable = frozenset(no for no, scene in world.tables.rows['scenes'].items()
+                                    if scene.get('map_no', no) in batches)
+            session.missing_maps = unavailable
         session.log('protocol', event='map_resources', missing_count=len(missing),
-                    current_map_missing=current in missing)
-        if current in missing:
+                    current_map_missing=current in unavailable)
+        if current in unavailable:
             session.app.gaps.record('resource', 'current_map', 'missing', session=session)
             if player and player.travel:
                 async with player.lock:

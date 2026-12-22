@@ -1,10 +1,13 @@
 """TW prologue: fresh character, movement, correct ownership, replay and rollback."""
 from dataclasses import replace
+from unittest.mock import patch
 from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.console import Console
+from hjyy.services.movement import MoveError
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
+from tests.simulator.client import CHARACTER
 from tests.simulator.protocol import apply_area_updates, game_frame, prop, read_prop
 from .world_case import WorldCase
 
@@ -527,6 +530,165 @@ class Prologue(WorldCase):
                     await self.packet(c, 'task_play_fetch_animation')
                 await c.time_sync()
                 self.assertEqual(player.actor.body.position, expected)
+            await self.wait_empty()
+
+    async def last_stage(self, c, number=15250):
+        from hjyy.services import chapter, chapter_rules
+
+        def prepare(state):
+            chain = chapter_rules.route(self.world.tw, state['base']['school'])
+            state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(number)], True)
+            chapter._start(state[chapter.TASKS], number)
+            if number == 15248:
+                chapter.on_kill(state, self.world.tw, 81023)
+            return b'prepared'
+
+        receipt = await self.world.change(c.entity.guid, 'test.last_stage', prepare)
+        await self.delta(c)
+        await self.server.db.delivered(receipt)
+        return self.tid(c, number)
+
+    async def school_arrival(self, c, task):
+        row = self.world.tw.get('tasks', task)
+        scene = row['fetch_space_no']
+        self.assertEqual(await c.transferred(), scene)
+        for actual, expected in zip(c.xyz, row['fetch_space_position'], strict=True):
+            self.assertAlmostEqual(actual, expected, places=4)
+        self.assertAlmostEqual(c.yaw, self.world.tw.get('scene_info', scene)['orientation'], places=5)
+        await self.arrived(c)
+        await self.call(c, 'loading_completed', {})
+        await c.time_sync()
+        self.assertFalse(c.properties['tasks_data'])
+        self.assertNotIn(task, c.properties['tasks_finish_map'])
+
+    async def fetch_final_movie(self, a):
+        key = await self.last_stage(a, 15248)
+        await self.call(a, 'finish_task', key)
+        self.assertEqual(await self.packet(a, 'task_play_finish_animation'), [{'task_no': 15248}])
+        await self.call(a, 'finish_task_animation', key)
+        await self.delta(a)
+        await self.notice(a, key, 15248, 7970003, [b'finish_animation'])
+        await self.call(a, 'finish_task', key)
+        await self.completed(a, key, 15248)
+        await self.packet(a, 'finish_task_back')
+        last = self.tid(a, 15250)
+        await self.notice(a, last, 15250, 7970002)
+        self.assertEqual(await self.packet(a, 'task_play_fetch_animation'), [{'task_no': 15250}])
+        return last
+
+    async def test_final_hand_in_keeps_movies_and_leaves_once_for_the_owners_school(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            player, peer = await self.pair(a, b)
+            last = await self.fetch_final_movie(a)
+            await self.call(a, 'loading_completed', {})
+            await a.time_sync()
+            self.assertEqual(player.actor.body.spaceno, 74)
+            for _ in range(2):
+                await self.call(a, 'finish_task', last)
+            await self.completed(a, last, 15250)
+            self.assertEqual(await self.packet(a, 'finish_task_back'), [1, 0, {'task_no': 15250}, last])
+            # On Android both schools handed in the task before starting its
+            # fetch movie. A peer, an unrelated start or a stale end cannot cut it short.
+            intro = dict(cutscene_no=15250, cutscene_id=a.entity.id, skill_id_interrupted=0)
+            end = dict(cutscene_no=15250, cutscene_id=a.entity.id, skip=False, save=True)
+            await self.named(a, 'rpc_stop_cutscene', **end)
+            await self.named(a, 'rpc_start_cutscene', **intro)
+            await self.named(b, 'rpc_stop_cutscene', **end)
+            await self.named(a, 'rpc_start_cutscene', **(intro | dict(cutscene_id=b.entity.id)))
+            for wrong in (dict(cutscene_no=15242), dict(cutscene_id=b.entity.id), dict(save=False)):
+                await self.named(a, 'rpc_stop_cutscene', **(end | wrong))
+            await self.call(a, 'loading_completed', {})
+            await a.time_sync()
+            self.assertEqual(player.actor.body.spaceno, 74)
+            for _ in range(2):
+                await self.named(a, 'rpc_stop_cutscene', **end)
+            await self.school_arrival(a, 2430)
+            self.assertEqual(player.session.char.spaceno, 74)
+            self.assertEqual(peer.actor.body.spaceno, 74)
+            await b.time_sync()
+            with self.assertRaisesRegex(MoveError, 'unknown_route'):
+                await self.admin.execute('@map 19286', guid=peer.actor.guid)
+            await self.admin.execute('@map 5', guid=player.actor.guid)
+            self.assertEqual(await a.transferred(), 5)
+            await self.arrived(a)
+            await self.admin.execute('@map home', guid=player.actor.guid)
+            self.assertEqual(await a.transferred(), 74)
+            await self.arrived(a)
+            await self.call(a, 'loading_completed', {})
+            await a.time_sync()
+            self.assertEqual(player.actor.body.spaceno, 74)
+        await self.wait_empty()
+        async with self.client() as a:
+            await self.enter(a)
+            await self.call(a, 'loading_completed', {})
+            await self.school_arrival(a, 2430)
+            self.assertEqual(a.properties['base']['gold'], 2000)
+
+    async def test_skipping_the_movie_cannot_submit_the_task_or_force_a_missing_map(self):
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            last = await self.fetch_final_movie(c)
+            await self.named(c, 'rpc_start_cutscene', cutscene_no=15250, cutscene_id=c.entity.id,
+                             skill_id_interrupted=0)
+            await self.named(c, 'rpc_stop_cutscene', cutscene_no=15250, cutscene_id=c.entity.id,
+                             skip=True, save=True)
+            await c.time_sync()
+            self.assertEqual(self.tid(c, 15250), last)
+            self.assertEqual(player.actor.body.spaceno, 74)
+            await self.call(c, 'finish_task', last)
+            await self.completed(c, last, 15250)
+            await self.packet(c, 'finish_task_back')
+            self.assertEqual(await c.transferred(), 11)
+            # A late resource report for map 19 must cancel scene 11, once.
+            await c.call('space_sync_not_download', [19])
+            self.assertEqual(await c.transferred(), 74)
+            await self.arrived(c)
+            await c.call('space_sync_not_download', [])
+            await self.call(c, 'loading_completed', {})
+            await c.time_sync()
+            self.assertEqual(player.actor.body.spaceno, 74)
+
+    async def test_final_lost_reply_relogin_missing_map_then_yunmeng_failure_and_retry(self):
+        await self.start()
+        async with self.client() as c:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                player = await self.enter(c)
+            key = await self.last_stage(c)
+            await Console(self.world, test_settlement=True).execute('@chapter interrupt lost')
+            await self.call(c, 'finish_task', key)
+            await self.expect_closed(c)
+        await self.wait_empty()
+        uid = player.actor.properties.entity_id
+        self.assertEqual(len(await self.server.db.pending(uid)), 1)
+        for outcome in ('missing', 'dead', 'failed', 'accepted'):
+            async with self.client() as c:
+                player = await self.enter(c)
+                self.assertEqual(c.properties['tasks_finish_map'][15250], 1)
+                self.assertEqual(c.properties['base']['gold'], 1000)
+                self.assertEqual([(x['No'], x['wc']) for _, x in item_entries(c.properties[NORMAL_BAG])],
+                                 [(3391049, 1)])
+                if outcome == 'missing':
+                    await c.call('space_sync_not_download', [16])
+                if outcome == 'accepted':
+                    await c.call('space_sync_not_download', [19])
+                if outcome == 'dead':
+                    player.combat.dead = True
+                await self.call(c, 'loading_completed', {})
+                if outcome == 'accepted':
+                    await self.school_arrival(c, 2320)
+                else:
+                    if outcome == 'failed':
+                        self.assertEqual(await c.transferred(), 19286)
+                        await c.call('space_force_enter_space')
+                        self.assertEqual(await c.transferred(), 74)
+                        await self.arrived(c)
+                    await self.call(c, 'loading_completed', {})
+                    await c.time_sync()
+                    self.assertEqual(player.actor.body.spaceno, 74)
+                    self.assertFalse(player.pending)
+                self.assertFalse(await self.server.db.pending(uid))
             await self.wait_empty()
 
     async def test_visible_npc_dialog_needs_both_ids_and_closes_outside_range(self):

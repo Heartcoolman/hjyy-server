@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 from hjyy.services import chapter, chapter_rules as rules, equipment
+from hjyy.services.tables import TableError
 from hjyy.services.task_items import NormalItems, NORMAL_BAG, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import FieldError
@@ -63,6 +64,17 @@ class ChapterRules(unittest.TestCase):
         for data in ({81013: 2}, {81014: 0}, {81012: 1}):
             with self.subTest(count=data), self.assertRaises(FieldError):
                 rules.validate(self.tw, {**task, rules.KILLS: data}, row)
+
+    def test_school_exits_use_the_next_fetch_point_not_its_objective_or_public_map(self):
+        for school, (no, scene) in enumerate(((2430, 11), (4000, 10), (2320, 19286),
+                                               (14071, 17), (14001, 12), (15400, 23),
+                                               (19282, 30), (42353, 37), (80189, 43)), 1):
+            with self.subTest(school=school):
+                point = self.tw.get('tasks', no)['fetch_space_position']
+                self.assertEqual(rules.school_landing(self.tw, school), (scene, point))
+                self.assertFalse(self.tw.get('scene_info', scene).get('fb_click_profile'))
+        with self.assertRaises(TableError):
+            rules.school_landing(self.tw, 10)
 
     def test_branch_and_task_identity_must_match_history(self):
         chain = rules.route(self.tw, 1)
