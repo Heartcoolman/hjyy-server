@@ -3,7 +3,7 @@ import asyncio
 import sqlite3
 import time
 
-from hjyy.storage import friends as store
+from hjyy.storage import chat as conversations, friends as store
 from . import chat_contract as c, chat_social
 from .chat import roster
 from .chat_gateway import DELIVERY_TIMEOUT
@@ -62,15 +62,20 @@ async def online(world, player):
             return
         try:
             rows = await app.db.chat(store.friends, app.config.server_id, pid)
+            recent = await app.db.chat(conversations.recent_profiles, app.config.server_id, pid)
         except sqlite3.Error:
             app.counters['friend_storage_failed'] += 1
             return
         player.friends_ready = True
+        events = []
         if rows:
             data = {app.codec.wire(k): chat_social.info(k, v, peers, app.codec)
                     for k, v in rows.items()}
-            await asyncio.gather(_deliver(world, owner, [_event(c.INIT, data)]),
-                                 _presence(world, peers, rows, pid, c.LOGIN))
+            events.append(_event(c.INIT, data))
+        events.extend(_event(c.SET_HISTORY, chat_social.info(k, v, peers, app.codec))
+                      for k, v in recent.items())
+        await asyncio.gather(_deliver(world, owner, events),
+                             _presence(world, peers, rows, pid, c.LOGIN))
 
 
 async def offline(world, player):
