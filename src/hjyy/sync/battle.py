@@ -19,5 +19,6 @@ BUFFS = Rule(dict, PUBLIC, children={
 })
 
 COMBAT = Rule(dict, PUBLIC, children={
-    'in_battle': Rule(bool, PUBLIC), 'target_id': Rule(bytes, PUBLIC),
+    'in_battle': Rule(bool, PUBLIC), 'in_manual_battle': Rule(bool, PUBLIC),
+    'target_id': Rule(bytes, PUBLIC),
 })

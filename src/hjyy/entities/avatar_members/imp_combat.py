@@ -41,6 +41,15 @@ async def combat(session, name, args):
                 reason = state.start_cd(args[0], now)
             elif name == 'rpc_combat_skill_end':
                 reason = state.end(player, args[0], now)
+            elif name == 'rpc_report_manual_combat':
+                # Boolean RPC values use PropValue.ivalue on this wire.
+                flag, = args
+                if type(flag) is not int or flag not in (0, 1) or flag and state.dead:
+                    reason = 'invalid_manual_mode'
+                else:
+                    receipt = await state.commit(world, player, manual=bool(flag))
+                    if receipt:
+                        await finish(world, player, receipt)
             elif name == 'combat_change_target':
                 target, = args
                 if type(target) is not bytes or target and (state.dead or not visible(world, player, target)):
@@ -73,6 +82,7 @@ ROUTES = {
     'combat_skill_begin': Method(combat, (1,), 'catalog'),
     'combat_skill_start_cd': Method(combat, (0,), 'catalog', ('skill_id',)),
     'rpc_combat_skill_end': Method(combat, (1,), 'catalog'),
+    'rpc_report_manual_combat': Method(combat, (1,), 'catalog'),
     'combat_change_target': Method(combat, (1,), 'catalog'),
     'combat_hit': Method(combat, (3,), 'catalog'),
     'combat_magic_field': Method(combat, (1,), 'catalog'),
