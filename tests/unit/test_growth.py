@@ -16,12 +16,57 @@ class GrowthTests(unittest.TestCase):
         cls.tw = TwData.load()
         growth.check_tables(cls.tw)
 
-    def character(self, level=1, school=1):
+    def character(self, level=1, school=1, old_school=0):
         data = dict(base=dict(school=school, level=level, exp=self.tw.level_start(level)),
                     attr=dict(HP=100, HP_MAX=100))
+        if old_school:
+            data['base']['old_school'] = old_school
         equipment.initialize(data, self.tw)
         growth.initialize(data, self.tw)
         return data
+
+    def test_school_levels_and_saved_skill_weights(self):
+        # Two real previous schools select Guan Shan's two attack variants.
+        seen = set()
+        for school in self.tw.rows['school_attrs_summary']:
+            for old in ((1, 3) if school in self.tw.rows['second_school_base_config'] else (0,)):
+                state = self.character(school=school, old_school=old)
+                base = state['base']
+                for level in sorted(self.tw.rows['player_exp_level']):
+                    if level > 1:
+                        self.tw.grant_exp(base, self.tw.level_start(level) - base['exp'])
+                    key, _ = growth.school_keys(self.tw, base)
+                    seen.add(key)
+                    if key == '1_200_0':
+                        with self.assertRaises(TableError):
+                            growth.recalculate(state, self.tw)
+                        continue
+                    growth.recalculate(state, self.tw)
+                    score = state['attr']['XIUWEI']
+                    saved = CATALOG.project(state, View.STORE)
+                    self.assertEqual(saved['base']['max_xiuwei'], score, key)
+                    self.assertEqual(saved['attr']['XIUWEI'], score, key)
+                    if level == 39:
+                        self.check_skill_weights(state, school)
+        self.assertEqual(seen, set(self.tw.rows['avatar_attrs']))
+
+    def check_skill_weights(self, state, school):
+        for (sid, _), panel in self.tw.rows['skill_panel'].items():
+            if sid != school or not panel.get('xiuwei_weight'):
+                continue
+            no = panel['default_skill']
+            trial = deepcopy(state)
+            _, gold, exp = growth._cost(self.tw, no, 1)
+            trial['base']['gold'] = gold
+            trial['skills'][no]['exp'] = exp
+            self.assertEqual(growth.enhance(trial, self.tw, no), 0, no)
+            growth.recalculate(trial, self.tw)
+            saved = CATALOG.project(trial, View.STORE)
+            saved['base']['school'] = school  # Public school comes from the login record.
+            growth.initialize(saved, self.tw)
+            expected = state['attr']['XIUWEI'] + panel['xiuwei_weight']
+            self.assertEqual(saved['attr']['XIUWEI'], expected, no)
+            self.assertEqual(saved['base']['max_xiuwei'], expected, no)
 
     def test_templates_and_public_vitals(self):
         for school in range(1, 11):
