@@ -1,0 +1,81 @@
+"""TW prologue special monsters. Each task instance belongs to one viewer."""
+import math
+import time
+
+from hjyy.sync.schema import View
+from .chapter import DOING, TASKS, instances
+from .monsters import MonsterPoint
+from .tables import TableError, position, positive
+
+
+def _placements(row, number):
+    # All five prologue tasks have one wave, one position per monster and
+    # one heading shared by that wave. Reject other layouts until reviewed.
+    try:
+        numbers, = row['special_monsters_no']
+        counts, = row['special_monsters_num']
+        positions, = row['special_monsters_pos']
+        (yaw,), = row['special_monsters_yaw']
+        life = row['special_monsters_live_time']
+        if (not numbers or numbers != row['kill_special_monsters_no']
+                or len(set(numbers)) != len(numbers)
+                or counts != (1,) * len(numbers) or counts != row['kill_special_monsters_num']
+                or row['special_monsters_type'] != counts
+                or type(yaw) not in (float, int) or not -math.tau <= yaw <= math.tau):
+            raise ValueError
+        for no, xyz, duration in zip(numbers, positions, life, strict=True):
+            if not position(xyz) or not positive(no) or not positive(duration):
+                raise ValueError
+            yield no, xyz, yaw, duration
+    except (KeyError, TypeError, ValueError) as exc:
+        raise TableError('tasks', number, reason='unsupported_story_placement') from exc
+
+
+def reconcile(world, player):
+    """Synchronous; call under the owner lock or before the player is activated."""
+    view, actor = player.view, player.actor
+    scene = actor.body.spaceno
+    now = time.time()
+    tasks = actor.properties.snapshot_root(TASKS, View.OWNER)
+    desired = {}
+    for tid, task in instances(tasks):
+        if task['state'] != DOING:
+            continue
+        row = world.tw.get('tasks', task['No'])
+        if scene != 74 or row.get('special_monsters_world') != scene:
+            continue
+        progress = task.get('kill_special_monsters_num', {})
+        for no, xyz, yaw, duration in _placements(row, task['No']):
+            if progress.get(no, 0) == 0:
+                desired[tid, no] = xyz, yaw, duration
+    view.expired_monsters.intersection_update(desired)
+    current = view.private_monsters
+    for key, (xyz, yaw, duration) in desired.items():
+        if key in current or key in view.expired_monsters:
+            continue
+        tid, no = key
+        # No global placement serial exists. monster/__init__.py:31 defaults to 0.
+        point = MonsterPoint.template_at(world.tw, scene, 0, no, xyz, yaw, task_id=tid)
+        mob = point.create(world.app)
+        mob.body.expires = now + duration
+        current[key] = mob
+    for key in current.keys() - desired.keys():
+        # Let the killing blow's Die packet reach the victim before despawn.
+        if current[key].body.died is None:
+            del current[key]
+    view.story_revision = actor.properties.revision
+
+
+def tick(world, player, now):
+    view = player.view
+    if view.story_revision != player.actor.properties.revision:
+        reconcile(world, player)
+    for key, mob in list(view.private_monsters.items()):
+        body = mob.body
+        if body.died is not None:
+            if now >= body.died + body.point.corpse_time:
+                del view.private_monsters[key]
+        elif now >= body.expires:
+            # These task rows give a lifetime but no ordinary respawn delay.
+            del view.private_monsters[key]
+            view.expired_monsters.add(key)

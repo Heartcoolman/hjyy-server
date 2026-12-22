@@ -99,11 +99,19 @@ class Console:
                 world.app.gaps.error(exc)
                 raise
             return dict(reloaded=args[0])
-        if name in ('monster', 'unmonster') and len(args) == 2 and world.app.config.catalog_items:
+        if (name in ('monster', 'unmonster', 'reservation', 'unreservation')
+                and len(args) == 2 and world.app.config.catalog_items):
             scene, serial = map(int, args)
-            if name == 'unmonster':
-                return dict(removed=world.monsters.pop((scene, serial), None) is not None)
-            mob = await world.spawn_monster(scene, serial)
+            if serial <= 0:
+                raise ValueError('Expected a positive monster serial')
+            reservation = name.endswith('reservation')
+            if name.startswith('un'):
+                key = (scene, -serial if reservation else serial)
+                monster = world.monsters.get(key)
+                if monster and monster.body.resolving:
+                    raise TableError('monsters', serial, reason='combat_transaction_busy')
+                return dict(removed=world.monsters.pop(key, None) is not None)
+            mob = await world.spawn_monster(scene, serial, reservation=reservation)
             return dict(scene=scene, serial=serial, guid=mob.guid, template=mob.template, pose=mob.pose)
         if name == 'despawn' and len(args) == 1:
             return dict(removed=world.remove(int(args[0])) is not None)

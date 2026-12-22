@@ -166,7 +166,9 @@ class SimulatedClient(Loopback):
         self.properties = read_area_fields(props.props)
         require(self.properties['hostnum'] == self.account_properties['hostnum'], 'wrong server ID')
         health = self.properties['attr']
-        require(0 < health['HP'] <= health['HP_MAX'], 'invalid spawn health')
+        dead = self.properties['base'].get('dead_client_info')
+        require(0 <= health['HP'] <= health['HP_MAX'] and health['HP_MAX'] > 0
+                and (health['HP'] == 0) == bool(dead), 'invalid spawn health')
         self.map_no, self.xyz, self.yaw = map_no, tuple(xyz), yaw
         self.space_id = space_id
         # Only the local simulator's world-loaded event, no real asset loading.

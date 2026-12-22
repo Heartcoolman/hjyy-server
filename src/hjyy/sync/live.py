@@ -4,7 +4,7 @@ import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import equipment, growth, mobility, recovery
+from . import battle, equipment, growth, mobility, recovery
 from .nested import child_writes
 from .tw_permissions import empty_plans
 from .schema import Rule, View
@@ -22,6 +22,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
+        'dead_client_info': battle.DEAD_INFO,
         'max_xiuwei': Rule(int, PRIVATE | KEEP),
         'old_school': Rule(int, PRIVATE | KEEP),
         'rebirth_level': Rule(int, PRIVATE | KEEP),
@@ -32,6 +33,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'school': Rule(int, PUBLIC),
         'body_type': Rule(int, PUBLIC),
     }),
+    'combat': battle.COMBAT, 'buffs_data': battle.BUFFS,
     'attr': Rule(dict, PRIVATE | KEEP, children={
         **growth.ATTRS,
         'QINGGONG_VALUE': Rule(int, PRIVATE),
@@ -123,7 +125,8 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'skills', equipment.BAG, equipment.WORN, recovery.DATA, recovery.TIMERS):
+                'combat', 'buffs_data', 'skills', equipment.BAG, equipment.WORN,
+                recovery.DATA, recovery.TIMERS):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
@@ -136,7 +139,12 @@ def validate_live(data, schema=LIVE):
         for key in keys:
             if key not in data[root]:
                 raise FieldError((root, key), 'missing')
-    if not 0 < data['attr']['HP'] <= data['attr']['HP_MAX'] <= 2**31-1:
+    attr = data['attr']
+    death = data['base'].get('dead_client_info', {})
+    if (not 0 <= attr['HP'] <= attr['HP_MAX'] < 2**31 or attr['HP_MAX'] <= 0
+            or bool(death) != (attr['HP'] == 0)
+            or death and (death.get('is_monster') != 1 or death.get('killer', 0) <= 0
+                          or len(death.get('killer_id', b'')) not in (12, 16))):
         raise FieldError(('attr', 'HP'), 'range')
     if 'skills' in data:
         attr = data['attr']

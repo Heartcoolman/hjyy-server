@@ -2,7 +2,7 @@
 from dataclasses import replace
 from unittest.mock import patch
 from generated import common_pb2 as pb
-from tests.simulator.protocol import game_frame, prop, read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, game_frame, prop, read_prop
 from .world_case import WorldCase
 
 
@@ -35,11 +35,11 @@ class Casts(WorldCase):
             await response('rpc_combat_skill_begin_error')
             level = table.get('skill', '130_1')['learn_level']
             await self.admin.execute(f'@lv {level}', guid=player.actor.guid)
-            await client.expect(10, pb.AoiProp)
+            apply_area_updates(client.properties, (await client.expect(10, pb.AoiProp)).props)
             await cast(2)
             self.assertEqual(await response('rpc_combat_skill_begin_succ'), {'skill_tid': 2})
             packet = await client.expect(10, pb.AoiProp)
-            effects = read_area_fields(packet.props)['buffs_data']['oc_buffs']
+            effects = apply_area_updates(client.properties, packet.props)['buffs_data']['oc_buffs']
             self.assertEqual({k: v['duration'] for k, v in effects.items()}, {'1040': 80, '540194': 100})
             start = player.combat.effects[1040][1]
             report = self.server.rpc_catalog.get('combat_skill_start_cd').index
@@ -54,4 +54,4 @@ class Casts(WorldCase):
                 with patch('hjyy.services.combat.time.time', return_value=start + 10.1):
                     await player.combat.tick(player)
             packet = await client.expect(10, pb.AoiProp)
-            self.assertEqual(read_area_fields(packet.props)['buffs_data']['oc_buffs'], {})
+            self.assertEqual(apply_area_updates(client.properties, packet.props)['buffs_data']['oc_buffs'], {})

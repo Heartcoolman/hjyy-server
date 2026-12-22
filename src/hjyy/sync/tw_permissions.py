@@ -10,6 +10,8 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'combat': ('other_avatar/combat.CombatProp', 'avatar/combat.CombatProp'),
+    'buffs_data': ('common_prop/buff_base.Buffs',),
     'base': ('other_avatar/player_base.PlayerBase', 'avatar/player_base.PlayerBase'),
     'attr': ('common_prop/attr_base.Attr', 'common_prop/attr.Attr',
              'other_avatar/attr.PlayerAttr', 'avatar/attr.PlayerAttr'),
@@ -66,7 +68,7 @@ def verify_permissions(schema):
             continue
         if key not in owner or rule.allows(View.OBSERVER) and key not in peer:
             raise TableError(key, reason='unknown_entity_root')
-        if key not in ('base', 'attr', 'jump'):
+        if key not in ('base', 'attr', 'jump', 'combat', 'buffs_data'):
             _check(owner[key], rule, key)
         if key in _GROUPS:
             fields = _members(key)
