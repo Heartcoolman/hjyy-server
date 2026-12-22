@@ -40,12 +40,12 @@ class Recovery(WorldCase):
             (key, _), = item_entries(props.snapshot_root(NORMAL_BAG, View.OWNER))
             await a.call(self.server.rpc_catalog.get('rpc_use_stuff').index, key.encode())
             await a.expect(10, pb.AoiProp)
-            await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [1042, 2600, a.entity.id]])
+            await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [[1042, 2600, a.entity.id]]])
             await self.rpc(a, b'rpc_stuff_operation_back', [1, 0, {'No': 316001}])
             self.assertEqual(props.snapshot_root(DATA, View.OWNER)['drug_mp_cd'], 60)
             self.now += 1000
             await a.expect(10, pb.AoiProp)
-            await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [1042, 176, a.entity.id]])
+            await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [[1042, 176, a.entity.id]]])
             self.assertEqual(props.snapshot_root('attr', View.STORE)['MP'], 2777)
             await b.time_sync()
         await self.wait_empty()
@@ -84,7 +84,7 @@ class Recovery(WorldCase):
                     packet = await viewer.expect(10, pb.AoiProp)
                     fields = read_area_fields(packet.props)
                     self.assertEqual(fields.get('attr', fields)['HP'], 135)
-                    await self.rpc(viewer, b'sync_by_id', [a.entity.id, 1, [3041, 134, a.entity.id]])
+                    await self.rpc(viewer, b'sync_by_id', [a.entity.id, 1, [[3041, 134, a.entity.id]]])
             await self.wait_empty()
         self.now += 1000
         async with Server(self.config) as server:
@@ -98,7 +98,7 @@ class Recovery(WorldCase):
                 self.now += 8000
                 await a.expect(10, pb.AoiProp)
                 total = a.properties['attr']['HP_MAX']
-                await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [3041, total - 269, a.entity.id]])
+                await self.rpc(a, b'sync_by_id', [a.entity.id, 1, [[3041, total - 269, a.entity.id]]])
                 self.assertEqual(owner.actor.properties.snapshot_root(TIMERS, View.STORE), {})
                 self.assertEqual(owner.actor.properties.snapshot_root(DATA, View.OWNER)['food_hp_cd'], 0)
                 await self.admin.execute('@hp 1')

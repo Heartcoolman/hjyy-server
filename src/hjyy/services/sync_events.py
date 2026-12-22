@@ -26,11 +26,14 @@ class Event:
     observers: bool
 
     def frame(self, viewer, source):
+        # SyncBase.__do_sync:259 passes data[0] to the worker. The optional
+        # second element is arbitration, even when the payload itself is a list.
+        data = [self.data]
         if source.kind == 'Avatar':
             # avatar_members/imp_sync.py:12 looks up the source by its wire ID.
-            return viewer.rpc('sync_by_id', source.wire_id, self.number, self.data)
+            return viewer.rpc('sync_by_id', source.wire_id, self.number, data)
         # monster.py:61 and battle_npc.py:79 receive their own rpc_sync.
-        return source.rpc('rpc_sync', self.number, self.data)
+        return source.rpc('rpc_sync', self.number, data)
 
 
 class SyncStream:

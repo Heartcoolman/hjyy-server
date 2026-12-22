@@ -41,7 +41,7 @@ class CatalogMobility(WorldCase):
         self.assertEqual(read_prop(packet.param) or [], list(args))
 
     async def event(self, viewer, source, number, data):
-        await self.rpc(viewer, 'sync_by_id', source.entity.id, number, data)
+        await self.rpc(viewer, 'sync_by_id', source.entity.id, number, [data])
 
     async def jump(self, a, b, code, event, *, landing=None):
         await a.call(JUMP, code, list(a.xyz) if landing is None else landing, 0.)
@@ -216,7 +216,7 @@ class CatalogMobility(WorldCase):
             self.assertEqual(selection['dress_mount'], 39)
             await a.call(RIDE)
             self.assertEqual((await self.update(a))['mount']['used_mount'], b'39')
-            await self.event(a, a, 41, {'model_id': 39, 'e_c': 0})
+            await self.event(a, a, 41, {'model_id': 10058, 'e_c': 0})
             await self.join_guest(b, a)
             self.assertEqual(b.peer['mount']['is_riding'], 1)
             self.assertEqual(b.peer['mounts_data'], selection)
@@ -248,11 +248,18 @@ class CatalogMobility(WorldCase):
             await a.call(MODE, 1)
             await self.mounted_event(a, b, 44, {'new_mode': 1})
             self.assertEqual(b.peer['attr']['SPD_RIDE_FAST'], speed)
-            await a.call(DOWN, None)
+            await a.call(DOWN, b'')  # MountService.down() default argument.
             await self.mounted_event(a, b, 43, {})
             self.assertEqual(b.peer['mount']['used_mount'], b'')
+            self.assertEqual(b.peer['mount']['is_riding'], 0)
+            self.assertEqual(b.peer['mounts_data']['dress_mount'], 39)
             await a.call(RIDE)
-            await self.mounted_event(a, b, 41, {'model_id': 39, 'e_c': 0})
+            await self.mounted_event(a, b, 41, {'model_id': 10058, 'e_c': 0})
+            self.assertEqual(b.peer['mount']['is_riding'], 1)
+            await a.call(DOWN, None)
+            await self.mounted_event(a, b, 43, {})
+            await a.call(RIDE)
+            await self.mounted_event(a, b, 41, {'model_id': 10058, 'e_c': 0})
             async with player.lock:
                 self.assertTrue(await mounts.dismount_locked(self.world, player))
                 self.assertFalse(await mounts.dismount_locked(self.world, player))
@@ -317,7 +324,7 @@ class CatalogMobility(WorldCase):
             await self.update(a)
             await self.join_guest(b, a)
             await a.call(RIDE)
-            await self.mounted_event(a, b, 41, {'model_id': 1, 'e_c': 0})
+            await self.mounted_event(a, b, 41, {'model_id': 10000, 'e_c': 0})
             await a.call(MODE, 2)  # ride_data[1].riding_mode = (1,9).
             await a.time_sync()
             await b.time_sync()
@@ -325,7 +332,7 @@ class CatalogMobility(WorldCase):
             await self.mounted_event(a, b, 43, {})
             self.assertEqual(b.peer['mounts_data']['dress_mount'], 39)
             await a.call(RIDE)
-            await self.mounted_event(a, b, 41, {'model_id': 39, 'e_c': 0})
+            await self.mounted_event(a, b, 41, {'model_id': 10058, 'e_c': 0})
             async with player.lock:
                 await mounts.expire_locked(self.world, player, end)
             await self.mounted_event(a, b, 43, {})
@@ -398,7 +405,7 @@ class CatalogMobility(WorldCase):
             await a.call(GROUND, 1)
             await a.call(RIDE)
             await self.update(a)
-            await self.event(a, a, 41, {'e_c': 0, 'model_id': 39})
+            await self.event(a, a, 41, {'e_c': 0, 'model_id': 10058})
             await a.call(WATER, 2, 2104)
             self.assertFalse((await self.update(a))['mount']['is_riding'])
             await self.event(a, a, 43, {})
@@ -409,7 +416,7 @@ class CatalogMobility(WorldCase):
             await self.update(a)
             await a.call(RIDE)
             await self.update(a)
-            await self.event(a, a, 41, {'e_c': 0, 'model_id': 39})
+            await self.event(a, a, 41, {'e_c': 0, 'model_id': 10058})
             await self.admin.execute('@map home', guid=a.entity.guid)
             self.assertFalse((await self.update(a))['mount']['is_riding'])
             await self.event(a, a, 43, {})
