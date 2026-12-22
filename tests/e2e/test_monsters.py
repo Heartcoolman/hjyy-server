@@ -1,0 +1,35 @@
+from dataclasses import replace
+
+from generated import common_pb2 as pb
+from hjyy.services.tables import TableError
+from tests.simulator.protocol import read_area_fields
+from .world_case import WorldCase
+
+
+class Monsters(WorldCase):
+    async def test_only_explicit_points_on_the_current_map_enter_view(self):
+        self.config = replace(self.config, catalog_items=True)
+        await self.start()
+        async with self.client() as a:
+            await self.enter(a)
+            with self.assertRaises(TableError):
+                await self.admin.execute('@monster 74 1')
+            spawn = await self.admin.execute('@monster 2104 1')
+            self.assertEqual(await self.admin.execute('@monster 2104 1'), spawn)
+            self.assertNotIn(spawn['guid'], self.world.candidates(74))
+            await self.admin.execute('@map 2104')
+            self.assertEqual(await a.transferred(), 2104)
+            await a.send(a.movement(*a.xyz, yaw=a.yaw, speed=0))
+            await a.time_sync()
+            await self.admin.execute('@tp monster:1')
+            await a.correction()
+            point = self.world.tw.get('spaces.s2104.monster', 1)
+            notice = await a.expect(9, pb.AoiGuid)
+            self.assertEqual([*notice.init, *notice.enter], [spawn['guid']])
+            created = await a.expect(12, pb.AreaCreateEntityMsg)
+            self.assertEqual(created.name, b'Monster')
+            self.assertEqual(read_area_fields(created.props.props),
+                             dict(No=point['monster_no'], serial_id=point['serial_id']))
+            self.assertEqual(a.xyz, point['position'])
+            await self.admin.execute('@unmonster 2104 1')
+            self.assertEqual(list((await a.expect(9, pb.AoiGuid)).remove), [spawn['guid']])

@@ -19,6 +19,7 @@ from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chapter import TASKS, validate_offer
 from .gameplay_catalog import GameplayCatalog
+from .monsters import MonsterPoint
 from .opening import Opening
 from .outfits import Outfits
 from .scene_catalog import SceneCatalog
@@ -70,6 +71,7 @@ class World:
         self.app = app
         self.players = {}
         self.npcs = {}
+        self.monsters = {}
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)
@@ -134,6 +136,8 @@ class World:
         task_items, normal_items = candidate.task_items, candidate.normal_items
         scene = tables.get('scenes', self.app.space.number)
         wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
+        if self.monsters and tw.rows.entries != self.tw.rows.entries:
+            raise TableError('monsters', reason='remove_before_reload')
         if self.app.space.occupants and self.tables:
             if self._wardrobe != wardrobe:
                 raise TableError('items', reason='players_in_scene')
@@ -212,6 +216,19 @@ class World:
         self._automatic.discard(placement)
         return self.npcs.pop(placement, None)
 
+    async def spawn_monster(self, scene, serial):
+        if not self.app.config.catalog_items:
+            raise TableError('monsters', reason='catalog_required')
+        self.tables.get('scenes', scene)
+        tw = self.tw
+        point = await asyncio.to_thread(MonsterPoint.load, tw, scene, serial)
+        if tw is not self.tw:
+            raise TableError('monsters', reason='stale_generation')
+        key = (scene, serial)
+        if key not in self.monsters:
+            self.monsters[key] = point.create(self.app)
+        return self.monsters[key]
+
     async def prepare(self, session, char, avatar):
         if self.limits:
             if char.spaceno != self.scene['id']:
@@ -274,7 +291,12 @@ class World:
             if player.pending:
                 raise MoveError('awaiting_arrival')
             scene_id = actor.body.spaceno
-            if len(args) == 1:
+            if len(args) == 1 and args[0].startswith('monster:') and self.app.config.catalog_items:
+                mob = self.monsters.get((scene_id, int(args[0].partition(':')[2])))
+                if mob is None:
+                    raise MoveError('invalid_destination')
+                xyz, yaw = mob.body.position, mob.body.yaw
+            elif len(args) == 1:
                 xyz, yaw = self.tables.marker(scene_id, args[0])
             elif len(args) in (3, 4) and player.travel and not self.app.config.exported_world:
                 try:
@@ -311,6 +333,8 @@ class World:
         scene_id = self.scene['id'] if scene_id is None else scene_id
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
+        result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
+                       if scene == scene_id})
         if self.app.config.share_avatars:
             result.update({key: p.actor for key, p in self.players.items()
                            if not p.pending and p.actor.body.spaceno == scene_id

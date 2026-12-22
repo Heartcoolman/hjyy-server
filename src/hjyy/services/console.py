@@ -98,6 +98,12 @@ class Console:
                 world.app.gaps.error(exc)
                 raise
             return dict(reloaded=args[0])
+        if name in ('monster', 'unmonster') and len(args) == 2 and world.app.config.catalog_items:
+            scene, serial = map(int, args)
+            if name == 'unmonster':
+                return dict(removed=world.monsters.pop((scene, serial), None) is not None)
+            mob = await world.spawn_monster(scene, serial)
+            return dict(scene=scene, serial=serial, guid=mob.guid, template=mob.template, pose=mob.pose)
         if name == 'despawn' and len(args) == 1:
             return dict(removed=world.remove(int(args[0])) is not None)
         if name == 'spawn' and (len(args) == 1 or len(args) == 2 and args[1] == 'front'):

@@ -76,7 +76,7 @@ class PeerView:
             guid = packet.guid
             require(guid in self.announced and guid == packet.props.guid == packet.props.pos.guid,
                     'unexpected entity')
-            require(packet.props.pos.eid == packet.id and packet.name in (b'Avatar', b'Npc'),
+            require(packet.props.pos.eid == packet.id and packet.name in (b'Avatar', b'Npc', b'Monster'),
                     'wrong entity type or id')
             fields = public_fields(packet.props.props, initial=True) if packet.name == b'Avatar' else []
             self.announced.remove(guid)
