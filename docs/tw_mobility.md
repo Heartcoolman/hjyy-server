@@ -1,0 +1,20 @@
+# 台服 63.1.1.79 轻功与坐骑客户端契约
+
+依据本机静态归档与[原始研究](../../hjyy-server-research/M2E_QINGGONG_MOUNT_SPEC.md)，当前为 server-only draft。下列差异以客户端调用点为准。
+
+- `common/consts/jump_consts.py:3–129,223` 给出起跳、下落、落地、四段滑翔和跑跳位掩码及后继状态。`StateJump._report_state:260` 上报状态、落点、高度。落点仅校验形状，沿用已校验位移、两次稳定高度和超时回地面保护，后者为本地保护措施。
+- `SyncMainPlayer.change_in_water:103–116` 发 `rpc_jump_chg_water(code, space_no)`，0/1 为入水和离水，2/3 为进出深水。地面通知 `jump_change_land_state(0/1)` 与落地动作独立。
+- `avatar/jump.py:236–265,411,445,580,610` 从门派 `jump_resume`、`jump_cost` 读取气力、恢复、每段消耗和滑翔耗速。普通起跳按 slow 的 normal 栏，快速按 fast 的 crash 栏。翻滚在战斗中用 pve 栏。`JumpService.skill_cost_handler:523` 发送无参数扣费请求。
+- `JumpAttr` 本人持久字段为 JP、起算时间、速度、加速度、is_promoter 和 fyzb_cd_data。水域标志按 `other_avatar/jump.py` 公开。`imp_jump.py:17,22` 处理刷新与强制下落。`player_other/sync_jump.py:25,43,73` 只向旁观者发 18、19、21，载荷是 jump_state。
+- `common/container/item.py:47` 普通道具省略 wraplimit 时取 1。`stuff_func.activate_mount` 经 `rpc_use_stuff` 使用背包实例。`stuff_items[no].horse_change` 必须与 `mount_stuffs[mount_no].stuff_nos`、`ride_data[mount_no]` 一致。`MountService.get_remind_time` 以 -1 表示永久，限时按物品 effect_time 小时换算。
+- `MountService:100,110,227,254` 定义上下马、选装和模式请求。`mount_consts` 定义陆地 1、水上 2、飞行 3。`RideMainPlayer.can_ride` 检查 `scene_info.fb_riding`。上马失败时 `common/errcode.py` 的 34001、34010、34011 分别表示无坐骑、状态禁止、场景禁止。
+- `other_avatar/equip_views.py:Mounts` 的 has_mounts、dress_mount、dress_mounts 和 `other_avatar/mount.py:MountProperty` 的 used_mount、is_riding、riding_mode 均公开并保存。is_flying 只公开。新观察者由 `RideOtherPlayer._on_enter_world` 读取快照。
+- `common/sync_ride.py:23,47` 同时向本人和旁观者发 41（model_id、e_c）、43（空字典）和 44。`RideOtherPlayer._play_mode_change_anim:167` 读取 new_mode。模式受 `ride_data.riding_mode` 限制，`riding_mode_data[2]` 为牵行，另有水上坐骑专用加速功能。
+- `MainPlayerService.get_run_speed:497/get_riding_run_speed:506` 与 `RideOtherPlayer.get_riding_speed:181` 将公开的 SPD_FAST、SPD_SLOW、SPD_RIDE_FAST 除以 SPEED_RATE。`formula_player` 的 BASE_SPD_* 取 `move_speed[1]` 乘 C_SPEED_RATE。坐骑速度增幅由 `ride_data[2,3].description` 与 speedup 对照验证。模式有独立 speedup 时优先使用模式值，属于待实测的服务端推断。
+- `MountService.dress_mount:205` 默认参数是 MOUNT_TYPE_LAND。`Ride.is_support_ride:250/is_support_swim:268` 按地面、深水分别检查 `ride_data.riding_type`，缺省仅陆地。`Ride.get_riding_mode:740` 仅接受骑乘配置列出的模式，否则返回 1。
+- `bag_new/stuff_func.activate_mount:1293` 对 206116 走 fake_activate_mount。普通激活按钮取 `stuff_button_config[stuff_items[no].click_button_config].button1_function=65`。缺失真实坐骑记录、特殊入口和重复永久激活均保留原道具。
+- `RideMainPlayer.get_dress_pos:95` 按深水切到水上槽。换骑、失效、进入禁骑区或不可用地形时采用先下马的保守处理。永久解锁覆盖临时解锁，同一限时道具无确证续期公式时保留实例。
+- `StateJump.__cue_jump_fly:484` 读取本人 FLY_SPD，取 `jump_cost[{school}_fast_4].fly_speed`。实表快速动作的位移检查保留原累计距离上限机制，以 `jump_operation.qg_fast*_sp_add/qg_fast_change_fly_speed` 与门派飞行速度限定空中窗口。常规走路、落地和跨图仍走原地图约束。
+- `JumpAttr.__handle_big_jump:580` 在持续耗尽气力后 0.1 秒触发下落。登录只在 JP 为 -1 时补满并重设起算时间。未实证的离线恢复、沙地滑翔、双人轻功和飞檐走壁不启用。
+- `JumpAttr.update_new_jp:610` 的在线耗气和恢复在动作、速率变化、耗尽、回满或退出时结算。退出先按连接结束时刻结算，防止滑翔途中退出免除耗气。此为本地存档策略，离线时间不计入。写入失败时不发布新的动作或坐骑。
+- `unlock_consts.ID_RIDE=Button_zuoji`，`unlock_buttons` 与 `unlock_buttons_data[12]` 的按钮等级为 10。`MountService.is_ride_unlocked:188` 还看 15 级以下角色的引导进度。此处只作为界面操作依据。联调可在 15 级使用桃花驹 206043，选陆地槽并进入 2104，74 的 fb_riding 禁止上马。

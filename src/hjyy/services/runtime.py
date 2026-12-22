@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass, field, replace
 from itertools import count
+from uuid import uuid4
 import math
 import time
 
@@ -15,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment, growth
+from . import equipment, growth, mounts, qinggong
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -115,7 +116,8 @@ class World:
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
-                         'equips', 'equip_type_name',
+                         'equips', 'equip_type_name', 'jump_resume', 'jump_cost', 'jump_operation',
+                         'mount_stuffs', 'ride_data', 'riding_mode_data', 'stuff_button_config',
                          'skill_panel', 'skill', 'avatar_skill_base', 'operation_config', 'buffs',
                          'npcshop_items', 'npcshop_open_time', 'refresh_config',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
@@ -252,6 +254,8 @@ class World:
                         and not self.app.config.exported_world else None)
             ordinary, tasks, tw = self.normal_items, self.task_items, self.tw
 
+            schema = CATALOG if ordinary is not None else LIVE
+
             def restore(data):
                 if wardrobe is not None:
                     wardrobe.restore(data)
@@ -266,14 +270,17 @@ class World:
                         base['exp'] = tw.level_start(base['level'])
                     growth.initialize(data, tw)
 
+                    now = time.time()
+                    qinggong.initialize(data, tw, now)
+                    mounts.initialize(data, tw, char.spaceno, int(now))
+
                 # Keep a failed migration from committing a checkpoint that
                 # can no longer be opened with the previous server.
-                validate_live(data)
+                validate_live(data, schema)
                 self._validate_inventory(data, session)
                 if data['base']['level'] != char.level:
                     raise FieldError(('base', 'level'), 'storage_conflict')
 
-            schema = CATALOG if ordinary is not None else LIVE
             state = await self.app.db.load_properties(char.id, avatar.guid, schema, LIVE_VERSION,
                                                       data, post_restore=restore, migrations=MIGRATIONS)
         except Conflict as exc:
@@ -332,6 +339,9 @@ class World:
                 raise MoveError('expired_player')
             now = time.monotonic()
             player.air.cancel(player, now)
+            if self.app.config.catalog_items:
+                await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
+                await mounts.check_ground_locked(self, player)
             actor.activity.finish(cancelled=True)
             actor.body.position, actor.body.yaw = xyz, yaw
             actor.stop_run(now, landing=True)
@@ -376,13 +386,15 @@ class World:
             while session.state == 'IN_GAME':
                 async with player.lock, asyncio.timeout(5):
                     now = time.monotonic()
-                    await player.air.tick(player, now)
+                    recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)
                     if player.arrival_deadline and now >= player.arrival_deadline:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
                         if self.app.config.catalog_items:
                             await player.combat.tick(player)
+                            await qinggong.tick_locked(self, player, now, interrupted=recovered)
+                            await mounts.expire_locked(self, player, int(time.time()))
                             await self.outfits.expire(self, player, int(time.time()))
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
@@ -397,12 +409,17 @@ class World:
         player = self.players.pop(session.entity.guid, None)
         if player is None:
             return
+        ended = time.time()
         player.task.cancel()
         await asyncio.gather(player.task, return_exceptions=True)
         player.view.release()
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
-            pass
+            if self.app.config.catalog_items:
+                change = qinggong.logout_change(player, ended)
+                if change is not None:
+                    receipt = await self._commit_locked(player, uuid4().hex, change)
+                    await self.app.db.delivered(receipt)
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)
@@ -416,6 +433,7 @@ class World:
             if self.app.config.catalog_items:
                 self.outfits.validate_live(state)
                 equipment.validate(state, self.tw)
+                mounts.validate(state, self.tw)
             if state[NORMAL_BAG]:
                 if self.normal_items is None:
                     raise FieldError((NORMAL_BAG,), 'catalog_required')
@@ -441,11 +459,20 @@ class World:
         if self.players.get(guid) is not player or player.session.state != 'IN_GAME':
             raise ValueError('Expired character session')
 
+        return await self._commit_locked(player, operation, mutate)
+
+    async def _commit_locked(self, player, operation, mutate):
+        # Also used by leave() after the session is unpublished but before the
+        # character reservation is released. No RPC can enter through this path.
+        if not player.lock.locked():
+            raise RuntimeError('Character lock required')
+        guid = player.actor.guid
+
         def checked(state):
             result = mutate(state)
             if self.app.config.catalog_items:
                 growth.recalculate(state, self.tw)
-            validate_live(state)
+            validate_live(state, player.actor.properties.schema)
             self._validate_inventory(state, player.session)
             return result
 

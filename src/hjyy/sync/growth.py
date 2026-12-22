@@ -1,6 +1,7 @@
 """63.1.1.79 avatar/attr, common_prop/attr_base and avatar/skill_item."""
 from .avatar import KEEP, PRIVATE, PUBLIC
-from .schema import Rule
+from .schema import Rule, View
+from .mobility import SPEEDS
 
 INTEGERS = ('HP_MAX', 'MP_MAX', 'GP_MAX', 'QINGGONG_VALUE', 'XIUWEI')
 STATS = tuple("""
@@ -15,9 +16,10 @@ ATTRS = {
     **{name: Rule(int, PRIVATE | KEEP) for name in (*INTEGERS, 'HP', 'MP', 'GP')},
     **{name: Rule(float, PRIVATE | KEEP) for name in STATS},
 }
-PUBLIC_VITALS = ('HP', 'HP_MAX', 'QINGGONG_VALUE')
+_INTEGRAL_VITALS = ('HP', 'HP_MAX', 'QINGGONG_VALUE')
+PUBLIC_VITALS = _INTEGRAL_VITALS + tuple(k for k, v in SPEEDS.items() if v.allows(View.OBSERVER))
 PUBLIC_ATTRS = Rule(dict, PUBLIC | KEEP, children={
-    **ATTRS, **{name: Rule(int, PUBLIC | KEEP) for name in PUBLIC_VITALS},
+    **ATTRS, **{name: Rule(int, PUBLIC | KEEP) for name in _INTEGRAL_VITALS}, **SPEEDS,
 })
 SKILLS = Rule(dict, PRIVATE | KEEP, children={
     'slot': Rule(list, PRIVATE | KEEP, item=Rule(int, PRIVATE | KEEP)),

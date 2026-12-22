@@ -99,3 +99,26 @@ class EmulatorReport(unittest.TestCase):
         self.assertEqual(peer['updates'], ['base.level'])
         self.assertEqual((peer['omitted_speeds'], peer['stop_frames'], peer['turns']), (1, 1, 1))
         self.assertEqual(result['world']['sequence_issues'], ['position_without_create'])
+
+    def test_catalog_public_movement_excludes_private_stamina_and_legacy_sessions(self):
+        (self.logs / 'gaps.jsonl').touch()
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=3)
+        row = dict(epoch=1, observer=3, target=7, kind='Avatar')
+        shared = ['base.nickname', 'base.level', 'base.body_type', 'base.school',
+                  'equip_views.hide_weapon']
+        mobility = ['attr.SPD_FAST', 'attr.SPD_SLOW', 'attr.SPD_RIDE_FAST',
+                    'jump.InWater', 'jump.InDeepWater', 'mount.used_mount',
+                    'mount.is_riding', 'mount.riding_mode', 'mount.is_flying',
+                    'mounts_data.dress_mount', 'mounts_data.dress_mounts',
+                    'mounts_data.has_mounts']
+        self.write('world.jsonl', event='create', **row, catalog_vitals=True,
+                   fields=shared + ['attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE'] + mobility)
+        self.write('world.jsonl', event='update', **row, fields=mobility)
+        for field in ('jump.JP', 'jump.JP_resume_ts', 'attr.FLY_SPD', 'mount.token'):
+            self.write('world.jsonl', event='update', **row, fields=[field])
+        self.write('world.jsonl', event='remove', **row)
+        self.write('world.jsonl', event='create', **row, alive_marker=True, fields=shared)
+        self.write('world.jsonl', event='update', **row, fields=['mount.riding_mode'])
+        peer = world_report(self.logs)['world']['peers'][7]
+        self.assertEqual(peer['updates'], sorted(mobility))
+        self.assertEqual(peer['field_issues'], ['unexpected_update'] * 5)

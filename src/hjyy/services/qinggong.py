@@ -1,0 +1,285 @@
+"""TW jump_consts, JumpAttr and SyncJump. See docs/tw_mobility.md."""
+import time
+from uuid import uuid4
+
+from hjyy.sync.live import FieldError
+from hjyy.sync.schema import View
+from . import actions, mounts
+from .airborne import FLIGHT_TIMEOUT
+from .tw_contracts import sync_event
+
+WATER = 'rpc_jump_chg_water'
+STAGE, JUMP = 15, 16
+STAND, SLOW, FAST = 32, 64, 128
+START, FLY, FALL, LAND, RUN = 256, 512, 1024, 2048, 4096
+GLIDE = FAST | JUMP | FLY | 4
+FALLING = FAST | JUMP | FALL | 1
+LAST_FALL = FAST | JUMP | FALL | 4
+STATES = frozenset(
+    (mode | stage | phase | (0 if phase == LAND else JUMP))
+    for mode, count in ((STAND, 3), (SLOW, 3), (FAST, 4))
+    for phase in (START, FALL, LAND) for stage in range(1, count + 1)
+) | {0, RUN | START, RUN | FALL, RUN | LAND, GLIDE}
+
+
+def allowed(previous, code):
+    """Accept only reported phases and next_state transitions, never skipped costs."""
+    if type(code) is not int or code not in STATES or code == previous:
+        return False
+    if code == 0:
+        return True
+    if not previous:
+        return code == FALLING or bool(code & START and (code & STAGE == 1 or code & RUN))
+    if previous & RUN or code & RUN:
+        return bool(previous & RUN and code & RUN and
+                    (code & LAND or previous & START and code & FALL))
+    if bool(code & FAST) != bool(previous & FAST):
+        return False
+    stage = previous & STAGE
+    if code & START:
+        # A late fast fall can begin a new fast jump, not stage 5.
+        if previous & FAST and previous & FALL and stage >= 3:
+            return code & STAGE == 1
+        return code & STAGE == stage + 1
+    if code & STAGE != stage:
+        return False
+    if code & LAND:
+        return True
+    if code & FALL:
+        return bool(previous & (START | FLY))
+    return code == GLIDE and bool(previous & START)
+
+
+def current_jp(jump, cap, now):
+    elapsed = max(0.0, now - jump['JP_resume_ts'])
+    value = (jump['JP'] + jump['JP_resume_speed'] * elapsed
+             + jump['JP_resume_accelerated_speed'] * (elapsed + 1) * elapsed / 2)
+    return min(float(cap), max(0.0, value))
+
+
+def _reduction(attrs):
+    return max(0.0, 1.0 - attrs.get('F_NAILI', 0))
+
+
+def cost(tw, school, attrs, code, *, roll=False, battle=False):
+    if roll:
+        row = tw.get('jump_cost', f'{school}_roll_1')
+        if battle:
+            return abs(row['QP_pve_consume'])
+        amount = row['QP_normal_consume']
+    elif code & START and not code & RUN:
+        mode = 'fast' if code & FAST else 'slow'
+        row = tw.get('jump_cost', f'{school}_{mode}_{code & STAGE}')
+        amount = row['QP_crash_consume' if code & FAST else 'QP_normal_consume']
+    else:
+        return 0.0
+    return abs(amount) * _reduction(attrs)
+
+
+def resume_speed(tw, school, attrs, code, battle):
+    row = tw.get('jump_resume', school)
+    if code == GLIDE:
+        return -abs(tw.get('jump_cost', f'{school}_fast_4')['fly_cost_base']) * _reduction(attrs)
+    if code & FALL:
+        speed = abs(row['fall_qg_recovery'])
+    elif code:
+        speed = abs(row['QP_jump_recovery'])
+    elif battle:
+        speed = abs(row['QP_pve_recovery'])
+    else:
+        extra = (attrs['QINGGONG_VALUE'] - row['QP_total']) / row['QP_total']
+        speed = abs(row['QP_normal_recovery']) * (1 + extra * row['QP_normal_recovery_ratio'])
+    return float(speed * (1 + attrs.get('QP_RECOVERY_RATE', 0)))
+
+
+def initialize(state, tw, now):
+    school = state['base']['school']
+    attrs = state['attr']
+    cap = attrs.setdefault('QINGGONG_VALUE', tw.get('jump_resume', school)['QP_total'])
+    attrs['FLY_SPD'] = float(tw.get('jump_cost', f'{school}_fast_4')['fly_speed'])
+    jump = state.setdefault('jump', dict(JP=-1.0, is_promoter=0, fyzb_cd_data={}))
+    if 'JP' not in jump or jump['JP'] < 0 and jump['JP'] != -1:
+        raise FieldError(('jump', 'JP'), 'invalid_stamina')
+    jump.update(JP=float(cap if jump['JP'] == -1 else min(cap, jump['JP'])),
+                JP_resume_ts=float(now), JP_resume_speed=resume_speed(tw, school, attrs, 0, False),
+                JP_resume_accelerated_speed=0.0, InWater=0, InDeepWater=0)
+
+
+def _context(player):
+    props = player.actor.properties
+    return (player.actor.body.school, props.snapshot_root('attr', View.OWNER),
+            props.snapshot_root('jump', View.OWNER), getattr(player.combat, 'in_battle', False))
+
+
+def _reject(player, name, reason):
+    session = player.session
+    session.log('protocol', event='action_rejected', rpc_name=name, reason=reason)
+    session.app.gaps.record('action', name, reason, session=session)
+
+
+async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
+                   after_commit=None):
+    def save(state):
+        state['jump'] = jump
+        return b'jump'
+
+    receipt = await world.change_locked(player, uuid4().hex, save)
+    if after_commit is not None:
+        after_commit()
+    if event is not None:
+        name, code = event
+        player.actor.sync(sync_event(name), {'jump_state': code}, owner=False)
+    await world.flush_owner(player)
+    if refresh:
+        await player.session.reply('rpc_client_jump_on_syn_info')
+    if force_fall:
+        await player.session.reply('rpc_client_jump_fall')
+    await world.app.db.delivered(receipt)
+
+
+def _set_speed(tw, school, attrs, jump, code, battle, now):
+    jump.update(JP_resume_ts=float(now), JP_resume_accelerated_speed=0.0,
+                JP_resume_speed=resume_speed(tw, school, attrs, code, battle))
+
+
+def _flight_limit(tw, attrs, code):
+    if not code & FAST:
+        return None
+    key = 'qg_fast_change_fly_speed' if code & FLY else f'qg_fast{code & STAGE}_sp_add'
+    return attrs['FLY_SPD'] + max(row[key] for row in tw.rows['jump_operation'].values())
+
+
+async def _change(world, player, code, *, force_fall=False):
+    air, tw = player.air, world.tw
+    old = air.jump_state
+    if code == old:
+        return
+    if not allowed(old, code):
+        return _reject(player, actions.JUMP, 'invalid_transition')
+    end = not code or bool(code & LAND)
+    if not old and (air.active or not player.travel or player.pending):
+        return _reject(player, actions.JUMP, 'unsettled_landing')
+    if not end and (mounts.blocked(player)
+                    or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
+        return _reject(player, actions.JUMP, 'state_forbidden')
+    school, attrs, jump, battle = _context(player)
+    now, tick = time.time(), time.monotonic()
+    jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+    required = cost(tw, school, attrs, code)
+    if jump['JP'] < required:
+        _reject(player, actions.JUMP, 'not_enough_jp')
+        await player.session.reply('rpc_client_jump_fall')
+        return
+    jump['JP'] -= required
+    _set_speed(tw, school, attrs, jump, 0 if end else code, battle, now)
+    action = 'JumpEnd' if end else 'JumpContinue' if old else 'Jump'
+    speed_limit = None if end else _flight_limit(tw, attrs, code)
+
+    def advance():
+        # The lock spans validation, the SQLite commit and this transition.
+        # Never expose a new airborne body before its charge has committed.
+        if not old:
+            air.begin(player, tick)
+        air.jump_state = 0 if end else code
+        air.speed_limit = speed_limit
+        air.glide_until = 0.0
+        if end:
+            if air.land(player, tick, stationary=True):
+                actions.settled(player)
+            return
+        if code == GLIDE and jump['JP_resume_speed'] < 0:
+            air.glide_until = tick + jump['JP'] / -jump['JP_resume_speed'] + 0.1
+        air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
+
+    await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
+                   after_commit=advance)
+
+
+async def _water(world, player, code, scene):
+    if type(scene) is not int or scene != player.actor.body.spaceno or code not in range(4):
+        return _reject(player, WATER, 'invalid_water_state')
+    jump = player.actor.properties.snapshot_root('jump', View.OWNER)
+    states = ((1, jump['InDeepWater']), (0, 0), (1, 1), (jump['InWater'], 0))
+    water, deep = states[code]
+    if (water, deep) != (jump['InWater'], jump['InDeepWater']):
+        if deep != jump['InDeepWater']:
+            await mounts.check_ground_locked(world, player, deep)
+        jump.update(InWater=water, InDeepWater=deep)
+        await _publish(world, player, jump, refresh=False)
+
+
+async def handle_locked(world, player, name, args):
+    if name == actions.GROUND:
+        if args[0] not in (0, 1):
+            return _reject(player, name, 'invalid_ground_state')
+        # Android may notify ground contact before LAND and the last height.
+        # This is never enough to publish a new pose or charge another stage.
+        player.air.on_land = bool(args[0])
+    elif name == WATER:
+        await _water(world, player, *args)
+    elif name == actions.JUMP:
+        await _change(world, player, args[0])
+    elif name == actions.ROLL_COST:
+        if (player.air.active or mounts.blocked(player)
+                or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
+            return _reject(player, name, 'state_forbidden')
+        school, attrs, jump, battle = _context(player)
+        now = time.time()
+        required = cost(world.tw, school, attrs, 0, roll=True, battle=battle)
+        jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+        if jump['JP'] < required:
+            return _reject(player, name, 'not_enough_jp')
+        jump['JP'] -= required
+        _set_speed(world.tw, school, attrs, jump, 0, battle, now)
+        await _publish(world, player, jump)
+
+
+async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False):
+    """Apply changes of rate and the two endpoints, not one write per tick."""
+    air = player.air
+    if air.active and not interrupted and mounts.blocked(player):
+        interrupted = await air.recover(player, tick, 'movement_forbidden')
+    interrupted = interrupted or not air.active
+    school, attrs, jump, battle = _context(player)
+    if air.glide_until and tick >= air.glide_until and not interrupted:
+        await _change(world, player, LAST_FALL, force_fall=True)
+        return
+    event = None
+    if interrupted and air.jump_state:
+        event = ('JumpEnd', 0)
+        air.jump_state, air.glide_until, air.speed_limit = 0, 0.0, None
+    now, cap = time.time(), attrs['QINGGONG_VALUE']
+    speed = resume_speed(world.tw, school, attrs, air.jump_state, battle)
+    jp = current_jp(jump, cap, now)
+    wet = reset_water and (jump['InWater'] or jump['InDeepWater'])
+    if event or wet or jump['JP_resume_speed'] != speed or jump['JP'] < cap == jp:
+        if wet:
+            jump.update(InWater=0, InDeepWater=0)
+        jump['JP'] = jp
+        _set_speed(world.tw, school, attrs, jump, air.jump_state, battle, now)
+        await _publish(world, player, jump, event=event)
+
+
+async def cancel_flight_locked(world, player):
+    """End a flight before death or another server-side interruption."""
+    tick = time.monotonic()
+    interrupted = player.air.cancel(player, tick)
+    if not interrupted and not player.air.jump_state:
+        return False
+    if player.actor.properties.has_root('mount'):
+        await tick_locked(world, player, tick, interrupted=True)
+    return True
+
+
+def logout_change(player, now):
+    """Detach the online interval before server_init_on_player_login resets it."""
+    _, attrs, jump, _ = _context(player)
+    current = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+    if current == jump['JP']:
+        return None
+
+    def save(state):
+        state['jump'].update(JP=current, JP_resume_ts=now)
+        return b'jump_logout'
+
+    return save
