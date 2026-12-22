@@ -12,7 +12,7 @@ from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from scripts import build_rpc_catalog as tool
-from scripts.verify_tw_rpc import summarize
+from scripts.verify_tw_rpc import summarize, verify
 
 
 FULL = tool.EXPORT / 'rpc_catalog_full.json'
@@ -169,7 +169,9 @@ class CallbackDiagnostics(unittest.TestCase):
             self.assertIsNone(self.catalog.get(hint['candidate_name']))
             self.assertIsNone(self.catalog.describe(index))
             self.assertNotIn(index, installed)
-            self.assertNotIn(index, routes)
+            # The catalog still supplies no route. A separate reviewed UI
+            # and getattr chain now authorizes the catalog-only registration.
+            self.assertEqual(routes[index], hint['candidate_name'])
             hint['callback'].clear()
             self.assertEqual(self.catalog.callback_candidate(index)['callback']['name'], callback)
         self.catalog.verify_names(installed)
@@ -192,6 +194,8 @@ class CallbackDiagnostics(unittest.TestCase):
         part = summarize(self.catalog, samples, set())
         self.assertEqual((part['records'], part['unique'], part['resolved']), (20, 4, 0))
         self.assertEqual(part['unresolved'], sorted(self.observed))
+        self.assertEqual(part['remaining_unresolved'], part['unresolved'])
+        self.assertEqual(part['verified_indirect'], [])
         hints = part['callback_candidates']
         self.assertEqual([h['index'] for h in hints], part['unresolved'])
         self.assertTrue(all(h['records'] == 5 and h['status'] == 'unverified' for h in hints))
@@ -202,3 +206,29 @@ class CallbackDiagnostics(unittest.TestCase):
         self.assertEqual((both['unique'], both['resolved']), (67, 63))
         self.assertEqual(both['callback_candidates'], hints)
         self.assertEqual(both['unresolved'], part['unresolved'])
+
+    def test_registered_dispatch_only_explains_corroborated_indices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            journal = Path(tmp) / 'm1g-server/logs/unknown_rpc.jsonl'
+            journal.parent.mkdir(parents=True)
+            samples = [*self.catalog.observed, *self.observed]
+            journal.write_text(''.join(json.dumps(dict(channel='entity', rpc_index=i)) + '\n'
+                                       for i in samples))
+            # Removing all callback hints cannot change the independent UI evidence.
+            with patch.object(tool.RpcCatalog, 'callback_candidate', return_value=None):
+                report = verify(tool.EXPORT, Path(tmp), tool.INSTALLED)
+            self.assertTrue(report['ok'])
+            self.assertFalse(report['catalog_only_ok'])
+            self.assertEqual(report['installed_names'], 6787)
+            checked = report['coverage']['all']
+            self.assertEqual(checked['callback_candidates'], [])
+            self.assertEqual(checked['unresolved'], sorted(self.observed))
+            self.assertEqual((checked['resolved'], checked['resolved_with_indirect']), (63, 67))
+            self.assertEqual(checked['remaining_unresolved'], [])
+            for entry in checked['verified_indirect']:
+                self.assertEqual(calculate_rpc_index(entry['name']), entry['index'])
+            with journal.open('a') as output:
+                print(json.dumps(dict(channel='entity', rpc_index=42)), file=output)
+            report = verify(tool.EXPORT, Path(tmp), tool.INSTALLED)
+            self.assertFalse(report['ok'])
+            self.assertEqual(report['coverage']['all']['remaining_unresolved'], [42])

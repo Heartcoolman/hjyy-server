@@ -1,8 +1,17 @@
 # 台服 63.1.1.79 远程调用查询与核对
 
-本次从用户提供的明文 JSON 核对了 6,787 个方法名及其编号。导出时的历史实验记录中 63 个不同实体调用编号均能直接查到，其中 m1g 有 51 个。之后 catalog-server 联调新增了 4 个未命中编号，均保留为未解决。诊断不会登记新的入站方法或改变路由权限。
+原始明文目录保留 6,787 个方法名及其编号。导出时的历史实验记录中 63 个不同实体调用编号均能直接查到，其中 m1g 有 51 个。之后 catalog-server 联调新增的 4 个未命中编号，已从台服归档另行核实动态调用。诊断名单本身不登记入站方法。
 
-## 新增的回调候选
+## 食物和药品设置的独立调用证据
+
+运行 `python3 -B scripts/inspect_tw_archive.py --item-settings` 可复核[独立契约](../data/tw_item_settings.json)。状态为 server-only draft。
+`bag/auto_food_setting.py:55,59,123,127` 分别调用四个界面设置函数。`playersetting/player_setting_service.py:17–20,75,84–98` 按前两级物品类型取名称，拼接 `rpc_set_%s`，随后调用 `getattr(avatar.server, func_name)(is_auto, rat, stuff_list)`。仅四个通过作用域、参数及转发链检查的入口可在实表模式修改本人属性。
+`avatar/__init__.py:653` 和 `avatar/player_setting.py:17–46,115–144,167–174` 声明 `player_setting_data` 下四组本人持久字段。每组含自动开关、比例和四个有序物品编号，缺位补 -1。界面第 102–108、312–336 行把 0 到 10 的刻度除以 10。
+界面第 476–494、538–548、695 行按等级、物品类别与持有量选取。药品核对 `stuff_subtype_map`，食物核对 `stuff_mp_hp_food` 与 `food_display`。旧槽缺货仍可保留。这里只保存设置，不自动消耗物品。下行动作码没有查到取值依据，暂不发送 `_back`，待安卓验证界面刷新。
+
+报告保留 `resolved`、`unresolved`、`callback_candidates` 和原目录判断 `catalog_only_ok`。独立证据须同时匹配已登记模块、实表权限和签名，另列为 `verified_indirect`。总判断 `ok` 检查 `remaining_unresolved`，回调名称猜测不会减少该计数。
+
+## 当时仅凭回调筛选的历史候选
 
 本轮只读核对 `runtime/HJYY-Dev/catalog-server/logs/unknown_rpc.jsonl` 中的实体记录。2026 年 12 月 22 日 19 时 36 分的本机样本有 254 条，涉及 59 个不同编号。55 个可直接查到，余下 4 个各出现 5 次。20 条记录的 `positional_count` 都为 3，`keyword_count` 都为 0，`arguments` 的类型标签均为 `int`、`float`、`list`。只核对类型，不提取实参、账号和会话信息。
 
@@ -19,7 +28,7 @@
 
 只有原编号查不到、恰好一个名称匹配、该下行名称又仅有一处声明时，才返回一条 `status=unverified` 的注记。`index` 和 `candidate_name` 表示待核对编号和候选名，`callback` 保留下行的名称、编号、模块、类和行号。证据不足或编号类型不符时返回 `None`。完整目录仍缺这些上行名称的直接调用点，无法据此确认动态构造过程、参数规则或应答内容。
 
-核对报告在 `coverage.all` 和 `coverage.by_lab` 的各项统计中另列 `callback_candidates`，每项附该编号的日志记录数 `records`。候选仍留在 `unresolved` 中，不计入 `resolved`。含这些候选的全量核对仍会返回 `ok=false`。普通查询、兼容名单和执行权限均保持原状。
+核对报告在 `coverage.all` 和 `coverage.by_lab` 的各项统计中另列 `callback_candidates`，每项附该编号的日志记录数 `records`。候选仍留在 `unresolved` 中，不计入 `resolved`。当时仅核对原目录得到 `ok=false`，现在该结果保留在 `catalog_only_ok`。
 
 19 时 39 分复核同一份持续增加的日志时，实体记录增至 266 条，不同编号增至 60 个，直接命中 56 个。4 个未解决编号仍各有 5 条记录。单独扫描该实验目录时，汇总和分组报告中的候选一致。上述两次快照不相加。
 

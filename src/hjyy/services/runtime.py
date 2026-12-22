@@ -16,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment, growth, guides, mounts, qinggong, recovery, task_receiver
+from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -472,6 +472,7 @@ class World:
         validate_offer(state, self.tw if self.normal_items is not None else None)
         if self.app.config.catalog_items:
             guides.validate(state, self.tw)
+            item_settings.validate(state, self.tw)
         if BAG in state:
             if self.task_items is None:
                 raise FieldError((BAG,), 'catalog_required')

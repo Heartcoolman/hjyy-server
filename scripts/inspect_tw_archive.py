@@ -7,6 +7,7 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,7 +17,7 @@ sys.path.insert(0, str(standard.RESEARCH / 'tools'))
 try:
     import pyc_tool
     import tw_archive
-    from export_tw_tables import BinTableReader
+    from export_tw_tables import BinTableReader, eval_pyc_table_module
 finally:
     sys.path.pop(0)
 
@@ -247,15 +248,110 @@ def stack_contract():
                 line=call.line, method=line[3][1], n_pos=line[13][1] - 1, n_kw=0, item=line[10][1])
 
 
+def item_setting_contract():
+    """Trace the four static UI wrappers into the dynamic avatar.server getattr."""
+    path = CLIENT + 'service/playersetting/player_setting_service.py'
+    panel = CLIENT + 'gui/controller/bag/auto_food_setting.py'
+    subtype = CLIENT + 'data/stuff_subtype_map.py'
+
+    def require(condition):
+        if not condition:
+            raise ValueError('unverified TW item setting call')
+
+    def child(code, name):
+        result, = (c for c in code.consts if getattr(c, 'name', None) == name.encode())
+        return result
+
+    def ops(code, *lines):
+        return [(o.op, o.arg) for o in standard._instructions(code)
+                if not lines or o.line in lines]
+
+    def constant(code, name):
+        stream = list(standard._instructions(code))
+        i, = (i for i, o in enumerate(stream) if o.op == 90 and o.arg == name)
+        value = stream[i-1]
+        require(value.op == 100)
+        n = code.consts[struct.unpack_from('<H', code.code, value.offset+1)[0]]
+        require(type(n) is int)
+        return n
+
+    with reader() as source:
+        def load(file):
+            mod = pyc_tool.convert_code_to_std27(source.load_module_code(file))
+            require(mod.filename.decode() == file)
+            return mod
+
+        cls = child(load(path), 'PlayerSettingService')
+        gui = load(panel)
+        stuff = load('hexm/common/consts/stuff_consts.py')
+        size = constant(load('hexm/common/consts/player_setting_consts.py'), 'STUFF_AUTO_USE_SIZE')
+        key = json.loads(standard.INDEX.read_bytes())['path_to_key'][subtype]
+        table = eval_pyc_table_module(source.load_module_code(subtype), 'stuff_subtype_map', key)
+        normal = constant(stuff, 'Normal_Stuff_Type')
+        lists = dict(table['rows'])[normal]['stuff_no_list']
+
+    require(ops(child(cls, '_get_main_avatar')) == [
+        (116, 'G'), (106, 'net'), (106, 'entitym'), (106, 'avatar'), (83, None)])
+    forward = child(cls, 'set_stuff_setting')
+    args = [v.data.decode() for v in forward.varnames[:forward.argcount]]
+    require(args == ['self', 'firsttype', 'subtype', 'is_auto', 'rat', 'stuff_list'])
+    require(ops(forward, 80, 84, 86) == [
+        (124, 0), (106, '_get_main_avatar'), (131, 0), (125, 6),
+        (100, 'rpc_set_%s'), (124, 0), (106, 'stuff_subtype_names'),
+        (124, 1), (25, None), (124, 2), (25, None), (22, None), (125, 7),
+        (116, 'getattr'), (124, 6), (106, 'server'), (124, 7), (131, 2),
+        (124, 3), (124, 4), (124, 5), (131, 3), (125, 8), (100, None), (83, None)])
+    recruit = child(cls, 'set_recruit_setting')
+    require(recruit.argcount == 5 and ops(recruit) == [
+        (124, 0), (106, 'set_stuff_setting'), (116, 'stuff_consts'), (106, 'Normal_Stuff_Type'),
+        (124, 1), (124, 2), (124, 3), (124, 4), (131, 5), (1, None), (100, None), (83, None)])
+    # Only the four UI callers with three forwarded arguments. The same dict
+    # also holds elite_chef and anqi, which have different protocols.
+    require(ops(cls, 15, 16) == [(105, 2), (105, 5)])
+    require(ops(cls, 21)[-3:] == [(101, 'stuff_consts'), (106, 'Normal_Stuff_Type'), (54, None)]
+            and ops(cls, 24)[-1] == (90, 'stuff_subtype_names'))
+    calls = {}
+    for i, line in enumerate((17, 18, 19, 20)):
+        mapping = ops(cls, line)
+        suffix, symbol = mapping[0][1], mapping[2][1]
+        require(mapping == [(100, suffix), (101, 'stuff_consts'), (106, symbol), (54, None)])
+        wrapper = child(cls, 'set_' + suffix)
+        require(wrapper.argcount == 4 and ops(wrapper) == [
+            (124, 0), (106, 'set_recruit_setting'), (116, 'stuff_consts'), (106, symbol),
+            (124, 1), (124, 2), (124, 3), (131, 4), (1, None), (100, None), (83, None)])
+        ui = child(gui, 'AutoMedicineSettingData' if i >= 2 else 'AutoFoodSettingData')
+        setter = child(ui, 'set_mp_config' if i % 2 else 'set_hp_config')
+        require(setter.argcount == 4 and ops(setter) == [
+            (100, None), (100, None), (108, 'hexm.client'), (109, 'G'), (125, 4), (1, None),
+            (124, 4), (106, 'service'), (106, 'player_setting'), (106, wrapper.name.decode()),
+            (124, 1), (124, 2), (124, 3), (131, 3), (83, None)])
+        kind = constant(stuff, symbol)
+        line_no, = (o.line for o in standard._instructions(setter) if o.op == 131)
+        row = dict(prefix=suffix, subtype=kind, map_line=line, wrapper=wrapper.name.decode(),
+                   ui_scope=ui.name.decode() + '.' + setter.name.decode(),
+                   ui_line=line_no)
+        if i >= 2:
+            row['medicine'] = sorted(lists[kind])
+        calls['rpc_set_' + suffix] = row
+    require(len(calls) == 4 and size == 4)
+    return dict(build=standard.BUILD, module=path, panel=panel, scope='PlayerSettingService',
+                format_line=84, call_line=86, args=args[3:], n_pos=len(args[3:]), n_kw=0,
+                firsttype=normal, slots=size, c2s=calls, subtype_source=table['source_ref'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--review', action='store_true', help='Limit the scan to reviewed groups')
     parser.add_argument('--json', action='store_true', help='Print locations and symbols to stdout')
     parser.add_argument('--social', action='store_true', help='Export social RPC and table evidence')
     parser.add_argument('--stack', action='store_true', help='Export the item ID list RPC evidence')
+    parser.add_argument('--item-settings', action='store_true', help='Export item setting RPCs')
     args = parser.parse_args()
-    if args.social or args.stack:
-        doc = social_contract() if args.social else stack_contract()
+    if args.social or args.stack or args.item_settings:
+        if args.item_settings:
+            doc = item_setting_contract()
+        else:
+            doc = social_contract() if args.social else stack_contract()
         print(json.dumps(doc, sort_keys=True, separators=(',', ':')))
         return 0
     result = inventory(full=not args.review)
