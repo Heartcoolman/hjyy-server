@@ -14,3 +14,6 @@
 - 宝石合成见 `equip_attr_service.py:459–486`、`jewel_compound_main.py:206–229,416–451,486–554,633–677`、`jewel_compound_fast.py:386–440,449–461,504–526,581–612`。普通 `rpc_sym_diamond(目标号,数量,原料号)` 上限 499，快速 `rpc_quick_sym_diamond(目标号,1,包内数量表,购买数量表)`。同名加 `_back(action,errcode,info)`，成功码为 112026，info 包含 des_No 和 des_count。
 - `StuffService:993–1008` 沿 syn_target_gem 校验 unlock_level 与 unlock_rebirth_level。`EquipAttrManager:76–106,172–178` 按 jewel_type_level 反查宝石，合成须同属性，一级单位为 2 的等级减一次方。蓝水晶 2 至 6 级的 syn_material 与客户端正向链不符，依照正向链和类型等级表，拒绝跨属性。
 - 普通只升一级。快速允许不同等级，离线要求材料折算数量正好相等，额外购入按商会表初始价和限购结算。仅接入成功率 1 的无保护合成。高阶需龙栖匣的配方不允许经普通请求合成。没有进行转生或高级保护合成验收。
+- `growup_misc.py:16–71` 的成长页按穿戴栏强化等级之和除以 grow_data.equip_enhance_power_max 显示百分比，上限 100。宝石、洗练也在客户端计算成长进度。未把进度百分比加进装备分或修为。
+- `diamond_select.py:438–476,506–524` 在替换页仍列出包内同号宝石，352–379 为每个编号添加镶嵌按钮，228–229 和 426–431 直接提交。离线若确有同号余量，返回成功并保留已有实例和数量。包内无余量时拒绝。210–217 锁住的振击、无咎分别提示 143109、143110。
+- `avatar/equips.py:1271–1284` 另将 stone_add_buff 按穿戴数量计入被动效果。“·至”宝石携带该字段，当前不开放镶嵌，拒绝时不扣宝石。

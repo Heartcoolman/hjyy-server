@@ -325,3 +325,23 @@ class Upgrade(unittest.TestCase):
                               quick=True, now=1600000000)
         self.assertEqual(result, (gems.FULL, {}))
         self.assertEqual(self.state, before)
+
+    def test_same_gem_in_change_list_requires_another_owned_stone(self):
+        self.gems.grant(self.state, 303002, 1)
+        args = self.state, self.tw, self.id, 1, 303002
+        self.assertEqual(gems.socket(*args)[0], 0)
+        self.assertEqual(gems.socket(*args)[0], gems.NOT_ENOUGH)
+        self.gems.grant(self.state, 303002, 1)
+        before = deepcopy(self.state)
+        self.assertEqual(gems.socket(*args), (0, (1, self.id, 303002)))
+        self.assertEqual(self.state, before)
+
+    def test_special_gem_passive_and_locked_stats_do_not_consume_stones(self):
+        key = equipment.grant(self.state, self.tw, 100155)
+        for no in (303278, 303288, 303298):
+            self.gems.grant(self.state, no, 1)
+        before = deepcopy(self.state)
+        for no, err in ((303278, 143109), (303288, 143110)):
+            self.assertEqual(gems.socket(self.state, self.tw, key.encode(), 1, no)[0], err)
+        self.assertEqual(gems.socket(self.state, self.tw, self.id, 1, 303298)[0], 6)
+        self.assertEqual(self.state, before)
