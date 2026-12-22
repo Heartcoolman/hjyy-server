@@ -96,6 +96,21 @@ def initialize(state, tw, scene, now):
     state['attr'].update(_speeds(tw, mount, data))
 
 
+def logout_change(player, tw):
+    """Visits keep the saved home scene. Do not leave an active ride there if forbidden."""
+    home = player.session.char.spaceno
+    if (player.actor.body.spaceno == home or not tw.get('scene_info', home).get('fb_riding')
+            or not player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
+        return None
+
+    def save(state):
+        _clear(state['mount'])
+        state['attr'].update(_speeds(tw, state['mount'], state['mounts_data']))
+        return b'mount_logout'
+
+    return save
+
+
 def _snapshot(player):
     props = player.actor.properties
     return props.snapshot_root('mount', View.OWNER), props.snapshot_root('mounts_data', View.OWNER)
