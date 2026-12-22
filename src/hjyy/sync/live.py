@@ -3,6 +3,7 @@ import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
+from . import equipment
 from .delta import Op
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
@@ -12,6 +13,7 @@ INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
 CAPACITY = Rule(int, PRIVATE | KEEP)
 LIVE = Rule(dict, PUBLIC | KEEP, children={
     **LOGIN.children,
+    **equipment.roots(INSTANCE_ID),
     'base': Rule(dict, PUBLIC | KEEP, children={
         **LOGIN.children['base'].children,
         'nickname': Rule(str, PUBLIC),
@@ -102,7 +104,8 @@ def _validate(rule, value, path=()):
 def validate_live(data):
     _validate(LIVE, data)
     for field in LIVE.children:
-        if field not in ('jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms') and field not in data:
+        if field not in ('jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
+                         equipment.BAG, equipment.WORN) and field not in data:
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:

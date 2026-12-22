@@ -4,6 +4,7 @@ from hjyy.protocol.area_props import assignments
 from .avatar import LOGIN, SCHEMA_VERSION
 from .delta import Delivery
 from .engine import Properties
+from . import equipment
 from .schema import View
 
 
@@ -54,6 +55,7 @@ def owner_fields(fields):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
             result[name] = _bag_fields(bag)
+    equipment.project(result)
     return outfit_fields(result)
 
 
