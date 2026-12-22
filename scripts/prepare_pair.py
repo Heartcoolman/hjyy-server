@@ -10,6 +10,7 @@ import tempfile
 LAB = Path(__file__).resolve().parents[1] / 'runtime/HJYY-Dev'
 SOURCE = 'HJYY-Dev'
 NAMES = ('HJYY-A', 'HJYY-B')
+RPC_NAMES = ('HJYY-RpcA', 'HJYY-RpcB')
 DISKS = ('cache.img', 'encryptionkey.img', 'userdata-qemu.img')
 PROFILE_SHA = 'ca89157c2922dd968749eefbef7e48594772e52475d740ea8fafee020112bcd1'
 
@@ -35,7 +36,7 @@ def verify_disks(device):
 
 
 def verify_avd(device, name):
-    if device.resolve() != device or name not in (SOURCE, *NAMES):
+    if device.resolve() != device or name not in (SOURCE, *NAMES, *RPC_NAMES):
         raise ValueError('模拟器路径异常')
     for marker in ('bootcompleted.ini', 'version_num.cache'):
         file = device / marker
@@ -63,10 +64,11 @@ def stopped(device):
     return [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(files)]
 
 
-def prepare(lab):
-    origin, dest = lab / 'avd' / (SOURCE + '.avd'), lab / 'm1c-avds'
+def prepare(lab, *, rpc=False):
+    origin = lab / 'avd' / (SOURCE + '.avd')
+    dest = lab / ('rpc-avds' if rpc else 'm1c-avds')
     if dest.is_symlink() or dest.exists():
-        raise FileExistsError('双人环境已存在，保留原文件。可直接使用 boot a 或 boot b')
+        raise FileExistsError('双人环境已存在，保留原文件。')
     verify_avd(origin, SOURCE)
     before = stopped(origin)
     profile = (lab / 'offline.sb').read_bytes()
@@ -79,10 +81,19 @@ def prepare(lab):
     with tempfile.TemporaryDirectory(dir=lab) as tmp:
         root = Path(tmp) / dest.name
         root.mkdir()
-        (root / 'offline-b.sb').write_bytes(
-            profile.replace(b'localhost:5580', b'localhost:5582')
-                   .replace(b'localhost:5581', b'localhost:5583'))
-        for name in NAMES:
+        for port in ((5584, 5586) if rpc else (5582,)):
+            path = f'offline-{port}.sb' if rpc else 'offline-b.sb'
+            (root / path).write_bytes(
+                profile.replace(b'localhost:5580', f'localhost:{port}'.encode())
+                       .replace(b'localhost:5581', f'localhost:{port+1}'.encode()))
+        if rpc:
+            # MiscService.query_player_info:72 reads config.client.HTTP_REDIS.
+            # Only this new pair gets the alternate configuration at launch.
+            original = (lab / 'client/dev_scripts/net_config.py').read_bytes()
+            (root / 'net_config.py').write_bytes(
+                original + b'\nfrom config import client as _lab_config\n'
+                b'_lab_config.HTTP_REDIS = False\n_dev_log(_base, "offline profile RPC enabled")\n')
+        for name in (RPC_NAMES if rpc else NAMES):
             device = root / (name + '.avd')
             device.mkdir()
             (root / (name + '.ini')).write_text(
@@ -109,12 +120,15 @@ def prepare(lab):
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', choices=NAMES, help='只读核对离线副本')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', choices=NAMES + RPC_NAMES, help='只读核对离线副本')
+    mode.add_argument('--rpc', action='store_true', help='新建资料查询走游戏服的专用测试副本')
     option = parser.parse_args()
     try:
         if option.check:
-            verify_avd(LAB / 'm1c-avds' / (option.check + '.avd'), option.check)
+            folder = 'rpc-avds' if option.check in RPC_NAMES else 'm1c-avds'
+            verify_avd(LAB / folder / (option.check + '.avd'), option.check)
         else:
-            print('两份离线测试盘已就绪', prepare(LAB))
+            print('两份离线测试盘已就绪', prepare(LAB, rpc=option.rpc))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f'{exc}\n')

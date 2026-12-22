@@ -9,13 +9,14 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_EMULATOR_USE_SYSTEM_LIBS=1
 export ANDROID_AVD_HOME="$lab/avd" ANDROID_EMULATOR_HOME="$lab/emulator-home" ANDROID_USER_HOME="$lab/android-home"
 unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT ANDROID_SERIAL
 fail() { printf '%s\n' "$1" >&2; exit 1; }
-usage='请指定 boot、boot-window、check、bridge、play 或 unbridge。双人环境在命令后加 a 或 b。'
+usage='请指定 boot、boot-window、check、bridge、play 或 unbridge。双人环境加 a 或 b，资料查询测试副本加 rpc-a 或 rpc-b。'
 [[ $# == 1 || $# == 2 ]] || fail "$usage"
 device=HJYY-Dev
 port=5580
 profile="$lab/offline.sb"
 digest=ca89157c2922dd968749eefbef7e48594772e52475d740ea8fafee020112bcd1
 cores=4
+memory=4096
 if [[ $# == 2 ]]; then
     export ANDROID_AVD_HOME="$lab/m1c-avds"
     cores=3
@@ -25,6 +26,20 @@ if [[ $# == 2 ]]; then
            port=5582
            profile="$ANDROID_AVD_HOME/offline-b.sb"
            digest=96ef9def89521c4a4141f2fba4042092628af666faada02c0d48de5b4ad99660 ;;
+        rpc-a|rpc-b)
+           export ANDROID_AVD_HOME="$lab/rpc-avds"
+           memory=2560
+           cores=2
+           if [[ $2 == rpc-a ]]; then
+               device=HJYY-RpcA
+               port=5584
+               digest=5a27f83d6ea5fbfd34f1ed3bcbb65a141332475ae42708d53a86f35068ae6e12
+           else
+               device=HJYY-RpcB
+               port=5586
+               digest=1906bbe7545ca065cc7f27d2f57b890a5af7844eff18ebae75652e06b2597e2d
+           fi
+           profile="$ANDROID_AVD_HOME/offline-$port.sb" ;;
         *) fail "$usage" ;;
     esac
 fi
@@ -73,6 +88,16 @@ PY
     for name in dev_server.json dev_scripts/{login_sdk_sa,net_config,serverlist_manager}.py; do
         expected=$(shasum -a 256 "$lab/client/$name" | awk '{print $1}') || fail "无法读取本机 $name"
         actual=$(guest sha256sum "$appdir/$name" | awk '{print $1}') || fail "无法读取模拟器 $name"
+        if [[ $device == HJYY-Rpc[AB] && $name == dev_scripts/net_config.py ]]; then
+            local alt="$ANDROID_AVD_HOME/net_config.py"
+            local checksum=8fb338a75194142c963d4049a0abe5c22786f6e7ba20ff7f66ba7d51057999e6
+            printf '%s  %s\n' "$checksum" "$alt" | shasum -a 256 -c - || fail '测试配置校验失败。'
+            if [[ $actual == "$expected" ]]; then
+                local_adb push "$alt" "$appdir/$name"
+                actual=$(guest sha256sum "$appdir/$name" | awk '{print $1}')
+            fi
+            expected=$checksum
+        fi
         [[ $expected =~ ^[0-9a-f]{64}$ && $actual == "$expected" ]] || fail "模拟器与本机的 $name 不一致。"
     done
 }
@@ -162,7 +187,7 @@ case "$1" in
             -crash-report-mode disabled \
             -no-boot-anim -no-sim -camera-back none -camera-front none -dns-server 127.0.0.1 \
             -no-passive-gps -no-location-ui -feature Vulkan,GuestAngle,VulkanAstcLdrEmulation \
-            -memory 4096 -cores "$cores" > "logs/vulkan-$device-$(date +%Y%m%d-%H%M%S).log" 2>&1 ;;
+            -memory "$memory" -cores "$cores" > "logs/vulkan-$device-$(date +%Y%m%d-%H%M%S).log" 2>&1 ;;
     check)
         check_avd
         if [[ -n $(guest ip -4 -br addr show dev dummy0) ]]; then
@@ -198,11 +223,11 @@ case "$1" in
         check_avd
         [[ $(guest id -u) == 2000 ]] || fail '安卓调试服务未恢复普通权限。'
         check_local_address
-        check_client
         check_listener
         check_mapping
         [[ -n $current ]] || fail '请先执行 bridge，恢复本机端口映射。'
         [[ -z $(guest pidof com.hjyy.clx || true) ]] || fail '游戏已经启动，保留当前进度。'
+        check_client
         guest am start -W -n com.hjyy.clx/com.netease.game.MessiahNativeActivity ;;
     *) fail "$usage" ;;
 esac
