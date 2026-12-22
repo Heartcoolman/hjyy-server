@@ -8,7 +8,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
-from . import chapter_rules as rules, task_materials, task_receiver as side
+from . import adventure, chapter_rules as rules, task_materials, task_receiver as side
 from .movement import movement_delivery
 from .tables import TableError, positive, position
 
@@ -24,6 +24,7 @@ START, NEXT = 15229, 15251
 # common/consts/task_const: CLIENT_TASK_EVENT_* and E_OK / E_TASK_*.
 CAN_TAKE, INSERT, MODIFY, DELETE = 7970001, 7970002, 7970003, 7970005
 OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
+INDEPENDENT = {side.NUMBER, *adventure.CHAIN}
 
 
 def instances(tasks):
@@ -148,13 +149,14 @@ def _stage(tw, number):
 def validate_offer(data, tw):
     """Only a prefix of the reviewed sequence may be complete; no stale pointers."""
     tasks, done = data[TASKS], data[FINISHED]
+    adventure.validate(data, tw)
     if not tasks and not done:
         return
     if tw is None or not positive(data.get('base', {}).get('school')) or not all(
             flag is True for flag in done.values()):
         raise FieldError((FINISHED,), 'invalid_history')
     chain = rules.route(tw, data['base']['school'])
-    history = set(done) - {side.NUMBER}
+    history = set(done) - INDEPENDENT
     if history != set(chain[:len(history)]):
         raise FieldError((FINISHED,), 'invalid_history')
     if CURRENT in tasks and (tasks[CURRENT] == CURRENT
@@ -168,7 +170,7 @@ def validate_offer(data, tw):
             raise FieldError((TASKS,), 'invalid_offer')
         if number == side.NUMBER:
             side.validate(data, tw, tid)
-        else:
+        elif number not in adventure.CHAIN:
             if len(history) >= len(chain) or number != chain[len(history)]:
                 raise FieldError((TASKS,), 'unexpected_task')
             row = _stage(tw, number)
@@ -176,7 +178,7 @@ def validate_offer(data, tw):
             if data['base']['level'] < row.get('open_level', 1):
                 raise FieldError((TASKS,), 'opening_conditions')
         seen.add(number)
-    if not seen - {side.NUMBER} and history and len(history) != len(chain) and history != {START, NEXT}:
+    if not seen - INDEPENDENT and history and len(history) != len(chain) and history != {START, NEXT}:
         # The legacy trial stopped after the second trap.
         raise FieldError((FINISHED,), 'missing_successor')
 
@@ -249,7 +251,8 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
         if event == DELETE:
             tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
             for follow_id, item in instances(tasks):
-                if item['No'] == side.NUMBER or number == side.NUMBER:
+                if (item['No'] == side.NUMBER or number == side.NUMBER
+                        or (item['No'] in adventure.CHAIN) != (number in adventure.CHAIN)):
                     continue
                 await _announce(session, world.tw, follow_id, item['No'],
                                 INSERT if item['state'] == DOING else CAN_TAKE)
@@ -267,7 +270,7 @@ async def begin_locked(world, player):
         return
     props = player.actor.properties
     tasks = props.snapshot_root(TASKS, View.OWNER)
-    main = [(tid, item) for tid, item in instances(tasks) if item['No'] != side.NUMBER]
+    main = [(tid, item) for tid, item in instances(tasks) if item['No'] not in INDEPENDENT]
     if (props.snapshot_root('attr', View.OWNER)['HP'] <= 0
             or main and main[0][1]['state'] == DOING and CURRENT in tasks):
         return
@@ -275,7 +278,7 @@ async def begin_locked(world, player):
     if base['school'] not in world.tw.rows['xinshou_info']:
         return
     chain = rules.route(world.tw, base['school'])
-    done = set(props.snapshot_root(FINISHED, View.OWNER)) - {side.NUMBER}
+    done = set(props.snapshot_root(FINISHED, View.OWNER)) - INDEPENDENT
     if len(done) >= len(chain):
         return
     number = chain[len(done)]
@@ -312,6 +315,13 @@ def target(tw, player):
     tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
     for tid, item in sorted(instances(tasks), key=lambda pair: pair[0] != tasks.get(CURRENT)):
         row = tw.get('tasks', item['No'])
+        if item['No'] in adventure.CHAIN:
+            if player.actor.body.spaceno != adventure.SCENE:
+                continue
+            if item['No'] in adventure.COLLECTIONS:
+                return row['collection_stuff_pos'], row['collection_stuff_yaw']
+            point = tw.get('spaces.s5.npc', adventure.SERIAL)
+            return point['position'], point['orientation']
         if item['No'] == side.NUMBER and player.actor.body.spaceno == side.SCENE:
             if not item.get(rules.DESTINATION):
                 return row['target_position'], player.actor.body.yaw
@@ -482,6 +492,8 @@ async def request_locked(world, player, name, value, stuffs=None):
         return await _failure(session, name, tid, number, STATE_ERROR)
     if number == side.NUMBER:
         return await _side_locked(world, player, name, tid, item, stuffs)
+    if number in adventure.CHAIN:
+        return await adventure.request_locked(world, player, name, tid, item)
     row = _stage(tw, number)
     if body.spaceno != row['parallel_universes']:
         return 'wrong_scene'

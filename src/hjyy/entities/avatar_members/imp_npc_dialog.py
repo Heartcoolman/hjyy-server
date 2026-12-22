@@ -1,6 +1,7 @@
 """TW BattleNpcService:25–35. Never trust a client-supplied number by itself."""
 import math
 
+from hjyy.services import adventure
 from hjyy.services.chapter_rules import NPC_RADIUS
 from hjyy.services.tables import positive
 from .registry import Method
@@ -34,6 +35,8 @@ async def dialog(session, name, args):
             view.dialog_npc = actor
         elif view.dialog_npc is actor:
             view.dialog_npc = None
+            if actor is world.adventure_npc:
+                await adventure.chat_ended_locked(world, player)
         else:
             return
         session.log('protocol', event='npc_dialog', action=name, template=actor.template, scene=body.spaceno)

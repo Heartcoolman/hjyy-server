@@ -68,7 +68,7 @@ class AttributePanel(WorldCase):
             self.assertEqual(a.properties['attr']['HP_MAX'], 2115)
             await b.expect(10, pb.AoiProp)
             self.assertEqual(read_prop((await b.expect(11, pb.AreaMessage)).param),
-                             [a.entity.id, 39, {'No': 44}])
+                             [a.entity.id, 39, [{'No': 44}]])
             self.assertEqual(award, await admin.execute(command, guid=guid, operation='panel_xp'))
             await a.time_sync()
             # The reviewed 031-equipped-b lamp rolled VQI 2, HIT 3, CRI 4, M_ATK 2–3.
