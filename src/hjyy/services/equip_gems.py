@@ -8,6 +8,7 @@ from .tables import positive
 # equip_attr_consts:78–101,118–121,163.
 NOT_GEM, LEVEL_HIGH, SOCKET_LEVEL = 112017, 112018, 113835
 FULL, WRONG_TYPE, BAD_RECIPE, NOT_ENOUGH = 112019, 112020, 112021, 112022
+MUST_PROTECT = 112087
 LOCKED, BAD_SLOT = 260530, 260531
 SLOTS = range(1, 7)
 
@@ -114,3 +115,103 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
     state[diamonds.BAG] = trial[diamonds.BAG]
     item['diamond_info'] = slots
     return OK, extra
+
+
+def _ingredients(tw, base, target):
+    """Follow forward links like StuffService.get_max_level:993 and the compound UI."""
+    prop, level = target['gem_prop'], target['gem_level']
+    if target.get('sym_num') != 2:
+        return BAD_RECIPE, {}
+    ingredients = {}
+    previous = None
+    for i in range(1, level + 1):
+        key = f'{prop}_{i}'
+        entry = tw.rows['jewel_type_level'].get(key)
+        row = entry and _gem(tw, entry['jewel_no'])
+        if (not row or row['gem_level'] != i or row['gem_prop'] != prop
+                or previous is not None and previous.get('syn_target_gem') != row['no']):
+            return BAD_RECIPE, {}
+        if (base['level'] < row.get('unlock_level', 0)
+                or base.get('rebirth_level', 0) < row.get('unlock_rebirth_level', 0)):
+            return LEVEL_HIGH, {}
+        if i < level:
+            ingredients[row['no']] = 2 ** (i - 1)
+        previous = row
+    if previous['no'] != target['no']:
+        return BAD_RECIPE, {}
+    if target.get('must_use_jewel_harmer'):
+        return MUST_PROTECT, {}
+    if target.get('success_probability') != 1.0:
+        return BAD_RECIPE, {}
+    return OK, ingredients
+
+
+def _valid_amounts(request, ingredients, *, allow_zero=False):
+    if type(request) is not dict or len(request) > len(ingredients):
+        return False
+    return all(positive(no) and no in ingredients
+               and (positive(n) or allow_zero and type(n) is int and n == 0)
+               for no, n in request.items())
+
+
+def _buy(trial, tw, purchases, now):
+    # DiamondShopService:31–40. Prices and remaining allowances come from the
+    # same transaction path as direct chamber trades, never from the caller.
+    from . import chamber
+    from .task_items import NormalItems
+
+    lines = []
+    for no, qty in purchases.items():
+        row = tw.rows['chamber_items'].get(no)
+        if not row or row['type_id'] not in (10101, 10102, 10103):
+            return chamber.MISSING
+        lines.append(dict(No=no, count=qty, price=row['price']))
+    err, _ = chamber.handle(trial, NormalItems.load(tw), 'batch_buy', (lines,), now)
+    return err
+
+
+def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
+    """Return an error and callback data. A rejected exchange leaves every bag intact."""
+    from .chamber import BOOK
+
+    if not unlocked(state, tw, 4):
+        return LEVEL, {}
+    target = _gem(tw, no)
+    if not target:
+        return NOT_GEM, {}
+    if not positive(count) or count > (1 if quick else 499):
+        return INVALID, {}
+    err, ingredients = _ingredients(tw, state['base'], target)
+    if err:
+        return err, {}
+    if quick:
+        # Manual deselection can leave zeroes in _compound_dict, never in shop_dict.
+        if (not _valid_amounts(source, ingredients, allow_zero=True)
+                or not _valid_amounts(purchases, ingredients)):
+            return BAD_RECIPE, {}
+        total = sum(qty * ingredients[n] for group in (source, purchases) for n, qty in group.items())
+        required = 2 ** (target['gem_level'] - 1)
+        if total != required:
+            return (NOT_ENOUGH if total < required else INVALID), {}
+    else:
+        if (not positive(source) or source not in ingredients
+                or tw.get('stuff_items', source)['syn_target_gem'] != no):
+            return BAD_RECIPE, {}
+        source = {source: target['sym_num'] * count}
+        purchases = {}
+
+    trial = _trial(state)
+    bag = diamonds.DiamondItems.load(tw)
+    if err := _exchange(trial, bag, source, None):
+        return err, {}
+    if purchases:
+        trial['base'] = state['base'].copy()
+        if err := _buy(trial, tw, purchases, now):
+            return err, {}
+    if err := _exchange(trial, bag, purchases, no, count):
+        return err, {}
+    if purchases:
+        state[BOOK] = trial[BOOK]
+        state['base']['gold'] = trial['base']['gold']
+    state[diamonds.BAG] = trial[diamonds.BAG]
+    return OK, {'des_No': no, 'des_count': count}

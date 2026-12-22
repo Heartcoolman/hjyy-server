@@ -4,7 +4,7 @@ from datetime import datetime
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import diamonds, equipment, equip_gems as gems, equip_refine as refine
+from hjyy.services import chamber, diamonds, equipment, equip_gems as gems, equip_refine as refine
 from hjyy.services import equip_upgrade as upgrade, growth, stacks
 from hjyy.services.shop import TW
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -255,3 +255,73 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(gems.socket(*args)[0], 0)
         self.assertEqual(gems.socket(self.state, self.tw, self.id, 1, 303271)[0], 0)
         equipment.validate(self.state, self.tw)
+
+    def test_compound_normal_and_forward_table_when_reverse_link_is_wrong(self):
+        self.gems.grant(self.state, 303002, 4)
+        self.gems.grant(self.state, 303109, 2)
+        self.gems.grant(self.state, 303107, 2)
+        args = self.state, self.tw
+        self.assertEqual(gems.combine(*args, 303020, 2, 303002, now=1600000000),
+                         (0, dict(des_No=303020, des_count=2)))
+        self.assertEqual(gems.combine(*args, 303038, 1, 303020, now=1600000000)[0], gems.LEVEL_HIGH)
+        self.assertEqual(self.tw.get('stuff_items', 303111)['syn_material'], 303107)
+        self.assertEqual(gems.combine(*args, 303111, 1, 303107, now=1600000000)[0], gems.BAD_RECIPE)
+        self.assertEqual(gems.combine(*args, 303111, 1, 303109, now=1600000000)[0], 0)
+        self.assertEqual({v['No']: v['wrap_count'] for _, v in item_entries(self.state[diamonds.BAG])},
+                         {303020: 2, 303107: 2, 303111: 1})
+        self.assertEqual(self.state['base']['gold'], 100000)
+        self.assertNotIn(chamber.BOOK, self.state)
+
+    def test_quick_mixed_grades_and_shared_chamber_limits(self):
+        self.state['base']['level'] = 40
+        self.gems.grant(self.state, 303020, 1)
+        self.gems.grant(self.state, 303002, 1)
+        args = self.state, self.tw, 303038, 1, {303020: 1, 303002: 1}, {303002: 1}
+        opts = dict(now=1600000000, quick=True)
+        old = deepcopy(self.state)
+        self.assertEqual(gems.combine(*args, **opts), (0, dict(des_No=303038, des_count=1)))
+        self.assertEqual(self.state['base']['gold'], 40000)
+        self.assertEqual(self.state[chamber.BOOK]['303002'], dict(No=303002, buy_count_day=1))
+        self.assertEqual([v['No'] for _, v in item_entries(self.state[diamonds.BAG])], [303038])
+        old[chamber.BOOK] = dict(ts_refresh=1600000000)
+        old[chamber.BOOK]['303002'] = dict(No=303002, buy_count_day=40)
+        self.state.update(deepcopy(old))
+        self.assertEqual(gems.combine(*args, **opts), (chamber.LIMIT, {}))
+        self.assertEqual(self.state, old)
+        self.state['base']['gold'] = 1
+        self.state[chamber.BOOK]['303002']['buy_count_day'] = 39
+        old = deepcopy(self.state)
+        self.assertEqual(gems.combine(*args, **opts), (chamber.LACK, {}))
+        self.assertEqual(self.state, old)
+
+    def test_compound_rejects_malformed_inputs_special_gems_and_locked_recipes(self):
+        self.gems.grant(self.state, 303002, 5)
+        self.state['base']['level'] = 160
+        args = self.state, self.tw
+        old = deepcopy(self.state)
+        for bad in ((303002, 1, 303002), (303020, 0, 303002), (303020, True, 303002),
+                    (303020, 500, 303002), (303020, 1, []), (303020, 1, 303001),
+                    (501025, 1, 303002), (303038, 1, 303002), (303142, 1, 303122),
+                    (303271, 1, 303002), (303020, 3, 303002)):
+            self.assertNotEqual(gems.combine(*args, *bad, now=1600000000)[0], 0)
+        for source, buy in (([], {}), ({303002: 1}, {}), ({303002: 3}, {}),
+                            ({303002: True}, {303002: 1}), ({303002: 2}, {303002: -1}),
+                            ({303002: 1}, {303020: 1}), ({303001: 2}, {}), ({}, {303271: 1}),
+                            ({303002: 2}, {'303002': 0}), ({303002: 2}, None)):
+            err, _ = gems.combine(*args, 303020, 1, source, buy, quick=True, now=1600000000)
+            self.assertNotEqual(err, 0)
+        self.assertEqual(self.state, old)
+        self.state['base']['rebirth_level'] = 1
+        self.assertEqual(gems.combine(*args, 303162, 1, 303142, now=1600000000)[0], gems.MUST_PROTECT)
+
+    def test_compound_rolls_back_chamber_buys_if_output_has_no_slot(self):
+        self.gems.grant(self.state, 303002, 2)
+        bag = self.state[diamonds.BAG]
+        for i in range(2, self.gems.slots + 1):
+            bag[f'{i:024x}'] = dict(No=303001, wrap_count=1, index=i)
+        self.gems.validate_inventory(self.state)
+        before = deepcopy(self.state)
+        result = gems.combine(self.state, self.tw, 303020, 1, {303002: 1}, {303002: 1},
+                              quick=True, now=1600000000)
+        self.assertEqual(result, (gems.FULL, {}))
+        self.assertEqual(self.state, before)

@@ -3,6 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
+from hjyy.services.chamber import BOOK
 from hjyy.services.diamonds import BAG as GEM_BAG
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.equipment import BAG, WORN
@@ -179,3 +180,40 @@ class Upgrade(WorldCase):
             self.assertEqual(a.properties['base']['max_xiuwei'], 3014)
             self.assertEqual(change[GEM_BAG]['count'], 2)
             self.assertEqual(await self.reply(a, 'rpc_take_off_diamond_back'), [112026, 112026, 1, iid, 303020])
+
+    async def test_compound_inventory_and_auto_purchase_atomic_rejoin(self):
+        await self.start()
+        async with self.client() as a:
+            owner, key = await self.prepare(a, level=40, gold=100000)
+            await self.admin.execute('@add 303002 3', guid=owner.actor.guid)
+            await self.update(a)
+            original = a.properties['attr']['XIUWEI']
+            await a.call(1816558308, 303020, 1, 303002)
+            change = await self.update(a)
+            self.assertEqual(change[GEM_BAG]['count'], 2)
+            self.assertEqual(await self.reply(a, 'rpc_sym_diamond_back'),
+                             [112026, 112026, {'des_No': 303020, 'des_count': 1}])
+            rev = owner.actor.properties.revision
+            await a.call(1243092938, 303038, 1, {303002: 1}, {303002: 3})
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'), [112027, 22, {}])
+            self.assertEqual(owner.actor.properties.revision, rev)
+            await a.call(1243092938, 303038, 1, {303002: 1, 303020: 1}, {303002: 1})
+            change = await self.update(a)
+            self.assertEqual(change[GEM_BAG]['count'], 1)
+            self.assertEqual(change['base']['gold'], 40000)
+            self.assertEqual(change[BOOK]['303002']['buy_count_day'], 1)
+            self.assertEqual(a.properties['attr']['XIUWEI'], original)
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'),
+                             [112026, 112026, {'des_No': 303038, 'des_count': 1}])
+            await a.call(1485920397, key.encode(), 1, 303038)
+            change = await self.update(a)
+            self.assertEqual(change[GEM_BAG]['count'], 0)
+            self.assertGreater(change['attr']['XIUWEI'], original)
+            await self.reply(a, 'rpc_take_on_diamond_back')
+        await self.wait_empty()
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.properties[GEM_BAG]['count'], 0)
+            self.assertEqual(a.properties[WORN][key]['diamond_info'], {1: 303038})
+            self.assertEqual(a.properties[BOOK]['303002']['buy_count_day'], 1)
+            self.assertEqual(a.properties['base']['gold'], 40000)

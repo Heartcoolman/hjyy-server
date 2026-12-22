@@ -11,3 +11,6 @@
 - 镶嵌与取下调用 `rpc_take_on_diamond(ID,slot,No)`、`rpc_take_off_diamond(ID,slot)`。见 `equip_attr_service.py:549–561`、`diamond_select.py:426–431`。同名加 `_back(action,errcode,slot,e_ID,d_No)`。按 `equip_diamond.py:453–481` 和 `imp_equip_attr.py:60–83`，成功时两个状态均用 112026，取下回传原宝石编号。
 - `avatar/equips.py:456–461,736–785,852–887` 与 `diamond_select.py:493–524` 规定 1 至 6 孔，按 gem_mode、gem_hole_num、装备强化等级、第六孔人物等级和宝石属性限制。gem_level_skip 可跳过装备 gem_level_max。振击、无咎需 `StuffService:124–131,401–411` 的 IS_DMG_DC，当前角色没有这个解锁标志。
 - 取下或替换将旧宝石退回 diamond_stuffs_data，背包放不下时整次撤销。没有发现额外铜钱字段。diamond_info 保存孔号到模板编号，按 gem_prop 和 num_prop 累计穿戴收益。仅支持未精琢的普通装备。
+- 宝石合成见 `equip_attr_service.py:459–486`、`jewel_compound_main.py:206–229,416–451,486–554,633–677`、`jewel_compound_fast.py:386–440,449–461,504–526,581–612`。普通 `rpc_sym_diamond(目标号,数量,原料号)` 上限 499，快速 `rpc_quick_sym_diamond(目标号,1,包内数量表,购买数量表)`。同名加 `_back(action,errcode,info)`，成功码为 112026，info 包含 des_No 和 des_count。
+- `StuffService:993–1008` 沿 syn_target_gem 校验 unlock_level 与 unlock_rebirth_level。`EquipAttrManager:76–106,172–178` 按 jewel_type_level 反查宝石，合成须同属性，一级单位为 2 的等级减一次方。蓝水晶 2 至 6 级的 syn_material 与客户端正向链不符，依照正向链和类型等级表，拒绝跨属性。
+- 普通只升一级。快速允许不同等级，离线要求材料折算数量正好相等，额外购入按商会表初始价和限购结算。仅接入成功率 1 的无保护合成。高阶需龙栖匣的配方不允许经普通请求合成。没有进行转生或高级保护合成验收。
