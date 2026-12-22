@@ -1,5 +1,8 @@
 # 台服 63.1.1.79 序章
 
+安卓首轮交付后曾残留旧行。按 `avatar/tasks.py:199`、`TaskService:101–111` 和 `NewWorldTaskPanel:845–875`，本人追踪值应是前后两个实例号。存档仍只保存当前实例，登录发空前项和当前项，交付过渡帧带上刚结束的前项。
+`imp_tasks._data_modify:73–77,110–120` 遇到已不存在的实例会直接返回。`TaskService:258–271` 收到完成态 4 时清理旧状态。一次结算提交成功后，同一有序批次先投影完成态，再通知删除，最后移除实例并同步奖励。过渡帧不写入存档，和最终帧一起按本人视角回放核对。
+
 - `xinshou_info[school]` 和 `chapter_task_end_no[15250]` 给出 15229 至 15250。逐段取 `tasks.post_task`，按 `school_no` 选择并反查 `pre_task`。九个有新手入口的门派各有 26 步，场景 74。未给第十门派套用其他入口。
 - `TaskService:501,551` 要求本人的实例号，INIT=2 才能接，DOING=3 才能交。新实验副本在已加载场景中接取和追踪序章，无需控制台指定进度。自动接续属于本地服选择，保留旧实验服手动入口。`task_const:548–552` 事件与 `imp_tasks:324–392` 的按钮回包先读属性再通知，重播不发奖。
 - `task_checker:135–173,187–203,230–253` 按怪物模板号累计、到点、结束动画、事件互动及触发区分别判断。`state_open_finish_dialog:36–44` 抵达后发 finish_task_position，`state_navigate:656–663` 目的地没有专用容差。本服用 `npc_navigate[1].find_npc_radius` 作为到点容差，属于本地选择。触发区独立取 s74.trap 的 XZ 半径和高度。

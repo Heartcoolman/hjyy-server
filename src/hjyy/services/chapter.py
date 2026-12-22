@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import math
 from uuid import uuid4
 
+from generated import common_pb2 as pb
+from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
@@ -52,9 +54,6 @@ def tracking_change(tasks, pair):
     if item.get('state') != DOING:
         return 'not_doing', None
     current = tasks.get(CURRENT, '')
-    if current == target and type(old) is bytes and len(old) == 1:
-        # Observed only on reselect. The single byte never authorizes a write.
-        return 'unchanged', target
     if previous is None:
         return 'invalid_id', None
     if previous != current and not (current == target and previous == ''):
@@ -197,9 +196,38 @@ def _inside(tw, row, xyz):
     return abs(xyz[1] - y) <= height and math.hypot(xyz[0] - x, xyz[2] - z) <= radius
 
 
+def completed_updates(props, delivery):
+    """Retire a visible task while the UI can still read the item and its type.
+
+    imp_tasks._data_modify:73–77 returns if the ID no longer exists.
+    TaskService:258–271 drops the old state cache given STATE_DONE (4).
+    NewWorldTaskPanel:845–861,1510–1521 checks the list before removal.
+    All frames belong to a single already committed, owner-only revision.
+    """
+    if delivery.audience.view is not View.OWNER or not any(
+            c.path[0] == TASKS for c in delivery.delta):
+        return
+    before = props.previous_root(delivery, TASKS) or {}
+    after = props.snapshot_root(TASKS, View.OWNER)
+    for tid, item in instances(before):
+        if tid in after or not props.snapshot_root(FINISHED, View.OWNER).get(item['No']):
+            continue
+        message = pb.AoiProp(guid=props.guid)
+        state, = assignments({'state': 4})
+        state.path.add(svalue=TASKS.encode())
+        state.path.add(svalue=tid.encode())
+        message.props.append(state)
+        if tid == before.get(CURRENT):
+            pair, = assignments({CURRENT: [tid, after.get(CURRENT, '')]})
+            pair.path.add(svalue=TASKS.encode())
+            message.props.append(pair)
+        yield message, (tid, {'task_no': item['No']}, DELETE, [])
+
+
 async def _announce(session, tw, tid, number, event, keys=(), *, client=False, replay=False):
     data = {'task_no': number}
-    await session.reply('task_event_from_server', tid, data, event, list(keys))
+    if event != DELETE:  # DELETE accompanies the transient STATE_DONE above.
+        await session.reply('task_event_from_server', tid, data, event, list(keys))
     if event == INSERT:
         if client:
             await session.reply('fetch_task_back', True, OK)

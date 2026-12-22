@@ -323,7 +323,7 @@ class CatalogItems(WorldCase):
                 await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': 15229})
                 await self.admin.execute('@track dress', guid=guid)
                 tracked = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
-                self.assertEqual(tracked, dict(doing, current_task_id=tid.encode()))
+                self.assertEqual(tracked, dict(doing, current_task_id=[b'', tid.encode()]))
                 with self.assertRaises(FieldError):
                     await self.admin.execute('@accept bag', guid=guid)
             await self.wait_empty()
@@ -368,10 +368,12 @@ class CatalogItems(WorldCase):
                 await a.send(a.movement(*xyz))
                 await a.call(finish, tid.encode())
                 await a.call(finish, tid.encode())
+                shown = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
+                self.assertEqual(shown['tasks_data'][tid]['state'], 4)
+                await self.task_event(a, tid, 7970005, number)
                 fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 completed[number] = 1
                 self.assertEqual(fields['tasks_finish_map'], completed)
-                await self.task_event(a, tid, 7970005, number)
                 await self.task_rpc(a, 'finish_task_back', 1, 0, {'task_no': number}, tid.encode())
                 if number == 15229:
                     self.assertNotIn('gold', fields.get('base', {}))
@@ -435,14 +437,14 @@ class CatalogItems(WorldCase):
                 self.assertEqual(owner.actor.properties.revision, before)
                 await a.call(index, pair)
                 fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
-                tracked = dict(doing, current_task_id=pair[1])
+                tracked = dict(doing, current_task_id=pair)
                 self.assertEqual(fields, {'tasks_data': tracked})
                 for old in (pair[0], pair[1], pair[1][:1]):
                     await a.call(index, [old, pair[1]])
                 await b.time_sync()
                 await processed(a, owner.session)
                 self.assertEqual(owner.actor.properties.revision, before + 1)
-                self.assertEqual(server.gaps.counts['task', 'rpc_change_current_task', 'invalid_id'], 1)
+                self.assertEqual(server.gaps.counts['task', 'rpc_change_current_task', 'invalid_id'], 2)
                 self.assertNotIn('tasks_data', owner.actor.properties.snapshot(View.OBSERVER))
                 self.assertNotIn(tid, (self.root / 'logs/protocol.jsonl').read_text())
                 self.assertNotIn(tid, (self.root / 'logs/gaps.jsonl').read_text())
