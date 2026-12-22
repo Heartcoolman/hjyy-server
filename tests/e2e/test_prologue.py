@@ -267,3 +267,45 @@ class Prologue(WorldCase):
                 await c.time_sync()
                 self.assertEqual(player.actor.body.position, expected)
             await self.wait_empty()
+
+    async def test_visible_npc_dialog_needs_both_ids_and_closes_outside_range(self):
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as c:
+                player = await self.enter(c)
+                guid, npc = c.entity.guid, self.world.task_receiver
+                action = 'chat_with_npc_begin'
+                row = dict(npc_no=npc.template, npc_id=npc.entity.wire_id)
+                await self.call(c, action, row)
+                await c.time_sync()
+                self.assertIsNone(player.view.dialog_npc)
+                await self.admin.execute('@map 5', guid=guid)
+                await c.transferred()
+                await self.arrived(c)
+                await self.admin.execute('@chapter offer 19080', guid=guid)
+                await self.delta(c)
+                await self.notice(c, self.tid(c, 19080), 19080, 7970002)
+                await self.go_to_receiver(c)
+                for fake in (dict(row, npc_no=2032), dict(row, npc_id=c.entity.id),
+                             dict(row, npc_no=True), {}, None):
+                    await self.call(c, action, fake)
+                await c.time_sync()
+                self.assertIsNone(player.view.dialog_npc)
+                prior = player.actor.properties.revision
+                await self.call(c, action, row)
+                await self.call(c, 'chat_with_npc_end', dict(row, npc_no=2032))
+                await c.time_sync()
+                self.assertIs(player.view.dialog_npc, npc)
+                await self.call(c, 'chat_with_npc_end', row)
+                await c.time_sync()
+                self.assertIsNone(player.view.dialog_npc)
+                await self.call(c, action, row)
+                await c.time_sync()
+                await self.admin.execute('@tp home', guid=guid)
+                await c.correction()
+                await c.expect(9, pb.AoiGuid)
+                await self.call(c, action, row)
+                await c.time_sync()
+                self.assertIsNone(player.view.dialog_npc)
+                self.assertEqual(prior, player.actor.properties.revision)
+            await self.wait_empty()

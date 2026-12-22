@@ -12,6 +12,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import peer_creation, replacements
 from hjyy.sync.snapshot import creation_props
 from .actions import Activity, LOCAL_ACTION_EVENT
+from .chapter_rules import NPC_RADIUS
 from .sync_events import SyncStream
 from .tw_contracts import sync_event
 
@@ -149,12 +150,14 @@ class Visibility:
         self.members = {}
         # Story monsters never enter the global candidate set. Keeping them
         # on this subscription also covers immediate inventory/quest flushes.
+        self.dialog_npc = None
         self.private_monsters = {}
         self.expired_monsters = set()
         self.story_revision = -1
         self.initial = True
 
     def _leave_story(self):
+        self.dialog_npc = None
         self.private_monsters.clear()
         self.expired_monsters.clear()
         self.story_revision = -1
@@ -218,6 +221,10 @@ class Visibility:
                     current[guid] = actor
                     final_revives.add(guid)
 
+        npc = self.dialog_npc
+        if npc and (current.get(npc.guid) is not npc or math.dist(me.body.position, npc.body.position) > NPC_RADIUS):
+            self.dialog_npc = None
+            session.log('protocol', event='npc_dialog_closed', template=npc.template)
         exits = sorted(self.members.keys() - current.keys())
         joins = sorted(current.keys() - self.members.keys())
         existing = sorted(self.members.keys() & current.keys())
