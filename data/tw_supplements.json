@@ -769,6 +769,35 @@
         "file_sha256": "296bfe2ce5b1a0cfdbbef2ce3f95336d8f270fd2e8d81f03bd9681bf50891eff",
         "source": "pyc_static:tagged"
       }
+    },
+    "tw-typed-refine-limits": {
+      "attr_name_consts": {
+        "source_ref": "HD/bin_table/index123#52",
+        "key_type": "int",
+        "row_count": 133,
+        "col_count": 5,
+        "bytes": 16337,
+        "sha256": "9f768e5191c597146ea84bd1f28d3de4fc5795164183d3ef9c9bedf70315f889",
+        "file_sha256": "9b6beded69ff8ebbec681bdb083536d18e3c1cdbc5975f78c58292a677eb1c17"
+      },
+      "banshu_refine_limit": {
+        "source_ref": "HD/bin_table/index10#10",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 4,
+        "bytes": 380,
+        "sha256": "76ca4ca5b015f807ed08f65735ab897ad085a8b422c6c1a8686f428827abd159",
+        "file_sha256": "86d764910e4ec82bbbe69ca4533f2fbcfcc0e9f37348c7410fcca9b48bfee4f3"
+      },
+      "banshu_times_config": {
+        "source_ref": "HD/bin_table/index162#72",
+        "key_type": "int",
+        "row_count": 15,
+        "col_count": 4,
+        "bytes": 1748,
+        "sha256": "49031a11623bf4533927fc7c6344f1d80615aba8728924858701f88b7b0277cd",
+        "file_sha256": "9ebe5a098ee29208dc712da9e4da0a1b88112ab04cb06945815355b2576b4dd0"
+      }
     }
   }
 }
