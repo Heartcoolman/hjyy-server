@@ -1,0 +1,94 @@
+import asyncio
+from collections import Counter
+import time
+from uuid import uuid4
+
+from hjyy.entities import account
+from hjyy.gateway.dispatcher import dispatch
+from hjyy.gateway.handshake import handshake
+
+TRANSITIONS = {
+    'WAIT_SEED': 'WAIT_SESSION_KEY', 'WAIT_SESSION_KEY': 'WAIT_CONNECT',
+    'WAIT_CONNECT': 'ACCOUNT_READY', 'ACCOUNT_READY': 'WAIT_VERSION',
+    'WAIT_VERSION': 'WAIT_LOGIN', 'WAIT_LOGIN': 'CHARACTER_SELECT',
+    'CHARACTER_SELECT': 'ENTERING_WORLD', 'ENTERING_WORLD': 'IN_GAME',
+}
+
+
+class Session:
+    def __init__(self, app, conn):
+        self.app, self.conn = app, conn
+        self.session_id = uuid4().hex
+        self.state = 'WAIT_SEED'
+        self.client_id = self.account_id = self.entity = self.char = None
+        self.is_simulator = False
+        self.connected_at = time.time()
+        self.last_activity = time.monotonic()
+        self.last_heartbeat = self.last_move_stamp = self.version = None
+        self.move_count = 0
+        self.missing_maps = frozenset()
+        self.unknown_counts = Counter()
+
+    def log(self, category, **fields):
+        self.app.logs.write(category, session_id=self.session_id, state=self.state, **fields)
+
+    def transition(self, state):
+        if state != 'CLOSED' and TRANSITIONS.get(self.state) != state:
+            raise RuntimeError('Unexpected server state change')
+        self.state = state
+        self.log('sessions', event='state')
+
+    def heartbeat(self, kind):
+        self.last_heartbeat = time.monotonic()
+        self.app.counters[kind + '_heartbeats'] += 1
+
+    async def reply(self, name, *args):
+        await self.conn.send(*self.entity.rpc(name, *args))
+        self.log('protocol', event='send', rpc_name=name)
+
+    def unknown(self, channel, index, length, name=None, args=(), kwargs=None):
+        self.app.counters['unknown_rpc'] += 1
+        name = self.app.gaps.rpc(self, channel, index, name)
+        key = (channel, self.entity.kind, index)
+        if len(self.unknown_counts) >= 1024 and key not in self.unknown_counts:
+            self.unknown_counts.pop(next(iter(self.unknown_counts)))
+        self.unknown_counts[key] += 1
+        count = self.unknown_counts[key]
+        if count & (count - 1) == 0:  # 1, 2, 4, 8, ...
+            self.log('unknown_rpc', channel=channel, entity_type=self.entity.kind,
+                     rpc_index=index, rpc_index_hex=hex(index), rpc_name=name,
+                     arguments=[type(arg).__name__ for arg in args[:32]],
+                     positional_count=len(args), keyword_count=len(kwargs or {}),
+                     payload_size=length, occurrence_count=count)
+
+    async def run(self):
+        self.log('sessions', event='connected')
+        async with asyncio.timeout(self.app.config.handshake_timeout):
+            await handshake(self)
+            await account.activate(self)
+        while True:
+            async with asyncio.timeout(self.app.config.idle_timeout):
+                method, payload = await self.conn.read_frame()
+                self.last_activity = time.monotonic()
+                await dispatch(self, method, payload)
+
+    async def cleanup(self):
+        self.transition('CLOSED')
+        try:
+            if self.app.world and self.unknown_counts:
+                self.log('protocol', event='unhandled_totals',
+                         methods=[[channel, entity, index, count]
+                                  for (channel, entity, index), count in self.unknown_counts.items()])
+            if self.char is not None:
+                char = self.char
+                if self.app.world:
+                    self.log('protocol', event='movement_total', accepted=self.move_count,
+                             entity=self.entity.guid, simulated=self.is_simulator)
+                try:
+                    if self.app.world:
+                        await self.app.world.leave(self)
+                    await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
+                finally:
+                    self.app.space.occupants.pop(char.id, None)
+        finally:
+            await self.conn.close()

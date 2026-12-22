@@ -1,0 +1,159 @@
+"""M1 schemas shared by persistent commands, creation and scoped root updates."""
+from generated import common_pb2 as pb
+from hjyy.protocol.area_props import assignments
+from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, WARDROBE
+from .delta import Op
+from .schema import Rule, View
+from .snapshot import creation_props, login_properties
+
+LIVE_VERSION = 1
+LIVE = Rule(dict, PUBLIC | KEEP, children={
+    **LOGIN.children,
+    'base': Rule(dict, PUBLIC | KEEP, children={
+        **LOGIN.children['base'].children,
+        'nickname': Rule(str, PUBLIC),
+        'level': Rule(int, PUBLIC | KEEP),
+        # Optional. Only offline tests populate it. Don't invent a starting
+        # balance or change the login snapshot of a pre-existing character.
+        'gold': Rule(int, PRIVATE | KEEP),
+        'silver': Rule(int, PRIVATE | KEEP),
+        'school': Rule(int, PUBLIC),
+        'body_type': Rule(int, PUBLIC),
+    }),
+    'attr': Rule(dict, PRIVATE | KEEP, children={
+        'HP': Rule(int, PRIVATE | KEEP), 'HP_MAX': Rule(int, PRIVATE | KEEP),
+        'QINGGONG_VALUE': Rule(int, PRIVATE),
+    }),
+    # Only the local movement lab supplies these transient owner defaults.
+    # Resource costs, offline recovery and persistent cooldowns are separate.
+    'jump': Rule(dict, PRIVATE, children={
+        'JP': Rule(int, PRIVATE), 'JP_resume_ts': Rule(int, PRIVATE),
+        'JP_resume_speed': Rule(int, PRIVATE), 'JP_resume_accelerated_speed': Rule(int, PRIVATE),
+        'is_promoter': Rule(int, PRIVATE), 'fyzb_cd_data': Rule(dict, PRIVATE),
+    }),
+    'equip_views': Rule(dict, PUBLIC | KEEP, children={
+        'hide_weapon': Rule(bool, PUBLIC | KEEP),
+        'dress_views': AVATAR.children['equip_views'].children['dress_views'],
+    }),
+    'wardrobe': WARDROBE,
+    'normal_stuffs_data': AVATAR.children['normal_stuffs_data'],
+})
+NPC = Rule(dict, PUBLIC, children={
+    'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
+    'base': Rule(dict, PUBLIC, children={'GraphParameters': Rule(dict, PUBLIC)}),
+})
+
+
+class FieldError(ValueError):
+    """A schema mismatch with a path only. Never include user or item values."""
+    def __init__(self, path, reason):
+        self.path, self.reason = tuple(path), reason
+        super().__init__(f'{reason} at {path}')
+
+
+def _validate(rule, value, path=()):
+    if type(value) is not rule.kind:
+        raise FieldError(path, 'type')
+    if type(value) is dict:
+        for k, v in value.items():
+            try:
+                child = rule.child(k)
+            except ValueError:
+                raise FieldError((*path, k), 'undeclared') from None
+            _validate(child, v, (*path, k))
+    elif type(value) is list:
+        for i, v in enumerate(value):
+            _validate(rule.item, v, (*path, i))
+    else:
+        try:
+            rule.validate(value)
+        except ValueError:
+            raise FieldError(path, 'range') from None
+
+
+def validate_live(data):
+    _validate(LIVE, data)
+    for field in LIVE.children:
+        if field not in ('jump', 'wardrobe') and field not in data:
+            raise FieldError((field,), 'missing_root')
+    if 'dress_views' in data['equip_views'] and 'wardrobe' not in data:
+        raise FieldError(('equip_views', 'dress_views'), 'missing_wardrobe')
+    for root, keys in (('base', ('level', 'nickname', 'school', 'body_type')),
+                       ('attr', ('HP', 'HP_MAX')), ('equip_views', ('hide_weapon',))):
+        for key in keys:
+            if key not in data[root]:
+                raise FieldError((root, key), 'missing')
+    if not 0 < data['attr']['HP'] <= data['attr']['HP_MAX'] <= 2**31-1:
+        raise FieldError(('attr', 'HP'), 'range')
+    if 'jump' in data or 'QINGGONG_VALUE' in data['attr']:
+        cap = data['attr'].get('QINGGONG_VALUE', 0)
+        jump = data.get('jump', {})
+        if (jump.keys() != LIVE.children['jump'].children.keys()
+                or not 0 < cap < 2**31 or not 0 <= jump['JP'] <= cap):
+            raise FieldError(('jump', 'JP'), 'invalid_stamina')
+    if not 1 <= data['base']['level'] <= 255:
+        raise FieldError(('base', 'level'), 'range')
+    for currency in ('gold', 'silver'):
+        if data['base'].get(currency, 0) < 0:
+            raise FieldError(('base', currency), 'range')
+    for key, entry in data['normal_stuffs_data'].items():
+        if min(entry.get('No', 0), entry.get('wrap_count', 0)) < 1:
+            raise FieldError(('normal_stuffs_data', key), 'invalid_stack')
+    # Reject key collisions and unencodable values before a transaction commits.
+    assignments(LIVE.project(data, View.OWNER))
+
+
+def defaults(char, guid, server_id, *, stamina=None):
+    data = login_properties(char, guid, server_id).snapshot(View.OWNER)
+    data.update(equip_views={'hide_weapon': False}, normal_stuffs_data={})
+    if stamina is not None:
+        data['attr']['QINGGONG_VALUE'] = stamina
+        data['jump'] = dict(JP=stamina, JP_resume_ts=0, JP_resume_speed=0,
+                            JP_resume_accelerated_speed=0, is_promoter=0, fyzb_cd_data={})
+    return data
+
+
+def peer_creation(state, batch, position):
+    """An Avatar without attr.HP renders as dead. M1 has only living players.
+
+    A static 1/1 is a presentation flag. Never read, store or subscribe to
+    the character's real health for an observer (including on a rejoin).
+    """
+    if state.schema is not LIVE or batch.audience.view is not View.OBSERVER:
+        raise ValueError('Expected a nearby Avatar')
+    props = creation_props(state, batch, position=position)
+    if 'attr' in batch.snapshot:
+        raise FieldError(('attr',), 'unexpected_public_health')
+    props.props.extend(assignments({'attr': {'HP': 1, 'HP_MAX': 1}}))
+    return props
+
+
+LEAF_UPDATES = frozenset({('attr', 'HP'), ('base', 'level'), ('base', 'gold'),
+                          ('base', 'silver'),
+                          ('equip_views', 'hide_weapon')})
+
+
+def replacements(state, batch):
+    """Preserve client bindings on known scalar fields. Other edits are grouped
+    by root and replace the corresponding view, including typed empty maps.
+    """
+    state.check_pending(batch)
+    if batch.snapshot is not None or batch.revision != state.revision or not batch.delta:
+        raise ValueError('Expected a current, nonempty incremental batch')
+    view = state.snapshot(batch.audience.view)
+    roots = {}
+    for change in batch.delta:
+        roots.setdefault(change.path[0], []).append(change)
+    message = pb.AoiProp(guid=state.guid)
+    for key, edits in roots.items():
+        if key not in view:
+            raise FieldError((key,), 'deleted_root')
+        if all(c.op is Op.SET and c.path in LEAF_UPDATES for c in edits):
+            for change in edits:
+                leaf = change.path[1]
+                item, = assignments({leaf: view[key][leaf]})
+                item.path.add(svalue=key.encode('ascii'))
+                message.props.append(item)
+        else:
+            message.props.extend(assignments({key: view[key]}))
+    return message

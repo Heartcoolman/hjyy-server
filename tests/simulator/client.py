@@ -1,0 +1,235 @@
+"""M0 client state and observable message contracts, independent of the server."""
+
+import asyncio
+import base64
+import json
+import math
+import os
+from pathlib import Path
+import time
+
+from generated import common_pb2 as pb
+from .protocol import INDEX, game_frame, read_area_fields, read_prop, require, rpc_frame
+from .transport import Loopback
+
+
+CHARACTER = json.loads((Path(__file__).parents[1] / 'fixtures/characters.json').read_text())
+
+
+class SimulatedClient(Loopback):
+    activation_timeout = 5.0
+    teleport_timeout = 5.0
+
+    def __init__(self, port, public_key, id_format='raw'):
+        super().__init__(port, public_key)
+        require(id_format in ('raw', 'base64'), 'unknown test ID format')
+        self.id_format = id_format
+        self.state = 'idle'
+        self.avatars = []
+        self.inspace = False
+        self.entity = None
+        self.stamp = 0
+        self.calls = []
+
+    def _transition(self, before, after):
+        require(self.state == before, f'{self.state} -> {after}, expected {before}')
+        self.state = after
+
+    def _text_id(self, wire_id):
+        if self.id_format == 'raw':
+            require(len(wire_id) == 12, 'expected 12-byte ID')
+            return wire_id.hex()
+        require(len(wire_id) == 16 and len(base64.b64decode(wire_id, validate=True)) == 12,
+                'expected base64 ID')
+        return wire_id.decode('ascii')
+
+    async def _new_entity(self, name):
+        msg = await self.expect(12, pb.AreaCreateEntityMsg)
+        require(msg.name == name, f'wrong global entity {msg.name!r}')
+        require(msg.type == pb.AreaCreateEntityMsg.CT_GLOBAL and msg.guid > 0, 'not global')
+        self._text_id(msg.id)
+        require(isinstance(read_prop(msg.param), dict), 'entity initialization requires dict')
+        self.entity = msg
+
+    async def _receive_rpc(self, name, count):
+        msg = await self.expect(11, pb.AreaMessage)
+        require(msg.type == pb.AreaMessage.MT_GAME_CLIENT, 'wrong direction')
+        require(msg.id == self.entity.id, 'wrong RPC recipient')
+        require(not msg.guid or msg.guid == self.entity.guid, 'wrong entity GUID')
+        require(msg.method.index == INDEX[name] and msg.method.md5 == name.encode(),
+                f'expected {name}, received {msg.method!s}')
+        args = read_prop(msg.param)
+        if args is None:
+            args = []
+        require(isinstance(args, list) and len(args) == count, f'bad signature {name}')
+        self.calls.append(name)
+        return args
+
+    async def call(self, name, *args):
+        await self.send(rpc_frame(self.entity, name, *args))
+
+    async def connect(self):
+        self._transition('idle', 'connecting')
+        self.client_id = base64.b64encode(os.urandom(12))
+        await self.handshake(self.client_id)
+        await self._new_entity(b'Account')
+        self.account_properties = read_area_fields(self.entity.props.props)
+        require(self.account_properties.get('hostnum', 0) > 0, 'missing account server ID')
+        aid, now, rev, tz = await self._receive_rpc('become_player', 4)
+        require(self._text_id(self.entity.id) == aid.decode(), 'wrong account identity')
+        require(isinstance(now, float) and now > 0 and isinstance(rev, int), 'time or revision')
+        require(tz == [-28800], 'expected UTC+8 as seconds west of UTC')
+        self._transition('connecting', 'hotfix')
+
+    async def check_version(self):
+        await self.call('check_version', '63.1.1.79', '0', 1001)
+        require(await self._receive_rpc('rpc_hotfix', 1) == [[]], 'expected a single empty list')
+        self._transition('hotfix', 'login')
+
+    async def authenticate(self, uid, *, rejected=False):
+        identity = {'authjson': json.dumps({'uid': uid}), '37wanpc': {}}
+        return await self.authenticate_identity(identity, rejected=rejected)
+
+    async def authenticate_identity(self, identity, *, rejected=False):
+        await self.call('sdk_login', identity, {}, self.account_properties['hostnum'])
+        if rejected:
+            return await self.login_error()
+        await self._show_players()
+        self._transition('login', 'select')
+        return self.avatars
+
+    async def login(self, uid='test_user_001'):
+        await self.connect()
+        await self.check_version()
+        return await self.authenticate(uid)
+
+    async def login_error(self):
+        reason, code, data = await self._receive_rpc('login_fail', 3)
+        require(isinstance(code, int) and isinstance(reason, bytes), 'bad login error')
+        require(isinstance(json.loads(data), dict), 'expected JSON object in login_fail')
+        return reason.decode()
+
+    async def _show_players(self):
+        data, = await self._receive_rpc('show_player', 1)
+        require(isinstance(data['history'], dict) and isinstance(data['online_pids'], list),
+                'invalid character list metadata')
+        self.avatars = data['avatars']
+        require(isinstance(self.avatars, list), 'missing avatars list')
+        for row in self.avatars:
+            for key in ('id', 'nickname', 'level', 'school', 'body_type', 'appearance',
+                        'face_info_version', 'remove_ts', 'spaceno'):
+                require(key in row, f'character missing {key}')
+            row['id'] = row['id'].decode('ascii')
+            row['nickname'] = row['nickname'].decode()
+
+    async def create(self, nickname='少侠测试', *, rejected=False):
+        self._transition('select', 'create')
+        await self.call('create_player', {**CHARACTER, 'nickname': nickname})
+        if rejected:
+            result = await self.login_error()
+        else:
+            await self._show_players()
+            rows = [r for r in self.avatars if r['nickname'] == nickname]
+            require(len(rows) == 1, 'expected newly created character exactly once')
+            result = rows[0]['id']
+        self._transition('create', 'select')
+        return result
+
+    async def enter(self, pid, *, remix=False):
+        self._transition('select', 'entering')
+        await self.call('player_login', pid, *([1] if remix else []))
+        old = await self.expect(4, pb.EntityInfo)
+        require(old.id == self.entity.id, 'destroyed wrong account')
+        await self._new_entity(b'PlayerAvatar')
+        created = time.monotonic()
+        require(self._text_id(self.entity.id) == pid, 'wrong selected character')
+        self._transition('entering', 'wait_become_player')
+        async with asyncio.timeout(self.activation_timeout):
+            await self._receive_rpc('become_player', 0)
+        activated = time.monotonic()
+        self.activation_seconds = activated - created
+        self._transition('wait_become_player', 'wait_teleport')
+        async with asyncio.timeout(self.teleport_timeout):
+            map_no, space_id, xyz, yaw = await self._receive_rpc('on_teleport_in', 4)
+        self.teleport_seconds = time.monotonic() - activated
+        self._transition('wait_teleport', 'loading')
+        self._text_id(space_id)
+        require(isinstance(map_no, int) and len(xyz) == 3, 'invalid space data')
+        require(all(isinstance(v, float) and math.isfinite(v) for v in [*xyz, yaw]),
+                'invalid transform')
+        props = self.entity.props
+        require(props.guid == self.entity.guid and props.pos.HasField('pos'), 'missing AOI position')
+        initial = props.pos.pos
+        require(all(math.isclose(v, w, abs_tol=1e-5, rel_tol=1e-6)
+                    for v, w in zip((initial.x, initial.y, initial.z), xyz)),
+                'spawn and AOI positions differ')
+        self.properties = read_area_fields(props.props)
+        require(self.properties['hostnum'] == self.account_properties['hostnum'], 'wrong server ID')
+        health = self.properties['attr']
+        require(0 < health['HP'] <= health['HP_MAX'], 'invalid spawn health')
+        self.map_no, self.xyz, self.yaw = map_no, tuple(xyz), yaw
+        self.space_id = space_id
+        # Only the local simulator's world-loaded event, no real asset loading.
+        self.inspace = True
+        self._started_ms = time.time_ns() // 1_000_000
+        self._elapsed = 0
+        self._next_heartbeat = 1
+        self._next_sync = 0
+        self._transition('loading', 'game')
+
+    async def account_heartbeat(self):
+        await self.call('account_heart_bit')
+        await self._receive_rpc('heart_bit_callback', 0)
+
+    async def heartbeat(self, timestamp_ms=None):
+        await self.call('avatar_heart_bit', timestamp_ms if timestamp_ms is not None
+                        else time.time_ns() // 1_000_000)
+
+    async def advance(self, seconds):
+        """Drive the reference timer schedule with virtual seconds, without sleep."""
+        require(self.inspace and seconds >= 0, 'invalid client timer advance')
+        self._elapsed += seconds
+        while min(self._next_heartbeat, self._next_sync) <= self._elapsed:
+            if self._next_sync < self._next_heartbeat:
+                await self.time_sync(self._started_ms / 1000 + self._next_sync)
+                self._next_sync += 300
+            else:
+                await self.heartbeat(self._started_ms + self._next_heartbeat * 1000)
+                self._next_heartbeat += 60
+
+    async def time_sync(self, sent=None):
+        if sent is None:
+            sent = time.time()
+        await self.call('time_sync', sent)
+        # This event number is strictly an M0 simulator convention.
+        event_id, data = await self._receive_rpc('client_sync', 2)
+        require(event_id == 900001 and data['s'] == sent and data['tz'] == -28800,
+                'invalid M0 time echo')
+        require(data['t'] > 0, 'invalid server time')
+        return data
+
+    async def transferred(self):
+        dest, = await self._receive_rpc('on_teleport_out', 1)
+        number, space_id, xyz, yaw = await self._receive_rpc('on_teleport_in', 4)
+        self._text_id(space_id)
+        require(number == dest and number != self.map_no and space_id != self.space_id,
+                'invalid map lifecycle')
+        require(type(xyz) is list and len(xyz) == 3 and all(
+            type(n) is float and math.isfinite(n) for n in (*xyz, yaw)), 'bad arrival point')
+        self.map_no, self.space_id, self.xyz, self.yaw = number, space_id, tuple(xyz), yaw
+        return dest
+
+    async def correction(self):
+        xyz, yaw = await self._receive_rpc('on_transform_updated', 2)
+        require(type(xyz) is list and len(xyz) == 3 and all(
+            type(n) is float and math.isfinite(n) for n in (*xyz, yaw)), 'invalid transform')
+        self.xyz, self.yaw = tuple(xyz), yaw
+        return self.xyz, self.yaw
+
+    def movement(self, x, y, z, *, yaw=0.5, speed=1.0):
+        self.stamp += 1
+        msg = pb.ForwardPosInfo(entityid=self.entity.id, pos=pb.PositionInfo(
+            guid=self.entity.guid, pos=pb.Position(x=x, y=y, z=z),
+            dir=pb.Direction(yaw=yaw), speed=speed, stamp=self.stamp,
+        ))
+        return game_frame(7, msg)

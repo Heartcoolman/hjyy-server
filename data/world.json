@@ -1,0 +1,40 @@
+{
+  "build": "63.1.1.79",
+  "tables": {
+    "scenes": [
+      {"id": 74, "spawn": [416.635, 58.157, 324.037], "yaw": 0.677, "enter": 8.0, "leave": 11.0},
+      {"id": 2104, "spawn": [601.3741, -140.2133, 529.8093], "yaw": 0.5, "enter": 8.0, "leave": 11.0, "test_only": true}
+    ],
+    "movement": [
+      {"id": 74, "minimum": [400.0, 50.0, 308.0], "maximum": [433.0, 66.0, 341.0], "max_speed": 10.0, "burst": 4.0, "test_only": true},
+      {"id": 2104, "minimum": [585.0, -152.0, 513.0], "maximum": [618.0, -128.0, 546.0], "max_speed": 10.0, "burst": 4.0, "test_only": true}
+    ],
+    "actions": [
+      {"id": 74, "stamina": 1000, "test_only": true}
+    ],
+    "world_chat": [
+      {"id": 1, "minimum_level": 3, "gold": 2000, "test_only": true}
+    ],
+    "visits": [
+      {"id": 2104, "home": 74, "test_only": true}
+    ],
+    "markers": [
+      {"id": 1, "scene": 74, "name": "meet", "position": [418.807, 58.538, 326.782], "yaw": -2.47, "test_only": true},
+      {"id": 2, "scene": 74, "name": "side", "position": [419.50, 58.45, 324.82], "yaw": -1.84, "test_only": true},
+      {"id": 3, "scene": 74, "name": "far", "position": [424.0, 59.48, 334.01], "yaw": 0.61, "test_only": true}
+    ],
+    "npcs": [
+      {"id": 315038, "kind": "Npc"},
+      {"id": 324023, "kind": "Npc"},
+      {"id": 15147, "kind": "Npc"}
+    ],
+    "placements": [
+      {"id": 1, "scene": 74, "serial": 1, "npc": 315038, "position": [418.807, 58.538, 326.782], "yaw": 0.0, "source": "server", "active": false},
+      {"id": 2, "scene": 74, "serial": 90002, "npc": 324023, "position": [416.71, 58.44, 326.8], "yaw": 3.56, "source": "server", "active": false, "test_only": true},
+      {"id": 3, "scene": 74, "serial": 90003, "npc": 15147, "position": [416.71, 58.43, 326.8], "yaw": 3.05, "source": "server", "active": true, "test_only": true}
+    ],
+    "items": [
+      {"id": 1, "name": "本地测试物品", "max_stack": 99, "test_only": true}
+    ]
+  }
+}

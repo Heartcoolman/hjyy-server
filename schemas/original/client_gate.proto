@@ -1,0 +1,75 @@
+syntax = "proto2";
+// Extracted from libGame.so @ 0x26b74fb (1916 bytes)
+package mobile.server;
+import "common.proto";
+
+message EncryptString {
+  required bytes encryptstr = 1;
+}
+
+message SessionSeed {
+  required int64 seed = 1;
+}
+
+message SessionKey {
+  required bytes random_padding_header = 1;
+  required bytes session_key = 2;
+  required int64 seed = 3;
+  required bytes random_padding_tail = 4;
+}
+
+service IGateService {
+  // method_index = 0
+  rpc seed_request(.mobile.server.Void) returns (.mobile.server.Void);
+  // method_index = 1
+  rpc session_key(.mobile.server.EncryptString) returns (.mobile.server.Void);
+  // method_index = 2
+  rpc connect_server(.mobile.server.ConnectServerRequest) returns (.mobile.server.Void);
+  // method_index = 3
+  rpc entity_message(.mobile.server.EntityMessage) returns (.mobile.server.Void);
+  // method_index = 4
+  rpc reg_md5_index(.mobile.server.Md5OrIndex) returns (.mobile.server.Void);
+  // method_index = 5
+  rpc update_pos_info(.mobile.server.ForwardPosInfo) returns (.mobile.server.Void);
+  // method_index = 6
+  rpc interest_entity(.mobile.server.InterestInfo) returns (.mobile.server.Void);
+  // method_index = 7
+  rpc traceroute(.mobile.server.TraceRoute) returns (.mobile.server.Void);
+}
+
+service IGateClient {
+  // method_index = 0
+  rpc seed_reply(.mobile.server.SessionSeed) returns (.mobile.server.Void);
+  // method_index = 1
+  rpc session_key_ok(.mobile.server.Void) returns (.mobile.server.Void);
+  // method_index = 2
+  rpc connect_reply(.mobile.server.ConnectServerReply) returns (.mobile.server.Void);
+  // method_index = 3
+  rpc create_entity(.mobile.server.EntityInfo) returns (.mobile.server.Void);
+  // method_index = 4
+  rpc destroy_entity(.mobile.server.EntityInfo) returns (.mobile.server.Void);
+  // method_index = 5
+  rpc entity_message(.mobile.server.EntityMessage) returns (.mobile.server.Void);
+  // method_index = 6
+  rpc chat_to_client(.mobile.server.OutBandInfo) returns (.mobile.server.Void);
+  // method_index = 7
+  rpc reg_md5_index(.mobile.server.Md5OrIndex) returns (.mobile.server.Void);
+  // method_index = 8
+  rpc update_aoi_info(.mobile.server.AoiInfo) returns (.mobile.server.Void);
+  // method_index = 9
+  rpc update_aoi_guid(.mobile.server.AoiGuid) returns (.mobile.server.Void);
+  // method_index = 10
+  rpc update_aoi_props(.mobile.server.AoiProp) returns (.mobile.server.Void);
+  // method_index = 11
+  rpc entity_method(.mobile.server.AreaMessage) returns (.mobile.server.Void);
+  // method_index = 12
+  rpc area_create_entity(.mobile.server.AreaCreateEntityMsg) returns (.mobile.server.Void);
+  // method_index = 13
+  rpc filter_entity_method(.mobile.server.AreaMessage) returns (.mobile.server.Void);
+  // method_index = 14
+  rpc set_space_data(.mobile.server.SpaceData) returns (.mobile.server.Void);
+  // method_index = 15
+  rpc traceroute(.mobile.server.TraceRoute) returns (.mobile.server.Void);
+  // method_index = 16
+  rpc ping(.mobile.server.Ping) returns (.mobile.server.Void);
+}

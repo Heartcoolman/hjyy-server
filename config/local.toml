@@ -1,0 +1,16 @@
+host = "127.0.0.1"
+port = 19001
+id_format = "raw"
+server_id = 1001
+revision = 1
+handshake_timeout = 10.0
+idle_timeout = 180.0
+max_frame = 4194304
+max_buffer = 16777216
+queue_limit = 256
+save_interval = 30.0
+# Synthetic local world only
+spaceno = 1
+spawn = [0.0, 0.0, 0.0]
+yaw = 0.0
+users = ["test_user_001", "test_user_002"]

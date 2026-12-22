@@ -1,0 +1,58 @@
+from generated import common_pb2 as pb
+from hjyy.entities import account, player_avatar
+from hjyy.protocol import rpc_router
+from hjyy.protocol.methods import GAME_SERVICE, parse
+from hjyy.protocol.prop_codec import decode_args
+from hjyy.protocol.rpc_index import lookup
+from hjyy.transport.framing import PASSTHROUGH, unpack_inner
+
+
+async def dispatch(session, method, payload):
+    if method != PASSTHROUGH:
+        if method in (0, 1, 2):
+            raise ValueError('Repeated handshake')
+        session.unknown('gate', method, len(payload))
+        return
+    idx, body = unpack_inner(payload, session.app.config.max_frame)
+    if idx == GAME_SERVICE['update_pos_info']:
+        await player_avatar.move(session, parse(pb.ForwardPosInfo, body))
+        return
+    if idx != GAME_SERVICE['entity_method']:
+        session.unknown('game', idx, len(body))
+        return
+    msg = parse(pb.AreaMessage, body)
+    if msg.type != pb.AreaMessage.MT_CLIENT_GAME or not session.entity.matches(msg):
+        raise ValueError('Wrong RPC direction or target')
+    index = msg.method.index
+    name = rpc_router.resolve(session.entity.kind, session.state, index)
+    args, kwargs = decode_args(msg.param)
+    if not name or not rpc_router.enabled(name, world=session.app.world is not None,
+                                          travel=session.app.config.travel_checks,
+                                          simulator=session.is_simulator):
+        session.unknown('entity', index, len(body), lookup(index), args, kwargs)
+        return
+    if kwargs or (msg.method.md5 and msg.method.md5 != name.encode()):
+        raise ValueError('Unexpected RPC signature')
+    rpc_router.validate_arity(name, args)
+    session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
+    if name == 'space_sync_not_download':
+        # Missing resources can cancel a pending visit. Never start a download.
+        missing, = args
+        if not isinstance(missing, list) or any(type(n) is not int for n in missing):
+            raise ValueError('Expected map number list')
+        world = session.app.world
+        player = world.players.get(session.entity.guid) if world else None
+        current = player.actor.body.spaceno if player else session.app.space.number
+        if world and session.app.config.travel_checks:
+            session.missing_maps = frozenset(world.tables.rows['scenes']).intersection(missing)
+        session.log('protocol', event='map_resources', missing_count=len(missing),
+                    current_map_missing=current in missing)
+        if current in missing:
+            session.app.gaps.record('resource', 'current_map', 'missing', session=session)
+            if player and player.travel:
+                async with player.lock:
+                    if player.actor.body.spaceno == current:
+                        await world.visits.failed(player, 'missing_resource')
+        return
+    handler = account if session.entity.kind == 'Account' else player_avatar
+    await handler.handle(session, name, args)

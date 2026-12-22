@@ -1,0 +1,158 @@
+"""Chat routing within the current local World. No out-of-band connections."""
+import asyncio
+from hashlib import sha256
+import sqlite3
+from uuid import uuid4
+
+from hjyy.sync.store import Conflict
+from .chat import TariffRejected, debit_world_chat, roster
+
+
+CHAT_METHODS = {
+    'chat_send_message': 1,
+    'chat_get_personal_chat_history': 2,
+    'chat_dec_personal_unread_num': 2,
+}
+LOCAL_CHAT_EVENT = 900003  # Python simulator only.
+DELIVERY_TIMEOUT = 2.0
+
+
+def _request_id(data):
+    """Only simulator requests have a defined retry key. Never use the UI's ID."""
+    if not isinstance(data, dict) or 'request_id' not in data:
+        return None
+    key = data['request_id']
+    if type(key) is int and 0 <= key < 2**63:
+        return key
+    if type(key) is bytes and 0 < len(key) <= 64:
+        key = key.decode('utf8')
+    if (type(key) is str and 0 < len(key) <= 64 and key.isprintable()
+            and key.strip() and len(key.encode('utf8')) <= 64):
+        return key
+    raise ValueError('invalid_request')
+
+
+async def _local_reply(session, name, *args):
+    if not session.is_simulator:
+        return
+    try:
+        async with asyncio.timeout(DELIVERY_TIMEOUT):
+            await session.reply(name, *args)
+    except (OSError, EOFError):
+        session.app.counters['chat_delivery_failed'] += 1
+
+
+async def _feedback(session, status, **fields):
+    if status != 'ok':
+        session.log('protocol', event='chat_rejected', reason=status)
+    await _local_reply(session, 'client_sync', LOCAL_CHAT_EVENT, dict(status=status, **fields))
+
+
+async def _personal(session, peers, name, args):
+    """History packing and unread events are unverified outside the simulator."""
+    if not session.is_simulator:
+        return
+    codec, chat = session.app.codec, session.app.world.chat
+    try:
+        target = codec.parse(args[0])
+    except ValueError:
+        return await _feedback(session, 'invalid_target')
+    if target == session.char.id:
+        return await _feedback(session, 'invalid_target')
+    value = args[1]
+    history = name == 'chat_get_personal_chat_history'
+    if type(value) is not int or not 0 <= value < 2**63:
+        return await _feedback(session, 'invalid_page' if history else 'invalid_count')
+    if history:
+        data = chat.history_payload(peers, session.session_id, target, codec, page=value)
+        await _local_reply(session, 'chat_do_event', dict(event=1, errcode=0, data=data))
+    else:
+        remaining = chat.read(peers, session.session_id, target, value)
+        await _feedback(session, 'ok', to_pid=codec.wire(target), unread=remaining)
+
+
+async def _deliver(world, result, recipient):
+    player = world.players.get(recipient.guid)
+    if player is None or player.session.session_id != recipient.session_id:
+        return
+    try:
+        async with asyncio.timeout(DELIVERY_TIMEOUT), player.lock:
+            if world.players.get(recipient.guid) is not player:
+                return
+            data = world.chat.payload(roster(world), result, recipient, world.app.codec)
+            if data is not None:
+                await player.session.reply('chat_rpc_receive_chat_message', data)
+                player.session.log('protocol', event='chat_delivered', channel=result.message.channel)
+    except (OSError, EOFError):
+        # Timeout, closed socket or backpressure affects only this recipient.
+        # A timed-out write may already be queued, so never replay it here.
+        world.app.counters['chat_delivery_failed'] += 1
+
+
+def _operation(key):
+    # Never store chat text or an incoming request string in the receipt log.
+    if key is None:
+        return 'chat.world.once.' + uuid4().hex
+    kind = 'int' if type(key) is int else 'text'
+    return f'chat.world.{kind}.' + sha256(str(key).encode('utf8')).hexdigest()
+
+
+async def handle(session, name, args):
+    world = session.app.world
+    if world is None or session.state != 'IN_GAME' or session.entity is None:
+        return
+    guid = session.entity.guid
+    owner = world.players.get(guid)
+    if owner is None or owner.session is not session:
+        return
+    epoch = owner.view.epoch
+    receipt = None
+    async with owner.lock:
+        if (world.players.get(guid) is not owner or owner.session is not session
+                or session.state != 'IN_GAME' or owner.view.epoch != epoch):
+            return
+        peers = roster(world)
+        char = session.char
+        sender = peers.get(char.id) if char else None
+        if not sender or sender.guid != guid or sender.session_id != session.session_id:
+            return await _feedback(session, 'not_online')
+        if name not in CHAT_METHODS or len(args) != CHAT_METHODS[name]:
+            return await _feedback(session, 'invalid_request')
+        if name != 'chat_send_message':
+            return await _personal(session, peers, name, args)
+        try:
+            key = _request_id(args[0]) if session.is_simulator else None
+        except ValueError:
+            return await _feedback(session, 'invalid_request')
+        tariff = getattr(world, 'chat_tariff', None)
+        result = world.chat.submit(peers, session.session_id, args[0], world.app.codec,
+                                   request_id=key, defer_world=tariff is not None)
+        if result.status != 'ok':
+            return await _feedback(session, result.status)
+        if tariff is not None and result.message.channel == 'world':
+            # SQLite checks the character-scoped receipt BEFORE the balance.
+            # An old receipt leaves the live revision unchanged, even after restart.
+            state = owner.actor.properties
+            before = state.revision
+            try:
+                receipt = await world.change_locked(
+                    owner, _operation(key), lambda draft: debit_world_chat(draft, tariff))
+            except TariffRejected as exc:
+                return await _feedback(session, str(exc))
+            except (sqlite3.Error, Conflict, OSError):
+                return await _feedback(session, 'storage_unavailable')
+            if state.revision == before:
+                return await _feedback(session, 'duplicate')
+            world.chat.accept(result.message, key)
+            session.log('protocol', event='world_chat_debited', revision=state.revision)
+        session.log('protocol', event='chat_accepted', channel=result.message.channel,
+                    recipients=len(result.recipients))
+    # Release the sender lock before acquiring any recipient lock, including
+    # the sender's own. Independent tasks keep a slow recipient out of the way.
+    await asyncio.gather(*(_deliver(world, result, p) for p in result.recipients))
+    if receipt is not None:
+        # A failed completion marker must never cause a second broadcast or debit.
+        try:
+            await world.app.db.delivered(receipt)
+        except (sqlite3.Error, OSError):
+            world.app.counters['chat_receipt_pending'] += 1

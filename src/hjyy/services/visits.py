@@ -1,0 +1,103 @@
+"""Short, reversible trips. The persistent character never leaves its home map."""
+from dataclasses import replace
+import time
+
+from hjyy.protocol.entity_id import new_id
+from .airborne import Airborne
+from .movement import Limits, MoveError, Travel, movement_delivery
+from .visibility import Actor
+
+ARRIVAL_TIMEOUT = 25.0
+
+
+class Visits:
+    def __init__(self, world):
+        self.world = world
+        home = world.app.space
+        self.home = home.number
+        self.instances = {home.number: home.id}
+
+    def routes(self, tables):
+        return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
+                for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
+
+    def _destination(self, player, dest):
+        world, session = self.world, player.session
+        if (not player.travel or session.state != 'IN_GAME'
+                or world.players.get(player.actor.guid) is not player):
+            raise MoveError('visits_unavailable')
+        source = player.actor.body.spaceno
+        if source == dest:
+            raise MoveError('already_here')
+        if dest == self.home:
+            # session.char is reserved throughout. Periodic saves and teardown
+            # persist that same object's last safe pose, never guest coordinates.
+            return session.char, world.limits
+        if player.pending:
+            raise MoveError('awaiting_arrival')
+        if source != self.home or dest not in self.routes(world.tables):
+            raise MoveError('unknown_route')
+        if dest in session.missing_maps:
+            raise MoveError('map_unavailable')
+        scene = world.tables.get('scenes', dest)
+        limits = Limits.from_row(world.tables.get('movement', dest))
+        return replace(session.char, spaceno=dest, position=scene['spawn'], yaw=scene['yaw']), limits
+
+    async def change(self, player, dest, *, reason='console'):
+        """The caller holds the player lock, including through the ordered send."""
+        if type(dest) is not int:
+            raise MoveError('unknown_route')
+        body, limits = self._destination(player, dest)
+        limits.destination(body.position, body.yaw)
+        actor, session, world = player.actor, player.session, self.world
+        source = actor.body.spaceno
+        if dest not in self.instances:
+            self.instances[dest] = new_id()
+        space_id = world.app.codec.wire(self.instances[dest])
+        batch = [session.entity.rpc('on_teleport_out', dest),
+                 session.entity.rpc('on_teleport_in', dest, space_id,
+                                    list(map(float, body.position)), float(body.yaw))]
+        async with movement_delivery(session):
+            await player.view.depart(next(world.epochs))
+            await session.conn.send_batch(batch)
+        if session.state != 'IN_GAME' or world.players.get(actor.guid) is not player:
+            raise MoveError('expired_player')
+        now = time.monotonic()
+        player.air.cancel(player, now)
+        player.air = Airborne()  # A late-height guard only makes sense in its original scene.
+        replacement = Actor(actor.entity, actor.properties, body)
+        replacement.stop_run(now, landing=True)
+        player.view.owner.actor = replacement
+        player.view.owner.motion = replacement.motion(now)
+        player.view.owner.action_cursor = replacement.activity.seq
+        player.travel = Travel.start(limits, now)
+        player.return_unconfirmed = False
+        player.arrival_deadline = now + ARRIVAL_TIMEOUT
+        session.last_move_stamp = None
+        session.log('protocol', event='map_change', source=source, dest=dest, cause=reason,
+                    epoch=player.view.epoch, position=body.position, yaw=body.yaw)
+        return dict(source=source, destination=dest, waiting_for_position=True)
+
+    async def failed(self, player, reason):
+        """At most one automatic return. Never start a second trip in a loop."""
+        if not player.travel or not player.arrival_deadline:
+            return
+        if player.actor.body.spaceno != self.home:
+            await self.change(player, self.home, reason=reason)
+        else:
+            # A duplicate failure may still refer to the away scene. One
+            # home correction is enough. Only a good sample can make the
+            # avatar visible again or permit another outbound trip.
+            player.arrival_deadline = 0.0
+            player.return_unconfirmed = True
+            body = player.session.char
+            async with movement_delivery(player.session):
+                await player.session.reply('on_transform_updated', list(body.position), body.yaw)
+            player.session.log('protocol', event='map_return_unconfirmed', cause=reason)
+
+    def landed(self, player):
+        player.arrival_deadline = 0.0
+        player.return_unconfirmed = False
+        body = player.actor.body
+        player.session.log('protocol', event='map_arrival', scene=body.spaceno,
+                           position=body.position, yaw=body.yaw, epoch=player.view.epoch)

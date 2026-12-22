@@ -1,0 +1,101 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.emulator_report import report, world_report
+
+
+class EmulatorReport(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.logs = Path(temporary.name)
+        for name in ('sessions.jsonl', 'protocol.jsonl', 'unknown_rpc.jsonl', 'errors.log'):
+            (self.logs / name).touch()
+
+    def write(self, filename, **data):
+        with (self.logs / filename).open('a') as out:
+            print(json.dumps({'session_id': 'a', **data}), file=out)
+
+    def test_empty_or_unknown_session(self):
+        with self.assertRaises(ValueError):
+            report(self.logs)
+        self.write('sessions.jsonl', state='WAIT_LOGIN', timestamp=0)
+        with self.assertRaises(ValueError):
+            report(self.logs, 'missing')
+
+    def test_world_report_checks_sequences_and_uses_only_matching_rows(self):
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=3)
+        self.write('unknown_rpc.jsonl', channel='entity', entity_type='PlayerAvatar',
+                   rpc_index=5, occurrence_count=2, rpc_name='rpc_demo', arguments=['NOT_PUBLIC'])
+        self.write('protocol.jsonl', event='unhandled_totals', state='CLOSED',
+                   methods=[['entity', 'PlayerAvatar', 5, 3]])
+        self.write('gaps.jsonl', category='table', subject='items.9', reason='missing')
+        self.write('gaps.jsonl', category='rpc', subject='test', reason='unresolved')
+        row = dict(epoch=1, observer=3, target=8, kind='Npc', template=15147, placement=3)
+        self.write('world.jsonl.1', event='create', **row)
+        self.write('world.jsonl', event='leave', session_id='b', **row)
+        self.write('world.jsonl', event='create', **row)
+        self.write('world.jsonl', event='remove', **row)
+        self.write('world.jsonl', event='update', fields=['attr.HP'], **row)
+        result = world_report(self.logs)
+        self.assertNotIn('NOT_PUBLIC', json.dumps(result))
+        self.assertEqual(result['unhandled'][0]['calls_at_least'], 3)
+        self.assertEqual(result['unresolved_methods'], 0)
+        self.assertEqual(len(result['non_rpc_gaps']), 1)
+        self.assertEqual(result['world']['changed_fields'], {'attr.HP': 1})
+        self.assertEqual(result['world']['sequence_issues'],
+                         ['duplicate_create', 'update_without_create'])
+
+    def test_rotated_records_stay_separate_from_later_failure(self):
+        self.write('sessions.jsonl.1', state='IN_GAME', timestamp=40)
+        self.write('sessions.jsonl', state='CLOSED', timestamp=125)
+        self.write('sessions.jsonl', session_id='b', state='WAIT_VERSION', timestamp=130)
+        self.write('errors.log', session_id='b', event='reject')
+        self.write('protocol.jsonl.1', state='IN_GAME', event='receive',
+                   timestamp=41, rpc_name='avatar_heart_bit')
+        self.write('protocol.jsonl', state='IN_GAME', event='accepted_move', count=8)
+        self.write('protocol.jsonl', state='IN_GAME', event='map_resources',
+                   missing_count=1, current_map_missing=True)
+        for count in (1, 2, 4):
+            self.write('unknown_rpc.jsonl', channel='entity', entity_type='PlayerAvatar',
+                       rpc_index=123, occurrence_count=count, arguments=['PRIVATE-TEST'])
+        latest = report(self.logs)
+        self.assertEqual(latest['session_id'], 'b')
+        self.assertEqual(latest['server_errors'], 1)
+        self.assertEqual(latest['heartbeat_seconds'], [])
+        previous = report(self.logs, 'a')
+        self.assertEqual(previous['states'], ['IN_GAME', 'CLOSED'])
+        self.assertEqual(previous['server_errors'], 0)
+        self.assertEqual(previous['heartbeat_seconds'], [1])
+        self.assertEqual(previous['accepted_moves_at_least'], 8)
+        self.assertTrue(previous['map_reports'][0]['current_map_missing'])
+        self.assertEqual(previous['unhandled_methods'], 1)
+        self.assertNotIn('PRIVATE-TEST', json.dumps(previous))
+
+    def test_peer_view_distinguishes_missing_speed_stop_and_private_fields(self):
+        self.write('sessions.jsonl', state='IN_GAME', timestamp=3)
+        self.write('protocol.jsonl', event='receive', state='IN_GAME', timestamp=5,
+                   rpc_name='rpc_stop_run')
+        self.write('protocol.jsonl', event='movement_total', state='CLOSED',
+                   accepted=5, entity=3, simulated=False)
+        row = dict(epoch=1, observer=3, target=7, kind='Avatar')
+        self.write('world.jsonl', event='create', **row, fields=[
+            'base.nickname', 'base.level', 'base.body_type', 'base.school',
+            'equip_views.hide_weapon'], alive_marker=True, motion=[1, 2, 3, 0, 0])
+        for speed in (None, 0, 0):
+            self.write('world.jsonl', event='position', **row, motion=[2, 2, 3, 1, speed])
+        self.write('world.jsonl', event='update', **row, fields=['base.level'])
+        self.write('world.jsonl', event='update', **row, fields=['attr.HP'])
+        self.write('world.jsonl', event='remove', **row)
+        self.write('world.jsonl', event='position', **row, motion=[4, 2, 3, 1, 0])
+        self.write('gaps.jsonl', category='rpc', subject='test', reason='unknown')
+        result = world_report(self.logs)
+        self.assertEqual((result['accepted_moves'], result['run_stop_requests']), (5, 1))
+        self.assertIs(result['simulated'], False)
+        peer = result['world']['peers'][7]
+        self.assertEqual(peer['field_issues'], ['unexpected_update'])
+        self.assertEqual(peer['updates'], ['base.level'])
+        self.assertEqual((peer['omitted_speeds'], peer['stop_frames'], peer['turns']), (1, 1, 1))
+        self.assertEqual(result['world']['sequence_issues'], ['position_without_create'])
