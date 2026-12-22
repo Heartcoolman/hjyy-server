@@ -427,6 +427,48 @@
         "sha256": "4c9f036283606598eb3dc8e8a756b99e2117e35c3b04318c2ff2fd71515168fe",
         "file_sha256": "030452feec313f9620951d1474cb5bc71751bc637eee44eca6db2ef696a88b97"
       }
+    },
+    "tw-typed-local-npc": {
+      "local_npc_with_task": {
+        "source_ref": "hexm/client/data/local_npc_with_task.py (e1/e1ca3a6ca78edd324eea6840ca079e12)",
+        "key_type": "int",
+        "row_count": 5606,
+        "col_count": 1,
+        "bytes": 315397,
+        "sha256": "5b88e30b45366f8680cfa982515175b68bd977e311f44aa637bf74097b75d766",
+        "file_sha256": "726ffb72e8f8994efc52fa2083a6d9582faeef165e93a426c2d6e40943bbd2f0",
+        "source": "pyc_static:tagged"
+      },
+      "task_hide_npcs": {
+        "source_ref": "hexm/client/data/task_hide_npcs.py (2f/2f768639b9a01e4a4f6a6e9f8c513268)",
+        "key_type": "int",
+        "row_count": 757,
+        "col_count": 1,
+        "bytes": 59019,
+        "sha256": "5055cd051a87552978739357f9d53ba65a671a814ea00d80058ba0168545bbec",
+        "file_sha256": "0ad271c9270f084dee6978664f6a131564683a987f95a296dd14d91a1ab9a547",
+        "source": "pyc_static:tagged"
+      },
+      "task_show_npcs": {
+        "source_ref": "hexm/client/data/task_show_npcs.py (69/69d0548a4e30cc941ae91ddafd2eb292)",
+        "key_type": "int",
+        "row_count": 760,
+        "col_count": 1,
+        "bytes": 58785,
+        "sha256": "53e78e9cb90241f2e601f7f0ac0e0dc4557fc0b258702f7f84e1fb90318f7cf6",
+        "file_sha256": "0b67ac15ddb5ac91a3ba4ab19362fd9a624ff0738efeb9d77977783d35357af8",
+        "source": "pyc_static:tagged"
+      },
+      "task_delete_npcs": {
+        "source_ref": "hexm/client/data/task_delete_npcs.py (1e/1e3804e3f607e3e00aefd1d991674dce)",
+        "key_type": "int",
+        "row_count": 740,
+        "col_count": 1,
+        "bytes": 57736,
+        "sha256": "4dcd39f3dae0912adc376d2f464d8aa63150a698dfcf36eeed721ffb8906edc9",
+        "file_sha256": "04320f0fd661e4f40e5ec146af189db4c7654f0821c61ee562600cb00076b3b7",
+        "source": "pyc_static:tagged"
+      }
     }
   }
 }

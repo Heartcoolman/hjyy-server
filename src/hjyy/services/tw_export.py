@@ -27,13 +27,16 @@ RIDING = ROOT / 'runtime/HJYY-Dev/tw-typed-riding'
 DYES = ROOT / 'runtime/HJYY-Dev/tw-typed-dyes'
 CHAPTER = ROOT / 'runtime/HJYY-Dev/tw-typed-chapter'
 DIALOGS = ROOT / 'runtime/HJYY-Dev/tw-typed-dialogs'
+LOCAL_NPC = ROOT / 'runtime/HJYY-Dev/tw-typed-local-npc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
                RIDING: 1,
                DYES: 4,
                CHAPTER: 4,
-               DIALOGS: 4}
+               DIALOGS: 4,
+               LOCAL_NPC: 4}
+SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',)}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
@@ -79,13 +82,13 @@ def supplement_lock():
         for name, item in members.items():
             if name in seen:
                 raise TableError(name, reason='duplicate_table_source')
-            script = folder == JUEXUE
+            script = folder in SCRIPT_KEYS
             source = 'pyc_static:tagged' if script else 'bin_table'
             location = (r'hexm/client/data/' + re.escape(name) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
                         if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
                     or item.get('source', 'bin_table') != source
-                    or item.get('key_type') not in (('tuple',) if script else ('str', 'int'))
+                    or item.get('key_type') not in SCRIPT_KEYS.get(folder, ('str', 'int'))
                     or type(item.get('source_ref')) is not str
                     or not re.fullmatch(location, item['source_ref'])
                     or not all(_integer(item.get(k)) for k in ('bytes', 'row_count', 'col_count'))
