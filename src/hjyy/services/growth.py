@@ -15,6 +15,7 @@ CANNOT_ENHANCE, LEVEL_TOO_LOW, LACK_EXP = 10104, 10105, 10106
 def check_tables(tw):
     graphs()
     for name in ('school_attrs', 'avatar_attrs', 'avatar_rebirth_attrs', 'equip_attr_name',
+                 'equip_enhance_exp', 'equip_enhance_limit', 'stuff_subtype_map',
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
                  'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp'):

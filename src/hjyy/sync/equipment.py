@@ -18,7 +18,7 @@ _FLAGS = PRIVATE | KEEP
 # avatar/equips.Equip:40, avatar/stuffs.EquipStuff:424, avatar/stuff_base:14.
 _ITEM = Rule(dict, _FLAGS, children={
     **{key: Rule(int, _FLAGS) for key in ('No', 'index', 'bind', 'durability', 'durability_max',
-                                         'base_attr_initialized')},
+                                         'base_attr_initialized', 'power', 'enhance_level')},
     'BASE_ATTR': Rule(dict, _FLAGS, children={
         **{k: Rule(int, _FLAGS) for k in ATTRS},
         **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},
