@@ -15,10 +15,13 @@ HIT_RE_RATE HIT_RATE_UP HIT_RE_RATE_UP CRI_RATE_UP CRI_RE_RATE_UP P_DMG_RATE_UP 
 P_DMG_RATE_RE M_DMG_RATE_RE PVP_DMG_RATE_UP PVP_DMG_RATE_RE DMG_DC DMG_WX
 """.split())
 _FLAGS = PRIVATE | KEEP
+_REFINE = Rule(dict, _FLAGS, keys=(int,), item=Rule(list, _FLAGS, item=Rule(int, _FLAGS)))
 # avatar/equips.Equip:40, avatar/stuffs.EquipStuff:424, avatar/stuff_base:14.
 _ITEM = Rule(dict, _FLAGS, children={
     **{key: Rule(int, _FLAGS) for key in ('No', 'index', 'bind', 'durability', 'durability_max',
-                                         'base_attr_initialized', 'power', 'enhance_level')},
+                                         'base_attr_initialized', 'power', 'enhance_level',
+                                         'limit_refine_count', 'limit_refine_last_ts')},
+    'refine_info': _REFINE, 'refine_info_new': _REFINE,
     'BASE_ATTR': Rule(dict, _FLAGS, children={
         **{k: Rule(int, _FLAGS) for k in ATTRS},
         **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},
