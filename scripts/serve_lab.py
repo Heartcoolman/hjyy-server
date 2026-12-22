@@ -62,7 +62,8 @@ async def interact(console, done):
         done.set()
 
 
-def lab_config(lab, pair, *, travel=False, tour=False, catalog=False):
+def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False):
+    catalog = catalog or catalog_copy
     if sum((pair, travel, tour, catalog)) > 1:
         raise ValueError('同时只能选择一个实验库')
     template = Config.load(lab / 'emulator.toml', lab / 'server')
@@ -82,6 +83,11 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False):
                    (combined, movement.database) if tour else
                    (movement, dual.database) if travel else
                    (dual, single.database) if pair else (single, template.database))
+    if catalog_copy:
+        if not trial.database.is_file() or trial.database.resolve() != trial.database:
+            raise ValueError('缺少独立的实表实验库')
+        source = trial.database
+        cfg = replace(trial, runtime=Path(tempfile.mkdtemp(dir=lab, prefix='catalog-copy-')))
     protected = {lab.parent / 'data/hjyy.sqlite3', template.database,
                  single.database, dual.database, movement.database, combined.database,
                  trial.database} - {cfg.database}
@@ -92,9 +98,13 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False):
     return cfg, keys
 
 
-async def main(pair=False, *, travel=False, tour=False, catalog=False):
+async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_copy=False):
     os.umask(0o077)
-    cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog)
+    cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog,
+                           catalog_copy=catalog_copy)
+    if catalog_copy:
+        print('本轮独立实验目录', cfg.runtime, flush=True)
+        catalog = True
     done = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, done.set)
@@ -120,5 +130,7 @@ if __name__ == '__main__':
     mode.add_argument('--travel', action='store_true', help='在独立数据库里验证同图定位和移动速度')
     mode.add_argument('--tour', action='store_true', help='从定位服复制独立存档，整批验证双人游玩')
     mode.add_argument('--catalog', action='store_true', help='独立双人实验库，使用台服实表验证物品、聊天、场景和任务')
+    mode.add_argument('--catalog-copy', action='store_true', help='从实表实验库建立新副本，存档和日志均独立保留')
     options = parser.parse_args()
-    asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog))
+    asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
+                     catalog_copy=options.catalog_copy))

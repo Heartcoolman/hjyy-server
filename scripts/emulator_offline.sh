@@ -91,6 +91,7 @@ check_listener() {
            $command == *" $root/scripts/serve_lab.py --travel" || $command == *" scripts/serve_lab.py --travel" ||
            $command == *" $root/scripts/serve_lab.py --tour" || $command == *" scripts/serve_lab.py --tour" ||
            $command == *" $root/scripts/serve_lab.py --catalog" || $command == *" scripts/serve_lab.py --catalog" ||
+           $command == *" $root/scripts/serve_lab.py --catalog-copy" || $command == *" scripts/serve_lab.py --catalog-copy" ||
            $command == *" -B -m tests.visit_timeout_lab" ]] || fail '请启动双人、定位、综合或数据核对实验服。'
     fi
     [[ $(/usr/sbin/lsof -a -p "$pid" -d cwd -Fn | sed -n 's/^n//p') == "$root" ]] || fail '服务端工作目录不符。'

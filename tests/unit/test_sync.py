@@ -24,6 +24,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(root.project(data, View.OWNER), {'owner': {'field': 2}, 'list': [3]})
         self.assertEqual(root.project(data, View.OBSERVER), {})
         self.assertEqual(root.project(data, View.STORE), {'save': 11, 'secret': 12})
+        props = Properties(1, root, 1, data)
+        props.snapshot_root('owner', View.OWNER).clear()
+        self.assertEqual(props.snapshot_root('owner', View.OWNER), data['owner'])
+        with self.assertRaises(KeyError):
+            props.snapshot_root('owner', View.OBSERVER)
         with self.assertRaises(ValueError):
             root.project(data, 'owner')
 

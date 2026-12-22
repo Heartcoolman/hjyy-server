@@ -47,6 +47,10 @@ class Properties:
     def snapshot(self, view: View) -> dict:
         return deepcopy(self._project(view))
 
+    def snapshot_root(self, name: str, view: View):
+        """Read one visible root on movement ticks without copying the whole inventory."""
+        return deepcopy(self._project(view)[name])
+
     def has_root(self, name: str) -> bool:
         """Check a feature switch without copying the document on every world tick."""
         return name in self._state

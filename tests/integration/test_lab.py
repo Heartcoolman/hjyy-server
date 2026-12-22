@@ -161,6 +161,23 @@ class LabDatabase(unittest.TestCase):
             with closing(sqlite3.connect(config.database)) as db:
                 self.assertEqual(db.execute('SELECT n FROM counter').fetchone(), (value,))
 
+    def test_catalog_copy_keeps_each_run_and_original_separate(self):
+        lab = self.lab()
+        with self.assertRaises(ValueError):
+            lab_config(lab, False, catalog_copy=True)
+        src = lab / 'catalog-server/data/hjyy.sqlite3'
+        seed(self.source.resolve(), src)
+        original = src.read_bytes()
+        first, _ = lab_config(lab, False, catalog_copy=True)
+        self.assertTrue(first.catalog_items and first.share_avatars)
+        with closing(sqlite3.connect(first.database)) as db, db:
+            db.execute('UPDATE counter SET n=11')
+        second, _ = lab_config(lab, False, catalog_copy=True)
+        self.assertNotEqual(first.runtime, second.runtime)
+        with closing(sqlite3.connect(second.database)) as db:
+            self.assertEqual(db.execute('SELECT n FROM counter').fetchone(), (7,))
+        self.assertEqual(src.read_bytes(), original)
+
     def test_pair_refuses_existing_lab_and_daily_save_aliases(self):
         lab = self.lab()
         solo, _ = lab_config(lab, False)
