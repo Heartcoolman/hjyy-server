@@ -16,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import adventure, task_collection
+from . import adventure, friends, task_collection
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
@@ -54,6 +54,7 @@ class Player:
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     glider: tuple[str, int, bytes | None] | None = None  # task instance, scene epoch, client cutscene ID
     roof: Flight | None = None
+    friends_ready: bool = False
 
     @property
     def actor(self):
@@ -88,6 +89,7 @@ class World:
         self.epochs = count(1)
         self.visits = Visits(self)
         self.chat = None
+        self.friends_lock = asyncio.Lock()
         self._reload_lock = asyncio.Lock()
         self.tables = None
         self._wardrobe = None
@@ -482,6 +484,8 @@ class World:
         player.task.cancel()
         await asyncio.gather(player.task, return_exceptions=True)
         player.view.release()
+        if self.app.config.catalog_items:
+            await friends.offline(self, player)
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
             if self.app.config.catalog_items:

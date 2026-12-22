@@ -2,7 +2,7 @@
 import time
 
 from hjyy.entities.player_avatar import correct
-from hjyy.services import chapter
+from hjyy.services import chapter, friends
 from .registry import Method
 
 
@@ -19,6 +19,8 @@ async def loading(session, name, args):
             if session.app.config.auto_chapter:
                 await chapter.recover_locked(world, player)
                 await chapter.begin_locked(world, player)
+        if session.app.config.catalog_items and not player.friends_ready:
+            await friends.online(world, player)
 
 
 async def failure(session, name, args):

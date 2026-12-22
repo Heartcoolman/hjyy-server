@@ -1,20 +1,6 @@
 """Private conversations. Every operation runs on the existing SQLite worker."""
-from hjyy.services.chat_contract import (
-    FRIENDS, FRIEND_OK, BLACKLIST_FULL, NOT_BLOCKED, ALREADY_BLOCKED, PAGE_SIZE,
-)
-
-
-def profiles(db, host, ids):
-    # CommonPopPlayerInfo._query_player_info_callback:1046 and friend_util:264.
-    # Never fetch account, position, appearance, balances or inventory here.
-    rows = {}
-    for pid in ids:
-        row = db.execute('''SELECT nickname,level,school,body_type,server_id AS server_hostnum
-                            FROM avatars WHERE id=? AND server_id=? AND remove_ts=0''',
-                         (pid, host)).fetchone()
-        if row:
-            rows[pid] = dict(row)
-    return rows
+from hjyy.services.chat_contract import FRIENDS, PAGE_SIZE
+from .friends import are_friends, pending, profiles
 
 
 def snapshot(db, pid):
@@ -25,7 +11,7 @@ def snapshot(db, pid):
         (pid, FRIENDS['contact_limit']))]
     unread = dict(db.execute('''SELECT sender,count(*) FROM chat_messages
         WHERE target=? AND unread=1 GROUP BY sender''', (pid,)))
-    return blocked, recent[::-1], unread
+    return blocked, recent[::-1], unread, pending(db, pid)
 
 
 def _touch(db, pid, peer):
@@ -34,22 +20,13 @@ def _touch(db, pid, peer):
         ON CONFLICT(owner,peer) DO UPDATE SET recent=excluded.recent''', (pid, peer, pid))
 
 
-def contact(db, host, pid, peer, block):
-    if pid == peer or not profiles(db, host, (peer,)):
+def remember(db, host, pid, peer):
+    base = profiles(db, host, (peer,)).get(peer)
+    if pid == peer or not base:
         return None
     with db:
-        if block is None:
-            _touch(db, pid, peer)
-            return FRIEND_OK
-        blocked = [r[0] for r in db.execute(
-            'SELECT peer FROM chat_contacts WHERE owner=? AND blocked=1', (pid,))]
-        if block and len(blocked) >= FRIENDS['blacklist_limit']:
-            return BLACKLIST_FULL
-        if block == (peer in blocked):
-            return ALREADY_BLOCKED if block else NOT_BLOCKED
-        db.execute('''INSERT INTO chat_contacts(owner,peer,blocked) VALUES(?,?,?)
-            ON CONFLICT(owner,peer) DO UPDATE SET blocked=excluded.blocked''', (pid, peer, block))
-        return FRIEND_OK
+        _touch(db, pid, peer)
+        return base
 
 
 def post(db, host, message, key, now_ms):
@@ -65,8 +42,9 @@ def post(db, host, message, key, now_ms):
         if key is not None and db.execute(
                 'SELECT 1 FROM chat_messages WHERE sender=? AND request_key=?', (pid, key)).fetchone():
             return 'duplicate'
-        # friends[1] HD/bin_table/index125#40. This world has no confirmed friendships.
-        if sender.level < FRIENDS['stranger_send_message_lv_limit']:
+        # friends[1] HD/bin_table/index125#40. Only the accepted pair bypasses this gate.
+        if (sender.level < FRIENDS['stranger_send_message_lv_limit']
+                and not are_friends(db, pid, peer)):
             return 'level_required'
         # ChatManager.get_chat_channel_cd:758 returns 0 for normal private
         # text, including mail queued while the recipient is disconnected.
