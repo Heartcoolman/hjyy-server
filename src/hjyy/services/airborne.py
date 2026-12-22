@@ -25,6 +25,10 @@ def _near_ground(origin, pos):
 @dataclass(slots=True)
 class Airborne:
     deadline: float = 0.0
+    jump_state: int = 0
+    on_land: bool = True
+    speed_limit: float | None = None
+    glide_until: float = 0.0
     _ground: Character | None = None
     _flight: Character | None = None
     _ended: bool = False
@@ -54,10 +58,14 @@ class Airborne:
                 and not _near_ground(player.actor.body.position, xyz)):
             raise MoveError('stale_airborne_position')
 
-    def land(self, player, now):
+    def land(self, player, now, *, stationary=False):
         """An end event may precede or follow the final movement samples."""
         if not self.active:
             return False
+        if stationary and not self._lifted and self._flight.position == self._ground.position:
+            # A complete action with no displacement never promotes a new pose.
+            self._restore(player, now)
+            return True
         self._ended = True
         return self._settle(player, now)
 

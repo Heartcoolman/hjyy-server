@@ -1,9 +1,10 @@
 """M1 schemas shared by persistent commands, creation and scoped root updates."""
+from dataclasses import replace
 import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import equipment
+from . import equipment, mobility
 from .delta import Op
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
@@ -73,6 +74,15 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
             for name in ('No', 'wrap_count', 'index', 'remain_use_times')
         })),
 })
+CATALOG = replace(LIVE, children={
+    **LIVE.children,
+    **mobility.ROOTS,
+    'attr': Rule(dict, PUBLIC | KEEP, children={
+        **LIVE.children['attr'].children,
+        'QINGGONG_VALUE': Rule(int, PUBLIC | KEEP),
+        **mobility.SPEEDS,
+    }),
+})
 NPC = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
     'base': Rule(dict, PUBLIC, children={'GraphParameters': Rule(dict, PUBLIC)}),
@@ -106,9 +116,9 @@ def _validate(rule, value, path=()):
             raise FieldError(path, 'range') from None
 
 
-def validate_live(data):
-    _validate(LIVE, data)
-    for field in LIVE.children:
+def validate_live(data, schema=LIVE):
+    _validate(schema, data)
+    for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 equipment.BAG, equipment.WORN):
@@ -129,7 +139,7 @@ def validate_live(data):
     if 'jump' in data or 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})
-        if (jump.keys() != LIVE.children['jump'].children.keys()
+        if (jump.keys() != schema.children['jump'].children.keys()
                 or not 0 < cap < 2**31 or not 0 <= jump['JP'] <= cap):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
@@ -146,7 +156,7 @@ def validate_live(data):
                     or 'capacity' in bag and not 1 <= entry.get('index', 0) <= bag['capacity']):
                 raise FieldError((root, key), 'invalid_stack')
     # Reject key collisions and unencodable values before a transaction commits.
-    assignments(owner_fields(LIVE.project(data, View.OWNER)))
+    assignments(owner_fields(schema.project(data, View.OWNER)))
 
 
 def defaults(char, guid, server_id, *, stamina=None):
@@ -165,7 +175,16 @@ def peer_creation(state, batch, position):
     A static 1/1 is a presentation flag. Never read, store or subscribe to
     the character's real health for an observer (including on a rejoin).
     """
-    if state.schema is not LIVE or batch.audience.view is not View.OBSERVER:
+    if batch.audience.view is not View.OBSERVER:
+        raise ValueError('Expected a nearby Avatar')
+    if state.schema is CATALOG:
+        state.check_pending(batch)
+        props = pb.AoiProp(guid=state.guid, pos=position)
+        fields = outfit_fields(batch.snapshot)
+        attrs = dict(fields['attr'], HP=1, HP_MAX=1)
+        props.props.extend(assignments(dict(fields, attr=attrs)))
+        return props
+    if state.schema is not LIVE:
         raise ValueError('Expected a nearby Avatar')
     props = creation_props(state, batch, position=position)
     if 'attr' in batch.snapshot:

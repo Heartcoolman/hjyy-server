@@ -5,6 +5,10 @@ from .protocol import read_area_fields, require
 NOTICES = {8: pb.AoiInfo, 9: pb.AoiGuid, 10: pb.AoiProp, 12: pb.AreaCreateEntityMsg}
 PUBLIC = {'base': {'nickname', 'level', 'school', 'body_type'},
           'equip_views': {'hide_weapon'}}
+MOBILITY = {'jump': {'InWater', 'InDeepWater'},
+            'mount': {'is_riding', 'used_mount', 'is_flying', 'riding_mode'},
+            'mounts_data': {'has_mounts', 'dress_mount', 'dress_mounts'}}
+SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST', 'QINGGONG_VALUE'}
 
 
 def worn_views(views):
@@ -59,12 +63,36 @@ def public_fields(items, *, initial, outfit=None):
             fields.add('equip_views.' + apply_outfit(outfit, item))
             continue
         key, value = next(iter(read_area_fields([item]).items()))
+        if len(path) == 2 and path[0] == 'mounts_data' and path[1] in ('has_mounts', 'dress_mounts'):
+            require(not initial and type(key) is int and type(value) is int, 'bad public mount entry')
+            fields.add('.'.join(path))
+            continue
         if path:
             require(not initial and len(path) == 1, 'unexpected peer field path')
             root, leaves = path[0], {key: value}
         else:
             root, leaves = key, value
+        if root in MOBILITY:
+            require(type(leaves) is dict and leaves.keys() <= MOBILITY[root], 'private mobility field')
+            if initial:
+                require(leaves.keys() == MOBILITY[root], 'missing mobility field')
+            for field, entry in leaves.items():
+                if type(entry) is dict:
+                    require(root == 'mounts_data' and field in ('has_mounts', 'dress_mounts')
+                            and all(type(k) is type(v) is int for k, v in entry.items()),
+                            'unexpected mount map')
+                else:
+                    require(type(entry) is (bytes if field == 'used_mount' else int),
+                            'bad public movement value')
+            fields.update(root + '.' + f for f in leaves)
+            continue
         if root == 'attr':
+            if set(leaves) & SPEEDS:
+                speeds = {field: leaves.pop(field) for field in set(leaves) & SPEEDS}
+                require(not initial or speeds.keys() == SPEEDS, 'missing public speed')
+                fields.update('attr.' + f for f in speeds)
+                if not initial and not leaves:
+                    continue
             require(initial and not path and leaves == {'HP': 1, 'HP_MAX': 1},
                     'actual health on a public connection')
             require('alive' not in fields, 'duplicate alive marker')
@@ -87,7 +115,9 @@ def public_fields(items, *, initial, outfit=None):
     if outfit is not None:
         catalog_views(outfit)
     if initial:
-        require(fields - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
+        motion = {a + '.' + b for a in MOBILITY for b in MOBILITY[a]} | {'attr.' + f for f in SPEEDS}
+        require(not fields & motion or motion <= fields, 'partial mobility fields')
+        require(fields - motion - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
                 {'alive'} | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
     return sorted(fields)

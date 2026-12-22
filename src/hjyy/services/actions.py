@@ -1,4 +1,4 @@
-"""Validate movement signals and publish bounded, simulator-only action cues."""
+"""Validate TW movement notices and preserve the older simulator experiment."""
 from collections import deque
 import math
 import time
@@ -119,6 +119,9 @@ async def notice(session, name, args):
             return
         session.log('protocol', event='action_notice', rpc_name=name,
                     scene=player.actor.body.spaceno, epoch=player.view.epoch, **fields)
+        if session.app.config.catalog_items:
+            from .qinggong import handle_locked
+            return await handle_locked(world, player, name, args)
         if name == ROLL_COST:
             session.app.gaps.record('action', name, 'cost_not_applied', session=session)
         if name != JUMP:

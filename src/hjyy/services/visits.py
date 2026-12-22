@@ -3,6 +3,7 @@ from dataclasses import replace
 import time
 
 from hjyy.protocol.entity_id import new_id
+from . import mounts, qinggong
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .visibility import Actor
@@ -57,6 +58,12 @@ class Visits:
         batch = [session.entity.rpc('on_teleport_out', dest),
                  session.entity.rpc('on_teleport_in', dest, space_id,
                                     list(map(float, body.position)), float(body.yaw))]
+        if world.app.config.catalog_items:
+            await qinggong.tick_locked(world, player, time.monotonic(), interrupted=True, reset_water=True)
+            if world.tw.get('scene_info', dest).get('fb_riding'):
+                await mounts.dismount_locked(world, player)
+            else:
+                await mounts.check_ground_locked(world, player)
         async with movement_delivery(session):
             await player.view.depart(next(world.epochs))
             await session.conn.send_batch(batch)

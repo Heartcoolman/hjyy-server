@@ -10,3 +10,9 @@
 - `MountService:100,110,227,254` 定义上下马、选装和模式请求。`mount_consts` 定义陆地 1、水上 2、飞行 3。`RideMainPlayer.can_ride` 检查 `scene_info.fb_riding`。上马失败时 `common/errcode.py` 的 34001、34010、34011 分别表示无坐骑、状态禁止、场景禁止。
 - `other_avatar/equip_views.py:Mounts` 的 has_mounts、dress_mount、dress_mounts 和 `other_avatar/mount.py:MountProperty` 的 used_mount、is_riding、riding_mode 均公开并保存。is_flying 只公开。新观察者由 `RideOtherPlayer._on_enter_world` 读取快照。
 - `common/sync_ride.py:23,47` 同时向本人和旁观者发 41（model_id、e_c）、43（空字典）和 44。`RideOtherPlayer._play_mode_change_anim:167` 读取 new_mode。模式受 `ride_data.riding_mode` 限制，`riding_mode_data[2]` 为牵行，另有水上坐骑专用加速功能。
+- `MainPlayerService.get_run_speed:497/get_riding_run_speed:506` 与 `RideOtherPlayer.get_riding_speed:181` 将公开的 SPD_FAST、SPD_SLOW、SPD_RIDE_FAST 除以 SPEED_RATE。`formula_player` 的 BASE_SPD_* 取 `move_speed[1]` 乘 C_SPEED_RATE。坐骑速度增幅由 `ride_data[2,3].description` 与 speedup 对照验证。模式有独立 speedup 时优先使用模式值，属于待实测的服务端推断。
+- `MountService.dress_mount:205` 默认参数是 MOUNT_TYPE_LAND。`Ride.is_support_ride:250/is_support_swim:268` 按地面、深水分别检查 `ride_data.riding_type`，缺省仅陆地。`Ride.get_riding_mode:740` 仅接受骑乘配置列出的模式，否则返回 1。
+- `bag_new/stuff_func.activate_mount:1293` 对 206116 走 fake_activate_mount。普通激活按钮取 `stuff_button_config[stuff_items[no].click_button_config].button1_function=65`。缺失真实坐骑记录、特殊入口和重复永久激活均保留原道具。
+- `RideMainPlayer.get_dress_pos:95` 按深水切到水上槽。换骑、失效、进入禁骑区或不可用地形时采用先下马的保守处理。永久解锁覆盖临时解锁，同一限时道具无确证续期公式时保留实例。
+- `StateJump.__cue_jump_fly:484` 读取本人 FLY_SPD，取 `jump_cost[学校_fast_4].fly_speed`。实表快速动作的位移检查保留原累计距离上限机制，以 `jump_operation.qg_fast*_sp_add/qg_fast_change_fly_speed` 与门派飞行速度限定空中窗口。常规走路、落地和跨图仍走原地图约束。
+- `JumpAttr.__handle_big_jump:580` 在持续耗尽气力后 0.1 秒触发下落。登录只在 JP 为 -1 时补满并重设起算时间。未实证的离线恢复、沙地滑翔、双人轻功和飞檐走壁不启用。

@@ -14,6 +14,10 @@ PEER_FIELDS = {'base.level', 'base.school', 'base.nickname', 'base.body_type',
                'equip_views.hide_weapon'}
 ALLOWED_PEER_FIELDS = PEER_FIELDS | {
     'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
+    'attr.SPD_SLOW', 'attr.SPD_FAST', 'attr.SPD_RIDE_FAST', 'attr.QINGGONG_VALUE',
+    'jump.InWater', 'jump.InDeepWater',
+    'mount.is_riding', 'mount.used_mount', 'mount.is_flying', 'mount.riding_mode',
+    'mounts_data.has_mounts', 'mounts_data.dress_mount', 'mounts_data.dress_mounts',
 }
 
 
