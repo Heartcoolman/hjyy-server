@@ -1,8 +1,11 @@
 """TW Yunmeng skill areas. See docs/tw_magic_fields.md."""
 from dataclasses import dataclass
+import math
 
+from . import battle_effects
 from .battle_math import within
-from .combat import Cast, _visible_target, visible
+from .battle_range import collision_radius
+from .combat import Cast, _visible_target, finish, visible
 from .tables import positive
 
 
@@ -10,6 +13,7 @@ from .tables import positive
 # gets only the placeholder. The client cannot choose a specialization.
 _PLACEHOLDERS = {324001: 324, 323004: 323}
 _REPLACEMENTS = {324002, 323005, 323006}
+_OWNER_AREAS = {323003: 3046, 323007: 540231}
 
 
 @dataclass(slots=True)
@@ -18,6 +22,7 @@ class Field:
     row: object
     center: tuple
     start: float
+    timers: tuple
     index: int = 0
     reduced: bool = False
 
@@ -63,16 +68,62 @@ def _register(world, player, row, data, now):
         # E.g. 324 heals only at hit point 32401. Never schedule a second heal.
         cast.points.add(row['id'])
         return
-    if number != 320001:
+    if number not in (320001, 323001) and number not in _OWNER_AREAS:
         return 'unsupported_magic_field'
-    if (row['use_skill_num'] != cast.row['id'] or row['center'] != 2 or row['movement'] != 1):
+    if row['movement'] != 1 or row['type'] != 2:
         return 'unmatched_magic_field'
-    target = data[8] or cast.target
-    if not target or not _visible_target(world, player, target, cast.row):
-        return 'invalid_magic_target'
-    actor = visible(world, player, target)
+    if number in _OWNER_AREAS:
+        # BUFF_TARGET_ATTACKER_HITTER: only the caster inside the area.
+        buffs = row.get('buffs', ())
+        if (cast.row['id'] != 323 or row.get('damage_calc_type') != 4 or len(buffs) != 1
+                or buffs[0]['no'] != _OWNER_AREAS[number] or buffs[0]['target'] != 12
+                or buffs[0]['percent'] != 10000 or not row.get('is_ignore_include_self')):
+            return 'unmatched_magic_field'
+    elif (row['use_skill_num'] != cast.row['id'] or row['target_party'] != (0,)
+          or row['damage_calc_type'] != 2):
+        return 'unmatched_magic_field'
+    if number == 320001:
+        if row['center'] != 2 or row['js_type'] != 3:
+            return 'unmatched_magic_field'
+        target = data[8] or cast.target
+        if not target or not _visible_target(world, player, target, cast.row):
+            return 'invalid_magic_target'
+        center = visible(world, player, target).body.position
+        timers = row['interval_list']
+    else:
+        if row['center'] != 1 or row['js_type'] != 1 or row['interval'] <= 0:
+            return 'unmatched_magic_field'
+        # MagicField._cal_position:939 rotates the offset around its owner.
+        x, y, z = player.actor.body.position
+        right, up, forward = row['magic_offset']
+        yaw = player.actor.body.yaw
+        c, s = math.cos(yaw), math.sin(yaw)
+        center = x + right * c + forward * s, y + up, z + forward * c - right * s
+        # MFTriggerTick.enter_world:59 fires immediately. The lifetime timer
+        # is registered first, so the expiry boundary is excluded.
+        interval = row['interval']
+        timers = tuple(i * interval for i in range(math.ceil(row['lifetime'] / interval)))
     cast.points.add(row['id'])
-    combat.fields.append(Field(cast, row, actor.body.position, now))
+    combat.fields.append(Field(cast, row, center, now, timers))
+
+
+def _inside(world, field, actor):
+    row = field.row
+    return within(field.center, actor.body.position,
+                  row['radius'] + collision_radius(world.tw, actor), row['height'])
+
+
+async def _owner_tick(world, player, field, now):
+    if not _inside(world, field, player.actor):
+        return
+    combat = player.combat
+    effect, = field.row['buffs']
+    updated = combat.effects.copy()
+    battle_effects.apply(updated, world.tw, effect['no'], now, player.actor.body.spaceno,
+                         level=effect['level'], duration=effect['duration'], battle=combat.in_battle)
+    receipt = await combat.commit(world, player, effects=updated)
+    if receipt:
+        await finish(world, player, receipt)
 
 
 async def tick(world, player, now):
@@ -84,25 +135,31 @@ async def tick(world, player, now):
         if combat.dead or cast.epoch != player.view.epoch or elapsed >= row['lifetime']:
             combat.fields.remove(field)
             continue
-        timers = row['interval_list']
+        timers = field.timers
         while field.index < len(timers) and elapsed >= timers[field.index]:
             # magic_field/component/trigger.py:457 schedules the difference
             # between consecutive entries, not the sum of the delays.
             field.index += 1
+            if row['no'] in _OWNER_AREAS:
+                await _owner_tick(world, player, field, now)
+                continue
             targets = []
             for member in player.view.members.values():
                 mob = member.actor
                 if (mob.entity.kind == 'Monster' and not mob.body.resolving
                         and visible(world, player, mob.entity.wire_id) is mob
-                        and within(field.center, mob.body.position, row['radius'], row['height'])):
+                        and _inside(world, field, mob)):
                     targets.append(mob)
             if not targets:
                 continue
+            # target_checker.sort_targets:16 puts the locked target first.
+            targets.sort(key=lambda mob: mob.entity.wire_id != cast.target)
             point = dict(skill_id=cast.row['id'], field=row, sid=row['id'],
-                         damage_pct=row['use_skill_num_per'])
+                         damage_pct=row['use_skill_num_per'], buffs=row.get('buffs', ()))
             await strike(world, player, targets, cast, point, now)
             # skill[320_1].des_show and magic_fields.reduce_cd_*: first boss hit.
-            if not field.reduced and any(m.body.point.template['base_type'] == 'BOSS' for m in targets):
+            if (not field.reduced and row.get('reduce_cd_skill') == (cast.main,)
+                    and any(m.body.point.template['base_type'] == 'BOSS' for m in targets)):
                 field.reduced = True
                 reduction = row['reduce_cd_time'][0]
                 if combat.pending_cd == cast.main:

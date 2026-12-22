@@ -64,7 +64,9 @@ def _point(tw, cast, key):
             continue
         point = tw.rows['hit_points'].get(lookup)
         if (point and point.get('sid') == lookup and point.get('skill_id') == combo
-                and point.get('damage_pct') and lookup == prefix + str(point['hit_point'])):
+                and lookup == prefix + str(point['hit_point'])
+                and (point.get('damage_pct') or lookup == '133_1_13303'
+                     and point.get('damage_pct') == point.get('damage_weight') == 0)):
             return point
 
 
@@ -134,6 +136,14 @@ async def report(world, player, args, now):
         return targets
     cast.points.add(point['hit_point'])
     if not targets:
+        return
+    if point['sid'] == '133_1_13303' and point['damage_pct'] == 0:
+        # Single-target armour break. This cue has no damage or hate.
+        target, = targets
+        body = target.body
+        _apply(world.tw, body.effects, point, 2, 0, now, body.point.scene, True, body.point.innate)
+        body.publish(target)
+        await finish(world, player)
         return
     if cast.row.get('type') == 6:
         if len(targets) != 1:
@@ -305,6 +315,7 @@ async def _monster_strike(world, player, mob, now):
     _packed(mob, attack, [behit])
     if not hp:
         state.dead = True
+        state.fields.clear()
         state.stop(player, now)
         stamp = time.monotonic()
         actor.activity.finish(cancelled=True)

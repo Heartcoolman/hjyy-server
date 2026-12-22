@@ -270,6 +270,112 @@ class Battle(WorldCase):
                 self.assertIsNone(caster.combat.cast)
                 self.assertIn(320, caster.combat.deadlines)
 
+    async def test_323_fixed_area_ticks_without_moving_with_its_owner(self):
+        from hjyy.services import battle_fields
+
+        await self.start()
+        async with self.client() as client:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                caster = await self.enter(client)
+            created = await self.visit(client, 'reservation', 5, 10002)
+            mob = self.world.monsters[5, -10002]
+            tw = self.world.tw
+            level = tw.get('skill', '323_1')['learn_level']
+            await self.admin.execute(f'@lv {level}', guid=caster.actor.guid)
+            await self.begin(client, 323, 1, created.id)
+            await self.magic(client, 323, 323004, created.id)
+            await self.magic(client, 323, 323005, created.id)
+            await self.magic(client, 323, 323006, created.id)
+            request = [b'', 323001, 1, b'', b'', b'', list(self.world.scene['spawn']), 1,
+                       created.id, b'', b'create_1', 1, list(self.world.scene['spawn']), 323, b'']
+            with patch('hjyy.services.battle_hits.random.randrange', return_value=0):
+                await self.rpc(client, 'combat_magic_field', request)
+                await self.rpc(client, 'combat_magic_field', request)
+                await self.rpc(client, 'rpc_combat_skill_end', [323, 0, 2])
+                _, _, data = await self.event(client, 'sync_by_id', 9)
+                attack, hits = data[2]
+                self.assertEqual(attack[:2], [323, b'323001_1'])
+                self.assertEqual(hits[0][0][0], created.id)
+                self.assertEqual(self.server.gaps.counts[
+                    'combat', 'combat_magic_field', 'unavailable_magic_replacement'], 2)
+                combat = caster.combat
+                async with caster.lock:
+                    field, = combat.fields
+                    self.assertEqual(field.cast.points, {'323001_1', '323004_1'})
+                    self.assertEqual(field.timers, tuple(i * .5 for i in range(30)))
+                    x, y, z = mob.body.point.location.position
+                    self.assertEqual(client.yaw, 0)
+                    self.assertEqual(field.center, (x, y + 2, z + 4))
+                    self.assertIn(3020, mob.body.effects)
+                    self.assertEqual(mob.body.effects[1000001].duration, 2)
+                    self.assertFalse(combat.dead)
+                    first = mob.body.attrs['HP']
+                    caster.actor.body.position = tw.get('spaces.s5.monster', 1)['position']
+                    await battle_fields.tick(self.world, caster, field.start + .5)
+                    self.assertEqual(field.center, (x, y + 2, z + 4))
+                    self.assertLess(mob.body.attrs['HP'], first)
+                    self.assertEqual(field.index, 2)
+                    hp = mob.body.attrs['HP']
+                    await battle_fields.tick(self.world, caster, field.start + .5)
+                    await battle_fields.tick(self.world, caster, field.start + field.row['lifetime'])
+                    self.assertEqual(mob.body.attrs['HP'], hp)
+                    self.assertFalse(combat.fields)
+
+    async def test_323_self_areas_do_not_heal_or_refresh_after_leaving(self):
+        from hjyy.services import battle_effects, battle_fields
+
+        await self.start()
+        async with self.client() as client:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                caster = await self.enter(client)
+            level = self.world.tw.get('skill', '323_1')['learn_level']
+            await self.admin.execute(f'@lv {level}', guid=caster.actor.guid)
+            await self.begin(client, 323, 1, b'')
+            attrs = caster.actor.properties.snapshot_root('attr', View.OWNER)
+            for no in (323003, 323007):
+                await self.magic(client, 323, no, b'')
+            await client.call('time_sync', 1.)
+            await self.event(client, 'client_sync')
+            async with caster.lock:
+                combat, body = caster.combat, caster.actor.body
+                self.assertEqual(len(combat.fields), 2)
+                start = max(field.start for field in combat.fields)
+                await battle_fields.tick(self.world, caster, start + .1)
+                first = [combat.effects[n] for n in (3046, 540231)]
+                self.assertEqual([effect.duration for effect in first], [1., 1.])
+                original = body.position
+                body.position = self.world.tw.get('tasks', 15238)['special_monsters_pos'][0][0]
+                await battle_fields.tick(self.world, caster, start + .6)
+                self.assertEqual(first, [combat.effects[n] for n in (3046, 540231)])
+                await battle_fields.tick(self.world, caster, start + 1.2)
+                active = battle_effects.active(combat.effects, start + 1.2, body.spaceno, battle=False)
+                self.assertFalse({3046, 540231}.intersection(active))
+                body.position = original
+                self.assertEqual(attrs, caster.actor.properties.snapshot_root('attr', View.OWNER))
+                combat.dead = True
+                await battle_fields.tick(self.world, caster, start + 1.3)
+                self.assertFalse(combat.fields)
+                combat.dead = False
+
+    async def test_133_zero_damage_cue_applies_only_armour_break(self):
+        await self.start()
+        async with self.client() as client:
+            caster = await self.enter(client)
+            created = await self.visit(client, 'reservation', 5, 10002)
+            mob = self.world.monsters[5, -10002]
+            level = self.world.tw.get('skill', '133_1')['learn_level']
+            await self.admin.execute(f'@lv {level}', guid=caster.actor.guid)
+            await self.begin(client, 133, 1, created.id)
+            hp = mob.body.attrs['HP']
+            await self.hit(client, 133, 1, 13303, created.id)
+            await client.call('time_sync', 1.)
+            before, _, _ = await self.event(client, 'client_sync')
+            self.assertFalse(any(kind == 11 and packet.method.md5 == b'sync_by_id' for kind, packet in before))
+            self.assertEqual(mob.body.attrs['HP'], hp)
+            self.assertEqual(mob.body.effects[1019].duration, 5)
+            self.assertFalse(mob.body.hate)
+            self.assertEqual(caster.combat.cast.points, {13303})
+
     async def test_real_stun_blocks_retaliation_and_cost_is_authoritative(self):
         await self.start()
         async with self.client() as client:

@@ -99,6 +99,29 @@ class BattleTables(unittest.TestCase):
         for key in [10101, b'101_1_10101', b'102_2_10201', True, [], b'\xff']:
             self.assertIsNone(_point(self.tw, cast, key))
 
+    def test_first_page_direct_hits_and_field_only_skills(self):
+        # The three 五岳为倾 stages share skill_dmg[133] but not their cues.
+        for no, count in ((130, 3), (115, 6), (133, 3), (134, 5), (135, 1), (136, 6),
+                          (320, 0), (321, 4), (322, 1), (323, 0)):
+            with self.subTest(combo=no):
+                skill = self.tw.get('skill', f'{no}_1')
+                main = skill.get('main_skill', no)
+                growth = self.tw.get('skill_dmg', f'{main}_1')
+                cast = Cast(skill, growth, main, 1, 1, b'', 0)
+                key = f"{skill['school']}_{skill['learn_level']}_0"
+                attacker = self.tw.get('avatar_attrs', key)
+                for index in range(1, count + 1):
+                    cue = no * 100 + index
+                    point = _point(self.tw, cast, cue)
+                    self.assertIs(point, self.tw.get('hit_points', f'{no}_1_{cue}'))
+                    if cue == 13303:
+                        self.assertEqual(point['damage_pct'], 0)
+                        continue
+                    hit = calculate(self.tw, 'player', attacker, self.foe, skill, growth,
+                                    point, random_float=lambda: .5)
+                    self.assertGreater(hit.amount, 0)
+                self.assertIsNone(_point(self.tw, cast, no * 100 + count + 1))
+
     def test_stun_immunity_lifetime_and_stacking(self):
         fx = {}
         apply = lambda number, **kw: buffs.apply(fx, self.tw, number, 1, 5, **kw)
