@@ -302,6 +302,17 @@
         "sha256": "c3903b76678bf40a50acdc0b40e8ffbe8007b525952766ec73e41f4476bc7a91",
         "file_sha256": "df504a6ae77f47856c7ee0b0266f0da0aec98c996b5527c7979529da313600b8"
       }
+    },
+    "tw-typed-riding": {
+      "riding_mode_data": {
+        "source_ref": "HD/bin_table/index57#0",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 14,
+        "bytes": 2018,
+        "sha256": "4e3ca92ffb79c26e421a1d70ef1c937a45a9c30a4534784b45fc6680dbf59900",
+        "file_sha256": "2a9cd80da4fad8bb9977d5ad7a613638dd5afd9810758e8d215d3f076ee3ee98"
+      }
     }
   }
 }
