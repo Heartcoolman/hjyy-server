@@ -19,4 +19,5 @@
 - `StateJump.__cue_jump_fly:484` 读取本人 FLY_SPD，取 `jump_cost[{school}_fast_4].fly_speed`。实表快速动作的位移检查保留原累计距离上限机制，以 `jump_operation.qg_fast*_sp_add/qg_fast_change_fly_speed` 与门派飞行速度限定空中窗口。常规走路、落地和跨图仍走原地图约束。
 - `JumpAttr.__handle_big_jump:580` 在持续耗尽气力后 0.1 秒触发下落。登录只在 JP 为 -1 时补满并重设起算时间。未实证的离线恢复、沙地滑翔、双人轻功和飞檐走壁不启用。
 - `JumpAttr.update_new_jp:610` 的在线耗气和恢复在动作、速率变化、耗尽、回满或退出时结算。退出先按连接结束时刻结算，防止滑翔途中退出免除耗气。此为本地存档策略，离线时间不计入。写入失败时不发布新的动作或坐骑。
+- `RideMainPlayer.can_ride:113–115` 检查场景 fb_riding。临时访问不保存访问地图，断线后仍从原场景登录。本服在返回禁骑场景时把下马、速度还原和气力结算一起写入存档，保留永久坐骑及选择。原场景允许骑乘时沿用原规则。
 - `unlock_consts.ID_RIDE=Button_zuoji`，`unlock_buttons` 与 `unlock_buttons_data[12]` 的按钮等级为 10。`MountService.is_ride_unlocked:188` 还看 15 级以下角色的引导进度。此处只作为界面操作依据。联调可在 15 级使用桃花驹 206043，选陆地槽并进入 2104，74 的 fb_riding 禁止上马。

@@ -476,9 +476,12 @@ class World:
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
             if self.app.config.catalog_items:
-                change = qinggong.logout_change(player, ended)
-                if change is not None:
-                    receipt = await self._commit_locked(player, uuid4().hex, change)
+                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw))
+                if any(changes):
+                    def save(state):
+                        return b'+'.join(change(state) for change in changes if change is not None)
+
+                    receipt = await self._commit_locked(player, uuid4().hex, save)
                     await self.app.db.delivered(receipt)
 
     def _validate_inventory(self, state, session):

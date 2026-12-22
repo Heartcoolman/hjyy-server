@@ -8,6 +8,7 @@ from generated import common_pb2 as pb
 from hjyy.services import mounts, qinggong, runtime
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
+from hjyy.sync.store import Checkpoints
 from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
@@ -186,6 +187,64 @@ class CatalogMobility(WorldCase):
         self.assertEqual(await a.transferred(), 2104)
         await self.arrived(a)
         return player
+
+    async def disconnect_riding(self, *, recovering=False):
+        await self.start()
+        async with self.client() as a:
+            player = await self.guest(a)
+            props = player.actor.properties
+            base_speed = a.properties['attr']['SPD_RIDE_FAST']
+            self.assertEqual(await self.unlock(a, 206043, 39), -1)
+            await a.call(DRESS, 39, 1)
+            selection = (await self.update(a))['mounts_data']
+            start = time.time()
+            clock = SimpleNamespace(time=lambda: start, monotonic=time.monotonic)
+            with patch.object(qinggong, 'time', clock):
+                if recovering:
+                    await a.call(ROLL)
+                    self.assertEqual((await self.update(a))['jump']['JP'], 270)
+                    await self.rpc(a, 'rpc_client_jump_on_syn_info')
+                await a.call(RIDE)
+                await self.update(a)
+                await self.event(a, a, 41, {'model_id': 10058, 'e_c': 0})
+                await a.call(MODE, 2)
+                await self.update(a)
+                await self.event(a, a, 44, {'new_mode': 2})
+                ride_speed = a.properties['attr']['SPD_RIDE_FAST']
+                self.assertLess(ride_speed, base_speed)
+                revision = props.revision
+                end = SimpleNamespace(time=lambda: start + .25, monotonic=time.monotonic)
+                with patch.object(runtime, 'time', end):
+                    a.writer.close()
+                    await self.wait_empty()
+        # Reopen the checkpoint without the login callback that masks stale riding state.
+        with Checkpoints(self.config.database) as db:
+            saved = db.load(props.entity_id, props.guid, props.schema, props.version, {})
+            self.assertEqual(db.pending(props.entity_id), [])
+        forbidden = self.config.spaceno == 74
+        self.assertEqual(saved.revision, revision + int(forbidden or recovering))
+        state = saved.snapshot(View.STORE)
+        self.assertEqual(state['mounts_data'], selection)
+        self.assertEqual(state['mount'], dict(is_riding=not forbidden, used_mount='' if forbidden else '39',
+                                              riding_mode=0 if forbidden else 2))
+        self.assertEqual(state['attr']['SPD_RIDE_FAST'], base_speed if forbidden else ride_speed)
+        self.assertEqual(state['jump']['JP'], 280 if recovering else 300)
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.map_no, self.config.spaceno)
+            self.assertEqual(a.properties['mounts_data'], selection)
+            self.assertEqual(a.properties['mount']['is_riding'], not forbidden)
+            self.assertEqual(a.properties['jump']['JP'], state['jump']['JP'])
+
+    async def test_disconnect_clears_ride_at_forbidden_home_without_stamina_change(self):
+        await self.disconnect_riding()
+
+    async def test_disconnect_commits_dismount_and_stamina_in_one_revision(self):
+        await self.disconnect_riding(recovering=True)
+
+    async def test_disconnect_keeps_ride_at_permitted_home_without_extra_writes(self):
+        self.config = replace(self.config, spaceno=2001)
+        await self.disconnect_riding()
 
     async def join_guest(self, b, a):
         await self.enter(b, 2)
