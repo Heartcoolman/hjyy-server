@@ -52,12 +52,20 @@ class World:
         self.visits = Visits(self)
         self.chat = Chat()
         self.tables = None
+        self._wardrobe = None
         self.reload_tables()
+
+    @property
+    def wardrobe(self):
+        """Only simulator sessions and explicit training commands need these fixtures."""
+        if self._wardrobe is None:
+            self._wardrobe = Wardrobe.load(tables=self.tables)
+        return self._wardrobe
 
     def reload_tables(self):
         tables = Tables.load(self.app.config.world_table)
-        wardrobe = Wardrobe.load(tables=tables)
-        if self.app.space.occupants and self.tables and self.wardrobe != wardrobe:
+        wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
+        if self.app.space.occupants and self.tables and self._wardrobe != wardrobe:
             raise TableError('items', reason='players_in_scene')
         scene = tables.get('scenes', self.app.space.number)
         config = replace(self.app.config, spawn=scene['spawn'], yaw=scene['yaw'])
@@ -93,7 +101,7 @@ class World:
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat_tariff = tariff
         self.limits = limits
-        self.wardrobe = wardrobe
+        self._wardrobe = wardrobe
         self._automatic = automatic
 
     def _npc(self, tables, row, anchor):
@@ -132,8 +140,9 @@ class World:
         data = defaults(char, avatar.guid, self.app.config.server_id,
                         stamina=actions['stamina'] if actions else None)
         try:
+            restore = self.wardrobe.restore if session.is_simulator else None
             state = await self.app.db.load_properties(char.id, avatar.guid, LIVE, LIVE_VERSION,
-                                                      data, post_restore=self.wardrobe.restore)
+                                                      data, post_restore=restore)
         except Conflict as exc:
             raise FieldError((), 'storage_conflict') from exc
         restored = state.snapshot(View.OWNER)
@@ -262,7 +271,8 @@ class World:
             validate_live(state)
             if not player.session.is_simulator and ('wardrobe' in state or state['normal_stuffs_data']):
                 raise FieldError(('wardrobe',), 'simulator_only')
-            self.wardrobe.validate(state)
+            if 'wardrobe' in state:
+                self.wardrobe.validate(state)
             return result
 
         state = player.actor.properties

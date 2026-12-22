@@ -1,5 +1,6 @@
 """A Python client using the local Android profile never receives Python-only fixtures."""
 from dataclasses import replace
+from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.services.console import Console
@@ -9,6 +10,17 @@ from .world_case import WorldCase
 
 
 class ProfileBoundary(WorldCase):
+    async def test_mobile_world_reload_and_updates_need_no_synthetic_catalog(self):
+        with patch('hjyy.services.runtime.Wardrobe.load', side_effect=AssertionError):
+            await self.start()
+            async with self.client() as a:
+                await self.mobile(a)
+                await self.admin.execute('@reload tables')
+                await self.admin.execute('@weapon 1')
+                data = await a.expect(10, pb.AoiProp)
+                self.assertEqual(read_area_fields(data.props), {'hide_weapon': 1})
+            await self.wait_empty()
+
     async def test_local_balance_fixture_is_opt_in_owner_only_and_never_implicitly_seeded(self):
         await self.start()
         admin = Console(self.world, test_balances=True)

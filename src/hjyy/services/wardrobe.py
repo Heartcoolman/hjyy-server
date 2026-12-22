@@ -11,7 +11,7 @@ from hjyy.sync.avatar import AVATAR, WARDROBE
 from hjyy.sync.schema import View
 from .tables import Tables, positive, unique
 
-DEFAULT = ROOT / 'data/wardrobe.json'
+DEFAULT = ROOT / 'tests/fixtures/wardrobe.json'
 SLOTS = {'outfit': 1, 'hair': 2, 'accessory': 3}
 ARITY = {'grant': 2, 'consume': 2, 'unlock': 1, 'wear': 1, 'off': 1,
          'dye': 2, 'weapon': 1, 'reset': 0}
