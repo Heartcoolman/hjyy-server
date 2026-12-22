@@ -186,6 +186,7 @@ class World:
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
+        self.chat.space_cooldown = tw.space_cooldown if config.catalog_items and tariff else None
         self.tw, self.chat_tariff = tw, tariff
         self.task_items, self.normal_items = task_items, normal_items
         self.scenes, self.outfits, self.gameplay = scenes, outfits, gameplay

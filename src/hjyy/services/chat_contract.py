@@ -16,6 +16,9 @@ JINGMAI_PLANS = tuple(_source['jingmai']['plans'])
 INDIRECT = frozenset(_source['c2s'])
 # gui/consts/const.py CHAT_HISTORY_PAGE_LEN, common/consts/{chat,friend}_const[s].py
 PAGE_SIZE = 20
-GET_HISTORY, CHANGE_UNREAD = 1, 2
+GET_HISTORY, CHANGE_UNREAD, SEND_MESSAGE = 1, 2, 3
+# text_msg (HD/bin_table/index110#0). Rejections use real localized tips.
+SEND_ERRORS = MappingProxyType(dict(blocked=112072, unknown_target=308023,
+                                   invalid_target=308023, rate_limited=116056))
 ADD_BLACKLIST, REMOVE_BLACKLIST, SET_HISTORY = 10, 11, 27
 FRIEND_OK, BLACKLIST_FULL, NOT_BLOCKED, ALREADY_BLOCKED = 1, 9, 10, 11
