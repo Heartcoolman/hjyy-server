@@ -19,6 +19,9 @@ class Session:
     def __init__(self, app, conn):
         self.app, self.conn = app, conn
         self.session_id = uuid4().hex
+        self.frame_number = 0
+        self.last_trade_frame = 0
+        self.trade_probe = None
         self.state = 'WAIT_SEED'
         self.client_id = self.account_id = self.entity = self.char = None
         self.is_simulator = False
@@ -79,6 +82,8 @@ class Session:
         while True:
             async with asyncio.timeout(self.app.config.idle_timeout):
                 method, payload = await self.conn.read_frame()
+                # A second dispatch of this frame must keep the same operation key.
+                self.frame_number += 1
                 self.last_activity = time.monotonic()
                 await dispatch(self, method, payload)
                 self.rpc_shape.clear()
