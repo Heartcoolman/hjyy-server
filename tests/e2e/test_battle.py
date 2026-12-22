@@ -58,6 +58,12 @@ class Battle(WorldCase):
                        [skill, key, list(client.xyz), client.yaw, [[target]], target],
                        dict(client_hit_ts=0, discard_entities_data=[]))
 
+    async def magic(self, client, skill, number, target):
+        # MFCreateNetInfo.serialize fills omitted slots with an empty string.
+        await self.rpc(client, 'combat_magic_field',
+                       [b'', number, 1, b'', b'', b'', b'', b'', target, b'',
+                        b'create_1', client.yaw, list(client.xyz), skill, b''])
+
     @staticmethod
     def has_hp(before, guid, amount):
         for kind, msg in before:
@@ -219,11 +225,14 @@ class Battle(WorldCase):
                 await self.world.flush_owner(target)
             before_mp = caster.actor.properties.snapshot_root('attr', View.OWNER)['MP']
             await self.begin(a, no, 1, b.entity.id)
+            await self.magic(a, no, 324001, b.entity.id)
             with patch('hjyy.services.formula.random.random', return_value=0):
                 await self.hit(a, no, 1, 32401, b.entity.id)
                 _, _, own = await self.event(a, 'sync_by_id', 9)
                 before, _, other = await self.event(b, 'sync_by_id', 9)
             self.assertEqual(own, other)
+            self.assertEqual(caster.combat.cast.points, {32401, '324001_1'})
+            self.assertFalse(caster.combat.fields)
             self.assertEqual(own[2][0][:2], [324, b'324_1_32401'])
             behit, _ = own[2][1][0]
             self.assertEqual((behit[0], behit[7] & (32 | 64)), (b.entity.id, 32 | 64))
@@ -316,9 +325,20 @@ class Battle(WorldCase):
             hp = min(initial['HP_MAX'], initial['HP'] + data[2][1][0][0][4])
             self.assertTrue(self.has_hp(before, client.entity.guid, hp))
             revision = player.actor.properties.revision
+            await self.magic(client, 324, 324001, client.entity.id)
+            await self.magic(client, 324, 324001, client.entity.id)
+            await self.magic(client, 324, 324002, client.entity.id)
+            await self.magic(client, 324, 320001, client.entity.id)
+            await self.magic(client, 320, 320001, client.entity.id)
+            await self.magic(client, 324, b'invalid', client.entity.id)
             await self.hit(client, 324, 1, b'324_1_32401', client.entity.id)
             await client.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
+            self.assertEqual(player.combat.cast.points, {32401, '324001_1'})
+            self.assertFalse(player.combat.fields)
+            for reason in ('duplicate_magic_field', 'unavailable_magic_replacement', 'unmatched_magic_field',
+                           'invalid_magic_combo', 'invalid_magic_number'):
+                self.assertEqual(self.server.gaps.counts['combat', 'combat_magic_field', reason], 1)
 
     async def test_nearby_observer_sees_public_death_and_revive_before_aoi_exit(self):
         await self.start()

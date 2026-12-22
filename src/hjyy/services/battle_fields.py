@@ -1,8 +1,15 @@
-"""TW Yunmeng 320 target-anchored field. Only server timers can land its pulses."""
+"""TW Yunmeng skill areas. See docs/tw_magic_fields.md."""
 from dataclasses import dataclass
 
 from .battle_math import within
 from .combat import Cast, _visible_target, visible
+from .tables import positive
+
+
+# zongpai_skills_dec[324201,323201,323101].mf_replace. An ordinary cast
+# gets only the placeholder. The client cannot choose a specialization.
+_PLACEHOLDERS = {324001: 324, 323004: 323}
+_REPLACEMENTS = {324002, 323005, 323006}
 
 
 @dataclass(slots=True)
@@ -16,23 +23,52 @@ class Field:
 
 
 def create(world, player, data, now):
-    # MFCreateNetInfo._attrs_: use only No, level, target and the actual combo.
-    # The owner, creator, centre, pulse times and outcomes all come from the server.
+    if type(data) is not list or len(data) != 15 or type(data[8]) is not bytes:
+        return 'invalid_magic_field'
+    number = data[1]
+    if type(number) is bytes and number.endswith(b'_1') and len(number) <= 12 and number[:-2].isdigit():
+        number = int(number[:-2])
+    if not positive(number):
+        return 'invalid_magic_number'
+    row = world.tw.rows['magic_fields'].get(f'{number}_1')
+    if not row or row.get('no') != number:
+        return 'unknown_magic_field'
+    error = _register(world, player, row, data, now)
+    if error:
+        # Log catalog numbers only. Never record arbitrary IDs, coordinates or raw requests.
+        player.session.log('protocol', event='magic_field_rejected', field_no=row['no'], reason=error)
+    return error
+
+
+def _register(world, player, row, data, now):
     combat = player.combat
     cast = combat.cast
-    if (not cast or combat.dead or cast.epoch != player.view.epoch or now >= cast.expiry
-            or type(data) is not list or len(data) != 15 or data[1] not in (320001, b'320001_1')
-            or type(data[2]) is not int or data[2] != 1 or type(data[13]) is not int
-            or data[13] != cast.row['id'] or type(data[8]) is not bytes):
-        return 'invalid_magic_field'
-    row = world.tw.get('magic_fields', '320001_1')
-    # common/consts/magic_field: ANCHOR_TARGET=2, MOVE_STATIC=1.
-    if (row['no'] != 320001 or row['use_skill_num'] != cast.row['id']
-            or row['center'] != 2 or row['movement'] != 1 or row['id'] in cast.points):
+    if not cast or combat.dead or cast.epoch != player.view.epoch or now >= cast.expiry:
+        return 'inactive_magic_cast'
+    if type(data[2]) is not int or data[2] != 1 or row.get('level') != 1:
+        return 'invalid_magic_level'
+    if not positive(data[13]) or data[13] != cast.row['id']:
+        return 'invalid_magic_combo'
+    number = row['no']
+    if number in _REPLACEMENTS:
+        return 'unavailable_magic_replacement'
+    if row['id'] in cast.points:
+        return 'duplicate_magic_field'
+    if data[8] and cast.target and cast.target != data[8]:
+        return 'invalid_magic_target'
+    if number in _PLACEHOLDERS:
+        if (cast.row['id'] != _PLACEHOLDERS[number] or row.get('use_skill_num')
+                or row.get('buffs') or row.get('damage_calc_type')):
+            return 'unmatched_magic_field'
+        # E.g. 324 heals only at hit point 32401. Never schedule a second heal.
+        cast.points.add(row['id'])
+        return
+    if number != 320001:
+        return 'unsupported_magic_field'
+    if (row['use_skill_num'] != cast.row['id'] or row['center'] != 2 or row['movement'] != 1):
         return 'unmatched_magic_field'
     target = data[8] or cast.target
-    if (not target or cast.target and cast.target != target
-            or not _visible_target(world, player, target, cast.row)):
+    if not target or not _visible_target(world, player, target, cast.row):
         return 'invalid_magic_target'
     actor = visible(world, player, target)
     cast.points.add(row['id'])
