@@ -106,7 +106,8 @@ def changed_fields(message):
         path = [k.svalue.decode('ascii') for k in (*prop.path, prop.name)]
         if path == ['equip_views'] and prop.dict.item:
             for child in prop.dict.item:
-                yield 'equip_views.' + child.name.svalue.decode('ascii')
+                field = child.name.svalue.decode('ascii')
+                yield 'equip_views.' + ('EquipView' if field.isdecimal() else field)
         else:
             yield '.'.join(path)
 

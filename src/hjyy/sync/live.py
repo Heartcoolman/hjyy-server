@@ -5,7 +5,7 @@ from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from .delta import Op
 from .schema import Rule, View
-from .snapshot import creation_props, login_properties, owner_fields
+from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
 LIVE_VERSION = 1
 INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
@@ -38,6 +38,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
     'equip_views': Rule(dict, PUBLIC | KEEP, children={
         'hide_weapon': Rule(bool, PUBLIC | KEEP),
         'dress_views': AVATAR.children['equip_views'].children['dress_views'],
+        # avatar/equip_views.py:132 owner deadlines, other_avatar/equip_views.py:39
+        # public attachment overrides. Hair and clothing have no offset entries.
+        'has_views': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
+        'dress_pos': Rule(dict, PUBLIC | KEEP, keys=(int,), item=Rule(int, PUBLIC | KEEP)),
     }),
     'wardrobe': WARDROBE,
     'tasks_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
@@ -96,7 +100,11 @@ def validate_live(data):
     for field in LIVE.children:
         if field not in ('jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms') and field not in data:
             raise FieldError((field,), 'missing_root')
-    if 'dress_views' in data['equip_views'] and 'wardrobe' not in data:
+    equip = data['equip_views']
+    if 'has_views' in equip or 'dress_pos' in equip:
+        if 'wardrobe' in data or not {'dress_views', 'dress_pos', 'has_views'} <= equip.keys():
+            raise FieldError(('equip_views',), 'invalid_wardrobe')
+    elif 'dress_views' in equip and 'wardrobe' not in data:
         raise FieldError(('equip_views', 'dress_views'), 'missing_wardrobe')
     for root, keys in (('base', ('level', 'nickname', 'school', 'body_type')),
                        ('attr', ('HP', 'HP_MAX')), ('equip_views', ('hide_weapon',))):
@@ -183,5 +191,7 @@ def replacements(state, batch):
             fields = {key: view[key]}
             if batch.audience.view is View.OWNER:
                 fields = owner_fields(fields)
+            else:
+                fields = outfit_fields(fields)
             message.props.extend(assignments(fields))
     return message

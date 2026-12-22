@@ -1,4 +1,4 @@
-"""Verify or restore the three reviewed TW bin_table exports, without replacing files."""
+"""Verify or restore the reviewed TW bin_table exports, without replacing files."""
 import argparse
 import ctypes
 import json

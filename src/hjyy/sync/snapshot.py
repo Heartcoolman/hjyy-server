@@ -23,6 +23,30 @@ def _bag_fields(bag):
     return dict(capacity=bag['capacity'], count=len(items)) | items
 
 
+def outfit_fields(fields):
+    """Project the same public appearance on entry and subsequent updates.
+
+    EquipService.get_view_by_type:636 reads str(view_type) -> No.
+    get_all_views_by_entity:567 and view._init_server_view:1239 resolve
+    EquipView.ID via Bag.get_item_by_ID and read No. A unique worn view
+    uses its decimal number as a local bag key. Never send the planner's
+    internal slot as EquipView.index. Fixture wardrobes have no dress_pos.
+    """
+    equip = fields.get('equip_views')
+    if not equip or 'dress_pos' not in equip:
+        return fields
+    worn = equip['dress_views']
+    wire = dict(equip, dress_views={str(item['index']): no for no, item in worn.items()})
+    for no in worn:
+        wire[str(no)] = dict(ID=str(no), No=no)
+    # attach_view._dress_pos_set:455 reads a position by str(view_no).
+    wire['dress_pos'] = {str(no): pos for no, pos in equip['dress_pos'].items()
+                         if 'has_views' in equip or no in worn}
+    if 'has_views' in wire:
+        wire['has_views'] = {str(no): end for no, end in wire['has_views'].items()}
+    return dict(fields, equip_views=wire)
+
+
 def owner_fields(fields):
     """Use the same projection for character creation and live owner updates."""
     result = fields.copy()
@@ -30,7 +54,7 @@ def owner_fields(fields):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
             result[name] = _bag_fields(bag)
-    return result
+    return outfit_fields(result)
 
 
 def creation_props(state: Properties, batch: Delivery, *, position=None) -> pb.AoiProp:
@@ -46,6 +70,8 @@ def creation_props(state: Properties, batch: Delivery, *, position=None) -> pb.A
     fields = batch.snapshot
     if batch.audience.view is View.OWNER:
         fields = owner_fields(fields)
+    else:
+        fields = outfit_fields(fields)
     result.props.extend(assignments(fields))
     return result
 
