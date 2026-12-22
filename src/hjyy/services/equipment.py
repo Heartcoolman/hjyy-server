@@ -133,10 +133,17 @@ def move(state, tw, key, *, remove):
         bag[previous] = dict(worn.pop(previous), index=index)
 
 
-def bonuses(state):
+def bonuses(state, tw=None):
     # Equip.get_all_attr:696, _get_equip_basic_attr:710. Only base contributions.
     result = Counter()
+    # equip_attr_name uses prop numbers for skill/refine sources; equipment
+    # BASE_ATTR already uses the corresponding English attribute names.
+    names = {row['prop_no']: row['prop_name_en']
+             for row in tw.rows['equip_attr_name'].values()} if tw is not None else {}
     for item in state[WORN].values():
         if item['durability'] > 0:
-            result.update({k: v for k, v in item['BASE_ATTR'].items() if k in ATTRS})
+            for k, value in item['BASE_ATTR'].items():
+                key = names.get(k, k)
+                if key in ATTRS:
+                    result[key] += value
     return dict(result)

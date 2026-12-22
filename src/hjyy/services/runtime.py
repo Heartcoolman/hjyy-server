@@ -10,11 +10,11 @@ from hjyy.entities.base import Entity
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
-from hjyy.sync.live import LIVE, LIVE_VERSION, NPC, FieldError, defaults, validate_live
+from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, NPC, FieldError, defaults, validate_live
 from hjyy.sync.schema import View
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment
+from . import equipment, growth
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -109,6 +109,7 @@ class World:
         task_items = TaskItems.load(tw) if config.catalog_items else None
         normal_items = NormalItems.load(tw) if config.catalog_items else None
         if config.catalog_items:
+            growth.check_tables(tw)
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
@@ -266,8 +267,10 @@ class World:
                     base = data['base']
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
+                    growth.initialize(data, tw)
 
-            state = await self.app.db.load_properties(char.id, avatar.guid, LIVE, LIVE_VERSION,
+            schema = CATALOG if ordinary is not None else LIVE
+            state = await self.app.db.load_properties(char.id, avatar.guid, schema, LIVE_VERSION,
                                                       data, post_restore=restore)
         except Conflict as exc:
             raise FieldError((), 'storage_conflict') from exc
@@ -289,7 +292,6 @@ class World:
             # avatar/jingmai.py:106-125. The profile popup reads plan.points
             # on the viewer. Empty plans grant no active points or bonuses.
             props.props.extend(assignments({
-                'skills': Combat.skills(self.tw, restored['base']),
                 'jingmai_data': {n: dict(ID=n, points={}, lines={}) for n in JINGMAI_PLANS},
             }))
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
@@ -441,12 +443,15 @@ class World:
 
         def checked(state):
             result = mutate(state)
+            if self.app.config.catalog_items:
+                growth.recalculate(state, self.tw)
             validate_live(state)
             self._validate_inventory(state, player.session)
             return result
 
         state = player.actor.properties
         async def commit():
+            previous = player.actor.body.level
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked)
             except TariffRejected:
@@ -454,8 +459,10 @@ class World:
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)
                 raise
-            player.actor.body.level = state.snapshot(View.OWNER)['base']['level']
+            player.actor.body.level = state.snapshot_root('base', View.OWNER)['level']
             player.session.char.level = player.actor.body.level
+            if self.app.config.catalog_items and player.actor.body.level > previous:
+                growth.levelup(player.actor)
             return receipt
 
         # SQLite may already have committed when the caller is cancelled.
