@@ -21,7 +21,7 @@ from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
-from .chapter import validate_offer
+from .chapter import target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
@@ -112,6 +112,11 @@ class World:
         if config.catalog_items:
             verify_catalog(CATALOG, tw)
             growth.check_tables(tw)
+            if config.auto_chapter:
+                for name in ('xinshou_info', 'npc_navigate', 'pre_task_dialogs',
+                             'slide_task_dialogs', 'finish_task_dialogs', 'rewards'):
+                    if not tw.rows.get(name):
+                        raise TableError(name, reason='missing_chapter_table')
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
@@ -323,6 +328,8 @@ class World:
                 if mob is None:
                     raise MoveError('invalid_destination')
                 xyz, yaw = mob.body.position, mob.body.yaw
+            elif args == ['task'] and self.app.config.catalog_items:
+                xyz, yaw = task_target(self.tw, player)
             elif len(args) == 1:
                 xyz, yaw = self.tables.marker(scene_id, args[0])
             elif len(args) in (3, 4) and player.travel and not self.app.config.exported_world:

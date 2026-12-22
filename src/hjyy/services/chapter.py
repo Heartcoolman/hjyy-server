@@ -1,4 +1,4 @@
-"""The two reviewed TW opening traps, their private events and settlement."""
+"""Owner-only TW chapter events, position checks and atomic settlement."""
 from dataclasses import dataclass
 import math
 from uuid import uuid4
@@ -6,6 +6,7 @@ from uuid import uuid4
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
+from . import chapter_rules as rules
 from .movement import movement_delivery
 from .tables import TableError, positive, position
 
@@ -112,12 +113,24 @@ class Offer:
 def _offer(tasks, number):
     tid = new_id().hex()
     tasks[tid] = {'ID': tid, 'No': number, 'state': INIT}
+    return tid
+
+
+def _start(tasks, number):
+    tid = _offer(tasks, number)
+    tasks[tid]['state'] = DOING
+    tasks[CURRENT] = tid
+    return tid
 
 
 def _stage(tw, number):
     """Reject unrelated chapters, other objectives and unreviewed payouts."""
     row = tw.get('tasks', number)
-    if (number not in (START, NEXT) or row['no'] != number
+    if number not in (START, NEXT):
+        if row['no'] != number or row.get('parallel_universes') != rules.SHIP:
+            raise TableError('tasks', number, reason='unsupported_stage')
+        return row
+    if (row['no'] != number
             or row.get('pre_task', ()) != (() if number == START else (START,))
             or number == START and row.get('post_task') != (NEXT,)
             or row.get('trap_type') != 2 or row.get('trap_necessary') != 1
@@ -138,11 +151,15 @@ def validate_offer(data, tw):
     tasks, done = data[TASKS], data[FINISHED]
     if not tasks and not done:
         return
-    if (tw is None or set(done) not in (set(), {START}, {START, NEXT})
-            or not all(flag is True for flag in done.values())):
+    if tw is None or not positive(data.get('base', {}).get('school')) or not all(
+            flag is True for flag in done.values()):
+        raise FieldError((FINISHED,), 'invalid_history')
+    chain = rules.route(tw, data['base']['school'])
+    if set(done) != set(chain[:len(done)]):
         raise FieldError((FINISHED,), 'invalid_history')
     if not tasks:
-        if NEXT not in done:
+        # The previous two-trap version intentionally stopped at NEXT.
+        if len(done) != len(chain) and set(done) != {START, NEXT}:
             raise FieldError((FINISHED,), 'missing_successor')
         return
     rows = list(instances(tasks))
@@ -153,10 +170,11 @@ def validate_offer(data, tw):
     if (item.get('ID') != tid or item.get('state') not in (INIT, DOING)
             or CURRENT in tasks and (tasks[CURRENT] != tid or item['state'] != DOING)
             or ENTERED in item and (not item[ENTERED] or item['state'] != DOING)
-            or number != (NEXT if START in done else START) or number in done):
+            or len(done) >= len(chain) or number != chain[len(done)] or number in done):
         raise FieldError((TASKS,), 'invalid_offer')
     row = _stage(tw, number)
-    if data['base']['level'] < row['open_level']:
+    rules.validate(tw, item, row)
+    if data['base']['level'] < row.get('open_level', 1):
         raise FieldError((TASKS,), 'opening_conditions')
 
 
@@ -175,92 +193,220 @@ def _inside(tw, row, xyz):
     return abs(xyz[1] - y) <= height and math.hypot(xyz[0] - x, xyz[2] - z) <= radius
 
 
-async def notify_locked(world, player, receipt, tid, number, event, *, client=False):
-    """Each client handler reads tasks_data directly. Flush it before the event."""
-    session, scene = player.session, player.actor.body.spaceno
-    data = {'task_no': number}  # avatar_members/imp_tasks.py:324–392
+async def _announce(session, tw, tid, number, event, keys=(), *, client=False, replay=False):
+    data = {'task_no': number}
+    await session.reply('task_event_from_server', tid, data, event, list(keys))
+    if event == INSERT:
+        if client:
+            await session.reply('fetch_task_back', True, OK)
+        if not replay and 2 in tw.get('tasks', number).get('animation_type', ()):
+            await session.reply('task_play_fetch_animation', data)
+    elif event == DELETE:
+        await session.reply('finish_task_back', True, OK, data, tid)
+
+
+async def notify_locked(world, player, receipt, tid, number, event, *, client=False, keys=()):
+    """Flush the committed owner projection before callbacks look up the new task."""
+    session = player.session
     async with movement_delivery(session):
-        await player.view.flush(world.candidates(scene, simulator=session.is_simulator),
-                                world.tables.get('scenes', scene))
-        # TaskManager._do_event checks the precise modified key. trap_type=2
-        # selects slide_task_dialogs[No], type=3, slide=1 for both steps.
-        await session.reply('task_event_from_server', tid, data, event,
-                            [ENTERED] if event == MODIFY else [])
-        if event == INSERT:
-            if client:
-                await session.reply('fetch_task_back', True, OK)
-            # task_checker.CUTSCENE_TYPE_PRE_TASK=2; 15226 is not a finish gate.
-            if 2 in world.tw.get('tasks', number).get('animation_type', ()):
-                await session.reply('task_play_fetch_animation', data)
-        elif event == DELETE:
-            await session.reply('finish_task_back', True, OK, data, tid)
+        await world.flush_owner(player)
+        await _announce(session, world.tw, tid, number, event, keys, client=client)
+        if event == DELETE:
             tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
             for follow_id, item in instances(tasks):
-                await session.reply('task_event_from_server', follow_id, {'task_no': item['No']},
-                                    CAN_TAKE, [])
+                await _announce(session, world.tw, follow_id, item['No'],
+                                INSERT if item['state'] == DOING else CAN_TAKE)
+        elif event == MODIFY and rules.EVENT in keys:
+            await session.reply('finish_task_event_back', True, OK, tid, {'task_no': number})
     session.log('protocol', event='chapter_change', template=number, action=event,
-                revision=receipt.revision, client_request=client)
+                revision=receipt.revision, client_request=client, changed=list(keys))
     await world.app.db.delivered(receipt)
 
 
-async def check_trap_locked(world, player):
-    """After ground movement validation only. Entry never grants the reward."""
+async def begin_locked(world, player):
+    """First successful load, including a save from the two-trap trial. No reward here."""
+    if (not world.app.config.auto_chapter or player.pending or player.actor.body.spaceno != rules.SHIP
+            or world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME'):
+        return
+    props = player.actor.properties
+    tasks = props.snapshot_root(TASKS, View.OWNER)
+    if CURRENT in tasks or props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
+        return
+    base = props.snapshot_root('base', View.OWNER)
+    if base['school'] not in world.tw.rows['xinshou_info']:
+        return
+    chain = rules.route(world.tw, base['school'])
+    done = props.snapshot_root(FINISHED, View.OWNER)
+    if len(done) >= len(chain):
+        return
+    number = chain[len(done)]
+    if base['level'] < _stage(world.tw, number).get('open_level', 1):
+        return
+
+    def accept(state):
+        if not state[TASKS]:
+            _start(state[TASKS], number)
+        else:
+            (tid, task), = instances(state[TASKS])
+            task['state'] = DOING
+            state[TASKS][CURRENT] = tid
+        return b'chapter'
+
+    receipt = await world.change_locked(player, uuid4().hex, accept)
+    tid = props.snapshot_root(TASKS, View.OWNER)[CURRENT]
+    await notify_locked(world, player, receipt, tid, number, INSERT)
+
+
+async def replay_locked(world, player):
+    """Local retry after a lost task notification. No state edits or animation restart."""
     tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    if player.pending or not tasks:
+        raise ValueError('No active task')
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+        for tid, item in instances(tasks):
+            event = INSERT if item['state'] == DOING else CAN_TAKE
+            await _announce(player.session, world.tw, tid, item['No'], event, replay=True)
+
+
+def target(tw, player):
+    tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    for _, item in instances(tasks):
+        row = tw.get('tasks', item['No'])
+        for field in rules.missing(tw, row, item):
+            if field in (ENTERED, rules.EVENT, rules.DESTINATION, rules.DIALOG):
+                point, scene = rules.destination(tw, row, field)
+                if player.actor.body.spaceno == scene:
+                    return point, row.get('target_position_yaw', player.actor.body.yaw)
+    raise ValueError('No task location in this scene')
+
+
+async def _mark(world, player, tid, number, field):
+    def change(state):
+        state[TASKS][tid][field] = 1 if field == rules.EVENT else True
+        return b'objective'
+    receipt = await world.change_locked(player, uuid4().hex, change)
+    await notify_locked(world, player, receipt, tid, number, MODIFY, keys=(field,),
+                        client=field != ENTERED)
+
+
+async def check_trap_locked(world, player):
+    """Only accepted ground movement can satisfy a trap. No reward on entry."""
+    props = player.actor.properties
+    if props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
+        return
+    tasks = props.snapshot_root(TASKS, View.OWNER)
     for tid, item in instances(tasks):
         if item['state'] != DOING or item.get(ENTERED):
-            return
+            continue
         row = world.tw.get('tasks', item['No'])
         body = player.actor.body
-        if body.spaceno != row['trap_space_no'] or not _inside(world.tw, row, body.position):
-            return
+        if ('target_trap' in row and body.spaceno == row.get('trap_space_no')
+                and _inside(world.tw, row, body.position)):
+            await _mark(world, player, tid, item['No'], ENTERED)
 
-        def enter(state):
-            state[TASKS][tid][ENTERED] = True
-            return b'entered'
 
-        receipt = await world.change_locked(player, uuid4().hex, enter)
-        await notify_locked(world, player, receipt, tid, item['No'], MODIFY)
+def on_kill(state, tw, monster_no):
+    """Called in the battle transaction, once per actual dead monster."""
+    if not positive(monster_no):
+        return
+    for _, item in instances(state[TASKS]):
+        if item['state'] != DOING:
+            continue
+        row = tw.get('tasks', item['No'])
+        for field in (rules.KILLS, rules.NORMAL):
+            need = rules.quotas(row, field).get(monster_no, 0)
+            have = item.get(field, {}).get(monster_no, 0)
+            if have < need:
+                item.setdefault(field, {})[monster_no] = have + 1
+
+
+async def notify_kills_locked(world, player, killed_numbers):
+    tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    for tid, item in instances(tasks):
+        fields = [k for k in (rules.KILLS, rules.NORMAL)
+                  if set(killed_numbers).intersection(item.get(k, {}))]
+        if fields:
+            async with movement_delivery(player.session):
+                await world.flush_owner(player)
+                await _announce(player.session, world.tw, tid, item['No'], MODIFY, fields)
+            player.session.log('protocol', event='chapter_change', template=item['No'],
+                               action=MODIFY, changed=fields, client_request=False,
+                               revision=player.actor.properties.revision)
+
+
+async def _failure(session, name, tid, number, code):
+    async with movement_delivery(session):
+        if name == 'fetch_task':
+            await session.reply('fetch_task_back', False, code)
+        elif name == 'finish_task':
+            await session.reply('finish_task_back', False, code, {'task_no': number}, tid)
+        elif name == 'try_finish_task_event':
+            await session.reply('finish_task_event_back', False, code, tid, {'task_no': number})
+    return 'task_conditions'
 
 
 async def request_locked(world, player, name, value):
-    """TaskService.fetch_task and _finish_task both supply one owned instance ID."""
-    if name not in ('fetch_task', 'finish_task'):
-        raise ValueError('Unsupported task request')
+    """Validate ownership, current map, active objective and location before any write."""
+    session, body, tw = player.session, player.actor.body, world.tw
     tid = instance_key(value)
-    item = player.actor.properties.snapshot_root(TASKS, View.OWNER).get(tid)
+    props = player.actor.properties
+    item = props.snapshot_root(TASKS, View.OWNER).get(tid)
     if not item:
         return 'no_owner_task'
     number = item['No']
-    row = _stage(world.tw, number)
-    if player.actor.body.spaceno != row['trap_space_no']:
+    row = _stage(tw, number)
+    if body.spaceno != row['parallel_universes']:
         return 'wrong_scene'
     fetching = name == 'fetch_task'
-    if item['state'] != (INIT if fetching else DOING) or not fetching and not item.get(ENTERED):
-        async with movement_delivery(player.session):
-            if fetching:
-                await player.session.reply('fetch_task_back', False, STATE_ERROR)
-            else:
-                code = TRAP_REQUIRED if item['state'] == DOING else STATE_ERROR
-                await player.session.reply('finish_task_back', False, code, {'task_no': number}, tid)
-        return 'task_conditions'
+    if item['state'] != (INIT if fetching else DOING) or props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
+        return await _failure(session, name, tid, number, STATE_ERROR)
+    pending = tuple(rules.missing(tw, row, item))
+    if name in rules.REQUESTS:
+        key = rules.REQUESTS[name]
+        if key not in pending:
+            return await _failure(session, name, tid, number, 15 if item.get(key) else STATE_ERROR)
+        if key == rules.CUTSCENE:
+            if len(pending) != 1:
+                return 'premature_animation'
+        elif (player.air.active or not rules.in_range(tw, row, key, body.spaceno, body.position)):
+            return await _failure(session, name, tid, number, 18 if key == rules.EVENT else 26)
+        await _mark(world, player, tid, number, key)
+        return
+    if not fetching and name != 'finish_task':
+        return 'unsupported_request'
+    if not fetching and pending:
+        if pending == (rules.CUTSCENE,):
+            await session.reply('task_play_finish_animation', {'task_no': number})
+            return
+        return await _failure(session, name, tid, number, rules.REQUIRED[pending[0]])
 
     def change(state):
         tasks = state[TASKS]
         if fetching:
             tasks[tid]['state'] = DOING
+            if world.app.config.auto_chapter:
+                tasks[CURRENT] = tid
             return b'accepted'
-        # TaskService.get_task_state checks completion by No, not instance.
-        # tasks[15229] has no reward. Only its successor has a gold field.
+        rules.award(state, world, row)
         state[FINISHED][number] = True
         del tasks[tid]
         tasks.pop(CURRENT, None)
-        if 'gold' in row:
-            base = state['base']
-            base['gold'] = base.get('gold', 0) + row['gold']
-        if number == START:
-            _offer(tasks, row['post_task'][0])
+        if world.app.config.auto_chapter:
+            chain = rules.route(tw, state['base']['school'])
+            index = chain.index(number) + 1
+            if index < len(chain):
+                _start(tasks, chain[index])
+        elif number == START:
+            _offer(tasks, NEXT)
         return b'finished'
 
-    receipt = await world.change_locked(player, uuid4().hex, change)
+    try:
+        receipt = await world.change_locked(player, 'chapter.' + name + '.' + tid, change)
+    except FieldError as exc:
+        if exc.reason not in ('bag_full', 'over_limit'):
+            raise
+        await _failure(session, name, tid, number, 119)
+        return 'reward_capacity'
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)

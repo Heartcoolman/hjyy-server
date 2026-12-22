@@ -75,7 +75,13 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                            'No': Rule(int, PRIVATE | KEEP),
                            'state': Rule(int, PRIVATE | KEEP),
                            # avatar/tasks.Task and task_checker.check_has_enter_trap
-                           'finish_enter_trap': Rule(bool, PRIVATE | KEEP),
+                           **{key: Rule(bool, PRIVATE | KEEP) for key in (
+                               'finish_enter_trap', 'finish_target_position', 'finish_animation',
+                               'finish_dialog')},
+                           'finish_task_event': Rule(int, PRIVATE | KEEP),
+                           **{key: Rule(dict, PRIVATE | KEEP, keys=(int,),
+                                        item=Rule(int, PRIVATE | KEEP)) for key in (
+                               'kill_special_monsters_num', 'normal_monsters_num')},
                        })),
     # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
     'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),

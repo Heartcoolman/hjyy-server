@@ -111,6 +111,8 @@ async def move(session, msg):
                 actions.settled(player)
             if (session.app.config.catalog_items and info.HasField('pos')
                     and not player.air.active and not player.pending):
+                if session.app.config.auto_chapter:
+                    await chapter.begin_locked(world, player)
                 await chapter.check_trap_locked(world, player)
     if msg.pos.HasField('stamp'):
         session.last_move_stamp = msg.pos.stamp

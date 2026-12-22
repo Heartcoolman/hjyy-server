@@ -1,6 +1,7 @@
 """Owner-only TW task requests and tracking."""
 from uuid import uuid4
 
+from hjyy.services.chapter_rules import REQUESTS
 from hjyy.services.chapter import CURRENT, TASKS, instance_key, request_locked, tracking_change
 from hjyy.sync.schema import View
 from .registry import Method
@@ -34,7 +35,7 @@ async def task(session, name, args):
         if player.pending:
             session.app.gaps.record('task', name, 'transition', session=session)
             return
-        if name in ('fetch_task', 'finish_task'):
+        if name in ('fetch_task', 'finish_task') or name in REQUESTS:
             reason = await request_locked(world, player, name, args[0])
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
@@ -61,4 +62,4 @@ async def task(session, name, args):
 
 
 ROUTES = {name: Method(task, (1,), 'catalog')
-          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task')}
+          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task', *REQUESTS)}

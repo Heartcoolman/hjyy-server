@@ -1,0 +1,8 @@
+# 台服 63.1.1.79 序章
+
+- `xinshou_info[school]` 和 `chapter_task_end_no[15250]` 给出 15229 至 15250。逐段取 `tasks.post_task`，按 `school_no` 选择并反查 `pre_task`。九个有新手入口的门派各有 26 步，场景 74。未给第十门派套用其他入口。
+- `TaskService:501,551` 要求本人的实例号，INIT=2 才能接，DOING=3 才能交。新实验副本在已加载场景中接取和追踪序章，无需控制台指定进度。自动接续属于本地服选择，保留旧实验服手动入口。`task_const:548–552` 事件与 `imp_tasks:324–392` 的按钮回包先读属性再通知，重播不发奖。
+- `task_checker:135–173,187–203,230–253` 按怪物模板号累计、到点、结束动画、事件互动及触发区分别判断。`state_open_finish_dialog:36–44` 抵达后发 finish_task_position，`state_navigate:656–663` 目的地没有专用容差。本服用 `npc_navigate[1].find_npc_radius` 作为到点容差，属于本地选择。触发区独立取 s74.trap 的 XZ 半径和高度。
+- `LocalNpcManager:191–208,501` 在客户端创建本人的事件目标，`npc_interaction:253–263` 交互后只发 try_finish_task_event(tid)。匹配事件号、场景、位置和本人未完成目标。`NpcManager:20,405–423` 默认交互半径为 5，`binary_event_npc:31–38` 将完成状态读作 0 或 1，`imp_tasks:349–356` 回传成功位、错误码、实例号和 task_no。未将客户端本地物体复制为全服人物。
+- `misc:818–831` 区分接取、完成和滑动对话。滑动对话按触发区事件打开，不假定还要发送 finish_npc_dialog。`task_const:347–348` 区分任务结束动画 1 和接取动画 2。客户端 `TaskService:1318–1328` 上报结束回调。
+- 奖励按任务行读取 gold、exp、reward_stuffs_no/num 和按门派排列的 reward_stuff_by_school_no/num。15252 发 315000、316001 各 30，15237 和 15240 给华山 101172、103172、104172。15250 的 rewards[112094] 只给固定物品 3391049 一件。只支持核实过的固定奖励，整次交付失败回滚。
