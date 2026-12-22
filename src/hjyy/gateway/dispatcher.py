@@ -15,15 +15,22 @@ async def dispatch(session, method, payload):
         return
     idx, body = unpack_inner(payload, session.app.config.max_frame)
     if idx == GAME_SERVICE['update_pos_info']:
+        session.previous_account = None
         await player_avatar.move(session, parse(pb.ForwardPosInfo, body))
         return
     if idx != GAME_SERVICE['entity_method']:
         session.unknown('game', idx, len(body))
         return
     msg = parse(pb.AreaMessage, body)
-    if msg.type != pb.AreaMessage.MT_CLIENT_GAME or not session.entity.matches(msg):
-        raise ValueError('Wrong RPC direction or target')
     index = msg.method.index
+    inbound = msg.type == pb.AreaMessage.MT_CLIENT_GAME
+    if not inbound or not session.entity.matches(msg):
+        if session.state == 'IN_GAME':
+            previous = session.previous_account
+            session.log('protocol', event='reject_rpc_target' if inbound else 'reject_rpc_direction',
+                        rpc_index=index, previous_account_match=bool(previous and previous.matches(msg)))
+        raise ValueError('Wrong RPC direction or target')
+    session.previous_account = None
     # Match unknown_rpc diagnostics without recording the argument values,
     # client-supplied names, or anything from the account login exchange.
     if session.state == 'IN_GAME':

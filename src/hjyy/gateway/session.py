@@ -24,6 +24,7 @@ class Session:
         self.trade_probe = None
         self.state = 'WAIT_SEED'
         self.client_id = self.account_id = self.entity = self.char = None
+        self.previous_account = None
         self.is_simulator = False
         self.lab_console = None
         self.chapter_interrupt = None
@@ -42,6 +43,11 @@ class Session:
     def transition(self, state):
         if state != 'CLOSED' and TRANSITIONS.get(self.state) != state:
             raise RuntimeError('Unexpected server state change')
+        if state == 'ENTERING_WORLD':
+            # The account is a temporary entity unique to this connection.
+            self.previous_account = self.entity
+        elif state == 'CLOSED':
+            self.previous_account = None
         self.state = state
         self.log('sessions', event='state')
 
