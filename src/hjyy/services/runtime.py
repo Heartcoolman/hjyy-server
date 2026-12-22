@@ -229,6 +229,7 @@ class World:
                 # Older snapshots predate the stored task collection. Login
                 # fills missing fields on a detached copy, never in the DB.
                 data.setdefault(TASKS, {})
+                data.setdefault('tasks_finish_map', {})
                 if wardrobe is not None:
                     wardrobe.restore(data)
                 if ordinary is not None:

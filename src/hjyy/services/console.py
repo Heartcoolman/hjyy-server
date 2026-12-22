@@ -11,7 +11,7 @@ from hjyy.gameplay import training
 from hjyy.sync.schema import View
 from . import actions
 from .catalog_console import QUERIES, query
-from .chapter import CURRENT, Offer, TASKS, instances
+from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
 from .tables import TableError
 from .task_items import BAG, NORMAL_BAG, item_entries
@@ -159,12 +159,19 @@ class Console:
                 scene = actor.body.spaceno
 
                 def edit_opening(data):
-                    offer.apply(data, scene, name)
-                    return name.encode('ascii')
+                    return str(offer.apply(data, scene, name)).encode('ascii')
 
+                before = actor.properties.revision
                 receipt = await world.change_locked(player, operation or uuid4().hex, edit_opening)
-            await world.app.db.delivered(receipt)
-            return dict(command=name, task=offer.number, revision=receipt.revision)
+                # Legacy console receipts used the command name for the first task.
+                number = int(receipt.result) if receipt.result.isdigit() else offer.number
+                if receipt.revision > before and name in ('offer', 'accept'):
+                    (tid, _), = instances(actor.properties.snapshot_root(TASKS, View.OWNER))
+                    await notify_locked(world, player, receipt, tid, number,
+                                        CAN_TAKE if name == 'offer' else INSERT)
+                else:
+                    await world.app.db.delivered(receipt)
+            return dict(command=name, task=number, revision=receipt.revision)
         if name == 'outfit' and world.normal_items and len(args) == 1:
             # Read-only candidate selection. No inferred client dress state or unlocks.
             data = actor.properties.snapshot(View.OWNER)

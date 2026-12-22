@@ -3,7 +3,7 @@ import time
 from contextlib import nullcontext
 
 from generated import common_pb2 as pb
-from hjyy.services import actions
+from hjyy.services import actions, chapter
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -108,6 +108,9 @@ async def move(session, msg):
                 actor.moved_without_speed(now)
             if info.pos.HasField('y') and player.air.observe(player, now):
                 actions.settled(player)
+            if (session.app.config.catalog_items and info.HasField('pos')
+                    and not player.air.active and not player.pending):
+                await chapter.check_trap_locked(world, player)
     if msg.pos.HasField('stamp'):
         session.last_move_stamp = msg.pos.stamp
     session.app.counters['moves'] += 1

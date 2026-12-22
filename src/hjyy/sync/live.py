@@ -46,7 +46,11 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                            'ID': Rule(str, PRIVATE | KEEP),
                            'No': Rule(int, PRIVATE | KEEP),
                            'state': Rule(int, PRIVATE | KEEP),
+                           # avatar/tasks.Task and task_checker.check_has_enter_trap
+                           'finish_enter_trap': Rule(bool, PRIVATE | KEEP),
                        })),
+    # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
+    'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
     'world_chat_ready_ms': Rule(int, SERVER | KEEP),
     'normal_stuffs_data': Rule(
         dict, PRIVATE | KEEP, keys=(int, str, bytes), string_key=INSTANCE_ID,
