@@ -4,13 +4,13 @@ from dataclasses import replace
 from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.equipment import BAG, WORN
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
 class Equipment(WorldCase):
     async def update(self, client):
-        return read_area_fields((await client.expect(10, pb.AoiProp)).props)
+        return apply_area_updates(client.properties, (await client.expect(10, pb.AoiProp)).props)
 
     async def test_equip_rejoin_remove(self):
         self.config = replace(self.config, catalog_items=True)

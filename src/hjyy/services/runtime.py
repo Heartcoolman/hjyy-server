@@ -10,8 +10,9 @@ from hjyy.entities.base import Entity
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
-from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, NPC, FieldError, defaults, validate_live
+from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, defaults, validate_live
 from hjyy.sync.schema import View
+from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
 from . import equipment, mounts, qinggong
@@ -19,8 +20,7 @@ from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
-from .chapter import TASKS, validate_offer
-from .chat_contract import JINGMAI_PLANS
+from .chapter import validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
@@ -109,6 +109,7 @@ class World:
         task_items = TaskItems.load(tw) if config.catalog_items else None
         normal_items = NormalItems.load(tw) if config.catalog_items else None
         if config.catalog_items:
+            verify_catalog(CATALOG, tw)
             # Do not reopen a bag or a wardrobe under a changed table generation.
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
@@ -251,11 +252,9 @@ class World:
                         and not self.app.config.exported_world else None)
             ordinary, tasks, tw = self.normal_items, self.task_items, self.tw
 
+            schema = CATALOG if ordinary is not None else LIVE
+
             def restore(data):
-                # Older snapshots predate the stored task collection. Login
-                # fills missing fields on a detached copy, never in the DB.
-                data.setdefault(TASKS, {})
-                data.setdefault('tasks_finish_map', {})
                 if wardrobe is not None:
                     wardrobe.restore(data)
                 if ordinary is not None:
@@ -272,16 +271,18 @@ class World:
                     qinggong.initialize(data, tw, now)
                     mounts.initialize(data, tw, char.spaceno, int(now))
 
-            schema = CATALOG if ordinary is not None else LIVE
+                # Keep a failed migration from committing a checkpoint that
+                # can no longer be opened with the previous server.
+                validate_live(data, schema)
+                self._validate_inventory(data, session)
+                if data['base']['level'] != char.level:
+                    raise FieldError(('base', 'level'), 'storage_conflict')
+
             state = await self.app.db.load_properties(char.id, avatar.guid, schema, LIVE_VERSION,
-                                                      data, post_restore=restore)
+                                                      data, post_restore=restore, migrations=MIGRATIONS)
         except Conflict as exc:
             raise FieldError((), 'storage_conflict') from exc
         restored = state.snapshot(View.OWNER)
-        validate_live(restored, schema)
-        self._validate_inventory(restored, session)
-        if restored['base']['level'] != char.level:
-            raise FieldError(('base', 'level'), 'storage_conflict')
         epoch = next(self.epochs)
         owner = state.join(session.session_id, epoch, avatar.guid)
         delivery = state.prepare(owner)
@@ -296,7 +297,7 @@ class World:
             # on the viewer. Empty plans grant no active points or bonuses.
             props.props.extend(assignments({
                 'skills': Combat.skills(self.tw, restored['base']),
-                'jingmai_data': {n: dict(ID=n, points={}, lines={}) for n in JINGMAI_PLANS},
+                'jingmai_data': empty_plans(),
             }))
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
             props.props.extend(assignments(social))

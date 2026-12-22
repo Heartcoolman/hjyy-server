@@ -114,7 +114,15 @@ def frame(method, message):
 def changed_fields(message):
     """List declared property names without instance IDs or inventory contents."""
     for prop in message.props:
-        path = [k.svalue.decode('ascii') for k in (*prop.path, prop.name)]
+        # Do not log character, task or item instance identifiers in paths.
+        path = []
+        for part in (*prop.path, prop.name):
+            name = part.svalue
+            if (not name.isascii() or not name or len(name) == 24
+                    and all(c in b'0123456789abcdef' for c in name)):
+                path.append('item')
+            else:
+                path.append(name.decode('ascii'))
         if len(path) == 2 and path[0] == 'equip_views' and path[1].isdecimal():
             yield 'equip_views.EquipView'
         elif path == ['equip_views'] and prop.dict.item:

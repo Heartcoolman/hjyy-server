@@ -1,0 +1,99 @@
+"""Check the local allowlist against the TW property declarations at catalog startup."""
+from functools import cache
+
+from hjyy.services.tw_contracts import property_schema
+from hjyy.services.chat_contract import JINGMAI_PLANS
+from hjyy.services.tables import TableError
+from .schema import View
+
+_PREFIX = 'hexm/common/property_define/'
+# Container flags on base/attr do not describe the child channels. See
+# other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
+_GROUPS = {
+    'base': ('other_avatar/player_base.PlayerBase', 'avatar/player_base.PlayerBase'),
+    'attr': ('common_prop/attr_base.Attr', 'common_prop/attr.Attr',
+             'other_avatar/attr.PlayerAttr', 'avatar/attr.PlayerAttr'),
+    'equip_views': ('other_avatar/equip_views.EquipViews', 'avatar/equip_views.EquipViews'),
+    'mounts_data': ('other_avatar/equip_views.Mounts',),
+    'mount': ('other_avatar/mount.MountProperty', 'avatar/mount.MountProperty'),
+    'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
+}
+_LOCAL = {'wardrobe', 'world_chat_ready_ms'}
+
+
+@cache
+def _members(group):
+    result = {}
+    for ref in _GROUPS[group]:
+        module, name = ref.rsplit('.', 1)
+        classes = property_schema()['modules'][_PREFIX + module + '.py']['classes']
+        cls = next(c for c in classes if c['name'] == name)
+        result.update({prop['name']: prop for prop in cls['properties']})
+    return result
+
+
+def _check(prop, rule, root, field=None, *, derived=False):
+    mask = prop.get('flag_mask') if prop else None
+    flags = property_schema()['property_flag_bits']
+    if mask is None:
+        raise TableError(root, field=field, reason='unknown_declaration')
+    if rule.allows(View.OBSERVER) and not mask & flags['ALL_CLIENTS']:
+        raise TableError(root, field=field, reason='private_field')
+    if rule.allows(View.OWNER) and not mask & (flags['OWN_CLIENT'] | flags['ALL_CLIENTS']):
+        # The owner panel also reads server-computed, persistent scores and
+        # combat stats, only through explicit entries in the local schema.
+        if not derived or not mask & flags['PERSISTENT'] or mask & flags['SERVER_ONLY']:
+            raise TableError(root, field=field, reason='server_field')
+    if rule.allows(View.STORE) and not mask & flags['PERSISTENT']:
+        raise TableError(root, field=field, reason='transient_field')
+
+
+def verify_permissions(schema):
+    doc = property_schema()
+    owner = doc['root_entities']['avatar']['properties']
+    peer = doc['root_entities']['other_avatar']['properties']
+    for key, rule in schema.children.items():
+        if key in _LOCAL:
+            if rule.allows(View.OBSERVER) or key == 'world_chat_ready_ms' and rule.allows(View.OWNER):
+                raise TableError(key, reason='local_field')
+            continue
+        if not rule.allows(View.OWNER):
+            continue
+        if key == 'hostnum':
+            props = doc['modules']['engine/client/ClientEntity.py']['classes']
+            _check(next(p for c in props if c['name'] == 'AvatarEntity'
+                        for p in c['properties'] if p['name'] == key), rule, key)
+            continue
+        if key not in owner or rule.allows(View.OBSERVER) and key not in peer:
+            raise TableError(key, reason='unknown_entity_root')
+        if key not in ('base', 'attr', 'jump'):
+            _check(owner[key], rule, key)
+        if key in _GROUPS:
+            fields = _members(key)
+            for field, child in rule.children.items():
+                if key == 'base' and field == 'GraphParameters' and child.kind is dict:
+                    # Engine-initialized empty animation map. No persistent entries.
+                    if child.children or child.item or child.allows(View.STORE):
+                        raise TableError(key, field=field, reason='animation_map')
+                    continue
+                if child.allows(View.OWNER):
+                    _check(fields.get(field), child, key, field,
+                           derived=key == 'attr' or (key, field) == ('base', 'max_xiuwei'))
+
+
+def verify_catalog(schema, tw):
+    verify_permissions(schema)
+    # Query the actual plan IDs rather than inferring them from the number
+    # of rows. Both the graph and the individual meridians must agree.
+    plans = {row['jingmai_plan_id'] for row in tw.rows['jingmai_graph'].values()}
+    if plans != tw.rows['jingmai_data'].keys() or plans != set(JINGMAI_PLANS):
+        raise TableError('jingmai_graph', reason='plan_mismatch')
+    props = property_schema()['root_entities']['avatar']['properties']
+    if set(props['jingmai_data']['flags']) != {'OWN_CLIENT', 'PERSISTENT'}:
+        raise TableError('jingmai_data', reason='plan_permissions')
+
+
+def empty_plans():
+    # Both Avatar and PlayerAvatar are instantiated from the avatar declarations.
+    # The viewer receives an empty local template, never someone's personal state.
+    return {n: dict(ID=n, No=n, points={}, lines={}) for n in JINGMAI_PLANS}

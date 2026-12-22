@@ -1,6 +1,10 @@
 # A2.04　进场与切图时的脚本异常
 
-**根因尚未确认。** 历史记录中，进场前后通常有 12 条安卓上报，脚本轨迹里反复出现 9 个异常位置。两类记录没有共同的事件编号，无法逐条对应。此次只分析已有本机日志，没有改动客户端。
+依据[台服 63.1.1.79 逐处反汇编](../../hjyy-server-research/A2_SCRIPT_ERRORS_AND_ATTR_SPEC.md)，历史轨迹的九个位置已分类。上报数和异常位置没有共同编号，不据此声称上报全部消失。
+
+- 两个动画组件的 770、1147 行，以及任务管理器 1383、主角服务 467、本地 NPC 管理器 314、任务服务 1828、交互助手 81 行，都有紧邻的异常捕获。客户端用这些分支处理对象未建好、参数为空或收到单个整数的情况。保留客户端逻辑。
+- 周年活动的第 31 行在 2022 年活动结束后取不到当前阶段。此异常未捕获，不伪造活动时间或投票数据。
+- 经脉服务第 110 行读取缺失方案的 `points`。从 `698f776` 开始为查看者初始化经脉，本次按两张表核对十份空方案并补齐 `No`。旧档无需预先拥有经脉记录。安卓实测结果单独记录。
 
 ## 进场时发生了什么
 
@@ -24,7 +28,7 @@
 | `apply_synced_graph_params`（`entity_new`） | 1147 | 从空对象读取 `base` |
 | `npc_interaction_helper.reg_one_npc` | 81 | 对不支持长度查询的对象调用 `len` |
 
-[服务端进场数据](../src/hjyy/sync/snapshot.py)给本人发送两个空字典。[客户端记录](../runtime/HJYY-Dev/checks/entry-probe/shape.trace)显示 `tasks_data` 为 `Tasks`，条目类型为 `Task`，`tasks_finish_map` 为 `FinishTasks`。尚不知道具体哪个值为空或整数，不能据此判定任务容器类型错误。
+[服务端进场数据](../src/hjyy/sync/snapshot.py)给本人发送两个空字典。[客户端记录](../runtime/HJYY-Dev/checks/entry-probe/shape.trace)显示 `tasks_data` 为 `Tasks`，条目类型为 `Task`，`tasks_finish_map` 为 `FinishTasks`。任务服务第 1828 行尝试迭代单个整数并捕获类型错误，不能据此判定任务容器类型错误。
 
 ## 切图每次多一条的证据
 
