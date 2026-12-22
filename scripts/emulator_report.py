@@ -19,6 +19,8 @@ CATALOG_COMBAT = {
     'combat.in_battle', 'combat.in_manual_battle', 'combat.target_id', 'buffs_data.control', 'buffs_data.pt_attack',
     'buffs_data.pt_skill', 'buffs_data.pt_hit', 'buffs_data.pt_normal_hit', 'buffs_data.pt_special_hit',
 }
+CATALOG_TEAM = {'team.team_id', 'team.leader_id', 'team.capacity', 'team.cs_team_tag',
+                'team.cs_team_members'}
 CATALOG_VITALS = {
     'attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE',
     'attr.SPD_SLOW', 'attr.SPD_FAST', 'attr.SPD_RIDE_FAST',
@@ -130,7 +132,8 @@ def world_report(directory, session=None):
                 catalog.discard(key)
                 if record.get('catalog_vitals') is True:
                     catalog.add(key)
-                    good = (PEER_FIELDS | CATALOG_VITALS <= fields <= ALLOWED_PEER_FIELDS | CATALOG_VITALS | CATALOG_COMBAT
+                    good = (PEER_FIELDS | CATALOG_VITALS <= fields
+                            <= ALLOWED_PEER_FIELDS | CATALOG_VITALS | CATALOG_COMBAT | CATALOG_TEAM
                             and 'alive_marker' not in record)
                 else:
                     good = (PEER_FIELDS <= fields <= ALLOWED_PEER_FIELDS
@@ -141,7 +144,7 @@ def world_report(directory, session=None):
                 fields = set(record.get('fields', []))
                 allowed = ALLOWED_PEER_FIELDS
                 if key in catalog:
-                    allowed = allowed | CATALOG_VITALS | CATALOG_COMBAT
+                    allowed = allowed | CATALOG_VITALS | CATALOG_COMBAT | CATALOG_TEAM
                 if not fields or not fields <= allowed:
                     peer['field_issues'].append('unexpected_update')
                 peer['updates'].extend(sorted(fields & allowed))

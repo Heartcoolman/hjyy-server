@@ -8,6 +8,7 @@ PUBLIC = {'base': {'nickname', 'level', 'school', 'body_type'},
           'equip_views': {'hide_weapon'}}
 SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST'}
 VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'} | SPEEDS
+TEAM = {'team_id', 'leader_id', 'capacity', 'cs_team_tag', 'cs_team_members'}
 MOBILITY = {'jump': {'InWater', 'InDeepWater'},
             'mount': {'is_riding', 'used_mount', 'is_flying', 'riding_mode'},
             'mounts_data': {'has_mounts', 'dress_mount', 'dress_mounts'}}
@@ -88,6 +89,16 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
             root, leaves = path[0], {key: value}
         else:
             root, leaves = key, value
+        if catalog and root == 'team':
+            require(type(leaves) is dict and leaves and leaves.keys() <= TEAM, 'private team information')
+            if initial:
+                require(not path and leaves.keys() == TEAM, 'missing team information')
+            for field, entry in leaves.items():
+                require(type(entry) is (bytes if field in ('team_id', 'leader_id') else int),
+                        'invalid public team field')
+                require('team.' + field not in fields, 'duplicate team field')
+                fields.add('team.' + field)
+            continue
         if catalog and root in MOBILITY:
             require(type(leaves) is dict and leaves.keys() <= MOBILITY[root], 'private mobility field')
             if initial:
@@ -147,6 +158,8 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
         health = {'attr.' + name for name in VITALS} if catalog else {'alive'}
         if catalog:
             health.update(root + '.' + field for root in MOBILITY for field in MOBILITY[root])
+            if any(field.startswith('team.') for field in fields):
+                health.update('team.' + field for field in TEAM)
         require(fields - {'equip_views.dress_views', 'equip_views.dress_pos', 'jingmai_data'} ==
                 health | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
