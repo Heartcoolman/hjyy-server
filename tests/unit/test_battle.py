@@ -4,7 +4,7 @@ import unittest
 
 from hjyy.services import battle_effects as buffs
 from hjyy.services.battle_math import calculate, monster_attrs
-from hjyy.services.combat import Cast
+from hjyy.services.combat import Cast, mana_cost
 from hjyy.services.battle_hits import _point
 from hjyy.services.monsters import MonsterPoint
 from hjyy.services.tw_data import TwData
@@ -43,6 +43,12 @@ class BattleTables(unittest.TestCase):
                            self.resolve(130, 13001, [.5] * 8).amount)
         self.assertGreater(self.resolve(130, 13002, [.5] * 8, level=2).amount,
                            self.resolve(130, 13002, [.5] * 8).amount)
+
+    def test_skill_mana_reduction_uses_client_ceiling_and_real_effect(self):
+        effects = {}
+        buffs.apply(effects, self.tw, 1040, 1, 5)
+        self.assertEqual(mana_cost(self.tw.get('skill_dmg', '115_1'), {}, {}, effects), 100)
+        self.assertEqual(mana_cost(self.tw.get('skill_dmg', '322_1'), {}, {}, effects), 67)
 
     def test_point_is_bound_to_the_actual_combo(self):
         cast = Cast(self.tw.get('skill', '102_1'), self.tw.get('skill_dmg', '101_1'),

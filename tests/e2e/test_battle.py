@@ -94,7 +94,7 @@ class Battle(WorldCase):
             self.assertIsNotNone(mob.body.died)
             await self.hit(a, 101, 1, 10101, created.id)
             await a.time_sync()
-            self.assertEqual(player.combat.cast.points, {'101_1_10101'})
+            self.assertEqual(player.combat.cast.points, {10101})
             async with player.lock:
                 refresh(self.world, mob.body.died + mob.body.point.corpse_time)
             self.assertEqual((await a.expect(4, pb.EntityInfo)).id, created.id)
@@ -207,3 +207,115 @@ class Battle(WorldCase):
             self.assertEqual(before_mp - mana['MP'], self.world.tw.get('skill_dmg', '324_1')['MP'])
             self.assertIn(3034, caster.combat.effects)
             self.assertNotIn(3168196, caster.combat.effects)
+
+    async def test_target_anchored_field_pulses_once_per_table_interval(self):
+        await self.start()
+        async with self.client() as client:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                caster = await self.enter(client)
+            mob = await self.visit(client, 'monster', 5, 1)
+            tw = self.world.tw
+            await self.admin.execute(f"@lv {tw.get('skill', '320_1')['learn_level']}", guid=caster.actor.guid)
+            await self.begin(client, 320, 1, mob.id)
+            # MFCreateNetInfo: ignore both of the untrusted location samples.
+            request = [b'', 320001, 1, b'', b'', 0, list(self.world.scene['spawn']), 0,
+                       mob.id, [], b'create_1', 0, list(self.world.scene['spawn']), 320, []]
+            with patch('hjyy.services.formula.random.random', return_value=.5):
+                await self.rpc(client, 'combat_magic_field', request)
+                await self.rpc(client, 'combat_magic_field', request)
+                await self.rpc(client, 'rpc_combat_skill_end', [320, 0, 2])
+                for _ in tw.get('magic_fields', '320001_1')['interval_list']:
+                    _, _, data = await self.event(client, 'sync_by_id', 9)
+                    self.assertEqual(data[2][0][:2], [320, b'320001_1'])
+                    self.assertEqual(data[2][1][0][0][0], mob.id)
+            async with caster.lock:
+                self.assertFalse(caster.combat.fields)
+                self.assertIsNone(caster.combat.cast)
+                self.assertIn(320, caster.combat.deadlines)
+
+    async def test_real_stun_blocks_retaliation_and_cost_is_authoritative(self):
+        await self.start()
+        async with self.client() as client:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                caster = await self.enter(client)
+            created = await self.visit(client, 'reservation', 5, 10002)
+            mob = self.world.monsters[(5, -10002)]
+            tw = self.world.tw
+            await self.admin.execute(f"@lv {tw.get('skill', '322_1')['learn_level']}", guid=caster.actor.guid)
+
+            def set_mana(data):
+                data['attr']['MP'] = tw.get('skill_dmg', '322_1')['MP'] - 1
+                return b'mana'
+
+            receipt = await self.world.change(caster.actor.guid, 'mana', set_mana)
+            await self.server.db.delivered(receipt)
+            data = [client.yaw, list(client.xyz), b'', 0, created.id, b'', 0, 1, 322, 1, [], b'', []]
+            await self.rpc(client, 'combat_skill_begin', data)
+            await self.event(client, 'rpc_combat_skill_begin_error')
+            self.assertFalse(caster.combat.effects)
+            self.assertIsNone(caster.combat.cast)
+
+            def add_one(data):
+                data['attr']['MP'] += 1
+                return b'mana'
+
+            receipt = await self.world.change(caster.actor.guid, 'add-one', add_one)
+            await self.server.db.delivered(receipt)
+            await self.begin(client, 322, 2, created.id)
+            await self.hit(client, 322, 2, 32201, created.id)
+            await self.event(client, 'sync_by_id', 9)
+            async with caster.lock:
+                self.assertEqual(caster.actor.properties.snapshot(View.STORE)['attr']['MP'], 0)
+                self.assertTrue(caster.combat.in_battle)
+                self.assertEqual(mob.body.effects[1000001].duration, 2)
+                state = mob.properties.snapshot(View.OBSERVER)['buffs_data']
+                self.assertEqual(state['control'], 1)
+                self.assertNotIn('oc_buffs', state)
+                self.assertFalse(mob.body.advance(self.world, caster, mob, mob.body.effects[1000001].start + 1))
+                self.assertFalse(caster.combat.dead)
+
+    async def test_self_heal_is_capped_and_duplicate_hit_is_idempotent(self):
+        await self.start()
+        async with self.client() as client:
+            with patch.dict(CHARACTER, school=3, body_type=0):
+                player = await self.enter(client)
+            level = self.world.tw.get('skill', '324_1')['learn_level']
+            await self.admin.execute(f'@lv {level}', guid=player.actor.guid)
+            await self.begin(client, 324, 1, client.entity.id)
+            initial = player.actor.properties.snapshot(View.STORE)['attr']
+            await self.hit(client, 324, 1, 32401, client.entity.id)
+            before, _, data = await self.event(client, 'sync_by_id', 9)
+            hp = min(initial['HP_MAX'], initial['HP'] + data[2][1][0][0][4])
+            self.assertTrue(self.has_hp(before, client.entity.guid, hp))
+            revision = player.actor.properties.revision
+            await self.hit(client, 324, 1, b'324_1_32401', client.entity.id)
+            await client.time_sync()
+            self.assertEqual(player.actor.properties.revision, revision)
+
+    async def test_nearby_observer_sees_public_death_and_revive_before_aoi_exit(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            player = await self.enter(a)
+            created = await self.visit(a, 'monster', 2104, 1)
+            observer = await self.enter(b, 2)
+            await self.admin.execute('@map 2104', guid=observer.actor.guid)
+            self.assertEqual(await b.transferred(), 2104)
+            await self.arrived(b)
+            await self.admin.execute('@tp monster:1', guid=observer.actor.guid)
+            await b.correction()
+            await b.expect(9, pb.AoiGuid)
+            appearances = [await b.expect(12, pb.AreaCreateEntityMsg) for _ in range(2)]
+            self.assertEqual({msg.guid for msg in appearances}, {player.actor.guid, created.guid})
+            await self.appears(a, b)
+            await self.die(a, 1, created)
+            before, source, death = await self.event(b, 'sync_by_id', 10)
+            self.assertEqual((source, death[0]), (b.entity.id, a.entity.id))
+            self.assertTrue(self.has_hp(before, a.entity.guid, 0))
+            self.assertNotIn('dead_client_info', player.actor.properties.snapshot(View.OBSERVER)['base'])
+            await self.rpc(a, 'revive_nearest_place')
+            _, _, own = await self.event(a, 'sync_by_id', 11)
+            before, _, other = await self.event(b, 'sync_by_id', 11)
+            self.assertEqual(own, other)
+            cap = a.properties['attr']['HP_MAX']
+            self.assertTrue(self.has_hp(before, a.entity.guid, cap))
+            self.assertEqual(list((await b.expect(9, pb.AoiGuid)).leave), [a.entity.guid])

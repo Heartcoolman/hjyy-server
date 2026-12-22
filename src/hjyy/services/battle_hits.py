@@ -1,4 +1,5 @@
 """Verified TW skill cues and packed hits shared by avatars and monsters."""
+import asyncio
 from dataclasses import dataclass
 import random
 import time
@@ -30,9 +31,10 @@ def _behit(actor, hit, skill):
             int(hit.blocked), hit.amount, 0, 0, flags]
 
 
-def _packed(actor, attack, victims):
+def _packed(actor, attack, victims, *, owner=True, observers=True):
     # hit_server.py:652-722 expects an arbiter pair per target.
-    actor.sync(sync_event('BehitPacked'), [attack, [[entry, [0, []]] for entry in victims]])
+    actor.sync(sync_event('BehitPacked'), [attack, [[entry, [0, []]] for entry in victims]],
+               owner=owner, observers=observers)
 
 
 def _apply(tw, effects, point, side, index, now, scene, battle, innate=()):
@@ -47,17 +49,21 @@ def _apply(tw, effects, point, side, index, now, scene, battle, innate=()):
 def _point(tw, cast, key):
     # The client uses either the full string SID or an integer cue. Resolve
     # once against the actual combo, never against a client-provided level.
-    prefix = f"{cast.row['id']}_1_"
+    # hit_consts.hit_point_key fixes the cue level at one regardless of
+    # skill_dmg level. Dream variants can explicitly name the base skill.
     if type(key) is bytes and key.isascii():
         key = key.decode('ascii')
-    if positive(key):
-        key = prefix + str(key)
-    if type(key) is not str or not key.startswith(prefix):
-        return
-    point = tw.rows['hit_points'].get(key)
-    if (point and point.get('sid') == key and point.get('skill_id') == cast.row['id']
-            and point.get('damage_pct') and key == prefix + str(point['hit_point'])):
-        return point
+    for combo in (cast.row['id'], cast.row.get('skill_id')):
+        if not positive(combo):
+            continue
+        prefix = f'{combo}_1_'
+        lookup = prefix + str(key) if positive(key) else key
+        if type(lookup) is not str or not lookup.startswith(prefix):
+            continue
+        point = tw.rows['hit_points'].get(lookup)
+        if (point and point.get('sid') == lookup and point.get('skill_id') == combo
+                and point.get('damage_pct') and lookup == prefix + str(point['hit_point'])):
+            return point
 
 
 def _targets(world, player, cast, point, rows, selected):
@@ -96,12 +102,12 @@ async def report(world, player, args, now):
             or data[0] != cast.row['id']):
         return 'unmatched_hit'
     point = _point(world.tw, cast, data[1])
-    if not point or point['sid'] in cast.points:
+    if not point or point['hit_point'] in cast.points:
         return 'invalid_hit_point'
     targets = _targets(world, player, cast, point, data[4], data[5])
     if targets is None:
         return 'invalid_hit_target'
-    cast.points.add(point['sid'])
+    cast.points.add(point['hit_point'])
     if not targets:
         return
     if cast.row.get('type') == 6:
@@ -112,19 +118,35 @@ async def report(world, player, args, now):
             return 'unlocked_heal_target'
         await _heal(world, player, ally, cast, point, now)
     else:
+        await strike(world, player, targets, cast, point, now)
+
+
+async def strike(world, player, targets, cast, point, now):
+    # No second viewer may consume an incarnation during the owner's commit.
+    for actor in targets:
+        actor.body.resolving = True
+    # A disconnect must not let a second player kill an incarnation while
+    # SQLite has committed the first kill but its in-memory HP is still live.
+    pending = asyncio.create_task(_strike(world, player, targets, cast, point, now))
+    cancelled = False
+    try:
+        while not pending.done():
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                cancelled = True
+        pending.result()
+        if cancelled:
+            raise asyncio.CancelledError
+    finally:
         for actor in targets:
-            actor.body.resolving = True
-        try:
-            await _strike(world, player, targets, cast, point, now)
-        finally:
-            for actor in targets:
-                actor.body.resolving = False
+            actor.body.resolving = False
 
 
 async def _heal(world, player, ally, cast, point, now):
     src, dst, tw = player.actor, ally.actor, world.tw
-    attacker = buffs.adjust(player_attrs(tw, src), player.combat.effects)
-    victim = buffs.adjust(player_attrs(tw, dst), ally.combat.effects)
+    attacker = buffs.adjust(player_attrs(src), player.combat.effects)
+    victim = buffs.adjust(player_attrs(dst), ally.combat.effects)
     hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point)
     effects = player.combat.effects.copy()
     _apply(tw, effects, point, 1, 0, now, src.body.spaceno, player.combat.in_battle)
@@ -156,13 +178,14 @@ async def _strike(world, player, targets, cast, point, now):
     state, source, tw = player.combat, player.actor, world.tw
     scene = source.body.spaceno
     effects = state.effects.copy()
-    attrs = player_attrs(tw, source)
+    attrs = player_attrs(source)
     strikes = []
     for index, target in enumerate(targets):
         body = target.body
         attacker = buffs.against(attrs, effects, body.point.template)
         victim = buffs.adjust(body.attrs, body.effects)
-        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point)
+        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
+                        boss=body.point.template.get('base_type') == 'BOSS')
         health = max(0, body.attrs['HP'] - hit.amount)
         applied = body.effects.copy()
         if health:
@@ -193,7 +216,11 @@ async def _strike(world, player, targets, cast, point, now):
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
                                  edit=award if drain or defeated else None, operation=operation)
     attack = _attack(source, point)
-    _packed(source, attack, [s.packet for s in strikes])
+    public = [s.packet for s in strikes if not s.target.body.point.task_id]
+    private = len(public) != len(strikes)
+    _packed(source, attack, [s.packet for s in strikes], observers=not private)
+    if private and public:
+        _packed(source, attack, public, owner=False)
     combat_effect(source, 'hp', drain)
     for strike in strikes:
         actor = strike.target
@@ -212,6 +239,9 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
+    notify = getattr(chapter, 'notify_kills_locked', None)
+    if defeated and notify:
+        await notify(world, player, [mob.template for mob in defeated])
 
 
 async def monster_strike(world, player, mob, now):
@@ -227,7 +257,7 @@ async def _monster_strike(world, player, mob, now):
     actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
     skill, point, _, delay = body.point.attack
     attacker = buffs.adjust(body.attrs, body.effects)
-    attrs = buffs.adjust(player_attrs(tw, actor), state.effects)
+    attrs = buffs.adjust(player_attrs(actor), state.effects)
     hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point)
     hp = max(0, attrs['HP'] - hit.amount)
     effects = buffs.active(state.effects, now, actor.body.spaceno, battle=bool(hp), death=not hp)
@@ -257,7 +287,9 @@ async def _monster_strike(world, player, mob, now):
         player.air.cancel(player, stamp)
         actor.activity.finish(cancelled=True)
         actor.stop_run(stamp, landing=True)
-        actor.sync(sync_event('Die'), [[attack, behit], False, []])
+        actor.sync(sync_event('Die'), [[attack, behit], False, []], observers=not body.point.task_id)
+        if body.point.task_id:
+            actor.sync(sync_event('Die'), [None, False, []], owner=False)
         player.session.log('protocol', event='avatar_died', monster=mob.template)
     elif buffs.has(effects, 'fb_skill'):
         state.stop(player, now)

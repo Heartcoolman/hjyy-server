@@ -18,6 +18,7 @@ from .visibility import Actor, Stationary, distance
 # enclosing Monster.attr branch is marked SERVER_ONLY. See monster/combat.py.
 MONSTER = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
+    'task_data': Rule(dict, PUBLIC, children={'task_id': Rule(str, PUBLIC)}),
     'base': Rule(dict, PUBLIC, children={'level': Rule(int, PUBLIC)}),
     'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(int, PUBLIC)}),
     'combat': Rule(dict, PUBLIC, children={
@@ -34,8 +35,13 @@ def _attack(tw, proto):
         if not row or not row.get('atk_type'):
             continue
         delay = max(row.get('cd', 0), row.get('common_cd', 0))
-        for number in row.get('hitpoint', ()):
-            point = tw.rows['hit_points'].get(f'{no}_1_{number}')
+        points = tw.rows['hit_points']
+        # Some story prototypes (e.g. 23108) omit the array even though
+        # hit_points contains a single cue with this exact skill_id.
+        numbers = row.get('hitpoint') or tuple(p['hit_point'] for p in points.values()
+                                                if p.get('skill_id') == no)
+        for number in numbers:
+            point = points.get(f'{no}_1_{number}')
             if not point or not point.get('damage_pct') or point['skill_id'] != no:
                 continue
             radius = row.get('attack_distance_horizontal') or point.get('radius') or point.get('length')
@@ -55,6 +61,7 @@ class MonsterPoint:
     attack: tuple | None
     corpse_time: float
     refresh: float | None
+    task_id: str | None = None
 
     @classmethod
     def load(cls, tw, scene, serial, reservation=False):
@@ -79,6 +86,10 @@ class MonsterPoint:
         if (point.get('serial_id') != serial or not positive(number) or not position(xyz)
                 or type(yaw) not in (int, float) or not -math.tau <= yaw <= math.tau):
             raise TableError(table, serial, reason='invalid_placement')
+        return cls.template_at(tw, scene, serial, number, xyz, yaw, refresh=refresh)
+
+    @classmethod
+    def template_at(cls, tw, scene, serial, number, xyz, yaw, *, refresh=None, task_id=None):
         template = tw.get('monsters', number)
         display = tw.get('monsters_show', number)
         if (template.get('No') != number or display.get('No') != number
@@ -89,7 +100,7 @@ class MonsterPoint:
         # monster/sync_die.py also enforces an eight-second cleanup timeout.
         return cls(scene, serial, number, Stationary(xyz, yaw), template,
                    monster_attrs(tw, template), innate, _attack(tw, proto),
-                   proto.get('death_remain_time', 8), refresh)
+                   proto.get('death_remain_time', 8), refresh, task_id)
 
     @property
     def key(self):
@@ -100,6 +111,8 @@ class MonsterPoint:
         entity = app.entity('Monster', new_id())
         body = Monster(self, self.location.position, self.location.yaw, self.attrs.copy())
         data = dict(No=self.number, serial_id=self.serial, base=dict(level=self.attrs['level']))
+        if self.task_id:
+            data['task_data'] = {'task_id': self.task_id}
         data.update(body.public())
         state = Properties(entity.guid, MONSTER, LIVE_VERSION, data)
         return Actor(entity, state, body, self.serial, self.number)
@@ -115,6 +128,7 @@ class Monster:
     hate: dict = field(default_factory=dict)
     target: bytes = b''
     died: float | None = None
+    expires: float | None = None
     retired: bool = False
     returning: bool = False
     resolving: bool = False
@@ -145,6 +159,8 @@ class Monster:
         a, b, c = destination
         span = math.dist(destination, self.position)
         if span:
+            if not self.point.template.get('run_move_speed'):
+                return False
             self.yaw = math.atan2(a - x, c - z)
             scale = self.point.template['run_move_speed'] * elapsed / span
             if scale < 1:

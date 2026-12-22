@@ -6,8 +6,9 @@ from uuid import uuid4
 
 from hjyy.sync.schema import View
 from . import battle_effects as buffs
-from .battle_math import player_attrs, within
+from .battle_math import elements, player_attrs, within
 from .monsters import refresh
+from .movement import movement_delivery
 from .tables import TableError, positive
 from .tw_contracts import sync_event
 
@@ -25,6 +26,15 @@ def _row(tw, school, no):
     return row
 
 
+def mana_cost(growth, skill, attrs, effects):
+    # avatar/skill_item.py:63 COST_MP applies the owner's reductions then ceil.
+    # common_prop/buff_own.py initializes vam_mp_reduce to a factor of 1.
+    cost = (growth.get('MP') or 0) * (1 - skill.get('mp_reduce_rate', 0))
+    cost *= 1 + attrs.get('RATE_UP_MP', 0)
+    cost *= 1 + buffs.modifier(effects, 'vam_mp_reduce')
+    return max(0, math.ceil(cost))
+
+
 def _panel(tw, school):
     return sorted((slot, row) for (sid, slot), row in tw.rows['skill_panel'].items()
                   if sid == school and row['id'] == (school, slot) and row['school_id'] == sid)
@@ -38,6 +48,8 @@ def visible(world, player, eid):
         return player.actor
     scene = player.actor.body.spaceno
     current = world.candidates(scene, simulator=player.session.is_simulator)
+    current.update({mob.guid: mob for mob in player.view.private_monsters.values()
+                    if mob.body.point.scene == scene})
     for guid, member in player.view.members.items():
         actor = member.actor
         if actor.entity.wire_id == eid and current.get(guid) is actor:
@@ -45,6 +57,12 @@ def visible(world, player, eid):
                 return actor
             if actor.entity.kind == 'Avatar' and not world.players[guid].combat.dead:
                 return actor
+
+
+def _public_target(player, eid):
+    if eid and any(mob.entity.wire_id == eid for mob in player.view.private_monsters.values()):
+        return b''
+    return eid
 
 
 def _visible_target(world, player, target_id, row):
@@ -63,8 +81,12 @@ def _visible_target(world, player, target_id, row):
             return False
     elif actor.entity.kind != 'Monster':
         return False
-    return within(player.actor.body.position, actor.body.position, row['attack_distance_horizontal'],
-                  row['attack_distance_vertical'])
+    if actor is player.actor:
+        return True
+    horizontal = row.get('attack_distance_horizontal')
+    vertical = row.get('attack_distance_vertical')
+    return bool(horizontal and vertical and within(player.actor.body.position, actor.body.position,
+                                                  horizontal, vertical))
 
 
 @dataclass(slots=True)
@@ -80,7 +102,8 @@ class Cast:
 
 
 async def finish(world, player, receipt=None):
-    await world.flush_owner(player)
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
     if receipt:
         await world.app.db.delivered(receipt)
 
@@ -100,6 +123,8 @@ class Combat:
     common_id: int | None = None
     common_end: float = 0
     combo: int | None = None
+    combo_until: float = 0
+    fields: list = field(default_factory=list)
     effects: dict = field(default_factory=dict)
     dead: bool = False
     in_battle: bool = False
@@ -146,11 +171,13 @@ class Combat:
         if effects == self.effects and not status and not edit:
             return
 
+        public_target = _public_target(player, target)
+
         def change(state):
             if effects != self.effects:
                 state['buffs_data'] = buffs.fields(effects)
             if status:
-                state['combat'] = {'in_battle': battle, 'target_id': target}
+                state['combat'] = {'in_battle': battle, 'target_id': public_target}
             if edit:
                 edit(state)
             return b'combat'
@@ -167,6 +194,7 @@ class Combat:
             return 'unmatched_cooldown'
         self.deadlines[value[0]] = now + self.duration
         self.pending_cd = self.combo = None
+        self.combo_until = 0
 
     def end(self, player, data, now):
         cast = self.cast
@@ -178,6 +206,7 @@ class Combat:
         if data[1] or not self.combo:
             self.stop(player, now)
         else:
+            self.combo_until = cast.expiry
             self.cast = None
             player.actor.sync(sync_event('SkillEnd'), {})
 
@@ -215,7 +244,11 @@ class Combat:
         else:
             panel = next((item for slot, item in _panel(tw, school)
                           if item['default_skill'] == main), None)
-            if not panel or no != main and no != self.combo:
+            replacements = {}
+            for effect in self.effects.values():
+                pairs = effect.row.get('skill_replace', ())
+                replacements.update(zip(pairs[::2], pairs[1::2]))
+            if not panel or no not in (main, replacements.get(main), self.combo):
                 return 'unavailable_skill'
             if actor.body.level < max(panel['level'], first.get('learn_level', 0)):
                 return 'locked_skill'
@@ -229,26 +262,23 @@ class Combat:
                     or self.common_id != main and now <= self.common_end
                     or self.pending_cd is not None and no != self.combo):
                 return 'cooldown'
-            skills = (actor.properties.snapshot_root('skills', View.OWNER)
-                      if actor.properties.has_root('skills') else self.skills(tw, {'school': school}))
+            skills = actor.properties.snapshot_root('skills', View.OWNER)
             learned = skills.get(main, {}).get('_level')
             if not positive(learned):
                 return 'unlearned_skill'
             growth = tw.get('skill_dmg', f'{main}_{learned}')
-            cost = int(growth['MP'] * max(0, 1 + buffs.modifier(self.effects, 'vam_mp_reduce')))
-            if no != main:
-                cost = 0
-            attrs = player_attrs(tw, actor)
-            if cost > attrs.get('MP', attrs['MP_MAX']):
+            attrs = player_attrs(actor)
+            cost = mana_cost(growth, skills[main], attrs, self.effects) if no != self.combo else 0
+            if row.get('type') != 6:
+                elements(tw, attrs, growth)
+            if cost > attrs['MP']:
                 return 'insufficient_mp'
         additions = buffs.active(self.effects, now, actor.body.spaceno, battle=self.in_battle, casting=True)
         for number in row.get('skill_begin_buff', ()):
             buffs.apply(additions, tw, number, now, actor.body.spaceno, battle=self.in_battle)
 
         def debit(state):
-            attr = state['attr']
-            cap = attr.setdefault('MP_MAX', attrs['MP_MAX'])
-            attr['MP'] = attr.get('MP', cap) - cost
+            state['attr']['MP'] -= cost
 
         await dismount(world, player)
         receipt = await self.commit(world, player, effects=additions, edit=debit if cost else None)
@@ -260,27 +290,34 @@ class Combat:
             self.common_id = main
         self.pending_cd, self.duration = main, first['cd']
         self.combo, self.last_tid = row.get('combo'), tid
+        self.combo_until = 0
         # Allow the configured cue buffer after the skill's common/combination window.
         window = max(row.get('common_cd', 0), row.get('comb_duration', 0))
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'])
-        actor.sync(sync_event('Skill'), [actor.body.yaw, list(actor.body.position), b'', 0, target,
-                                         b'', 0, waiting, no, tid, [], b'', []])
+        actor.sync(sync_event('Skill'), [actor.body.yaw, list(actor.body.position), b'', 0,
+                                         _public_target(player, target), b'', 0, waiting,
+                                         no, tid, [], b'', []])
         if waiting:
             await player.session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=tid))
         await finish(world, player, receipt)
 
     async def tick(self, player):
+        from . import battle_fields, story_monsters
         from .battle_hits import monster_strike
         world, now = player.session.app.world, time.time()
         actor, scene = player.actor, player.actor.body.spaceno
-        if self.cast and (self.cast.epoch != player.view.epoch or now >= self.cast.expiry):
+        if (self.cast and (self.cast.epoch != player.view.epoch or now >= self.cast.expiry)
+                or self.combo_until and now >= self.combo_until):
             self.stop(player, now)
         refresh(world, now)
+        story_monsters.tick(world, player, now)
+        if self.fields:
+            await battle_fields.tick(world, player, now)
         battle = False
-        for (spaceno, _), mob in list(world.monsters.items()):
+        for mob in (*world.monsters.values(), *player.view.private_monsters.values()):
             body = mob.body
-            if spaceno != scene or not (body.hate or body.returning or body.effects):
+            if body.point.scene != scene or not (body.hate or body.returning or body.effects):
                 continue
             if body.advance(world, player, mob, now):
                 await monster_strike(world, player, mob, now)

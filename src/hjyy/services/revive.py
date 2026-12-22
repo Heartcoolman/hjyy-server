@@ -44,10 +44,6 @@ async def revive(world, player, name, now):
                 del items[key]
         attr = state['attr']
         attr['HP'] = max(1, attr['HP_MAX'] * row['i_hp_ratio'] // 100) if inplace else attr['HP_MAX']
-        if 'MP_MAX' not in attr:
-            base = state['base']
-            stat = tw.get('avatar_attrs', f"{base['school']}_{base['level']}_0")
-            attr['MP_MAX'] = stat['MP_MAX']
         attr['MP'] = attr['MP_MAX'] * row['i_mp_ratio'] // 100 if inplace else attr['MP_MAX']
         state['base']['dead_client_info'] = {}
 

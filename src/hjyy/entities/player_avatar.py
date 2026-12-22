@@ -74,8 +74,12 @@ async def move(session, msg):
             if player:
                 char = player.actor.body
             xyz, yaw = read_move(session.entity, char, msg)
-            if player and not player.pending and player.combat.forbid_move and xyz != char.position:
-                raise MoveError('combat_control')
+            if player and not player.pending and player.combat.forbid_move:
+                # Compare the same float32 representation the client received.
+                wire = player.actor.transform().pos
+                if xyz not in (char.position, (wire.x, wire.y, wire.z)) or info.speed:
+                    raise MoveError('combat_control')
+                return
             if player and player.travel:
                 if player.pending and not info.HasField('pos'):
                     raise MoveError('awaiting_position')

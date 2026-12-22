@@ -312,14 +312,18 @@ class World:
             if player.pending:
                 raise MoveError('awaiting_arrival')
             scene_id = actor.body.spaceno
-            if (len(args) == 1 and args[0].startswith(('monster:', 'reservation:'))
+            if (len(args) == 1 and args[0].startswith(('monster:', 'reservation:', 'story:'))
                     and self.app.config.catalog_items):
                 kind, _, value = args[0].partition(':')
                 if not value.isdecimal() or not int(value):
                     raise MoveError('invalid_destination')
-                key = -int(value) if kind == 'reservation' else int(value)
-                mob = self.monsters.get((scene_id, key))
-                if mob is None or mob.body.retired:
+                if kind == 'story':
+                    mob = next((m for m in player.view.private_monsters.values()
+                                if m.template == int(value) and m.body.point.scene == scene_id), None)
+                else:
+                    key = -int(value) if kind == 'reservation' else int(value)
+                    mob = self.monsters.get((scene_id, key))
+                if mob is None or mob.body.retired or mob.body.died is not None:
                     raise MoveError('invalid_destination')
                 xyz, yaw = mob.body.position, mob.body.yaw
             elif len(args) == 1:

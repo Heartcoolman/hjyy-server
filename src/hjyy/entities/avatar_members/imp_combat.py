@@ -2,7 +2,7 @@
 from contextlib import AsyncExitStack
 import time
 
-from hjyy.services import battle_hits
+from hjyy.services import battle_fields, battle_hits
 from hjyy.services.combat import finish, visible
 from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
@@ -48,6 +48,8 @@ async def combat(session, name, args):
                 else:
                     receipt = await state.commit(world, player, target=target)
                     await finish(world, player, receipt)
+            elif name == 'combat_magic_field':
+                reason = battle_fields.create(world, player, args[0], now)
             elif name == 'combat_hit':
                 reason = await battle_hits.report(world, player, args, now)
             elif name.startswith('revive_'):
@@ -73,6 +75,7 @@ ROUTES = {
     'rpc_combat_skill_end': Method(combat, (1,), 'catalog'),
     'combat_change_target': Method(combat, (1,), 'catalog'),
     'combat_hit': Method(combat, (3,), 'catalog'),
+    'combat_magic_field': Method(combat, (1,), 'catalog'),
     'revive_inplace': Method(combat, (0,), 'catalog'),
     'revive_nearest_place': Method(combat, (0,), 'catalog'),
 }

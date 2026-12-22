@@ -106,6 +106,9 @@ class Console:
             reservation = name.endswith('reservation')
             if name.startswith('un'):
                 key = (scene, -serial if reservation else serial)
+                monster = world.monsters.get(key)
+                if monster and monster.body.resolving:
+                    raise TableError('monsters', serial, reason='combat_transaction_busy')
                 return dict(removed=world.monsters.pop(key, None) is not None)
             mob = await world.spawn_monster(scene, serial, reservation=reservation)
             return dict(scene=scene, serial=serial, guid=mob.guid, template=mob.template, pose=mob.pose)

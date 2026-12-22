@@ -12,6 +12,7 @@ from hjyy.sync.live import peer_creation, replacements
 from hjyy.sync.snapshot import creation_props
 from .actions import Activity, LOCAL_ACTION_EVENT
 from .sync_events import SyncStream
+from .tw_contracts import sync_event
 
 STOP_AFTER = 0.6  # Local grace period for a missing stop event, in seconds.
 FINAL_DISTANCE = 2.0
@@ -138,12 +139,23 @@ class Visibility:
         self.session, self.epoch = session, epoch
         self.owner = Member(owner, subscription, owner.motion(time.monotonic()), owner.activity.seq)
         self.members = {}
+        # Story monsters never enter the global candidate set. Keeping them
+        # on this subscription also covers immediate inventory/quest flushes.
+        self.private_monsters = {}
+        self.expired_monsters = set()
+        self.story_revision = -1
         self.initial = True
+
+    def _leave_story(self):
+        self.private_monsters.clear()
+        self.expired_monsters.clear()
+        self.story_revision = -1
 
     def release(self):
         for member in (self.owner, *self.members.values()):
             member.actor.properties.leave(member.audience)
         self.members.clear()
+        self._leave_story()
 
     async def depart(self, epoch):
         """Drop all map-local subscriptions, keeping the global owner cursor."""
@@ -155,6 +167,7 @@ class Visibility:
                 self._log('remove', member.actor, cause='map_exit')
                 self.session.app.counters['world_remove'] += 1
             self.members.clear()
+        self._leave_story()
         self.initial, self.epoch = True, epoch
 
     def _log(self, event, actor, **details):
@@ -170,6 +183,11 @@ class Visibility:
             return distance(me.body.position, actor.body.position)
 
         current = {}
+        final_revives = set()
+        if self.private_monsters:
+            candidates = dict(candidates)
+            candidates.update({mob.guid: mob for mob in self.private_monsters.values()
+                               if mob.body.point.scene == me.body.spaceno})
         for guid, actor in candidates.items():
             if guid == me.guid:
                 continue
@@ -182,6 +200,15 @@ class Visibility:
             radius = scene['leave'] if guid in self.members else scene['enter']
             if separation(actor) <= radius:
                 current[guid] = actor
+            elif guid in self.members and actor.entity.kind == 'Avatar':
+                # A nearby revive can move an already subscribed player out of
+                # range immediately. Deliver its public vitals and final Revive
+                # on this incarnation; let the next flush retire the member.
+                cursor = self.members[guid].sync_cursor
+                if actor.stream.cursor != cursor and any(
+                        event.number == sync_event('Revive') for event in actor.stream.since(cursor, own=False)):
+                    current[guid] = actor
+                    final_revives.add(guid)
 
         exits = sorted(self.members.keys() - current.keys())
         joins = sorted(current.keys() - self.members.keys())
@@ -230,7 +257,7 @@ class Visibility:
         for guid in existing:
             member = self.members[guid]
             motion = member.actor.motion(now)
-            if member.motion != motion:
+            if member.motion != motion and guid not in final_revives:
                 positions.pos.add().CopyFrom(member.actor.transform(motion))
                 moved.append((member, motion))
                 events.append(('position', member.actor, dict(motion=logged_motion(motion))))

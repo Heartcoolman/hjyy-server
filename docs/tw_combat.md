@@ -12,3 +12,16 @@
 - `revive_inplace` 从背包扣除 `dead_revive[1].i_revive_item`，按表恢复生命、内力和无敌时间。
 - `revive_nearest_place` 读取本场景出生点。两种复活只接受死亡角色，重复请求不再消耗。
 - 关键依据为 `combat_net_info(2)`、`skill_helper`、`hit_server`、`sync_die`、`dead_page_new`、`revive_consts`。
+
+- 序章的 15238、15256、15244、50607、15248 各按任务表的 special_monsters_world、pos、yaw 与 live_time 投放。
+- monster/task.py:14 的 task_data.task_id 绑定任务实例，序章无刷点 serial_id，沿用客户端缺省值 0。
+- task_checker.py:146 以 kill_special_monsters_num[怪物编号] 判定进度，重登只恢复未击杀者。
+- 任务怪单独放在接取者的视野内，超时清除，离开场景时销毁，回场按尚未完成的进度恢复。
+- skill_helper.py:807 经 combat_magic_field 发 15 项 MFCreateNetInfo。云梦 320 的 320001 按目标定点施放。
+- trigger.py:450、457 的 interval_list 是相对起点的绝对时间，半径、伤害占比和冷却修正来自 magic_fields。
+- 法术区域的命中键由 common/combat/hit.py:18 转到 skill_misc.py:60 的 magic_fields 查找。
+- 角色元素攻击和技能附加元素伤害均为零时，元素项为零。非零时须有 school_c_pro_atk，缺表拒绝施放。
+
+- avatar/skill_item.py:63 的 COST_MP 先套技能、角色与减耗增益，再向上取整。hit_consts.py:6 固定命中点等级为 1。
+- 普通野怪未查到通用奖励数量表。序章部分怪物缺追击速度，只做原地反击，未加入未核实的助战伤害。
+- 以等级、原型和模板相乘时，两个金刀刹模板得到 600000 生命，仍需核实实例修正和剧情助战。

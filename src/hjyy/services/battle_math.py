@@ -1,5 +1,6 @@
 """TW 63.1.1.79 inputs for formula_player and formula_monster combat nodes."""
 from dataclasses import dataclass
+from functools import cache
 import math
 
 from hjyy.sync.schema import View
@@ -29,14 +30,34 @@ def monster_attrs(tw, template):
     return attrs
 
 
-def player_attrs(tw, actor):
-    # The live snapshot contains equipment and growth. Old training documents
-    # without combat attributes use the same school's zero-rebirth table row.
-    level, school = actor.body.level, actor.body.school
-    attrs = dict(tw.get('avatar_attrs', f'{school}_{level}_0'))
-    attrs.update(actor.properties.snapshot_root('attr', View.OWNER))
-    attrs.update(level=level, m_school=school)
+def player_attrs(actor):
+    # Growth, skills and equipment are committed with the owner snapshot.
+    attrs = actor.properties.snapshot_root('attr', View.OWNER)
+    attrs.update(level=actor.body.level, m_school=actor.body.school)
     return attrs
+
+
+@cache
+def _modifiers(kind):
+    # The live AA/BB snapshots already include all permanent contributions.
+    # Do not follow a missing modifier back into the other actor's formulas.
+    return {node[1]: 0 for node in graphs()[kind]['nodes']
+            if node[0] == 'NameExpr' and node[1].startswith(('AA.', 'BB.'))}
+
+
+def elements(tw, attacker, growth):
+    # PRO_DMG_A..E are exactly zero with no elemental attack and no elemental
+    # skill bonus. Otherwise require the real school coefficient before casting.
+    school = attacker.get('m_school', attacker.get('school'))
+    result = {}
+    for letter in 'ABCDE':
+        if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter):
+            field = 'C_PRO_ATK_' + letter
+            row = tw.get('school_c_pro_atk', school)
+            if field not in row:
+                raise TableError('school_c_pro_atk', school, field, 'missing_formula_field')
+            result['AA.' + field] = row[field]
+    return result
 
 
 def _side(tw, side, attrs):
@@ -55,25 +76,24 @@ class Hit:
     heal: bool
 
 
-def calculate(tw, kind, attacker, victim, skill, growth, point, *, random_float=None):
+def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
+              random_float=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
-    if (point['skill_id'] != skill['id'] or growth['id'] != skill.get('main_skill', skill['id'])
+    if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
+            or growth['id'] != skill.get('main_skill', skill['id'])
             or not 0 < point['damage_pct'] <= 1):
         raise TableError('hit_points', point['sid'], reason='mismatched_skill')
-    # A combat snapshot supplies AA/BB directly. Missing temporary modifiers
-    # are zero. The graph's baseline elemental multipliers are one.
-    leaves = {v[1]: int(v[1].startswith('AA.C_PRO_ATK_'))
-              for v in graphs()[kind]['nodes']
-              if v[0] == 'NameExpr' and v[1].startswith(('AA.', 'BB.'))}
-    leaves.update(_side(tw, 'AA', attacker))
-    leaves.update(_side(tw, 'BB', victim))
-    for row in (skill, growth):
+    leaves = _modifiers(kind) | _side(tw, 'AA', attacker) | _side(tw, 'BB', victim)
+    field = point.get('field')
+    prefix = 'MF_' if field else 'C_'
+    for row in (skill, growth, field or {}):
         for key, value in row.items():
             if key.startswith('SKILL_') or key == 'atk_type':
-                leaves['C_' + key] = value
-    leaves.update(sid=skill['id'], mid=0, level=attacker['level'], school=attacker.get('m_school', 0),
-                  IS_PVE=1, DAMAGE_FINAL_RATIO=1, FENTAN_RATE=1,
-                  SKILL_DAMAGE_PCT=1, HIT_DAMAGE_PCT=point['damage_pct'])
+                leaves[prefix + key] = value
+    leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
+                  level=attacker['level'], IS_PVE=1, FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
+                  DAMAGE_FINAL_RATIO=1 + (skill.get('boss_damage_rate', 0) if boss else 0),
+                  MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])
 
     if kind == 'player':
         school = attacker.get('m_school', attacker.get('school'))
@@ -89,6 +109,7 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, random_float=
         crit = run('IS_HEAL_CRI')['IS_HEAL_CRI']
         leaves['IS_HEAL_CRI'] = crit
         return Hit(int(run('HEAL_HP')['HEAL_HP']), bool(crit), False, True)
+    leaves.update(elements(tw, attacker, growth))
     check = run('OUT_IS_BLOCK', 'OUT_IS_CRI')
     leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=check['OUT_IS_BLOCK'])
     return Hit(int(run('DAMAGE_FINAL')['DAMAGE_FINAL']),
