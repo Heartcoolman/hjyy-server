@@ -156,7 +156,8 @@ async def tick(world, player, now):
             targets.sort(key=lambda mob: mob.entity.wire_id != cast.target)
             point = dict(skill_id=cast.row['id'], field=row, sid=row['id'],
                          damage_pct=row['use_skill_num_per'], buffs=row.get('buffs', ()))
-            await strike(world, player, targets, cast, point, now)
+            if await strike(world, player, targets, cast, point, now):
+                continue
             # skill[320_1].des_show and magic_fields.reduce_cd_*: first boss hit.
             if (not field.reduced and row.get('reduce_cd_skill') == (cast.main,)
                     and any(m.body.point.template['base_type'] == 'BOSS' for m in targets)):

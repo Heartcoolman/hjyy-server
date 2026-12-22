@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 import time
 
-from . import battle_effects as buffs, chapter
+from . import battle_effects as buffs, battle_rewards, chapter
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import avatar_death, dismount, finish, valid_party, visible
@@ -141,6 +141,7 @@ async def report(world, player, args, now):
         # Single-target armour break. This cue has no damage or hate.
         target, = targets
         body = target.body
+        battle_rewards.participation(world, player, target)
         _apply(world.tw, body.effects, point, 2, 0, now, body.point.scene, True, body.point.innate)
         body.publish(target)
         await finish(world, player)
@@ -153,7 +154,7 @@ async def report(world, player, args, now):
             return 'unlocked_heal_target'
         await _heal(world, player, ally, cast, point, now)
     else:
-        await strike(world, player, targets, cast, point, now)
+        return await strike(world, player, targets, cast, point, now)
 
 
 async def strike(world, player, targets, cast, point, now):
@@ -170,9 +171,10 @@ async def strike(world, player, targets, cast, point, now):
                 await asyncio.shield(pending)
             except asyncio.CancelledError:
                 cancelled = True
-        pending.result()
+        result = pending.result()
         if cancelled:
             raise asyncio.CancelledError
+        return result
     finally:
         for actor in targets:
             actor.body.resolving = False
@@ -191,6 +193,7 @@ async def _heal(world, player, ally, cast, point, now):
         attr['HP'] = min(attr['HP_MAX'], attr['HP'] + hit.amount)
 
     receipt = await ally.combat.commit(world, ally, effects=effects if player is ally else None, edit=heal)
+    battle_rewards.assisted(world, player, ally)
     caster = None
     if player is not ally:
         caster = await player.combat.commit(world, player, effects=effects)
@@ -228,6 +231,10 @@ async def _strike(world, player, targets, cast, point, now):
         strikes.append(Strike(target, hit, health, applied, _behit(target, hit, cast.row)))
     _apply(tw, effects, point, 1, 0, now, scene, True)
     defeated = [s.target for s in strikes if not s.health]
+    reward, item = battle_rewards.evaluate(world, player, strikes)
+    if reward == 'reward_capacity':
+        player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
+        return reward
     # buffs[3003_1].description grants 20% life steal on basic attacks.
     drain = 0
     if 3003 in effects and cast.row.get('auto_attack'):
@@ -244,10 +251,14 @@ async def _strike(world, player, targets, cast, point, now):
         # resolve verified objectives, currencies and item grants atomically.
         for monster in defeated:
             chapter.on_kill(data, tw, monster.template)
+        if reward == 'grant':
+            world.normal_items.grant(data, item, 1)
 
     operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
                                  edit=award if drain or defeated else None, operation=operation)
+    if reward:
+        player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
     attack = _attack(source, point, cast.yaw)
     public = [s.packet for s in strikes if not s.target.body.point.task_id]
     private = len(public) != len(strikes)

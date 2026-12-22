@@ -369,10 +369,13 @@ class Combat:
         await finish(world, player, receipt)
 
     async def tick(self, player):
-        from . import battle_fields, story_monsters
+        from . import battle_fields, battle_rewards, story_monsters
         from .battle_hits import monster_strike
         world, now = player.session.app.world, time.time()
         actor, scene = player.actor, player.actor.body.spaceno
+        if scene == battle_rewards.SCENE:
+            await battle_rewards.arrive(world, player)
+            now = time.time()
         self._expire_cast(player, now)
         refresh(world, now)
         story_monsters.tick(world, player, now)
