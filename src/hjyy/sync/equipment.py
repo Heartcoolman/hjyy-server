@@ -22,6 +22,7 @@ _ITEM = Rule(dict, _FLAGS, children={
                                          'base_attr_initialized', 'power', 'enhance_level',
                                          'limit_refine_count', 'limit_refine_last_ts')},
     'refine_info': _REFINE, 'refine_info_new': _REFINE,
+    'diamond_info': Rule(dict, _FLAGS, keys=(int,), item=Rule(int, _FLAGS)),
     'BASE_ATTR': Rule(dict, _FLAGS, children={
         **{k: Rule(int, _FLAGS) for k in ATTRS},
         **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},

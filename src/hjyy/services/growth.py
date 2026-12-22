@@ -18,6 +18,7 @@ def check_tables(tw):
                  'equip_enhance_exp', 'equip_enhance_limit', 'stuff_subtype_map',
                  'refine_data', 'refine_attr', 'refine_args', 'refine_hudong', 'attr_name_consts',
                  'banshu_refine_limit', 'banshu_times_config',
+                 'diamond_mode', 'jewel_type_level', 'diamond_compound_setting',
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
                  'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp'):

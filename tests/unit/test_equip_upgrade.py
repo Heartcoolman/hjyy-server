@@ -4,7 +4,8 @@ from datetime import datetime
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import equipment, equip_refine as refine, equip_upgrade as upgrade, growth, stacks
+from hjyy.services import diamonds, equipment, equip_gems as gems, equip_refine as refine
+from hjyy.services import equip_upgrade as upgrade, growth, stacks
 from hjyy.services.shop import TW
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_contracts import property_schema
@@ -19,11 +20,13 @@ class Upgrade(unittest.TestCase):
     def setUpClass(cls):
         cls.tw = TwData.load()
         cls.items = NormalItems.load(cls.tw)
+        cls.gems = diamonds.DiamondItems.load(cls.tw)
 
     def setUp(self):
         self.state = dict(base=dict(school=1, level=39, exp=self.tw.level_start(39), gold=100000),
                           attr=dict(HP=100, HP_MAX=100))
         self.items.initialize(self.state)
+        self.gems.initialize(self.state)
         equipment.initialize(self.state, self.tw)
         growth.initialize(self.state, self.tw)
         with patch('hjyy.services.equipment.randint', side_effect=lambda low, high: low):
@@ -102,7 +105,7 @@ class Upgrade(unittest.TestCase):
         fields = next(entry for entry in declarations['classes'] if entry['name'] == 'Equip')
         flags = {p['name']: p['flag_mask'] for p in fields['properties']}
         for name in ('power', 'enhance_level', 'refine_info', 'refine_info_new',
-                     'limit_refine_last_ts', 'limit_refine_count'):
+                     'limit_refine_last_ts', 'limit_refine_count', 'diamond_info'):
             self.assertEqual(int(CATALOG.child(BAG).item.child(name).flags), flags[name])
         for progress in (dict(power=1), dict(enhance_level=1), dict(power=30, enhance_level=1),
                          dict(power=611, enhance_level=10), dict(power=-1, enhance_level=0),
@@ -192,3 +195,63 @@ class Upgrade(unittest.TestCase):
         result[5] = [1, 1]
         with self.assertRaisesRegex(FieldError, 'invalid_refinement'):
             equipment.validate(self.state, self.tw)
+
+    def test_diamond_slots_templates_and_forged_restore(self):
+        self.gems.grant(self.state, 303002, 2)
+        self.gems.grant(self.state, 303001, 1)
+        args = self.state, self.tw, self.id
+        old = deepcopy(self.state)
+        for slot, no, expected in (
+                (0, 303002, gems.BAD_SLOT), (True, 303002, gems.BAD_SLOT), (3, 303002, gems.BAD_SLOT),
+                (1, 303001, gems.WRONG_TYPE), (1, 501025, gems.NOT_GEM), (1, 303020, gems.NOT_ENOUGH),
+                (2, 303162, gems.SOCKET_LEVEL), (2, [], gems.NOT_GEM)):
+            self.assertEqual(gems.socket(*args, slot, no)[0], expected)
+        self.assertEqual(gems.socket(*args, 1, remove=True)[0], gems.BAD_SLOT)
+        self.assertEqual(self.state, old)
+        self.state['base']['level'] = 34
+        self.assertEqual(gems.socket(*args, 1, 303002)[0], upgrade.LEVEL)
+        self.state['base']['level'] = 39
+        for slot in (1, 2):
+            self.assertEqual(gems.socket(*args, slot, 303002), (0, (slot, self.id, 303002)))
+        self.assertEqual(equipment.bonuses(self.state, self.tw), {})
+        equipment.move(self.state, self.tw, self.key, remove=False)
+        growth.recalculate(self.state, self.tw)
+        self.assertEqual(self.state['attr']['STR'], 54)
+        self.assertEqual(self.state['attr']['XIUWEI'], 3014)
+        equipment.validate(self.state, self.tw)
+        item = self.state[WORN][self.key]
+        for forged in ({0: 303002}, {3: 303002}, {1: 501025}, {1: 303001}, {2: 303162}):
+            item['diamond_info'] = forged
+            with self.assertRaisesRegex(FieldError, 'invalid_diamond'):
+                equipment.validate(self.state, self.tw)
+
+    def test_full_gem_bag_preserves_old_stone_until_replacement_can_fit(self):
+        args = self.state, self.tw, self.id
+        self.gems.grant(self.state, 303002, 1)
+        self.assertEqual(gems.socket(*args, 1, 303002)[0], 0)
+        self.gems.grant(self.state, 303020, 2)
+        self.gems.grant(self.state, 303038, 1)
+        bag = self.state[diamonds.BAG]
+        for i in range(3, self.gems.slots + 1):
+            bag[f'{i:024x}'] = dict(No=303001, wrap_count=1, index=i)
+        self.gems.validate_inventory(self.state)
+        old = deepcopy(self.state)
+        self.assertEqual(gems.socket(*args, 1, remove=True)[0], gems.FULL)
+        self.assertEqual(gems.socket(*args, 1, 303020)[0], gems.FULL)
+        self.assertEqual(self.state, old)
+        self.assertEqual(gems.socket(*args, 1, 303038)[0], 0)
+        self.gems.validate_inventory(self.state)
+        self.assertEqual(self.state[BAG][self.key]['diamond_info'], {1: 303038})
+        self.assertEqual(sum(s['No'] == 303002 for _, s in item_entries(self.state[diamonds.BAG])), 1)
+
+    def test_sixth_hole_and_table_defined_gem_level_exception(self):
+        key = equipment.grant(self.state, self.tw, 101162)
+        self.gems.grant(self.state, 303011, 1)
+        self.gems.grant(self.state, 303271, 1)
+        args = self.state, self.tw, key.encode(), 6, 303011
+        self.state['base']['level'] = 128
+        self.assertEqual(gems.socket(*args)[0], gems.BAD_SLOT)
+        self.state['base']['level'] = 129
+        self.assertEqual(gems.socket(*args)[0], 0)
+        self.assertEqual(gems.socket(self.state, self.tw, self.id, 1, 303271)[0], 0)
+        equipment.validate(self.state, self.tw)

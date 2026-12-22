@@ -3,6 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
+from hjyy.services.diamonds import BAG as GEM_BAG
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.equipment import BAG, WORN
 from tests.simulator.protocol import apply_area_updates, read_prop
@@ -139,3 +140,42 @@ class Upgrade(WorldCase):
             self.assertEqual(a.properties[WORN][key]['limit_refine_count'], 2)
             self.assertEqual(a.properties['base']['max_xiuwei'], 3011)
             self.assertEqual(a.properties['attr']['XIUWEI'], 3011)
+
+    async def test_diamond_socket_replace_remove_and_reload(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            owner, key = await self.prepare(a)
+            await self.enter(b, 2)
+            await self.appears(a, b)
+            self.assertNotIn(GEM_BAG, await self.appears(b, a))
+            iid = key.encode()
+            for no in (303002, 303020):
+                await self.admin.execute(f'@add {no} 1', guid=owner.actor.guid)
+                await self.update(a)
+            await b.call(1485920397, iid, 1, 303002)
+            self.assertEqual(await self.reply(b, 'rpc_take_on_diamond_back'), [112027, 112011, 0, b'', 0])
+            await a.call(1833539714, [b'XIUWEI', b'STR'])
+            await self.reply(a, 'rpc_get_attr_back')
+            for no, strength, score in ((303002, 49, 3012), (303020, 54, 3014)):
+                await a.call(1485920397, iid, 1, no)
+                change = await self.update(a)
+                self.assertEqual(change[WORN][key]['diamond_info'], {1: no})
+                self.assertEqual(change[GEM_BAG]['count'], 1)
+                self.assertEqual(change['attr']['XIUWEI'], score)
+                panel, = await self.reply(a, 'rpc_get_attr_back')
+                self.assertEqual(panel, dict(XIUWEI=score, STR=strength))
+                await self.reply(a, 'rpc_xiuwei_increase')
+                self.assertEqual(await self.reply(a, 'rpc_take_on_diamond_back'), [112026, 112026, 1, iid, no])
+            await b.time_sync()
+        await self.wait_empty()
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.properties[WORN][key]['diamond_info'], {1: 303020})
+            self.assertEqual(a.properties['attr']['XIUWEI'], 3014)
+            await a.call(720333513, iid, 1)
+            change = await self.update(a)
+            self.assertEqual(change[WORN][key]['diamond_info'], {})
+            self.assertEqual(change['attr']['XIUWEI'], 3010)
+            self.assertEqual(a.properties['base']['max_xiuwei'], 3014)
+            self.assertEqual(change[GEM_BAG]['count'], 2)
+            self.assertEqual(await self.reply(a, 'rpc_take_off_diamond_back'), [112026, 112026, 1, iid, 303020])

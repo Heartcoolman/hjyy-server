@@ -8,3 +8,6 @@
 - 洗练入口见 `equip_attr_service.py:488–541`、`equip_refine.py:529–622`。`rpc_refine_equip(ID,mode,mold,lock_attr_list,plan)` 无锁传 -1、空列表，普通方案传 0。`rpc_confirm_refine(ID,confirm,plan)` 仅 confirm 为真才替换，两个回执均为 `_back(action,errcode)`。
 - `EquipRefineFloat:193–237`、`EquipAttrManager:394–512` 和 `common_utility.py:411–439` 按 refine_attr、refine_args 扣萃石和萃玉，按 `mode × 1000 + 装备需求等级` 选择 refine_data，保留指定条目后按权重不放回抽取索引。未开放手气互动与增益，用属性默认手气 0 代入 refine_hudong 的分段公式。
 - `avatar/equips.py:58–60,139–140,249–277,797–816` 仅向本人同步并保存预览 refine_info_new 和已采用 refine_info，键从 1 开始，值为属性编号和整数值。只有已采用的穿戴属性进入修为公式。按 refresh_config 的台北时间每日 05:00 和 banshu_refine_limit 判断新角色单件次数，banshu_times_config[1] 总次数开关为 0。
+- 镶嵌与取下调用 `rpc_take_on_diamond(ID,slot,No)`、`rpc_take_off_diamond(ID,slot)`。见 `equip_attr_service.py:549–561`、`diamond_select.py:426–431`。同名加 `_back(action,errcode,slot,e_ID,d_No)`。按 `equip_diamond.py:453–481` 和 `imp_equip_attr.py:60–83`，成功时两个状态均用 112026，取下回传原宝石编号。
+- `avatar/equips.py:456–461,736–785,852–887` 与 `diamond_select.py:493–524` 规定 1 至 6 孔，按 gem_mode、gem_hole_num、装备强化等级、第六孔人物等级和宝石属性限制。gem_level_skip 可跳过装备 gem_level_max。振击、无咎需 `StuffService:124–131,401–411` 的 IS_DMG_DC，当前角色没有这个解锁标志。
+- 取下或替换将旧宝石退回 diamond_stuffs_data，背包放不下时整次撤销。没有发现额外铜钱字段。diamond_info 保存孔号到模板编号，按 gem_prop 和 num_prop 累计穿戴收益。仅支持未精琢的普通装备。
