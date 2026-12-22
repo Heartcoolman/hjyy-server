@@ -112,6 +112,14 @@ async def dismount(world, player):
         await dismount_locked(world, player)
 
 
+def avatar_death(hit=None):
+    # state_die.enter and player_other/sync_die.die both deserialize
+    # FushenDeadInfo before continuing. InfoBase indexes all three slots
+    # even when baby_id is empty (no possession).
+    # HitServer.parse_and_get_anim takes len(hit) even on a reconnect.
+    return [[] if hit is None else hit, False, [b'', b'', b'']]
+
+
 @dataclass
 class Combat:
     last_tid: int = 0
@@ -136,7 +144,17 @@ class Combat:
 
     def restore_death(self, player):
         self.dead = True
-        player.actor.sync(sync_event('Die'), [None, False, []], observers=False)
+        player.actor.sync(sync_event('Die'), avatar_death(), observers=False)
+
+    @staticmethod
+    def resolve_killer(tw, base):
+        # Preserve the numeric key in existing checkpoints. The owner's
+        # death message concatenates the display name directly with text.
+        info = base.get('dead_client_info')
+        if info and info.get('is_monster') and positive(info.get('killer')):
+            name = tw.get('monsters_show', info['killer']).get('name')
+            if name:
+                info['killer_name'] = name
 
     def enter_scene(self, tw, scene):
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)

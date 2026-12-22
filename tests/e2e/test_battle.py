@@ -8,7 +8,7 @@ from hjyy.services.monsters import refresh
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from tests.simulator.client import CHARACTER
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
 from .world_case import WorldCase
 
 
@@ -121,10 +121,22 @@ class Battle(WorldCase):
         await self.hit(a, 101, tid, 10101, created.id)
         before, source, data = await self.event(a, 'sync_by_id', 10)
         self.assertTrue(self.has_hp(before, a.entity.guid, 0))
+        # First defeat inserts a map. A subsequent defeat repopulates the
+        # cleared map. Both deliver the display text before the Die event.
+        wire = {'base': {'dead_client_info': {}}}
+        for kind, msg in before:
+            if kind == 10 and msg.guid == a.entity.guid:
+                apply_area_updates(wire, [p for p in msg.props if p.path and p.path[0].svalue == b'base'])
+        self.assertEqual(wire['base']['dead_client_info'], dict(
+            is_monster=1, killer=self.world.tw.get('monsters_show', 3061)['name'].encode(),
+            killer_id=created.id))
         self.assertEqual((source, data[:2]), (a.entity.id, [a.entity.id, 10]))
         (attack, behit), leave, fushen = data[2]
-        self.assertEqual((attack[:3], behit[0], leave, fushen),
-                         ([306101, b'306101_1_30610101', created.id], a.entity.id, 0, []))
+        self.assertEqual((attack[:3], behit[0], leave),
+                         ([306101, b'306101_1_30610101', created.id], a.entity.id, 0))
+        # FushenDeadInfo.create_from_list reads all three slots before OPEN_DEAD_UI.
+        baby_id, pos, yaw = fushen
+        self.assertEqual((baby_id, pos, yaw), (b'', b'', b''))
         owner = self.world.players[a.entity.guid]
         document = owner.actor.properties.snapshot(View.STORE)
         self.assertEqual(document['attr']['HP'], 0)
@@ -167,9 +179,11 @@ class Battle(WorldCase):
         async with self.client() as again:
             player = await self.enter(again)
             self.assertTrue(player.combat.dead)
+            self.assertEqual(again.properties['base']['dead_client_info']['killer'],
+                             self.world.tw.get('monsters_show', 3061)['name'].encode())
             self.assertFalse(player.combat.effects)
             _, _, data = await self.event(again, 'sync_by_id', 10)
-            self.assertEqual(data[2], [None, 0, []])
+            self.assertEqual(data[2], [[], 0, [b'', b'', b'']])
             await self.rpc(again, 'revive_nearest_place')
             before, _, data = await self.event(again, 'sync_by_id', 11)
             document = player.actor.properties.snapshot(View.STORE)
@@ -464,6 +478,7 @@ class Battle(WorldCase):
             await self.die(a, 1, created)
             before, source, death = await self.event(b, 'sync_by_id', 10)
             self.assertEqual((source, death[0]), (b.entity.id, a.entity.id))
+            self.assertEqual(death[2][1:], [0, [b'', b'', b'']])
             self.assertTrue(self.has_hp(before, a.entity.guid, 0))
             self.assertNotIn('dead_client_info', player.actor.properties.snapshot(View.OBSERVER)['base'])
             await self.rpc(a, 'revive_nearest_place')

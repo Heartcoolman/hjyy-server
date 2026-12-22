@@ -5,6 +5,7 @@ from .schema import Rule
 DEAD_INFO = Rule(dict, PRIVATE | KEEP, children={
     'is_monster': Rule(int, PRIVATE | KEEP),
     'killer': Rule(int, PRIVATE | KEEP),
+    'killer_name': Rule(str, PRIVATE),  # ephemeral, projected as killer
     'killer_id': Rule(bytes, PRIVATE | KEEP),
 })
 

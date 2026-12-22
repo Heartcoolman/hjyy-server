@@ -7,7 +7,7 @@ import time
 from . import battle_effects as buffs, chapter
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
-from .combat import dismount, finish, valid_party, visible
+from .combat import avatar_death, dismount, finish, valid_party, visible
 from .combat_effect import combat_effect
 from .qinggong import cancel_flight_locked
 from .tables import positive
@@ -304,6 +304,7 @@ async def _monster_strike(world, player, mob, now):
         if not hp:
             data['base']['dead_client_info'] = dict(is_monster=1, killer=mob.template,
                                                     killer_id=mob.entity.wire_id)
+            state.resolve_killer(tw, data['base'])
 
     receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
                                  target=None if hp else b'', manual=None if hp else False, edit=hurt)
@@ -320,9 +321,9 @@ async def _monster_strike(world, player, mob, now):
         stamp = time.monotonic()
         actor.activity.finish(cancelled=True)
         actor.stop_run(stamp, landing=True)
-        actor.sync(sync_event('Die'), [[attack, behit], False, []], observers=not body.point.task_id)
+        actor.sync(sync_event('Die'), avatar_death([attack, behit]), observers=not body.point.task_id)
         if body.point.task_id:
-            actor.sync(sync_event('Die'), [None, False, []], owner=False)
+            actor.sync(sync_event('Die'), avatar_death(), owner=False)
         player.session.log('protocol', event='avatar_died', monster=mob.template)
     elif buffs.has(effects, 'fb_skill'):
         state.stop(player, now)
