@@ -29,6 +29,16 @@ ERRORS = {'AttributeError', 'TypeError', 'KeyError', 'IndexError', 'NameError', 
 TYPES = {'Tasks', 'FinishTasks', 'JingMaiBag', 'dict', 'list', 'int', 'NoneType'}
 
 
+def _same_burst(last, stamp):
+    if last is None:
+        return False
+    # Android omits the year. Compare across New Year's midnight, but never
+    # merge records just because the clock moved backwards or a file restarted.
+    if last.month == 12 and stamp.month == 1:
+        stamp = stamp.replace(year=last.year + 1)
+    return timedelta(0) <= stamp - last <= timedelta(milliseconds=BURST_MS)
+
+
 def summarize(lines):
     """Describe trace sites and marker spacing without assigning one to the other."""
     sites, errors = Counter(), Counter()
@@ -42,7 +52,7 @@ def summarize(lines):
                 stamp = datetime.strptime('2000-' + marker[1], '%Y-%m-%d %H:%M:%S.%f')
             except ValueError:
                 continue
-            if last is None or stamp < last or stamp - last > timedelta(milliseconds=BURST_MS):
+            if not _same_burst(last, stamp):
                 bursts.append(0)
             bursts[-1] += 1
             last = stamp
@@ -67,7 +77,9 @@ def main(argv=None):
     results = []
     for number, path in enumerate(args.files, 1):
         try:
-            if not path.is_file() or path.suffix not in ('.trace', '.txt', '.log'):
+            # Read only explicit files. A rotated file may overlap its neighbour.
+            source = path.with_suffix('') if path.suffix[1:].isdecimal() else path
+            if not path.is_file() or source.suffix not in ('.trace', '.txt', '.log'):
                 parser.error(f'第 {number} 个输入需要是本地文本日志。')
             with path.open(encoding='utf8', errors='replace') as lines:
                 results.append(summarize(lines))

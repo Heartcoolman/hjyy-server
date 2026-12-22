@@ -33,6 +33,26 @@ class ScriptReports(unittest.TestCase):
         self.assertEqual(report['burst_sizes'], [3, 1, 1])
         self.assertEqual(report['trace_exceptions'], 0)
 
+    def test_new_year_midnight_preserves_burst_then_clock_reset_starts_another(self):
+        stamps = ['12-31 23:59:59.995', '01-01 00:00:00.010',
+                  '01-01 00:00:00.035', '01-01 00:00:00.015']
+        report = summarize(stamp + ' Messiah Dump:' for stamp in stamps)
+        self.assertEqual(report['dump_markers'], 4)
+        self.assertEqual(report['burst_sizes'], [3, 1])
+
+    def test_rotated_logs_are_not_combined_or_auto_discovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            current = Path(tmp) / 'sample.log'
+            previous = Path(tmp) / 'sample.log.1'
+            overlap = '12-22 00:00:00.005 Messiah Dump:\n'
+            previous.write_text('12-21 23:59:59.990 Messiah Dump:\n' + overlap)
+            current.write_text(overlap)
+            for paths, expected in [([current], [[1]]), ([previous, current], [[2], [1]])]:
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    main([str(p) for p in paths])
+                self.assertEqual([r['burst_sizes'] for r in json.loads(out.getvalue())], expected)
+
     def test_unknown_strings_and_raw_payloads_never_appear(self):
         report = summarize([
             '1700000000 PrivateError hexm/client/PrivateModule.py:PrivateFunc:16 '
