@@ -28,6 +28,7 @@ DYES = ROOT / 'runtime/HJYY-Dev/tw-typed-dyes'
 CHAPTER = ROOT / 'runtime/HJYY-Dev/tw-typed-chapter'
 DIALOGS = ROOT / 'runtime/HJYY-Dev/tw-typed-dialogs'
 LOCAL_NPC = ROOT / 'runtime/HJYY-Dev/tw-typed-local-npc'
+CORE_ATTRS = ROOT / 'runtime/HJYY-Dev/tw-typed-core-attrs'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -35,7 +36,8 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                DYES: 4,
                CHAPTER: 4,
                DIALOGS: 4,
-               LOCAL_NPC: 4}
+               LOCAL_NPC: 4,
+               CORE_ATTRS: 1}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',)}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'

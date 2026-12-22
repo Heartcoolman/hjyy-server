@@ -469,6 +469,17 @@
         "file_sha256": "04320f0fd661e4f40e5ec146af189db4c7654f0821c61ee562600cb00076b3b7",
         "source": "pyc_static:tagged"
       }
+    },
+    "tw-typed-core-attrs": {
+      "character_core_attr": {
+        "source_ref": "HD/bin_table/index208#10",
+        "key_type": "str",
+        "row_count": 20,
+        "col_count": 11,
+        "bytes": 5323,
+        "sha256": "b7cb79cdbddfba147cf4d1814a1cd002fac3bd2950f1f07296ce9a2570281f42",
+        "file_sha256": "94bd7fc794f4d20e218e862bc017c7329320a80680dd47013f632b3762a35958"
+      }
     }
   }
 }
