@@ -104,6 +104,9 @@ async def move(session, msg):
                               elapsed_ms=round((now - player.travel.updated) * 1000),
                               remaining=round(player.travel.remaining, 4),
                               vertical_return=round(vertical_return, 4))
+            elif (str(exc) == 'distance_limit' and session.app.config.auto_chapter
+                  and now >= player.travel.correct_after):
+                detail = chapter.transit_diagnostic(player, xyz, now)
             session.log('protocol', event='rejected_move', reason=str(exc), **detail,
                         entity_match=msg.entityid == session.entity.wire_id,
                         has_guid=info.HasField('guid'), guid_match=info.guid == session.entity.guid,

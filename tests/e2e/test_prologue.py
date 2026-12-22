@@ -5,7 +5,7 @@ from hjyy.app import Server
 from hjyy.services.console import Console
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
-from tests.simulator.protocol import apply_area_updates, read_prop
+from tests.simulator.protocol import apply_area_updates, game_frame, prop, read_prop
 from .world_case import WorldCase
 
 
@@ -36,6 +36,12 @@ class Prologue(WorldCase):
 
     async def call(self, c, name, *args):
         await c.call(self.server.rpc_catalog.get(name).index, *args)
+
+    async def named(self, c, name, **values):
+        request = pb.AreaMessage(type=pb.AreaMessage.MT_CLIENT_GAME, id=c.entity.id, guid=c.entity.guid,
+                                 method=pb.Md5OrIndex(index=self.server.rpc_catalog.get(name).index),
+                                 param=prop(values))
+        await c.send(game_frame(9, request))
 
     async def notice(self, c, key, no, code, fields=()):
         self.assertEqual(await self.packet(c, 'task_event_from_server'),
@@ -305,6 +311,59 @@ class Prologue(WorldCase):
                 with self.assertRaises(ValueError):
                     await self.admin.execute('@chapter offer 19080', guid=c.entity.guid)
             await self.wait_empty()
+
+    async def test_tutorial_glider_requires_matching_start_end_and_does_not_finish_task(self):
+        from hjyy.services import chapter, chapter_rules as rules
+        await self.start()
+        async with self.client() as c, self.client() as other:
+            player, _ = await self.pair(c, other)
+
+            def prepare(state):
+                chain = rules.route(self.world.tw, state['base']['school'])
+                state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(15257)], True)
+                chapter._start(state[chapter.TASKS], 15257)
+                return b'prepared'
+
+            await self.world.change(player.actor.guid, 'test.summit', prepare)
+            await self.delta(c)
+            await self.approach(c)
+            key = self.tid(c, 15257)
+            await self.call(c, 'finish_task_position', key)
+            await self.delta(c)
+            await self.notice(c, key, 15257, 7970003, [b'finish_target_position'])
+            await self.call(c, 'finish_task', key)
+            await self.packet(c, 'task_play_finish_animation')
+            await self.call(c, 'finish_task_animation', key)
+            await self.delta(c)
+            await self.notice(c, key, 15257, 7970003, [b'finish_animation'])
+            await self.call(c, 'finish_task', key)
+            await self.completed(c, key, 15257)
+            await self.packet(c, 'finish_task_back')
+            await self.notice(c, self.tid(c, 15259), 15259, 7970002)
+            self.assertEqual(await self.packet(c, 'task_play_fetch_animation'), [{'task_no': 15259}])
+            summit, revision = player.actor.pose, player.actor.properties.revision
+            intro = dict(cutscene_no=15242, cutscene_id=c.entity.id, skill_id_interrupted=0)
+            end = dict(cutscene_no=15242, cutscene_id=c.entity.id, skip=False, save=True)
+            await self.named(c, 'rpc_stop_cutscene', **end)
+            await self.named(c, 'rpc_start_cutscene', **intro)
+            await self.named(other, 'rpc_stop_cutscene', **end)
+            await other.time_sync()
+            for wrong in (dict(cutscene_no=15251), dict(cutscene_id=other.entity.id), dict(save=False)):
+                await self.named(c, 'rpc_stop_cutscene', **(end | wrong))
+            await c.time_sync()
+            self.assertEqual(player.actor.pose, summit)
+            await self.named(c, 'rpc_stop_cutscene', **end)
+            pos, yaw = await c.correction()
+            self.assertEqual(tuple(pos), (130., -24., 181.))
+            self.assertAlmostEqual(yaw, 2.6, places=5)
+            await self.named(c, 'rpc_start_cutscene', **intro)
+            await self.named(c, 'rpc_stop_cutscene', **end)
+            ground = self.world.tw.get('spaces.s74.trap', 14)['position'][1]
+            await c.send(c.movement(pos[0], ground, pos[2], yaw=yaw, speed=0))
+            await c.time_sync()
+            self.assertEqual(player.actor.properties.revision, revision)
+            self.assertNotIn(15259, player.actor.properties.snapshot_root(chapter.FINISHED, View.OWNER))
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
 
     async def test_validated_chapter_exit_uses_the_archived_position_once(self):
         from hjyy.services import chapter, chapter_rules

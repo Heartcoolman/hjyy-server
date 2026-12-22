@@ -17,3 +17,4 @@
 - 奖励按任务行读取 gold、exp、reward_stuffs_no/num 和按门派排列的 reward_stuff_by_school_no/num。15252 发 315000、316001 各 30，15237 和 15240 给华山 101172、103172、104172。15250 的 rewards[112094] 只给固定物品 3391049 一件。只支持核实过的固定奖励，整次交付失败回滚。
 - 50606、15246 的 `finish_space_no=74` 和 `finish_space_position` 指向同一张地图内的两个剧情位置。按 Avatar:131 和 PlayerAvatar:247 的 `on_transform_updated(pos, yaw)` 回调执行。表中没有方向值，沿用角色完成时朝向。角色提交任务后才移动，不能由请求指定坐标。
 - `TaskDialog:481,404` 经 `BattleNpcService:25–35` 在展示、销毁时发送 chat_with_npc_begin 和 chat_with_npc_end，参数只有 `{npc_id, npc_no}`。只认当前场景、已进入本人视野且实例号和模板号均匹配的服务端人物。按 `NpcManager:405` 默认半径与人物三维距离判定，走远、切图或人物消失即结束；未找到独立确认回包。仅对话不结算任务。
+- `tasks[15259]` 接取动画为 15242。`imp_tasks:359`、`task_manager:909–937` 按任务播放。`cutscene_manager:159,299,620` 上行起止编号及同一次播放 ID，`clean_up:598` 仅对 `CUTSCENE_GUIDER=15242` 设置 `CUTSCENE_GUIDER_END_POS=(130,-24,181)` 和朝向 2.6。离线服只在场景 74 下发该接取动画后、本人仍在 15257 目标附近时接受一次匹配的结束通知。沿用同场景定位及地形容差。15259 的目标位置另需客户端上报及服务端测距。

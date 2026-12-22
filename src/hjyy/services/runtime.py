@@ -51,6 +51,7 @@ class Player:
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
+    glider: tuple[str, int, bytes | None] | None = None  # task instance, scene epoch, client cutscene ID
 
     @property
     def actor(self):
