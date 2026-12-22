@@ -30,6 +30,19 @@ class Flight:
     last: tuple | None = None
     passed: bool = False
 
+    def starts_at(self, actor, xyz, limits):
+        """The first qfly sample may already be climbing from the accepted pose."""
+        origin = actor.body.position
+        # Compare progress to the same float32 position the client received.
+        wire = actor.transform().pos
+        start, first, end = (wire.x, wire.z), xyz[::2], self.air_end[::2]
+        return (math.dist(origin, self.source) <= limits.burst
+                and abs(origin[1] - self.source[1]) <= self.radius
+                and xyz[1] >= self.source[1] - self.radius
+                and math.dist(first, self.source[::2]) <= self.radius
+                and math.dist(start, first) <= self.radius
+                and math.dist(first, end) <= math.dist(start, end))
+
     def contains(self, xyz):
         """Horizontal corridor from the observed takeoff to the fixed nav point."""
         start, end, sample = self.anchor[::2], self.air_end[::2], xyz[::2]
@@ -95,13 +108,15 @@ def sample_locked(world, player, xyz, yaw, speed, now):
     if flight.anchor is None:
         if player.air.on_land:
             return False
-        # First airborne sample must be an ordinary, reachable takeoff.
-        if math.dist(xyz, flight.source) > flight.radius:
+        # StateNavigating.__fly_anim:1389 starts local move before the animation.
+        # Do not use an already airborne sample as ground or grant it for free.
+        if not flight.starts_at(player.actor, xyz, travel.limits):
             _trace(player, flight.number, 'wrong_origin', candidate=xyz)
             player.roof = None
             return False
-        travel.check(player.actor.body.position, xyz, yaw, speed, now)
-        flight.anchor = flight.last = xyz
+        origin = player.actor.body.position
+        travel.check(origin, xyz, yaw, speed, now)
+        flight.anchor, flight.last = origin, xyz
         flight.started = now
         _trace(player, flight.number, 'takeoff')
         return True
