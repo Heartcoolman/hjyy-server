@@ -5,10 +5,11 @@ from .protocol import read_area_fields, require
 NOTICES = {8: pb.AoiInfo, 9: pb.AoiGuid, 10: pb.AoiProp, 12: pb.AreaCreateEntityMsg}
 PUBLIC = {'base': {'nickname', 'level', 'school', 'body_type'},
           'equip_views': {'hide_weapon'}}
+SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST'}
+VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'} | SPEEDS
 MOBILITY = {'jump': {'InWater', 'InDeepWater'},
             'mount': {'is_riding', 'used_mount', 'is_flying', 'riding_mode'},
             'mounts_data': {'has_mounts', 'dress_mount', 'dress_mounts'}}
-SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST', 'QINGGONG_VALUE'}
 
 
 def worn_views(views):
@@ -54,7 +55,7 @@ def apply_outfit(equip, item):
     return 'EquipView' if key.isdecimal() else key
 
 
-def public_fields(items, *, initial, outfit=None):
+def public_fields(items, *, initial, outfit=None, catalog=False):
     """Fail closed on unexpected paths. Return names only, never log the values."""
     fields = set()
     for item in items:
@@ -62,37 +63,54 @@ def public_fields(items, *, initial, outfit=None):
         if not initial and path == ['equip_views'] and outfit is not None:
             fields.add('equip_views.' + apply_outfit(outfit, item))
             continue
-        key, value = next(iter(read_area_fields([item]).items()))
-        if len(path) == 2 and path[0] == 'mounts_data' and path[1] in ('has_mounts', 'dress_mounts'):
-            require(not initial and type(key) is int and type(value) is int, 'bad public mount entry')
+        if catalog and len(path) == 2 and path[0] == 'mounts_data' and path[1] in ('has_mounts', 'dress_mounts'):
+            require(not initial and item.name.HasField('ivalue'), 'bad public mount key')
+            if item.oper == 4:
+                require(not item.HasField('value') and not item.HasField('dict'), 'bad mount deletion')
+            else:
+                require(type(next(iter(read_area_fields([item]).values()))) is int, 'bad public mount entry')
             fields.add('.'.join(path))
             continue
+        key, value = next(iter(read_area_fields([item]).items()))
         if path:
             require(not initial and len(path) == 1, 'unexpected peer field path')
             root, leaves = path[0], {key: value}
         else:
             root, leaves = key, value
-        if root in MOBILITY:
+        if catalog and root in MOBILITY:
             require(type(leaves) is dict and leaves.keys() <= MOBILITY[root], 'private mobility field')
             if initial:
-                require(leaves.keys() == MOBILITY[root], 'missing mobility field')
+                require(not path and leaves.keys() == MOBILITY[root], 'missing mobility field')
             for field, entry in leaves.items():
-                if type(entry) is dict:
-                    require(root == 'mounts_data' and field in ('has_mounts', 'dress_mounts')
-                            and all(type(k) is type(v) is int for k, v in entry.items()),
-                            'unexpected mount map')
+                if root == 'mounts_data' and field in ('has_mounts', 'dress_mounts'):
+                    require(type(entry) is dict and all(type(k) is type(v) is int
+                                                        for k, v in entry.items()), 'bad mount map')
                 else:
                     require(type(entry) is (bytes if field == 'used_mount' else int),
                             'bad public movement value')
-            fields.update(root + '.' + f for f in leaves)
+                require(root + '.' + field not in fields, 'duplicate movement field')
+                fields.add(root + '.' + field)
+            continue
+        if catalog and root == 'jingmai_data':
+            require(initial and not path and leaves == {
+                no: {'ID': no, 'No': no, 'points': {}, 'lines': {}} for no in range(1, 11)},
+                'unexpected peer meridian data')
+            require('jingmai_data' not in fields, 'duplicate meridian data')
+            fields.add('jingmai_data')
+            continue
+        if catalog and root == 'attr':
+            require(type(leaves) is dict and leaves and leaves.keys() <= VITALS
+                    and all(type(value) is (float if field in SPEEDS else int) and 0 <= value < 2**31
+                            for field, value in leaves.items()),
+                    'unexpected peer attributes')
+            if initial:
+                require(not path and leaves.keys() == VITALS and leaves['HP'] <= leaves['HP_MAX']
+                        and leaves['HP_MAX'] and leaves['QINGGONG_VALUE'], 'invalid peer vitals')
+            for child in leaves:
+                require('attr.' + child not in fields, 'duplicate peer vitality')
+                fields.add('attr.' + child)
             continue
         if root == 'attr':
-            if set(leaves) & SPEEDS:
-                speeds = {field: leaves.pop(field) for field in set(leaves) & SPEEDS}
-                require(not initial or speeds.keys() == SPEEDS, 'missing public speed')
-                fields.update('attr.' + f for f in speeds)
-                if not initial and not leaves:
-                    continue
             require(initial and not path and leaves == {'HP': 1, 'HP_MAX': 1},
                     'actual health on a public connection')
             require('alive' not in fields, 'duplicate alive marker')
@@ -115,10 +133,11 @@ def public_fields(items, *, initial, outfit=None):
     if outfit is not None:
         catalog_views(outfit)
     if initial:
-        motion = {a + '.' + b for a in MOBILITY for b in MOBILITY[a]} | {'attr.' + f for f in SPEEDS}
-        require(not fields & motion or motion <= fields, 'partial mobility fields')
-        require(fields - motion - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
-                {'alive'} | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
+        health = {'attr.' + name for name in VITALS} if catalog else {'alive'}
+        if catalog:
+            health.update(root + '.' + field for root in MOBILITY for field in MOBILITY[root])
+        require(fields - {'equip_views.dress_views', 'equip_views.dress_pos', 'jingmai_data'} ==
+                health | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
     return sorted(fields)
 
@@ -152,7 +171,7 @@ class PeerView:
             fields = []
             if packet.name == b'Avatar':
                 equip = read_area_fields(packet.props.props).get('equip_views', {})
-                fields = public_fields(packet.props.props, initial=True)
+                fields = public_fields(packet.props.props, initial=True, catalog='dress_pos' in equip)
                 if 'dress_pos' in equip:
                     self.outfits[guid] = equip
             self.announced.remove(guid)
@@ -171,4 +190,5 @@ class PeerView:
         require(packet.guid in self.present and self.present[packet.guid][0] == b'Avatar',
                 'update for an absent peer')
         return dict(event='peer_update', guid=packet.guid,
-                    fields=public_fields(packet.props, initial=False, outfit=self.outfits.get(packet.guid)))
+                    fields=public_fields(packet.props, initial=False, outfit=self.outfits.get(packet.guid),
+                                         catalog=packet.guid in self.outfits))

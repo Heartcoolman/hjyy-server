@@ -4,7 +4,7 @@ import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import equipment, mobility
+from . import equipment, growth, mobility
 from .nested import child_writes
 from .tw_permissions import empty_plans
 from .schema import Rule, View
@@ -21,6 +21,9 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
+        'max_xiuwei': Rule(int, PRIVATE | KEEP),
+        'old_school': Rule(int, PRIVATE | KEEP),
+        'rebirth_level': Rule(int, PRIVATE | KEEP),
         # Optional. Only offline tests populate it. Don't invent a starting
         # balance or change the login snapshot of a pre-existing character.
         'gold': Rule(int, PRIVATE | KEEP),
@@ -29,9 +32,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'body_type': Rule(int, PUBLIC),
     }),
     'attr': Rule(dict, PRIVATE | KEEP, children={
-        'HP': Rule(int, PRIVATE | KEEP), 'HP_MAX': Rule(int, PRIVATE | KEEP),
+        **growth.ATTRS,
         'QINGGONG_VALUE': Rule(int, PRIVATE),
     }),
+    'skills': growth.SKILLS,
     # Only the local movement lab supplies these transient owner defaults.
     # Resource costs, offline recovery and persistent cooldowns are separate.
     'jump': Rule(dict, PRIVATE, children={
@@ -78,11 +82,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **mobility.ROOTS,
-    'attr': Rule(dict, PUBLIC | KEEP, children={
-        **LIVE.children['attr'].children,
-        'QINGGONG_VALUE': Rule(int, PUBLIC | KEEP),
-        **mobility.SPEEDS,
-    }),
+    'attr': growth.PUBLIC_ATTRS,
 })
 NPC = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
@@ -122,7 +122,7 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                equipment.BAG, equipment.WORN):
+                'skills', equipment.BAG, equipment.WORN):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
@@ -137,7 +137,14 @@ def validate_live(data, schema=LIVE):
                 raise FieldError((root, key), 'missing')
     if not 0 < data['attr']['HP'] <= data['attr']['HP_MAX'] <= 2**31-1:
         raise FieldError(('attr', 'HP'), 'range')
-    if 'jump' in data or 'QINGGONG_VALUE' in data['attr']:
+    if 'skills' in data:
+        attr = data['attr']
+        for key in ('MP', 'GP'):
+            if not 0 <= attr.get(key, -1) <= attr.get(key + '_MAX', -1) < 2**31:
+                raise FieldError(('attr', key), 'range')
+        if not 0 <= attr.get('XIUWEI', -1) <= data['base'].get('max_xiuwei', -1):
+            raise FieldError(('base', 'max_xiuwei'), 'range')
+    if 'jump' in data or 'skills' not in data and 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})
         if (jump.keys() != schema.children['jump'].children.keys()
@@ -183,25 +190,17 @@ def defaults(char, guid, server_id, *, stamina=None):
 
 
 def peer_creation(state, batch, position):
-    """An Avatar without attr.HP renders as dead. M1 has only living players.
-
-    A static 1/1 is a presentation flag. Never read, store or subscribe to
-    the character's real health for an observer (including on a rejoin).
-    """
-    if batch.audience.view is not View.OBSERVER:
-        raise ValueError('Expected a nearby Avatar')
-    if state.schema is CATALOG:
-        state.check_pending(batch)
-        props = pb.AoiProp(guid=state.guid, pos=position)
-        fields = outfit_fields(batch.snapshot)
-        attrs = dict(fields['attr'], HP=1, HP_MAX=1)
-        props.props.extend(assignments(dict(fields, attr=attrs, jingmai_data=empty_plans())))
-        return props
-    if state.schema is not LIVE:
+    """Catalog peers need combat vitality. M1's static 1/1 only marks a living peer."""
+    if ((state.schema is not LIVE and state.schema is not CATALOG)
+            or batch.audience.view is not View.OBSERVER):
         raise ValueError('Expected a nearby Avatar')
     props = creation_props(state, batch, position=position)
     if state.has_root(equipment.BAG):
         props.props.extend(assignments({'jingmai_data': empty_plans()}))
+    if state.schema is CATALOG:
+        if batch.snapshot.get('attr', {}).keys() != set(growth.PUBLIC_VITALS):
+            raise FieldError(('attr',), 'incorrect_public_vitals')
+        return props
     if 'attr' in batch.snapshot:
         raise FieldError(('attr',), 'unexpected_public_health')
     props.props.extend(assignments({'attr': {'HP': 1, 'HP_MAX': 1}}))

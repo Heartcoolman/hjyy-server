@@ -20,7 +20,7 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | frozenset((
     'as', 'gm', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
-    'equip', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
+    'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
 def load_handlers():
@@ -127,7 +127,8 @@ class Console:
             tasks = list(item_entries(data.get(BAG, {})))
             details = {}
             if world.normal_items is not None:
-                details = dict(equipment=equipment.bonuses(data), exp=data['base']['exp'],
+                details = dict(equipment=equipment.bonuses(data, world.tw), exp=data['base']['exp'],
+                               attr=data['attr'], max_xiuwei=data['base']['max_xiuwei'],
                                normal_capacity=data[NORMAL_BAG]['capacity'],
                                task_capacity=data[BAG]['capacity'],
                                tracking=CURRENT in data[TASKS],
@@ -207,7 +208,7 @@ class Console:
                         raise ValueError('Expired character session')
                     return world.wardrobe.preview(player.actor.properties.snapshot(View.OWNER),
                                                   action, *values)
-        elif name == 'equip' and world.normal_items is not None and len(args) == 1:
+        elif name in ('equip', 'exp') and world.normal_items is not None and len(args) == 1:
             number = int(args[0])
         elif grant:
             number, quantity = map(int, args)
@@ -230,6 +231,8 @@ class Console:
                     world.tw.grant_exp(base, start - base['exp'])
                 elif level < base['level']:
                     base.update(level=level, exp=start)
+            elif name == 'exp':
+                world.tw.grant_exp(data['base'], number)
             elif name == 'equip':
                 equipment.grant(data, world.tw, number)
             elif grant:

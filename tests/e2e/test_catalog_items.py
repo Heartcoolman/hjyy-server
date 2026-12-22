@@ -13,6 +13,7 @@ from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.services.tw_data import TwData
+from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
 from .test_android_local import android_identity
 from .world_case import WorldCase
@@ -239,9 +240,19 @@ class CatalogItems(WorldCase):
                                      levels.get(current - 1, {}).get('total_need_exp', 0))
                 start = levels[39]['total_need_exp']
                 await self.admin.execute('@lv 40', guid=owner.actor.guid)
+                old_score = a.properties['attr']['XIUWEI']
                 first = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
-                self.assertEqual((first['base']['level'], first['base']['exp']), (40, start))
-                self.assertEqual(read_area_fields((await b.expect(10, pb.AoiProp)).props), {'level': 40})
+                base, attr = first['base'], first['attr']
+                self.assertEqual((base['level'], base['exp']), (40, start))
+                self.assertGreater(attr['XIUWEI'], old_score)
+                self.assertEqual(base['max_xiuwei'], attr['XIUWEI'])
+                public = (await b.expect(10, pb.AoiProp)).props
+                fields = public_fields(public, initial=False, catalog=True)
+                self.assertIn('base.level', fields)
+                self.assertIn('attr.HP_MAX', fields)
+                fx = await b.expect(11, pb.AreaMessage)
+                self.assertEqual((fx.guid, fx.method.md5), (b.entity.guid, b'sync_by_id'))
+                self.assertEqual(read_prop(fx.param), [a.entity.id, 39, {'No': 44}])
                 with self.assertRaises(TableError):
                     await self.admin.execute(f'@lv {max(levels) + 1}', guid=owner.actor.guid)
             await self.wait_empty()
@@ -251,6 +262,8 @@ class CatalogItems(WorldCase):
                 await self.mobile(a)
                 self.assertEqual(a.properties['base']['exp'], start)
                 self.assertEqual(a.properties['base']['level'], 40)
+                self.assertEqual(a.properties['attr']['XIUWEI'], attr['XIUWEI'])
+                self.assertEqual(a.properties['base']['max_xiuwei'], base['max_xiuwei'])
             await self.wait_empty()
 
     async def task_rpc(self, client, name, *expected):

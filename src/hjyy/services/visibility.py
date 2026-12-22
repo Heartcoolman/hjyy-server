@@ -221,7 +221,10 @@ class Visibility:
             if target.entity.kind == 'Avatar':
                 details['fields'] = sorted(k + '.' + child for k, fields in delivery.snapshot.items()
                                            for child in fields)
-                details['alive_marker'] = True
+                if 'attr' in delivery.snapshot:
+                    details['catalog_vitals'] = True
+                else:
+                    details['alive_marker'] = True
                 details['motion'] = logged_motion(motion)
             events.append(('create', target, details))
 

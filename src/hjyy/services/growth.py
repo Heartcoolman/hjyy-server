@@ -1,0 +1,166 @@
+"""TW stable equipment, skill and level contributions to the player formula."""
+from hjyy.sync.growth import INTEGERS, STATS
+from hjyy.sync.live import FieldError
+from . import equipment
+from .combat import Combat
+from .formula import evaluate, graphs
+from .tables import TableError, positive
+from .tw_contracts import sync_event
+
+# avatar/skill_item:266–287, common/errcode:45,476–478.
+OK, LACK_GOLD = 0, 22
+CANNOT_ENHANCE, LEVEL_TOO_LOW, LACK_EXP = 10104, 10105, 10106
+
+
+def check_tables(tw):
+    graphs()
+    for name in ('school_attrs', 'avatar_attrs', 'avatar_rebirth_attrs', 'equip_attr_name',
+                 'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
+                 'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
+                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp'):
+        if not tw.rows.get(name):
+            raise TableError(name, reason='missing_growth_table')
+
+
+def school_keys(tw, base):
+    # second_school_consts.get_school_level_key:55 and CharacterPropertyUseEXP:155.
+    school, old = base['school'], base.get('old_school', 0)
+    variant = 0
+    if school in tw.rows['second_school_base_config']:
+        variant = tw.rows['school_attrs_summary'].get(old, {}).get('atk_type', 1)
+    level, rebirth = base['level'], base.get('rebirth_level', 0)
+    return f'{school}_{level}_{variant}', f'{school}_{rebirth}_{variant}'
+
+
+def _cost(tw, no, level):
+    # common/misc.py:202. Requirement is keyed by next level; gold and
+    # ultimate skill proficiency use the level being upgraded from.
+    ultimate = tw.rows['juexue_enhance'].get(no)
+    if ultimate:
+        row = tw.rows['juexue_enhance_exp'].get((ultimate['cost_mode'], level))
+        return (0, 0, row['cost']) if row else None
+    flying = tw.rows['skill_intensify'].get(no)
+    if flying:
+        gate, money = flying['level_requirement_mode_level'], flying['gold_cost_mode_level']
+    else:
+        row = tw.get('avatar_skill_base', no)
+        gate, money = row.get('level_type'), row.get('money')
+    if not gate:
+        return None
+    requirement = tw.rows['skill_enhance_level_str_key'].get(f'{gate}_{level + 1}')
+    if not requirement:
+        return None
+    price = tw.rows['skill_enhance_money_str_key'].get(f'{money}_{level}', {})
+    return requirement['cost'], price.get('cost', 0), 0
+
+
+def _unlocked(tw, base, panel):
+    no = panel['default_skill']
+    learn = tw.get('avatar_skill_base', no).get('learn_level', 0)
+    return base['level'] >= max(learn, panel['level'])
+
+
+def enhance(state, tw, request, *, quick=False):
+    """Validate the entire list before applying any debit or skill changes."""
+    skills, base = state['skills'], state['base']
+    ids = request if quick else [request]
+    if (type(ids) is not list or not 0 < len(ids) <= len(skills['slot'])
+            or not all(map(positive, ids)) or len(set(ids)) != len(ids)):
+        return CANNOT_ENHANCE
+    debit, upgrades = 0, {}
+    for no in ids:
+        if no not in skills or no not in skills['slot']:
+            return CANNOT_ENHANCE
+        panel = tw.get('skill_panel', (base['school'], skills['slot'].index(no)))
+        if panel['default_skill'] != no or not panel.get('xiuwei_weight'):
+            return CANNOT_ENHANCE
+        if not _unlocked(tw, base, panel):
+            return LEVEL_TOO_LOW
+        skill = skills[no]
+        level, exp = skill['_level'], skill.get('exp', 0)
+        while True:
+            cost = _cost(tw, no, level)
+            if not cost or cost[0] > base['level'] or cost[2] > exp:
+                if level > skill['_level']:
+                    break
+                if not cost:
+                    return CANNOT_ENHANCE
+                return LEVEL_TOO_LOW if cost[0] > base['level'] else LACK_EXP
+            debit += cost[1]
+            if debit > base.get('gold', 0):
+                return LACK_GOLD
+            exp -= cost[2]
+            level += 1
+            if not quick:
+                break
+        upgrades[no] = (level, exp)
+    if debit:
+        base['gold'] -= debit
+    for no, (level, exp) in upgrades.items():
+        skills[no]['_level'] = level
+        if 'exp' in skills[no]:
+            skills[no]['exp'] = exp
+    return OK
+
+
+def _skill_inputs(tw, base, skills):
+    for slot, no in enumerate(skills['slot']):
+        panel = tw.get('skill_panel', (base['school'], slot))
+        if no != panel['default_skill'] or no not in skills:
+            raise FieldError(('skills', 'slot'), 'unexpected_skill')
+        weight = panel.get('xiuwei_weight')
+        if weight and _unlocked(tw, base, panel):
+            name = panel['skill_slot']
+            yield name + '_lv', skills[no]['_level']
+            yield name + '_wt', weight
+
+
+def initialize(state, tw):
+    base = state['base']
+    default = Combat.skills(tw, base)
+    skills = state.setdefault('skills', default)
+    if skills.keys() != default.keys() or skills['slot'] != default['slot']:
+        raise FieldError(('skills',), 'unexpected_panel')
+    for no, item in skills.items():
+        if no == 'slot':
+            continue
+        level = item.get('_level')
+        if (item.get('skill_id') != no or item.get('cd') != default[no]['cd']
+                or not positive(level) or item.get('exp', 0) < 0
+                or level > 1 and (no not in skills['slot'] or _cost(tw, no, level - 1) is None)):
+            raise FieldError(('skills',), 'invalid_saved_skill')
+    recalculate(state, tw, initial='XIUWEI' not in state['attr'])
+
+
+def recalculate(state, tw, *, initial=False):
+    """Run in the same detached transaction as inventory, XP and skill edits."""
+    base, attr = state['base'], state['attr']
+    if tw.level_for_exp(base['exp']) != base['level']:
+        raise TableError('player_exp_level', reason='inconsistent_experience')
+    level_key, rebirth_key = school_keys(tw, base)
+    # Life-attribute gameplay is disabled. Do not synthesize the nonzero
+    # sigmoid intercept of an uninitialized NAILI subsystem.
+    inputs = dict(school=base['school'], school_level=level_key, school_rebirth=rebirth_key,
+                  level=base['level'], ID1=1, F_NAILI_QG_Value=0, _HP_INPUT=attr['HP'])
+    inputs.update(_skill_inputs(tw, base, state['skills']))
+    for key, value in equipment.bonuses(state, tw).items():
+        inputs['EQUIP_' + key] = value
+    values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
+    full = initial and attr['HP'] == attr['HP_MAX']
+    attr.update({k: int(values[k]) for k in INTEGERS})
+    attr.update({k: float(values[k]) for k in STATS})
+    for key in ('HP', 'MP', 'GP'):
+        limit = attr[key + '_MAX']
+        current = limit if key == 'HP' and full else attr.get(key, limit)
+        if type(current) is not int or current < 0:
+            raise FieldError(('attr', key), 'invalid_resource')
+        attr[key] = min(limit, current)
+    if 'jump' in state:
+        jump = state['jump']
+        jump['JP'] = float(min(jump['JP'], attr['QINGGONG_VALUE']))
+    base['max_xiuwei'] = max(base.get('max_xiuwei', 1), attr['XIUWEI'])
+
+
+def levelup(actor):
+    # main_player.py:289–292 handles the local effect; sync_levelup.py:15 needs No.
+    actor.sync(sync_event('Levelup'), {'No': 44}, owner=False)
