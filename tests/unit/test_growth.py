@@ -112,8 +112,8 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(growth.enhance(state, self.tw, 130), growth.LACK_GOLD)
         state['base']['gold'] = 250
         before = deepcopy(state)
-        for request, err in (([130, 115], growth.LACK_GOLD), ([130, 119], growth.LEVEL_TOO_LOW),
-                             ([130, 123], growth.LACK_EXP), ([130, 130], growth.CANNOT_ENHANCE),
+        for request, err in (([130, 119], growth.LEVEL_TOO_LOW), ([123], growth.LACK_EXP),
+                             ([130, 130], growth.CANNOT_ENHANCE), ([130, 999], growth.CANNOT_ENHANCE),
                              ([False], growth.CANNOT_ENHANCE), ([{}], growth.CANNOT_ENHANCE),
                              ([102], growth.CANNOT_ENHANCE), ([], growth.CANNOT_ENHANCE)):
             self.assertEqual(growth.enhance(state, self.tw, request, quick=True), err)
@@ -132,6 +132,36 @@ class GrowthTests(unittest.TestCase):
         panel[130]['_level'] = 10**6
         with self.assertRaises(FieldError):
             growth.initialize(state, self.tw)
+
+    def test_quick_enhance_uses_actual_page_order_and_affordable_levels(self):
+        # Hua Shan at level 4 submits both unlocked moves and the ultimate.
+        ids = [130, 115, 123]
+        for money, expected in ((19, (1, 1, 19)), (20, (1, 2, 0)), (80, (2, 3, 0)), (300, (4, 4, 60))):
+            for request in (ids, ids[::-1]):
+                state = self.character(4)
+                state['base']['gold'] = money
+                before = deepcopy(state)
+                result = growth.enhance(state, self.tw, request, quick=True)
+                if money == 19:
+                    self.assertEqual(result, growth.LACK_GOLD)
+                    self.assertEqual(state, before)
+                else:
+                    self.assertEqual(result, growth.OK)
+                skills = state['skills']
+                self.assertEqual((skills[130]['_level'], skills[115]['_level'], state['base']['gold']), expected)
+                self.assertEqual(skills[123], before['skills'][123])
+
+    def test_quick_uses_stored_ultimate_exp_even_when_other_skills_are_capped(self):
+        state = self.character(4)
+        score = state['attr']['XIUWEI']
+        skills = state['skills']
+        for no in (130, 115):
+            skills[no]['_level'] = 4
+        skills[123]['exp'] = 105
+        self.assertEqual(growth.enhance(state, self.tw, [130, 115, 123], quick=True), growth.OK)
+        self.assertEqual((skills[123]['_level'], skills[123]['exp']), (2, 5))
+        growth.initialize(state, self.tw)
+        self.assertEqual(state['attr']['XIUWEI'], score + 6 + 20)
 
     def test_recalculation_never_revives_or_overfills_resources(self):
         state = self.character(50)

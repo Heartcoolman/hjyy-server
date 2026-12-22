@@ -9,7 +9,7 @@
 - 玩家图 1330、2712 仅列前七门派，伽蓝、泠音和关山的 V_P_M_ATK 为 0。`identity_consts.py:56–65` 读 school_atk_type，`SkillService.get_atk_type:1182–1190` 读关山旧门派。未见这两处改写修为公式的证据，保留原图。
 - `common_prop/attr_base.py:14–19`、`other_avatar/attr.py:19` 声明血量和气力上限公开，旧模拟服仍显示 1/1。战斗细项、技能和背包不发旁观者。XIUWEI 及 `player_base.py:177` 的 max_xiuwei 持久化，本服额外同步给本人，历史最高值不随卸装下降。首登或旧版满血迁移取当前上限，后续只截断溢出，不复活。
 - 图中 HP_MAX 最后加上 max(1, 锁血项)，修为 V_HP 仍取 STEADY_HP_MAX。生活玩法尚未开启，关闭 F_NAILI_QG_Value 这条生活耐力加成，基础气力取 `jump_resume[school].QP_total`。不推测未开放的装备、帮派和临时增益。
-- `avatar/skill_item.py:126,243` 和 `skill_upgrade_handler.py:33–61,110,145` 用 skill_enhance(ID) 或 skill_quick_enhance(列表) 发起。经 `imp_skill_panel.py:14`、`skill_service.py:135` 回传 rpc_skill_manager，事件分别为 enhance、quick_enhance_all。成功单项回包携带 ID，费用和等级在同一存档事务更新。一键升级按第 247 行顶级费用循环算到当前人物等级，整批不足不扣。
+- `avatar/skill_item.py:126,243` 和 `skill_upgrade_handler.py:33–61,110,145` 用 skill_enhance(ID) 或 skill_quick_enhance(列表) 发起。经 `imp_skill_panel.py:14`、`skill_service.py:135` 回传 rpc_skill_manager，事件分别为 enhance、quick_enhance_all。成功单项回包携带 ID，费用和等级在同一存档事务更新。[一键升级](tw_skill_upgrade.md)按台服优先顺序结算可支付的等级。
 - `player_exp_level` 给累计经验门槛，经验只发本人。`@exp` 与奖励共用 tw.grant_exp，事务内重算并持久化。提交后按 `main_player.py:289–292` 本地播放 44，`sync_levelup.py:15` 向旁观者同步 Levelup(39) 和 No=44。重复业务键不重发。原表 `avatar_attrs['1_200_0']` 缺 HP_MAX 等 14 项，拒绝并回滚。
 
 ## 人物面板

@@ -1,4 +1,6 @@
 """TW stable equipment, skill and level contributions to the player formula."""
+from heapq import heappop, heappush
+
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
 from . import equipment, skill_panel
@@ -71,7 +73,6 @@ def enhance(state, tw, request, *, quick=False):
     if (type(ids) is not list or not 0 < len(ids) <= len(skills['slot'])
             or not all(map(positive, ids)) or len(set(ids)) != len(ids)):
         return CANNOT_ENHANCE
-    debit, upgrades = 0, {}
     for no in ids:
         if no not in skills or no not in skills['slot']:
             return CANNOT_ENHANCE
@@ -80,24 +81,36 @@ def enhance(state, tw, request, *, quick=False):
             return CANNOT_ENHANCE
         if not _unlocked(tw, base, panel):
             return LEVEL_TOO_LOW
-        skill = skills[no]
-        level, exp = skill['_level'], skill.get('exp', 0)
-        while True:
-            cost = _cost(tw, no, level)
-            if not cost or cost[0] > base['level'] or cost[2] > exp:
-                if level > skill['_level']:
-                    break
-                if not cost:
-                    return CANNOT_ENHANCE
-                return LEVEL_TOO_LOW if cost[0] > base['level'] else LACK_EXP
-            debit += cost[1]
-            if debit > base.get('gold', 0):
-                return LACK_GOLD
-            exp -= cost[2]
-            level += 1
-            if not quick:
-                break
-        upgrades[no] = (level, exp)
+
+    # common/skill_manager.py:19–88. The martial arts page includes already
+    # capped skills and the ultimate even when it has no experience.
+    queue, blocked, upgrades = [], set(), {}
+
+    def schedule(no, level, exp):
+        cost = _cost(tw, no, level)
+        if not cost:
+            blocked.add(CANNOT_ENHANCE)
+        elif cost[0] > base['level']:
+            blocked.add(LEVEL_TOO_LOW)
+        elif cost[2] > exp:
+            blocked.add(LACK_EXP)
+        else:
+            heappush(queue, (level, cost[1], no, exp - cost[2]))
+
+    for no in ids:
+        schedule(no, skills[no]['_level'], skills[no].get('exp', 0))
+    debit = 0
+    while queue:
+        level, gold, no, exp = heappop(queue)
+        if debit + gold > base.get('gold', 0):
+            blocked.add(LACK_GOLD)
+            continue
+        debit += gold
+        upgrades[no] = (level + 1, exp)
+        if quick:
+            schedule(no, level + 1, exp)
+    if not upgrades:
+        return next(err for err in (LACK_GOLD, LACK_EXP, LEVEL_TOO_LOW, CANNOT_ENHANCE) if err in blocked)
     if debit:
         base['gold'] -= debit
     for no, (level, exp) in upgrades.items():
