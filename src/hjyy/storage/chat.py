@@ -52,7 +52,7 @@ def contact(db, host, pid, peer, block):
         return FRIEND_OK
 
 
-def post(db, host, message, key, now_ms, offline):
+def post(db, host, message, key, now_ms):
     sender, target = message.sender, message.target
     pid, peer = sender.pid, target.pid
     with db:
@@ -68,11 +68,8 @@ def post(db, host, message, key, now_ms, offline):
         # friends[1] HD/bin_table/index125#40. This world has no confirmed friendships.
         if sender.level < FRIENDS['stranger_send_message_lv_limit']:
             return 'level_required'
-        cooldown = FRIENDS['outline_send_message_cd' if offline else 'stranger_send_message_cd']
-        last = db.execute('''SELECT sent_ms FROM chat_messages
-            WHERE sender=? AND target=? ORDER BY seq DESC LIMIT 1''', (pid, peer)).fetchone()
-        if last and now_ms < last[0] + 1000 * cooldown:
-            return 'rate_limited'
+        # friends[1] gives durations but no scope for the two timers.
+        # Do not assume a per-peer, per-channel or account-wide cooldown.
         db.execute('''INSERT INTO chat_messages(sender,target,sent_ms,request_key,nickname,
             level,school,body_type,to_name,body) VALUES(?,?,?,?,?,?,?,?,?,?)''',
             (pid, peer, now_ms, key, sender.nickname, sender.level, sender.school,

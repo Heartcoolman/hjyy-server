@@ -122,6 +122,4 @@ async def offline_profile(app, peers, data):
 
 
 async def post(app, result, key):
-    status = await app.db.chat(store.post, app.config.server_id, result.message, key,
-                               wall_ms(), len(result.recipients) == 1)
-    return status
+    return await app.db.chat(store.post, app.config.server_id, result.message, key, wall_ms())
