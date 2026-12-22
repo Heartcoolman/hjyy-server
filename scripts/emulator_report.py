@@ -235,6 +235,7 @@ def catalog_summary(directory, *, latest=False):
     sessions = list(dict.fromkeys(row['session_id'] for row in rows(directory, 'sessions.jsonl')
                                  if row['state'] == 'IN_GAME' and (since is None or row['timestamp'] >= since)))
     calls, protocol, replay, sync = Counter(), Counter(), defaultdict(Counter), defaultdict(Counter)
+    sent, teams, stacks = Counter(), defaultdict(Counter), defaultdict(Counter)
     summaries = []
     for sid in sessions:
         report = world_report(directory, sid)
@@ -260,11 +261,23 @@ def catalog_summary(directory, *, latest=False):
         protocol[record['event']] += 1
         if record['event'] == 'avatar_snapshot' and record.get('empty_plans') == 10:
             snapshots['owner'] += 1
+        # Only server-defined numeric codes. Exclude player IDs, positions,
+        # team identifiers, conversation content and RPC arguments.
+        if record['event'] == 'team_event':
+            code, result = record.get('code'), record.get('result')
+            if type(code) is int and type(result) is int:
+                teams[code][result] += 1
+        elif record['event'] == 'buff_stack':
+            buff, count = record.get('buff'), record.get('stacks')
+            if type(buff) is int and type(count) is int:
+                stacks[buff][count] += 1
         name = record.get('rpc_name')
-        if (record['event'] == 'receive' and isinstance(name, str)
+        if (record['event'] in ('receive', 'send') and isinstance(name, str)
                 and re.fullmatch('[A-Za-z_][A-Za-z_0-9]{0,99}', name)):
-            calls[name] += 1
+            target = calls if record['event'] == 'receive' else sent
+            target[name] += 1
     return dict(sessions=summaries, replay=dict(replay), sync=dict(sync),
+                sent=dict(sent), team_results=dict(teams), buff_stacks=dict(stacks),
                 protocol=dict(protocol), received=dict(calls), empty_plan_snapshots=dict(snapshots))
 
 

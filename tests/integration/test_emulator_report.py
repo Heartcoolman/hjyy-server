@@ -147,6 +147,13 @@ class EmulatorReport(unittest.TestCase):
         self.write('sessions.jsonl', state='IN_GAME', timestamp=2)
         self.write('protocol.jsonl', state='IN_GAME', timestamp=3, event='receive',
                    rpc_name='finish_task', arguments=['PRIVATE'])
+        self.write('protocol.jsonl', state='IN_GAME', event='send',
+                   rpc_name='team_member_update_position', positions={'PRIVATE': []})
+        self.write('protocol.jsonl', state='IN_GAME', event='team_event',
+                   code=1001, result=1, team_id='PRIVATE')
+        self.write('protocol.jsonl', state='IN_GAME', event='team_event', code=1001, result='PRIVATE')
+        for count in (1, 2, 0, 'PRIVATE'):
+            self.write('protocol.jsonl', state='IN_GAME', event='buff_stack', buff=3168196, stacks=count)
         row = dict(epoch=2, observer=3, target=4, kind='Avatar')
         from scripts.emulator_report import CATALOG_VITALS, PEER_FIELDS
         self.write('world.jsonl', **row, event='create', catalog_vitals=True,
@@ -158,6 +165,9 @@ class EmulatorReport(unittest.TestCase):
         self.write('world.jsonl', **dict(row, target=3), event='sync', sync_event=41)
         result = catalog_summary(self.logs)
         self.assertEqual(result['received'], {'finish_task': 1})
+        self.assertEqual(result['sent'], {'team_member_update_position': 1})
+        self.assertEqual(result['team_results'], {1001: {1: 1}})
+        self.assertEqual(result['buff_stacks'], {3168196: {1: 1, 2: 1, 0: 1}})
         self.assertEqual(result['replay']['peer']['nested'], 1)
         self.assertEqual(result['sync'], {'peer': {18: 1}, 'owner': {41: 1}})
         self.assertEqual(result['sessions'][0]['field_issues'], ['unexpected_update'])
