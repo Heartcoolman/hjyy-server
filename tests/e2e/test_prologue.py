@@ -27,7 +27,8 @@ class Prologue(WorldCase):
 
     def tid(self, c, number):
         tasks = c.properties['tasks_data']
-        key = tasks['current_task_id']
+        previous, key = tasks['current_task_id']
+        self.assertEqual(previous, b'')
         self.assertEqual(tasks[key.decode()]['No'], number)
         self.assertEqual(tasks[key.decode()]['state'], 3)
         return key
@@ -39,14 +40,22 @@ class Prologue(WorldCase):
         self.assertEqual(await self.packet(c, 'task_event_from_server'),
                          [key, {'task_no': no}, code, list(fields)])
 
+    async def completed(self, c, key, no):
+        shown = (await self.delta(c))['tasks_data']
+        self.assertEqual(shown[key.decode()]['state'], 4)
+        self.assertEqual(shown['current_task_id'][0], key)
+        await self.notice(c, key, no, 7970005)
+        result = await self.delta(c)
+        self.assertNotIn(key.decode(), result['tasks_data'])
+        return result
+
     async def finish(self, c, no, post):
         key = self.tid(c, no)
         for _ in range(2):
             await self.call(c, 'finish_task', key)
-        result = await self.delta(c)
+        result = await self.completed(c, key, no)
         self.assertEqual(result['tasks_finish_map'][no], 1)
         self.assertNotIn(key.decode(), result['tasks_data'])
-        await self.notice(c, key, no, 7970005)
         self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': no}, key])
         await self.notice(c, self.tid(c, post), post, 7970002)
         await c.time_sync()
@@ -221,12 +230,11 @@ class Prologue(WorldCase):
                 await self.notice(c, key, 19080, 7970003, [b'finish_dialog'])
                 for _ in range(2):
                     await self.call(c, 'finish_task', key)
-                result = await self.delta(c)
+                result = await self.completed(c, key, 19080)
                 self.assertEqual(self.tid(c, 15229), main)
                 self.assertEqual(result['tasks_finish_map'][19080], 1)
                 self.assertEqual(result['base']['level'], 3)
                 self.assertEqual(result['base']['exp'], 500)
-                await self.notice(c, key, 19080, 7970005)
                 self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': 19080}, key])
                 await c.time_sync()
                 with self.assertRaises(ValueError):
@@ -258,8 +266,7 @@ class Prologue(WorldCase):
                 for a, b in zip(xyz, expected, strict=True):
                     self.assertAlmostEqual(a, b, places=4)
                 self.assertAlmostEqual(yaw, expected_yaw, places=4)
-                await self.delta(c)
-                await self.notice(c, key, 15246, 7970005)
+                await self.completed(c, key, 15246)
                 await self.packet(c, 'finish_task_back')
                 await self.notice(c, self.tid(c, 15247), 15247, 7970002)
                 if 2 in self.world.tw.get('tasks', 15247).get('animation_type', ()):

@@ -39,10 +39,10 @@ def _mapping(items, top=False):
     return result
 
 
-def check(state, batch, payload):
+def check(state, batch, payload, *, prior=()):
     """Apply the accepted wire operations to this recipient's prior projection."""
-    packet = pb.AoiProp.FromString(payload)
-    if packet.guid != state.guid:
+    packets = [pb.AoiProp.FromString(frame) for frame in (*prior, payload)]
+    if any(packet.guid != state.guid for packet in packets):
         raise ValueError('Wrong area target')
     project = owner_fields if batch.audience.view is View.OWNER else outfit_fields
     names = {change.path[0] for change in batch.delta}
@@ -50,8 +50,8 @@ def check(state, batch, payload):
     current = {k: state.snapshot_root(k, batch.audience.view) for k in names}
     actual = _mapping(assignments(project(before)), True)
     expected = _mapping(assignments(project(current)), True)
-    counts = Counter(batches=1)
-    for item in packet.props:
+    counts = Counter(batches=len(packets))
+    for item in (prop for packet in packets for prop in packet.props):
         target = actual
         for part in item.path:
             target = target.get(_key(part))

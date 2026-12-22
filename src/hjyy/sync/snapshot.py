@@ -55,6 +55,11 @@ def outfit_fields(fields):
 def owner_fields(fields):
     """Use the same projection for character creation and live owner updates."""
     result = fields.copy()
+    # Tasks.current_task_id is CustomListType (avatar/tasks.py:199).
+    # Keep the saved owner key stable. TaskService:101–111 reads slot 1.
+    tasks = fields.get('tasks_data')
+    if tasks and 'current_task_id' in tasks:
+        result['tasks_data'] = dict(tasks, current_task_id=['', tasks['current_task_id']])
     for name in ('normal_stuffs_data', 'task_stuffs_data'):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
