@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from hjyy.protocol.entity_id import IdCodec, new_id
 from hjyy.sync.guides import FIELDS, GUIDES
 from hjyy.sync.live import FieldError
+from . import chapter, chapter_rules
 
 # common/container/bag.py:20. Tasks in this Bag never stack.
 CAPACITY = 1000
@@ -28,6 +29,7 @@ _IDS = IdCodec('base64')
 # GuiderManager.TASK_STATE_TO_STATE and avatar/tasks.py Task.STATE_*.
 _TASK_STATES = {2: 2, 3: 3, 4: 4, 5: 4, 8: 4}
 START, STEP, FINISH = 'guide_start', 'guide_process_step', 'guide_finish'
+CAMERA, JOYSTICK = 72, 1
 
 
 class GuideError(ValueError):
@@ -99,7 +101,23 @@ def validate(state, tw):
         seen.add(item['No'])
 
 
-def _eligible(state, tw, scene, section, task, dead):
+def _local_camera_path(state, tw, scene, section):
+    # GuiderService:59–71 accepts an account-local camera preference without
+    # storing section 72. Limit that path to the verified opening encounter.
+    if (scene != chapter_rules.SHIP or section['id'] != JOYSTICK
+            or section.get('pre_finished_guide') != CAMERA or section['period_range'] != (1, 1)
+            or any(v['No'] == CAMERA for v in _records(state.get('guides', {})))):
+        return False
+    tasks = state.get(chapter.TASKS, {})
+    tid = tasks.get(chapter.CURRENT)
+    item = tasks.get(tid)
+    entry = tw.rows['xinshou_info'].get(state['base']['school'], {})
+    return (entry.get('task_start') == chapter.START and isinstance(item, dict)
+            and item.get('ID') == tid and item.get('No') == chapter.START
+            and item.get('state') == chapter.DOING and chapter.START not in state[chapter.FINISHED])
+
+
+def _eligible(state, tw, scene, section, task, dead, local_camera):
     level = state['base']['level']
     if not section.get('level_lowerbound', 0) <= level <= section.get('level_upperbound', 999):
         raise GuideError('level')
@@ -111,7 +129,7 @@ def _eligible(state, tw, scene, section, task, dead):
         # Guider.create_section_list omits sections above their upper bound.
         # is_section_finished then allows progression without awarding them.
         prerequisite = _section(tw, previous)
-        if level <= prerequisite.get('level_upperbound', 999) and not any(
+        if not local_camera and level <= prerequisite.get('level_upperbound', 999) and not any(
                 v['No'] == previous and v['is_finished'] for v in _records(state.get('guides', {}))):
             raise GuideError('prerequisite')
     if task.get('school') and state['base']['school'] not in task['school']:
@@ -136,7 +154,17 @@ def _eligible(state, tw, scene, section, task, dead):
                 raise GuideError('task_state')
 
 
-def apply(state, tw, scene, progress, name, args, now, *, dead=False):
+def _begin(state, no, now):
+    bag = state.setdefault('guides', empty_bag())
+    key = _IDS.text(new_id())
+    if key in bag or bag['count'] >= bag['capacity']:
+        raise GuideError('cannot_insert')
+    bag[key] = dict(ID=key, No=no, is_finished=False, begin_time=float(now),
+                    begin_role_level=state['base']['level'], finish_time=0.0)
+    bag['count'] += 1
+
+
+def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapter=False):
     """Apply to detached session and character copies. Return whether the Bag changed."""
     if name not in (START, STEP, FINISH) or len(args) != (3 if name == STEP else 1):
         raise GuideError('invalid_request')
@@ -149,23 +177,25 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False):
     if item and item['is_finished']:
         # Includes the expected final step(False) after guide_finish.
         return False
+    local_camera = auto_chapter and _local_camera_path(state, tw, scene, section)
     if name == START:
-        _eligible(state, tw, scene, section, steps[first], dead)
+        _eligible(state, tw, scene, section, steps[first], dead, local_camera)
+        if local_camera and item is None:
+            # There is no camera preference in this protocol. Defer the new
+            # record until the matching joystick step arrives in this epoch.
+            if progress.active:
+                raise GuideError('step_busy')
+            progress.expected[no] = first
+            return False
         if item is None:
-            bag = state.setdefault('guides', empty_bag())
-            key = _IDS.text(new_id())
-            if key in bag or bag['count'] >= bag['capacity']:
-                raise GuideError('cannot_insert')
-            bag[key] = dict(ID=key, No=no, is_finished=False, begin_time=float(now),
-                            begin_role_level=state['base']['level'], finish_time=0.0)
-            bag['count'] += 1
+            _begin(state, no, now)
         # on_guider_end(err) clears the client's task without sending
         # completion. Switching back to an unfinished section works too.
         if progress.active and progress.active[0] != no:
             progress.active = None
         progress.expected.setdefault(no, first)
         return item is None
-    if item is None or no not in progress.expected:
+    if no not in progress.expected or (item is None and not (name == STEP and local_camera)):
         raise GuideError('not_started')
     expected = progress.expected[no]
     if name == STEP:
@@ -174,19 +204,23 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False):
                 or type(start) is not int or start not in (0, 1)):
             raise GuideError('invalid_step')
         if start:
-            _eligible(state, tw, scene, section, steps[step], dead)
+            _eligible(state, tw, scene, section, steps[step], dead, local_camera)
             if progress.active not in (None, (no, step)):
                 raise GuideError('step_busy')
+            if item is None:
+                _begin(state, no, now)
             progress.active = (no, step)
         else:
             if progress.active != (no, step) or steps[step].get('end_mark'):
                 raise GuideError('invalid_step_end')
             progress.active = None
             progress.expected[no] += 1
-        return False
+        return item is None
     if (name != FINISH or progress.active != (no, expected)
             or not steps[expected].get('end_mark')):
         raise GuideError('premature_finish')
+    if no == JOYSTICK and not any(v['No'] == CAMERA for v in _records(bag)):
+        _eligible(state, tw, scene, section, steps[expected], dead, local_camera)
     item.update(is_finished=True, finish_time=max(item['begin_time'], float(now)))
     progress.active = None
     del progress.expected[no]
