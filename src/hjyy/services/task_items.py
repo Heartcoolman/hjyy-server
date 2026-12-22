@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 from uuid import uuid4
 
-from hjyy.sync.live import FieldError, LIVE
+from hjyy.sync.live import CATALOG, FieldError
 from .tables import TableError, positive
 
 BAG = 'task_stuffs_data'
@@ -72,7 +72,7 @@ class _Items:
         if len(entries) > capacity:
             raise FieldError((self.bag,), 'invalid_bag')
         try:
-            LIVE.children[self.bag].validate(bag)
+            CATALOG.children[self.bag].validate(bag)
         except ValueError:
             raise FieldError((self.bag,), 'invalid_item') from None
         slots, totals = set(), {}

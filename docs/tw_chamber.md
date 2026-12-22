@@ -14,4 +14,4 @@
 
 `ChamberProp:19–48`、`ChamberItem:58–104`、`datam_misc:34–45` 与 `ChamberBuyPageNew:84–95,217–220,335–369` 按角色每日已购量显示余量。仅本人持久保存 `chamber_data.ts_refresh` 和 `chamber_data[str(No)].{No,buy_count_day}`。沿用 `PlayerBase:159` 默认服务器等级 1，限购取实表模式。登录或次日首次有效操作按台北时间 5 点重置，卖出不返还额度。
 
-`stuff_consts:540,785–860` 按 `stuff_item_no_to_type` 分包。报价覆盖实表商品，成交限商会菜单列出的普通背包商品。特殊背包和未显示的 10700 分类暂不结算。错误码取 `common/errcode.py:45,1420–1424`，任何失败均不扣余额、物品或限购次数。
+`stuff_consts:540,785–860` 按 `stuff_item_no_to_type` 分包。报价覆盖实表商品，成交限菜单列出的普通背包商品和[独立宝石包](tw_diamond_bag.md)商品。其他特殊背包和未显示的 10700 分类暂不结算。错误码取 `common/errcode.py:45,1420–1424`，任何失败均不扣余额、物品或限购次数。

@@ -109,6 +109,8 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **mobility.ROOTS,
+    # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
+    'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
     # avatar/chamber.py:19–24,80–104. get_by_no indexes decimal strings.
     'chamber_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'),
                          children={'ts_refresh': Rule(int, PRIVATE | KEEP)},
@@ -164,7 +166,7 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening',
+                'diamond_stuffs_data', 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
@@ -204,7 +206,7 @@ def validate_live(data, schema=LIVE):
     for currency in ('gold', 'silver', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
-    for root in ('normal_stuffs_data', 'task_stuffs_data'):
+    for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data'):
         bag = data.get(root, {})
         for key, entry in bag.items():
             if key == 'capacity':
