@@ -1,4 +1,5 @@
 """TW equipment growth requests, client projections and temporary SQLite saves."""
+from copy import deepcopy
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -167,10 +168,18 @@ class Upgrade(WorldCase):
                 self.assertEqual(panel, dict(XIUWEI=score, STR=strength))
                 await self.reply(a, 'rpc_xiuwei_increase')
                 self.assertEqual(await self.reply(a, 'rpc_take_on_diamond_back'), [112026, 112026, 1, iid, no])
+            await a.call(1485920397, iid, 1, 303020)
+            self.assertEqual(await self.reply(a, 'rpc_take_on_diamond_back'), [112027, 112022, 1, iid, 303020])
+            await self.admin.execute('@add 303020 1', guid=owner.actor.guid)
+            await self.update(a)
+            spare = deepcopy(a.properties[GEM_BAG])
+            await a.call(1485920397, iid, 1, 303020)
+            self.assertEqual(await self.reply(a, 'rpc_take_on_diamond_back'), [112026, 112026, 1, iid, 303020])
             await b.time_sync()
         await self.wait_empty()
         async with self.client() as a:
             await self.enter(a)
+            self.assertEqual(a.properties[GEM_BAG], spare)
             self.assertEqual(a.properties[WORN][key]['diamond_info'], {1: 303020})
             self.assertEqual(a.properties['attr']['XIUWEI'], 3014)
             await a.call(720333513, iid, 1)

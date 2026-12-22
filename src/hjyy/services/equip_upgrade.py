@@ -9,7 +9,7 @@ from .task_items import NORMAL_BAG, item_entries
 
 # hexm/common/consts/equip_attr_consts.py:50–75 and common/errcode.py.
 SUCCEED, FAILED = 112026, 112027
-OK, INVALID, LEVEL = 0, 3, 112006
+OK, INVALID, LEVEL = 0, 3, 112009
 NO_EQUIP, NO_MATERIAL, BAD_MATERIAL = 112011, 112012, 112013
 NOT_ENHANCE, MAX_ENHANCE, LACK_GOLD = 112014, 112015, 112016
 

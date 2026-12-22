@@ -10,6 +10,9 @@ NOT_GEM, LEVEL_HIGH, SOCKET_LEVEL = 112017, 112018, 113835
 FULL, WRONG_TYPE, BAD_RECIPE, NOT_ENOUGH = 112019, 112020, 112021, 112022
 MUST_PROTECT = 112087
 LOCKED, BAD_SLOT = 260530, 260531
+# DiamondSelectItem.on_btn_more_click:210–217 and common/errcode.py.
+PROP_LOCKED = {115: 143109, 116: 143110}
+UNAVAILABLE = 6
 SLOTS = range(1, 7)
 
 
@@ -40,8 +43,10 @@ def _slot(tw, state, row, item, slot, no):
     prop = gem['gem_prop']
     if prop not in mode.get(f'gem_proplist_hole{slot}', ()):
         return WRONG_TYPE
-    if prop in (115, 116) and not state['attr'].get('IS_DMG_DC'):
-        return LOCKED
+    if prop in PROP_LOCKED and not state['attr'].get('IS_DMG_DC'):
+        return PROP_LOCKED[prop]
+    if gem.get('stone_add_buff'):
+        return UNAVAILABLE
     if gem['gem_level'] > row.get('gem_level_max', 8) and not gem.get('gem_level_skip'):
         return SOCKET_LEVEL
     return OK
@@ -103,7 +108,10 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
     if err := _slot(tw, state, tw.get('equips', item['No']), item, slot, gem):
         return err, extra
     if not remove and old == no:
-        return INVALID, extra
+        # DiamondSelectFloat:352–379 offers every matching bag template. A
+        # same-template exchange must not mint a new ID or destroy metadata.
+        available = any(stack['No'] == no for _, stack in diamonds.item_entries(state[diamonds.BAG]))
+        return (OK if available else NOT_ENOUGH), extra
     trial = _trial(state)
     needs = {} if remove else {no: 1}
     if err := _exchange(trial, diamonds.DiamondItems.load(tw), needs, old):
