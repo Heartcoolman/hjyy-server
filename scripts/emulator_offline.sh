@@ -102,7 +102,7 @@ PY
     done
 }
 check_listener() {
-    local listeners pid command
+    local listeners pid command resume_dir isolated=0
     listeners=$(/usr/sbin/lsof -nP -iTCP:19001 -sTCP:LISTEN -Fpn) || fail '隔离服务端未启动。'
     [[ $(grep '^n' <<< "$listeners") == n127.0.0.1:19001 ]] || fail '监听地址不符。'
     pid=$(sed -n 's/^p//p' <<< "$listeners")
@@ -112,12 +112,22 @@ check_listener() {
         [[ $command == *" $lab/serve.py" || $command == *" runtime/HJYY-Dev/serve.py" ||
            $command == *" $root/scripts/serve_lab.py" || $command == *" scripts/serve_lab.py" ]] || fail '端口未由指定的实验服进程监听。'
     else
+        if [[ $command == *" $root/scripts/serve_lab.py --catalog-resume "* ||
+              $command == *" scripts/serve_lab.py --catalog-resume "* ]]; then
+            resume_dir=${command##* }
+            [[ $resume_dir =~ ^catalog-(copy|fresh)-[a-z0-9_]{8}$ &&
+               $command == *" --catalog-resume $resume_dir" && ! -L $lab/$resume_dir &&
+               -f $lab/$resume_dir/.lab-session && ! -L $lab/$resume_dir/.lab-session &&
+               $(cat "$lab/$resume_dir/.lab-session") == "$resume_dir" ]] || fail '隔离副本的标记不符。'
+            isolated=1
+        fi
         [[ $command == *" $root/scripts/serve_lab.py --pair" || $command == *" scripts/serve_lab.py --pair" ||
            $command == *" $root/scripts/serve_lab.py --travel" || $command == *" scripts/serve_lab.py --travel" ||
            $command == *" $root/scripts/serve_lab.py --tour" || $command == *" scripts/serve_lab.py --tour" ||
            $command == *" $root/scripts/serve_lab.py --catalog" || $command == *" scripts/serve_lab.py --catalog" ||
            $command == *" $root/scripts/serve_lab.py --catalog-copy" || $command == *" scripts/serve_lab.py --catalog-copy" ||
-           $command == *" -B -m tests.visit_timeout_lab" ]] || fail '请启动双人、定位、综合或数据核对实验服。'
+           $command == *" $root/scripts/serve_lab.py --catalog-fresh" || $command == *" scripts/serve_lab.py --catalog-fresh" ||
+           $isolated == 1 || $command == *" -B -m tests.visit_timeout_lab" ]] || fail '请启动双人、定位、综合或数据核对实验服。'
     fi
     [[ $(/usr/sbin/lsof -a -p "$pid" -d cwd -Fn | sed -n 's/^n//p') == "$root" ]] || fail '服务端工作目录不符。'
 }
