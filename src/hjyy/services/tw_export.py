@@ -40,6 +40,7 @@ REFINE_LIMITS = ROOT / 'runtime/HJYY-Dev/tw-typed-refine-limits'
 TEAM_TARGETS = ROOT / 'runtime/HJYY-Dev/tw-typed-team-targets'
 EQUIP_TEAM_LINKS = ROOT / 'runtime/HJYY-Dev/tw-typed-equip-team-links'
 MIWEN = ROOT / 'runtime/HJYY-Dev/tw-typed-miwen'
+MIWEN_SCENE = ROOT / 'runtime/HJYY-Dev/tw-typed-miwen-scene'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -58,7 +59,8 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                REFINE_LIMITS: 3,
                TEAM_TARGETS: 2,
                EQUIP_TEAM_LINKS: 3,
-               MIWEN: 3}
+               MIWEN: 3,
+               MIWEN_SCENE: 1}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table'}

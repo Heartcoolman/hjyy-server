@@ -876,6 +876,17 @@
         "sha256": "981f6047a4bf5ec59214935bbcdab34689b57a39ef28afd3391b9eadc901179e",
         "file_sha256": "b4fefd226361b179d95cd96e17b382867ecbc483ad51d81401d224b90e2b8960"
       }
+    },
+    "tw-typed-miwen-scene": {
+      "spaces.s2096.monster": {
+        "source_ref": "HD/bin_table/index155#50",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 5,
+        "bytes": 492,
+        "sha256": "c8525a7a740df52aca6cff15db2092d6bb7586fe191da2043f4f934887061f98",
+        "file_sha256": "105392d2869315bfaeab4d58390b66dc86e9039a57602f48add0a02393890255"
+      }
     }
   }
 }
