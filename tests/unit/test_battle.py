@@ -4,6 +4,7 @@ import unittest
 
 from hjyy.services import battle_effects as buffs
 from hjyy.services.battle_math import calculate, monster_attrs
+from hjyy.services.battle_range import collision_radius, in_reach
 from hjyy.services.combat import Cast, mana_cost
 from hjyy.services.battle_hits import _point
 from hjyy.services.monsters import MonsterPoint
@@ -50,6 +51,20 @@ class BattleTables(unittest.TestCase):
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '115_1'), {}, {}, effects), 100)
         self.assertEqual(mana_cost(self.tw.get('skill_dmg', '322_1'), {}, {}, effects), 67)
 
+    def test_yunmeng_heal_uses_the_friendly_avatar_model_and_strict_boundary(self):
+        skill = self.tw.get('skill', '324_1')
+        caster = SimpleNamespace(body=SimpleNamespace(position=(0, 0, 0)))
+        friend = SimpleNamespace(entity=SimpleNamespace(kind='Avatar'),
+                                 body=SimpleNamespace(school=1, body_type=1))
+        radius = collision_radius(self.tw, friend)
+        self.assertEqual(radius, .3)
+        distance = skill['attack_distance_horizontal']
+        friend.body.position = (0, 0, distance + radius / 2)
+        self.assertTrue(in_reach(self.tw, caster, friend, skill))
+        friend.body.position = (0, 0, distance + radius)
+        self.assertFalse(in_reach(self.tw, caster, friend, skill))
+        self.assertTrue(in_reach(self.tw, caster, caster, skill))
+
     def test_ship_boost_is_capped_by_the_player_graph_and_does_not_reduce_boss_hp(self):
         ship = buffs.enter_scene({}, self.tw, 74, 1, dead=False)
         self.assertEqual(buffs.modifier(ship, 'RATE_UP_FINAL'), 100)
@@ -83,6 +98,29 @@ class BattleTables(unittest.TestCase):
         self.assertEqual(p['damage_pct'], .5)
         for key in [10101, b'101_1_10101', b'102_2_10201', True, [], b'\xff']:
             self.assertIsNone(_point(self.tw, cast, key))
+
+    def test_first_page_direct_hits_and_field_only_skills(self):
+        # The three 五岳为倾 stages share skill_dmg[133] but not their cues.
+        for no, count in ((130, 3), (115, 6), (133, 3), (134, 5), (135, 1), (136, 6),
+                          (320, 0), (321, 4), (322, 1), (323, 0)):
+            with self.subTest(combo=no):
+                skill = self.tw.get('skill', f'{no}_1')
+                main = skill.get('main_skill', no)
+                growth = self.tw.get('skill_dmg', f'{main}_1')
+                cast = Cast(skill, growth, main, 1, 1, b'', 0)
+                key = f"{skill['school']}_{skill['learn_level']}_0"
+                attacker = self.tw.get('avatar_attrs', key)
+                for index in range(1, count + 1):
+                    cue = no * 100 + index
+                    point = _point(self.tw, cast, cue)
+                    self.assertIs(point, self.tw.get('hit_points', f'{no}_1_{cue}'))
+                    if cue == 13303:
+                        self.assertEqual(point['damage_pct'], 0)
+                        continue
+                    hit = calculate(self.tw, 'player', attacker, self.foe, skill, growth,
+                                    point, random_float=lambda: .5)
+                    self.assertGreater(hit.amount, 0)
+                self.assertIsNone(_point(self.tw, cast, no * 100 + count + 1))
 
     def test_stun_immunity_lifetime_and_stacking(self):
         fx = {}

@@ -6,16 +6,17 @@ import time
 
 from . import battle_effects as buffs, chapter
 from .battle_math import Hit, calculate, player_attrs
-from .combat import _visible_target, dismount, finish, visible
+from .battle_range import in_area, in_reach
+from .combat import dismount, finish, valid_party, visible
 from .combat_effect import combat_effect
 from .qinggong import cancel_flight_locked
 from .tables import positive
 from .tw_contracts import sync_event
 
 
-def _attack(actor, point):
+def _attack(actor, point, yaw=None):
     return [point['skill_id'], point['sid'], actor.entity.wire_id,
-            list(actor.body.position), actor.body.yaw, 0, 0, None]
+            list(actor.body.position), actor.body.yaw if yaw is None else yaw, 0, 0, None]
 
 
 def _behit(actor, hit, skill):
@@ -63,33 +64,58 @@ def _point(tw, cast, key):
             continue
         point = tw.rows['hit_points'].get(lookup)
         if (point and point.get('sid') == lookup and point.get('skill_id') == combo
-                and point.get('damage_pct') and lookup == prefix + str(point['hit_point'])):
+                and lookup == prefix + str(point['hit_point'])
+                and (point.get('damage_pct') or lookup == '133_1_13303'
+                     and point.get('damage_pct') == point.get('damage_weight') == 0)):
             return point
 
 
 def _targets(world, player, cast, point, rows, selected):
     if type(rows) is not list or type(selected) is not bytes:
-        return
-    if len(rows) > len(player.view.members) + 1:
-        return
-    if point.get('attack_range') == 1 and len(rows) > 1:
-        return
-    found = {}
+        return 'invalid_hit_target'
+    single = point.get('attack_range') == 1
+    if len(rows) > len(player.view.members) + 1 or single and len(rows) > 1:
+        return 'hit_target_count'
+    # skill_helper.py:547,656 sends the locked ID even when an area misses it.
+    # Never use selected or the reported transforms to aim or centre a hit.
+    area = (not single and point.get('area_type') in (2, 3)
+            and point.get('center_type', 1) in (1, 2))
+    center = player.actor.body.position
+    if area and point.get('center_type') == 2 and cast.target:
+        anchor = visible(world, player, cast.target)
+        if anchor is None or not in_reach(world.tw, player.actor, anchor, cast.row):
+            return 'hit_anchor_unavailable'
+        center = anchor.body.position
+    seen, found = set(), []
     for entry in rows:
         if type(entry) is not list or not entry or type(entry[-1]) is not bytes:
-            return
+            return 'invalid_hit_entry'
         eid = entry[-1]  # Disregard the status prefix reported by the client.
-        if not eid or eid in found or not _visible_target(world, player, eid, cast.row):
-            return
+        if not eid or eid in seen:
+            return 'invalid_hit_id'
+        seen.add(eid)
         actor = visible(world, player, eid)
+        if actor is None:
+            return 'hit_target_not_visible'
+        if not valid_party(player, actor, cast.row):
+            return 'hit_target_party'
         if actor.entity.kind == 'Monster' and actor.body.resolving:
-            return
-        found[eid] = actor
-    if selected and selected not in found:
-        return
-    if cast.target and found and point.get('attack_range') == 1 and cast.target not in found:
-        return
-    return list(found.values())
+            return 'hit_target_busy'
+        if area:
+            if (not in_area(world.tw, center, cast.yaw, point, actor)
+                    and not (point.get('ignore_region') == 1 and eid == cast.target
+                             and in_reach(world.tw, player.actor, actor, cast.row))):
+                continue
+        elif not in_reach(world.tw, player.actor, actor, cast.row):
+            return 'hit_out_of_reach'
+        found.append(actor)
+    if selected and selected not in seen and (not area or selected != cast.target):
+        return 'hit_target_mismatch'
+    if single and cast.target and found and cast.target not in seen:
+        return 'hit_target_mismatch'
+    if rows and not found:
+        return 'hit_outside_area'
+    return found
 
 
 async def report(world, player, args, now):
@@ -106,10 +132,18 @@ async def report(world, player, args, now):
     if not point or point['hit_point'] in cast.points:
         return 'invalid_hit_point'
     targets = _targets(world, player, cast, point, data[4], data[5])
-    if targets is None:
-        return 'invalid_hit_target'
+    if isinstance(targets, str):
+        return targets
     cast.points.add(point['hit_point'])
     if not targets:
+        return
+    if point['sid'] == '133_1_13303' and point['damage_pct'] == 0:
+        # Single-target armour break. This cue has no damage or hate.
+        target, = targets
+        body = target.body
+        _apply(world.tw, body.effects, point, 2, 0, now, body.point.scene, True, body.point.innate)
+        body.publish(target)
+        await finish(world, player)
         return
     if cast.row.get('type') == 6:
         if len(targets) != 1:
@@ -160,7 +194,7 @@ async def _heal(world, player, ally, cast, point, now):
     caster = None
     if player is not ally:
         caster = await player.combat.commit(world, player, effects=effects)
-    _packed(src, _attack(src, point), [_behit(dst, hit, cast.row)])
+    _packed(src, _attack(src, point, cast.yaw), [_behit(dst, hit, cast.row)])
     await finish(world, ally, receipt)
     if player is not ally:
         await finish(world, player, caster)
@@ -214,7 +248,7 @@ async def _strike(world, player, targets, cast, point, now):
     operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
                                  edit=award if drain or defeated else None, operation=operation)
-    attack = _attack(source, point)
+    attack = _attack(source, point, cast.yaw)
     public = [s.packet for s in strikes if not s.target.body.point.task_id]
     private = len(public) != len(strikes)
     _packed(source, attack, [s.packet for s in strikes], observers=not private)
@@ -281,6 +315,7 @@ async def _monster_strike(world, player, mob, now):
     _packed(mob, attack, [behit])
     if not hp:
         state.dead = True
+        state.fields.clear()
         state.stop(player, now)
         stamp = time.monotonic()
         actor.activity.finish(cancelled=True)

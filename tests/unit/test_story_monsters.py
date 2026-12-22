@@ -6,7 +6,9 @@ import unittest
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import story_monsters
-from hjyy.services.combat import visible
+from hjyy.services.battle_hits import _targets
+from hjyy.services.battle_range import collision_radius, facing
+from hjyy.services.combat import Cast, _visible_target, visible
 from hjyy.services.tw_data import TwData
 from hjyy.sync.schema import View
 
@@ -30,6 +32,64 @@ class StoryMonsters(unittest.TestCase):
         actor = SimpleNamespace(properties=props, body=SimpleNamespace(spaceno=74),
                                 entity=SimpleNamespace(wire_id=new_id()))
         return SimpleNamespace(view=view, actor=actor, session=SimpleNamespace(is_simulator=True))
+
+    def wave(self, number):
+        player = self.player()
+        self.task['No'] = number
+        story_monsters.reconcile(self.world, player)
+        monsters = {}
+        for (_, no), mob in player.view.private_monsters.items():
+            player.view.members[mob.guid] = SimpleNamespace(actor=mob)
+            monsters[no] = mob
+        return player, monsters
+
+    def test_15238_android_stop_point_and_strict_cast_boundaries(self):
+        owner, mobs = self.wave(15238)
+        body, target = owner.actor.body, mobs[81013]
+        attack = self.tw.get('skill', '101_1')
+        self.assertEqual(collision_radius(self.tw, target), 1)
+        x, y, z = target.body.position
+        edge = x - attack['attack_distance_horizontal'] - collision_radius(self.tw, target)
+        top, bottom = attack['attack_distance_vertical']
+        for position, allowed in (
+            ((396.6138610839844, 62.16825866699219, 385.2635803222656), True),
+            ((397.5899, 62.0717, 384.0459), True),
+            ((edge, y, z), False),
+            ((x - attack['chase_distance_horizontal'], y, z), False),
+            ((x, y - top, z), False),
+            ((x, y - bottom, z), False),
+        ):
+            with self.subTest(position=position):
+                body.position = position
+                self.assertEqual(_visible_target(self.world, owner, target.entity.wire_id, attack), allowed)
+
+    def test_15256_multi_hit_geometry_at_android_navigation_stop(self):
+        owner, mobs = self.wave(15256)
+        owner.actor.body.position = (337.446533203125, 76.17986297607422, 417.9350280761719)
+        owner.actor.body.yaw = -0.4402867555618286
+        target = mobs[81012]
+        locked = target.entity.wire_id
+        entries = {n: [m.entity.wire_id] for n, m in mobs.items()}
+
+        def check(no, cue, rows):
+            skill = self.tw.get('skill', f'{no}_1')
+            yaw = facing(owner.actor, target, skill)
+            self.assertAlmostEqual(yaw, owner.actor.body.yaw, places=5)
+            cast = Cast(skill, None, skill.get('main_skill', no), 1, 1, locked, 0, yaw=yaw)
+            point = self.tw.get('hit_points', f'{no}_1_{cue}')
+            return _targets(self.world, owner, cast, point, rows, locked)
+
+        for no, cue in [(101, 10101), (102, 10201), *[(115, i) for i in range(11501, 11506)]]:
+            with self.subTest(skill=no, cue=cue):
+                hits = check(no, cue, list(entries.values()))
+                self.assertEqual({mob.template for mob in hits}, {81017, 81018, 81019, 81012})
+                self.assertEqual(check(no, cue, [entries[81020]]), 'hit_outside_area')
+        # 11506 is centred on the boss. Yunmeng 321 moves the area forward,
+        # so the locked entity may be absent from an otherwise valid hit list.
+        self.assertEqual(len(check(115, 11506, list(entries.values()))), 5)
+        self.assertEqual(check(321, 32103, [entries[81018]]), [mobs[81018]])
+        self.assertEqual(check(321, 32104, [entries[81018]]), 'hit_outside_area')
+        self.assertEqual(check(101, 10101, [entries[81012]] * 2), 'invalid_hit_id')
 
     def test_archived_positions_for_all_five_waves(self):
         player = self.player()
