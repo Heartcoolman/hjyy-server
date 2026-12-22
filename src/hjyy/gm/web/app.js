@@ -14,6 +14,7 @@
     selectedGuid: null,
     playerTab: 'stats',
     playerDump: null,
+    playerDumpGuid: null,
     sceneId: 74,
     sceneData: null,
     sceneSubtab: 'live',
@@ -32,6 +33,8 @@
     catOffset: 0,
     catData: null,
     auditItems: [],
+    auditQuery: '',
+    auditAction: '',
     lastCmdResult: null,
     autoTimer: null,
   };
@@ -81,6 +84,15 @@
   function fmtPos(pos) {
     if (!Array.isArray(pos) || pos.length < 3) return '-';
     return pos.map((v) => Number(v).toFixed(2)).join(', ');
+  }
+
+  function fmtNum(v) {
+    if (v === null || v === undefined || v === '') return '-';
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return String(v);
+      return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+    }
+    return String(v);
   }
 
   function toast(msg, kind = 'info') {
@@ -381,6 +393,18 @@
       state.selectedGuid = state.players[0].guid;
     }
     if (!state.players.length) state.selectedGuid = null;
+    if (state.selectedGuid) {
+      try {
+        const dumpRes = await api(`/api/player/dump?guid=${state.selectedGuid}`);
+        state.playerDump = dumpRes.data;
+        state.playerDumpGuid = state.selectedGuid;
+      } catch (e) {
+        if (state.playerDumpGuid !== state.selectedGuid) state.playerDump = null;
+      }
+    } else {
+      state.playerDump = null;
+      state.playerDumpGuid = null;
+    }
     updateHeader();
     renderPlayers();
   }
@@ -460,7 +484,9 @@
         onclick: () => {
           state.selectedGuid = p.guid;
           state.playerDump = null;
+          state.playerDumpGuid = null;
           renderPlayers();
+          loadPlayers().catch((e) => toast(e.message, 'err'));
         },
       },
       el('div', { class: 'player-card-top' },
@@ -530,6 +556,114 @@
     clearAndAppend(root, head, el('div', { class: 'players-grid' }, list, detail));
   }
 
+  const ATTR_SUMMARY_ROWS = [
+    ['XIUWEI', '修为'],
+    ['max_xiuwei', '最高修为'],
+    ['HP', '气血'],
+    ['HP_MAX', '气血上限'],
+    ['MP', '内力'],
+    ['MP_MAX', '内力上限'],
+    ['QINGGONG_VALUE', '轻功值'],
+    ['P_ATK_MIN', '外攻下限'],
+    ['P_ATK_MAX', '外攻上限'],
+    ['M_ATK_MIN', '内攻下限'],
+    ['M_ATK_MAX', '内攻上限'],
+    ['P_DEF', '外防'],
+    ['M_DEF', '内防'],
+    ['CRI', '暴击'],
+    ['HIT', '命中'],
+  ];
+
+  function currentPlayerDump(p) {
+    return state.playerDumpGuid === p.guid ? state.playerDump : null;
+  }
+
+  function renderPlayerDumpCards(p) {
+    const dump = currentPlayerDump(p);
+    const refreshBtn = el('button', {
+      type: 'button', class: 'btn btn-sm', text: '刷新快照 (@dump)',
+      onclick: async () => {
+        try {
+          const res = await api(`/api/player/dump?guid=${p.guid}`);
+          state.playerDump = res.data;
+          state.playerDumpGuid = p.guid;
+          renderPlayers();
+        } catch (e) { toast(e.message, 'err'); }
+      },
+    });
+    const attrCard = el('div', { class: 'action-box' },
+      el('div', { class: 'row-between' },
+        el('h3', { text: '修为与战斗属性' }),
+        el('div', { class: 'gap-6' },
+          el('span', { class: 'pill pill-neutral', text: dump ? `快照 r${dump.revision ?? p.revision}` : '未读取' }),
+          refreshBtn
+        )
+      )
+    );
+    if (!dump) {
+      attrCard.appendChild(el('div', { class: 'meta-text', text: '正在读取实时 @dump 快照…若内容为空请点击刷新。' }));
+      return el('div', { class: 'stack-14' }, attrCard);
+    }
+    const summary = dump.attr_summary || {};
+    const attr = dump.attr || {};
+    const statValue = (key) => {
+      if (key === 'max_xiuwei') {
+        return summary.max_xiuwei !== undefined ? summary.max_xiuwei : dump.max_xiuwei;
+      }
+      return summary[key] !== undefined ? summary[key] : attr[key];
+    };
+    attrCard.appendChild(el('div', { class: 'stat-grid' }, ...ATTR_SUMMARY_ROWS.map(([key, label]) =>
+      el('div', { class: 'stat' },
+        el('div', { class: 'stat-k', text: `${label} · ${key}` }),
+        el('div', { class: 'stat-v mono', text: fmtNum(statValue(key)) })
+      )
+    )));
+
+    const bonuses = dump.equipment && typeof dump.equipment === 'object' ? dump.equipment : {};
+    const bonusEntries = Object.entries(bonuses).filter(([, v]) => Number(v) !== 0);
+    const equipCard = el('div', { class: 'action-box' },
+      el('div', { class: 'row-between' },
+        el('h3', { text: '装备加成' }),
+        el('span', { class: 'pill pill-neutral', text: bonusEntries.length ? `${bonusEntries.length} 项` : '无加成' })
+      ),
+      bonusEntries.length
+        ? el('div', { class: 'chips' }, ...bonusEntries.map(([k, v]) =>
+            el('span', { class: 'chip mono', text: `${k} ${Number(v) >= 0 ? '+' : ''}${fmtNum(v)}` })))
+        : el('span', { class: 'meta-text', text: '当前未穿戴装备，或装备未提供属性加成。' })
+    );
+
+    const gems = dump.diamond_items_named || [];
+    const gemRows = [...gems].sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+    const gemCard = el('div', { class: 'action-box' },
+      el('div', { class: 'row-between' },
+        el('h3', { text: '宝石袋' }),
+        el('span', { class: 'pill pill-neutral', text: `${gems.length} 叠` })
+      ),
+      gemRows.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+            el('thead', {}, el('tr', {},
+              el('th', { text: '格位' }),
+              el('th', { text: '宝石' }),
+              el('th', { text: '数量' })
+            )),
+            el('tbody', {}, ...gemRows.map((g) => el('tr', {},
+              el('td', { class: 'mono', text: Number.isInteger(g.index) ? g.index : '-' }),
+              el('td', {},
+                el('strong', { text: g.name || `#${g.no}` }),
+                el('span', { class: 'meta-text', text: ` #${g.no}${g.source ? ' · ' + g.source : ''}` })
+              ),
+              el('td', { class: 'mono', text: `× ${g.count}` })
+            )))
+          ))
+        : el('div', { class: 'empty-state', text: '宝石袋为空。' })
+    );
+
+    return el('div', { class: 'stack-14' },
+      attrCard,
+      el('div', { class: 'form-grid' }, equipCard, gemCard)
+    );
+  }
+
   function renderPlayerStatsTab(p) {
     const lvInput = el('input', { type: 'number', min: 1, max: 255, value: p.level ?? 1, class: 'input' });
     const expInput = el('input', { type: 'number', min: 1, value: 1000, class: 'input' });
@@ -547,49 +681,52 @@
       } catch (e) { toast(e.message, 'err'); }
     };
 
-    return el('div', { class: 'form-grid' },
-      el('div', { class: 'action-box' },
-        el('h3', { text: '调整等级 (@lv)' }),
-        el('div', { class: 'form-row' }, lvInput,
-          el('button', { type: 'button', class: 'btn btn-primary', text: '设置等级', onclick: () => run({ action: 'lv', level: Number(lvInput.value) }, '已设置等级') })
-        )
-      ),
-      el('div', { class: 'action-box' },
-        el('h3', { text: '发放经验 (@exp)' }),
-        el('div', { class: 'form-row' }, expInput,
-          el('button', { type: 'button', class: 'btn btn-primary', text: '发放经验', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'exp', amount: Number(expInput.value) }, '已发放经验') })
+    return el('div', { class: 'stack-14' },
+      renderPlayerDumpCards(p),
+      el('div', { class: 'form-grid' },
+        el('div', { class: 'action-box' },
+          el('h3', { text: '调整等级 (@lv)' }),
+          el('div', { class: 'form-row' }, lvInput,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '设置等级', onclick: () => run({ action: 'lv', level: Number(lvInput.value) }, '已设置等级') })
+          )
         ),
-        !state.consoleFlags.catalog_items ? el('span', { class: 'meta-text', text: '需要 catalog_items 模式' }) : null
-      ),
-      el('div', { class: 'action-box' },
-        el('h3', { text: '调整当前生命值 (@hp)' }),
-        el('div', { class: 'form-row' }, hpInput,
-          el('button', { type: 'button', class: 'btn btn-primary', text: '设置生命值', onclick: () => run({ action: 'hp', hp: Number(hpInput.value) }, '已设置生命值') })
-        )
-      ),
-      el('div', { class: 'action-box' },
-        el('h3', { text: '武器显隐 (@weapon)' }),
-        el('div', { class: 'form-row' },
-          el('button', { type: 'button', class: 'btn', text: '显示武器', onclick: () => run({ action: 'weapon', hidden: 0 }, '已显示武器') }),
-          el('button', { type: 'button', class: 'btn', text: '隐藏武器', onclick: () => run({ action: 'weapon', hidden: 1 }, '已隐藏武器') })
-        )
-      ),
-      el('div', { class: 'action-box action-box-amber' },
-        el('div', { class: 'row-between' },
-          el('h3', { text: '调试余额覆写 (@fixture)' }),
-          el('span', { class: 'pill pill-amber', text: '调试覆写' })
+        el('div', { class: 'action-box' },
+          el('h3', { text: '发放经验 (@exp)' }),
+          el('div', { class: 'form-row' }, expInput,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '发放经验', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'exp', amount: Number(expInput.value) }, '已发放经验') })
+          ),
+          !state.consoleFlags.catalog_items ? el('span', { class: 'meta-text', text: '需要 catalog_items 模式' }) : null
         ),
-        el('div', { class: 'form-row' }, curSel, curAmt,
-          el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.test_balances, text: '覆写余额', onclick: () => run({ action: 'fixture', currency: curSel.value, amount: Number(curAmt.value) }, '已覆写调试余额') })
+        el('div', { class: 'action-box' },
+          el('h3', { text: '调整当前生命值 (@hp)' }),
+          el('div', { class: 'form-row' }, hpInput,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '设置生命值', onclick: () => run({ action: 'hp', hp: Number(hpInput.value) }, '已设置生命值') })
+          )
         ),
-        !state.consoleFlags.test_balances ? el('span', { class: 'meta-text', text: '当前模式未启用 test_balances' }) : null
+        el('div', { class: 'action-box' },
+          el('h3', { text: '武器显隐 (@weapon)' }),
+          el('div', { class: 'form-row' },
+            el('button', { type: 'button', class: 'btn', text: '显示武器', onclick: () => run({ action: 'weapon', hidden: 0 }, '已显示武器') }),
+            el('button', { type: 'button', class: 'btn', text: '隐藏武器', onclick: () => run({ action: 'weapon', hidden: 1 }, '已隐藏武器') })
+          )
+        ),
+        el('div', { class: 'action-box action-box-amber' },
+          el('div', { class: 'row-between' },
+            el('h3', { text: '调试余额覆写 (@fixture)' }),
+            el('span', { class: 'pill pill-amber', text: '调试覆写' })
+          ),
+          el('div', { class: 'form-row' }, curSel, curAmt,
+            el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.test_balances, text: '覆写余额', onclick: () => run({ action: 'fixture', currency: curSel.value, amount: Number(curAmt.value) }, '已覆写调试余额') })
+          ),
+          !state.consoleFlags.test_balances ? el('span', { class: 'meta-text', text: '当前模式未启用 test_balances' }) : null
+        )
       )
     );
   }
 
   function renderPlayerItemsTab(p) {
     const itemId = el('input', { type: 'number', min: 1, placeholder: '物品编号，如 313001', class: 'input grow' });
-    const itemQty = el('input', { type: 'number', min: 1, max: 9999, value: 1, class: 'input w-qty' });
+    const itemQty = el('input', { type: 'number', min: 1, max: 99999, value: 1, class: 'input w-qty' });
     const itemNameHint = el('div', { class: 'meta-text', text: '时装和坐骑用激活道具编号发放，在背包中使用。宝石自动进宝石包。' });
 
     const equipId = el('input', { type: 'number', min: 1, placeholder: '装备编号，如 101172', class: 'input grow' });
@@ -601,6 +738,86 @@
         await loadPlayers();
       } catch (e) { toast(e.message, 'err'); }
     };
+
+    const itemQuick = el('div', { class: 'gap-6' }, ...[1, 10, 50].map((n) =>
+      el('button', { type: 'button', class: 'btn btn-sm', text: `+${n}`, onclick: () => { itemQty.value = String(n); } })
+    ));
+
+    const dump = currentPlayerDump(p);
+    const sourceInput = el('input', { type: 'number', min: 1, class: 'input w-qty', placeholder: '来源格位' });
+    const targetInput = el('input', { type: 'number', min: 1, class: 'input w-qty', placeholder: '目标格位' });
+    const splitInput = el('input', { type: 'number', min: 1, class: 'input w-qty', value: 1, placeholder: '拆分数量' });
+    const readSlot = (input, label) => {
+      const n = Number(input.value);
+      if (!Number.isInteger(n) || n < 1) {
+        toast(`请填写有效的${label}（从 1 起）`, 'err');
+        return null;
+      }
+      return n;
+    };
+    const runSplit = () => {
+      const source = readSlot(sourceInput, '来源格位');
+      const target = readSlot(targetInput, '目标格位');
+      const split = readSlot(splitInput, '拆分数量');
+      if (source === null || target === null || split === null) return;
+      run({ action: 'stack_split', source, split, target }, '已拆分背包物品');
+    };
+    const runMove = () => {
+      const source = readSlot(sourceInput, '来源格位');
+      const target = readSlot(targetInput, '目标格位');
+      if (source === null || target === null) return;
+      run({ action: 'stack_move', source, target }, '已移动/交换背包物品');
+    };
+    const runMerge = () => {
+      const source = readSlot(sourceInput, '来源格位');
+      const target = readSlot(targetInput, '目标格位');
+      if (source === null || target === null) return;
+      run({ action: 'stack_merge', source, target }, '已合并背包物品');
+    };
+
+    const normalItems = [...(dump?.normal_items_named || [])]
+      .sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+    const bagRows = normalItems.length
+      ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+          el('thead', {}, el('tr', {},
+            el('th', { text: '格位' }),
+            el('th', { text: '物品' }),
+            el('th', { text: '数量' }),
+            el('th', { text: '快捷填入' })
+          )),
+          el('tbody', {}, ...normalItems.map((it) => {
+            const slot = Number.isInteger(it.index) ? it.index : null;
+            return el('tr', {},
+              el('td', { class: 'mono', text: slot ?? '-' }),
+              el('td', {},
+                el('strong', { text: it.name || `#${it.no}` }),
+                el('span', { class: 'meta-text', text: ` #${it.no}` })
+              ),
+              el('td', { class: 'mono', text: `× ${it.count}` }),
+              el('td', {}, slot === null
+                ? '-'
+                : el('div', { class: 'gap-6' },
+                    el('button', { type: 'button', class: 'btn btn-sm', text: '设为来源', onclick: () => { sourceInput.value = String(slot); } }),
+                    el('button', { type: 'button', class: 'btn btn-sm', text: '设为目标', onclick: () => { targetInput.value = String(slot); } })
+                  ))
+            );
+          }))
+        ))
+      : el('span', { class: 'meta-text', text: dump ? '普通背包当前为空。' : '正在读取实时快照，稍候即可填入格位。' });
+
+    const bagBox = el('div', { class: 'action-box' },
+      el('div', { class: 'row-between' },
+        el('h3', { text: '背包快捷移位 / 拆分 / 合并 (@split @move @merge)' }),
+        el('span', { class: 'pill pill-amber', text: '格位从 1 起' })
+      ),
+      el('div', { class: 'form-row' }, sourceInput, targetInput, splitInput,
+        el('button', { type: 'button', class: 'btn btn-primary', disabled: !state.consoleFlags.catalog_items, text: '拆分 (@split)', onclick: runSplit }),
+        el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.catalog_items, text: '移动/交换 (@move)', onclick: runMove }),
+        el('button', { type: 'button', class: 'btn', disabled: !state.consoleFlags.catalog_items, text: '合并 (@merge)', onclick: runMerge })
+      ),
+      el('div', { class: 'meta-text', text: '服务端格位从 1 起，下方快照 index 即服务端格位。拆分要求目标格为空且数量小于原叠；合并要求同种物品且不超过堆叠上限。' }),
+      bagRows
+    );
 
     return el('div', { class: 'stack-14' },
       el('div', { class: 'action-box' },
@@ -614,7 +831,7 @@
           itemNameHint.textContent = `已选任务物品：${it.name} (#${it.key}) · ${it.meta}`;
         }),
         itemNameHint,
-        el('div', { class: 'form-row' }, itemId, itemQty,
+        el('div', { class: 'form-row' }, itemId, itemQty, itemQuick,
           el('button', { type: 'button', class: 'btn btn-primary', text: '发放物品', onclick: () => run({ action: 'add', item_no: Number(itemId.value), qty: Number(itemQty.value) }, '已发放物品') })
         )
       ),
@@ -628,7 +845,8 @@
         el('div', { class: 'form-row' }, equipId,
           el('button', { type: 'button', class: 'btn btn-primary', text: '发放装备', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'equip', equip_no: Number(equipId.value) }, '已发放装备') })
         )
-      )
+      ),
+      bagBox
     );
   }
 
@@ -647,35 +865,71 @@
 
     const run = async (payload, okMsg) => {
       try {
-        await postAction({ guid: p.guid, ...payload }, okMsg);
+        const res = await postAction({ guid: p.guid, ...payload }, okMsg);
         await loadPlayers();
-      } catch (e) { toast(e.message, 'err'); }
+        return res;
+      } catch (e) { toast(e.message, 'err'); return null; }
     };
 
-    return el('div', { class: 'form-grid' },
-      el('div', { class: 'action-box' },
-        el('h3', { text: '同图传送 (@tp)' }),
-        el('div', { class: 'form-row' }, markerInput,
-          el('button', { type: 'button', class: 'btn btn-primary', text: '传送到标记点', onclick: () => run({ action: 'tp', target: markerInput.value.trim() }, '已传送到标记点') })
-        )
-      ),
-      el('div', { class: 'action-box' },
-        el('h3', { text: '跨图传送 (@map)' }),
-        el('div', { class: 'form-row' }, mapSel,
-          el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景', onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') })
+    return el('div', { class: 'stack-14' },
+      el('div', { class: 'form-grid' },
+        el('div', { class: 'action-box' },
+          el('h3', { text: '同图传送 (@tp)' }),
+          el('div', { class: 'form-row' }, markerInput,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '传送到标记点', onclick: () => run({ action: 'tp', target: markerInput.value.trim() }, '已传送到标记点') })
+          )
+        ),
+        el('div', { class: 'action-box' },
+          el('h3', { text: '跨图传送 (@map)' }),
+          el('div', { class: 'form-row' }, mapSel,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景', onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') })
+          )
+        ),
+        el('div', { class: 'action-box action-box-amber' },
+          el('div', { class: 'row-between' },
+            el('h3', { text: '序章任务快捷调试' }),
+            el('span', { class: 'pill pill-amber', text: '调试指令' })
+          ),
+          btnSel,
+          el('div', { class: 'form-row' },
+            el('button', { type: 'button', class: 'btn', text: '提供 (@offer)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'offer', button: btnSel.value }, '已提供序章任务') }),
+            el('button', { type: 'button', class: 'btn', text: '接取 (@accept)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'accept', button: btnSel.value }, '已设为进行中') }),
+            el('button', { type: 'button', class: 'btn', text: '追踪 (@track)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'track', button: btnSel.value }, '已设置追踪') })
+          )
         )
       ),
       el('div', { class: 'action-box action-box-amber' },
         el('div', { class: 'row-between' },
-          el('h3', { text: '序章任务快捷调试' }),
+          el('h3', { text: '章节快捷控制 (@chapter)' }),
           el('span', { class: 'pill pill-amber', text: '调试指令' })
         ),
-        btnSel,
         el('div', { class: 'form-row' },
-          el('button', { type: 'button', class: 'btn', text: '提供 (@offer)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'offer', button: btnSel.value }, '已提供序章任务') }),
-          el('button', { type: 'button', class: 'btn', text: '接取 (@accept)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'accept', button: btnSel.value }, '已设为进行中') }),
-          el('button', { type: 'button', class: 'btn', text: '追踪 (@track)', disabled: !state.consoleFlags.catalog_items, onclick: () => run({ action: 'track', button: btnSel.value }, '已设置追踪') })
-        )
+          el('button', {
+            type: 'button', class: 'btn', disabled: !state.consoleFlags.catalog_items,
+            text: '查看章节状态 (@chapter)',
+            onclick: async () => {
+              const res = await run({ action: 'chapter_status' }, '已读取章节状态');
+              if (res) {
+                const r = res.result || {};
+                toast(`已完成 ${(r.completed || []).length} 项 · 进行中 ${(r.active || []).length} 项 · 追踪 ${r.tracking ? '开' : '关'}`);
+              }
+            },
+          }),
+          el('button', {
+            type: 'button', class: 'btn', disabled: !state.consoleFlags.catalog_items,
+            text: '提供支线 19080 (@chapter offer 19080)',
+            onclick: () => run({ action: 'chapter_side_19080' }, '已提供支线任务 19080'),
+          }),
+          el('button', {
+            type: 'button', class: 'btn btn-danger', disabled: !state.consoleFlags.catalog_items,
+            text: '回放任务通知 (@chapter replay)',
+            onclick: async () => {
+              if (!window.confirm('确认回放当前角色的任务通知？这会重新向客户端推送当前任务通知，不改动任务状态。')) return;
+              await run({ action: 'chapter_replay' }, '已回放任务通知');
+            },
+          })
+        ),
+        el('div', { class: 'meta-text', text: '@chapter offer 19080 需角色位于江南(5)且支线可用；@chapter replay 需角色有进行中的任务。' })
       )
     );
   }
@@ -699,6 +953,7 @@
         try {
           const res = await api(`/api/player/dump?guid=${p.guid}`);
           state.playerDump = res.data;
+          state.playerDumpGuid = p.guid;
           renderPlayers();
         } catch (e) { toast(e.message, 'err'); }
       },
@@ -844,11 +1099,38 @@
             )
           : el('div', { class: 'empty-state', text: '当前没有已生成的怪物。' });
 
+        const reserveScene = el('input', { type: 'number', min: 1, class: 'input w-qty', value: state.sceneId, placeholder: '场景编号' });
+        const reserveSerial = el('input', { type: 'number', min: 1, class: 'input w-qty', placeholder: '预留 serial' });
+        const runReserve = async (action, okLabel) => {
+          const scene = Number(reserveScene.value);
+          const serial = Number(reserveSerial.value);
+          if (!Number.isInteger(scene) || scene < 1 || !Number.isInteger(serial) || serial < 1) {
+            toast('请填写正整数场景与 serial', 'err');
+            return;
+          }
+          try {
+            await postAction({ action, scene, serial }, okLabel);
+            await loadScenes();
+          } catch (e) { toast(e.message, 'err'); }
+        };
+        const reserveBox = el('div', { class: 'action-box mt-18' },
+          el('div', { class: 'row-between' },
+            el('h3', { text: '预留怪控制 (@reservation / @unreservation)' }),
+            el('span', { class: 'pill pill-amber', text: '世界级' })
+          ),
+          el('div', { class: 'form-row' }, reserveScene, reserveSerial,
+            el('button', { type: 'button', class: 'btn btn-primary', text: '预留并生成 (@reservation)', onclick: () => runReserve('reservation', '已预留怪物点位') }),
+            el('button', { type: 'button', class: 'btn btn-danger', text: '取消预留 (@unreservation)', onclick: () => runReserve('unreservation', '已取消预留点位') })
+          ),
+          el('div', { class: 'meta-text', text: 'scene / serial 取台服 spaces.sN.reservation 实表（例如江南 5 的 10006 点位）。' })
+        );
+
         clearAndAppend(body,
           el('div', { class: 'panel-head' }, el('h2', { text: '已生成 NPC' })),
           el('div', { class: 'table-wrap' }, npcTbl),
           el('div', { class: 'panel-head mt-18' }, el('h2', { text: '已生成怪物' })),
-          el('div', { class: 'table-wrap' }, mobTbl)
+          el('div', { class: 'table-wrap' }, mobTbl),
+          reserveBox
         );
       }
     } else if (state.sceneSubtab === 'npcs') {
@@ -1170,22 +1452,37 @@
       const res = await api(`/api/catalog/detail?category=${encodeURIComponent(category)}&key=${encodeURIComponent(key)}`);
       const d = res.data;
       const extras = [];
+      const nodes = [];
       const guid = state.selectedGuid;
-      const sources = category === 'ride_data' ? [d.data.stuff_no]
-        : category === 'equip_views' ? d.links?.outfit_info?.verified_items || []
-        : ['stuff_items', 'task_stuffs'].includes(category) ? [Number(key)] : [];
+      const addItemButton = (no, label) => {
+        const num = Number(no);
+        if (!Number.isInteger(num) || num <= 0) return;
+        extras.push(el('button', {
+          type: 'button', class: 'btn btn-sm btn-primary', text: label,
+          onclick: async () => {
+            try {
+              await postAction({ action: 'add', guid, item_no: num, qty: 1 }, `已发放 #${num}`);
+            } catch (e) { toast(e.message, 'err'); }
+          },
+        }));
+      };
       if (state.live && guid) {
-        for (const no of sources.filter((n) => Number.isInteger(n) && n > 0)) {
-          extras.push(el('button', {
-            type: 'button', class: 'btn btn-sm btn-primary', text: `发放物品 #${no} 给 GUID ${guid}`,
-            onclick: async () => {
-              try {
-                await postAction({ action: 'add', guid, item_no: no, qty: 1 }, `已发放 #${no}`);
-              } catch (e) { toast(e.message, 'err'); }
-            },
-          }));
-        }
-        if (category === 'equips') {
+        if (category === 'ride_data') {
+          const unlocks = d.links?.mount_unlocks?.items || [];
+          const seen = new Set();
+          for (const it of unlocks) {
+            if (!Number.isInteger(it.no) || seen.has(it.no)) continue;
+            seen.add(it.no);
+            addItemButton(it.no, `发放解锁道具 #${it.no}${it.name ? ' ' + it.name : ''} 给 GUID ${guid}`);
+          }
+          if (!seen.size && Number.isInteger(d.data?.stuff_no)) {
+            addItemButton(d.data.stuff_no, `发放解锁道具 #${d.data.stuff_no} 给 GUID ${guid}`);
+          }
+        } else if (category === 'equip_views') {
+          for (const no of (d.links?.outfit_info?.verified_items || [])) {
+            addItemButton(no, `发放物品 #${no} 给 GUID ${guid}`);
+          }
+        } else if (category === 'equips') {
           extras.push(el('button', {
             type: 'button', class: 'btn btn-sm btn-primary', text: `发装备给 GUID ${guid}`,
             onclick: async () => {
@@ -1194,9 +1491,72 @@
               } catch (e) { toast(e.message, 'err'); }
             },
           }));
+        } else if (category === 'equip_view_suits') {
+          const suitId = Number(key);
+          if (Number.isInteger(suitId) && suitId > 0) {
+            extras.push(el('button', {
+              type: 'button', class: 'btn btn-sm btn-primary',
+              text: `按 GUID ${guid} 门派/体型一键发整套`,
+              onclick: async () => {
+                try {
+                  const r = await postAction({ action: 'outfit_grant_suit', guid, suit_id: suitId }, '整套发放已执行');
+                  toast(`已发放 ${(r.granted || []).length} 件，跳过 ${(r.skipped || []).length} 件`);
+                } catch (e) { toast(e.message, 'err'); }
+              },
+            }));
+          }
         }
       }
-      const nodes = [];
+      if (state.live && guid && ['stuff_items', 'task_stuffs'].includes(category)) {
+        const no = Number(key);
+        if (Number.isInteger(no) && no > 0) {
+          const qtyInput = el('input', { type: 'number', min: 1, max: 99999, value: 1, class: 'input w-qty' });
+          const quickBtns = [1, 10, 50].map((n) => el('button', {
+            type: 'button', class: 'btn btn-sm', text: `+${n}`,
+            onclick: () => { qtyInput.value = String(n); syncQuick(); qtyInput.focus(); },
+          }));
+          const syncQuick = () => {
+            const cur = Number(qtyInput.value);
+            quickBtns.forEach((b) => b.classList.toggle('btn-primary', b.textContent === `+${cur}`));
+          };
+          qtyInput.addEventListener('input', syncQuick);
+          syncQuick();
+          nodes.push(el('div', { class: 'action-box' },
+            el('h3', { text: `快捷发放 #${no} 给 GUID ${guid}` }),
+            el('div', { class: 'form-row' }, qtyInput, ...quickBtns,
+              el('button', {
+                type: 'button', class: 'btn btn-primary', text: '发放',
+                onclick: async () => {
+                  const qty = Number(qtyInput.value);
+                  if (!Number.isInteger(qty) || qty < 1 || qty > 99999) {
+                    toast('数量需为 1–99999 的整数', 'err');
+                    return;
+                  }
+                  try {
+                    await postAction({ action: 'add', guid, item_no: no, qty }, `已发放 #${no} × ${qty}`);
+                  } catch (e) { toast(e.message, 'err'); }
+                },
+              })
+            ),
+            el('div', { class: 'meta-text', text: '普通物品 / 宝石 / 任务物品会自动进入对应背包；+1 / +10 / +50 为快捷数量按钮。' })
+          ));
+        }
+      }
+      if (category === 'ride_data' && d.links?.mount_unlocks) {
+        const mu = d.links.mount_unlocks;
+        nodes.push(el('div', { class: 'action-box' },
+          el('h3', { text: '坐骑解锁道具（mount_stuffs 实表反查）' }),
+          (mu.items || []).length
+            ? el('div', { class: 'chips' }, ...mu.items.map((it) =>
+                el('span', { class: 'chip', text: `#${it.no} ${it.name || '(未知名称)'}${it.source ? ' · ' + it.source : ''}` })))
+            : el('span', { class: 'meta-text', text: 'mount_stuffs 未找到该坐骑的解锁道具记录。' })
+        ));
+      }
+      if (category === 'equip_view_suits') {
+        nodes.push(el('div', { class: 'meta-text', text: state.live && guid
+          ? `整套发放会按 GUID ${guid} 当前角色门派/体型筛选适配单件，再逐件调用 @add。`
+          : '选中在线玩家后可一键发整套。' }));
+      }
       if (d.links && Object.keys(d.links).length) {
         nodes.push(el('h3', { text: '关联解析（只读）' }));
         nodes.push(el('pre', { class: 'json-box', text: JSON.stringify(d.links, null, 2) }));
@@ -1211,6 +1571,21 @@
     const res = await api('/api/audit?limit=100');
     state.auditItems = res.data.items || [];
     renderConsole(res.data.path);
+  }
+
+  function filterAuditItems(items) {
+    const q = state.auditQuery.trim().toLowerCase();
+    const action = state.auditAction;
+    const tokens = q ? q.split(/\s+/) : [];
+    return items.filter((a) => {
+      if (action && a.action !== action) return false;
+      if (!tokens.length) return true;
+      const hay = [
+        a.action, a.summary, a.error || '', a.source || '',
+        a.target_guid === null || a.target_guid === undefined ? '' : a.target_guid,
+      ].join(' ').toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
   }
 
   function renderConsole(auditPath) {
@@ -1255,7 +1630,10 @@
     });
     cmdInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !runBtn.disabled) runBtn.click(); });
 
-    const quick = ['@status', '@gaps', '@dump', '@reload tables', '@reload training'];
+    const quick = [
+      '@status', '@dump', '@chapter', '@gaps',
+      '@outfit 43', '@lookup stuff_items 313001', '@reload tables', '@reload training',
+    ];
     const cmdPanel = el('div', { class: 'panel' },
       el('div', { class: 'panel-head' }, el('h2', { text: '受控命令执行' })),
       !state.live ? el('div', { class: 'banner mb-10', text: '离线模式无法执行服务端命令，仅可查看历史审计（如有）。' }) : null,
@@ -1271,12 +1649,41 @@
         : null
     );
 
+    const actionsPresent = [...new Set(state.auditItems.map((a) => a.action))];
+    if (state.auditAction && !actionsPresent.includes(state.auditAction)) state.auditAction = '';
+    const queryInput = el('input', {
+      type: 'search', class: 'input grow', value: state.auditQuery,
+      placeholder: '按关键词即时过滤（动作名 / 摘要 / GUID / 错误）',
+    });
+    const actionSel = el('select', { class: 'select' },
+      el('option', { value: '', text: '全部动作' }),
+      ...actionsPresent.map((a) => el('option', { value: a, selected: state.auditAction === a, text: a }))
+    );
+    const countEl = el('span', { class: 'meta-text' });
+    const auditHost = el('div');
+    const applyAuditFilter = () => {
+      state.auditQuery = queryInput.value;
+      state.auditAction = actionSel.value;
+      const filtered = filterAuditItems(state.auditItems);
+      countEl.textContent = `显示 ${filtered.length} / 共 ${state.auditItems.length} 条`;
+      if (filtered.length) clearAndAppend(auditHost, renderAuditTable(filtered));
+      else if (state.auditItems.length) {
+        clearAndAppend(auditHost, el('div', { class: 'empty-state', text: '没有匹配当前过滤条件的审计记录。' }));
+      } else {
+        clearAndAppend(auditHost, renderAuditTable([]));
+      }
+    };
+    queryInput.addEventListener('input', applyAuditFilter);
+    actionSel.addEventListener('change', applyAuditFilter);
+    applyAuditFilter();
+
     const auditPanel = el('div', { class: 'panel' },
       el('div', { class: 'panel-head' },
         el('h2', { text: `操作审计 (${state.auditItems.length})` }),
         auditPath ? el('span', { class: 'mono meta-text', text: auditPath }) : null
       ),
-      renderAuditTable(state.auditItems)
+      el('div', { class: 'form-row mb-12' }, queryInput, actionSel, countEl),
+      auditHost
     );
 
     clearAndAppend(root, head, cmdPanel, auditPanel);

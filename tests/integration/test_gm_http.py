@@ -8,7 +8,9 @@ import unittest
 
 from hjyy.gm import GmServer, GmService
 from hjyy.gm.security import CSRF_HEADER, SESSION_COOKIE, TOKEN_HEADER
+from hjyy.services import equipment as equipment_service
 from hjyy.services.console import Console
+from hjyy.sync.schema import View
 from tests.e2e.world_case import WorldCase
 
 
@@ -113,6 +115,58 @@ class GmOfflineHttpTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(data)['data']['total'], 10)
+
+    async def test_offline_rejects_v2_actions_and_exposes_mount_unlocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = GmService(mode='offline', repo_root=Path(tmp))
+            async with GmServer(svc, port=0) as gm:
+                status, hdrs, _ = await raw_http(
+                    gm.port, 'GET', f'/?token={gm.auth.launch_token}')
+                self.assertEqual(status, 302)
+                sid_pair = hdrs['set-cookie'].split(';', 1)[0]
+                status, _, data = await raw_http(
+                    gm.port, 'GET', '/api/session', headers={'Cookie': sid_pair})
+                self.assertEqual(status, 200)
+                csrf = json.loads(data)['csrf']
+                headers = {'Cookie': sid_pair, CSRF_HEADER: csrf,
+                           'Content-Type': 'application/json'}
+                payloads = (
+                    {'action': 'chapter_status'},
+                    {'action': 'chapter_replay'},
+                    {'action': 'chapter_side_19080'},
+                    {'action': 'outfit_inspect', 'suit_id': 43},
+                    {'action': 'outfit_grant_suit', 'suit_id': 43},
+                    {'action': 'reservation', 'scene': 5, 'serial': 10006},
+                    {'action': 'unreservation', 'scene': 5, 'serial': 10006},
+                    {'action': 'stack_split', 'source': 1, 'split': 2, 'target': 2},
+                    {'action': 'stack_move', 'source': 1, 'target': 2},
+                    {'action': 'stack_merge', 'source': 1, 'target': 2},
+                )
+                for payload in payloads:
+                    with self.subTest(action=payload['action']):
+                        status, _, data = await raw_http(
+                            gm.port, 'POST', '/api/action', headers=headers,
+                            body=json.dumps(payload).encode('utf8'),
+                        )
+                        self.assertEqual(status, 409, data)
+                        self.assertIn('离线只读模式', json.loads(data)['error'])
+
+                # New POST paths must not bypass auth or CSRF.
+                status, _, _ = await raw_http(
+                    gm.port, 'POST', '/api/action',
+                    headers={'Cookie': sid_pair, 'Content-Type': 'application/json'},
+                    body=b'{"action":"outfit_grant_suit","suit_id":43}',
+                )
+                self.assertEqual(status, 403)
+
+                status, _, data = await raw_http(
+                    gm.port, 'GET', '/api/catalog/detail?category=ride_data&key=39',
+                    headers={'Cookie': sid_pair},
+                )
+                self.assertEqual(status, 200)
+                unlocks = json.loads(data)['data']['links']['mount_unlocks']
+                self.assertEqual(unlocks['stuff_nos'], [206043, 206083])
+                self.assertTrue(all(item['name'] for item in unlocks['items']))
 
 
 class GmLiveHttpTests(WorldCase):
@@ -229,6 +283,429 @@ class GmLiveHttpTests(WorldCase):
             items = json.loads(data)['data']['items']
             self.assertGreaterEqual(len(items), 7)
             self.assertTrue(svc.audit.path.is_file())
+
+    async def test_live_v2_player_dump_outfit_inspect_and_grant_suit(self):
+        self.config = replace(self.config, catalog_items=True, auto_chapter=True, chat_tariff=True)
+        await self.start()
+        console = Console(self.world, test_balances=True, chat_controls=True, test_settlement=True)
+        svc = GmService(app=self.server, console=console, mode='catalog-copy', repo_root=self.root)
+        async with GmServer(svc, port=0) as gm:
+            headers = {TOKEN_HEADER: gm.auth.launch_token, 'Content-Type': 'application/json'}
+
+            async def request(path, **payload):
+                body = json.dumps(payload).encode() if payload else b''
+                status, _, response = await raw_http(
+                    gm.port, 'POST' if payload else 'GET', '/api/' + path, headers=headers, body=body)
+                return status, json.loads(response)
+
+            async with self.client() as client:
+                player = await self.enter(client)
+                guid = client.entity.guid
+                for number, qty in ((313001, 3), (303002, 1)):
+                    status, data = await request('action', action='add', guid=guid,
+                                                 item_no=number, qty=qty)
+                    self.assertEqual(status, 200, data)
+                    self.assertTrue(data['ok'])
+                status, data = await request('action', action='equip', guid=guid, equip_no=101172)
+                self.assertEqual(status, 200, data)
+
+                status, data = await request(f'player/dump?guid={guid}')
+                self.assertEqual(status, 200, data)
+                dump = data['data']
+                for key in ('attr', 'max_xiuwei', 'equipment', 'diamond_items', 'exp', 'gold',
+                            'normal_items', 'task_items', 'tasks', 'tracking', 'attr_summary',
+                            'normal_items_named', 'diamond_items_named', 'task_items_named'):
+                    self.assertIn(key, dump)
+                self.assertEqual(dump['normal_items_named'], [{
+                    'no': 313001, 'name': '干粮·绿饭团', 'source': 'stuff_items',
+                    'count': 3, 'index': 1,
+                }])
+                self.assertEqual(dump['diamond_items_named'], [{
+                    'no': 303002, 'name': '1级天河石', 'source': 'stuff_items',
+                    'count': 1, 'index': 1,
+                }])
+                self.assertEqual(dump['diamond_items'], [[303002, 1, 1]])
+                self.assertEqual(dump['normal_items'], [[313001, 3, 1]])
+                summary = dump['attr_summary']
+                self.assertEqual(set(summary), {
+                    'XIUWEI', 'max_xiuwei', 'HP', 'HP_MAX', 'MP', 'MP_MAX', 'QINGGONG_VALUE',
+                    'P_ATK_MIN', 'P_ATK_MAX', 'M_ATK_MIN', 'M_ATK_MAX', 'P_DEF', 'M_DEF',
+                    'CRI', 'HIT',
+                })
+                self.assertEqual(summary['max_xiuwei'], dump['max_xiuwei'])
+                for key in summary:
+                    if key == 'max_xiuwei':
+                        continue
+                    self.assertEqual(summary[key], dump['attr'].get(key), key)
+                self.assertIsInstance(summary['HP'], int)
+                self.assertEqual(dump['equipment'], equipment_service.bonuses(
+                    player.actor.properties.snapshot(View.OWNER), self.world.tw))
+
+                cat = await svc.get_catalog()
+                base = player.actor.properties.snapshot(View.OWNER)['base']
+                members = list(self.world.outfits.suit(43, base=base))
+                expected_items = []
+                by_no = {}
+                for view_no in members:
+                    numbers = list(self.world.outfits.eligible_items(base, view_no))
+                    for number in numbers:
+                        if number in by_no:
+                            by_no[number]['views'].append(view_no)
+                            continue
+                        name, source = cat.item_name(number)
+                        by_no[number] = {
+                            'no': number, 'name': name, 'source': source, 'views': [view_no],
+                        }
+                        expected_items.append(by_no[number])
+                self.assertTrue(expected_items)
+
+                missing_suit = max(self.world.tw.rows['equip_view_suits']) + 1
+                missing_guid = guid + 1000000
+                for payload, fragment in (
+                    ({'guid': guid, 'suit_id': 0}, 'suit_id 不能小于 1'),
+                    ({'guid': guid}, 'suit_id 必须是整数'),
+                    ({'guid': guid, 'suit_id': 'abc'}, 'suit_id 必须是整数'),
+                    ({'guid': guid, 'suit_id': True}, 'suit_id 必须是整数'),
+                    ({'guid': missing_guid, 'suit_id': 43}, 'Select one online character'),
+                    ({'guid': guid, 'suit_id': missing_suit}, 'unknown_suit'),
+                ):
+                    status, data = await request('action', action='outfit_inspect', **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+
+                status, data = await request('action', action='outfit_inspect', guid=guid, suit_id=43)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                self.assertEqual(data['audit']['action'], 'outfit_inspect')
+                result = data['result']
+                self.assertEqual(result['suit'], 43)
+                self.assertEqual([entry['view'] for entry in result['views']], members)
+                for entry in result['views']:
+                    self.assertEqual(entry['items'],
+                                     list(self.world.outfits.eligible_items(base, entry['view'])))
+                self.assertEqual(result['items'], expected_items)
+
+                status, data = await request('action', action='outfit_grant_suit', guid=guid, suit_id=43)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                self.assertEqual(data['suit_id'], 43)
+                self.assertEqual([entry['no'] for entry in data['granted']],
+                                 [item['no'] for item in expected_items])
+                for got, want in zip(data['granted'], expected_items):
+                    for key in ('no', 'name', 'source', 'views'):
+                        self.assertEqual(got[key], want[key])
+                    self.assertEqual(got['result']['command'], 'add')
+                    self.assertEqual(got['audit']['action'], 'outfit_grant_suit')
+                    self.assertTrue(got['audit']['ok'])
+                self.assertEqual(data['skipped'], [])
+                self.assertEqual(len(data['audits']), 1 + len(expected_items))
+                self.assertTrue(all(a['action'] == 'outfit_grant_suit' and a['ok']
+                                    for a in data['audits']))
+                self.assertEqual(data['audit'], data['audits'][-1])
+
+                status, data = await request('audit?limit=100')
+                self.assertEqual(status, 200, data)
+                actions = [item['action'] for item in data['data']['items']]
+                self.assertGreaterEqual(actions.count('outfit_grant_suit'),
+                                        1 + len(expected_items))
+                self.assertIn('outfit_inspect', actions)
+                self.assertTrue(svc.audit.path.is_file())
+
+                status, data = await request(f'player/dump?guid={guid}')
+                self.assertEqual(status, 200, data)
+                counts = {item['no']: item['count']
+                          for item in data['data']['normal_items_named']}
+                self.assertEqual(counts.get(313001), 3)
+                for item in expected_items:
+                    self.assertEqual(counts.get(item['no']), 1)
+
+                for payload, fragment in (
+                    ({'guid': guid, 'suit_id': 0}, 'suit_id 不能小于 1'),
+                    ({'guid': guid}, 'suit_id 必须是整数'),
+                    ({'guid': guid, 'suit_id': 'abc'}, 'suit_id 必须是整数'),
+                ):
+                    status, data = await request('action', action='outfit_grant_suit', **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+                for payload, fragment in (
+                    ({'guid': guid, 'suit_id': missing_suit}, 'unknown_suit'),
+                    ({'guid': missing_guid, 'suit_id': 43}, 'Select one online character'),
+                ):
+                    status, data = await request('action', action='outfit_grant_suit', **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertEqual(data['suit_id'], payload['suit_id'])
+                    self.assertEqual((data['granted'], data['skipped']), ([], []))
+                    self.assertEqual(len(data['audits']), 1)
+                    self.assertEqual(data['audits'][0]['action'], 'outfit_grant_suit')
+                    self.assertFalse(data['audits'][0]['ok'])
+                    self.assertIn(fragment, data['error'])
+            await self.wait_empty()
+
+    async def test_live_v2_stack_reservation_and_boundaries(self):
+        self.config = replace(self.config, catalog_items=True, auto_chapter=True, chat_tariff=True)
+        await self.start()
+        console = Console(self.world, test_balances=True, chat_controls=True, test_settlement=True)
+        svc = GmService(app=self.server, console=console, mode='catalog-copy', repo_root=self.root)
+        async with GmServer(svc, port=0) as gm:
+            headers = {TOKEN_HEADER: gm.auth.launch_token, 'Content-Type': 'application/json'}
+
+            async def request(path, **payload):
+                body = json.dumps(payload).encode() if payload else b''
+                status, _, response = await raw_http(
+                    gm.port, 'POST' if payload else 'GET', '/api/' + path, headers=headers, body=body)
+                return status, json.loads(response)
+
+            async with self.client() as client:
+                player = await self.enter(client)
+                guid = client.entity.guid
+
+                async def stacks():
+                    status, data = await request(f'player/dump?guid={guid}')
+                    self.assertEqual(status, 200, data)
+                    dump = data['data']
+                    return dump, {(item['index'], item['count'])
+                                  for item in dump['normal_items_named']}
+
+                status, data = await request('action', action='add', guid=guid,
+                                             item_no=313001, qty=10)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result']['command'], 'add')
+                dump, pairs = await stacks()
+                self.assertEqual(pairs, {(1, 10)})
+                rev0 = dump['revision']
+
+                for payload, fragment in (
+                    ({'source': 0, 'split': 4, 'target': 8}, 'source 不能小于 1'),
+                    ({'source': 1, 'split': 4}, 'target 必须是整数'),
+                    ({'source': 1, 'target': 8}, 'split 必须是整数'),
+                    ({'source': 1, 'split': True, 'target': 8}, 'split 必须是整数'),
+                    ({'source': 1, 'split': 10, 'target': 8}, 'invalid_quantity'),
+                    ({'source': 1, 'split': 4, 'target': 1}, 'invalid_slot'),
+                    ({'source': 1, 'split': 4, 'target': 41}, 'invalid_slot'),
+                ):
+                    status, data = await request('action', action='stack_split', guid=guid, **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+                dump, pairs = await stacks()
+                self.assertEqual(dump['revision'], rev0)
+                self.assertEqual(pairs, {(1, 10)})
+
+                status, data = await request('action', action='stack_split', guid=guid,
+                                             source=1, split=4, target=8)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result']['command'], 'split')
+                dump, pairs = await stacks()
+                self.assertEqual(pairs, {(1, 6), (8, 4)})
+                rev1 = dump['revision']
+                self.assertGreater(rev1, rev0)
+                self.assertEqual(data['result']['revision'], rev1)
+
+                for payload, fragment in (
+                    ({'source': 0, 'target': 7}, 'source 不能小于 1'),
+                    ({'source': 8}, 'target 必须是整数'),
+                    ({'source': 8, 'target': 8}, 'invalid_slot'),
+                    ({'source': 9, 'target': 7}, 'invalid_slot'),
+                    ({'source': 8, 'target': 41}, 'invalid_slot'),
+                ):
+                    status, data = await request('action', action='stack_move', guid=guid, **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+                dump, pairs = await stacks()
+                self.assertEqual(dump['revision'], rev1)
+                self.assertEqual(pairs, {(1, 6), (8, 4)})
+
+                status, data = await request('action', action='stack_move', guid=guid,
+                                             source=8, target=7)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result']['command'], 'move')
+                dump, pairs = await stacks()
+                self.assertEqual(pairs, {(1, 6), (7, 4)})
+                rev2 = dump['revision']
+                self.assertGreater(rev2, rev1)
+                self.assertEqual(data['result']['revision'], rev2)
+
+                for payload, fragment in (
+                    ({'source': 1, 'target': 2}, 'incompatible_stack'),
+                    ({'source': 1, 'target': 1}, 'invalid_slot'),
+                    ({'source': 1, 'target': 41}, 'invalid_slot'),
+                    ({'source': 0, 'target': 1}, 'source 不能小于 1'),
+                ):
+                    status, data = await request('action', action='stack_merge', guid=guid, **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+                dump, pairs = await stacks()
+                self.assertEqual(dump['revision'], rev2)
+                self.assertEqual(pairs, {(1, 6), (7, 4)})
+
+                status, data = await request('action', action='stack_merge', guid=guid,
+                                             source=7, target=1)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result']['command'], 'merge')
+                dump, pairs = await stacks()
+                self.assertEqual(pairs, {(1, 10)})
+                rev3 = dump['revision']
+                self.assertGreater(rev3, rev2)
+                self.assertEqual(data['result']['revision'], rev3)
+
+                for action_name in ('reservation', 'unreservation'):
+                    for payload, fragment in (
+                        ({}, 'scene 必须是整数'),
+                        ({'scene': 5}, 'serial 必须是整数'),
+                        ({'scene': 0, 'serial': 10006}, 'scene 不能小于 1'),
+                        ({'scene': 5, 'serial': 0}, 'serial 不能小于 1'),
+                        ({'scene': 5, 'serial': True}, 'serial 必须是整数'),
+                    ):
+                        status, data = await request('action', action=action_name,
+                                                     guid=guid, **payload)
+                        self.assertEqual(status, 400, data)
+                        self.assertFalse(data['ok'])
+                        self.assertIn(fragment, data['error'])
+
+                status, data = await request('action', action='reservation', guid=guid,
+                                             scene=5, serial=999999)
+                self.assertEqual(status, 400, data)
+                self.assertFalse(data['ok'])
+                self.assertTrue(data.get('error'))
+                self.assertNotIn((5, -999999), self.world.monsters)
+
+                point = self.world.tw.get('spaces.s5.reservation', 10006)
+                template = point['monsters_No'][0]
+                status, data = await request('action', action='reservation', guid=guid,
+                                             scene=5, serial=10006)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                res = data['result']
+                self.assertEqual((res['scene'], res['serial'], res['template']),
+                                 (5, 10006, template))
+                mob = self.world.monsters.get((5, -10006))
+                self.assertIsNotNone(mob)
+                self.assertEqual((mob.guid, mob.template), (res['guid'], template))
+                self.assertIn('pose', res)
+                status, data = await request('scene?scene_id=5')
+                self.assertEqual(status, 200, data)
+                shown = [m for m in data['data']['monsters'] if m['guid'] == res['guid']]
+                self.assertEqual(len(shown), 1)
+                self.assertEqual((shown[0]['scene'], shown[0]['template']), (5, template))
+
+                status, data = await request('action', action='unreservation', guid=guid,
+                                             scene=5, serial=10006)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result'], {'removed': True})
+                self.assertNotIn((5, -10006), self.world.monsters)
+                status, data = await request('action', action='unreservation', guid=guid,
+                                             scene=5, serial=10006)
+                self.assertEqual(status, 200, data)
+                self.assertEqual(data['result'], {'removed': False})
+
+                status, data = await request('audit?limit=100')
+                self.assertEqual(status, 200, data)
+                actions = {item['action'] for item in data['data']['items']}
+                for name in ('stack_split', 'stack_move', 'stack_merge',
+                             'reservation', 'unreservation'):
+                    self.assertIn(name, actions)
+                self.assertTrue(svc.audit.path.is_file())
+            await self.wait_empty()
+
+    async def test_live_v2_chapter_actions_and_map_boundaries(self):
+        self.config = replace(self.config, catalog_items=True, auto_chapter=True, chat_tariff=True)
+        await self.start()
+        console = Console(self.world, test_balances=True, chat_controls=True, test_settlement=True)
+        svc = GmService(app=self.server, console=console, mode='catalog-copy', repo_root=self.root)
+        async with GmServer(svc, port=0) as gm:
+            headers = {TOKEN_HEADER: gm.auth.launch_token, 'Content-Type': 'application/json'}
+
+            async def request(path, **payload):
+                body = json.dumps(payload).encode() if payload else b''
+                status, _, response = await raw_http(
+                    gm.port, 'POST' if payload else 'GET', '/api/' + path, headers=headers, body=body)
+                return status, json.loads(response)
+
+            async with self.client() as client:
+                player = await self.enter(client)
+                guid = client.entity.guid
+                missing_guid = guid + 1000000
+
+                for payload, fragment in (
+                    ({'guid': 0}, 'guid 不能小于 1'),
+                    ({'guid': 'abc'}, 'guid 必须是整数'),
+                ):
+                    status, data = await request('action', action='chapter_status', **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertIn(fragment, data['error'])
+
+                status, data = await request('action', action='chapter_status', guid=guid)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                result = data['result']
+                self.assertEqual(set(result), {'completed', 'active', 'tracking'})
+                self.assertIsInstance(result['completed'], list)
+                self.assertIsInstance(result['active'], list)
+                self.assertIsInstance(result['tracking'], bool)
+
+                status, data = await request('action', action='chapter_replay', guid=guid)
+                self.assertEqual(status, 400, data)
+                self.assertFalse(data['ok'])
+                self.assertIn('No active task', data['error'])
+
+                status, data = await request('action', action='chapter_side_19080', guid=guid)
+                self.assertEqual(status, 400, data)
+                self.assertFalse(data['ok'])
+                self.assertIn('Unavailable quest', data['error'])
+
+                for dest in ('abc', '0'):
+                    status, data = await request('action', action='map', guid=guid, dest=dest)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertTrue(data.get('error'))
+                self.assertEqual(int(player.actor.body.spaceno), 74)
+
+                status, data = await request('action', action='map', guid=guid, dest='5')
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                self.assertEqual(data['result']['destination'], 5)
+                self.assertEqual(await client.transferred(), 5)
+                await self.arrived(client)
+
+                status, data = await request('action', action='chapter_side_19080', guid=guid)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                self.assertEqual(data['result'], {'task': 19080})
+                status, data = await request('action', action='chapter_side_19080', guid=guid)
+                self.assertEqual(status, 400, data)
+                self.assertIn('Unavailable quest', data['error'])
+
+                status, data = await request('action', action='chapter_status', guid=guid)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(any(t.get('No') == 19080 for t in data['result']['active']))
+
+                revision = player.actor.properties.revision
+                status, data = await request('action', action='chapter_replay', guid=guid)
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                replay = data['result']
+                self.assertEqual(set(replay), {'completed', 'active', 'tracking'})
+                self.assertTrue(any(t.get('No') == 19080 for t in replay['active']))
+                self.assertEqual(player.actor.properties.revision, revision)
+
+                for action_name in ('chapter_status', 'chapter_replay', 'chapter_side_19080'):
+                    status, data = await request('action', action=action_name, guid=missing_guid)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertTrue(data.get('error'))
+
+                status, data = await request('audit?limit=100')
+                self.assertEqual(status, 200, data)
+                actions = [item['action'] for item in data['data']['items']]
+                for name in ('chapter_status', 'chapter_replay', 'chapter_side_19080', 'map'):
+                    self.assertIn(name, actions)
+                self.assertTrue(svc.audit.path.is_file())
+            await self.wait_empty()
 
 
 if __name__ == '__main__':

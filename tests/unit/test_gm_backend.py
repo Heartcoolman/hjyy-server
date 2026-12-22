@@ -8,7 +8,7 @@ import stat
 import tempfile
 import unittest
 
-from hjyy.gm import db_view
+from hjyy.gm import GmService, db_view
 from hjyy.gm.audit import AuditLog
 from hjyy.gm.catalog import GmCatalog
 from hjyy.gm.security import CSRF_HEADER, SESSION_COOKIE, TOKEN_HEADER, GmAuth
@@ -106,7 +106,18 @@ class GmCatalogTests(unittest.TestCase):
         self.assertIn(202043, outfit['verified_items'])
         suit = self.catalog.detail('equip_view_suits', '43')['links']['suit_views']
         self.assertIn(176, {part['view_no'] for part in suit})
-        self.assertEqual(self.catalog.detail('ride_data', '39')['data']['stuff_no'], 206043)
+        ride = self.catalog.detail('ride_data', '39')
+        self.assertEqual(ride['data']['stuff_no'], 206043)
+        unlocks = ride['links']['mount_unlocks']
+        self.assertEqual(unlocks['table'], 'mount_stuffs')
+        self.assertTrue(unlocks['found'])
+        self.assertEqual(unlocks['stuff_nos'], [206043, 206083])
+        self.assertEqual({item['no'] for item in unlocks['items']}, {206043, 206083})
+        self.assertTrue(all(item['name'] for item in unlocks['items']))
+        self.assertTrue(all(item['source'] == 'stuff_items' for item in unlocks['items']))
+        missing = self.catalog.detail('ride_data', '17')['links']['mount_unlocks']
+        self.assertFalse(missing['found'])
+        self.assertEqual((missing['stuff_nos'], missing['items']), ([], []))
         self.assertEqual(self.catalog.search('ride_data', '桃花驹')['items'][0]['key'], '39')
 
     def test_real_chinese_search_and_detail_across_tw_tables(self):
@@ -142,6 +153,31 @@ class GmCatalogTests(unittest.TestCase):
         self.assertTrue(any(it['key'] == 'fetch_task' for it in rpc['items']))
         rpc_detail = self.catalog.detail('rpc', 'fetch_task')
         self.assertIn('C2S', rpc_detail['data']['directions'])
+
+
+class GmServiceOfflineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_offline_service_refuses_new_actions_and_dump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = GmService(mode='offline', repo_root=Path(tmp))
+            self.assertFalse(svc.live)
+            payloads = (
+                {'action': 'chapter_status'},
+                {'action': 'chapter_replay'},
+                {'action': 'chapter_side_19080'},
+                {'action': 'outfit_inspect', 'suit_id': 43},
+                {'action': 'outfit_grant_suit', 'suit_id': 43},
+                {'action': 'reservation', 'scene': 5, 'serial': 10006},
+                {'action': 'unreservation', 'scene': 5, 'serial': 10006},
+                {'action': 'stack_split', 'source': 1, 'split': 2, 'target': 2},
+                {'action': 'stack_move', 'source': 1, 'target': 2},
+                {'action': 'stack_merge', 'source': 1, 'target': 2},
+            )
+            for payload in payloads:
+                with self.subTest(action=payload['action']):
+                    with self.assertRaisesRegex(RuntimeError, '离线只读模式'):
+                        await svc.run_action(payload)
+            with self.assertRaisesRegex(RuntimeError, '离线只读模式'):
+                await svc.player_dump(1)
 
 
 if __name__ == '__main__':
