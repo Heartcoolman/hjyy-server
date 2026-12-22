@@ -14,7 +14,7 @@ from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, NPC, FieldError, default
 from hjyy.sync.schema import View
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment, growth
+from . import equipment, growth, recovery
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -268,6 +268,7 @@ class World:
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
                     growth.initialize(data, tw)
+                    recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
             schema = CATALOG if ordinary is not None else LIVE
             state = await self.app.db.load_properties(char.id, avatar.guid, schema, LIVE_VERSION,
@@ -383,6 +384,7 @@ class World:
                     if not player.pending:
                         if self.app.config.catalog_items:
                             await player.combat.tick(player)
+                            await recovery.tick(self, player)
                             await self.outfits.expire(self, player, int(time.time()))
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
@@ -445,6 +447,7 @@ class World:
             result = mutate(state)
             if self.app.config.catalog_items:
                 growth.recalculate(state, self.tw)
+                recovery.cancel_on_death(state, self.tw)
             validate_live(state)
             self._validate_inventory(state, player.session)
             return result

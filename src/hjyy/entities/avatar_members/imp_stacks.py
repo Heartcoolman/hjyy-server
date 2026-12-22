@@ -1,7 +1,8 @@
 """TW bag cleanup and explicitly selected stack consolidation."""
 from uuid import uuid4
 
-from hjyy.services import stacks
+from hjyy.services import recovery, stacks
+from hjyy.services.chapter import instance_key
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.schema import View
 from .registry import Method
@@ -15,6 +16,9 @@ async def arrange(session, name, args):
         return
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+            return
+        if name == 'rpc_use_stuff_multi':
+            await recovery.use_locked(world, player, instance_key(args[0]), args[1], multi=True)
             return
         clear = name == 'rpc_clear_up_stuff'
         operation = stacks.compact if clear else stacks.organize
@@ -43,3 +47,4 @@ async def arrange(session, name, args):
 
 ROUTES = {name: Method(arrange, (1,), 'catalog')
           for name in ('rpc_clear_up_stuff', 'rpc_force_wrap_stuffs')}
+ROUTES['rpc_use_stuff_multi'] = Method(arrange, (2,), 'catalog')

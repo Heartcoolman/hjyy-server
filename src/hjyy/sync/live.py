@@ -4,7 +4,7 @@ import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import equipment, growth
+from . import equipment, growth, recovery
 from .delta import Op
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
@@ -15,6 +15,7 @@ CAPACITY = Rule(int, PRIVATE | KEEP)
 LIVE = Rule(dict, PUBLIC | KEEP, children={
     **LOGIN.children,
     **equipment.roots(INSTANCE_ID),
+    **recovery.ROOTS,
     'base': Rule(dict, PUBLIC | KEEP, children={
         **LOGIN.children['base'].children,
         'nickname': Rule(str, PUBLIC),
@@ -117,7 +118,7 @@ def validate_live(data):
     for field in LIVE.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'skills', equipment.BAG, equipment.WORN):
+                'skills', equipment.BAG, equipment.WORN, recovery.DATA, recovery.TIMERS):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
