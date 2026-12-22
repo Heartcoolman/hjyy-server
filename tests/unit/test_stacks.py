@@ -82,3 +82,20 @@ class Stacks(unittest.TestCase):
         self.assertEqual(stacks.compact(self.state, self.items, 3), 0)
         self.assertEqual(stacks.compact(self.state, self.items, True), stacks.BAD_TYPE)
         self.assertEqual(self.state, before)
+
+    def test_empty_tabs_are_noops_and_populated_unsupported_bags_are_rejected(self):
+        self.move(1, 8)
+        before = deepcopy(self.state)
+        for kind in (3167, 3168, 303, 3190, 3192, 341, -1, 3102, 384, 3130, 375, 3118,
+                     32, 3158, 3129, 3140, 3171, 3191, 3147, 392, 389, 394, 301616,
+                     390, 3112, 3113, 3154, 3103):
+            self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.OK)
+        self.assertEqual(self.state, before)
+        self.state['diamond_stuffs_data'] = dict(capacity=self.items.slots)
+        self.assertEqual(stacks.compact(self.state, self.items, 303), stacks.OK)
+        self.state['diamond_stuffs_data']['entry'] = {}
+        self.state['skills'] = dict(self_created_skills={'entry': {}})
+        before = deepcopy(self.state)
+        for kind in (303, 394, 0, False, -2):
+            self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.BAD_TYPE)
+        self.assertEqual(self.state, before)
