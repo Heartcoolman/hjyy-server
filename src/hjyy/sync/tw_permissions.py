@@ -19,6 +19,7 @@ _GROUPS = {
     'mounts_data': ('other_avatar/equip_views.Mounts',),
     'mount': ('other_avatar/mount.MountProperty', 'avatar/mount.MountProperty'),
     'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
+    'player_setting_data': ('avatar/player_setting.PlayerSetting',),
 }
 _LOCAL = {'wardrobe', 'world_chat_ready_ms'}
 

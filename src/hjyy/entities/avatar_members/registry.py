@@ -12,6 +12,7 @@ from types import MappingProxyType
 from hjyy.config import ROOT as PROJECT
 from hjyy.protocol import rpc_index
 from hjyy.services.chat_contract import INDIRECT
+from hjyy.services.item_settings import CALLS as SETTINGS, SIGNATURE as SETTING_SIGNATURE
 
 ROOT = Path(__file__).resolve().parent
 _MODULE = re.compile(r'imp_[a-z][a-z0-9_]{0,47}')
@@ -27,6 +28,8 @@ def _indirect_calls():
     row = json.loads(raw)
     calls = {('imp_chat', name): (2, 0) for name in INDIRECT}
     calls['imp_stacks', row['method']] = row['n_pos'], row['n_kw']
+    # --item-settings follows the UI dispatch, subtype mapping and getattr call.
+    calls.update({('imp_player_setting', name): SETTING_SIGNATURE for name in SETTINGS})
     return MappingProxyType(calls)
 
 

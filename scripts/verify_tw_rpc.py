@@ -17,22 +17,30 @@ EXPORT = ROOT.parent / 'hjyy-server-research/exported_tw_data'
 LAB = ROOT / 'runtime/HJYY-Dev'
 
 
-def summarize(catalog, samples, expected):
-    """Only exact catalog matches count as resolved, even for unique callback hints."""
+def summarize(catalog, samples, expected, *, wrapped=()):
+    """Preserve original catalog counts. Only reviewed wrappers can explain a gap."""
     missing = sorted(i for i in samples if catalog.get(i) is None)
     direction = sorted(i for i in samples if catalog.get(i)
                        and 'C2S' not in catalog.get(i).directions)
     candidates = [dict(hint, records=samples[i]) for i in missing
                   if (hint := catalog.callback_candidate(i)) is not None]
+    # Independent of callback_candidate, which is always an unverified hint.
+    verified = {rpc_index.calculate_rpc_index(name): name for _, name in INDIRECT_CALLS
+                if name in wrapped}
+    indirect = [dict(index=i, name=verified[i], records=samples[i])
+                for i in missing if i in verified]
+    remaining = [i for i in missing if i not in verified]
     return dict(records=samples.total(), unique=len(samples),
                 resolved=len(samples) - len(missing), unresolved=missing,
+                verified_indirect=indirect, remaining_unresolved=remaining,
+                resolved_with_indirect=len(samples) - len(remaining),
                 callback_candidates=candidates,
                 direction_mismatches=direction, exported=len(expected),
                 missing_from_logs=sorted(expected - samples.keys()),
                 added_since_export=sorted(samples.keys() - expected))
 
 
-def coverage(catalog, lab):
+def coverage(catalog, lab, *, wrapped=()):
     """Never use payload values, session labels or a historical guess for a method name."""
     combined, groups = Counter(), {}
     for directory in sorted(lab.iterdir()):
@@ -43,9 +51,10 @@ def coverage(catalog, lab):
             continue
         samples = Counter(_indices(path))
         expected = catalog.observed_in.get(directory.name, set())
-        groups[directory.name] = summarize(catalog, samples, expected)
+        groups[directory.name] = summarize(catalog, samples, expected, wrapped=wrapped)
         combined.update(samples)
-    return dict(all=summarize(catalog, combined, catalog.observed.keys()), by_lab=groups,
+    return dict(all=summarize(catalog, combined, catalog.observed.keys(), wrapped=wrapped),
+                by_lab=groups,
                 same_indices=combined.keys() == catalog.observed.keys(),
                 same_record_counts=dict(combined) == catalog.observed)
 
@@ -93,19 +102,21 @@ def verify(export, lab, installed):
                   if len(d.arg_types) != len(d.arg_names)]
     details = sum(len(row.c2s_sample_callers) for row in rows)
     limited = sum(row.c2s_call_count > len(row.c2s_sample_callers) for row in rows)
+    routes = registrations(catalog, names)
     report = dict(build=catalog.build, catalog=dict(catalog.summary), installed_names=len(names),
                   c2s_samples=details, c2s_partial_methods=limited,
                   s2c_declaration_kinds=dict(Counter(d.rpc_type for d in declarations)),
-                  s2c_parameter_mismatches=mismatches, coverage=coverage(catalog, lab),
-                  registrations=registrations(catalog, names))
+                  s2c_parameter_mismatches=mismatches, registrations=routes,
+                  coverage=coverage(catalog, lab, wrapped=routes['wrapped_calls']))
     checked = report['coverage']['all']
-    routes = report['registrations']
     # Sample counts can grow independently of the supplied export.
     current = report['coverage']['by_lab'].get('m1g-server', {})
     report['ok'] = bool(checked['exported'] and current.get('exported')
                         and not checked['missing_from_logs'] and not current['missing_from_logs']
-                        and not checked['unresolved'] and not checked['direction_mismatches']
+                        and not checked['remaining_unresolved']
+                        and not checked['direction_mismatches']
                         and not routes['inbound_missing'] and not routes['direction_mismatches'])
+    report['catalog_only_ok'] = report['ok'] and not checked['unresolved']
     return report
 
 

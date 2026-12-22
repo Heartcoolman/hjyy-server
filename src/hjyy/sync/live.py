@@ -3,6 +3,7 @@ from dataclasses import replace
 import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
+from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import battle, equipment, growth, guides, mobility, recovery
 from .nested import child_writes
@@ -108,6 +109,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **mobility.ROOTS,
+    item_settings.DATA: Rule(dict, PRIVATE | KEEP, children={
+        key: Rule(kind, PRIVATE | KEEP) for group in item_settings.FIELDS.values()
+        for key, kind in zip(group, item_settings.TYPES, strict=True)
+    }),
     'attr': growth.PUBLIC_ATTRS,
     'guides': guides.GUIDES,
 })
@@ -150,7 +155,7 @@ def validate_live(data, schema=LIVE):
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 'combat', 'buffs_data', 'skills', 'guides', equipment.BAG, equipment.WORN,
-                recovery.DATA, recovery.TIMERS):
+                recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
