@@ -798,6 +798,26 @@
         "sha256": "49031a11623bf4533927fc7c6344f1d80615aba8728924858701f88b7b0277cd",
         "file_sha256": "9ebe5a098ee29208dc712da9e4da0a1b88112ab04cb06945815355b2576b4dd0"
       }
+    },
+    "tw-typed-team-targets": {
+      "team_task": {
+        "source_ref": "HD/bin_table/index215#56",
+        "key_type": "int",
+        "row_count": 136,
+        "col_count": 35,
+        "bytes": 46282,
+        "sha256": "bb16eabe95b5e6400a9918963cb71db24bbf5b158508b3c66e10826240cc9d90",
+        "file_sha256": "475d332fc89738ee7245ab21194c33268e5b2fbe97dbf43c6e41933bbc217002"
+      },
+      "team_target_require": {
+        "source_ref": "HD/bin_table/index156#98",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 2,
+        "bytes": 366,
+        "sha256": "8910c18818b4be5fc346a52546caa45c401af43ee344f0f51c5d34bdab21999f",
+        "file_sha256": "a9d810d17eed37b8a720bf348943f89682bcfef0a67edbc85bbaa0fff54a7f87"
+      }
     }
   }
 }
