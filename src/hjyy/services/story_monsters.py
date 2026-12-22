@@ -1,15 +1,15 @@
-"""TW prologue special monsters. Each task instance belongs to one viewer."""
+"""TW prologue and Canghai special monsters. One viewer per task instance."""
 import math
 import time
 
 from hjyy.sync.schema import View
-from .chapter import DOING, TASKS, instances
+from .chapter import DOING, FINISHED, TASKS, instances
 from .monsters import MonsterPoint
 from .tables import TableError, position, positive
 
 
 def _placements(row, number):
-    # All five prologue tasks have one wave, one position per monster and
+    # The reviewed story tasks have one wave, one position per monster and
     # one heading shared by that wave. Reject other layouts until reviewed.
     try:
         numbers, = row['special_monsters_no']
@@ -31,6 +31,38 @@ def _placements(row, number):
         raise TableError('tasks', number, reason='unsupported_story_placement') from exc
 
 
+def _eligible(actor, number, row):
+    scene = actor.body.spaceno
+    if (row.get('no') != number
+            or row.get('special_monsters_world') != scene or row.get('parallel_universes') != scene):
+        return False
+    if scene == 74:
+        return True
+    # Other school and daily tasks share this scene. Only the first duel
+    # after the ship is reviewed. The chapter service validates the full route.
+    if (scene != 23 or number != 15405 or row.get('school_no') != (actor.body.school,)
+            or actor.body.level < row['open_level']):
+        return False
+    done = actor.properties.snapshot_root(FINISHED, View.OWNER)
+    return not done.get(number) and all(done.get(n) is True for n in row['pre_task'])
+
+
+def can_credit(player, monster, now):
+    """Bind a special kill to the current subscription before the SQLite edit."""
+    body = monster.body
+    point = body.point
+    if (point.scene != player.actor.body.spaceno or point.number != monster.template
+            or body.died is not None or body.retired):
+        return False
+    if point.task_id is None:
+        # Public mobs carry no task ID. The chapter checker excludes these
+        # from special quotas, including a console copy with the same No.
+        return True
+    key = point.task_id, point.number
+    return (player.view.private_monsters.get(key) is monster
+            and body.expires is not None and now < body.expires)
+
+
 def reconcile(world, player):
     """Synchronous; call under the owner lock or before the player is activated."""
     view, actor = player.view, player.actor
@@ -39,10 +71,10 @@ def reconcile(world, player):
     tasks = actor.properties.snapshot_root(TASKS, View.OWNER)
     desired = {}
     for tid, task in instances(tasks):
-        if task['state'] != DOING:
+        if task['state'] != DOING or task.get('ID') != tid:
             continue
         row = world.tw.get('tasks', task['No'])
-        if scene != 74 or row.get('special_monsters_world') != scene:
+        if not _eligible(actor, task['No'], row):
             continue
         progress = task.get('kill_special_monsters_num', {})
         for no, xyz, yaw, duration in _placements(row, task['No']):

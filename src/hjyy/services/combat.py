@@ -44,8 +44,11 @@ def visible(world, player, eid):
         return player.actor
     scene = player.actor.body.spaceno
     current = world.candidates(scene, simulator=player.session.is_simulator)
+    # A cue can arrive between the task's lifetime limit and the next tick.
+    now = time.time()
     current.update({mob.guid: mob for mob in player.view.private_monsters.values()
-                    if mob.body.point.scene == scene})
+                    if mob.body.point.scene == scene and mob.body.expires is not None
+                    and now < mob.body.expires})
     for guid, member in player.view.members.items():
         actor = member.actor
         if actor.entity.wire_id == eid and current.get(guid) is actor:
