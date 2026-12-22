@@ -4,11 +4,12 @@ import unittest
 from unittest.mock import Mock
 
 from hjyy.services import battle_effects as buffs
-from hjyy.services.battle_math import calculate, monster_attrs
+from hjyy.services.battle_math import calculate, elements, monster_attrs
 from hjyy.services.battle_range import collision_radius, in_reach
 from hjyy.services.combat import Cast, Combat, mana_cost
 from hjyy.services.battle_hits import _point
 from hjyy.services.monsters import MonsterPoint
+from hjyy.services.tables import TableError
 from hjyy.services.tw_data import TwData
 from hjyy.sync.schema import View
 
@@ -74,6 +75,23 @@ class BattleTables(unittest.TestCase):
             self.assertIsNone(state.start_cd([101], 12.2))
             self.assertEqual(state.deadlines, {101: 11.5 if early else 12.5})
             player.actor.sync.assert_called_once()
+
+    def test_refined_weapon_and_elemental_skill_keep_independent_damage(self):
+        # The first accepted weapon preview on Android was 毒攻 +1 (property 11).
+        key = self.tw.get('attr_name_consts', 11)['prop_name_en']
+        self.assertEqual(key, 'PRO_ATK_A')
+        original = self.resolve(101, 10101, [.5] * 8)
+        self.fighter = dict(self.fighter, **{key: 1})
+        self.assertIsNone(elements(self.tw, self.fighter, self.tw.get('skill_dmg', '101_1')))
+        self.assertEqual(self.resolve(101, 10101, [.5] * 8), original)
+        self.assertEqual(self.fighter[key], 1)
+        self.fighter = dict(self.tw.get('avatar_attrs', '1_68_0'))
+        growth = self.tw.get('skill_dmg', '104_68')
+        self.assertGreater(growth['SKILL_ADD_ATK_C'], 0)
+        self.assertIsNone(elements(self.tw, self.fighter, growth))
+        self.assertGreater(self.resolve(104, 10401, [.5] * 8, level=68).amount, 0)
+        with self.assertRaises(TableError):
+            elements(TwData({'school_c_pro_atk': {}}), self.fighter, growth)
 
     def test_real_health_damage_and_rolls(self):
         self.assertEqual(self.foe['HP_MAX'], 12)

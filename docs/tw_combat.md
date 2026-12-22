@@ -17,16 +17,14 @@
 - `revive_nearest_place` 读取本场景出生点。两种复活只接受死亡角色，重复请求不再消耗。
 - `state_die.py:30` 和 `player_other/sync_die.py:24` 先读死亡事件第三项。按 `fushen_dead_net_info.py:8`、`net_info_base.py:11,17,25`，未附身也应为 baby_id、pos、yaw 三个空串。第一项给 `hit_server.py:303` 取长度，无命中详情时传空列表。
 - 序章的 15238、15256、15244、50607、15248 各按任务表的 special_monsters_world、pos、yaw 与 live_time 投放。
-- monster/task.py:14 的 task_data.task_id 绑定任务实例，序章无刷点 serial_id，沿用客户端缺省值 0。
-- task_checker.py:146 以 kill_special_monsters_num[怪物编号] 判定进度，重登只恢复未击杀者。
-- 任务怪单独放在接取者的视野内，超时清除，离开场景时销毁，回场按尚未完成的进度恢复。
+- monster/task.py:14 的 task_data.task_id 绑定任务实例，序章无刷点 serial_id，沿用客户端缺省值 0。任务怪只给接取者显示，超时或离场清除。按 task_checker.py:146 的 kill_special_monsters_num[怪物编号] 在回场或重登时恢复未击杀者。
 - skill_helper.py:807 经 combat_magic_field 发 15 项 MFCreateNetInfo。云梦 320 的 320001 按目标定点施放。
 - trigger.py:450、457 的 interval_list 是相对起点的绝对时间，半径、伤害占比和冷却修正来自 magic_fields。
-- 法术区域的命中键由 common/combat/hit.py:18 转到 skill_misc.py:60 的 magic_fields 查找。
-- 角色元素攻击和技能附加元素伤害均为零时，元素项为零。非零时须有 school_c_pro_atk，缺表拒绝施放。
-- avatar/skill_item.py:63 的 COST_MP 先套技能、角色与减耗增益，再向上取整。hit_consts.py:6 固定命中点等级为 1。
+- 法术区域的命中键由 common/combat/hit.py:18 转到 skill_misc.py:60 的 magic_fields 查找。hit_consts.py:6 固定命中点等级为 1。
+- `formula_player` 节点 1449–1459 依赖 school_c_pro_atk。已核对 62,405 个脚本索引、MTableReader 和 MHexData 的清单及 10,982 张表头、py2cpp_split 和战斗分组配置。未找到门派系数，school_attrs_summary 只有元素类型。
+- 节点 3270 的 ADD_DAMAGE_BASE 为 PRO_DMG、DIR_DMG、SKILL_EXTRA_DMG 之和。缺整张系数表时，只计算后两项和独立的基础伤害，按需记录省略的元素伤害。面板与修为仍计算元素属性。若今后接入表但缺行或列，仍报错。
+- avatar/skill_item.py:63 的 COST_MP 先套技能、角色与减耗增益，再向上取整。
 - 普通野怪未查到通用奖励数量表。序章部分怪物缺追击速度，只做原地反击，未加入未核实的助战伤害。
 - 以等级、原型和模板相乘时，两个金刀刹模板得到 600000 生命，仍需核实实例修正和剧情助战。
 - scene_info.entre_add_buff 在 74 载入强化 31188，在 2104 载入标记 30321。两者换图移除，死亡只保留 30321，重登按当前地图和生死状态重建。
-- buff_service.py:200 只展示 show=1。两种入场效果均为 2，只参与会话计算，不改变持久属性或额外发送图标。
-- formula_player 的 RATE_UP_FINAL 上限为 4。31188 的 RATE_UP_FINAL=100 作为 BUFF_RATE_UP_FINAL 输入，未再叠加图中未引用的 RATE_UP_FINAL_REAL。
+- buff_service.py:200 只展示 show=1。两种入场效果均为 2，只参与会话计算。31188 的 RATE_UP_FINAL=100 作为 BUFF_RATE_UP_FINAL 输入，按公式上限取 4。

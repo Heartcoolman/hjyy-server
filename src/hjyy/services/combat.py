@@ -333,10 +333,11 @@ class Combat:
             growth = tw.get('skill_dmg', f'{main}_{learned}')
             attrs = player_attrs(actor)
             cost = mana_cost(growth, skills[main], attrs, self.effects) if no != self.combo else 0
-            if row.get('type') != 6:
-                elements(tw, attrs, growth)
             if cost > attrs['MP']:
                 return 'insufficient_mp'
+            if row.get('type') != 6 and elements(tw, attrs, growth) is None:
+                player.session.log('protocol', event='damage_component_unavailable',
+                                   skill=no, component='PRO_DMG', table='school_c_pro_atk')
         additions = buffs.active(self.effects, now, actor.body.spaceno, battle=self.in_battle, casting=True)
         for number in row.get('skill_begin_buff', ()):
             buffs.apply(additions, tw, number, now, actor.body.spaceno, battle=self.in_battle)
