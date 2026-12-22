@@ -12,6 +12,22 @@ EQUIPMENT, ORDINARY, TASK = 1, 3, 4
 USE, CLEAR, WRAP = 1, 6, 14
 OK, BAD_COUNT, BAD_TYPE, BAD_INPUT, BAD_ID, BAD_ITEM = 0, 105077, 105093, 105094, 105096, 105097
 
+# BagMain.__init__:203–257 and _clean_up_bag:374–385 include the following
+# tabs even with no entries. stuff_consts.py:7–55,636–676,785–860 maps each
+# to a separate bag. Never redirect a request for an empty tab to normal items.
+_EXTRA_TABS = {
+    3167: 'shenbing_stuffs_data', 3168: 'dragon_diamond_stuffs_data',
+    303: 'diamond_stuffs_data', 3190: 'canbing_stuffs_data', 3192: 'mold_stuffs_data',
+    341: 'identity_stuffs_data', -1: 'homeworld_stuffs_data', 3102: 'activity_stuffs_data',
+    384: 'offline_work_stuffs_data', 3130: 'hj_stuffs_data', 375: 'mentor_stuffs_data',
+    3118: 'saodang_fuben_stuffs_data', 32: 'secret_book_stuffs_data',
+    3158: 'elite_chef_stuffs_data', 3129: 'pet_stuffs_data', 3140: 'npc_token_stuffs_data',
+    3171: 'zongmen_stuffs_data', 3191: 'tianyan_stuffs_data', 3147: 'zhenfa_stuffs_data',
+    392: 'wuji_stuffs_data', 389: 'created_skill_seg_bag', 394: 'skills.self_created_skills',
+    301616: 'scs_view_stuffs_data', 390: 'dzp_stuffs_data', 3112: 'cantie_stuffs_data',
+    3113: 'xinde_stuffs_data', 3154: 'renwuzhi_stuffs_data', 3103: 'jingmai_stuffs_data',
+}
+
 
 def _identity(item):
     # No trading transitions. Keep items with different metadata separate.
@@ -102,7 +118,14 @@ def organize(state, items, ids):
 
 def compact(state, items, kind):
     """Preserve relative order. Quest items and equipment only close empty slots."""
-    if type(kind) is not int or kind not in (ORDINARY, EQUIPMENT, TASK):
+    if type(kind) is not int:
+        return BAD_TYPE
+    if kind in _EXTRA_TABS:
+        extra = state
+        for key in _EXTRA_TABS[kind].split('.'):
+            extra = extra.get(key, {})
+        return OK if type(extra) is dict and not (extra.keys() - {'capacity'}) else BAD_TYPE
+    if kind not in (ORDINARY, EQUIPMENT, TASK):
         return BAD_TYPE
     bag = state[{ORDINARY: NORMAL_BAG, EQUIPMENT: equipment.BAG, TASK: BAG}[kind]]
     if kind == ORDINARY:

@@ -132,8 +132,8 @@ def initialize(state, tw):
     recalculate(state, tw, initial='XIUWEI' not in state['attr'])
 
 
-def recalculate(state, tw, *, initial=False):
-    """Run in the same detached transaction as inventory, XP and skill edits."""
+def formula_inputs(state, tw):
+    """Use the same trusted sources for saved attributes and on-demand panel details."""
     base, attr = state['base'], state['attr']
     if tw.level_for_exp(base['exp']) != base['level']:
         raise TableError('player_exp_level', reason='inconsistent_experience')
@@ -145,7 +145,13 @@ def recalculate(state, tw, *, initial=False):
     inputs.update(_skill_inputs(tw, base, state['skills']))
     for key, value in equipment.bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
-    values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
+    return inputs
+
+
+def recalculate(state, tw, *, initial=False):
+    """Run in the same detached transaction as inventory, XP and skill edits."""
+    base, attr = state['base'], state['attr']
+    values = evaluate(tw, 'player', (*INTEGERS, *STATS), formula_inputs(state, tw))
     full = initial and 0 < attr['HP'] == attr['HP_MAX']
     attr.update({k: int(values[k]) for k in INTEGERS})
     attr.update({k: float(values[k]) for k in STATS})

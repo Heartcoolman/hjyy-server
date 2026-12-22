@@ -1,0 +1,119 @@
+"""Owner-only TW character sheet, using the same formula inputs as growth."""
+from dataclasses import dataclass, field
+from functools import cache
+
+from hjyy.sync.equipment import WORN
+from hjyy.sync.schema import View
+from . import growth
+from .formula import evaluate, graphs
+from .tw_contracts import property_schema
+
+ATTR_REQUEST = 'rpc_get_attr'
+CORE_REQUEST = 'character_get_core_data'
+ATTR_REPLY = 'rpc_get_attr_back'
+CORE_REPLY = 'rpc_character_event'
+
+# attr_formula_consts.PRE_ATTR_KEY:172–174, CharacterPropertyBase:1080–1099,
+# CharacterPropertyHigh:1548–1560, CharacterPropertyPlus:31–47,493–503.
+_BASIC = frozenset("""
+HP_MAX MP_MAX P_ATK_MIN P_ATK_MAX M_ATK_MIN M_ATK_MAX PRO_ATK_F P_DEF M_DEF HIT HIT_RE
+CRI CRI_RE RATE_UP_CRI RATE_RE_CRI PRO_PEN_F PVP_DMG_UP PVP_DMG_RE DMG_DC DMG_WX
+""".split())
+_ELEMENTS = {f'PRO_{kind}_{key}' for kind in ('ATK', 'PEN', 'DEF', 'PEN_UP') for key in 'ABCDE'}
+_DETAIL = {prefix + key for prefix in ('STEADY_', 'VARI_') for key in _BASIC | _ELEMENTS}
+# common/consts/consts.py:16 SCHOOL_MAX_LEN. Schools 8–10 have declared
+# defaults but no corresponding damage targets in this build's player graph.
+_SCHOOLS = {f'SCHOOL_{n}_DMG_{kind}' for n in range(1, 11) for kind in ('UP', 'RE')}
+_DIRECT = set('XIUWEI CON STR VQI END GUA CRI_RATE_UP DMG_DC_FIRST IS_TP_HUANJING'.split())
+_FIELDS = (_BASIC - {'DMG_DC', 'DMG_WX'}) | _ELEMENTS | _DETAIL | _SCHOOLS | _DIRECT
+# StuffService:402 and CharacterPropertyBase:1183–1187 use dict.get.
+# ZongMenLoading:32,99–100 asks for ['XIUWEI', 'base'] but reads its name
+# from local properties. Never expand that token to the owner's base record.
+_OPTIONAL = ({'IS_DMG_DC', 'base'} | {'BUFF_' + k for k in _SCHOOLS}
+             | {'BUFF_SP_' + k for k in ('HP_MAX', 'P_ATK_MIN', 'P_ATK_MAX',
+                                          'M_ATK_MIN', 'M_ATK_MAX')})
+
+
+@cache
+def _declared_defaults():
+    modules = property_schema()['modules']
+    return {p['name']: p['default']
+            for path in ('common_prop/attr', 'avatar/attr')
+            for cls in modules['hexm/common/property_define/' + path + '.py']['classes']
+            for p in cls['properties']
+            if p['name'] in _FIELDS and type(p['default']) in (int, float)}
+
+
+def _values(props, tw, keys):
+    """Prefer committed aggregates. Evaluate only allowlisted detail and core targets."""
+    attr = props.snapshot_root('attr', View.OWNER)
+    values = {k: attr[k] for k in keys if k in attr}
+    missing = keys - values.keys()
+    if missing:
+        targets = missing & graphs()['player']['targets'].keys()
+        if targets:
+            inputs = growth.formula_inputs(props.snapshot(View.OWNER), tw)
+            values.update(evaluate(tw, 'player', sorted(targets), inputs))
+        defaults = _declared_defaults()
+        values.update({k: defaults[k] for k in missing - targets if k in defaults})
+    return values
+
+
+def _reply(name, data):
+    if name == ATTR_REQUEST:
+        return ATTR_REPLY, data
+    # character_const.py:25,30 and CharacterService.rpc_character_event:161–201.
+    return CORE_REPLY, dict(event=17, error_code=0, data=data)
+
+
+@dataclass(slots=True)
+class AttributePanel:
+    """A single owner's requested fields, discarded with the live connection."""
+    attrs: dict = field(default_factory=dict)
+    core: dict = field(default_factory=dict)
+
+    def query(self, props, tw, name, raw):
+        if name == ATTR_REQUEST:
+            allowed, previous = _FIELDS | _OPTIONAL, self.attrs
+            limit = len(allowed)
+        elif name == CORE_REQUEST:
+            # CharacterPropertyBase._get_character_prop_attrs:781–787.
+            rows = tw.rows['character_core_attr'].values()
+            allowed = {r['prop_name_value'] for r in rows if r.get('prop_name_value')}
+            limit = len(rows)  # CHARACTER_ATK_ADD occurs twice in this table.
+            previous = self.core
+        else:
+            return None
+        if (type(raw) is not list or not 0 < len(raw) <= limit
+                or any(type(key) is not bytes or not key.isascii() for key in raw)):
+            return None
+        keys = {key.decode('ascii') for key in raw}
+        if not keys <= allowed:
+            return None
+        # HP_MAX also includes a max(1, ...) term outside its two components.
+        # CharacterPropertyBase.get_attr_from_data:1108–1113 prefers this total.
+        if {'STEADY_HP_MAX', 'VARI_HP_MAX'} <= keys:
+            keys.add('HP_MAX')
+        values = _values(props, tw, keys - _OPTIONAL)
+        previous.update(values)
+        return _reply(name, values)
+
+    def updates(self, props, tw, delivery):
+        """Append callbacks after this owner's AOI changes, never on the peer path."""
+        if delivery.audience.view is not View.OWNER:
+            return
+        if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
+                   or c.path[0] == WORN or c.path == ('base', 'level')
+                   for c in delivery.delta):
+            return
+        values = _values(props, tw, self.attrs.keys() | self.core.keys())
+        old = self.attrs.get('XIUWEI')
+        for request, previous in ((ATTR_REQUEST, self.attrs), (CORE_REQUEST, self.core)):
+            current = {key: values[key] for key in previous}
+            if current != previous:
+                yield _reply(request, current)
+                previous.update(current)
+        # XiuweiIncreaseTip.on_loaded:46–48 and _calc_param:68–71. A zero
+        # difference divides by zero and the animation only counts upwards.
+        if old is not None and values['XIUWEI'] > old:
+            yield 'rpc_xiuwei_increase', dict(old_xiuwei=old, new_xiuwei=values['XIUWEI'])

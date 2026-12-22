@@ -147,6 +147,7 @@ class Visibility:
     def __init__(self, session, epoch, owner, subscription):
         self.session, self.epoch = session, epoch
         self.owner = Member(owner, subscription, owner.motion(time.monotonic()), owner.activity.seq)
+        self.attribute_panel = None
         self.members = {}
         # Story monsters never enter the global candidate set. Keeping them
         # on this subscription also covers immediate inventory/quest flushes.
@@ -292,6 +293,10 @@ class Visibility:
             frames.append(update)
             sent.append((state, delivery))
             events.append(('update', member.actor, details))
+            if member is self.owner and self.attribute_panel is not None:
+                for name, data in self.attribute_panel.updates(state, session.app.world.tw, delivery):
+                    frames.append(session.entity.rpc(name, data))
+                    events.append(('attribute_panel', me, dict(rpc_name=name)))
 
         # The receiving avatar owns sync_by_id. A newly created observer
         # already has the current snapshot and must not replay prior events.
