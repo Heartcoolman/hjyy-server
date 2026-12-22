@@ -1,4 +1,5 @@
 """Native TW methods over loopback, with separate disposable local accounts."""
+import asyncio
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -24,11 +25,15 @@ class Friends(WorldCase):
         self.assertEqual(update.guid, client.entity.guid)
         return read_area_fields(update.props)
 
-    async def event(self, client, kind, status=1, *, method='friend_do_event'):
+    async def packet(self, client, method='friend_do_event'):
         message = await client.expect(11, pb.AreaMessage)
         self.assertEqual((message.id, message.guid), (client.entity.id, client.entity.guid))
         self.assertEqual(message.method.index, self.server.rpc_catalog.get(method).index)
         event, = read_prop(message.param)
+        return event
+
+    async def event(self, client, kind, status=1, *, method='friend_do_event'):
+        event = await self.packet(client, method)
         self.assertEqual((event['event'], event['errcode']), (kind, status))
         return event['data']
 
@@ -164,10 +169,12 @@ class Friends(WorldCase):
                 self.assertEqual(a.properties['chat']['personal_unread'], {bid.decode(): 1})
                 self.assertEqual(a.properties['friends']['chat_history'], [bid])
                 row = (await self.event(a, 12))[bid.decode()]
-                self.assertEqual((row['id'], row['online'], row['chat']), (bid, 0, {'custom_show': {}}))
+                self.assertEqual((row['id'], row['online'], row['chat']),
+                                 (bid, 0, {'custom_show': {}}))
                 await a.call('chat_get_personal_chat_history', bid, 0)
                 data = await self.event(a, 1, 0, method='chat_do_event')
-                self.assertEqual([(v['msg'], v['unread']) for v in data['c']], [('江南见'.encode(), 1)])
+                self.assertEqual([(v['msg'], v['unread']) for v in data['c']],
+                                 [('江南见'.encode(), 1)])
                 await a.call('chat_dec_personal_unread_num', bid, 1)
                 self.assertEqual((await self.fields(a))['chat']['personal_unread'], {})
                 await self.event(a, 2, 0, method='chat_do_event')
@@ -222,18 +229,53 @@ class Friends(WorldCase):
             self.assertEqual((await a._receive_rpc('client_sync', 2))[1]['status'],
                              b'invalid_target')
             await b.call(518824059, aid, self.host)
-            self.assertEqual((await self.fields(b))['friends']['blacklist'], {aid.decode(): self.host})
+            self.assertEqual((await self.fields(b))['friends']['blacklist'],
+                             {aid.decode(): self.host})
             self.assertEqual(await self.event(b, 6), dict(id=aid))
             self.assertEqual((await self.event(b, 10))['id'], aid)
             self.assertEqual(await self.event(a, 7), dict(id=bid))
             for p in (pa, pb_):
-                self.assertEqual(await self.server.db.chat(store.friend_ids, p.session.char.id), set())
+                self.assertFalse(await self.server.db.chat(store.friend_ids, p.session.char.id))
             for src, dst in ((a, b), (b, a)):
-                await src.call('chat_send_message', dict(c='personal', to_pid=dst.entity.id, msg='拒收'))
-                self.assertEqual((await src._receive_rpc('client_sync', 2))[1]['status'], b'blocked')
+                await src.call('chat_send_message',
+                               dict(c='personal', to_pid=dst.entity.id, msg='拒收'))
+                self.assertEqual((await src._receive_rpc('client_sync', 2))[1]['status'],
+                                 b'blocked')
             await b.call(735149899, aid)
             self.assertEqual((await self.fields(b))['friends']['blacklist'], {})
             self.assertEqual(await self.event(b, 11), dict(pid=aid))
             await b.call(1345617681, aid)
             await self.event(b, 6, 7)
+        await self.wait_empty()
+
+    async def test_crossed_requests_simultaneous_acceptance_and_bilateral_removal(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            pa, pb_ = await self.pair(a, b)
+            await self.qualify(a)
+            await self.qualify(b)
+            aid, bid = a.entity.id, b.entity.id
+            for sender, recipient in ((a, b), (b, a)):
+                await self.request(sender, recipient.entity.id)
+                inbox = (await self.fields(recipient))['friends']['friend_requests']
+                self.assertEqual([row[0] for row in inbox], [sender.entity.id])
+                await self.event(recipient, 28)
+            await asyncio.gather(a.call(1594973474, bid), b.call(1594973474, aid))
+            events = set()
+            for viewer, peer in ((a, b), (b, a)):
+                self.assertEqual((await self.fields(viewer))['friends']['friend_requests'], [])
+                first = await self.packet(viewer)
+                events.add(first['event'])
+                self.assertEqual((first['errcode'], first['data']['id']), (1, peer.entity.id))
+                self.assertEqual(await self.event(viewer, 26), dict(pid=peer.entity.id))
+                if first['event'] == 5:
+                    await self.event(viewer, 4, 5)  # second approval found the existing pair
+                await viewer.time_sync()
+            self.assertEqual(events, {4, 5})
+            self.assertEqual(await self.server.db.chat(store.friend_ids, pa.session.char.id),
+                             {pb_.session.char.id})
+            await a.call(1345617681, bid)
+            self.assertEqual(await self.event(a, 6), dict(id=bid))
+            self.assertEqual(await self.event(b, 7), dict(id=aid))
+            self.assertFalse(await self.server.db.chat(store.friend_ids, pb_.session.char.id))
         await self.wait_empty()
