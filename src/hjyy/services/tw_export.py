@@ -29,6 +29,8 @@ CHAPTER = ROOT / 'runtime/HJYY-Dev/tw-typed-chapter'
 DIALOGS = ROOT / 'runtime/HJYY-Dev/tw-typed-dialogs'
 LOCAL_NPC = ROOT / 'runtime/HJYY-Dev/tw-typed-local-npc'
 CORE_ATTRS = ROOT / 'runtime/HJYY-Dev/tw-typed-core-attrs'
+ADVENTURE = ROOT / 'runtime/HJYY-Dev/tw-typed-adventure'
+ADVENTURE_LINKS = ROOT / 'runtime/HJYY-Dev/tw-typed-adventure-links'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -37,8 +39,10 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                CHAPTER: 4,
                DIALOGS: 4,
                LOCAL_NPC: 4,
-               CORE_ATTRS: 1}
-SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',)}
+               CORE_ATTRS: 1,
+               ADVENTURE: 4, ADVENTURE_LINKS: 3}
+SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',)}
+SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
@@ -85,7 +89,7 @@ def supplement_lock():
             if name in seen:
                 raise TableError(name, reason='duplicate_table_source')
             script = folder in SCRIPT_KEYS
-            source = 'pyc_static:tagged' if script else 'bin_table'
+            source = SCRIPT_FORMATS.get((folder, name), 'pyc_static:tagged' if script else 'bin_table')
             location = (r'hexm/client/data/' + re.escape(name) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
                         if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict

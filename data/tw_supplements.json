@@ -480,6 +480,76 @@
         "sha256": "b7cb79cdbddfba147cf4d1814a1cd002fac3bd2950f1f07296ce9a2570281f42",
         "file_sha256": "94bd7fc794f4d20e218e862bc017c7329320a80680dd47013f632b3762a35958"
       }
+    },
+    "tw-typed-adventure": {
+      "adventure": {
+        "source_ref": "HD/bin_table/index211#74",
+        "key_type": "int",
+        "row_count": 501,
+        "col_count": 83,
+        "bytes": 257418,
+        "sha256": "92202f6c642cb0da28d85eaafa57fad700cce41fbfad3596092f418739906691",
+        "file_sha256": "612f19ab4cfe8bd7176ee9e8071a9d4a11593721ccbbd37fffa2e1148593a8a1"
+      },
+      "adventure_trigger": {
+        "source_ref": "HD/bin_table/index136#4",
+        "key_type": "str",
+        "row_count": 2291,
+        "col_count": 2,
+        "bytes": 347875,
+        "sha256": "ef99906890f660ade73a595e9655859e4f6cd933c9d928967c09352b6d511d96",
+        "file_sha256": "b2e8234c6d75b08f11fbfbc2009e9a495997d0470eb09030f36c71954a4f2ecb"
+      },
+      "adventure_task_to_idx": {
+        "source_ref": "HD/bin_table/index22#2",
+        "key_type": "int",
+        "row_count": 491,
+        "col_count": 2,
+        "bytes": 40804,
+        "sha256": "02bc83eafedcfc0bb80bab6a93632e065f298794455954490283d20515693d4a",
+        "file_sha256": "578c37caa51d8cd2d3921b60d1a2bf2e178ab6fb00deec603516ecd12329e34e"
+      },
+      "collection_stuffs": {
+        "source_ref": "HD/bin_table/index145#162",
+        "key_type": "int",
+        "row_count": 198,
+        "col_count": 51,
+        "bytes": 93221,
+        "sha256": "67add5d8acd5d7b0971f7fe0ec37f1177e28554b1d7e2541985b56d4df1970de",
+        "file_sha256": "da7043e197f9272ad7abd11695e735957bd36cdd26ef5b708de1df568f239c7a"
+      }
+    },
+    "tw-typed-adventure-links": {
+      "adventure_tasks": {
+        "source_ref": "hexm/client/data/adventure_tasks.py (d9/d93bd3becd47570fb7d7f078db982b01)",
+        "key_type": "int",
+        "row_count": 193,
+        "col_count": 2,
+        "bytes": 33872,
+        "sha256": "b4fd776036c4c41f3e40cc5434ded70a3f482f7cf6dd3dfad907c12f179dbfbc",
+        "file_sha256": "56c4d1b8abca7430a923a22d41227e6bd37aa5cb466ee431baa7e76dc26856c1",
+        "source": "pyc_static:tagged"
+      },
+      "adventure_reverse_tasks": {
+        "source_ref": "hexm/client/data/adventure_reverse_tasks.py (32/3210e1aeced58e806eddf714e2131a34)",
+        "key_type": "int",
+        "row_count": 2638,
+        "col_count": 2,
+        "bytes": 189664,
+        "sha256": "f2af391a5531f745ec4b7e21c2ef59c1bcf757154881d2b54c7e81b69d813e87",
+        "file_sha256": "e368bf188585366d6efb25668b98b1434ed8249802fc2795ae3c4af043366c23",
+        "source": "pyc_static:tagged"
+      },
+      "adventure_finish": {
+        "source_ref": "hexm/client/data/adventure_finish.py (d2/d25742e46372a653f4cf8ed068f6e71c)",
+        "key_type": "int",
+        "row_count": 264,
+        "col_count": 2,
+        "bytes": 21636,
+        "sha256": "60432409db71196d28f0e45906b8d4088f635ff5e128517d8e1c91005086c866",
+        "file_sha256": "23321a3de91309ef4ada39a684563d66e7f9e6591163ec4b348e9738b73f08f0",
+        "source": "pyc_static:columns_index_table"
+      }
     }
   }
 }
