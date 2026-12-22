@@ -17,7 +17,8 @@ EXTRA = ROOT / 'runtime/HJYY-Dev/tw-typed-extra'
 OPENING = ROOT / 'runtime/HJYY-Dev/tw-typed-opening'
 STUFFS = ROOT / 'runtime/HJYY-Dev/tw-typed-stuffs'
 ATTACHMENTS = ROOT / 'runtime/HJYY-Dev/tw-typed-attachments'
-SUPPLEMENTS = (EXTRA, OPENING, STUFFS, ATTACHMENTS)
+SHOP = ROOT / 'runtime/HJYY-Dev/tw-typed-shop'
+SUPPLEMENTS = (EXTRA, OPENING, STUFFS, ATTACHMENTS, SHOP)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
 
@@ -55,7 +56,7 @@ def supplement_lock():
             or doc.get('source') != 'bin_table' or set(groups) != {p.name for p in SUPPLEMENTS}):
         raise TableError('supplements', reason='invalid_lock')
     seen = set()
-    for folder, count in zip(SUPPLEMENTS, (4, 5, 6, 1), strict=True):
+    for folder, count in zip(SUPPLEMENTS, (4, 5, 6, 1, 2), strict=True):
         members = groups[folder.name]
         if type(members) is not dict or len(members) != count:
             raise TableError(folder.name, reason='invalid_group')

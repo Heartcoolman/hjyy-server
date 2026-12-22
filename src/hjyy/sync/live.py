@@ -55,6 +55,11 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                        })),
     # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
     'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
+    # avatar/__init__.Properties:406 and avatar/npcshop.py:29,239.
+    'npcshop_data': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
+        dict, PRIVATE | KEEP, children={'ID': Rule(int, PRIVATE | KEEP),
+                                       'count': Rule(int, PRIVATE | KEEP),
+                                       'ts_refresh': Rule(int, SERVER | KEEP)})),
     'world_chat_ready_ms': Rule(int, SERVER | KEEP),
     'normal_stuffs_data': Rule(
         dict, PRIVATE | KEEP, keys=(int, str, bytes), string_key=INSTANCE_ID,
@@ -102,7 +107,8 @@ def _validate(rule, value, path=()):
 def validate_live(data):
     _validate(LIVE, data)
     for field in LIVE.children:
-        if field not in ('jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms') and field not in data:
+        if field not in data and field not in (
+                'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms'):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:

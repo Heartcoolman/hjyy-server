@@ -154,6 +154,26 @@
         "sha256": "ea816e866662560b1ce0e5999fda975576ce6d0519e4eaac00df704f4d61d89b",
         "file_sha256": "59f74edb5b1b8f4366eba592924c53f6226b6e2785556f1d0bdddf17325be1c6"
       }
+    },
+    "tw-typed-shop": {
+      "npcshop_open_time": {
+        "source_ref": "HD/bin_table/index37#34",
+        "key_type": "int",
+        "row_count": 508,
+        "col_count": 3,
+        "bytes": 36915,
+        "sha256": "a940745e2abe47c93febefeb33e302088324723c52fbd4841312e58a1cca5100",
+        "file_sha256": "6275fe2d1de459e45d5821269ec3e2fbd0ff473a6e356e66bc9dafb39c4bea7e"
+      },
+      "refresh_config": {
+        "source_ref": "HD/bin_table/index15#176",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 2,
+        "bytes": 370,
+        "sha256": "db103f84e0baba4fb3381c32ae373e15cb07d7a5fdce8c73c4fcaf67f0724267",
+        "file_sha256": "d7bbd32da1df95b0db93d5d94a7bb2c1e7e6bfcdcf196f2aa9dd9f252a0c5ab0"
+      }
     }
   }
 }
