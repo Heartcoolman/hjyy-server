@@ -2,6 +2,7 @@
 from dataclasses import replace
 from generated import common_pb2 as pb
 from hjyy.app import Server
+from hjyy.services.console import Console
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from tests.simulator.protocol import apply_area_updates, read_prop
@@ -150,6 +151,69 @@ class Prologue(WorldCase):
                 self.assertEqual(result['base']['gold'], 2000)
                 self.assertEqual({v['No']: v['wc'] for _, v in item_entries(result[NORMAL_BAG])},
                                  {315000: 30, 316001: 30})
+            await self.wait_empty()
+
+    async def test_disconnect_during_and_after_reward_then_recover_once(self):
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a:
+                owner = await self.enter(a)
+                await self.call(a, 'loading_completed', {})
+                await self.delta(a)
+                first = self.tid(a, 15229)
+                await self.notice(a, first, 15229, 7970002)
+                await self.packet(a, 'task_play_fetch_animation')
+                for no in (15229, 15251):
+                    key = self.tid(a, no)
+                    await self.approach(a)
+                    await self.delta(a)
+                    await self.notice(a, key, no, 7970003, [b'finish_enter_trap'])
+                    if no == 15229:
+                        await self.finish(a, no, 15251)
+                before = owner.actor.properties.snapshot(View.STORE)
+                revision = owner.actor.properties.revision
+                with self.assertRaises(ValueError):
+                    await self.admin.execute('@chapter interrupt rollback')
+                lab = Console(self.world, test_settlement=True)
+                await lab.execute('@chapter interrupt lost')
+                with self.assertRaises(ValueError):
+                    await lab.execute('@chapter interrupt rollback')
+                await lab.execute('@chapter interrupt cancel')
+                await lab.execute('@chapter interrupt rollback')
+                await self.call(a, 'finish_task', key)
+                await self.expect_closed(a)
+            await self.wait_empty()
+            async with self.client() as a:
+                owner = await self.enter(a)
+                props = owner.actor.properties
+                # Relogin starts a new online JP recovery interval.
+                restored = props.snapshot(View.STORE)
+                self.assertGreaterEqual(restored['jump'].pop('JP_resume_ts'), before['jump'].pop('JP_resume_ts'))
+                self.assertEqual(restored, before)
+                self.assertEqual(props.revision, revision)
+                self.assertEqual(self.tid(a, 15251), key)
+                self.assertFalse(await server.db.pending(props.entity_id))
+                await lab.execute('@chapter interrupt lost')
+                await self.call(a, 'finish_task', key)
+                await self.expect_closed(a)
+            await self.wait_empty()
+            pending, = await server.db.pending(props.entity_id)
+            self.assertEqual(pending.revision, revision + 1)
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a:
+                owner = await self.enter(a)
+                after = self.tid(a, 50591)
+                self.assertEqual(a.properties['base']['gold'], 1000)
+                for _ in range(2):
+                    await self.call(a, 'loading_completed', {})
+                    await self.call(a, 'finish_task', key)
+                await self.notice(a, after, 50591, 7970002)
+                await a.time_sync()
+                props = owner.actor.properties
+                self.assertEqual(props.revision, revision + 1)
+                self.assertEqual(props.snapshot(View.STORE)['base']['gold'], 1000)
+                self.assertEqual(await server.db.pending(props.entity_id), [])
             await self.wait_empty()
 
     async def go_to_receiver(self, client):
