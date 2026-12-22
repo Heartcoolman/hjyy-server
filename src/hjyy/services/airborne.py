@@ -101,6 +101,8 @@ class Airborne:
         player.actor.body = self._ground
         self._ground = self._flight = None
         self.deadline = 0.0
+        self.on_land = True
+        self.speed_limit = None
         self._guard_until = now + RECOVERY_GRACE
 
     def cancel(self, player, now):

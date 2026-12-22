@@ -144,7 +144,7 @@ def validate_live(data, schema=LIVE):
                 raise FieldError(('attr', key), 'range')
         if not 0 <= attr.get('XIUWEI', -1) <= data['base'].get('max_xiuwei', -1):
             raise FieldError(('base', 'max_xiuwei'), 'range')
-    if 'jump' in data or 'skills' not in data and 'QINGGONG_VALUE' in data['attr']:
+    if schema is CATALOG or 'jump' in data or 'skills' not in data and 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})
         if (jump.keys() != schema.children['jump'].children.keys()

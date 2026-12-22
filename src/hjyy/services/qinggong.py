@@ -117,12 +117,15 @@ def _reject(player, name, reason):
     session.app.gaps.record('action', name, reason, session=session)
 
 
-async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True):
+async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
+                   after_commit=None):
     def save(state):
         state['jump'] = jump
         return b'jump'
 
     receipt = await world.change_locked(player, uuid4().hex, save)
+    if after_commit is not None:
+        after_commit()
     if event is not None:
         name, code = event
         player.actor.sync(sync_event(name), {'jump_state': code}, owner=False)
@@ -154,6 +157,8 @@ async def _change(world, player, code, *, force_fall=False):
     if not allowed(old, code):
         return _reject(player, actions.JUMP, 'invalid_transition')
     end = not code or bool(code & LAND)
+    if not old and (air.active or not player.travel or player.pending):
+        return _reject(player, actions.JUMP, 'unsettled_landing')
     if not end and (mounts.blocked(player)
                     or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
         return _reject(player, actions.JUMP, 'state_forbidden')
@@ -167,24 +172,27 @@ async def _change(world, player, code, *, force_fall=False):
         return
     jump['JP'] -= required
     _set_speed(tw, school, attrs, jump, 0 if end else code, battle, now)
-    if not old and not air.begin(player, tick):
-        return _reject(player, actions.JUMP, 'unsettled_landing')
-    if end:
-        action = 'JumpEnd'
-        air.jump_state = 0
+    action = 'JumpEnd' if end else 'JumpContinue' if old else 'Jump'
+    speed_limit = None if end else _flight_limit(tw, attrs, code)
+
+    def advance():
+        # The lock spans validation, the SQLite commit and this transition.
+        # Never expose a new airborne body before its charge has committed.
+        if not old:
+            air.begin(player, tick)
+        air.jump_state = 0 if end else code
+        air.speed_limit = speed_limit
         air.glide_until = 0.0
-        air.speed_limit = None
-        if air.land(player, tick, stationary=True):
-            actions.settled(player)
-    else:
-        action = 'JumpContinue' if old else 'Jump'
-        air.jump_state = code
-        air.speed_limit = _flight_limit(tw, attrs, code)
-        air.glide_until = 0.0
+        if end:
+            if air.land(player, tick, stationary=True):
+                actions.settled(player)
+            return
         if code == GLIDE and jump['JP_resume_speed'] < 0:
             air.glide_until = tick + jump['JP'] / -jump['JP_resume_speed'] + 0.1
         air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
-    await _publish(world, player, jump, event=(action, code), force_fall=force_fall)
+
+    await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
+                   after_commit=advance)
 
 
 async def _water(world, player, code, scene):
@@ -229,6 +237,9 @@ async def handle_locked(world, player, name, args):
 async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False):
     """Apply changes of rate and the two endpoints, not one write per tick."""
     air = player.air
+    if air.active and not interrupted and mounts.blocked(player):
+        interrupted = await air.recover(player, tick, 'movement_forbidden')
+    interrupted = interrupted or not air.active
     school, attrs, jump, battle = _context(player)
     if air.glide_until and tick >= air.glide_until and not interrupted:
         await _change(world, player, LAST_FALL, force_fall=True)
@@ -247,3 +258,28 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
         jump['JP'] = jp
         _set_speed(world.tw, school, attrs, jump, air.jump_state, battle, now)
         await _publish(world, player, jump, event=event)
+
+
+async def cancel_flight_locked(world, player):
+    """End a flight before death or another server-side interruption."""
+    tick = time.monotonic()
+    interrupted = player.air.cancel(player, tick)
+    if not interrupted and not player.air.jump_state:
+        return False
+    if player.actor.properties.has_root('mount'):
+        await tick_locked(world, player, tick, interrupted=True)
+    return True
+
+
+def logout_change(player, now):
+    """Detach the online interval before server_init_on_player_login resets it."""
+    _, attrs, jump, _ = _context(player)
+    current = current_jp(jump, attrs['QINGGONG_VALUE'], now)
+    if current == jump['JP']:
+        return None
+
+    def save(state):
+        state['jump'].update(JP=current, JP_resume_ts=now)
+        return b'jump_logout'
+
+    return save

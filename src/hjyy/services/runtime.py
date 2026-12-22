@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass, field, replace
 from itertools import count
+from uuid import uuid4
 import math
 import time
 
@@ -408,12 +409,17 @@ class World:
         player = self.players.pop(session.entity.guid, None)
         if player is None:
             return
+        ended = time.time()
         player.task.cancel()
         await asyncio.gather(player.task, return_exceptions=True)
         player.view.release()
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
-            pass
+            if self.app.config.catalog_items:
+                change = qinggong.logout_change(player, ended)
+                if change is not None:
+                    receipt = await self._commit_locked(player, uuid4().hex, change)
+                    await self.app.db.delivered(receipt)
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)
@@ -452,6 +458,15 @@ class World:
         guid = player.actor.guid
         if self.players.get(guid) is not player or player.session.state != 'IN_GAME':
             raise ValueError('Expired character session')
+
+        return await self._commit_locked(player, operation, mutate)
+
+    async def _commit_locked(self, player, operation, mutate):
+        # Also used by leave() after the session is unpublished but before the
+        # character reservation is released. No RPC can enter through this path.
+        if not player.lock.locked():
+            raise RuntimeError('Character lock required')
+        guid = player.actor.guid
 
         def checked(state):
             result = mutate(state)

@@ -5,9 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
-from hjyy.services import mounts, qinggong
+from hjyy.services import mounts, qinggong, runtime
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
+from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
@@ -26,6 +27,7 @@ class CatalogMobility(WorldCase):
         state = viewer.peer if source else viewer.properties
         fields = apply_area_updates(state, packet.props)
         if source:
+            public_fields(packet.props, initial=False, catalog=True)
             self.assertNotIn(NORMAL_BAG, fields)
             self.assertEqual(state['jump'].keys(), {'InWater', 'InDeepWater'})
             self.assertNotIn('FLY_SPD', state['attr'])
@@ -94,9 +96,12 @@ class CatalogMobility(WorldCase):
             self.assertNotIn('JP', player.actor.properties.snapshot(View.OBSERVER)['jump'])
             self.assertEqual(player.actor.properties.snapshot(View.STORE)['jump']['JP'], 270)
         await self.wait_empty()
+        saved = player.actor.properties.snapshot(View.STORE)['jump']['JP']
+        self.assertGreaterEqual(saved, 270)
+        self.assertLess(saved, 300)
         async with self.client() as a:
             await self.enter(a)
-            self.assertEqual(a.properties['jump']['JP'], 270)
+            self.assertEqual(a.properties['jump']['JP'], saved)
             self.assertGreater(a.properties['jump']['JP_resume_ts'], jump['JP_resume_ts'])
             self.assertEqual((await self.update(a))['jump']['JP'], 300)
             await self.rpc(a, 'rpc_client_jump_on_syn_info')
@@ -329,3 +334,85 @@ class CatalogMobility(WorldCase):
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
             await b.time_sync()
+
+    async def test_disconnect_charges_only_active_glide_time_and_never_stores_air_pose(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.enter(a)
+            home = a.xyz
+            for code in (401, 402, 403, 404, 660):
+                jump = await self.jump(a, None, code, 18 if code == 401 else 19)
+            x, y, z = a.xyz
+            await a.send(a.movement(x, y + 1., z, speed=20))
+            await a.time_sync()
+            self.assertNotEqual(player.actor.body.position, home)
+            self.assertEqual(player.session.char.position, home)
+            # Simulate two seconds online between the glide and a disconnect.
+            clock = SimpleNamespace(time=lambda: jump['JP_resume_ts'] + 2., monotonic=time.monotonic)
+            with patch.object(runtime, 'time', clock):
+                a.writer.close()
+                await self.wait_empty()
+            self.assertEqual(player.actor.properties.snapshot(View.STORE)['jump']['JP'], 120)
+        async with self.client() as a:
+            await self.enter(a)
+            self.assertEqual(a.xyz, home)
+            self.assertEqual(a.properties['jump']['JP'], 120)
+            self.assertEqual(a.properties['jump']['JP_resume_speed'], 40)
+
+    async def test_failed_charge_and_combat_cancel_leave_no_unpaid_airborne_body(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            player, _ = await self.pair(a, b)
+            props = player.actor.properties
+            baseline = props.snapshot(View.STORE)
+            async with player.lock:
+                with patch.object(self.world, 'change_locked', side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        await qinggong.handle_locked(self.world, player, 'rpc_jump_state_change',
+                                                     [305, list(a.xyz), 0.])
+                self.assertFalse(player.air.active)
+                self.assertIs(player.actor.body, player.session.char)
+                self.assertEqual(props.snapshot(View.STORE), baseline)
+            await a.time_sync()
+            await b.time_sync()
+            await self.jump(a, b, 401, 18)
+            async with player.lock:
+                self.assertTrue(await qinggong.cancel_flight_locked(self.world, player))
+                self.assertFalse(await qinggong.cancel_flight_locked(self.world, player))
+            self.assertEqual((await self.update(a))['jump']['JP_resume_speed'], 40)
+            await self.rpc(a, 'rpc_client_jump_on_syn_info')
+            await self.event(b, a, 21, {'jump_state': 0})
+            self.assertIsNone(player.air.speed_limit)
+            await b.time_sync()
+
+    async def test_ground_water_and_map_return_recheck_active_mount(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.guest(a)
+            await self.unlock(a, 206043, 39)
+            await a.call(DRESS, 39, 1)
+            await self.update(a)
+            await a.call(GROUND, 0)
+            await a.call(RIDE)
+            await self.event(a, a, 41, {'e_c': 34010})
+            await a.call(GROUND, 1)
+            await a.call(RIDE)
+            await self.update(a)
+            await self.event(a, a, 41, {'e_c': 0, 'model_id': 39})
+            await a.call(WATER, 2, 2104)
+            self.assertFalse((await self.update(a))['mount']['is_riding'])
+            await self.event(a, a, 43, {})
+            self.assertEqual((await self.update(a))['jump']['InDeepWater'], 1)
+            await a.call(RIDE)
+            await self.event(a, a, 41, {'e_c': 34001})
+            await a.call(WATER, 1, 2104)
+            await self.update(a)
+            await a.call(RIDE)
+            await self.update(a)
+            await self.event(a, a, 41, {'e_c': 0, 'model_id': 39})
+            await self.admin.execute('@map home', guid=a.entity.guid)
+            self.assertFalse((await self.update(a))['mount']['is_riding'])
+            await self.event(a, a, 43, {})
+            self.assertEqual(await a.transferred(), 74)
+            await self.arrived(a)
+            self.assertEqual(player.actor.properties.snapshot(View.STORE)['mounts_data']['dress_mount'], 39)

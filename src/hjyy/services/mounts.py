@@ -224,6 +224,8 @@ async def request(session, name, args):
                     or getattr(player.combat, 'in_battle', False)):
                 return await _ride_failure(world, player, ERR_STATE_FORBIDDEN)
             jump = player.actor.properties.snapshot_root('jump', View.OWNER)
+            if not player.air.on_land and not jump['InDeepWater']:
+                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN)
             no = data['dress_mounts'].get(_slot(jump))
             if not _valid(data, no, now):
                 return await _ride_failure(world, player, ERR_NO_MOUNT)
