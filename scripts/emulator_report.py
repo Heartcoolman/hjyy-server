@@ -236,6 +236,7 @@ def catalog_summary(directory, *, latest=False):
                                  if row['state'] == 'IN_GAME' and (since is None or row['timestamp'] >= since)))
     calls, protocol, replay, sync = Counter(), Counter(), defaultdict(Counter), defaultdict(Counter)
     sent, teams, stacks = Counter(), defaultdict(Counter), defaultdict(Counter)
+    skills, partial_hits, denied_cues = Counter(), Counter(), Counter()
     summaries = []
     for sid in sessions:
         report = world_report(directory, sid)
@@ -271,6 +272,15 @@ def catalog_summary(directory, *, latest=False):
             buff, count = record.get('buff'), record.get('stacks')
             if type(buff) is int and type(count) is int:
                 stacks[buff][count] += 1
+        elif record['event'] == 'skill_begin' and type(record.get('skill')) is int:
+            skills[record['skill']] += 1
+        elif (record['event'] == 'damage_component_unavailable'
+              and record.get('component') == 'PRO_DMG' and type(record.get('skill')) is int):
+            partial_hits[record['skill']] += 1
+        elif record['event'] == 'combat_cue_rejected':
+            reason = record.get('reason')
+            if isinstance(reason, str) and re.fullmatch('[a-z_]{1,60}', reason):
+                denied_cues[reason] += 1
         name = record.get('rpc_name')
         if (record['event'] in ('receive', 'send') and isinstance(name, str)
                 and re.fullmatch('[A-Za-z_][A-Za-z_0-9]{0,99}', name)):
@@ -278,6 +288,8 @@ def catalog_summary(directory, *, latest=False):
             target[name] += 1
     return dict(sessions=summaries, replay=dict(replay), sync=dict(sync),
                 sent=dict(sent), team_results=dict(teams), buff_stacks=dict(stacks),
+                skill_starts=dict(skills), casts_without_element_damage=dict(partial_hits),
+                rejected_combat_cues=dict(denied_cues),
                 protocol=dict(protocol), received=dict(calls), empty_plan_snapshots=dict(snapshots))
 
 
