@@ -1,10 +1,28 @@
 """TW BattleNpcService:25–35. Never trust a client-supplied number by itself."""
 import math
 
-from hjyy.services import adventure
+from hjyy.services import adventure, chapter, chapter_rules, island_story as island
 from hjyy.services.chapter_rules import NPC_RADIUS
 from hjyy.services.tables import positive
+from hjyy.sync.schema import View
 from .registry import Method
+
+
+def _local_notice(world, player, number, name):
+    """LocalNpcManager:784 owns the client ID. This path may only log the notice."""
+    body, props = player.actor.body, player.actor.properties
+    if (number != island.GUARD or body.spaceno != island.SCENE or body.school != island.SCHOOL
+            or not world.app.config.auto_chapter or player.air.active or player.combat.dead):
+        return False
+    tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
+    done = props.snapshot_root(chapter.FINISHED, View.OWNER)
+    # The closing cue can follow finish_task, after 15405 is already active.
+    if not (any(t['No'] == island.TALK and t['state'] == chapter.DOING
+                for _, t in chapter.instances(tasks))
+            or name == 'chat_with_npc_end' and done.get(island.TALK) and not done.get(island.END)):
+        return False
+    row = island.stage(world.tw, island.TALK)
+    return chapter_rules.in_range(world.tw, row, chapter_rules.DIALOG, body.spaceno, body.position)
 
 
 async def dialog(session, name, args):
@@ -25,6 +43,10 @@ async def dialog(session, name, args):
         actor = next((member.actor for member in view.members.values()
                       if member.actor.entity.kind in ('Npc', 'BattleNpc')
                       and member.actor.entity.wire_id == row['npc_id']), None)
+        if actor is None and _local_notice(world, player, row['npc_no'], name):
+            session.log('protocol', event='local_npc_notice', action=name, template=row['npc_no'],
+                        scene=body.spaceno)
+            return
         if (actor is None or current.get(actor.guid) is not actor or row['npc_no'] != actor.template
                 or math.dist(body.position, actor.body.position) > NPC_RADIUS):
             session.app.gaps.record('npc_dialog', name, 'unavailable_target', session=session)

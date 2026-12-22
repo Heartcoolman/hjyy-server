@@ -84,6 +84,15 @@ class IslandStory(unittest.TestCase):
             with self.subTest(table=table, key=key), self.assertRaises(TableError):
                 island.stage(self.changed(table, key, **patch), number)
 
+    def test_local_guard_visibility_tracks_the_duel_on_both_sides(self):
+        for table, no, change in (
+                ('npcs', 15227, dict(chang_task_1=(15405,))),
+                ('spaces.s23.npc', 116, dict(is_loaded=0)),
+                ('task_hide_npcs', 15404, dict(npc_list=())),
+                ('task_show_npcs', 15405, dict(npc_list=(15228,)))):
+            with self.subTest(table=table), self.assertRaises(TableError):
+                island.stage(self.changed(table, no, **change), 15404)
+
     def test_dialog_speakers_and_trigger_type_are_bound_to_each_step(self):
         solo = self.tw.get('finish_task_dialogs', 15402)['talk_content']
         conversation = self.tw.get('finish_task_dialogs', 15404)['talk_content']

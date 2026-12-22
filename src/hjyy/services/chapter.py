@@ -247,12 +247,15 @@ def material_updates(props, delivery):
             yield tid, {'task_no': side.NUMBER}, MODIFY, [key]
 
 
-def completed_updates(props, delivery):
+def completed_updates(props, delivery, remaining):
     """Retire a visible task while the UI can still read the item and its type.
 
     imp_tasks._data_modify:73–77 returns if the ID no longer exists.
     TaskService:258–271 drops the old state cache given STATE_DONE (4).
     NewWorldTaskPanel:845–861,1510–1521 checks the list before removal.
+    LocalNpcManager:166–176,312–328 checks tasks_finish_map during DELETE
+    (TaskService.check_task_finished:1822–1836). Move that exact committed
+    assignment before the callback. Leave task removal and rewards together.
     All frames belong to a single already committed, owner-only revision.
     """
     if delivery.audience.view is not View.OWNER or not any(
@@ -264,6 +267,12 @@ def completed_updates(props, delivery):
         if tid in after or not props.snapshot_root(FINISHED, View.OWNER).get(item['No']):
             continue
         message = pb.AoiProp(guid=props.guid)
+        for index, change in enumerate(remaining.props):
+            if (len(change.path) == 1 and change.path[0].svalue == FINISHED.encode()
+                    and change.name.ivalue == item['No'] and change.value.ivalue == 1):
+                message.props.append(change)
+                del remaining.props[index]
+                break
         state, = assignments({'state': 4})
         state.path.add(svalue=TASKS.encode())
         state.path.add(svalue=tid.encode())

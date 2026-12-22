@@ -5,6 +5,7 @@ from .chapter_rules import END as PROLOGUE
 from .tables import TableError, positive, position
 
 SCHOOL, SCENE = 6, 23
+TALK, GUARD = 15404, 15227
 START, END = 15400, 15405
 
 # Only presentation fields can vary independently of the reviewed conditions.
@@ -135,8 +136,13 @@ def _references(tw, number, row):
     if (point.get('serial_id') != 116 or point.get('npc_no') != 15227
             or not position(point.get('position'))):
         return False
-    if number == 15404:
-        return tw.get('npcs', row['finish_npc_no']).get('npc_id') == point['npc_no']
+    if number == TALK:
+        npc = tw.get('npcs', row['finish_npc_no'])
+        return (npc.get('npc_id') == point['npc_no'] and point.get('is_loaded') == 1
+                and npc.get('npc_show') == 1 and GUARD not in tw.rows['local_npc_with_task']
+                and npc.get('chang_task_1') == (TALK,) and npc.get('chang_task_2') == (END,)
+                and GUARD in tw.get('task_hide_npcs', TALK)['npc_list']
+                and GUARD in tw.get('task_show_npcs', END)['npc_list'])
     monster, = row['kill_special_monsters_no']
     return (row['special_monsters_pos'] == ((point['position'],),)
             and tw.get('monsters', monster).get('No') == monster)

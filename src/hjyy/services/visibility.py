@@ -296,16 +296,16 @@ class Visibility:
             if delivery is None:
                 continue
             message = replacements(state, delivery)
-            update = frame('update_aoi_props', message)
             details = dict(revision=delivery.revision, fields=list(changed_fields(message)))
             prior = []
             if member is self.owner and session.app.config.catalog_items:
                 from .chapter import completed_updates, material_updates
-                for terminal, args in completed_updates(state, delivery):
+                for terminal, args in completed_updates(state, delivery, message):
                     change = frame('update_aoi_props', terminal)
                     prior.append(change[1])
                     frames.extend((change, session.entity.rpc('task_event_from_server', *args)))
                     details.setdefault('completed_tasks', []).append(args[1]['task_no'])
+            update = frame('update_aoi_props', message)
             if session.app.config.auto_chapter:
                 details['replay'] = replay.check(state, delivery, update[1], prior=prior)
             frames.append(update)
