@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 import time
 
-from . import battle_effects as buffs, battle_rewards, chapter
+from . import battle_effects as buffs, battle_rewards, chapter, story_monsters
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import avatar_death, dismount, finish, valid_party, visible
@@ -243,14 +243,17 @@ async def _strike(world, player, targets, cast, point, now):
     target = state.target
     if any(m.entity.wire_id == target for m in defeated):
         target = b''
+    candidates = [(m.template, m.body.point.task_id, m.body.point.scene)
+                  for m in defeated if story_monsters.can_credit(player, m, now)]
+    credited = []
 
     def award(data):
         if drain:
             data['attr']['HP'] += drain
-        # drop_ascription gives ownership, not reward quantities. Task hooks
-        # resolve verified objectives, currencies and item grants atomically.
-        for monster in defeated:
-            chapter.on_kill(data, tw, monster.template)
+        # Record only actual progress. Chapter rewards come at hand-in.
+        for number, tid, scene_no in candidates:
+            if chapter.on_kill(data, tw, number, task_id=tid, scene=scene_no):
+                credited.append(number)
         if reward == 'grant':
             world.normal_items.grant(data, item, 1)
 
@@ -283,8 +286,8 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
-    if defeated:
-        await chapter.notify_kills_locked(world, player, [mob.template for mob in defeated])
+    if credited:
+        await chapter.notify_kills_locked(world, player, credited)
 
 
 async def monster_strike(world, player, mob, now):

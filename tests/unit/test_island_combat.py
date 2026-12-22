@@ -1,0 +1,268 @@
+"""Canghai's owner-only encounters and actual skill calculations, without a listener."""
+from collections import Counter
+from dataclasses import replace
+from itertools import count
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from hjyy.entities.base import Entity
+from hjyy.protocol.entity_id import new_id
+from hjyy.services import battle_hits, chapter, chapter_rules, equipment, growth, story_monsters
+from hjyy.services.catalog_world import catalog_world
+from hjyy.services.combat import visible
+from hjyy.services.runtime import Player
+from hjyy.services.scene_catalog import SceneCatalog
+from hjyy.services.tw_contracts import sync_event
+from hjyy.services.tw_data import TwData
+from hjyy.services.visibility import Actor, Visibility
+from hjyy.storage.models import Character
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import CATALOG, LIVE_VERSION, defaults
+from hjyy.sync.schema import View
+
+
+class IslandCombat(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tw = TwData.load()
+        cls.tables = catalog_world(SceneCatalog(cls.tw), 74, auto_chapter=True)
+        ship = chapter_rules.route(cls.tw, 6)
+        ship = ship[:ship.index(15250) + 1]
+        island = [15405]
+        while True:
+            previous, = cls.tw.get('tasks', island[-1])['pre_task']
+            if previous == ship[-1]:
+                break
+            island.append(previous)
+        cls.chain = ship + tuple(reversed(island))
+
+    def setUp(self):
+        guids = count(1)
+        app = SimpleNamespace(entity=lambda kind, raw: Entity(kind, raw, next(guids)),
+                              config=SimpleNamespace(catalog_items=True, auto_chapter=True),
+                              counters=Counter())
+        self.world = SimpleNamespace(app=app, tw=self.tw, monsters={}, change_locked=self.change,
+                                     flush_owner=self.flush, candidates=self.candidates)
+        app.world = self.world
+
+    async def change(self, player, operation, edit):
+        self.assertTrue(player.lock.locked())
+        with player.actor.properties.edit() as state:
+            edit(state)
+
+    def candidates(self, scene, *, simulator=False):
+        return {mob.guid: mob for (place, _), mob in self.world.monsters.items() if place == scene}
+
+    async def flush(self, player):
+        scene = player.actor.body.spaceno
+        await player.view.flush(self.candidates(scene), self.tables.get('scenes', scene))
+
+    def owner(self, number=15405):
+        row = self.tw.get('tasks', number)
+        scene = row['special_monsters_world']
+        pos = (self.tw.get('tasks', 15403)['target_position'] if number == 15405
+               else row['special_monsters_pos'][0][0])
+        preceding = self.chain[:self.chain.index(number)]
+        exp = sum(self.tw.get('tasks', n).get('exp', 0) for n in preceding)
+        char = Character(new_id(), '听涛', self.tw.level_for_exp(exp), 6,
+                         self.tw.get('school_show', 6)['bodytype'][0], {}, scene, pos,
+                         self.tw.get('scene_info', scene)['orientation'], 1)
+        entity = self.world.app.entity('Avatar', char.id)
+        data = defaults(char, entity.guid, 1001)
+        data['base']['exp'] = exp
+        equipment.initialize(data, self.tw)
+        growth.initialize(data, self.tw)
+        data[chapter.FINISHED] = dict.fromkeys(preceding, True)
+        tid = chapter._start(data[chapter.TASKS], number)
+        props = Properties(entity.guid, CATALOG, LIVE_VERSION, data)
+        actor = Actor(entity, props, char)
+        session = SimpleNamespace(session_id=str(entity.guid), entity=entity, app=self.world.app,
+                                  is_simulator=False, reply=AsyncMock(), log=Mock(), conn=AsyncMock())
+        audience = props.join(session.session_id, 1, entity.guid)
+        props.sent(props.prepare(audience))
+        player = Player(session, Visibility(session, 1, actor, audience))
+        player.combat.enter_scene(self.tw, scene)
+        story_monsters.reconcile(self.world, player)
+        return player, tid
+
+    async def start(self, player, mob, no, tid, now):
+        params = [player.actor.body.yaw, list(player.actor.body.position), b'', 0, mob.entity.wire_id,
+                  b'', 0, 1, no, tid, [], b'', []]
+        async with player.lock:
+            return await player.combat.begin(self.world, player, params, now)
+
+    async def hit(self, player, mob, cue, now):
+        cast = player.combat.cast
+        target = mob.entity.wire_id
+        args = [cast.tid + 1, [cast.row['id'], cue, list(player.actor.body.position),
+                               player.actor.body.yaw, [[target]], target], {}]
+        async with player.lock:
+            return await battle_hits.report(self.world, player, args, now)
+
+    async def test_duel_placement_scene_and_private_instance(self):
+        player, tid = self.owner()
+        peer, peer_tid = self.owner()
+        mob, = player.view.private_monsters.values()
+        row = self.tw.get('tasks', 15405)
+        self.assertEqual(len(self.chain[:self.chain.index(15400)]), 26)
+        self.assertEqual(self.tables.get('chapter_exits', 6)['scene'], 23)
+        self.assertEqual((mob.template, mob.body.point.scene), (24050, 23))
+        self.assertEqual((mob.body.attrs['level'], mob.body.attrs['HP_MAX']), (1, 12))
+        self.assertEqual(mob.pose, (*row['special_monsters_pos'][0][0], row['special_monsters_yaw'][0][0]))
+        self.assertEqual(mob.body.position, self.tw.get('spaces.s23.npc', 116)['position'])
+        self.assertEqual(mob.properties.snapshot(View.OBSERVER)['task_data'], {'task_id': tid})
+        self.assertIsNot(peer.view.private_monsters[peer_tid, 24050], mob)
+        self.assertFalse(self.world.monsters)
+        await self.flush(player)
+        peer.view.members[mob.guid] = player.view.members[mob.guid]
+        self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
+        self.assertIsNone(visible(self.world, peer, mob.entity.wire_id))
+        self.assertFalse(story_monsters.can_credit(peer, mob, time.time()))
+        self.assertTrue(story_monsters.can_credit(player, mob, time.time()))
+        player.actor.body.spaceno = 74
+        self.assertFalse(story_monsters.can_credit(player, mob, time.time()))
+        story_monsters.reconcile(self.world, player)
+        self.assertFalse(player.view.private_monsters)
+        self.assertTrue(peer.view.private_monsters)
+
+    async def test_wrong_school_unaccepted_mismatched_or_finished_task(self):
+        for case in ('school', 'state', 'id', 'predecessor', 'finished', 'other_task', 'killed'):
+            with self.subTest(case=case):
+                player, tid = self.owner()
+                with player.actor.properties.edit() as data:
+                    task = data[chapter.TASKS][tid]
+                    if case == 'school':
+                        data['base']['school'] = player.actor.body.school = 3
+                    elif case == 'state':
+                        task['state'] = chapter.INIT
+                    elif case == 'id':
+                        task['ID'] = new_id().hex()
+                    elif case == 'predecessor':
+                        del data[chapter.FINISHED][15404]
+                    elif case == 'finished':
+                        data[chapter.FINISHED][15405] = True
+                    elif case == 'other_task':
+                        task['No'] = 15413
+                    else:
+                        task[chapter_rules.KILLS] = {24050: 1}
+                story_monsters.reconcile(self.world, player)
+                self.assertFalse(player.view.private_monsters)
+
+    async def test_expiry_and_reload_use_only_unfinished_quota(self):
+        player, tid = self.owner()
+        mob = player.view.private_monsters[tid, 24050]
+        await self.flush(player)
+        with patch('hjyy.services.combat.time.time', return_value=mob.body.expires):
+            self.assertIsNone(visible(self.world, player, mob.entity.wire_id))
+        self.assertFalse(story_monsters.can_credit(player, mob, mob.body.expires))
+        story_monsters.tick(self.world, player, mob.body.expires)
+        story_monsters.reconcile(self.world, player)
+        self.assertFalse(player.view.private_monsters)
+        await player.view.depart(2)
+        story_monsters.tick(self.world, player, time.time())
+        self.assertIsNot(player.view.private_monsters[tid, 24050], mob)
+        self.assertFalse(story_monsters.can_credit(player, mob, time.time()))
+        with player.actor.properties.edit() as data:
+            data[chapter.TASKS][tid][chapter_rules.KILLS] = {24050: 1}
+        await player.view.depart(3)
+        story_monsters.tick(self.world, player, time.time())
+        self.assertFalse(player.view.private_monsters)
+
+    async def test_basic_attack_on_duel_passes_only_real_task_and_credited_kills(self):
+        for changed in (True, False):
+            player, tid = self.owner()
+            mob = player.view.private_monsters[tid, 24050]
+            await self.flush(player)
+            now = time.time()
+            self.assertEqual(player.actor.body.level, 3)
+            self.assertIsNone(await self.start(player, mob, 601, 1, now))
+            # The chapter worker owns the inventory transaction and quota rules.
+            # Exercise the real attack, binding and callback boundary separately.
+            with (patch.object(chapter, 'on_kill', return_value=changed) as count_kill,
+                  patch.object(chapter, 'notify_kills_locked') as notify,
+                  patch('hjyy.services.formula.random.random', return_value=.5)):
+                self.assertIsNone(await self.hit(player, mob, b'601_1_60101', now))
+                self.assertEqual(await self.hit(player, mob, 60101, now), 'invalid_hit_point')
+            self.assertEqual(mob.body.attrs['HP'], 0)
+            self.assertEqual(mob.body.died, now)
+            count_kill.assert_called_once()
+            args, kwargs = count_kill.call_args
+            self.assertEqual(args[1:], (self.tw, 24050))
+            self.assertEqual(kwargs, {'task_id': tid, 'scene': 23})
+            if changed:
+                notify.assert_awaited_once_with(self.world, player, [24050])
+            else:
+                notify.assert_not_awaited()
+            public = list(player.actor.stream.since(0, own=False))
+            self.assertNotIn(sync_event('BehitPacked'), [e.number for e in public])
+            self.assertEqual(next(e.data for e in public if e.number == sync_event('Skill'))[4], b'')
+            self.assertFalse(story_monsters.can_credit(player, mob, now))
+
+    async def test_public_copy_of_24050_does_not_supply_the_private_task_id(self):
+        player, tid = self.owner()
+        original = player.view.private_monsters[tid, 24050]
+        point = replace(original.body.point, task_id=None)
+        other = self.world.monsters[point.key] = point.create(self.world.app)
+        await self.flush(player)
+        now = time.time()
+        self.assertIsNone(await self.start(player, other, 601, 1, now))
+        with (patch.object(chapter, 'on_kill', return_value=False) as count_kill,
+              patch.object(chapter, 'notify_kills_locked') as notify,
+              patch('hjyy.services.formula.random.random', return_value=.5)):
+            self.assertIsNone(await self.hit(player, other, 60101, now))
+        self.assertEqual(count_kill.call_args.kwargs, {'task_id': None, 'scene': 23})
+        notify.assert_not_awaited()
+        self.assertEqual(other.body.attrs['HP'], 0)
+        self.assertIsNone(original.body.died)
+
+    async def test_failed_commit_does_not_notify_or_consume_the_monster(self):
+        player, tid = self.owner()
+        mob = player.view.private_monsters[tid, 24050]
+        await self.flush(player)
+        now = time.time()
+        self.assertIsNone(await self.start(player, mob, 601, 1, now))
+
+        async def rollback(player, operation, edit):
+            with player.actor.properties.edit() as state:
+                edit(state)
+                raise RuntimeError('rollback')
+
+        with (patch.object(chapter, 'on_kill', return_value=True) as count_kill,
+              patch.object(chapter, 'notify_kills_locked') as notify,
+              patch.object(self.world, 'change_locked', rollback),
+              patch('hjyy.services.formula.random.random', return_value=.5)):
+            with self.assertRaisesRegex(RuntimeError, 'rollback'):
+                await self.hit(player, mob, 60101, now)
+        count_kill.assert_called_once()
+        notify.assert_not_awaited()
+        self.assertEqual(mob.body.attrs['HP'], mob.body.attrs['HP_MAX'])
+        self.assertIsNone(mob.body.died)
+        self.assertFalse(mob.body.resolving)
+        self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
+
+    async def test_main_skill_and_combo_hit_all_five_ship_encounters(self):
+        for number in (15238, 15256, 15244, 50607, 15248):
+            with self.subTest(number=number):
+                player, tid = self.owner(number)
+                monster_no = self.tw.get('tasks', number)['kill_special_monsters_no'][0]
+                mob = player.view.private_monsters[tid, monster_no]
+                await self.flush(player)
+                now = time.time()
+                self.assertEqual(await self.start(player, mob, 602, 1, now), 'unavailable_skill')
+                for seq, (no, cue) in enumerate(((601, 60101), (602, b'602_1_60201'), (603, 60301)), 1):
+                    self.assertIsNone(await self.start(player, mob, no, seq, now))
+                    cast = player.combat.cast
+                    self.assertEqual((cast.main, cast.growth['sid']), (601, '601_1'))
+                    self.assertEqual(await self.hit(player, mob, 10101, now), 'invalid_hit_point')
+                    hp = mob.body.attrs['HP']
+                    with patch('hjyy.services.formula.random.random', return_value=.5):
+                        self.assertIsNone(await self.hit(player, mob, cue, now))
+                    self.assertLess(mob.body.attrs['HP'], hp)
+                    self.assertGreater(mob.body.attrs['HP'], 0)
+                    self.assertEqual(await self.hit(player, mob, cue, now), 'invalid_hit_point')
+                    end = [no, cast.row.get('combo', 0), seq + 1]
+                    self.assertIsNone(player.combat.end(player, end, now))
+                self.assertFalse(player.combat.combo)
+                self.assertIn(601, player.combat.deadlines)
