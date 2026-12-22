@@ -142,3 +142,93 @@ class Prologue(WorldCase):
                 self.assertEqual({v['No']: v['wc'] for _, v in item_entries(result[NORMAL_BAG])},
                                  {315000: 30, 316001: 30})
             await self.wait_empty()
+
+    async def go_to_receiver(self, client):
+        if client.map_no != 5:
+            await self.admin.execute('@map 5', guid=client.entity.guid)
+            self.assertEqual(await client.transferred(), 5)
+            await self.arrived(client)
+        await self.admin.execute('@tp task', guid=client.entity.guid)
+        await client.correction()
+        await client.expect(9, pb.AoiGuid)
+        npc = await client.expect(12, pb.AreaCreateEntityMsg)
+        self.assertEqual((npc.name, npc.guid), (b'Npc', self.world.task_receiver.guid))
+
+    async def test_jiangnan_debits_one_verified_instance_and_resumes_dialogue(self):
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as c:
+                owner = await self.enter(c)
+                guid = c.entity.guid
+                await self.call(c, 'loading_completed', {})
+                await self.delta(c)
+                main = self.tid(c, 15229)
+                await self.notice(c, main, 15229, 7970002)
+                await self.packet(c, 'task_play_fetch_animation')
+                with self.assertRaises(ValueError):
+                    await self.admin.execute('@chapter offer 19080', guid=guid)
+                await self.admin.execute('@map 5', guid=guid)
+                self.assertEqual(await c.transferred(), 5)
+                await self.arrived(c)
+                await self.admin.execute('@chapter offer 19080', guid=guid)
+                await self.delta(c)
+                key = self.tid(c, 19080)
+                await self.notice(c, key, 19080, 7970002)
+                task = c.properties['tasks_data'][key.decode()]
+                self.assertEqual(task['normal_stuffs_num'], {902001: 0})
+                self.assertEqual(task['normal_stuffs_num_need'], {902001: 1})
+                await self.admin.execute('@add 902001 2', guid=guid)
+                change = await self.delta(c)
+                self.assertEqual(change['tasks_data'][key.decode()]['normal_stuffs_num'], {902001: 2})
+                iid, _ = next(item_entries(change[NORMAL_BAG]))
+                item = {iid: {'No': 902001, 'count': 1}}
+                prior = owner.actor.properties.snapshot(View.STORE)
+                await self.call(c, 'task_finish_hand_in_npc', key, item)
+                await self.call(c, 'finish_npc_dialog', key)
+                await c.time_sync()
+                self.assertEqual(owner.actor.properties.snapshot(View.STORE), prior)
+                await self.go_to_receiver(c)
+                await self.call(c, 'finish_task_position', key)
+                await self.delta(c)
+                await self.notice(c, key, 19080, 7970003, [b'finish_target_position'])
+                before = owner.actor.properties.revision
+                for fake in ({}, {iid: {'No': 902001, 'count': 2}}, {'0' * 24: item[iid]}):
+                    await self.call(c, 'task_finish_hand_in_npc', key, fake)
+                await c.time_sync()
+                self.assertEqual(owner.actor.properties.revision, before)
+                for _ in range(2):
+                    await self.call(c, 'task_finish_hand_in_npc', key, item)
+                delta = await self.delta(c)
+                self.assertEqual(delta[NORMAL_BAG][iid]['wc'], 1)
+                await self.notice(c, key, 19080, 7970003,
+                                  [b'finish_hand_in_npc', b'finish_hand_normal_stuffs', b'normal_stuffs_num'])
+                await c.time_sync()
+                self.assertEqual(owner.actor.properties.revision, before + 1)
+                self.assertNotIn('tasks_data', owner.actor.properties.snapshot(View.OBSERVER))
+            await self.wait_empty()
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as c:
+                owner = await self.enter(c)
+                self.assertEqual(self.tid(c, 19080), key)
+                self.assertEqual(c.properties[NORMAL_BAG][iid]['wc'], 1)
+                await self.go_to_receiver(c)
+                await self.call(c, 'finish_task', key)
+                self.assertEqual(await self.packet(c, 'finish_task_back'),
+                                 [0, 10, {'task_no': 19080}, key])
+                await self.call(c, 'finish_npc_dialog', key)
+                await self.delta(c)
+                await self.notice(c, key, 19080, 7970003, [b'finish_dialog'])
+                for _ in range(2):
+                    await self.call(c, 'finish_task', key)
+                result = await self.delta(c)
+                self.assertEqual(self.tid(c, 15229), main)
+                self.assertEqual(result['tasks_finish_map'][19080], 1)
+                self.assertEqual(result['base']['level'], 3)
+                self.assertEqual(result['base']['exp'], 500)
+                await self.notice(c, key, 19080, 7970005)
+                self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': 19080}, key])
+                await c.time_sync()
+                with self.assertRaises(ValueError):
+                    await self.admin.execute('@chapter offer 19080', guid=c.entity.guid)
+            await self.wait_empty()

@@ -150,6 +150,10 @@ class Console:
                                       for _, item in normal],
                         task_items=[(item['No'], item['wrap_count'], item['index'])
                                     for _, item in tasks])
+        if name == 'chapter' and args == ['offer', '19080'] and world.normal_items:
+            async with player.lock:
+                await chapter.offer_side_locked(world, player)
+            return dict(task=19080)
         if name == 'chapter' and args in ([], ['replay']) and world.normal_items:
             async with player.lock:
                 if args:

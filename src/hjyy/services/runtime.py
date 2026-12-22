@@ -16,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
-from . import equipment, growth, mounts, qinggong, recovery
+from . import equipment, growth, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
@@ -192,6 +192,11 @@ class World:
                 planned[key] = self._npc(tables, row, None)
         chat = self.chat or Chat(limits=candidate.chat_limits, hostnum=config.server_id)
         outfits, gameplay, opening = Outfits(tw), GameplayCatalog(tw), Opening(tw)
+        receiver = None
+        if config.catalog_items and config.auto_chapter and task_receiver.SCENE in tables.rows['scenes']:
+            receiver = (self.task_receiver if self.tables and tw.rows.entries == self.tw.rows.entries
+                        else task_receiver.actor(self.app, scenes))
+        self.task_receiver = receiver
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
@@ -386,6 +391,8 @@ class World:
         scene_id = self.scene['id'] if scene_id is None else scene_id
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
+        if scene_id == task_receiver.SCENE and self.task_receiver:
+            result[self.task_receiver.guid] = self.task_receiver
         result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
                        if scene == scene_id and not actor.body.retired})
         if self.app.config.share_avatars:
@@ -499,6 +506,7 @@ class World:
             if self.app.config.catalog_items:
                 growth.recalculate(state, self.tw)
                 recovery.cancel_on_death(state, self.tw)
+                task_receiver.refresh(state, self.tw)
             validate_live(state, player.actor.properties.schema)
             self._validate_inventory(state, player.session)
             return result

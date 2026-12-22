@@ -2,6 +2,7 @@
 from uuid import uuid4
 
 from hjyy.services.chapter_rules import REQUESTS
+from hjyy.services.task_receiver import HAND_IN
 from hjyy.services.chapter import CURRENT, TASKS, instance_key, request_locked, tracking_change
 from hjyy.sync.schema import View
 from .registry import Method
@@ -35,8 +36,8 @@ async def task(session, name, args):
         if player.pending:
             session.app.gaps.record('task', name, 'transition', session=session)
             return
-        if name in ('fetch_task', 'finish_task') or name in REQUESTS:
-            reason = await request_locked(world, player, name, args[0])
+        if name in ('fetch_task', 'finish_task', HAND_IN) or name in REQUESTS:
+            reason = await request_locked(world, player, name, *args)
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
             return
@@ -63,3 +64,4 @@ async def task(session, name, args):
 
 ROUTES = {name: Method(task, (1,), 'catalog')
           for name in ('rpc_change_current_task', 'fetch_task', 'finish_task', *REQUESTS)}
+ROUTES[HAND_IN] = Method(task, (2,), 'catalog')
