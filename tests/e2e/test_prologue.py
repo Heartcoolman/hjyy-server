@@ -253,6 +253,7 @@ class Prologue(WorldCase):
                 await self.admin.execute('@add 902001 2', guid=guid)
                 change = await self.delta(c)
                 self.assertEqual(change['tasks_data'][key.decode()]['normal_stuffs_num'], {902001: 2})
+                await self.notice(c, key, 19080, 7970003, [b'normal_stuffs_num'])
                 iid, _ = next(item_entries(change[NORMAL_BAG]))
                 item = {iid: {'No': 902001, 'count': 1}}
                 prior = owner.actor.properties.snapshot(View.STORE)
