@@ -22,6 +22,7 @@ from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
+from .chamber import refresh_chamber
 from .chapter import SettlementInterrupted, target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
@@ -128,6 +129,8 @@ class World:
                          'mount_stuffs', 'ride_data', 'riding_mode_data', 'stuff_button_config',
                          'skill_panel', 'skill', 'avatar_skill_base', 'operation_config', 'buffs',
                          'npcshop_items', 'npcshop_open_time', 'refresh_config',
+                         'chamber_items', 'chamber_limit_modes', 'chamber_parent_types', 'chamber_setting',
+                         'chamber_type_items', 'chamber_types_name', 'stuff_item_no_to_type',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule', 'guider_section',
                          'guider_task'):
                 if not tw.rows.get(name):
@@ -281,6 +284,7 @@ class World:
                     equipment.initialize(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
+                    refresh_chamber(data, tw, int(time.time()))
                     tasks.initialize(data)
                     base = data['base']
                     Combat.resolve_killer(tw, base)
