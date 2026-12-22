@@ -1,0 +1,52 @@
+"""TW equipment properties using a temporary character database."""
+from dataclasses import replace
+
+from generated import common_pb2 as pb
+from hjyy.app import Server
+from hjyy.services.equipment import BAG, WORN
+from tests.simulator.protocol import read_area_fields, read_prop
+from .world_case import WorldCase
+
+
+class Equipment(WorldCase):
+    async def update(self, client):
+        return read_area_fields((await client.expect(10, pb.AoiProp)).props)
+
+    async def test_equip_rejoin_remove(self):
+        self.config = replace(self.config, catalog_items=True)
+        async with Server(self.config) as server:
+            self.attach(server)
+            wear = server.rpc_catalog.get('rpc_equip_stuff').index
+            off = server.rpc_catalog.get('rpc_take_off_equip').index
+            async with self.client() as a, self.client() as b:
+                owner, _ = await self.pair(a, b)
+                guid = owner.actor.guid
+                await self.admin.execute('@equip 101101', guid=guid)
+                bag = (await self.update(a))[BAG]
+                self.assertEqual((bag['capacity'], bag['count']), (self.world.tw.get('stuff_config', 1)['initial_num'], 1))
+                key, = bag.keys() - {'capacity', 'count'}
+                item = bag[key]
+                self.assertEqual((item['index'], item['bind'], item['BASE_ATTR']['STR']), (0, 1, 2))
+                await b.call(wear, item['ID'])
+                await b.time_sync()
+                await a.call(wear, item['ID'])
+                update = await self.update(a)
+                self.assertEqual(update[BAG]['count'], 0)
+                del item['index']
+                self.assertEqual(update[WORN], {key: item})
+                reply = await a.expect(11, pb.AreaMessage)
+                self.assertEqual(read_prop(reply.param), [3, 0, {}])
+                self.assertEqual((await self.admin.execute('@dump', guid=guid))['equipment']['STR'], 2)
+                await b.time_sync()
+            await self.wait_empty()
+        async with Server(self.config) as server:
+            self.attach(server)
+            async with self.client() as a:
+                await self.enter(a)
+                self.assertEqual(a.properties[WORN], {key: item})
+                await a.call(off, item['ID'])
+                update = await self.update(a)
+                self.assertEqual(update[WORN], {})
+                self.assertEqual(update[BAG][key], dict(item, index=0))
+                self.assertEqual(read_prop((await a.expect(11, pb.AreaMessage)).param), [0])
+            await self.wait_empty()

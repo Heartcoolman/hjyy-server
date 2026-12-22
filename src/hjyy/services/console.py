@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions, chat_social
+from . import actions, chat_social, equipment
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -20,7 +20,7 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | frozenset((
     'as', 'gm', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
-    'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
+    'equip', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
 def load_handlers():
@@ -127,7 +127,8 @@ class Console:
             tasks = list(item_entries(data.get(BAG, {})))
             details = {}
             if world.normal_items is not None:
-                details = dict(exp=data['base']['exp'], normal_capacity=data[NORMAL_BAG]['capacity'],
+                details = dict(equipment=equipment.bonuses(data), exp=data['base']['exp'],
+                               normal_capacity=data[NORMAL_BAG]['capacity'],
                                task_capacity=data[BAG]['capacity'],
                                tracking=CURRENT in data[TASKS],
                                tasks=[(row['No'], row['state']) for _, row in instances(data[TASKS])])
@@ -206,6 +207,8 @@ class Console:
                         raise ValueError('Expired character session')
                     return world.wardrobe.preview(player.actor.properties.snapshot(View.OWNER),
                                                   action, *values)
+        elif name == 'equip' and world.normal_items is not None and len(args) == 1:
+            number = int(args[0])
         elif grant:
             number, quantity = map(int, args)
         elif name not in self.handlers:
@@ -227,6 +230,8 @@ class Console:
                     world.tw.grant_exp(base, start - base['exp'])
                 elif level < base['level']:
                     base.update(level=level, exp=start)
+            elif name == 'equip':
+                equipment.grant(data, world.tw, number)
             elif grant:
                 matches = [items for items in (world.normal_items, world.task_items)
                            if number in world.tw.rows[items.table]]

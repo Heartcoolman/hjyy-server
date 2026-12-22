@@ -14,6 +14,7 @@ from hjyy.sync.live import LIVE, LIVE_VERSION, NPC, FieldError, defaults, valida
 from hjyy.sync.schema import View
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
+from . import equipment
 from .airborne import Airborne
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
@@ -108,6 +109,7 @@ class World:
             for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
                          'equip_view_suits', 'equip_views_keys', 'equip_view_change_data', 'attach_info',
                          'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
+                         'equips', 'equip_type_name',
                          'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
                 if not tw.rows.get(name):
                     raise TableError(name, reason='missing_catalog')
@@ -251,6 +253,7 @@ class World:
                     wardrobe.restore(data)
                 if ordinary is not None:
                     ordinary.initialize(data)
+                    equipment.initialize(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     tasks.initialize(data)
                     base = data['base']
@@ -388,6 +391,7 @@ class World:
                 raise FieldError(('wardrobe',), 'fixture_disabled')
             if self.app.config.catalog_items:
                 self.outfits.validate_live(state)
+                equipment.validate(state, self.tw)
             if state[NORMAL_BAG]:
                 if self.normal_items is None:
                     raise FieldError((NORMAL_BAG,), 'catalog_required')
