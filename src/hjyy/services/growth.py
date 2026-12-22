@@ -146,7 +146,7 @@ def recalculate(state, tw, *, initial=False):
     for key, value in equipment.bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
     values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
-    full = initial and attr['HP'] == attr['HP_MAX']
+    full = initial and 0 < attr['HP'] == attr['HP_MAX']
     attr.update({k: int(values[k]) for k in INTEGERS})
     attr.update({k: float(values[k]) for k in STATS})
     for key in ('HP', 'MP', 'GP'):

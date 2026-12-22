@@ -5,6 +5,7 @@ from uuid import uuid4
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError
 from hjyy.services.mounts import unlock_mount_locked
+from hjyy.services.recovery import use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
 from hjyy.sync.schema import View
 from .registry import Method
@@ -60,6 +61,8 @@ async def apply_outfit(session, name, args):
                 session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
                 return
             if await unlock_mount_locked(world, player, key):
+                return
+            if await use_locked(world, player, key, 1):
                 return
         try:
             event = _apply(world.outfits, state, name, args, int(time.time()))
