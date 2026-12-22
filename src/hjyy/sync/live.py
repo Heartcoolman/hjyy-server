@@ -109,6 +109,12 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **mobility.ROOTS,
+    # avatar/chamber.py:19–24,80–104. get_by_no indexes decimal strings.
+    'chamber_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'),
+                         children={'ts_refresh': Rule(int, PRIVATE | KEEP)},
+                         item=Rule(dict, PRIVATE | KEEP, children={
+                             k: Rule(int, PRIVATE | KEEP) for k in ('No', 'buy_count_day')
+                         })),
     'gameplay_opening': Rule(dict, PRIVATE | KEEP, children={
         'has_open': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
     }),
@@ -157,7 +163,7 @@ def validate_live(data, schema=LIVE):
     _validate(schema, data)
     for field in schema.children:
         if field not in data and field not in (
-                'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
+                'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
