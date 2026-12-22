@@ -5,6 +5,7 @@ from itertools import count
 import math
 import time
 
+from hjyy.storage import chat as store
 from .tw_data import TwData
 
 NEARBY_RADIUS = 40
@@ -134,7 +135,7 @@ def _pair(a, b):
 
 
 class Chat:
-    """Short-lived process data, keyed by permanent character IDs, not view GUIDs."""
+    """Route by permanent character ID. TW private conversations use SQLite."""
     def __init__(self, *, limits=None, limit=None, hostnum=None, interval=0.0,
                  history_limit=50, clock=time.monotonic):
         public, personal = TwData.load().chat_limits() if limits is None else limits
@@ -149,12 +150,23 @@ class Chat:
         self._clock = clock
         self._numbers = count(1)
         self._known = set()
+        self.persistent = False
         self._muted = set()
         self._blocks = set()
         self._recent = {}
         self._last = {}
         self._messages = {}
         self._read = {}
+
+    async def restore(self, db, pid, codec):
+        """avatar/{chat,friends}.py:84/12 mark these three properties owner-only."""
+        blocked, recent, unread = await db.chat(store.snapshot, pid)
+        self._blocks = {pair for pair in self._blocks if pair[0] != pid}
+        self._blocks.update((pid, other) for other in blocked)
+        self.persistent = True
+        return dict(friends=dict(blacklist={codec.wire(k): self.hostnum for k in blocked},
+                                 chat_history=[codec.wire(k) for k in recent]),
+                    chat=dict(personal_unread={codec.wire(k): n for k, n in unread.items()}))
 
     def remember(self, pid):
         """Call on character activation, or with a trusted local character list."""
@@ -186,7 +198,8 @@ class Chat:
                     and math.dist(axis, point) <= NEARBY_RADIUS)
         return channel == 'world'
 
-    def submit(self, peers, session_id, data, codec, *, request_id=None, defer_world=False):
+    def submit(self, peers, session_id, data, codec, *, request_id=None, defer_world=False,
+               offline=None):
         """Accept only routing fields and text. No client metadata is copied."""
         if not isinstance(data, dict):
             return Result('invalid_request')
@@ -203,10 +216,10 @@ class Chat:
             except ValueError:
                 return Result('invalid_target')
         return self.send(peers, session_id, channel, data.get('msg'),
-                         target=target, request_id=request_id, defer_world=defer_world)
+                         target=target, request_id=request_id, defer_world=defer_world, offline=offline)
 
     def send(self, peers, session_id, channel, text, *, target=None, request_id=None,
-             defer_world=False):
+             defer_world=False, offline=None):
         try:
             sender = _sender(peers, session_id)
         except ValueError:
@@ -239,12 +252,15 @@ class Chat:
                 return Result('invalid_target')
             other = peers.get(target)
             if other is None:
-                return Result('offline' if target in self._known else 'unknown_target')
-            if other.pid != target or other.session_id == sender.session_id:
-                return Result('invalid_target')
-            if not self._allowed(pid, other, channel, sender.instance, axis):
-                return Result('blocked')
-            recipients = (sender, other)
+                if not self.persistent or offline is None or offline.pid != target:
+                    return Result('offline' if target in self._known else 'unknown_target')
+                recipients = (sender,)
+            else:
+                if other.pid != target or other.session_id == sender.session_id:
+                    return Result('invalid_target')
+                if not self._allowed(pid, other, channel, sender.instance, axis):
+                    return Result('blocked')
+                recipients = (sender, other)
         elif target is not None:
             return Result('invalid_target')
         else:
@@ -254,8 +270,11 @@ class Chat:
         if now - self._last.get((pid, channel), -math.inf) < self.interval:
             return Result('rate_limited')
         message = Message(next(self._numbers), channel, sender.profile,
-                          other.profile if other else None, text, int(time.time()),
+                          other.profile if other else offline, text, int(time.time()),
                           sender.instance, axis)
+        if channel == 'personal' and self.persistent:
+            # Do not expose an echo, unread marker or retry key before SQLite commits.
+            return Result('ok', message, recipients)
         if channel != 'world' or not defer_world:
             self.accept(message, request_id)
         if other:
@@ -327,19 +346,28 @@ class Chat:
         return self._fields(message, sender.pid, codec)
 
     def _fields(self, message, pid, codec):
-        sender = message.sender
+        data = self._body(message.sender, message.channel, message.text, codec)
+        if message.axis is not None:
+            data['axis'] = list(message.axis)
+        if message.target:
+            unread = pid == message.target.pid and (
+                message.number > self._read.get((pid, message.sender.pid), 0))
+            data.update(to_pid=codec.wire(message.target.pid), to_name=message.target.nickname,
+                        unread=int(unread), time=message.timestamp)
+        return data
+
+    def stored_fields(self, row, pid, codec):
+        sender = Profile(row['sender'], row['nickname'], row['level'], row['school'], row['body_type'])
+        return dict(self._body(sender, 'personal', row['body'], codec),
+                    time=row['sent_ms'] // 1000, to_pid=codec.wire(row['target']),
+                    to_name=row['to_name'], unread=row['unread'] if pid == row['target'] else 0)
+
+    def _body(self, sender, channel, text, codec):
         sender_id = codec.wire(sender.pid)
-        data = dict(c=message.channel, channel=message.channel, msg=message.text,
+        data = dict(c=channel, channel=channel, msg=text,
                     entity_id=sender_id, user_id=sender_id, nickname=sender.nickname,
                     school_id=sender.school, body_type=sender.body_type, level=sender.level,
                     sent_by_player=1, system=0, msg_type=NORMAL_MESSAGE)
         if self.hostnum is not None:
             data['hostnum'] = self.hostnum
-        if message.axis is not None:
-            data['axis'] = list(message.axis)
-        if message.target:
-            unread = pid == message.target.pid and (
-                message.number > self._read.get((pid, sender.pid), 0))
-            data.update(to_pid=codec.wire(message.target.pid), to_name=message.target.nickname,
-                        unread=int(unread))
         return data

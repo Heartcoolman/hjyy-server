@@ -58,20 +58,23 @@ def registrations(catalog, names):
     if set(members.by_name).intersection(rpc_router._INBOUND):
         raise ValueError('Overlapping server routes')
     inbound = rpc_router._INBOUND | dict(members.by_name)
-    missing, directions, differences = [], [], {}
+    from hjyy.services.chat_contract import INDIRECT
+    missing, directions, differences, wrapped = [], [], {}, []
     for name, route in sorted(inbound.items()):
         row = catalog.get(name)
-        if row is None:
+        if row is None and name in INDIRECT and route.arity == (2,) and not route.keywords:
+            wrapped.append(name)
+        elif row is None:
             missing.append(name)
         elif 'C2S' not in row.directions:
             directions.append(name)
-        elif set(row.sampled_arities) != {(n, 0) for n in route.arity}:
+        elif set(row.sampled_arities) != {(n, len(getattr(route, 'keywords', ()))) for n in route.arity}:
             differences[name] = dict(registered=list(route.arity),
                                      sampled=catalog.describe(name)['c2s_arities'])
     builtin = {name: catalog.get(name) for name in rpc_index._NAMES}
     labels = Counter('+'.join(entry.directions) for entry in builtin.values() if entry)
     return dict(inbound=len(inbound), avatar_members=len(members.by_name), routes_unchanged=True,
-                inbound_missing=missing, direction_mismatches=directions,
+                inbound_missing=missing, wrapped_calls=wrapped, direction_mismatches=directions,
                 sampled_arity_differences=differences, builtins=len(builtin),
                 builtin_directions=dict(labels), builtin_missing=sorted(
                     name for name, row in builtin.items() if row is None))

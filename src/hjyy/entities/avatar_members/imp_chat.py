@@ -1,4 +1,4 @@
-"""Chat bindings. Unsupported history formats stay out of Android traffic."""
+"""Chat bindings. Private storage belongs to the TW catalog world."""
 from hjyy.services import chat_gateway
 from hjyy.services.lab_chat import maybe_command
 from .registry import Method
@@ -22,6 +22,18 @@ async def chat(session, name, args):
 
 
 ROUTES = {
-    name: Method(chat, (count,), 'world' if name == 'chat_send_message' else 'simulator')
+    name: Method(chat, (count,), 'world' if name == 'chat_send_message' else 'personal')
     for name, count in chat_gateway.CHAT_METHODS.items()
 }
+
+# MiscService:72/95/132 passes callback= to net_rpc_helper.py:19. The proxy
+# replaces it with callback_id before imp_rpc_helper.py:30 sends the request.
+ROUTES.update({
+    'query_player_info': Method(chat, (0,), 'catalog', ('pid', 'hostnum', 'callback_id')),
+    'query_players_info': Method(chat, (0,), 'catalog', ('pids', 'hostnum', 'callback_id')),
+    'query_players_fields_info': Method(chat, (0,), 'catalog',
+                                        ('pids', 'hostnum', 'callback_id', 'fields')),
+    'friend_set_chat_history': Method(chat, (2,), 'catalog'),
+    'friend_add_blacklist': Method(chat, (2,), 'catalog'),
+    'friend_remove_blacklist': Method(chat, (1,), 'catalog'),
+})

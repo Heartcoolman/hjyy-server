@@ -8,6 +8,7 @@ import re
 from types import MappingProxyType
 
 from hjyy.protocol import rpc_index
+from hjyy.services.chat_contract import INDIRECT
 
 ROOT = Path(__file__).resolve().parent
 _MODULE = re.compile(r'imp_[a-z][a-z0-9_]{0,47}')
@@ -20,8 +21,8 @@ _RESERVED = {
                      'rpc_stop_run': ('base', 0)},
     'imp_actions': {'rpc_jump_state_change': ('travel', 3), 'jump_change_land_state': ('travel', 1),
                     'rpc_server_jump_cost_by_roll': ('travel', 0)},
-    'imp_chat': {'chat_send_message': ('world', 1), 'chat_get_personal_chat_history': ('simulator', 2),
-                 'chat_dec_personal_unread_num': ('simulator', 2)},
+    'imp_chat': {'chat_send_message': ('world', 1), 'chat_get_personal_chat_history': ('personal', 2),
+                 'chat_dec_personal_unread_num': ('personal', 2)},
 }
 
 
@@ -30,10 +31,16 @@ class Method:
     handler: Callable
     arity: tuple[int, ...]
     requires: str = 'world'
+    keywords: tuple[str, ...] = ()
+
+    @property
+    def signatures(self):
+        return {(n, len(self.keywords)) for n in self.arity}
 
     def enabled(self, *, world, travel, simulator, catalog=False):
         return self.requires == 'base' or world and (
             self.requires == 'world' or self.requires == 'travel' and travel
+            or self.requires == 'personal' and (simulator or catalog)
             or self.requires == 'simulator' and simulator or self.requires == 'catalog' and catalog)
 
 
@@ -61,7 +68,10 @@ def _read(path, name):
     for key, method in routes.items():
         if type(key) is not str or not _METHOD.fullmatch(key) or not isinstance(method, Method):
             raise ValueError('Invalid member declaration')
-        if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog')
+        if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog', 'personal')
+                or type(method.keywords) is not tuple
+                or not all(type(k) is str and _METHOD.fullmatch(k) for k in method.keywords)
+                or len(set(method.keywords)) != len(method.keywords)
                 or type(method.arity) is not tuple or not method.arity
                 or not all(type(n) is int and 0 <= n <= 64 for n in method.arity)
                 or len(set(method.arity)) != len(method.arity)
@@ -78,7 +88,8 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
     methods, indices = {}, {}
     for owner, routes in modules.items():
         for key, (gate, count) in _RESERVED.get(owner, {}).items():
-            if key not in routes or (routes[key].requires, routes[key].arity) != (gate, (count,)):
+            if (key not in routes or routes[key].keywords
+                    or (routes[key].requires, routes[key].arity) != (gate, (count,))):
                 raise ValueError('Missing or incompatible core method')
         for name, method in routes.items():
             index = rpc_index.calculate_rpc_index(name)
@@ -91,8 +102,13 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
                 raise ValueError('Ambiguous avatar method')
             if catalog is not None:
                 evidence = catalog.get(index)
-                if (evidence is None or evidence.name != name or 'C2S' not in evidence.directions
-                        or not all((count, 0) in evidence.sampled_arities for count in method.arity)):
+                if evidence is None and owner == 'imp_chat' and name in INDIRECT:
+                    valid = method.signatures == {(2, 0)} and method.requires == 'catalog'
+                else:
+                    valid = (evidence is not None and evidence.name == name
+                             and 'C2S' in evidence.directions
+                             and method.signatures.issubset(evidence.sampled_arities))
+                if not valid:
                     raise ValueError('No matching TW client call site')
             indices[index] = name
             methods[name] = method
