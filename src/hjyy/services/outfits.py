@@ -307,7 +307,15 @@ class Outfits:
         else:
             style = self.tw.rows['equip_views'][no]
             days = row.get('add_time_num')
-            _require(mode == 1 and style.get('is_independent') == 1 and positive(days),
+            # cloth_utility:924 skips is_show rows. Lines 1727–1732 only
+            # consult the shared clock for a sentinel of 1 plus is_independent.
+            # Direct weapon variants have neither. Their view_set grants no peers.
+            timed_weapon = (style['view_type'] == 4 and row.get('meshes') == no
+                            and not style.get('is_show') and not style.get('is_independent')
+                            and not any(k in style for k in ('show_time', 'vanish_time', 'channel',
+                                                            'if_upgrade', 'view_suit_id')))
+            _require(mode == 1 and positive(days)
+                     and (style.get('is_independent') == 1 or timed_weapon),
                      'unsupported_duration')
             end = now + days * 86400
         if item['wrap_count'] == 1:
