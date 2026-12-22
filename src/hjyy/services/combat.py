@@ -116,7 +116,8 @@ def avatar_death(hit=None):
     # state_die.enter and player_other/sync_die.die both deserialize
     # FushenDeadInfo before continuing. InfoBase indexes all three slots
     # even when baby_id is empty (no possession).
-    return [hit, False, [b'', b'', b'']]
+    # HitServer.parse_and_get_anim takes len(hit) even on a reconnect.
+    return [[] if hit is None else hit, False, [b'', b'', b'']]
 
 
 @dataclass

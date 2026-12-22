@@ -183,7 +183,7 @@ class Battle(WorldCase):
                              self.world.tw.get('monsters_show', 3061)['name'].encode())
             self.assertFalse(player.combat.effects)
             _, _, data = await self.event(again, 'sync_by_id', 10)
-            self.assertEqual(data[2], [None, 0, [b'', b'', b'']])
+            self.assertEqual(data[2], [[], 0, [b'', b'', b'']])
             await self.rpc(again, 'revive_nearest_place')
             before, _, data = await self.event(again, 'sync_by_id', 11)
             document = player.actor.properties.snapshot(View.STORE)
