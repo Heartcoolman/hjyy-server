@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=28, tables=91, rows=131160,
-                                      bytes=51397380, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=29, tables=92, rows=131161,
+                                      bytes=51397742, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 91)
+        self.assertEqual(len(rows), 73 + 92)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])

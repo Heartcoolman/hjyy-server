@@ -887,6 +887,17 @@
         "sha256": "c8525a7a740df52aca6cff15db2092d6bb7586fe191da2043f4f934887061f98",
         "file_sha256": "105392d2869315bfaeab4d58390b66dc86e9039a57602f48add0a02393890255"
       }
+    },
+    "tw-typed-juexue-items": {
+      "juexue_enhance_items": {
+        "source_ref": "HD/bin_table/index179#50",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 3,
+        "bytes": 362,
+        "sha256": "4849200bbeeb7cb3dc41045dd0dd2ec4423484fb9e92b8063fc60bcdfadb564a",
+        "file_sha256": "c7ccd784d71411d0d4b08bd0ee2dd287446fc30c18c053af227eb99f0631ad2c"
+      }
     }
   }
 }
