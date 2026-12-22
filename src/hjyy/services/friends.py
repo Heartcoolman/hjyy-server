@@ -134,7 +134,7 @@ async def _change(world, peers, owner, target, event, *, command=False):
     mine, theirs = [], []
     if event == c.REQUEST:
         mine.append(_event(c.REQUEST, dict(pid=other)))
-        theirs.append(_event(c.REQUESTED, dict(pid=me)))
+        theirs.append(_event(c.REQUESTED, dict(pid=me, nickname=result.people[pid]['nickname'])))
     elif event == c.ADD:
         mine.append(_event(c.ADD, chat_social.info(target, result.people[target], peers, app.codec)))
         theirs.append(_event(c.ADDED, chat_social.info(pid, result.people[pid], peers, app.codec)))
