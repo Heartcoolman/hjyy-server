@@ -35,6 +35,7 @@ COLLISION = ROOT / 'runtime/HJYY-Dev/tw-typed-collision'
 CHAMBER = ROOT / 'runtime/HJYY-Dev/tw-typed-chamber'
 STUFF_TYPES = ROOT / 'runtime/HJYY-Dev/tw-typed-stuff-types'
 EQUIPMENT_TEAM = ROOT / 'runtime/HJYY-Dev/tw-typed-equipment-team'
+STUFF_SUBTYPES = ROOT / 'runtime/HJYY-Dev/tw-typed-stuff-subtypes'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -48,9 +49,10 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                COLLISION: 1,
                CHAMBER: 6,
                STUFF_TYPES: 1,
-               EQUIPMENT_TEAM: 14}
+               EQUIPMENT_TEAM: 14,
+               STUFF_SUBTYPES: 1}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
-               STUFF_TYPES: ('int',)}
+               STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
