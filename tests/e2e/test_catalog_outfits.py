@@ -5,6 +5,7 @@ from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from scripts.emulator_report import world_report
+from tests.simulator.peer import catalog_views
 from tests.simulator.protocol import read_area_fields, read_prop
 from .world_case import WorldCase
 
@@ -49,7 +50,10 @@ class CatalogOutfits(WorldCase):
                 self.assertEqual(worn['175'], dict(ID=b'175', No=175))
                 await self.event(a, 2, type=1, No=[175], from_type=0)
                 public = dict(worn)
+                with self.assertRaises(AssertionError):
+                    catalog_views(public)
                 del public['has_views']
+                catalog_views(public)
                 self.assertEqual(await self.update(b), {'equip_views': public})
                 observer = peer.session.session_id
             await self.wait_empty()

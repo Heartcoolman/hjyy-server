@@ -20,6 +20,24 @@ def worn_views(views):
                 and all(type(v) is int and 0 <= v <= 255 for v in rgb), 'invalid dye')
 
 
+def catalog_views(equip):
+    slots, positions = equip.get('dress_views'), equip['dress_pos']
+    require(type(slots) is dict and type(positions) is dict, 'missing clothing maps')
+    ids = set()
+    for slot, number in slots.items():
+        require(type(slot) is str and slot.isdecimal() and type(number) is int and number > 0,
+                'invalid public clothing slot')
+        key = str(number)
+        require(key not in ids and equip.get(key) == {'ID': key.encode(), 'No': number},
+                'missing or repeated public clothing instance')
+        ids.add(key)
+    require(positions.keys() <= ids and all(v in (0, 1) for v in positions.values()),
+            'position disclosed for unworn clothing')
+    require(equip.keys() == ids | {'hide_weapon', 'dress_views', 'dress_pos'},
+            'unexpected wardrobe field')
+    return {'hide_weapon', 'dress_views', 'dress_pos'}
+
+
 def public_fields(items, *, initial):
     """Fail closed on unexpected paths. Return names only, never log the values."""
     fields = set()
@@ -39,16 +57,18 @@ def public_fields(items, *, initial):
             continue
         require(root in PUBLIC and type(leaves) is dict, 'unexpected peer property')
         permitted = PUBLIC[root]
-        if root == 'equip_views' and 'dress_views' in leaves:
+        if root == 'equip_views' and 'dress_pos' in leaves:
+            leaves = permitted = catalog_views(leaves)
+        elif root == 'equip_views' and 'dress_views' in leaves:
             worn_views(leaves['dress_views'])
             permitted = permitted | {'dress_views'}
-        require(leaves.keys() <= permitted, 'unexpected peer child')
+        require(set(leaves) <= permitted, 'unexpected peer child')
         for child in leaves:
             full = root + '.' + child
             require(full not in fields, 'duplicate peer property')
             fields.add(full)
     if initial:
-        require(fields - {'equip_views.dress_views'} ==
+        require(fields - {'equip_views.dress_views', 'equip_views.dress_pos'} ==
                 {'alive'} | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
     return sorted(fields)
