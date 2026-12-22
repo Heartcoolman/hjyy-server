@@ -1,82 +1,150 @@
-"""Local test grants for rows that actually belong to the task item table."""
+"""Owner-only local grants using the TW tables. See docs/tw_view_contract.md."""
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import ClassVar
 from uuid import uuid4
 
-from hjyy.sync.live import FieldError
+from hjyy.sync.live import FieldError, LIVE
 from .tables import TableError, positive
 
 BAG = 'task_stuffs_data'
+NORMAL_BAG = 'normal_stuffs_data'
+
+
+def item_entries(bag):
+    """Yield instance pairs, excluding only the declared bag capacity."""
+    return ((key, value) for key, value in bag.items() if key != 'capacity')
 
 
 @dataclass(frozen=True, slots=True)
-class TaskItems:
+class _Items:
     data: object
     slots: int
+    bag: ClassVar[str]
+    table: ClassVar[str]
+    config: ClassVar[int]
 
     @classmethod
     def load(cls, data):
-        row = data.get('bag_rule', 3)
-        if (not isinstance(row, Mapping) or not positive(row.get('initial_num'))
-                or not positive(row.get('num_cap')) or not row['initial_num'] <= row['num_cap'] <= 1000):
-            raise TableError('bag_rule', 3, reason='invalid_capacity')
-        # bag_rule.initial_num is the trial capacity, not a production entitlement.
+        row = data.get('stuff_config', cls.config)
+        if (not isinstance(row, Mapping) or not positive(row.get('no'))
+                or row['no'] != cls.config or not positive(row.get('initial_num'))
+                or ('num_cap' in row and (not positive(row['num_cap'])
+                                           or row['initial_num'] > row['num_cap']))):
+            raise TableError('stuff_config', cls.config, reason='invalid_capacity')
+        # Slot count is the initial capacity, with no expansion operation.
         return cls(data, row['initial_num'])
 
+    def _template(self, number):
+        if not positive(number):
+            raise TableError(self.table, reason='invalid_number')
+        row = self.data.get(self.table, number)
+        if (not isinstance(row, Mapping) or not positive(row.get('no')) or row['no'] != number
+                or not positive(row.get('wraplimit'))
+                or any(k in row and not positive(row[k])
+                       for k in ('carry_max_num', 'cycle_max_num'))):
+            raise TableError(self.table, number, reason='incomplete_item')
+        return row
+
     def limits(self, number):
-        row = self.data.get('task_stuffs', number)
-        fields = ('wraplimit', 'carry_max_num', 'cycle_max_num')
-        if not isinstance(row, Mapping) or not all(positive(row.get(k)) for k in fields):
-            raise TableError('task_stuffs', number, reason='incomplete_item')
-        # No reset schedule is known. Until one is verified we never reset
-        # the cycle counter, and there is no task item consumption endpoint.
-        return row['wraplimit'], min(row['carry_max_num'], row['cycle_max_num'])
+        """Per-stack and optional current holding limits. Neither is a cycle counter."""
+        row = self._template(number)
+        return row['wraplimit'], row.get('carry_max_num')
+
+    def initialize(self, state):
+        """Add capacity to a new or legacy bag without replacing existing instances."""
+        if type(state) is not dict:
+            raise FieldError((self.bag,), 'invalid_bag')
+        self.validate(state)
+        state.setdefault(self.bag, {}).setdefault('capacity', self.slots)
 
     def validate(self, state):
-        bag = state.get(BAG, {})
+        if not isinstance(state, Mapping):
+            raise FieldError((self.bag,), 'invalid_bag')
+        bag = state.get(self.bag, {})
+        if type(bag) is not dict:
+            raise FieldError((self.bag,), 'invalid_bag')
+        capacity = bag.get('capacity', self.slots)
+        if type(capacity) is not int or capacity != self.slots:
+            raise FieldError((self.bag, 'capacity'), 'invalid_capacity')
+        entries = dict(item_entries(bag))
+        if len(entries) > capacity:
+            raise FieldError((self.bag,), 'invalid_bag')
+        try:
+            LIVE.children[self.bag].validate(entries)
+        except ValueError:
+            raise FieldError((self.bag,), 'invalid_item') from None
         slots, totals = set(), {}
-        for iid, item in bag.items():
+        for iid, item in entries.items():
             if (type(iid) is not str or len(iid) != 24
                     or any(c not in '0123456789abcdef' for c in iid)
-                    or not isinstance(item, dict) or not positive(item.get('No'))):
-                raise FieldError((BAG,), 'invalid_item')
+                    or not positive(item.get('No'))):
+                raise FieldError((self.bag,), 'invalid_item')
             number = item['No']
             size, cap = self.limits(number)
             count, index = item.get('wrap_count'), item.get('index')
             if (not positive(index) or index > self.slots or index in slots
                     or not positive(count) or count > size):
-                raise FieldError((BAG,), 'invalid_stack')
+                raise FieldError((self.bag,), 'invalid_stack')
             slots.add(index)
             totals[number] = totals.get(number, 0) + count
-            if totals[number] > cap:
-                raise FieldError((BAG,), 'over_limit')
+            if cap is not None and totals[number] > cap:
+                raise FieldError((self.bag,), 'over_limit')
 
     def grant(self, state, number, amount):
-        if not positive(number) or not positive(amount):
-            raise FieldError((BAG,), 'invalid_grant')
-        size, cap = self.limits(number)
+        """Apply one local grant to a detached character state, or leave it untouched."""
+        if type(state) is not dict or not positive(number) or not positive(amount):
+            raise FieldError((self.bag,), 'invalid_grant')
+        row = self._template(number)
+        size, cap = row['wraplimit'], row.get('carry_max_num')
+        # No verified cycle epoch or reset schedule. Constrain a single local
+        # grant only. This path cannot be used as a task reward entitlement.
+        if 'cycle_max_num' in row and amount > row['cycle_max_num']:
+            raise FieldError((self.bag,), 'over_limit')
         self.validate(state)
-        bag = state.setdefault(BAG, {})
-        existing = [v for v in bag.values() if v['No'] == number]
-        if sum(v['wrap_count'] for v in existing) + amount > cap:
-            raise FieldError((BAG,), 'over_limit')
-        for stack in sorted(existing, key=lambda x: x['index']):
+        original = state.get(self.bag, {})
+        bag = {iid: item.copy() for iid, item in item_entries(original)}
+        existing = [item for item in bag.values() if item['No'] == number]
+        if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
+            raise FieldError((self.bag,), 'over_limit')
+        for stack in sorted(existing, key=lambda item: item['index']):
             extra = min(size - stack['wrap_count'], amount)
             stack['wrap_count'] += extra
             amount -= extra
+            if not amount:
+                break
+        if amount > (self.slots - len(bag)) * size:
+            raise FieldError((self.bag,), 'bag_full')
         used = {item['index'] for item in bag.values()}
+        # These keys and one-based slot numbers belong only to the local lab.
         for index in range(1, self.slots + 1):
             if not amount:
-                return
+                break
             if index in used:
                 continue
-            # A new, opaque local instance key. It is neither the template number
-            # nor the slot. Do not invent a normal inventory row or a clothing ID.
             iid = uuid4().hex[:24]
             if iid in bag:
-                raise FieldError((BAG,), 'instance_conflict')
+                raise FieldError((self.bag,), 'instance_conflict')
             count = min(amount, size)
-            bag[iid] = dict(No=number, wrap_count=count, index=index, remain_use_times=0)
+            bag[iid] = dict(No=number, wrap_count=count, index=index)
+            if self.bag == BAG:
+                bag[iid]['remain_use_times'] = 0
             amount -= count
-        if amount:
-            raise FieldError((BAG,), 'bag_full')
+        if 'capacity' in original:
+            bag = original | bag
+        self.validate({self.bag: bag})
+        state[self.bag] = bag
+
+
+class TaskItems(_Items):
+    __slots__ = ()
+    bag = BAG
+    table = 'task_stuffs'
+    config = 3
+
+
+class NormalItems(_Items):
+    __slots__ = ()
+    bag = NORMAL_BAG
+    table = 'stuff_items'
+    config = 2

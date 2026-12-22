@@ -29,8 +29,8 @@ class Config:
     travel_checks: bool = False
     chat_tariff: bool = False
     catalog_items: bool = False
-    world_table: Path = ROOT / 'data/world.json'
-    table_index: Path | None = None
+    # An explicit test fixture is only used by isolated historical regression tests.
+    world_table: Path | None = None
     tick_seconds: float = 0.1
 
     def __post_init__(self):
@@ -42,9 +42,8 @@ class Config:
             raise ValueError('World features require the world framework')
         if type(self.tick_seconds) not in (int, float) or not 0.01 <= self.tick_seconds <= 1:
             raise ValueError('Invalid world tick')
-        object.__setattr__(self, 'world_table', ROOT / self.world_table)
-        if self.table_index is not None:
-            object.__setattr__(self, 'table_index', ROOT / self.table_index)
+        if self.world_table is not None:
+            object.__setattr__(self, 'world_table', ROOT / self.world_table)
         if self.host != '127.0.0.1' or type(self.port) is not int or not 0 <= self.port <= 65535:
             raise ValueError('M0 only accepts IPv4 loopback')
         if self.id_format not in ('raw', 'base64'):
@@ -78,6 +77,10 @@ class Config:
     @classmethod
     def for_test(cls, tmpdir: Path):
         return cls.load(ROOT / 'config/test.toml', tmpdir)
+
+    @property
+    def exported_world(self):
+        return self.framework and (self.catalog_items or self.world_table is None)
 
     @property
     def database(self) -> Path:

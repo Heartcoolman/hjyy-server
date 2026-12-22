@@ -30,7 +30,8 @@ async def dispatch(session, method, payload):
     args, kwargs = decode_args(msg.param)
     if not name or member and not member.enabled(world=session.app.world is not None,
                                                   travel=session.app.config.travel_checks,
-                                                  simulator=session.is_simulator):
+                                                  simulator=session.is_simulator,
+                                                  catalog=session.app.config.catalog_items):
         session.unknown('entity', index, len(body), name or lookup(index), args, kwargs)
         return
     if kwargs or (msg.method.md5 and msg.method.md5 != name.encode()):

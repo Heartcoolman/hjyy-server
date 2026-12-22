@@ -48,7 +48,7 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(data, dict(c='world', channel='world', msg='@tp side',
                                         entity_id=self.a.pid, user_id=self.a.pid,
                                         nickname='棋手1', school_id=1, body_type=2, level=11,
-                                        sent_by_player=1,
+                                        sent_by_player=1, msg_type=1071,
                                         system=0))
             data['nickname'] = '只改一份'
         self.assertEqual(self.submit(request).status, 'ok')  # Local display ID is not a retry key.

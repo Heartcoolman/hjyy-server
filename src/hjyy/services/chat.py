@@ -5,7 +5,8 @@ from itertools import count
 import math
 import time
 
-MAX_CHARS = 99
+from .tw_data import TwData
+
 NEARBY_RADIUS = 40
 NORMAL_MESSAGE = 1071
 RETRY_WINDOW = 128
@@ -15,6 +16,10 @@ class TariffRejected(ValueError):
     """Expected refusal inside the property transaction, before it commits."""
 
 
+def wall_ms():
+    return time.time_ns() // 1_000_000
+
+
 def debit_world_chat(state, tariff):
     base = state['base']
     if base['level'] < tariff.minimum:
@@ -22,7 +27,11 @@ def debit_world_chat(state, tariff):
     cost = tariff.price(base['level'])
     if base.get('gold', 0) < cost:
         raise TariffRejected('insufficient_gold')
+    now = wall_ms()
+    if now < state.get('world_chat_ready_ms', 0):
+        raise TariffRejected('rate_limited')
     base['gold'] -= cost
+    state['world_chat_ready_ms'] = now + 1000 * tariff.cooldown(base['level'])
     return b'world_chat'
 
 
@@ -126,12 +135,17 @@ def _pair(a, b):
 
 class Chat:
     """Short-lived process data, keyed by permanent character IDs, not view GUIDs."""
-    def __init__(self, *, limit=MAX_CHARS, interval=0.0, history_limit=50, clock=time.monotonic):
-        if (type(limit) is not int or not 1 <= limit <= MAX_CHARS
+    def __init__(self, *, limits=None, limit=None, hostnum=None, interval=0.0,
+                 history_limit=50, clock=time.monotonic):
+        public, personal = TwData.load().chat_limits() if limits is None else limits
+        if (any(type(n) is not int or n < 1 for n in (public, personal))
+                or limit is not None and (type(limit) is not int or not 1 <= limit <= min(public, personal))
                 or type(history_limit) is not int or history_limit < 1
                 or type(interval) not in (int, float) or not 0 <= interval < math.inf):
             raise ValueError('invalid_chat_config')
-        self.limit, self.interval, self.history_limit = limit, interval, history_limit
+        self.limits = (public, personal) if limit is None else (limit, limit)
+        self.hostnum = hostnum
+        self.interval, self.history_limit = interval, history_limit
         self._clock = clock
         self._numbers = count(1)
         self._known = set()
@@ -206,7 +220,7 @@ class Chat:
         text = _text(text)
         if text is None or not text.strip() or not text.isprintable():
             return Result('invalid_text')
-        if len(text) > self.limit:
+        if len(text) > (self.limits[1] if channel == 'personal' else self.limits[0]):
             return Result('too_long')
         # The client's display ID is local to its UI. Only the caller can supply
         # an operation key that it knows will survive retry or reconnect.
@@ -318,7 +332,9 @@ class Chat:
         data = dict(c=message.channel, channel=message.channel, msg=message.text,
                     entity_id=sender_id, user_id=sender_id, nickname=sender.nickname,
                     school_id=sender.school, body_type=sender.body_type, level=sender.level,
-                    sent_by_player=1, system=0)
+                    sent_by_player=1, system=0, msg_type=NORMAL_MESSAGE)
+        if self.hostnum is not None:
+            data['hostnum'] = self.hostnum
         if message.axis is not None:
             data['axis'] = list(message.axis)
         if message.target:

@@ -12,7 +12,7 @@ from .movement import Limits, MoveError
 from .preview import load_models
 
 BUILD = '63.1.1.79'
-DEFAULT_TABLES = ROOT / 'data/world.json'
+DEFAULT_TABLES = ROOT / 'tests/fixtures/world.json'
 NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 
 
@@ -66,8 +66,6 @@ _CHECKS = {
     'items': dict(max_stack=positive),
 }
 _OPTIONAL = {
-    'world_chat': dict(minimum_level=lambda n: positive(n) and n <= 255, channel=positive,
-                       test_only=lambda v: v is True),
     'actions': dict(stamina=positive, test_only=lambda v: v is True),
     'visits': dict(home=positive, test_only=lambda v: v is True),
     'movement': dict(minimum=position, maximum=position, max_speed=_number,

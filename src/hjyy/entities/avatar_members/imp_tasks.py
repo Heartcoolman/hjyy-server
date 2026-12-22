@@ -1,0 +1,58 @@
+"""One observed TW task selection, owner-only. See docs/tw_contracts.md."""
+from uuid import uuid4
+
+from hjyy.services.chapter import CURRENT, TASKS, instance_key, tracking_change
+from hjyy.sync.schema import View
+from .registry import Method
+
+
+def _shape(value, tasks):
+    """Bounded types/relationships only. No strings, instance IDs or argument values."""
+    if type(value) is bytes:
+        if not value:
+            return 'empty_bytes'
+        key = instance_key(value)
+        if key in tasks:
+            return 'current' if key == tasks.get(CURRENT) else 'owner'
+        if len(value) == 1:
+            return 'single_byte'
+        return 'bytes_24' if len(value) == 24 else 'other_bytes'
+    if type(value) is int:
+        return 'int_zero' if value == 0 else 'int_other'
+    return type(value).__name__
+
+
+async def track(session, name, args):
+    world = session.app.world
+    guid = session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    async with player.lock:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME':
+            return
+        if player.pending:
+            session.app.gaps.record('task', name, 'transition', session=session)
+            return
+        props = player.actor.properties
+        tasks = props.snapshot(View.OWNER)[TASKS]
+        result, key = tracking_change(tasks, args[0])
+        if type(args[0]) is list and len(args[0]) == 2:
+            session.log('protocol', event='task_selection_shape',
+                        slots=[_shape(value, tasks) for value in args[0]])
+        if key is None:
+            session.app.gaps.record('task', name, result, session=session)
+            return
+        if result == 'track':
+            # The same character lock spans the previous-id check and commit.
+            def select(state):
+                state[TASKS][CURRENT] = key
+                return b'track'
+
+            receipt = await world.change_locked(player, uuid4().hex, select)
+            await session.app.db.delivered(receipt)
+        session.log('protocol', event='task_selection', result=result,
+                    template=tasks[key]['No'], revision=props.revision)
+
+
+ROUTES = {'rpc_change_current_task': Method(track, (1,), 'catalog')}

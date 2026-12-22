@@ -1,20 +1,12 @@
-"""Immutable, versioned lookup for documented TW fields and optional local exports."""
+"""Runtime lookup for the validated 63.1.1.79 export. Documentation samples are not loaded."""
 from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass
-import json
-from pathlib import Path
-import re
-from types import MappingProxyType
 
-from hjyy.config import ROOT
 from .preview import parse_models
-from .table_index import TableIndex, valid_key
-from .tables import BUILD, TableError, _freeze, positive, unique
-
-FACTS = ROOT / 'data/tw_facts.json'
-DOCUMENTS = frozenset(('M1_WORLD_AOI_SPEC.md', 'M2_GAMEPLAY_DATA_SPEC.md'))
-_PATH = re.compile(r'[a-z][a-z0-9_]*(?:/[a-z][a-z0-9_]*)*')
+from .table_index import valid_key
+from .tables import BUILD, TableError, positive
+from .tw_export import EXPORT, SUPPLEMENTS, TABLE_NAME, ExportRows
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,68 +16,37 @@ class ChatPrice:
     costs: tuple[int, ...]
     seconds: tuple[int, ...]
 
+    def band(self, level):
+        # TW Android showed the lower tariff starting at 11, then the shorter
+        # cooldown at 21. Only levels 3, 10, 11, 20 and 21 were sampled.
+        return min(bisect_left(self.levels, level), len(self.costs) - 1)
+
     def price(self, level):
-        # The local experiment uses inclusive upper bounds. Only amounts
-        # separately observed in the Android UI are considered confirmed.
-        return self.costs[min(bisect_left(self.levels, level), len(self.costs) - 1)]
+        return self.costs[self.band(level)]
+
+    def cooldown(self, level):
+        return self.seconds[self.band(level)]
 
 
 @dataclass(frozen=True, slots=True)
 class TwData:
     rows: Mapping
-    sources: Mapping
-    imports: Mapping
 
     @classmethod
-    def load(cls, *, facts=FACTS, index=None):
-        raw = json.loads(Path(facts).read_text(encoding='utf8'), object_pairs_hook=unique)
-        imports = TableIndex.load(index) if index else None
-        return cls.from_document(raw, imports=imports)
-
-    @classmethod
-    def from_document(cls, raw, *, imports=None):
-        if (type(raw) is not dict or raw.get('target_build') != BUILD
-                or type(raw.get('schema_version')) is not int or raw['schema_version'] != 1
-                or type(raw.get('facts')) is not list):
-            raise TableError('facts', reason='build')
-        rows, sources = {}, {}
-        for row in raw['facts']:
-            if type(row) is not dict or type(row.get('sample')) is not dict:
-                raise TableError('facts', reason='bad_row')
-            if row['sample'].get('kind') != 'tw_static' or row.get('key') is None:
-                continue
-            name, key = row.get('table'), row['key']
-            source = row.get('source')
-            if (row['sample'].get('build') != BUILD or type(name) is not str
-                    or not _PATH.fullmatch(name) or type(key) not in (str, int)
-                    or type(source) is not dict or source.get('file') not in DOCUMENTS
-                    or not positive(source.get('line')) or type(row.get('fields')) is not dict):
-                raise TableError('facts', reason='bad_source')
-            if (name, key) in sources:
-                raise TableError(name, key, reason='duplicate')
-            rows.setdefault(name, {})[key] = _freeze(row['fields'])
-            sources[name, key] = f"{source['file']}#{source['line']}"
-        # A real export supersedes the entire sample table. Do not synthesize
-        # missing rows or fields from another revision of the same table.
-        imported = imports.metadata if imports is not None else MappingProxyType({})
-        if imports is not None:
-            rows.update(imports.rows)
-        return cls(MappingProxyType({name: MappingProxyType(values)
-                                     for name, values in rows.items()}),
-                   MappingProxyType(sources), imported)
+    def load(cls, *, root=EXPORT):
+        extra = tuple(p for p in SUPPLEMENTS if p.exists()) if root == EXPORT else None
+        return cls(ExportRows(root, extra=extra))
 
     def get(self, table, key):
-        if type(table) is not str or not _PATH.fullmatch(table) or not valid_key(key):
-            raise TableError('facts', reason='invalid_lookup')
+        if type(table) is not str or not TABLE_NAME.fullmatch(table) or not valid_key(key):
+            raise TableError('export', reason='invalid_lookup')
         if table not in self.rows or key not in self.rows[table]:
             raise TableError(table, key if type(key) is int else None)
         return self.rows[table][key]
 
     def source(self, table, key):
         self.get(table, key)
-        if table in self.imports:
-            return self.imports[table]['source']
-        return self.sources[table, key]
+        return self.rows.source(table)
 
     def describe(self, table, key):
         """Report scalar numbers and column names without dumping strings or binary blobs."""
@@ -110,8 +71,18 @@ class TwData:
         except ValueError as exc:
             raise TableError('school_show', reason='invalid_models') from exc
 
-    def chat_price(self, policy):
-        channel = policy['channel']
+    def chat_limits(self):
+        table = 'chat_config_table'
+        row = self.get(table, 1)
+        if not isinstance(row, Mapping) or row.get('id') != 1:
+            raise TableError(table, 1, reason='bad_row')
+        lengths = (row.get('chat_word_limit_no'), row.get('friend_chat_word_limit'))
+        if not all(map(positive, lengths)):
+            raise TableError(table, 1, reason='invalid_limits')
+        return lengths
+
+    def chat_price(self):
+        channel = 3
         row = self.get('chat_channel_params', channel)
         if not isinstance(row, Mapping):
             raise TableError('chat_channel_params', channel, reason='bad_row')
@@ -122,4 +93,21 @@ class TwData:
                 or len(levels) != len(amounts) or len(amounts) != len(seconds)
                 or tuple(sorted(set(levels))) != levels):
             raise TableError('chat_channel_params', channel, reason='invalid_bands')
-        return ChatPrice(policy['minimum_level'], levels, amounts, seconds)
+        if not positive(row.get('lv_limit')) or row['lv_limit'] > 255:
+            raise TableError('chat_channel_params', channel, 'lv_limit', 'invalid_minimum')
+        return ChatPrice(row['lv_limit'], levels, amounts, seconds)
+
+    def level_start(self, level):
+        """Cumulative XP at the start of a normal level, before reincarnation."""
+        table = 'player_exp_level'
+        if not positive(level):
+            raise TableError(table, reason='invalid_level')
+        row = self.get(table, level)
+        total, required = row.get('total_need_exp'), row.get('need_exp')
+        if (row.get('level') != level or not positive(total) or not positive(required)
+                or total < required):
+            raise TableError(table, level, reason='invalid_experience')
+        previous = self.get(table, level - 1).get('total_need_exp') if level > 1 else 0
+        if type(previous) is not int or previous != total - required:
+            raise TableError(table, level, reason='inconsistent_experience')
+        return previous

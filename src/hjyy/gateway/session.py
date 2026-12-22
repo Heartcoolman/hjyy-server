@@ -56,11 +56,17 @@ class Session:
         self.unknown_counts[key] += 1
         count = self.unknown_counts[key]
         if count & (count - 1) == 0:  # 1, 2, 4, 8, ...
+            evidence = {}
+            if channel == 'entity' and self.app.config.catalog_items:
+                from hjyy.diagnostics.observations import observe
+                match = observe(self, index, name, args, kwargs)
+                if match is not None:
+                    evidence['observation'] = match
             self.log('unknown_rpc', channel=channel, entity_type=self.entity.kind,
                      rpc_index=index, rpc_index_hex=hex(index), rpc_name=name,
                      arguments=[type(arg).__name__ for arg in args[:32]],
                      positional_count=len(args), keyword_count=len(kwargs or {}),
-                     payload_size=length, occurrence_count=count)
+                     payload_size=length, occurrence_count=count, **evidence)
 
     async def run(self):
         self.log('sessions', event='connected')

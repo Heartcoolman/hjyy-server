@@ -1,0 +1,148 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "source": "bin_table",
+  "groups": {
+    "tw-typed-extra": {
+      "stuff_config": {
+        "source_ref": "HD/bin_table/index141#56",
+        "key_type": "int",
+        "row_count": 37,
+        "col_count": 8,
+        "bytes": 5383,
+        "sha256": "4ffb551c23503359daf3e0110bf5d504ad5b6d1ad33b2cc1782fd27187e6ffd0",
+        "file_sha256": "f02c2c67ce889468c0a24d053c1c3399b9d1319a10395573bf4992d07344d6b1"
+      },
+      "move_speed": {
+        "source_ref": "HD/bin_table/index10#12",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 11,
+        "bytes": 591,
+        "sha256": "1d6eacbe702f54e6a11cd511f6638fc51dc4c2a77652c108ad477cc42ae3f079",
+        "file_sha256": "646272b0014930f3252263674d560e85a821304e74b2c0ac315ed2d058f085cd"
+      },
+      "equip_views_keys": {
+        "source_ref": "HD/bin_table/index161#104",
+        "key_type": "int",
+        "row_count": 3306,
+        "col_count": 1,
+        "bytes": 177361,
+        "sha256": "709b54a63666e8879093f53abdacd69ff506f05df714463003f11356f8ec2404",
+        "file_sha256": "2e7ab50f245df9211697094cdb25865c43289dbcf3e25cec4b629bd1cdc22f79"
+      },
+      "equip_view_change_data": {
+        "source_ref": "HD/bin_table/index155#188",
+        "key_type": "int",
+        "row_count": 1519,
+        "col_count": 45,
+        "bytes": 1508348,
+        "sha256": "30201488af88a7d61bc4e301b51cedb8c22eb8d9f1f0c6502daa1f1ab872ea02",
+        "file_sha256": "65a43362e5307c7f8a0f0a67747508668185e2287dd101b8dbd7155ea1ab436d"
+      }
+    },
+    "tw-typed-opening": {
+      "gameplay_opening_btn_rule": {
+        "source_ref": "HD/bin_table/index173#118",
+        "key_type": "str",
+        "row_count": 71,
+        "col_count": 16,
+        "bytes": 12914,
+        "sha256": "52713584a1cfcdbe04597d4a71126682dc4c2504f416b1fdadab689c06daa6e6",
+        "file_sha256": "c1e57aa9402a47ceb19022e17c0a1be1452e124fdae6c7dde25b5d9079f286ae"
+      },
+      "gameplay_opening_rule": {
+        "source_ref": "HD/bin_table/index86#36",
+        "key_type": "int",
+        "row_count": 125,
+        "col_count": 16,
+        "bytes": 20605,
+        "sha256": "75b33ff6bf2695bc27bcb3e448600be2b71c901c9b2149d6b529551608305000",
+        "file_sha256": "35918f77d0db1b5a244a1d08187512ddca7387b15e25490a5ee38b203017ed99"
+      },
+      "unlock_buttons": {
+        "source_ref": "HD/bin_table/index57#142",
+        "key_type": "str",
+        "row_count": 25,
+        "col_count": 5,
+        "bytes": 3129,
+        "sha256": "8472a4739cfaea267cb1e981ea53916baf8412e7a6aa383b4ee78ec813487309",
+        "file_sha256": "be98f333d806edfad7f4b9773c820e199fa0e96d934a930dac6d8f64e02a92a6"
+      },
+      "unlock_buttons_data": {
+        "source_ref": "HD/bin_table/index68#76",
+        "key_type": "int",
+        "row_count": 25,
+        "col_count": 5,
+        "bytes": 2459,
+        "sha256": "7a95e2825afc6342ce95328d5ec844fa4649c418926b88f389ef85b92e55bed9",
+        "file_sha256": "1bbe6b314af1914f9c4149bb3261933590d795ccac1ea09b7914d0693a7f8f03"
+      },
+      "function_button_config": {
+        "source_ref": "HD/bin_table/index181#104",
+        "key_type": "int",
+        "row_count": 37,
+        "col_count": 20,
+        "bytes": 9425,
+        "sha256": "870e0c1ad2bdd7abdbbf96ed42d71f955166e726d6a8c5c03c49c984d6d125ef",
+        "file_sha256": "891986a8a20954cad8902e3b58959a55f7a7b7018db4f7dd0d17bfac5bce7823"
+      }
+    },
+    "tw-typed-stuffs": {
+      "stuff_mp_hp_food": {
+        "source_ref": "HD/bin_table/index75#24",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 2,
+        "bytes": 656,
+        "sha256": "2c7def506a949f3cdfe3ae5da60a4272793ab911a93aa4755c04e5d3b772cdb9",
+        "file_sha256": "1435f9e43903a0684f81e97f5654f925149c01fbd649051839ac4290171f486b"
+      },
+      "stuff_classify_config": {
+        "source_ref": "HD/bin_table/index142#30",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 6,
+        "bytes": 2587,
+        "sha256": "7430692ff71eeefa10963e5e0d226296db4f26b1f16315615d6bc3416360318a",
+        "file_sha256": "b76478fb83c16f3140e8f6c78520d8518a31490ef87e71ccbb23001b7e643435"
+      },
+      "stuff_classify_type": {
+        "source_ref": "HD/bin_table/index133#128",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 2,
+        "bytes": 615,
+        "sha256": "c8898407e58a3b4412c89bd977d97bd6d6f9eed9ac4077a24236f7d78f427c16",
+        "file_sha256": "0be983c27d4289a3b27666d7f6a56744d479632c7287b69a58ca00534e9f0802"
+      },
+      "stuff_classify_subtype": {
+        "source_ref": "HD/bin_table/index51#180",
+        "key_type": "str",
+        "row_count": 33,
+        "col_count": 2,
+        "bytes": 2870,
+        "sha256": "84b09a9b93e687fd7a3ba6dbc82529cd715e513b1ab858242a216ac17ee7be0a",
+        "file_sha256": "8635b86803fecfdbc20b279aa68086b26f126bafada8bb67d9af6793471ae4f2"
+      },
+      "stuff_subtype_name": {
+        "source_ref": "HD/bin_table/index49#106",
+        "key_type": "int",
+        "row_count": 179,
+        "col_count": 2,
+        "bytes": 15706,
+        "sha256": "8da2c42f5c336992ef36d99fe5d8adc0816d45057ca22ea8f66923941428b81b",
+        "file_sha256": "27a6fe6af8c023c5073e82389b8801c196bc899a5d0124a0afcea0f6bbd26438"
+      },
+      "stuff_button_config": {
+        "source_ref": "HD/bin_table/index97#120",
+        "key_type": "int",
+        "row_count": 1806,
+        "col_count": 21,
+        "bytes": 378133,
+        "sha256": "693402d11e2e1703bec5b5c0dc641a005f67be42b49bfc2edfcf6274cf08957e",
+        "file_sha256": "63c628b85357cea1c007a99e40c6488d3461c0d2ed10e1933301f9d0ed6774c4"
+      }
+    }
+  }
+}

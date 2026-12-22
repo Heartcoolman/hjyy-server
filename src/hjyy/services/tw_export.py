@@ -1,0 +1,194 @@
+"""Read the user's typed export in place. No access to packages or client code."""
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+import re
+from types import MappingProxyType
+
+from hjyy.config import ROOT
+from .tables import BUILD, TableError, unique
+from .tw_table_loader import load_table_with_meta
+
+EXPORT = ROOT.parent / 'hjyy-server-research' / 'exported_tw_data'
+EXTRA = ROOT / 'runtime/HJYY-Dev/tw-typed-extra'
+OPENING = ROOT / 'runtime/HJYY-Dev/tw-typed-opening'
+STUFFS = ROOT / 'runtime/HJYY-Dev/tw-typed-stuffs'
+SUPPLEMENTS = (EXTRA, OPENING, STUFFS)
+SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
+TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    name: str
+    path: Path
+    rows: int
+    source: str
+    digest: str
+    size: int
+    stamp: tuple
+    source_ref: str | None = None
+    key_type: str | None = None
+    col_count: int | None = None
+
+
+def _stamp(file):
+    st = file.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _integer(n):
+    return type(n) is int and n >= 0
+
+
+def supplement_lock():
+    """Read only the reviewed metadata. Store neither table contents nor archive paths."""
+    if SUPPLEMENT_LOCK.resolve() != SUPPLEMENT_LOCK:
+        raise TableError('supplements', reason='redirected_lock')
+    doc = json.loads(SUPPLEMENT_LOCK.read_bytes(), object_pairs_hook=unique)
+    groups = doc.get('groups') if type(doc) is dict else None
+    if (type(groups) is not dict or doc.get('build') != BUILD or doc.get('encoding') != 'typed'
+            or doc.get('source') != 'bin_table' or set(groups) != {p.name for p in SUPPLEMENTS}):
+        raise TableError('supplements', reason='invalid_lock')
+    seen = set()
+    for folder, count in zip(SUPPLEMENTS, (4, 5, 6), strict=True):
+        members = groups[folder.name]
+        if type(members) is not dict or len(members) != count:
+            raise TableError(folder.name, reason='invalid_group')
+        for name, item in members.items():
+            if name in seen:
+                raise TableError(name, reason='duplicate_table_source')
+            if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
+                    or item.get('key_type') not in ('str', 'int')
+                    or type(item.get('source_ref')) is not str
+                    or not re.fullmatch(r'HD/bin_table/index[0-9]+#[0-9]+', item['source_ref'])
+                    or not all(_integer(item.get(k)) for k in ('bytes', 'row_count', 'col_count'))
+                    or not all(type(item.get(k)) is str and re.fullmatch('[0-9a-f]{64}', item[k])
+                               for k in ('sha256', 'file_sha256'))):
+                raise TableError(name, reason='invalid_lock')
+            seen.add(name)
+    return groups
+
+
+def files(root, *, locked=None):
+    if locked is not None and Path(root).resolve() != Path(root).absolute():
+        raise TableError('supplements', reason='redirected_directory')
+    root = Path(root).resolve(strict=True)
+    manifest = root / 'exported_tables_manifest.json'
+    if locked is not None and manifest.is_symlink():
+        raise TableError('supplements', reason='redirected_manifest')
+    catalog = json.loads(manifest.read_bytes(), object_pairs_hook=unique)
+    if (not isinstance(catalog, dict) or catalog.get('build') != BUILD
+            or catalog.get('encoding') != 'typed' or catalog.get('failed_count') != 0
+            or not isinstance(catalog.get('exported'), list) or not catalog['exported']):
+        raise TableError('manifest', reason='build')
+    entries = {}
+    for item in catalog['exported']:
+        name = item.get('table') if type(item) is dict else None
+        if (type(name) is not str or not TABLE_NAME.fullmatch(name) or name in entries
+                or item.get('file') != f'tables/{name}.json'
+                or not _integer(item.get('row_count')) or not _integer(item.get('bytes'))
+                or type(item.get('source')) is not str or type(item.get('sha256')) is not str
+                or not re.fullmatch('[0-9a-f]{64}', item['sha256'])):
+            raise TableError('manifest', reason='invalid_entry')
+        file = root / item['file']
+        if file.resolve() != file or not file.is_file() or file.stat().st_size != item['bytes']:
+            raise TableError(name, reason='file_mismatch')
+        stamp = _stamp(file)
+        expected = {}
+        if locked is not None:
+            expected = locked.get(name)
+            if (expected is None or item['source'] != 'bin_table'
+                    or not _integer(item.get('col_count'))
+                    or item.get('key_types') != [expected['key_type']]
+                    or any(item.get(k) != expected[k]
+                           for k in ('bytes', 'row_count', 'col_count', 'sha256'))):
+                raise TableError(name, reason='supplement_mismatch')
+            if (hashlib.sha256(file.read_bytes()).hexdigest() != expected['file_sha256']
+                    or _stamp(file) != stamp):
+                raise TableError(name, reason='file_checksum')
+        entries[name] = Entry(name, file, item['row_count'], item['source'], item['sha256'],
+                              item['bytes'], stamp, expected.get('source_ref'),
+                              expected.get('key_type'), expected.get('col_count'))
+    if locked is not None and entries.keys() != locked.keys():
+        raise TableError(root.name, reason='incomplete_group')
+    if (len(entries) != catalog.get('exported_count')
+            or sum(e.rows for e in entries.values()) != catalog.get('total_rows')
+            or sum(e.size for e in entries.values()) != catalog.get('total_bytes')):
+        raise TableError('manifest', reason='totals')
+    return MappingProxyType(entries)
+
+
+def _checked(entry):
+    if _stamp(entry.path) != entry.stamp:
+        raise TableError(entry.name, reason='export_changed')
+    # The manifest hashes the sorted, compact UTF-8 rows, not the JSON file.
+    doc = json.loads(entry.path.read_bytes(), object_pairs_hook=unique)
+    if type(doc) is not dict or type(doc.get('rows')) is not list:
+        raise TableError(entry.name, reason='rows')
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(',', ':'),
+                               allow_nan=False)
+    digest = hashlib.sha256(encoder.encode(doc['rows']).encode('utf8')).hexdigest()
+    del doc
+    if digest != entry.digest:
+        raise TableError(entry.name, reason='row_checksum')
+    meta, rows = load_table_with_meta(entry.path, expected_build=BUILD)
+    if entry.source_ref is not None and (meta.get('source_ref') != entry.source_ref
+                                         or meta.get('key_types') != [entry.key_type]
+                                         or len(meta.get('columns', ())) != entry.col_count):
+        raise TableError(entry.name, reason='source_metadata')
+    if (meta.get('encoding') != 'typed' or meta.get('table') != entry.name
+            or meta.get('row_count') != entry.rows or len(rows) != entry.rows
+            or meta.get('sha256') != digest or meta.get('source') != entry.source
+            or _stamp(entry.path) != entry.stamp):
+        raise TableError(entry.name, reason='metadata')
+    return rows
+
+
+_cached = lru_cache(maxsize=20)(_checked)
+
+
+def catalog_files(root=EXPORT, *, extra=None):
+    """Only the reviewed supplement directories may extend the original export."""
+    entries = dict(files(root))
+    folders = extra if isinstance(extra, (tuple, list)) else (() if extra is None else (extra,))
+    groups = supplement_lock() if folders else {}
+    for folder in folders:
+        folder = Path(folder).absolute()
+        if folder == Path(root).absolute():
+            raise TableError(min(entries), reason='duplicate_table_source')
+        if folder not in SUPPLEMENTS:
+            raise TableError('supplements', reason='unexpected_directory')
+        additional = files(folder, locked=groups[folder.name])
+        duplicate = entries.keys() & additional.keys()
+        if duplicate:
+            raise TableError(min(duplicate), reason='duplicate_table_source')
+        entries.update(additional)
+    return MappingProxyType(entries)
+
+
+class ExportRows(Mapping):
+    """One generation of a manifest. Eager file checks, lazy immutable table bodies."""
+    def __init__(self, root=EXPORT, *, extra=None):
+        self.entries = catalog_files(root, extra=extra)
+        self._loaded = {}
+
+    def __iter__(self):
+        return iter(self.entries)
+
+    def __len__(self):
+        return len(self.entries)
+
+    def __contains__(self, key):
+        return key in self.entries
+
+    def __getitem__(self, key):
+        if key not in self._loaded:
+            self._loaded[key] = _cached(self.entries[key])
+        return self._loaded[key]
+
+    def source(self, name):
+        return self.entries[name].path.name

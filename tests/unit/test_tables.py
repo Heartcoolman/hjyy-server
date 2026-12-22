@@ -5,7 +5,7 @@ import unittest
 
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.services.tables import DEFAULT_TABLES, TableError, Tables
-from scripts.build_rpc_catalog import from_listing, from_source, observed
+from scripts.build_rpc_catalog import EXPORT, _indices, catalog
 from scripts.import_table import build, publish
 
 
@@ -74,31 +74,26 @@ class Catalog(unittest.TestCase):
             with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(TableError):
                 self.write(change)
 
-    def test_rpc_catalog_uses_only_declared_call_sites(self):
-        text = """@rpc_method()
-def one():
-    obj.server.two()
-    obj.call_server("three")
-    unrelated()
-"""
-        self.assertEqual(set(from_source(text)), {'one', 'two', 'three'})
-        self.assertEqual(list(from_listing("LOAD_ATTR 1 ('call_server')\nLOAD_CONST 3 ('two')")), ['two'])
-        for names in [['x', 'x'], ['invalid/path'], ['x', 4]]:
-            self.path.write_text(json.dumps({'build': '63.1.1.79', 'names': names}))
+    def test_compat_names_match_real_export_and_reject_malformed_entries(self):
+        names = load_rpc_names(EXPORT / 'rpc_names_compat.json')
+        full = catalog()
+        self.assertEqual(full['names'], sorted(names.values()))
+        first = full['names'][0]
+        for invalid in ([first, first], [first + '/'], [first, None]):
+            self.path.write_text(json.dumps(dict(build=full['build'], names=invalid)))
             with self.assertRaises(ValueError):
                 load_rpc_names(self.path)
 
-    def test_observed_catalog_filters_unrelated_and_unmatched_names(self):
-        trace = self.path.with_suffix('.trace')
-        trace.write_text('1.00 api check_version\n1.50 api sdk_login\n1.60 api private_value\n'
-                         '2.00 api name(arg)\n3.00 debug other\n')
-        self.path.write_text(''.join(json.dumps(dict(channel=channel, rpc_index=index,
-                              session_id=session)) + '\n' for channel, index, session in (
-                              ('entity', 1980210437, 'a'*32), ('entity', 459960528, 'b'*32),
-                              ('gate', 459960528, 'a'*32))))
-        self.assertEqual(observed(trace, self.path, 'a'*32), {'check_version'})
-        with self.assertRaises(ValueError):
-            observed(trace, self.path, 'short')
+    def test_observation_filter_preserves_only_entity_indices_for_the_requested_session(self):
+        exported = load_rpc_names(EXPORT / 'rpc_names_compat.json')
+        methods = {name: i for i, name in exported.items()}
+        check, login = methods['check_version'], methods['sdk_login']
+        rows = [('entity', check, 'a'), ('entity', login, 'b'), ('gate', login, 'a')]
+        self.path.write_text(''.join(json.dumps(dict(channel=kind, rpc_index=index,
+                                    session_id=session)) + '\n' for kind, index, session in rows))
+        self.assertEqual(list(_indices(self.path)), [check, login])
+        self.assertEqual(list(_indices(self.path, 'a')), [check])
+        self.assertEqual(list(_indices(self.path, 'b')), [login])
 
     def test_json_and_literal_table_ingestion_without_overwriting(self):
         self.path.write_text('{"77":{"name":"test","max_stack":9}}')

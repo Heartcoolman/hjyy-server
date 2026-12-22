@@ -119,6 +119,6 @@ if __name__ == '__main__':
     mode.add_argument('--pair', action='store_true', help='使用独立的双人实验库，开启玩家互见')
     mode.add_argument('--travel', action='store_true', help='在独立数据库里验证同图定位和移动速度')
     mode.add_argument('--tour', action='store_true', help='从定位服复制独立存档，整批验证双人游玩')
-    mode.add_argument('--catalog', action='store_true', help='从双人综合实验库再复制一份，验证台服任务物品')
+    mode.add_argument('--catalog', action='store_true', help='独立双人实验库，使用台服实表验证物品、聊天、场景和任务')
     options = parser.parse_args()
     asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog))

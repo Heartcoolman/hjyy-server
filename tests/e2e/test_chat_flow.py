@@ -32,6 +32,7 @@ class ChatFlow(WorldCase):
         self.assertEqual((data['nickname'], data['level'], data['school_id'], data['body_type']),
                          (own['nickname'], own['level'], own['school'], own['body_type']))
         self.assertEqual((data['sent_by_player'], data['system']), (1, 0))
+        self.assertEqual((data['msg_type'], data['hostnum']), (1071, self.config.server_id))
         self.assertFalse({'request_id', 'appearance', 'account', 'password', 'face_info'} & data.keys())
         return data
 
@@ -59,7 +60,8 @@ class ChatFlow(WorldCase):
             # Sending text that resembles a local console command has no side effects.
             text = '@lv 57'
             await self.send(a, text, request_id='one', entity_id=b.entity.id, nickname='假名字',
-                            level=88, system=1, face_info='anything', user_id=c.entity.id)
+                            level=88, system=1, face_info='anything', user_id=c.entity.id,
+                            hostnum='not-an-authoritative-server-number')
             for recipient in (a, b, c):
                 await self.receive(recipient, a, text)
             self.assertEqual(self.world.players[a.entity.guid].session.char.level, 1)

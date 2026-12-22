@@ -1,5 +1,7 @@
 # M1d.03 和 M1d.04 跨图往返与失败恢复
 
+本页保留早期离线实验的复现记录。旧场景和衣柜只在独立回归测试中使用。当前实验服以[台服归档字段和验证边界](tw_contracts.md)为准。
+
 2026 年 12 月 22 日，两台离线安卓模拟器在玄沙舵（74）和第二张地图（2104）之间完成了分开、重逢、移动、返程和中途退出重登。此功能通过 Mac 本地终端触发。还没有接入地图界面、传送点交互、费用或副本玩法。
 
 [在第二张地图同屏，华山视角](../runtime/HJYY-Dev/checks/m1d-visit/shots/18-both-move-a.png) · [云梦视角](../runtime/HJYY-Dev/checks/m1d-visit/shots/18-both-move-b.png) · [回到玄沙舵](../runtime/HJYY-Dev/checks/m1d-visit/shots/15-return-a.png) · [九次连接的核对结果](../runtime/HJYY-Dev/checks/m1d-visit/visit-verification.json)
@@ -29,7 +31,7 @@
 
 ## 数据和保护措施
 
-- [场景表](../data/world.json)只登记 74 与 2104 的往返。2104 使用本地研究资料中的一处可站立样本，不代表正式入口或整张地图。两张测试区的水平范围相互分离。当前的位置消息没有经过验证的地图序号，同一地图同一点的延迟消息仍有可能无法区分。
+- [场景表](../tests/fixtures/world.json)只登记 74 与 2104 的往返。2104 使用本地研究资料中的一处可站立样本，不代表正式入口或整张地图。两张测试区的水平范围相互分离。当前的位置消息没有经过验证的地图序号，同一地图同一点的延迟消息仍有可能无法区分。
 - [切图服务](../src/hjyy/services/visits.py)先清理当前角色的视野，给新场景分配独立的视野版本。保留本人的属性订阅。临时地图只使用角色位置副本。定时保存和退出使用常驻地图的最后位置。
 - [落地判定](../src/hjyy/entities/player_avatar.py)需要明确的水平坐标和朝向。位置与目标相差不超过 0.5 个单位，朝向偏差不超过 0.05 弧度。加载完成只能提示补发。通知里的坐标不会修改预定落点。超时时只自动返程一次。返程也未确认时保留原存档并等待有效位置，不反复切图。
 - [控制台](../runtime/HJYY-Dev/checks/m1d-visit/commands.jsonl)拒绝了地图 999 和等待落地期间的同图定位。定位实验库的 `sync_state` 表与测试前逐行相同。[重登后的存档](../runtime/HJYY-Dev/checks/m1d-visit/db-a-round.json)和[最后的存档](../runtime/HJYY-Dev/checks/m1d-visit/db-a-retry.json)均通过 SQLite 完整性检查。

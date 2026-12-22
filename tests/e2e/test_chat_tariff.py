@@ -16,6 +16,8 @@ class ChatTariff(WorldCase):
         super().setUp()
         self.assertFalse(self.config.chat_tariff)
         self.config = replace(self.config, chat_tariff=True)
+        self.now = 1_800_000_000_000
+        self.enterContext(patch('hjyy.services.chat.wall_ms', side_effect=lambda: self.now))
 
     def attach(self, server):
         super().attach(server)
@@ -72,7 +74,8 @@ class ChatTariff(WorldCase):
     async def paid(self, owner, peer, key, remaining, text='问路'):
         before = await self.revision(owner)
         peer_before = await self.revision(peer)
-        self.assertEqual(owner.properties['base']['gold'], remaining + 2000)
+        price = self.world.chat_tariff.price(owner.properties['base']['level'])
+        self.assertEqual(owner.properties['base']['gold'], remaining + price)
         await self.send(owner, key, text)
         # The chat reply and the ordinary property tick are scheduled independently.
         packets = {}
@@ -171,6 +174,9 @@ class ChatTariff(WorldCase):
                 await self.pair(a, b)
                 self.assertEqual((a.entity.id, a.properties['base']['gold']), (pid, 2000))
                 await self.rejected(a, b, 'retained', 'duplicate')
+                self.assertNotIn('world_chat_ready_ms', a.properties)
+                await self.rejected(a, b, 'fresh', 'rate_limited')
+                self.now += 60000
                 await self.paid(a, b, 'fresh', 0)
             await self.wait_empty()
 
@@ -193,6 +199,7 @@ class ChatTariff(WorldCase):
                 await self.pair(a, b)
                 await self.fixture(a, b, level=3, gold=4000)
                 await self.paid(a, b, 42, 2000)
+                self.now += 60000
                 await self.paid(a, b, '42', 0)
             await self.wait_empty()
         async with Server(self.config) as server:
@@ -210,8 +217,25 @@ class ChatTariff(WorldCase):
             await self.pair(a, b)
             await self.fixture(a, b, level=3, gold=4000)
             await self.paid(a, b, None, 2000)
+            await self.rejected(a, b, None, 'rate_limited')
+            self.now += 60000
             await self.paid(a, b, None, 0)
             await self.rejected(a, b, None, 'insufficient_gold')
+        await self.wait_empty()
+
+    async def test_exported_cooldown_and_price_by_level_just_before_and_at_expiry(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            await self.pair(a, b)
+            for level, fee, seconds in ((3, 2000, 60), (11, 1000, 45), (21, 1000, 30)):
+                with self.subTest(level=level):
+                    await self.fixture(a, b, level=level, gold=fee * 2)
+                    await self.paid(a, b, f'first-{level}', fee)
+                    self.now += seconds * 1000 - 1
+                    await self.rejected(a, b, f'again-{level}', 'rate_limited')
+                    self.now += 1
+                    await self.paid(a, b, f'again-{level}', 0)
+                    self.now += seconds * 1000
         await self.wait_empty()
 
     async def test_storage_failure_neither_broadcasts_nor_claims_request_id(self):

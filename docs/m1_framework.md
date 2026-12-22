@@ -1,5 +1,7 @@
 # M1 场景实验服与第一个 NPC
 
+本页保留早期离线实验的复现记录。旧场景和衣柜只在独立回归测试中使用。当前实验服以[台服归档字段和验证边界](tw_contracts.md)为准。
+
 这里记录单人首次实测。后续的[双安卓实测](m1c_pair.md)使用独立副本，已验证玩家互见、武器显隐、移动和重登。
 
 2026 年 12 月 22 日，在这台 Mac 的离线 HJYY-Dev 模拟器上，用台服开发客户端进了玄沙舵。角色身旁能看到一位红衣 NPC。用摇杆走远，她会消失，返回时只出现一次。把等级从 1 改成 2，生命值从 100 改成 42，界面在游戏中更新。重启服务端和游戏后仍是 2 级、42 点血。测试结束已恢复为 1 级满血。
@@ -73,7 +75,7 @@ python3 -B scripts/emulator_report.py --m1
 
 ## 从表到画面
 
-[world.json](../data/world.json) 保存构建版本、场景入口、进入半径 8、退出半径 11、模板、放置点和测试物品。[门派模型表](../data/tw_school_models.json)确认选角预览的体型组合。[Tables](../src/hjyy/services/tables.py)按表名和正整数主键建立只读索引。已声明的表会检查字段、重复编号和引用关系。扩展表的业务字段需要另加校验规则。
+[world.json](../tests/fixtures/world.json) 保存构建版本、场景入口、进入半径 8、退出半径 11、模板、放置点和测试物品。[门派模型表](../data/tw_school_models.json)确认选角预览的体型组合。[Tables](../src/hjyy/services/tables.py)按表名和正整数主键建立只读索引。已声明的表会检查字段、重复编号和引用关系。扩展表的业务字段需要另加校验规则。
 
 - 图 74 的原放置点 1 使用模板 315038。开发副本确认创建和移除，但画面不够清晰，保留为手动样本。
 - 放置点 2 是借用模板 324023 的[酒坛对照样本](../runtime/HJYY-Dev/checks/m1-framework/shots/18-template-b.png)，默认关闭。
@@ -85,16 +87,9 @@ python3 -B scripts/emulator_report.py --m1
 
 `@reload tables` 会先完整校验候选表，再更新场景。配置未变的自动放置点保留原对象，已关闭的自动放置点会退出。手动放置的对象若要改表，先将它移除。`@reload training` 只重新加载服务端自有的训练模块，检查处理函数后再切换。两者校验失败时保留原版本。
 
-## 导入新表
+## 新表的来源
 
-[导表工具](../scripts/import_table.py)接收 JSON 行列表、以编号为键的 JSON 对象，或只含一条 `table = {...}` 赋值的 Python 文本。它只读字面量，不运行输入脚本。输入的行需要符合目标表结构。这里只导入已经整理好的本地数据，未批量转导客户端资源。
-
-例如可用 `table = {101: {"npc": 15147, "text": "本地对话样例"}}` 作为 `dialog.py` 的内容。下面第一条只验证。第二条生成含有新表的候选配置文件，遇到已存在的文件会退出。确认后才将需要的表放入 `data/world.json` 并重载。导表不会自动启用对话业务。
-
-~~~sh
-python3 -B scripts/import_table.py dialogs dialog.py
-python3 -B scripts/import_table.py dialogs dialog.py --out world.candidate.json
-~~~
+从全量表索引追查加载器，按[离线导出和校验步骤](tw_contracts.md)接入有归档来源的标型 JSON。旧的字面量工具只保留给历史格式回归测试。不得用手写样本扩展业务表。
 
 [导表复测](../runtime/HJYY-Dev/checks/m1-framework/table-check.log)在临时目录新增样例表，重新载入后原 NPC 保留。将模板引用改成不存在的编号时，服务端保留最后一次有效配置并记录缺表位置。
 

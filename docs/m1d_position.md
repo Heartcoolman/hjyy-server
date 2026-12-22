@@ -1,5 +1,7 @@
 # M1d.02 同图定位、速度检查与位置纠正
 
+本页保留早期离线实验的复现记录。旧场景和衣柜只在独立回归测试中使用。当前实验服以[台服归档字段和验证边界](tw_contracts.md)为准。
+
 2026 年 12 月 22 日，两台隔离安卓模拟器在玄沙舵完成同图定位、越界、返回、重启与重登。使用 `--travel` 模式和独立测试库。这轮没有切换地图。
 
 [华山新位置](../runtime/HJYY-Dev/checks/m1d-position/shots/04-first-position-a.png) · [云梦看华山](../runtime/HJYY-Dev/checks/m1d-position/shots/04-first-position-b.png) · [越界后停下](../runtime/HJYY-Dev/checks/m1d-position/shots/09-boundary.png) · [用摇杆返回](../runtime/HJYY-Dev/checks/m1d-position/shots/10-back-in.png) · [四次连接核对结果](../runtime/HJYY-Dev/checks/m1d-position/travel-verification.json)
@@ -24,7 +26,7 @@
 
 ## 范围与规则
 
-[场景表](../data/world.json)里的 `movement` 按地图编号索引。地图 74 的**本机测试范围**为 X 400 至 433，Y 50 至 66，Z 308 至 341。边界包含在内。出生点和预设目标必须在范围内。当前还没有完整的碰撞、坡度、水深或导航数据，范围内的任意点未必可以站立。优先用已走过的地面点。地图范围、速度和容差都属于本机试验参数。
+[场景表](../tests/fixtures/world.json)里的 `movement` 按地图编号索引。地图 74 的**本机测试范围**为 X 400 至 433，Y 50 至 66，Z 308 至 341。边界包含在内。出生点和预设目标必须在范围内。当前还没有完整的碰撞、坡度、水深或导航数据，范围内的任意点未必可以站立。优先用已走过的地面点。地图范围、速度和容差都属于本机试验参数。
 
 - [移动规则](../src/hjyy/services/movement.py)按服务端经过的时间计算三维位移。每秒恢复 10 个单位的允许距离，最多保留 4 个单位。每次成功移动按实走距离扣减。省略速度、填零或更换客户端时间值都不能扩大这个距离。每次上报的速度还必须在 0 到 10 之间。
 - [定位操作](../src/hjyy/services/runtime.py)与普通移动共用角色锁。无效目标不会改变角色。消息发送失败时保留原位置。成功定位后只留 0.5 个单位给地面微调，减少迟到的旧坐标把角色拉回去的机会。没有已确认的跨图序号，不能据此断言能识别所有旧包。

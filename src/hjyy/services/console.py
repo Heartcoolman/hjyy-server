@@ -1,4 +1,5 @@
 """Local developer console. A lab operator can grant a session a small subset."""
+import asyncio
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
@@ -9,12 +10,17 @@ from uuid import uuid4
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
 from . import actions
+from .catalog_console import QUERIES, query
+from .chapter import CURRENT, Offer, TASKS, instances
 from .chat import roster
 from .tables import TableError
+from .task_items import BAG, NORMAL_BAG, item_entries
 
 # Terminal controls never become editable training actions.
-CONTROLS = frozenset(('as', 'gm', 'lookup', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
-                      'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
+CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
+CONTROLS = QUERIES | CHAPTER_COMMANDS | frozenset((
+    'as', 'gm', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+    'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
 def load_handlers():
@@ -71,18 +77,17 @@ class Console:
                         npcs={k: dict(guid=v.guid, pose=v.pose) for k, v in world.npcs.items()})
         if name == 'gaps' and not args:
             return world.app.gaps.summary()
-        if name == 'lookup' and len(args) == 2:
-            table, raw = args
-            key = int(raw) if re.fullmatch('0|[1-9][0-9]{0,17}', raw) else raw.removeprefix('s:')
+        if name in QUERIES:
             try:
-                return world.tw.describe(table, key)
+                # The first read of a large typed table must not hold up the world tick.
+                return await asyncio.to_thread(query, world, name, args)
             except TableError as exc:
                 world.app.gaps.error(exc)
                 raise
         if name == 'reload' and len(args) == 1:
             try:
                 if args[0] == 'tables':
-                    world.reload_tables()
+                    await world.refresh_tables()
                 elif args[0] == 'training':
                     self.handlers = load_handlers()
                 else:
@@ -112,12 +117,22 @@ class Console:
             return dict(guid=actor.guid, chat_controls=player.session.lab_console is self)
         if name == 'dump' and not args:
             data = actor.properties.snapshot(View.OWNER)
+            normal = list(item_entries(data[NORMAL_BAG]))
+            tasks = list(item_entries(data.get(BAG, {})))
+            details = {}
+            if world.normal_items is not None:
+                details = dict(exp=data['base']['exp'], normal_capacity=data[NORMAL_BAG]['capacity'],
+                               task_capacity=data[BAG]['capacity'],
+                               tracking=CURRENT in data[TASKS],
+                               tasks=[(row['No'], row['state']) for _, row in instances(data[TASKS])])
             return dict(level=data['base']['level'], hp=data['attr']['HP'],
                         hide_weapon=data['equip_views']['hide_weapon'],
-                        stacks=len(data['normal_stuffs_data']), revision=actor.properties.revision,
+                        stacks=len(normal), revision=actor.properties.revision, **details,
                         gold=data['base'].get('gold', 0),
+                        normal_items=[(item['No'], item['wrap_count'], item['index'])
+                                      for _, item in normal],
                         task_items=[(item['No'], item['wrap_count'], item['index'])
-                                    for item in data.get('task_stuffs_data', {}).values()])
+                                    for _, item in tasks])
         if name == 'tp':
             return await world.relocate(player, args)
         if name == 'block' and len(args) == 2 and args[1] in ('0', '1'):
@@ -135,8 +150,30 @@ class Console:
                 dest = world.scene['id'] if args[0] == 'home' else int(args[0])
                 return await world.visits.change(player, dest)
         grant = name == 'add' and world.task_items is not None
+        if name in CHAPTER_COMMANDS and len(args) == 1 and world.normal_items:
+            opening = world.opening
+            offer = await asyncio.to_thread(Offer.from_button, opening, args[0])
+            async with player.lock:
+                if player.pending or opening is not world.opening:
+                    raise ValueError('Wait for a stable scene and table generation')
+                scene = actor.body.spaceno
+
+                def edit_opening(data):
+                    offer.apply(data, scene, name)
+                    return name.encode('ascii')
+
+                receipt = await world.change_locked(player, operation or uuid4().hex, edit_opening)
+            await world.app.db.delivered(receipt)
+            return dict(command=name, task=offer.number, revision=receipt.revision)
+        if name == 'outfit' and world.normal_items and len(args) == 1:
+            # Read-only candidate selection. No inferred client dress state or unlocks.
+            data = actor.properties.snapshot(View.OWNER)
+            members = world.outfits.suit(int(args[0]), base=data['base'])
+            return dict(suit=int(args[0]), views=[
+                dict(view=no, items=world.outfits.eligible_items(data['base'], no))
+                for no in members])
         if name in ('add', 'wardrobe', 'preview') and not grant and not (
-                self.test_inventory and player.session.is_simulator):
+                self.test_inventory and player.session.is_simulator and not world.app.config.exported_world):
             raise ValueError('Synthetic inventory is limited to the Python simulator')
         if name == 'fixture' and self.test_balances and len(args) == 2:
             currency, amount = args[0], int(args[1])
@@ -165,8 +202,17 @@ class Console:
                 data['base'][currency] = amount
             elif name == 'wardrobe':
                 world.wardrobe.apply(data, action, *values)
+            elif name == 'lv' and world.normal_items is not None:
+                level, = map(int, args)
+                start = world.tw.level_start(level)
+                if level != data['base']['level']:
+                    data['base'].update(level=level, exp=start)
             elif grant:
-                world.task_items.grant(data, number, quantity)
+                matches = [items for items in (world.normal_items, world.task_items)
+                           if number in world.tw.rows[items.table]]
+                if len(matches) != 1:
+                    raise TableError('items', number, reason='no_unique_template')
+                matches[0].grant(data, number, quantity)
             elif name == 'add' and 'wardrobe' in data:
                 item, count = map(int, args)
                 world.tables.get('items', item)

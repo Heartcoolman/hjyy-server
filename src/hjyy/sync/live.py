@@ -1,18 +1,22 @@
 """M1 schemas shared by persistent commands, creation and scoped root updates."""
+import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
-from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, WARDROBE
+from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from .delta import Op
 from .schema import Rule, View
-from .snapshot import creation_props, login_properties
+from .snapshot import creation_props, login_properties, owner_fields
 
 LIVE_VERSION = 1
+INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
+CAPACITY = Rule(int, PRIVATE | KEEP)
 LIVE = Rule(dict, PUBLIC | KEEP, children={
     **LOGIN.children,
     'base': Rule(dict, PUBLIC | KEEP, children={
         **LOGIN.children['base'].children,
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
+        'exp': Rule(int, PRIVATE | KEEP),
         # Optional. Only offline tests populate it. Don't invent a starting
         # balance or change the login snapshot of a pre-existing character.
         'gold': Rule(int, PRIVATE | KEEP),
@@ -36,8 +40,19 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'dress_views': AVATAR.children['equip_views'].children['dress_views'],
     }),
     'wardrobe': WARDROBE,
-    'normal_stuffs_data': AVATAR.children['normal_stuffs_data'],
-    'task_stuffs_data': Rule(dict, PRIVATE | KEEP, keys=(str,), item=Rule(
+    'tasks_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
+                       children={'current_task_id': Rule(str, PRIVATE | KEEP)},
+                       item=Rule(dict, PRIVATE | KEEP, children={
+                           'ID': Rule(str, PRIVATE | KEEP),
+                           'No': Rule(int, PRIVATE | KEEP),
+                           'state': Rule(int, PRIVATE | KEEP),
+                       })),
+    'world_chat_ready_ms': Rule(int, SERVER | KEEP),
+    'normal_stuffs_data': Rule(
+        dict, PRIVATE | KEEP, keys=(int, str, bytes), string_key=INSTANCE_ID,
+        children={'capacity': CAPACITY}, item=AVATAR.children['normal_stuffs_data'].item),
+    'task_stuffs_data': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
+                             children={'capacity': CAPACITY}, item=Rule(
         dict, PRIVATE | KEEP, children={
             name: Rule(int, PRIVATE | KEEP)
             for name in ('No', 'wrap_count', 'index', 'remain_use_times')
@@ -79,7 +94,7 @@ def _validate(rule, value, path=()):
 def validate_live(data):
     _validate(LIVE, data)
     for field in LIVE.children:
-        if field not in ('jump', 'wardrobe', 'task_stuffs_data') and field not in data:
+        if field not in ('jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms') and field not in data:
             raise FieldError((field,), 'missing_root')
     if 'dress_views' in data['equip_views'] and 'wardrobe' not in data:
         raise FieldError(('equip_views', 'dress_views'), 'missing_wardrobe')
@@ -98,14 +113,16 @@ def validate_live(data):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
         raise FieldError(('base', 'level'), 'range')
-    for currency in ('gold', 'silver'):
+    for currency in ('gold', 'silver', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
     for key, entry in data['normal_stuffs_data'].items():
+        if key == 'capacity':
+            continue
         if min(entry.get('No', 0), entry.get('wrap_count', 0)) < 1:
             raise FieldError(('normal_stuffs_data', key), 'invalid_stack')
     # Reject key collisions and unencodable values before a transaction commits.
-    assignments(LIVE.project(data, View.OWNER))
+    assignments(owner_fields(LIVE.project(data, View.OWNER)))
 
 
 def defaults(char, guid, server_id, *, stamina=None):
@@ -134,7 +151,7 @@ def peer_creation(state, batch, position):
 
 
 LEAF_UPDATES = frozenset({('attr', 'HP'), ('base', 'level'), ('base', 'gold'),
-                          ('base', 'silver'),
+                          ('base', 'silver'), ('base', 'exp'),
                           ('equip_views', 'hide_weapon')})
 
 
@@ -160,5 +177,8 @@ def replacements(state, batch):
                 item.path.add(svalue=key.encode('ascii'))
                 message.props.append(item)
         else:
-            message.props.extend(assignments({key: view[key]}))
+            fields = {key: view[key]}
+            if batch.audience.view is View.OWNER:
+                fields = owner_fields(fields)
+            message.props.extend(assignments(fields))
     return message

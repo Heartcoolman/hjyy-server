@@ -45,10 +45,16 @@ class Server:
         try:
             names = load_rpc_names(ROOT / 'data/rpc_names.json') if self.config.framework else {}
             self.gaps = Gaps(self.logs, names)
-            self.avatar_members = Registry(names)
+            self.rpc_catalog = None
+            if self.config.exported_world:
+                from hjyy.diagnostics.rpc_catalog import RpcCatalog
+                from hjyy.services.tw_export import EXPORT
+                self.rpc_catalog = await asyncio.to_thread(RpcCatalog.load, EXPORT)
+                self.rpc_catalog.verify_names(names)
+            self.avatar_members = Registry(names, catalog=self.rpc_catalog)
             if self.config.framework:
                 from hjyy.services.runtime import World
-                self.world = World(self)
+                self.world = await asyncio.to_thread(World, self) if self.config.exported_world else World(self)
             await self.db.open()
             if self.world:
                 await self.db.enable_properties()

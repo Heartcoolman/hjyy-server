@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from enum import Enum, IntFlag
 import math
+import re
 from types import MappingProxyType
 from typing import Mapping
 
@@ -48,6 +49,7 @@ class Rule:
     item: 'Rule | None' = None
     keys: tuple[type, ...] = ()
     nullable: bool = False
+    string_key: re.Pattern | None = None
 
     def __post_init__(self):
         if self.kind not in (*SCALARS, dict, list) or not isinstance(self.flags, Flag):
@@ -57,9 +59,17 @@ class Rule:
         if self.kind is dict:
             if (self.item is None) != (not self.keys) or any(t not in KEY_TYPES for t in self.keys):
                 raise ValueError('A dynamic map needs an item and declared key types')
-            if str in self.keys and self.children:
+            # Mixed containers, e.g. StuffsBagBase, must reserve a disjoint
+            # namespace for instance IDs. Never treat a misspelled field as an ID.
+            if self.string_key is not None:
+                if (str not in self.keys or not isinstance(self.string_key, re.Pattern)
+                        or type(self.string_key.pattern) is not str
+                        or any(self.string_key.fullmatch(k) for k in self.children)):
+                    raise ValueError('Ambiguous named field or invalid string key pattern')
+            elif str in self.keys and self.children:
                 raise ValueError('Separate string-key maps from named fields')
-        elif self.children or self.keys or (self.kind is list) != (self.item is not None):
+        elif (self.string_key is not None or self.children or self.keys
+              or (self.kind is list) != (self.item is not None)):
             raise ValueError('Invalid container declaration')
         if self.item is not None and not isinstance(self.item, Rule):
             raise ValueError('Invalid item schema')
@@ -90,6 +100,8 @@ class Rule:
         if key in self.children:
             return self.children[key]
         if type(key) in self.keys:
+            if type(key) is str and self.string_key is not None and not self.string_key.fullmatch(key):
+                raise ValueError('Unexpected instance ID')
             return self.item
         raise ValueError(f'Undeclared property or key type: {key!r}')
 

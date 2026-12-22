@@ -5,6 +5,7 @@ from itertools import count
 import math
 import time
 
+from hjyy.config import Config
 from hjyy.entities.base import Entity
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
@@ -15,10 +16,16 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.store import Conflict
 from .airborne import Airborne
 from .chat import Chat, TariffRejected
+from .catalog_world import catalog_world
+from .chapter import TASKS, validate_offer
+from .gameplay_catalog import GameplayCatalog
+from .opening import Opening
+from .outfits import Outfits
+from .scene_catalog import SceneCatalog
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
-from .tw_data import TwData
-from .task_items import BAG, TaskItems
+from .tw_data import ChatPrice, TwData
+from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems
 from .visibility import Actor, Stationary, Visibility
 from .visits import Visits
 from .wardrobe import Wardrobe
@@ -44,6 +51,20 @@ class Player:
         return bool(self.arrival_deadline) or self.return_unconfirmed
 
 
+@dataclass(frozen=True, slots=True)
+class _TableSet:
+    """A generation built without reading players, NPCs or SQLite."""
+    config: Config
+    tables: Tables
+    scenes: SceneCatalog
+    tw: TwData
+    tariff: ChatPrice | None
+    chat_limits: tuple[int, int]
+    task_items: TaskItems | None
+    normal_items: NormalItems | None
+    limits: Limits | None
+
+
 class World:
     def __init__(self, app):
         self.app = app
@@ -52,7 +73,8 @@ class World:
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)
-        self.chat = Chat()
+        self.chat = None
+        self._reload_lock = asyncio.Lock()
         self.tables = None
         self._wardrobe = None
         self.reload_tables()
@@ -60,33 +82,71 @@ class World:
     @property
     def wardrobe(self):
         """Only simulator sessions and explicit training commands need these fixtures."""
+        if self.app.config.exported_world:
+            raise TableError('wardrobe', reason='fixture_disabled')
         if self._wardrobe is None:
             self._wardrobe = Wardrobe.load(tables=self.tables)
         return self._wardrobe
 
-    def reload_tables(self):
-        tables = Tables.load(self.app.config.world_table)
-        tw = TwData.load(index=self.app.config.table_index)
-        tables = replace(tables, schools=tw.schools())
-        wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
-        if self.app.space.occupants and self.tables and self._wardrobe != wardrobe:
-            raise TableError('items', reason='players_in_scene')
-        scene = tables.get('scenes', self.app.space.number)
-        config = replace(self.app.config, spawn=scene['spawn'], yaw=scene['yaw'])
-        tariff = tw.chat_price(tables.get('world_chat', 1)) if config.chat_tariff else None
+    @staticmethod
+    def _read_tables(config, number):
+        tw = TwData.load()
+        scenes = SceneCatalog(tw)
+        if config.exported_world:
+            tables = catalog_world(scenes, number)
+        else:
+            tables = replace(Tables.load(config.world_table), schools=tw.schools())
+        scene = tables.get('scenes', number)
+        config = replace(config, spawn=scene['spawn'], yaw=scene['yaw'])
+        tariff = tw.chat_price() if config.chat_tariff else None
         task_items = TaskItems.load(tw) if config.catalog_items else None
-        if self.app.space.occupants and self.tables and (
-                tariff != self.chat_tariff or tables.schools != self.tables.schools
-                or task_items and (task_items.slots != self.task_items.slots
-                                   or tw.rows.get('task_stuffs') != self.tw.rows.get('task_stuffs'))):
-            raise TableError('facts', reason='players_in_scene')
-        limits = None
-        if config.travel_checks:
-            limits = Limits.from_row(tables.get('movement', scene['id']))
-            if self.app.space.occupants and limits != self.limits:
+        normal_items = NormalItems.load(tw) if config.catalog_items else None
+        if config.catalog_items:
+            # Do not reopen a bag or a wardrobe under a changed table generation.
+            for name in ('task_stuffs', 'stuff_items', 'equip_views', 'equip_view_to_items',
+                         'equip_view_suits', 'equip_views_keys', 'equip_view_change_data',
+                         'player_exp_level', 'stuff_mp_hp_food', 'stuff_classify_config',
+                         'gameplay_opening_btn_rule', 'gameplay_opening_rule'):
+                if not tw.rows.get(name):
+                    raise TableError(name, reason='missing_catalog')
+            if tw.rows['equip_views'].keys() != tw.rows['equip_views_keys'].keys():
+                raise TableError('equip_views_keys', reason='view_ids')
+        limits = Limits.from_row(tables.get('movement', number)) if config.travel_checks else None
+        return _TableSet(config, tables, scenes, tw, tariff, tw.chat_limits(), task_items,
+                         normal_items, limits)
+
+    def reload_tables(self):
+        """Synchronous startup or offline check. Live consoles use refresh_tables."""
+        self._install_tables(self._read_tables(self.app.config, self.app.space.number))
+
+    async def refresh_tables(self):
+        async with self._reload_lock:
+            config = self.app.config
+            candidate = await asyncio.to_thread(self._read_tables, config, self.app.space.number)
+            if self.app.config is not config:
+                raise TableError('export', reason='stale_generation')
+            self._install_tables(candidate)
+
+    def _install_tables(self, candidate):
+        # No await between checking the current occupants and the generation swap.
+        config, tables, scenes = candidate.config, candidate.tables, candidate.scenes
+        tw, tariff, limits = candidate.tw, candidate.tariff, candidate.limits
+        task_items, normal_items = candidate.task_items, candidate.normal_items
+        scene = tables.get('scenes', self.app.space.number)
+        wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
+        if self.app.space.occupants and self.tables:
+            if self._wardrobe != wardrobe:
+                raise TableError('items', reason='players_in_scene')
+            if config.catalog_items and tw.rows.entries != self.tw.rows.entries:
+                raise TableError('export', reason='players_in_scene')
+            if (tariff != self.chat_tariff or tables.schools != self.tables.schools
+                    or candidate.chat_limits != self.chat.limits
+                    or task_items and (task_items.slots != self.task_items.slots
+                                       or normal_items.slots != self.normal_items.slots)):
+                raise TableError('facts', reason='players_in_scene')
+            if limits != self.limits:
                 raise TableError('movement', scene['id'], reason='players_in_scene')
-            if (self.app.space.occupants and self.tables
-                    and self.visits.routes(self.tables) != self.visits.routes(tables)):
+            if config.travel_checks and self.visits.routes(self.tables) != self.visits.routes(tables):
                 raise TableError('visits', reason='players_in_scene')
         # A table row can turn an automatic spawn off or replace it. A manual
         # placement belongs to the console until explicitly removed.
@@ -108,9 +168,15 @@ class World:
                 planned[key] = self.npcs[key]
             else:
                 planned[key] = self._npc(tables, row, None)
+        chat = self.chat or Chat(limits=candidate.chat_limits, hostnum=config.server_id)
+        outfits, gameplay, opening = Outfits(tw), GameplayCatalog(tw), Opening(tw)
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
+        self.chat = chat
+        self.chat.limits = candidate.chat_limits
         self.tw, self.chat_tariff = tw, tariff
-        self.task_items = task_items
+        self.task_items, self.normal_items = task_items, normal_items
+        self.scenes, self.outfits, self.gameplay = scenes, outfits, gameplay
+        self.opening = opening
         self.limits = limits
         self._wardrobe = wardrobe
         self._automatic = automatic
@@ -131,6 +197,10 @@ class World:
         return Actor(entity, state, Stationary(position, yaw), row['id'], template['id'])
 
     def spawn(self, placement, anchor=None):
+        if self.app.config.exported_world:
+            if anchor is not None:
+                raise TableError('placements', placement, reason='archive_position_required')
+            self.scenes.placement(self.scene['id'], placement)
         row = self.tables.get('placements', placement)
         if placement in self.npcs:
             return self.npcs[placement]
@@ -151,16 +221,30 @@ class World:
         data = defaults(char, avatar.guid, self.app.config.server_id,
                         stamina=actions['stamina'] if actions else None)
         try:
-            restore = self.wardrobe.restore if session.is_simulator else None
+            wardrobe = (self.wardrobe if session.is_simulator
+                        and not self.app.config.exported_world else None)
+            ordinary, tasks, tw = self.normal_items, self.task_items, self.tw
+
+            def restore(data):
+                # Older snapshots predate the stored task collection. Login
+                # fills missing fields on a detached copy, never in the DB.
+                data.setdefault(TASKS, {})
+                if wardrobe is not None:
+                    wardrobe.restore(data)
+                if ordinary is not None:
+                    ordinary.initialize(data)
+                    tasks.initialize(data)
+                    base = data['base']
+                    if 'exp' not in base:
+                        base['exp'] = tw.level_start(base['level'])
+
             state = await self.app.db.load_properties(char.id, avatar.guid, LIVE, LIVE_VERSION,
                                                       data, post_restore=restore)
         except Conflict as exc:
             raise FieldError((), 'storage_conflict') from exc
         restored = state.snapshot(View.OWNER)
         validate_live(restored)
-        self._validate_task_items(restored)
-        if not session.is_simulator and ('wardrobe' in restored or restored['normal_stuffs_data']):
-            raise FieldError(('wardrobe',), 'simulator_only')
+        self._validate_inventory(restored, session)
         if restored['base']['level'] != char.level:
             raise FieldError(('base', 'level'), 'storage_conflict')
         epoch = next(self.epochs)
@@ -187,7 +271,7 @@ class World:
             scene_id = actor.body.spaceno
             if len(args) == 1:
                 xyz, yaw = self.tables.marker(scene_id, args[0])
-            elif len(args) in (3, 4) and player.travel:
+            elif len(args) in (3, 4) and player.travel and not self.app.config.exported_world:
                 try:
                     xyz = tuple(map(float, args[:3]))
                     yaw = float(args[3]) if len(args) == 4 else actor.body.yaw
@@ -262,11 +346,23 @@ class World:
         async with player.lock:
             pass
 
-    def _validate_task_items(self, state):
+    def _validate_inventory(self, state, session):
+        validate_offer(state, self.tw if self.normal_items is not None else None)
         if BAG in state:
             if self.task_items is None:
                 raise FieldError((BAG,), 'catalog_required')
             self.task_items.validate(state)
+        if self.app.config.exported_world:
+            if 'wardrobe' in state:
+                raise FieldError(('wardrobe',), 'fixture_disabled')
+            if state[NORMAL_BAG]:
+                if self.normal_items is None:
+                    raise FieldError((NORMAL_BAG,), 'catalog_required')
+                self.normal_items.validate(state)
+        elif not session.is_simulator and ('wardrobe' in state or state[NORMAL_BAG]):
+            raise FieldError(('wardrobe',), 'simulator_only')
+        elif 'wardrobe' in state:
+            self.wardrobe.validate(state)
 
     async def change(self, guid, operation, mutate):
         """A synchronous handler edits a plain dict on a detached transaction copy."""
@@ -287,11 +383,7 @@ class World:
         def checked(state):
             result = mutate(state)
             validate_live(state)
-            self._validate_task_items(state)
-            if not player.session.is_simulator and ('wardrobe' in state or state['normal_stuffs_data']):
-                raise FieldError(('wardrobe',), 'simulator_only')
-            if 'wardrobe' in state:
-                self.wardrobe.validate(state)
+            self._validate_inventory(state, player.session)
             return result
 
         state = player.actor.properties

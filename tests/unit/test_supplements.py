@@ -1,0 +1,206 @@
+"""Use the real typed TW groups. All installation and failure tests use private copies."""
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from hjyy.services import tw_export
+from hjyy.services.tables import TableError
+from scripts import prepare_tw_supplements as tool
+
+
+SOURCES = {p.name: p for p in tw_export.SUPPLEMENTS}
+MANIFEST = 'exported_tables_manifest.json'
+
+
+def copy_export(stage, tables):
+    source = SOURCES[stage.name]
+    shutil.copyfile(source / MANIFEST, stage / MANIFEST)
+    (stage / 'tables').mkdir()
+    for name in tables:
+        relative = f'tables/{name}.json'
+        shutil.copyfile(source / relative, stage / relative)
+
+
+class SupplementTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.targets = tuple(self.root / name for name in SOURCES)
+        self.lock = tw_export.supplement_lock()
+
+    def copy(self, index):
+        folder = self.targets[index]
+        folder.mkdir()
+        copy_export(folder, self.lock[folder.name])
+        return folder
+
+    def test_checked_sources_and_rows_match_the_user_export(self):
+        with patch.object(tool, '_export') as exporter:
+            result = tool.prepare(check=True)
+        exporter.assert_not_called()
+        self.assertEqual(result, dict(build='63.1.1.79', groups=3, tables=15, rows=7179,
+                                      bytes=2140782, rebuilt=[], installed=[]))
+        self.assertEqual(self.lock, tool._sources())
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
+        self.assertEqual(len(rows), 73 + 15)
+        for group in self.lock.values():
+            for name, info in group.items():
+                self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
+                self.assertEqual(len(rows[name]), info['row_count'])
+
+    def test_only_standard_folders_may_extend_the_primary_catalog(self):
+        for extra in (tw_export.EXPORT, (tw_export.EXTRA, tw_export.EXTRA)):
+            with self.assertRaisesRegex(TableError, 'duplicate_table_source'):
+                tw_export.ExportRows(extra=extra)
+        with self.assertRaisesRegex(TableError, 'unexpected_directory'):
+            tw_export.ExportRows(extra=self.copy(0))
+
+    def test_lock_disagrees_with_index_and_cannot_replace_a_primary_table(self):
+        first, second = (self.lock[p.name] for p in self.targets[:2])
+        table = next(iter(first))
+        first[table]['source_ref'] = next(iter(second.values()))['source_ref']
+        with patch.object(tool, 'supplement_lock', return_value=self.lock):
+            with self.assertRaisesRegex(TableError, 'source_mismatch'):
+                tool._sources()
+            name = next(iter(tw_export.files(tw_export.EXPORT)))
+            first[name] = first.pop(table)
+            with self.assertRaisesRegex(TableError, 'duplicate_table_source'):
+                tool._sources()
+
+    def test_lock_rejects_cross_group_duplicates_and_unreviewed_group_shapes(self):
+        path = self.root / tw_export.SUPPLEMENT_LOCK.name
+        doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
+        first, second = (doc['groups'][p.name] for p in self.targets[:2])
+        name = next(iter(first))
+        second.pop(next(iter(second)))
+        with patch.object(tw_export, 'SUPPLEMENT_LOCK', path):
+            path.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(TableError, 'invalid_group'):
+                tw_export.supplement_lock()
+            second[name] = first[name]
+            path.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(TableError, 'duplicate_table_source'):
+                tw_export.supplement_lock()
+
+    def test_same_size_header_edit_and_missing_member_fail(self):
+        folder = self.copy(0)
+        locked = self.lock[folder.name]
+        file = folder / 'tables/move_speed.json'
+        original = file.read_bytes()
+        file.write_bytes(original.replace(b'"source_ref"', b'"source_reF"', 1))
+        self.assertEqual(file.stat().st_size, len(original))
+        with self.assertRaisesRegex(TableError, 'file_checksum'):
+            tw_export.files(folder, locked=locked)
+        file.unlink()
+        with self.assertRaisesRegex(TableError, 'file_mismatch'):
+            tw_export.files(folder, locked=locked)
+
+    def test_manifest_cannot_omit_a_table_even_when_its_totals_add_up(self):
+        folder = self.copy(1)
+        local = folder / MANIFEST
+        manifest = json.loads(local.read_bytes())
+        omitted = manifest['exported'].pop()
+        manifest['exported_count'] -= 1
+        manifest['total_bytes'] -= omitted['bytes']
+        manifest['total_rows'] -= omitted['row_count']
+        local.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(TableError, 'incomplete_group'):
+            tw_export.files(folder, locked=self.lock[folder.name])
+
+    def test_missing_or_incomplete_groups_do_not_trigger_side_effects_in_check_mode(self):
+        with patch.object(tool, 'SUPPLEMENTS', self.targets), patch.object(tool, '_export') as run:
+            with self.assertRaisesRegex(TableError, 'missing_group'):
+                tool.prepare(check=True)
+            folder = self.copy(1)
+            (folder / 'tables/unlock_buttons.json').unlink()
+            with self.assertRaisesRegex(TableError, 'file_mismatch'):
+                tool.prepare()
+            self.assertEqual(list(self.root.iterdir()), [folder])
+            run.assert_not_called()
+
+    def test_redirected_directories_and_manifests_are_rejected(self):
+        target = self.targets[0]
+        target.symlink_to(SOURCES[target.name], target_is_directory=True)
+        with patch.object(tool, 'SUPPLEMENTS', self.targets):
+            with self.assertRaisesRegex(TableError, 'redirected_directory'):
+                tool.prepare()
+        target.unlink()
+        target.mkdir()
+        (target / MANIFEST).symlink_to(SOURCES[target.name] / MANIFEST)
+        with self.assertRaisesRegex(TableError, 'redirected_manifest'):
+            tw_export.files(target, locked=self.lock[target.name])
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS exclusive directory installation')
+    def test_missing_groups_install_once_and_no_existing_group_changes(self):
+        existing = self.copy(1)
+        before = tw_export._stamp(existing / MANIFEST)
+        with patch.object(tool, 'SUPPLEMENTS', self.targets), \
+                patch.object(tool, '_export', side_effect=copy_export) as export:
+            result = tool.prepare()
+            self.assertEqual(result['installed'], [self.targets[0].name, self.targets[2].name])
+            self.assertEqual(tool.prepare()['installed'], [])
+            self.assertEqual(export.call_count, 2)
+        self.assertEqual(tw_export._stamp(existing / MANIFEST), before)
+        self.assertCountEqual(self.root.iterdir(), self.targets)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS exclusive directory installation')
+    def test_empty_destination_created_by_another_process_is_not_replaced(self):
+        stage = self.copy(0)
+        dest = self.targets[1]
+        dest.mkdir()
+        inode = dest.stat().st_ino
+        with self.assertRaises(OSError):
+            tool._install(stage, dest)
+        self.assertEqual(dest.stat().st_ino, inode)
+        self.assertTrue((stage / MANIFEST).is_file())
+        self.assertFalse(list(dest.iterdir()))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires the macOS sandbox')
+    def test_temp_rebuild_and_failed_later_group_publish_nothing(self):
+        def incomplete(stage, tables):
+            copy_export(stage, tables)
+            if stage.name == self.targets[-1].name:
+                (stage / 'tables/stuff_button_config.json').unlink()
+
+        with patch.object(tool, 'SUPPLEMENTS', self.targets):
+            with patch.object(tool, '_export', side_effect=copy_export):
+                self.assertEqual(tool.prepare(rebuild_check=True)['installed'], [])
+            self.assertFalse(list(self.root.iterdir()))
+            with patch.object(tool, '_export', side_effect=incomplete):
+                with self.assertRaisesRegex(TableError, 'file_mismatch'):
+                    tool.prepare()
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_sandbox_cannot_fall_back_to_unsandboxed_execution(self):
+        with patch.object(tool, 'SUPPLEMENTS', self.targets), \
+                patch.object(tool.os, 'access', return_value=False), \
+                patch.object(tool.subprocess, 'run') as run:
+            with self.assertRaisesRegex(TableError, 'sandbox_unavailable'):
+                tool.prepare(rebuild_check=True)
+            run.assert_not_called()
+
+    def test_only_isolated_bin_export_is_requested(self):
+        group = self.lock[self.targets[0].name]
+        with patch.object(tool.subprocess, 'run') as launch:
+            tool._run_exporter(self.root, group)
+        cmd, = launch.call_args.args
+        options = launch.call_args.kwargs
+        self.assertEqual(cmd[0], '/usr/bin/sandbox-exec')
+        self.assertIn('(deny network*)', cmd[cmd.index('-p') + 1])
+        self.assertIn('(deny file-write*)', tool.PROFILE)
+        self.assertIn(f'RESEARCH={tool.EXPORT.parent}', cmd)
+        self.assertIn(f'BACKUPS={tool.BACKUP.parent}', cmd)
+        self.assertEqual(cmd[cmd.index('--backend') + 1], 'bin')
+        self.assertEqual(cmd[cmd.index('--encoding') + 1], 'typed')
+        self.assertEqual(cmd[cmd.index('--out') + 1], str(self.root))
+        self.assertEqual(cmd[cmd.index('--tables') + 1].split(','), list(group))
+        self.assertFalse({'--verify-parity', '--build-index', '--preset'} & set(cmd))
+        self.assertEqual(options['cwd'], self.root)
+        self.assertEqual(options['env']['PYTHONPATH'], str(tool.TOOLS))
+        self.assertEqual(options['env']['PYTHONDONTWRITEBYTECODE'], '1')
+        self.assertTrue(options['check'])
