@@ -1,10 +1,13 @@
 """TW stable equipment, skill and level contributions to the player formula."""
+from heapq import heappop, heappush
+
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
 from . import equipment, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
+from .task_items import BAG, NORMAL_BAG
 from .tw_contracts import sync_event
 
 # avatar/skill_item:266–287, common/errcode:45,476–478.
@@ -21,7 +24,7 @@ def check_tables(tw):
                  'diamond_mode', 'jewel_type_level', 'diamond_compound_setting',
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
-                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp'):
+                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -64,6 +67,41 @@ def _unlocked(tw, base, panel):
     return base['level'] >= max(learn, panel['level'])
 
 
+def use_ultimate_item(state, tw, key):
+    """Spend one selected stack unit for the owner's school ultimate on a detached copy."""
+    bag, skills, base = state[NORMAL_BAG], state['skills'], state['base']
+    if type(key) is not str or key in state.get(BAG, {}):
+        return CANNOT_ENHANCE
+    item = bag.get(key)
+    if not isinstance(item, dict) or not positive(item.get('wrap_count')):
+        return CANNOT_ENHANCE
+    row = tw.rows['juexue_enhance_items'].get(item['No'])
+    if not row or row['id'] != item['No'] or not positive(row.get('num')):
+        return CANNOT_ENHANCE
+    # skill_panel_consts.py:65,85, juexue_use_tips.py:37–44. This RPC supplies
+    # only a bag instance, never a target skill, quantity or experience value.
+    slot = 9
+    panel = tw.get('skill_panel', (base['school'], slot))
+    no = panel['default_skill']
+    if (panel['skill_slot'] != 'big_skill_1' or len(skills['slot']) <= slot
+            or skills['slot'][slot] != no or no not in skills
+            or no not in tw.rows['juexue_enhance'] or not _unlocked(tw, base, panel)):
+        return CANNOT_ENHANCE
+    skill = skills[no]
+    # Long press repeats single uses. Once current exp pays for every
+    # remaining rank, additional doses cannot contribute to progression.
+    mode = tw.get('juexue_enhance', no)['cost_mode']
+    remaining = sum(cost['cost'] for (kind, level), cost in tw.rows['juexue_enhance_exp'].items()
+                    if kind == mode and level >= skill['_level'])
+    if skill.get('exp', 0) >= remaining or _cost(tw, no, skill['_level']) is None:
+        return CANNOT_ENHANCE
+    skill['exp'] = skill.get('exp', 0) + row['num']
+    item['wrap_count'] -= 1
+    if not item['wrap_count']:
+        del bag[key]
+    return OK
+
+
 def enhance(state, tw, request, *, quick=False):
     """Validate the entire list before applying any debit or skill changes."""
     skills, base = state['skills'], state['base']
@@ -71,7 +109,6 @@ def enhance(state, tw, request, *, quick=False):
     if (type(ids) is not list or not 0 < len(ids) <= len(skills['slot'])
             or not all(map(positive, ids)) or len(set(ids)) != len(ids)):
         return CANNOT_ENHANCE
-    debit, upgrades = 0, {}
     for no in ids:
         if no not in skills or no not in skills['slot']:
             return CANNOT_ENHANCE
@@ -80,24 +117,36 @@ def enhance(state, tw, request, *, quick=False):
             return CANNOT_ENHANCE
         if not _unlocked(tw, base, panel):
             return LEVEL_TOO_LOW
-        skill = skills[no]
-        level, exp = skill['_level'], skill.get('exp', 0)
-        while True:
-            cost = _cost(tw, no, level)
-            if not cost or cost[0] > base['level'] or cost[2] > exp:
-                if level > skill['_level']:
-                    break
-                if not cost:
-                    return CANNOT_ENHANCE
-                return LEVEL_TOO_LOW if cost[0] > base['level'] else LACK_EXP
-            debit += cost[1]
-            if debit > base.get('gold', 0):
-                return LACK_GOLD
-            exp -= cost[2]
-            level += 1
-            if not quick:
-                break
-        upgrades[no] = (level, exp)
+
+    # common/skill_manager.py:19–88. The martial arts page includes already
+    # capped skills and the ultimate even when it has no experience.
+    queue, blocked, upgrades = [], set(), {}
+
+    def schedule(no, level, exp):
+        cost = _cost(tw, no, level)
+        if not cost:
+            blocked.add(CANNOT_ENHANCE)
+        elif cost[0] > base['level']:
+            blocked.add(LEVEL_TOO_LOW)
+        elif cost[2] > exp:
+            blocked.add(LACK_EXP)
+        else:
+            heappush(queue, (level, cost[1], no, exp - cost[2]))
+
+    for no in ids:
+        schedule(no, skills[no]['_level'], skills[no].get('exp', 0))
+    debit = 0
+    while queue:
+        level, gold, no, exp = heappop(queue)
+        if debit + gold > base.get('gold', 0):
+            blocked.add(LACK_GOLD)
+            continue
+        debit += gold
+        upgrades[no] = (level + 1, exp)
+        if quick:
+            schedule(no, level + 1, exp)
+    if not upgrades:
+        return next(err for err in (LACK_GOLD, LACK_EXP, LEVEL_TOO_LOW, CANNOT_ENHANCE) if err in blocked)
     if debit:
         base['gold'] -= debit
     for no, (level, exp) in upgrades.items():
