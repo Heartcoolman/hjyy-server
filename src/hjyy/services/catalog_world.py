@@ -3,12 +3,13 @@ import math
 import tomllib
 
 from hjyy.config import ROOT
+from . import chapter_rules
 from .tables import Tables, TableError, _freeze, positive
 
 POLICY = ROOT / 'config/diagnostics/catalog.toml'
 
 
-def catalog_world(catalog, home, *, policy_path=POLICY):
+def catalog_world(catalog, home, *, policy_path=POLICY, auto_chapter=False):
     """No gameplay data or legacy world.json is loaded from the diagnostics file."""
     tw = catalog.tw
     with policy_path.open('rb') as stream:
@@ -30,14 +31,24 @@ def catalog_world(catalog, home, *, policy_path=POLICY):
     if not all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in speeds):
         raise TableError('move_speed', 1, reason='invalid_speeds')
     result = {k: {} for k in ('scenes', 'movement', 'visits', 'markers', 'placements', 'npcs')}
-    for number in (home, *visits):
+    destinations = [home, *visits]
+    if auto_chapter and home == chapter_rules.SHIP:
+        exits = {}
+        for school in tw.rows['xinshou_info']:
+            scene, xyz = chapter_rules.school_landing(tw, school)
+            exits[school] = dict(scene=scene, position=xyz)
+            destinations.append(scene)
+        result['chapter_exits'] = exits
+    # School destinations need the regular movement and visibility rules, but
+    # do not add any routes to the local console's diagnostic allow-list.
+    for number in dict.fromkeys(destinations):
         scene = catalog.scene(number)
-        result['scenes'][number] = dict(id=number, spawn=scene['entrance'], yaw=scene['yaw'],
-                                        enter=enter, leave=leave)
+        result['scenes'][number] = dict(id=number, map_no=scene['map_no'], spawn=scene['entrance'],
+                                        yaw=scene['yaw'], enter=enter, leave=leave)
         # No verified map boundaries. Only finite float32 positions are representable.
         result['movement'][number] = dict(id=number, minimum=(-3.4e38,) * 3, maximum=(3.4e38,) * 3,
                                           max_speed=max(speeds), burst=burst)
-        if number != home:
+        if number in visits:
             result['visits'][number] = dict(id=number, home=home)
     for point in catalog.points(home):
         serial, npc = point['serial'], point['npc']

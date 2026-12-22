@@ -3,7 +3,8 @@ from dataclasses import replace
 import time
 
 from hjyy.protocol.entity_id import new_id
-from . import mounts, qinggong
+from hjyy.sync.schema import View
+from . import chapter, chapter_rules, mounts, qinggong
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .visibility import Actor
@@ -22,6 +23,41 @@ class Visits:
         return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
                 for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
 
+    def _completed_landing(self, player):
+        exits = self.world.tables.rows.get('chapter_exits')
+        if not exits:
+            return None
+        props = player.actor.properties
+        done = props.snapshot_root(chapter.FINISHED, View.OWNER)
+        if not done.get(chapter_rules.END):
+            return None
+        school = props.snapshot_root('base', View.OWNER)['school']
+        if school in exits and all(done.get(n) is True
+                                   for n in chapter_rules.route(self.world.tw, school)):
+            return exits[school]
+        return None
+
+    async def leave_ship(self, player):
+        """Once on login or after the final hand-in, never from a movement hint."""
+        session, actor = player.session, player.actor
+        # Both Android traces finish the task before the final movie starts.
+        if (actor.body.spaceno != chapter_rules.SHIP or not player.travel or player.pending
+                or (player.story_movie and player.story_movie.number == chapter_rules.END)
+                or session.state != 'IN_GAME' or self.world.players.get(actor.guid) is not player
+                or player.combat.dead or actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
+            return
+        landing = self._completed_landing(player)
+        if not landing:
+            return
+        dest = landing['scene']
+        if dest in session.missing_maps:
+            session.log('protocol', event='chapter_exit_unavailable', dest=dest)
+            return
+        scene = self.world.tables.get('scenes', dest)
+        body = replace(session.char, spaceno=dest, position=landing['position'], yaw=scene['yaw'])
+        limits = Limits.from_row(self.world.tables.get('movement', dest))
+        await self._transfer(player, body, limits, 'chapter_exit')
+
     def _destination(self, player, dest):
         world, session = self.world, player.session
         if (not player.travel or session.state != 'IN_GAME'
@@ -36,7 +72,11 @@ class Visits:
             return session.char, world.limits
         if player.pending:
             raise MoveError('awaiting_arrival')
-        if source != self.home or dest not in self.routes(world.tables):
+        # A completed character can start the same diagnostic trips from the
+        # school's landing map. Other guest maps still require a return home.
+        if dest not in self.routes(world.tables):
+            raise MoveError('unknown_route')
+        if source != self.home and source != (self._completed_landing(player) or {}).get('scene'):
             raise MoveError('unknown_route')
         if dest in session.missing_maps:
             raise MoveError('map_unavailable')
@@ -49,6 +89,10 @@ class Visits:
         if type(dest) is not int:
             raise MoveError('unknown_route')
         body, limits = self._destination(player, dest)
+        return await self._transfer(player, body, limits, reason)
+
+    async def _transfer(self, player, body, limits, reason):
+        dest = body.spaceno
         limits.destination(body.position, body.yaw)
         actor, session, world = player.actor, player.session, self.world
         source = actor.body.spaceno
@@ -72,6 +116,7 @@ class Visits:
         now = time.monotonic()
         player.air.cancel(player, now)
         player.air = Airborne()  # A late-height guard only makes sense in its original scene.
+        player.story_movie = None
         replacement = Actor(actor.entity, actor.properties, body)
         replacement.stop_run(now, landing=True)
         player.view.owner.actor = replacement

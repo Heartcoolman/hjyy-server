@@ -25,7 +25,7 @@ from .diamonds import DiamondItems
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chamber import refresh_chamber
-from .chapter import SettlementInterrupted, target as task_target, validate_offer
+from .chapter import SettlementInterrupted, StoryMovie, target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
@@ -55,7 +55,7 @@ class Player:
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
-    glider: tuple[str, int, bytes | None] | None = None  # task instance, scene epoch, client cutscene ID
+    story_movie: StoryMovie | None = None
     roof: Flight | None = None
     friends_ready: bool = False
 
@@ -114,7 +114,7 @@ class World:
         tw = TwData.load()
         scenes = SceneCatalog(tw)
         if config.exported_world:
-            tables = catalog_world(scenes, number)
+            tables = catalog_world(scenes, number, auto_chapter=config.auto_chapter)
         else:
             tables = replace(Tables.load(config.world_table), schools=tw.schools())
         scene = tables.get('scenes', number)

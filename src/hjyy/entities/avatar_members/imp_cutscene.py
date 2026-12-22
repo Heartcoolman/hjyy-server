@@ -1,4 +1,4 @@
-"""One owner-bound TW tutorial glider. Other cinematics do not move the player."""
+"""Owner-bound TW prologue movies for the glider and the departure from scene 74."""
 from hjyy.protocol.entity_id import validate_client_id
 from hjyy.services import chapter, chapter_rules as rules
 from hjyy.sync.schema import View
@@ -11,29 +11,33 @@ END_POS, END_YAW = (130., -24., 181.), 2.6
 START, STOP = 'rpc_start_cutscene', 'rpc_stop_cutscene'
 
 
-def _eligible(world, player, tid, epoch):
+def _eligible(world, player, movie):
     props, body = player.actor.properties, player.actor.body
-    if (player.pending or player.air.active or player.combat.forbid_move
-            or body.spaceno != rules.SHIP or epoch != player.view.epoch
+    if (player.pending or player.combat.dead or props.snapshot_root('attr', View.OWNER)['HP'] <= 0
+            or body.spaceno != rules.SHIP or movie.epoch != player.view.epoch
             or not world.app.config.auto_chapter or not player.travel):
         return False
     tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
-    item = tasks.get(tid, {})
-    return (item.get('No') == chapter.GLIDER and item.get('state') == chapter.DOING
-            and not item.get(rules.DESTINATION)
-            and props.snapshot_root(chapter.FINISHED, View.OWNER).get(15257)
-            and props.snapshot_root('attr', View.OWNER)['HP'] > 0
+    item = tasks.get(movie.tid, {})
+    done = props.snapshot_root(chapter.FINISHED, View.OWNER)
+    if movie.number == rules.END:
+        # The client may hand in 15250 before starting its fetch movie.
+        return (done.get(rules.END) or
+                item.get('No') == rules.END and item.get('state') == chapter.DOING)
+    return (not player.air.active and not player.combat.forbid_move
+            and item.get('No') == chapter.GLIDER and item.get('state') == chapter.DOING
+            and not item.get(rules.DESTINATION) and done.get(15257)
             and rules.in_range(world.tw, world.tw.get('tasks', 15257), rules.DESTINATION,
                                body.spaceno, body.position))
 
 
-async def glider(session, name, args):
+async def prologue(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
     if not player or player.session is not session:
         return
     number, client_id, *rest = args
-    if type(number) is not int or number != chapter.GLIDER_SCENE:
+    if type(number) is not int or number not in (chapter.GLIDER_SCENE, rules.END):
         return
     # CutsceneManager.init_cutscene_data:299 uses IdManager.genid for task scenes.
     try:
@@ -42,30 +46,33 @@ async def glider(session, name, args):
         session.app.gaps.record('task', name, 'invalid_cutscene_id', session=session)
         return
     async with player.lock:
+        movie = player.story_movie
         if (world.players.get(guid) is not player or session.state != 'IN_GAME'
-                or not player.glider):
+                or not movie or movie.number != number):
             return
-        tid, epoch, started = player.glider
-        if not _eligible(world, player, tid, epoch):
-            session.app.gaps.record('task', name, 'invalid_glider_context', session=session)
+        if not _eligible(world, player, movie):
+            session.app.gaps.record('task', name, 'invalid_cutscene_context', session=session)
             return
         if name == START:
-            if started is None and type(rest[0]) is int and rest[0] >= 0:
-                player.glider = tid, epoch, client_id
+            if movie.client_id is None and type(rest[0]) is int and rest[0] >= 0:
+                movie.client_id = client_id
             return
         skip, save = rest
-        if (started != client_id or type(skip) not in (int, bool) or skip not in (0, 1)
+        if (movie.client_id != client_id or type(skip) not in (int, bool) or skip not in (0, 1)
                 or type(save) not in (int, bool) or save != 1):
             session.app.gaps.record('task', name, 'unmatched_cutscene_end', session=session)
             return
+        player.story_movie = None
+        if movie.number == rules.END:
+            await world.visits.leave_ship(player)
+            return
         # Consume once. finish_task_position still requires actual movement to
         # tasks[15259].target_position, which differs from this landing point.
-        player.glider = None
         await world.transform_locked(player, END_POS, END_YAW, source='chapter_glider')
 
 
 # CutsceneManager.start:159 and clean_up:620 send named arguments.
 ROUTES = {
-    START: Method(glider, (0,), 'catalog', ('cutscene_no', 'cutscene_id', 'skill_id_interrupted')),
-    STOP: Method(glider, (0,), 'catalog', ('cutscene_no', 'cutscene_id', 'skip', 'save')),
+    START: Method(prologue, (0,), 'catalog', ('cutscene_no', 'cutscene_id', 'skill_id_interrupted')),
+    STOP: Method(prologue, (0,), 'catalog', ('cutscene_no', 'cutscene_id', 'skip', 'save')),
 }
