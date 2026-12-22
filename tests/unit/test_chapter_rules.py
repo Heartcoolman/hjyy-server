@@ -33,8 +33,10 @@ class ChapterRules(unittest.TestCase):
                     for key in rules.requirements(self.tw, row):
                         if key in (rules.KILLS, rules.NORMAL):
                             for monster, count in rules.quotas(row, key).items():
-                                for _ in range(count + 1):
-                                    chapter.on_kill(state, self.tw, monster)
+                                for hit in range(count + 1):
+                                    credited = chapter.on_kill(state, self.tw, monster, task_id=tid,
+                                                               scene=rules.SHIP)
+                                    self.assertEqual(credited, hit < count)
                             self.assertEqual(item[key], rules.quotas(row, key))
                         else:
                             if key != rules.CUTSCENE:
@@ -56,10 +58,12 @@ class ChapterRules(unittest.TestCase):
 
     def test_rejects_forged_and_unrelated_kill_counts(self):
         row = self.tw.get('tasks', 15238)
-        task = {'No': 15238, 'state': 3}
+        task = {'ID': 'x', 'No': 15238, 'state': 3}
         state = {chapter.TASKS: {'x': task}}
         for no in (True, 0, -1, 81012, 81023):
-            chapter.on_kill(state, self.tw, no)
+            self.assertFalse(chapter.on_kill(state, self.tw, no, task_id='x', scene=rules.SHIP))
+        for tid, place in ((None, rules.SHIP), ('y', rules.SHIP), ('x', 5)):
+            self.assertFalse(chapter.on_kill(state, self.tw, 81013, task_id=tid, scene=place))
         self.assertNotIn(rules.KILLS, task)
         for data in ({81013: 2}, {81014: 0}, {81012: 1}):
             with self.subTest(count=data), self.assertRaises(FieldError):
@@ -75,6 +79,25 @@ class ChapterRules(unittest.TestCase):
                 self.assertFalse(self.tw.get('scene_info', scene).get('fb_click_profile'))
         with self.assertRaises(TableError):
             rules.school_landing(self.tw, 10)
+
+    def test_island_entry_requires_full_ship_history_and_does_not_allow_gaps(self):
+        chain = rules.route(self.tw, 6)
+        state = {'base': dict(school=6, level=1), chapter.TASKS: {},
+                 chapter.FINISHED: dict.fromkeys(chain, True)}
+        # A player can disconnect between the final movie and the next scene.
+        chapter.validate_offer(state, self.tw)
+        chapter._start(state[chapter.TASKS], 15400)
+        chapter.validate_offer(state, self.tw)
+        for school, done in ((1, rules.route(self.tw, 1)), (6, chain[:-1]), (6, chain + (15401,))):
+            with self.subTest(school=school, last=done[-1]), self.assertRaises(FieldError):
+                chapter.validate_offer(state | {'base': dict(school=school, level=1),
+                                                chapter.FINISHED: dict.fromkeys(done, True)}, self.tw)
+        state[chapter.TASKS].clear()
+        state[chapter.FINISHED][15400] = True
+        with self.assertRaises(FieldError):
+            chapter.validate_offer(state, self.tw)
+        state[chapter.FINISHED].update(dict.fromkeys(range(15401, 15406), True))
+        chapter.validate_offer(state, self.tw)
 
     def test_branch_and_task_identity_must_match_history(self):
         chain = rules.route(self.tw, 1)
