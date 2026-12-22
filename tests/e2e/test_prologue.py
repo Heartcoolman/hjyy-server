@@ -382,6 +382,78 @@ class Prologue(ChapterCase):
                     await c.time_sync()
             self.assertEqual(self.server.counters['rejected_moves'], 0)
 
+    async def test_qfly_android_first_samples_spend_distance_from_the_last_ground(self):
+        import math
+        from types import SimpleNamespace
+        from hjyy.entities import player_avatar
+        from hjyy.services import story_navigation
+
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            # Last accepted position and first airborne packet, TW Android 沧海.
+            for number, delay, origin, first in (
+                    (50605, .116, (113.5449447631836, -24.699748992919922, 159.91175842285156),
+                     (113.73734283447266, -24.10896873474121, 159.50790405273438)),
+                    (50606, .116, (123.78001403808594, -15.716853141784668, 151.4299774169922),
+                     (123.51183319091797, -13.413199424743652, 150.7186279296875)),
+                    (50608, .119, (48.3253059387207, -27.14374542236328, 79.68611907958984),
+                     (48.80563735961914, -24.898189544677734, 80.23971557617188))):
+                key = await self.flight_task(c, player, number, origin)
+                travel, limits = player.travel, player.travel.limits
+                now = travel.updated + limits.burst / limits.max_speed
+                clock = SimpleNamespace(monotonic=lambda: now)
+                with patch.object(player_avatar, 'time', clock), patch.object(story_navigation, 'time', clock):
+                    await c.send(c.movement(*origin, speed=0))
+                    await self.named(c, 'start_local_move', space_id=c.space_id)
+                    await self.call(c, 'jump_change_land_state', 0)
+                    await c.time_sync()
+                    now += delay
+                    await c.send(c.movement(*first, speed=0))
+                    await c.time_sync()
+                    self.assertEqual((player.roof.anchor, player.roof.last), (origin, first))
+                    self.assertAlmostEqual(travel.remaining, limits.burst - math.dist(origin, first))
+                    self.assertFalse(player.roof.passed)
+                    end = player.roof.air_end
+                    await self.named(c, 'stop_local_move', pos=end, b=True)
+                    await c.time_sync()
+                    self.assertIsNone(player.roof)
+                    self.assertEqual((player.actor.body.position, player.session.char.position), (origin, origin))
+                    self.assertEqual(self.tid(c, number), key)
+            self.assertEqual(self.server.counters['rejected_moves'], 0)
+
+    async def test_qfly_rejects_over_budget_speed_and_backwards_first_samples(self):
+        from types import SimpleNamespace
+        from hjyy.entities import player_avatar
+        from hjyy.services import story_navigation
+
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            point = self.world.tw.get('spaces.s74.navipoint', 48)
+            origin = point['position']
+            await self.flight_task(c, player, 50606, origin)
+            travel, limits = player.travel, player.travel.limits
+            now = travel.updated
+            clock = SimpleNamespace(monotonic=lambda: now)
+            first = (123.51183319091797, -13.413199424743652, 150.7186279296875)
+            with patch.object(player_avatar, 'time', clock), patch.object(story_navigation, 'time', clock):
+                await self.call(c, 'jump_change_land_state', 0)
+                for speed in (0, limits.max_speed + 1):
+                    await self.named(c, 'start_local_move', space_id=c.space_id)
+                    await c.send(c.movement(*first, speed=speed))
+                    await c.correction()
+                    self.assertIsNone(player.roof)
+                    self.assertEqual(player.actor.body.position, origin)
+                    now += 1
+                self.assertEqual(self.server.counters['rejected_moves'], 2)
+                backwards = tuple(2 * a - b for a, b in zip(origin, first))
+                backwards = (backwards[0], first[1], backwards[2])
+                await self.named(c, 'start_local_move', space_id=c.space_id)
+                await c.send(c.movement(*backwards, speed=0))
+                await c.time_sync()
+                self.assertIsNone(player.roof)
+
     async def test_qfly_rejects_missing_wrong_and_expired_evidence(self):
         from hjyy.services.visits import ARRIVAL_TIMEOUT
         await self.start()
