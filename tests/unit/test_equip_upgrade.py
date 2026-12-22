@@ -1,9 +1,11 @@
 """Table-backed TW equipment growth on detached characters."""
 from copy import deepcopy
+from datetime import datetime
 import unittest
 from unittest.mock import patch
 
-from hjyy.services import equipment, equip_upgrade as upgrade, growth, stacks
+from hjyy.services import equipment, equip_refine as refine, equip_upgrade as upgrade, growth, stacks
+from hjyy.services.shop import TW
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
@@ -99,7 +101,8 @@ class Upgrade(unittest.TestCase):
         declarations = property_schema()['modules']['hexm/common/property_define/avatar/equips.py']
         fields = next(entry for entry in declarations['classes'] if entry['name'] == 'Equip')
         flags = {p['name']: p['flag_mask'] for p in fields['properties']}
-        for name in ('power', 'enhance_level'):
+        for name in ('power', 'enhance_level', 'refine_info', 'refine_info_new',
+                     'limit_refine_last_ts', 'limit_refine_count'):
             self.assertEqual(int(CATALOG.child(BAG).item.child(name).flags), flags[name])
         for progress in (dict(power=1), dict(enhance_level=1), dict(power=30, enhance_level=1),
                          dict(power=611, enhance_level=10), dict(power=-1, enhance_level=0),
@@ -108,3 +111,84 @@ class Upgrade(unittest.TestCase):
             draft[BAG][self.key].update(progress)
             with self.assertRaisesRegex(FieldError, 'invalid_enhancement'):
                 equipment.validate(draft, self.tw)
+
+    def test_refine_preview_lock_confirmation_and_cancel(self):
+        self.items.grant(self.state, 304001, 9)
+        self.items.grant(self.state, 305001, 1)
+        equipment.move(self.state, self.tw, self.key, remove=False)
+        item = self.state[WORN][self.key]
+        args = self.state, self.tw, self.id
+        when = dict(now=1600000000, created=1600000000)
+        for times, mold, locked in ((1, -1, []), (2, 305001, [1])):
+            growth.recalculate(self.state, self.tw)
+            before = deepcopy(self.state['attr'])
+            with patch.object(refine, 'random', side_effect=[0., .05, .99]):
+                self.assertEqual(refine.preview(*args, 1, mold, locked, 0, **when), 0)
+            expected = {i: [2, 3] for i in range(1, times + 1)}
+            self.assertEqual(item['refine_info_new'], expected)
+            self.assertEqual(item['limit_refine_count'], times)
+            growth.recalculate(self.state, self.tw)
+            self.assertEqual(self.state['attr'], before)
+            equipment.validate(self.state, self.tw)
+            self.assertEqual(refine.confirm(*args, 1, 0), 0)
+            self.assertEqual(item['refine_info'], expected)
+            self.assertEqual(item['refine_info_new'], {})
+            growth.recalculate(self.state, self.tw)
+            self.assertEqual(self.state['attr']['STR'], 44 + 3 * times)
+            self.assertEqual(self.state['attr']['XIUWEI'], 3010 + times)
+        self.assertEqual(refine.preview(*args, 1, -1, [], 0, **when), 0)
+        self.assertEqual(refine.confirm(*args, 0, 0), 0)
+        self.assertEqual(item['refine_info'], {1: [2, 3], 2: [2, 3]})
+        self.assertEqual(refine.confirm(*args, 1, 0), upgrade.INVALID)
+        self.assertEqual(self.state['base']['gold'], 85000)
+        self.assertEqual(list(item_entries(self.state[NORMAL_BAG])), [])
+        equipment.validate(self.state, self.tw)
+
+    def test_refine_bad_inputs_and_new_character_daily_boundary(self):
+        self.items.grant(self.state, 304002, 9)
+        item = self.state[BAG][self.key]
+        args = self.state, self.tw, self.id
+        t = int(datetime(2026, 12, 22, 4, 59, 59, tzinfo=TW).timestamp())
+        when = dict(now=t, created=t)
+        self.assertEqual(refine.preview(*args, 2, -1, [], 0, **when), 0)
+        self.assertEqual(refine.confirm(*args, True, 0), 0)
+        before = deepcopy(self.state)
+        for bad in (([], -1, [], 0), (1, -1, [], 1), (1, 305001, [], 0), (2, -1, [1], 0),
+                    (2, 305001, [[1]], 0), (2, 305002, [1, 1], 0), (2, 305001, [0], 0),
+                    (2, 305001, [1], 0), (2, -1, {}, 0), (2, 123456, [1], 0)):
+            self.assertNotEqual(refine.preview(*args, *bad, **when), 0)
+        self.assertEqual(refine.preview(*args, 2, -1, [], 0, in_battle=True, **when), 235255)
+        self.assertEqual(self.state, before)
+        item['limit_refine_count'] = 30
+        self.assertEqual(refine.preview(*args, 2, -1, [], 0, **when), refine.DAILY_LIMIT)
+        self.assertEqual(refine.preview(*args, 2, -1, [], 0, now=t + 1, created=t), 0)
+        self.assertEqual(item['limit_refine_count'], 1)
+        item['limit_refine_count'] = 30
+        self.assertEqual(refine.preview(*args, 2, -1, [], 0, now=t + 1, created=t - 4 * 86400), 0)
+        self.assertEqual(item['limit_refine_count'], 31)
+        self.assertEqual(self.state['base']['gold'], 70000)
+        self.assertEqual(refine.confirm(*args, 2, 0), upgrade.INVALID)
+        self.assertEqual(refine.confirm(*args, 1, 1), refine.PLAN_LOCKED)
+        equipment.validate(self.state, self.tw)
+        for bad in ({1: [9999, 1]}, {0: [1, 1]}, {1: [1, 1000]}, {1: [1]}, {1: [True, 1]}):
+            item['refine_info_new'] = bad
+            with self.assertRaisesRegex(FieldError, 'invalid_refinement'):
+                equipment.validate(self.state, self.tw)
+
+    def test_high_grade_three_locked_lines_and_excluded_duplicate(self):
+        self.items.grant(self.state, 304003, 3)
+        self.items.grant(self.state, 305003, 1)
+        item = self.state[BAG][self.key]
+        item.update(refine_info={1: [1, 3], 2: [1, 2], 3: [1, 1]}, refine_info_new={},
+                    limit_refine_last_ts=1600000000, limit_refine_count=3)
+        with patch.object(refine, 'random', side_effect=[.99, 0, 0, 0, 0]):
+            err = refine.preview(self.state, self.tw, self.id, 3, 305003, [1, 2, 3], 0,
+                                 now=1600000001, created=1600000000)
+        self.assertEqual(err, 0)
+        result = item['refine_info_new']
+        self.assertEqual([result[i][0] for i in range(1, 6)], [1, 1, 1, 2, 3])
+        self.assertEqual(self.state['base']['gold'], 80000)
+        equipment.validate(self.state, self.tw)
+        result[5] = [1, 1]
+        with self.assertRaisesRegex(FieldError, 'invalid_refinement'):
+            equipment.validate(self.state, self.tw)

@@ -1,7 +1,8 @@
 """Owner-only TW equipment operations, committed before the client callback."""
+import time
 from uuid import uuid4
 
-from hjyy.services import equip_upgrade as upgrade
+from hjyy.services import equip_refine, equip_upgrade as upgrade
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG, WORN
@@ -18,9 +19,16 @@ async def operate(session, name, args):
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:
             return
         draft = player.actor.properties.snapshot(View.STORE)
-        err = upgrade.enhance(draft, world.tw, *args, multi=name.endswith('_multi'))
-        # EquipEnhance:441–456. No fortune bonus without an evidenced active benefit.
-        extra = (0,)
+        extra = ()
+        if name == 'rpc_refine_equip':
+            err = equip_refine.preview(draft, world.tw, *args, now=int(time.time()),
+                                       created=session.char.created_at, in_battle=player.combat.in_battle)
+        elif name == 'rpc_confirm_refine':
+            err = equip_refine.confirm(draft, world.tw, *args)
+        else:
+            err = upgrade.enhance(draft, world.tw, *args, multi=name.endswith('_multi'))
+            # EquipEnhance:441–456. No fortune bonus without an evidenced active benefit.
+            extra = (0,)
         receipt = None
         if not err:
             def save(state):
@@ -45,5 +53,7 @@ async def operate(session, name, args):
             await session.app.db.delivered(receipt)
 
 
-ROUTES = {name: Method(operate, (3,), 'catalog')
-          for name in ('rpc_enhance_equip', 'rpc_enhance_equip_multi')}
+ROUTES = {name: Method(operate, (arity,), 'catalog') for name, arity in (
+    ('rpc_enhance_equip', 3), ('rpc_enhance_equip_multi', 3),
+    ('rpc_refine_equip', 5), ('rpc_confirm_refine', 3),
+)}
