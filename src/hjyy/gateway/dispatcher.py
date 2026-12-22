@@ -2,12 +2,28 @@ from generated import common_pb2 as pb
 from hjyy.entities import account, player_avatar
 from hjyy.protocol import rpc_router
 from hjyy.protocol.methods import GAME_SERVICE, parse
-from hjyy.protocol.prop_codec import decode_args
+from hjyy.protocol.prop_codec import LIST, decode_args, encode_args
 from hjyy.protocol.rpc_index import lookup
 from hjyy.transport.framing import PASSTHROUGH, unpack_inner
 
 
+def _previous_account_heartbeat(msg):
+    # Account.upload_heart_bit:247 has no arguments. Do not interpret arbitrary
+    # properties or an alternative payload as an empty call to a retired entity.
+    if (lookup(msg.method.index) != 'account_heart_bit'
+            or (msg.method.HasField('md5') and msg.method.md5 != b'account_heart_bit')
+            or msg.sbson or msg.param not in (pb.PropItem(), pb.PropItem(oper=LIST), encode_args(()))):
+        return False
+    # Proto2 exposes an unknown enum as the default client direction.
+    known = pb.AreaMessage()
+    known.CopyFrom(msg)
+    known.DiscardUnknownFields()
+    return known == msg
+
+
 async def dispatch(session, method, payload):
+    # Only the first frame after player_login can qualify, even if malformed.
+    previous, session.previous_account = session.previous_account, None
     if method != PASSTHROUGH:
         if method in (0, 1, 2):
             raise ValueError('Repeated handshake')
@@ -15,7 +31,6 @@ async def dispatch(session, method, payload):
         return
     idx, body = unpack_inner(payload, session.app.config.max_frame)
     if idx == GAME_SERVICE['update_pos_info']:
-        session.previous_account = None
         await player_avatar.move(session, parse(pb.ForwardPosInfo, body))
         return
     if idx != GAME_SERVICE['entity_method']:
@@ -26,11 +41,16 @@ async def dispatch(session, method, payload):
     inbound = msg.type == pb.AreaMessage.MT_CLIENT_GAME
     if not inbound or not session.entity.matches(msg):
         if session.state == 'IN_GAME':
-            previous = session.previous_account
+            matched = (previous is not None and previous.kind == 'Account'
+                       and msg.id == previous.wire_id
+                       and (not msg.HasField('guid') or msg.guid == previous.guid))
+            if inbound and matched and _previous_account_heartbeat(msg):
+                session.log('protocol', event='discard_previous_account_heartbeat',
+                            rpc_index=index, previous_account_match=True)
+                return
             session.log('protocol', event='reject_rpc_target' if inbound else 'reject_rpc_direction',
-                        rpc_index=index, previous_account_match=bool(previous and previous.matches(msg)))
+                        rpc_index=index, previous_account_match=matched)
         raise ValueError('Wrong RPC direction or target')
-    session.previous_account = None
     # Match unknown_rpc diagnostics without recording the argument values,
     # client-supplied names, or anything from the account login exchange.
     if session.state == 'IN_GAME':
