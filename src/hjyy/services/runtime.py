@@ -362,25 +362,33 @@ class World:
                     raise MoveError('invalid_coordinates') from exc
             else:
                 raise MoveError('invalid_destination')
-            if player.travel:
-                player.travel.limits.destination(xyz, yaw)
-            async with movement_delivery(session, reversible=True):
-                await session.reply('on_transform_updated', list(map(float, xyz)), float(yaw))
-            if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
-                raise MoveError('expired_player')
-            now = time.monotonic()
-            player.air.cancel(player, now)
-            if self.app.config.catalog_items:
-                await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
-                await mounts.check_ground_locked(self, player)
-            actor.activity.finish(cancelled=True)
-            actor.body.position, actor.body.yaw = xyz, yaw
-            actor.stop_run(now, landing=True)
-            if player.travel:
-                player.travel.relocate(now)
-            session.log('protocol', event='local_relocation', scene=scene_id,
-                        position=xyz, yaw=yaw, source='marker' if len(args) == 1 else 'coordinates')
-            return dict(map=scene_id, position=xyz, yaw=yaw)
+            source = 'marker' if len(args) == 1 else 'coordinates'
+            return await self.transform_locked(player, xyz, yaw, source=source)
+
+    async def transform_locked(self, player, xyz, yaw, *, source):
+        if not player.lock.locked() or player.pending:
+            raise MoveError('awaiting_arrival')
+        actor, session = player.actor, player.session
+        scene_id = actor.body.spaceno
+        if player.travel:
+            player.travel.limits.destination(xyz, yaw)
+        async with movement_delivery(session, reversible=True):
+            await session.reply('on_transform_updated', list(map(float, xyz)), float(yaw))
+        if self.players.get(actor.guid) is not player or session.state != 'IN_GAME':
+            raise MoveError('expired_player')
+        now = time.monotonic()
+        player.air.cancel(player, now)
+        if self.app.config.catalog_items:
+            await qinggong.tick_locked(self, player, now, interrupted=True, reset_water=True)
+            await mounts.check_ground_locked(self, player)
+        actor.activity.finish(cancelled=True)
+        actor.body.position, actor.body.yaw = xyz, yaw
+        actor.stop_run(now, landing=True)
+        if player.travel:
+            player.travel.relocate(now)
+        session.log('protocol', event='local_relocation', scene=scene_id,
+                    position=xyz, yaw=yaw, source=source)
+        return dict(map=scene_id, position=xyz, yaw=yaw)
 
     def activate(self, player):
         if self.app.config.catalog_items:

@@ -158,7 +158,8 @@ def validate_offer(data, tw):
     history = set(done) - {side.NUMBER}
     if history != set(chain[:len(history)]):
         raise FieldError((FINISHED,), 'invalid_history')
-    if CURRENT in tasks and tasks.get(tasks[CURRENT], {}).get('state') != DOING:
+    if CURRENT in tasks and (tasks[CURRENT] == CURRENT
+                             or tasks.get(tasks[CURRENT], {}).get('state') != DOING):
         raise FieldError((TASKS,), 'invalid_tracking')
     seen = set()
     for tid, item in instances(tasks):
@@ -476,6 +477,13 @@ async def request_locked(world, player, name, value, stuffs=None):
             return
         return await _failure(session, name, tid, number, rules.REQUIRED[pending[0]])
 
+    destination = None if fetching else row.get('finish_space_position')
+    if destination is not None:
+        if not position(destination) or row.get('finish_space_no') != body.spaceno:
+            return 'invalid_story_destination'
+        if player.travel:
+            player.travel.limits.destination(destination, body.yaw)
+
     def change(state):
         tasks = state[TASKS]
         if fetching:
@@ -507,5 +515,7 @@ async def request_locked(world, player, name, value, stuffs=None):
             raise
         await _failure(session, name, tid, number, 119)
         return 'reward_capacity'
+    if destination is not None:
+        await world.transform_locked(player, destination, body.yaw, source='chapter')
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)

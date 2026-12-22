@@ -319,3 +319,59 @@ class Battle(WorldCase):
             cap = a.properties['attr']['HP_MAX']
             self.assertTrue(self.has_hp(before, a.entity.guid, cap))
             self.assertEqual(list((await b.expect(9, pb.AoiGuid)).leave), [a.entity.guid])
+
+    async def test_real_prologue_kill_counts_once_and_reentry_excludes_the_dead(self):
+        from hjyy.services import chapter, chapter_rules, story_monsters
+
+        self.config = replace(self.config, auto_chapter=True)
+        await self.start()
+        async with self.client() as a:
+            player = await self.enter(a)
+            guid = a.entity.guid
+            await self.admin.execute('@lv 159', guid=guid)
+            await a.expect(10, pb.AoiProp)
+
+            # Only this unit's setup supplies a valid archived prefix. The actual hit,
+            # duplicate, event and removal follow the same route as an Android report.
+            def prepare(state):
+                chain = chapter_rules.route(self.world.tw, state['base']['school'])
+                state[chapter.FINISHED] = dict.fromkeys(chain[:chain.index(15238)], True)
+                chapter._start(state[chapter.TASKS], 15238)
+                return b'prepared'
+
+            async with player.lock:
+                await self.world.change_locked(player, 'test.battle', prepare)
+                story_monsters.reconcile(self.world, player)
+                await self.world.flush_owner(player)
+            await a.expect(10, pb.AoiProp)
+            tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+            key = tasks[chapter.CURRENT]
+            mob = player.view.private_monsters[key, 81013]
+            self.assertNotIn(mob.guid, self.world.candidates(74))
+            await self.admin.execute('@tp story:81013', guid=guid)
+            await a.correction()
+            members = await a.expect(9, pb.AoiGuid)
+            for _ in members.enter:
+                await a.expect(12, pb.AreaCreateEntityMsg)
+            self.assertIn(mob.guid, player.view.members)
+            await self.begin(a, 101, 1, mob.entity.wire_id)
+            with patch('hjyy.services.formula.random.random', return_value=.5):
+                await self.hit(a, 101, 1, 10101, mob.entity.wire_id)
+                _, _, data = await self.event(a, 'task_event_from_server')
+            self.assertEqual(data, [key.encode(), {'task_no': 15238}, 7970003,
+                                    [b'kill_special_monsters_num']])
+            await self.hit(a, 101, 1, 10101, mob.entity.wire_id)
+            await self.rpc(a, 'finish_task', key.encode())
+            _, _, data = await self.event(a, 'finish_task_back')
+            self.assertEqual(data[:2], [0, 7])
+            self.assertIsNotNone(mob.body.died)
+            state = player.actor.properties.snapshot(View.STORE)
+            self.assertEqual(state[chapter.TASKS][key][chapter_rules.KILLS], {81013: 1})
+            self.assertNotIn(chapter.TASKS, player.actor.properties.snapshot(View.OBSERVER))
+            await self.admin.execute('@tp home', guid=guid)
+        await self.wait_empty()
+        async with self.client() as a:
+            player = await self.enter(a)
+            self.assertEqual({n for _, n in player.view.private_monsters}, {81014, 81015, 81016})
+            self.assertEqual(player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)[key]
+                             [chapter_rules.KILLS], {81013: 1})
