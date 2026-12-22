@@ -81,7 +81,8 @@ async def move(session, msg):
                     raise MoveError('arrival_direction')
                 player.air.check(player, xyz, now)
                 player.travel.check(char.position, xyz, yaw, info.speed, now,
-                                    arrival_yaw=char.yaw if player.pending else None)
+                                    arrival_yaw=char.yaw if player.pending else None,
+                                    speed_limit=player.air.speed_limit)
         except MoveError as exc:
             session.app.counters['rejected_moves'] += 1
             session.log('protocol', event='rejected_move', reason=str(exc),

@@ -12,9 +12,15 @@ TRAVEL_LOGS = LOGS.parents[1] / 'm1d-server/logs'
 TOUR_LOGS = LOGS.parents[1] / 'm1g-server/logs'
 PEER_FIELDS = {'base.level', 'base.school', 'base.nickname', 'base.body_type',
                'equip_views.hide_weapon'}
-CATALOG_VITALS = {'attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE'}
 ALLOWED_PEER_FIELDS = PEER_FIELDS | {
     'equip_views.dress_views', 'equip_views.dress_pos', 'equip_views.EquipView',
+}
+CATALOG_VITALS = {
+    'attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE',
+    'attr.SPD_SLOW', 'attr.SPD_FAST', 'attr.SPD_RIDE_FAST',
+    'jump.InWater', 'jump.InDeepWater',
+    'mount.is_riding', 'mount.used_mount', 'mount.is_flying', 'mount.riding_mode',
+    'mounts_data.has_mounts', 'mounts_data.dress_mount', 'mounts_data.dress_mounts',
 }
 
 

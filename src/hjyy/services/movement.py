@@ -72,9 +72,10 @@ class Travel:
         self.updated, self.remaining = now, min(self.limits.burst, 0.5)
         self.correct_after = 0.0
 
-    def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None):
+    def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None):
         self.limits.destination(xyz, yaw)
-        if not 0 <= speed <= self.limits.max_speed:
+        maximum = max(self.limits.max_speed, speed_limit or 0)
+        if not 0 <= speed <= maximum:
             raise MoveError('speed_range')
         distance = math.dist(old, xyz)
         if arrival_yaw is not None:
@@ -85,7 +86,8 @@ class Travel:
             if abs(math.remainder(yaw - arrival_yaw, math.tau)) > ARRIVAL_TURN:
                 raise MoveError('arrival_direction')
         elapsed = max(now - self.updated, 0.0)
-        available = min(self.limits.burst, self.remaining + elapsed * self.limits.max_speed)
+        burst = self.limits.burst * maximum / self.limits.max_speed
+        available = min(burst, self.remaining + elapsed * maximum)
         if distance > available:
             raise MoveError('distance_limit')
         self.updated, self.remaining = max(now, self.updated), available - distance

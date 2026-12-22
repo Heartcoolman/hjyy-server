@@ -40,7 +40,8 @@ class _Items:
             raise TableError(self.table, reason='invalid_number')
         row = self.data.get(self.table, number)
         if (not isinstance(row, Mapping) or not positive(row.get('no')) or row['no'] != number
-                or not positive(row.get('wraplimit'))
+                # common/container/item.py:47 Item.wrap_limit defaults to one.
+                or not positive(row.get('wraplimit', 1 if self.bag == NORMAL_BAG else None))
                 or any(k in row and not positive(row[k])
                        for k in ('carry_max_num', 'cycle_max_num'))):
             raise TableError(self.table, number, reason='incomplete_item')
@@ -49,7 +50,7 @@ class _Items:
     def limits(self, number):
         """Per-stack and optional current holding limits. Neither is a cycle counter."""
         row = self._template(number)
-        return row['wraplimit'], row.get('carry_max_num')
+        return row.get('wraplimit', 1), row.get('carry_max_num')
 
     def initialize(self, state):
         """Add capacity to a new or legacy bag without replacing existing instances."""
@@ -96,7 +97,7 @@ class _Items:
         if type(state) is not dict or not positive(number) or not positive(amount):
             raise FieldError((self.bag,), 'invalid_grant')
         row = self._template(number)
-        size, cap = row['wraplimit'], row.get('carry_max_num')
+        size, cap = row.get('wraplimit', 1), row.get('carry_max_num')
         # No verified cycle epoch or reset schedule. Constrain a single local
         # grant only. This path cannot be used as a task reward entitlement.
         if 'cycle_max_num' in row and amount > row['cycle_max_num']:

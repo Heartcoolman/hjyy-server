@@ -129,6 +129,12 @@ def changed_fields(message):
             for child in prop.dict.item:
                 field = child.name.svalue.decode('ascii')
                 yield 'equip_views.' + ('EquipView' if field.isdecimal() else field)
+        elif path[0] in ('jump', 'mount', 'mounts_data', 'attr'):
+            if len(path) > 1:
+                yield '.'.join(path[:2])
+            else:
+                for child in prop.dict.item:
+                    yield path[0] + '.' + child.name.svalue.decode('ascii')
         else:
             yield '.'.join(path)
 

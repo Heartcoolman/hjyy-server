@@ -157,7 +157,7 @@ def recalculate(state, tw, *, initial=False):
         attr[key] = min(limit, current)
     if 'jump' in state:
         jump = state['jump']
-        jump['JP'] = min(jump['JP'], attr['QINGGONG_VALUE'])
+        jump['JP'] = float(min(jump['JP'], attr['QINGGONG_VALUE']))
     base['max_xiuwei'] = max(base.get('max_xiuwei', 1), attr['XIUWEI'])
 
 
