@@ -189,6 +189,7 @@ class Battle(WorldCase):
             # observes no HP delta. Confirm the wounded state was delivered.
             async with target.lock:
                 await self.world.flush_owner(target)
+            before_mp = caster.actor.properties.snapshot_root('attr', View.OWNER)['MP']
             await self.begin(a, no, 1, b.entity.id)
             with patch('hjyy.services.formula.random.random', return_value=0):
                 await self.hit(a, no, 1, 32401, b.entity.id)
@@ -203,6 +204,6 @@ class Battle(WorldCase):
             self.assertEqual(attr['HP'], min(initial + behit[4], attr['HP_MAX']))
             self.assertTrue(self.has_hp(before, b.entity.guid, attr['HP']))
             mana = caster.actor.properties.snapshot(View.STORE)['attr']
-            self.assertEqual(mana['MP_MAX'] - mana['MP'], self.world.tw.get('skill_dmg', '324_1')['MP'])
+            self.assertEqual(before_mp - mana['MP'], self.world.tw.get('skill_dmg', '324_1')['MP'])
             self.assertIn(3034, caster.combat.effects)
             self.assertNotIn(3168196, caster.combat.effects)

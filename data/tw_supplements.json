@@ -282,6 +282,75 @@
         "sha256": "9d5aa5ed0b782406e3cb5ba73ad0e5be9eec3f67dad29542d8514299d8eeba7a",
         "file_sha256": "a53f36961bbc3e093dc0b553cfe754848be7950cac06c17e4b35ea15968fb4c5"
       }
+    },
+    "tw-typed-school": {
+      "second_school_base_config": {
+        "source_ref": "HD/bin_table/index146#6",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 35,
+        "bytes": 2753,
+        "sha256": "88c0a277e2df5637646ec1bb95b8f41a3d58678717562fc93a4fc01f7fffc2dd",
+        "file_sha256": "4458d0e4842060b84cd08fa0618605126091df77b684586e3fb706bf1ccc23f8"
+      },
+      "school_attrs_summary": {
+        "source_ref": "HD/bin_table/index41#8",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 4,
+        "bytes": 1387,
+        "sha256": "c3903b76678bf40a50acdc0b40e8ffbe8007b525952766ec73e41f4476bc7a91",
+        "file_sha256": "df504a6ae77f47856c7ee0b0266f0da0aec98c996b5527c7979529da313600b8"
+      }
+    },
+    "tw-typed-riding": {
+      "riding_mode_data": {
+        "source_ref": "HD/bin_table/index57#0",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 14,
+        "bytes": 2018,
+        "sha256": "4e3ca92ffb79c26e421a1d70ef1c937a45a9c30a4534784b45fc6680dbf59900",
+        "file_sha256": "2a9cd80da4fad8bb9977d5ad7a613638dd5afd9810758e8d215d3f076ee3ee98"
+      }
+    },
+    "tw-typed-dyes": {
+      "cloth_color": {
+        "source_ref": "HD/bin_table/index95#68",
+        "key_type": "int",
+        "row_count": 478,
+        "col_count": 35,
+        "bytes": 1167399,
+        "sha256": "87da9cefecbbc24a0ea54dd45fa3facb6c4598203c3b770b37bc815d18782fab",
+        "file_sha256": "f044cf878d32bbac4f1440f3f8b726ed3f94aaff8018c98b1775e0f5c90af05b"
+      },
+      "cloth_color_plan_cost": {
+        "source_ref": "HD/bin_table/index73#98",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 3,
+        "bytes": 578,
+        "sha256": "aee9c01ece6d87011b7d9b608a5fdc49cc11a2474ae9a3ef765ea29ba3094f61",
+        "file_sha256": "0ddceed3766a6d3edfb02e9ea637c90b84792763a8d6ed6b3452ac26ce89b9fe"
+      },
+      "cloth2_color": {
+        "source_ref": "HD/bin_table/index216#54",
+        "key_type": "int",
+        "row_count": 3,
+        "col_count": 9,
+        "bytes": 1656,
+        "sha256": "d2c330723c0fc3867b38d55019d24b0debb040375f04ee9e2ab7b450732897e4",
+        "file_sha256": "1c517080e09f46cb251659c6cd8e9ca804f910e8e2ae7037f2d5e54442341662"
+      },
+      "part_info": {
+        "source_ref": "HD/bin_table/index54#0",
+        "key_type": "int",
+        "row_count": 1778,
+        "col_count": 177,
+        "bytes": 725426,
+        "sha256": "8563662e3f822baf563e3bdee2cd3fdb323475420c329c57afe8a7cb44bd9d49",
+        "file_sha256": "0acc2c7c0daf8411da4382f40b98ad7a16f606b1db86b5f83d019e3949286937"
+      }
     }
   }
 }

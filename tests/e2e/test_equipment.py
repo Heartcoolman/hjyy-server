@@ -4,13 +4,13 @@ from dataclasses import replace
 from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.services.equipment import BAG, WORN
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
 class Equipment(WorldCase):
     async def update(self, client):
-        return read_area_fields((await client.expect(10, pb.AoiProp)).props)
+        return apply_area_updates(client.properties, (await client.expect(10, pb.AoiProp)).props)
 
     async def test_equip_rejoin_remove(self):
         self.config = replace(self.config, catalog_items=True)
@@ -21,6 +21,7 @@ class Equipment(WorldCase):
             async with self.client() as a, self.client() as b:
                 owner, _ = await self.pair(a, b)
                 guid = owner.actor.guid
+                before = a.properties['attr'].copy()
                 await self.admin.execute('@equip 101101', guid=guid)
                 bag = (await self.update(a))[BAG]
                 self.assertEqual((bag['capacity'], bag['count']), (self.world.tw.get('stuff_config', 1)['initial_num'], 1))
@@ -36,7 +37,11 @@ class Equipment(WorldCase):
                 self.assertEqual(update[WORN], {key: item})
                 reply = await a.expect(11, pb.AreaMessage)
                 self.assertEqual(read_prop(reply.param), [3, 0, {}])
-                self.assertEqual((await self.admin.execute('@dump', guid=guid))['equipment']['STR'], 2)
+                dump = await self.admin.execute('@dump', guid=guid)
+                self.assertEqual(dump['equipment']['STR'], 2)
+                self.assertEqual(dump['attr']['STR'], before['STR'] + 2)
+                peak = dump['attr']['XIUWEI']
+                self.assertGreater(peak, before['XIUWEI'])
                 await b.time_sync()
             await self.wait_empty()
         async with Server(self.config) as server:
@@ -44,9 +49,13 @@ class Equipment(WorldCase):
             async with self.client() as a:
                 await self.enter(a)
                 self.assertEqual(a.properties[WORN], {key: item})
+                self.assertEqual(a.properties['attr']['XIUWEI'], peak)
                 await a.call(off, item['ID'])
                 update = await self.update(a)
                 self.assertEqual(update[WORN], {})
                 self.assertEqual(update[BAG][key], dict(item, index=0))
                 self.assertEqual(read_prop((await a.expect(11, pb.AreaMessage)).param), [0])
+                dump = await self.admin.execute('@dump')
+                self.assertEqual(dump['attr']['XIUWEI'], before['XIUWEI'])
+                self.assertEqual(dump['max_xiuwei'], peak)
             await self.wait_empty()

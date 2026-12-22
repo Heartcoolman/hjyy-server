@@ -13,7 +13,8 @@ from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.services.tw_data import TwData
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.peer import public_fields
+from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
 from .test_android_local import android_identity
 from .world_case import WorldCase
 
@@ -48,11 +49,15 @@ class CatalogItems(WorldCase):
                 owner = await self.mobile(a)
                 await self.enter(b, 2)
                 await self.appears(a, b)
-                self.assertNotIn(BAG, await self.appears(b, a))
+                peer = await self.appears(b, a)
+                self.assertNotIn(BAG, peer)
+                self.assertEqual(peer['jingmai_data'], {
+                    key: dict(ID=key, No=key, points={}, lines={})
+                    for key in self.world.tw.rows['jingmai_data']})
                 self.assertEqual(a.properties[BAG], {'capacity': self.world.task_items.slots, 'count': 0})
                 guid = owner.actor.guid
                 receipt = await self.admin.execute('@add 700203 1', guid=guid, operation='item1')
-                fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+                fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 self.assertEqual(set(fields), {BAG})
                 (key, item), = item_entries(fields[BAG])
                 self.assertEqual(fields[BAG]['capacity'], self.world.tw.get('stuff_config', 3)['initial_num'])
@@ -101,7 +106,7 @@ class CatalogItems(WorldCase):
                 method, pkt = await a.receive({10: pb.AoiProp, 11: pb.AreaMessage})
                 received[method] = pkt
             self.assertEqual(set(received), {10, 11})
-            self.assertEqual(set(read_area_fields(received[10].props)), {BAG})
+            self.assertEqual(set(apply_area_updates(a.properties, received[10].props)), {BAG})
             self.assertNotIn(BAG, x.actor.properties.snapshot(View.OBSERVER))
             await b.time_sync()
         await self.wait_empty()
@@ -172,7 +177,7 @@ class CatalogItems(WorldCase):
                     args = dict(guid=owner.actor.guid, operation='normal-instance')
                     receipt = await self.admin.execute(cmd, **args)
                     packet = await a.expect(10, pb.AoiProp)
-                    raw = read_area_fields(packet.props)
+                    raw = apply_area_updates(a.properties, packet.props)
                     self.assertEqual(set(raw), {'normal_stuffs_data'})
                     bag = raw['normal_stuffs_data']
                     self.assertEqual(bag['capacity'], self.world.tw.get('stuff_config', 2)['initial_num'])
@@ -235,9 +240,19 @@ class CatalogItems(WorldCase):
                                      levels.get(current - 1, {}).get('total_need_exp', 0))
                 start = levels[39]['total_need_exp']
                 await self.admin.execute('@lv 40', guid=owner.actor.guid)
-                first = read_area_fields((await a.expect(10, pb.AoiProp)).props)
-                self.assertEqual(first, {'level': 40, 'exp': start})
-                self.assertEqual(read_area_fields((await b.expect(10, pb.AoiProp)).props), {'level': 40})
+                old_score = a.properties['attr']['XIUWEI']
+                first = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
+                base, attr = first['base'], first['attr']
+                self.assertEqual((base['level'], base['exp']), (40, start))
+                self.assertGreater(attr['XIUWEI'], old_score)
+                self.assertEqual(base['max_xiuwei'], attr['XIUWEI'])
+                public = (await b.expect(10, pb.AoiProp)).props
+                fields = public_fields(public, initial=False, catalog=True)
+                self.assertIn('base.level', fields)
+                self.assertIn('attr.HP_MAX', fields)
+                fx = await b.expect(11, pb.AreaMessage)
+                self.assertEqual((fx.guid, fx.method.md5), (b.entity.guid, b'sync_by_id'))
+                self.assertEqual(read_prop(fx.param), [a.entity.id, 39, {'No': 44}])
                 with self.assertRaises(TableError):
                     await self.admin.execute(f'@lv {max(levels) + 1}', guid=owner.actor.guid)
             await self.wait_empty()
@@ -247,6 +262,8 @@ class CatalogItems(WorldCase):
                 await self.mobile(a)
                 self.assertEqual(a.properties['base']['exp'], start)
                 self.assertEqual(a.properties['base']['level'], 40)
+                self.assertEqual(a.properties['attr']['XIUWEI'], attr['XIUWEI'])
+                self.assertEqual(a.properties['base']['max_xiuwei'], base['max_xiuwei'])
             await self.wait_empty()
 
     async def task_rpc(self, client, name, *expected):
@@ -269,7 +286,7 @@ class CatalogItems(WorldCase):
                 self.assertNotIn('tasks_data', await self.appears(b, a))
                 command = dict(guid=owner.actor.guid, operation='chapter-one')
                 result = await self.admin.execute('@offer dress', **command)
-                fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+                fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 self.assertEqual(set(fields), {'tasks_data'})
                 (tid, instance), = fields['tasks_data'].items()
                 self.assertEqual(instance, dict(ID=tid.encode(), No=15229, state=2))
@@ -300,12 +317,12 @@ class CatalogItems(WorldCase):
                 with self.assertRaises(FieldError):
                     await self.admin.execute('@track dress', guid=guid)
                 await self.admin.execute('@accept dress', guid=guid)
-                doing = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                doing = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(doing, {tid: dict(instance, state=3)})
                 await self.task_event(a, tid, 7970002)
                 await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': 15229})
                 await self.admin.execute('@track dress', guid=guid)
-                tracked = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                tracked = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(tracked, dict(doing, current_task_id=tid.encode()))
                 with self.assertRaises(FieldError):
                     await self.admin.execute('@accept bag', guid=guid)
@@ -324,7 +341,7 @@ class CatalogItems(WorldCase):
         async with self.client() as a:
             owner = await self.enter(a)
             await self.admin.execute('@offer bag', guid=owner.actor.guid)
-            fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+            fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
             (tid,) = fields['tasks_data']
             await self.task_event(a, tid, 7970001)
             # One real waypoint between the entrance and the first trap.
@@ -333,7 +350,7 @@ class CatalogItems(WorldCase):
             for number in (15229, 15251):
                 row = tw.get('tasks', number)
                 await a.call(fetch, tid.encode())
-                tasks = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                tasks = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(tasks[tid]['state'], 3)
                 await self.task_event(a, tid, 7970002, number)
                 await self.task_rpc(a, 'fetch_task_back', 1, 0)
@@ -345,23 +362,23 @@ class CatalogItems(WorldCase):
                 limits = owner.travel.limits
                 await asyncio.sleep(limits.burst / limits.max_speed)
                 await a.send(a.movement(*xyz))
-                tasks = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                tasks = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 self.assertEqual(tasks[tid]['finish_enter_trap'], 1)
                 await self.task_event(a, tid, 7970003, number, 'finish_enter_trap')
                 await a.send(a.movement(*xyz))
                 await a.call(finish, tid.encode())
                 await a.call(finish, tid.encode())
-                fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+                fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 completed[number] = 1
                 self.assertEqual(fields['tasks_finish_map'], completed)
                 await self.task_event(a, tid, 7970005, number)
                 await self.task_rpc(a, 'finish_task_back', 1, 0, {'task_no': number}, tid.encode())
                 if number == 15229:
-                    self.assertNotIn('gold', fields)
+                    self.assertNotIn('gold', fields.get('base', {}))
                     (tid,) = fields['tasks_data']
                     await self.task_event(a, tid, 7970001, 15251)
                 else:
-                    self.assertEqual(fields['gold'], row['gold'])
+                    self.assertEqual(fields['base']['gold'], row['gold'])
                     self.assertEqual(fields['tasks_data'], {})
                 await a.time_sync()
             peer = owner.actor.properties.snapshot(View.OBSERVER)
@@ -396,7 +413,7 @@ class CatalogItems(WorldCase):
                 await self.appears(b, a)
                 query = self.admin.execute
                 await query('@offer bag', guid=owner.actor.guid)
-                offered = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                offered = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 (tid,) = offered
                 await self.task_event(a, tid, 7970001)
                 pair = [b'', tid.encode()]
@@ -407,7 +424,7 @@ class CatalogItems(WorldCase):
                 self.assertFalse((await query('@dump', guid=owner.actor.guid))['tracking'])
                 self.assertEqual((await query('@dump', guid=b.entity.guid))['tasks'], [])
                 await query('@accept bag', guid=owner.actor.guid)
-                doing = read_area_fields((await a.expect(10, pb.AoiProp)).props)['tasks_data']
+                doing = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)['tasks_data']
                 await self.task_event(a, tid, 7970002)
                 await self.task_rpc(a, 'task_play_fetch_animation', {'task_no': 15229})
                 before = owner.actor.properties.revision
@@ -417,7 +434,7 @@ class CatalogItems(WorldCase):
                 await processed(a, owner.session)
                 self.assertEqual(owner.actor.properties.revision, before)
                 await a.call(index, pair)
-                fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+                fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
                 tracked = dict(doing, current_task_id=pair[1])
                 self.assertEqual(fields, {'tasks_data': tracked})
                 for old in (pair[0], pair[1], pair[1][:1]):
@@ -446,7 +463,7 @@ class CatalogItems(WorldCase):
             await self.appears(a, b)
             await self.appears(b, a)
             await self.admin.execute('@add 700203 1', guid=owner.actor.guid)
-            fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
+            fields = apply_area_updates(a.properties, (await a.expect(10, pb.AoiProp)).props)
             (key, item), = item_entries(fields[BAG])
             index = server.rpc_catalog.get('rpc_use_stuff').index
             before = owner.actor.properties.revision

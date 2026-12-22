@@ -106,17 +106,21 @@ class Checkpoints:
         self.db.close()
 
     def load(self, entity: bytes, guid: int, schema: Rule, version: int, defaults: dict,
-             *, post_restore=None):
+             *, post_restore=None, migrations=None):
         """Rebuild transient fields on a private copy before the first projection."""
         if type(entity) is not bytes or len(entity) != 12:
             raise ValueError('Expected stable 12-byte entity id')
         row = self.db.execute('SELECT schema_version,revision,document FROM sync_state '
                               'WHERE entity=?', (entity,)).fetchone()
         restored, revision = defaults, 0
+        upgrading = row is not None and row[0] != version
         if row is not None:
-            if row[0] != version:
+            if upgrading and (row[0] >= version or not migrations
+                              or any(v not in migrations for v in range(row[0], version))):
                 raise Conflict('Schema migration required. Stored state left untouched')
             saved = _unpack(json.loads(row[2]))
+            for old_version in range(row[0], version):
+                migrations[old_version](saved)
             if schema.project(saved, View.STORE) != saved:
                 raise ValueError('Unexpected nonpersistent field')
             schema.validate(defaults)
@@ -125,7 +129,27 @@ class Checkpoints:
             # Even a merged checkpoint can still share ephemeral subtrees with defaults.
             restored = deepcopy(restored)
             post_restore(restored)
-        return Properties(guid, schema, version, restored, revision=revision, entity_id=entity)
+        state = Properties(guid, schema, version, restored, revision=revision + int(upgrading),
+                           entity_id=entity)
+        if upgrading:
+            # No edits before post_restore and validation have both succeeded. A
+            # concurrent commit (including another migration) invalidates our read.
+            if self.db.in_transaction:
+                raise RuntimeError('Nested migration')
+            payload = _dump(state.snapshot(View.STORE))
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                changed = self.db.execute('''UPDATE sync_state
+                    SET schema_version=?, revision=?, document=?
+                    WHERE entity=? AND schema_version=? AND revision=? AND document=?''',
+                    (version, state.revision, payload, entity, *row))
+                if changed.rowcount != 1:
+                    raise Conflict('Stale checkpoint during migration')
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+        return state
 
     def receipt(self, entity: bytes, operation: str):
         row = self.db.execute('SELECT revision,result FROM sync_results '

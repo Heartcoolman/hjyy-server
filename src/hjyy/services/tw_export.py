@@ -22,8 +22,14 @@ GROWTH = ROOT / 'runtime/HJYY-Dev/tw-typed-growth'
 JUEXUE = ROOT / 'runtime/HJYY-Dev/tw-typed-juexue'
 BATTLE = ROOT / 'runtime/HJYY-Dev/tw-typed-battle'
 JIANGNAN = ROOT / 'runtime/HJYY-Dev/tw-typed-jiangnan'
+SCHOOL = ROOT / 'runtime/HJYY-Dev/tw-typed-school'
+RIDING = ROOT / 'runtime/HJYY-Dev/tw-typed-riding'
+DYES = ROOT / 'runtime/HJYY-Dev/tw-typed-dyes'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
-               GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2}
+               GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
+               SCHOOL: 2,
+               RIDING: 1,
+               DYES: 4}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
@@ -172,9 +178,9 @@ def _checked(entry):
     return rows
 
 
-# A catalog startup touches 28 tables before gameplay. Keep a full generation
+# The catalog now reads more than 48 tables at login. Keep a full generation
 # hot across isolated servers. Entry includes both file stamps and digests.
-_cached = lru_cache(maxsize=48)(_checked)
+_cached = lru_cache(maxsize=160)(_checked)
 
 
 def catalog_files(root=EXPORT, *, extra=None, m2=False):

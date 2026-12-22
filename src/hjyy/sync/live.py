@@ -1,14 +1,16 @@
 """M1 schemas shared by persistent commands, creation and scoped root updates."""
+from dataclasses import replace
 import re
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import battle, equipment
-from .delta import Op
+from . import battle, equipment, growth
+from .nested import child_writes
+from .tw_permissions import empty_plans
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
-LIVE_VERSION = 1
+LIVE_VERSION = 2
 INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
 CAPACITY = Rule(int, PRIVATE | KEEP)
 LIVE = Rule(dict, PUBLIC | KEEP, children={
@@ -20,6 +22,9 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
         'dead_client_info': battle.DEAD_INFO,
+        'max_xiuwei': Rule(int, PRIVATE | KEEP),
+        'old_school': Rule(int, PRIVATE | KEEP),
+        'rebirth_level': Rule(int, PRIVATE | KEEP),
         # Optional. Only offline tests populate it. Don't invent a starting
         # balance or change the login snapshot of a pre-existing character.
         'gold': Rule(int, PRIVATE | KEEP),
@@ -29,10 +34,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
     }),
     'combat': battle.COMBAT, 'buffs_data': battle.BUFFS,
     'attr': Rule(dict, PRIVATE | KEEP, children={
-        'MP': Rule(int, PRIVATE | KEEP), 'MP_MAX': Rule(int, PRIVATE | KEEP),
-        'HP': Rule(int, PRIVATE | KEEP), 'HP_MAX': Rule(int, PRIVATE | KEEP),
+        **growth.ATTRS,
         'QINGGONG_VALUE': Rule(int, PRIVATE),
     }),
+    'skills': growth.SKILLS,
     # Only the local movement lab supplies these transient owner defaults.
     # Resource costs, offline recovery and persistent cooldowns are separate.
     'jump': Rule(dict, PRIVATE, children={
@@ -76,6 +81,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
             for name in ('No', 'wrap_count', 'index', 'remain_use_times')
         })),
 })
+CATALOG = replace(LIVE, children={**LIVE.children, 'attr': growth.PUBLIC_ATTRS})
 NPC = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
     'base': Rule(dict, PUBLIC, children={'GraphParameters': Rule(dict, PUBLIC)}),
@@ -114,7 +120,7 @@ def validate_live(data):
     for field in LIVE.children:
         if field not in data and field not in (
                 'npcshop_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
-                'combat', 'buffs_data', equipment.BAG, equipment.WORN):
+                'combat', 'buffs_data', 'skills', equipment.BAG, equipment.WORN):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
@@ -134,9 +140,14 @@ def validate_live(data):
             or death and (death.get('is_monster') != 1 or death.get('killer', 0) <= 0
                           or len(death.get('killer_id', b'')) not in (12, 16))):
         raise FieldError(('attr', 'HP'), 'range')
-    if ('MP' in attr or 'MP_MAX' in attr) and not 0 <= attr.get('MP', -1) <= attr.get('MP_MAX', -1) < 2**31:
-        raise FieldError(('attr', 'MP'), 'range')
-    if 'jump' in data or 'QINGGONG_VALUE' in data['attr']:
+    if 'skills' in data:
+        attr = data['attr']
+        for key in ('MP', 'GP'):
+            if not 0 <= attr.get(key, -1) <= attr.get(key + '_MAX', -1) < 2**31:
+                raise FieldError(('attr', key), 'range')
+        if not 0 <= attr.get('XIUWEI', -1) <= data['base'].get('max_xiuwei', -1):
+            raise FieldError(('base', 'max_xiuwei'), 'range')
+    if 'jump' in data or 'skills' not in data and 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})
         if (jump.keys() != LIVE.children['jump'].children.keys()
@@ -159,6 +170,18 @@ def validate_live(data):
     assignments(owner_fields(LIVE.project(data, View.OWNER)))
 
 
+def migrate_v1(saved):
+    # The initial format allowed both roots to be absent. Never replace a
+    # partially populated or malformed bag with an empty one.
+    if type(saved) is not dict:
+        raise FieldError((), 'invalid_checkpoint')
+    saved.setdefault('tasks_data', {})
+    saved.setdefault('tasks_finish_map', {})
+
+
+MIGRATIONS = {1: migrate_v1}
+
+
 def defaults(char, guid, server_id, *, stamina=None):
     data = login_properties(char, guid, server_id).snapshot(View.OWNER)
     data.update(equip_views={'hide_weapon': False}, normal_stuffs_data={})
@@ -170,23 +193,21 @@ def defaults(char, guid, server_id, *, stamina=None):
 
 
 def peer_creation(state, batch, position):
-    """An Avatar without attr.HP renders as dead. M1 has only living players.
-
-    A static 1/1 is a presentation flag. Never read, store or subscribe to
-    the character's real health for an observer (including on a rejoin).
-    """
-    if state.schema is not LIVE or batch.audience.view is not View.OBSERVER:
+    """Catalog peers need combat vitality. M1's static 1/1 only marks a living peer."""
+    if ((state.schema is not LIVE and state.schema is not CATALOG)
+            or batch.audience.view is not View.OBSERVER):
         raise ValueError('Expected a nearby Avatar')
     props = creation_props(state, batch, position=position)
+    if state.has_root(equipment.BAG):
+        props.props.extend(assignments({'jingmai_data': empty_plans()}))
+    if state.schema is CATALOG:
+        if batch.snapshot.get('attr', {}).keys() != set(growth.PUBLIC_VITALS):
+            raise FieldError(('attr',), 'incorrect_public_vitals')
+        return props
     if 'attr' in batch.snapshot:
         raise FieldError(('attr',), 'unexpected_public_health')
     props.props.extend(assignments({'attr': {'HP': 1, 'HP_MAX': 1}}))
     return props
-
-
-LEAF_UPDATES = frozenset({('attr', 'HP'), ('base', 'level'), ('base', 'gold'),
-                          ('base', 'silver'), ('base', 'exp'),
-                          ('equip_views', 'hide_weapon')})
 
 
 def _outfit_updates(before, after):
@@ -213,33 +234,29 @@ def _outfit_updates(before, after):
 
 
 def replacements(state, batch):
-    """Preserve client bindings on known scalar fields. Other edits are grouped
-    by root and replace the corresponding view, including typed empty maps.
-    """
+    """Compare projected containers. Runtime storage keys and wire keys can differ."""
     state.check_pending(batch)
     if batch.snapshot is not None or batch.revision != state.revision or not batch.delta:
         raise ValueError('Expected a current, nonempty incremental batch')
-    view = state.snapshot(batch.audience.view)
-    roots = {}
-    for change in batch.delta:
-        roots.setdefault(change.path[0], []).append(change)
+    role = batch.audience.view
+    project = owner_fields if role is View.OWNER else outfit_fields
     message = pb.AoiProp(guid=state.guid)
-    for key, edits in roots.items():
-        if key not in view:
+    for key in dict.fromkeys(c.path[0] for c in batch.delta):
+        if not state.has_root(key):
             raise FieldError((key,), 'deleted_root')
-        if key == 'equip_views' and 'dress_pos' in view[key]:
-            message.props.extend(_outfit_updates(state.previous_root(batch, key), view[key]))
-        elif all(c.op is Op.SET and c.path in LEAF_UPDATES for c in edits):
-            for change in edits:
-                leaf = change.path[1]
-                item, = assignments({leaf: view[key][leaf]})
-                item.path.add(svalue=key.encode('ascii'))
-                message.props.append(item)
+        old = state.previous_root(batch, key)
+        current = state.snapshot_root(key, role)
+        if key == 'equip_views' and 'dress_pos' in current and old is not None:
+            message.props.extend(_outfit_updates(old, current))
+            continue
+        after = project({key: current})[key]
+        # Explicit simulator fixtures retain their historical full snapshots.
+        group = (key == 'wardrobe' or key == 'normal_stuffs_data' and 'capacity' not in current
+                 or key == 'equip_views' and 'dress_pos' not in current
+                 and ('dress_views' in current or old and 'dress_views' in old))
+        if type(after) is dict and type(old) is dict and not group:
+            before = project({key: old})[key]
+            message.props.extend(child_writes(key, before, after))
         else:
-            fields = {key: view[key]}
-            if batch.audience.view is View.OWNER:
-                fields = owner_fields(fields)
-            else:
-                fields = outfit_fields(fields)
-            message.props.extend(assignments(fields))
+            message.props.extend(assignments({key: after}))
     return message

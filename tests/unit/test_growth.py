@@ -1,0 +1,103 @@
+"""Stable TW character attributes and Xiuwei on detached character copies."""
+from copy import deepcopy
+import unittest
+from unittest.mock import patch
+
+from hjyy.services import equipment, growth
+from hjyy.services.tables import TableError
+from hjyy.services.tw_data import TwData
+from hjyy.sync.live import CATALOG, LIVE, FieldError
+from hjyy.sync.schema import View
+
+
+class GrowthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tw = TwData.load()
+        growth.check_tables(cls.tw)
+
+    def character(self, level=1, school=1):
+        data = dict(base=dict(school=school, level=level, exp=self.tw.level_start(level)),
+                    attr=dict(HP=100, HP_MAX=100))
+        equipment.initialize(data, self.tw)
+        growth.initialize(data, self.tw)
+        return data
+
+    def test_templates_and_public_vitals(self):
+        for school in range(1, 11):
+            with self.subTest(school=school):
+                data = self.character(30, school)
+                base, attr = data['base'], data['attr']
+                self.assertEqual(base['max_xiuwei'], attr['XIUWEI'])
+                self.assertEqual(attr['HP'], attr['HP_MAX'])
+                self.assertEqual(attr['MP'], attr['MP_MAX'])
+                self.assertEqual(attr['QINGGONG_VALUE'], self.tw.get('jump_resume', school)['QP_total'])
+                peer = CATALOG.project(data, View.OBSERVER)
+                self.assertEqual(peer['base'], dict(school=school, level=30))
+                self.assertEqual(peer['attr'], {k: attr[k] for k in ('HP', 'HP_MAX', 'QINGGONG_VALUE')})
+                self.assertNotIn('skills', peer)
+                self.assertNotIn('attr', LIVE.project(data, View.OBSERVER))
+                self.assertNotIn('QINGGONG_VALUE', LIVE.project(data, View.STORE)['attr'])
+        self.assertEqual(growth.school_keys(self.tw, dict(school=10, level=5)), ('10_5_1', '10_0_1'))
+        with self.assertRaises(TableError):
+            self.character(200, 1)  # 1_200_0 has no HP_MAX in the reviewed TW export.
+
+    def test_actual_sword_and_score_sources_survive_removal_as_a_peak(self):
+        state = self.character()
+        attr = state['attr']
+        self.assertEqual((attr['HP'], attr['P_ATK_MIN'], attr['XIUWEI']), (357, 10.3, 2745))
+        key = equipment.grant(state, self.tw, 101101)
+        equipment.move(state, self.tw, key, remove=False)
+        growth.recalculate(state, self.tw)
+        score = attr['XIUWEI']
+        self.assertGreater(score, 2745)
+        self.assertGreater(attr['P_ATK_MIN'], 10.3)
+        bonuses = equipment.bonuses(state, self.tw)
+        with patch.object(equipment, 'bonuses', return_value=dict(bonuses, CF_SCORE=17)):
+            growth.recalculate(state, self.tw)
+            self.assertEqual(attr['XIUWEI'], score + 17)
+        equipment.move(state, self.tw, key, remove=True)
+        growth.initialize(state, self.tw)
+        self.assertEqual((attr['P_ATK_MIN'], attr['XIUWEI']), (10.3, 2745))
+        self.assertEqual(state['base']['max_xiuwei'], score + 17)
+
+    def test_skill_preflight_and_each_cost_source(self):
+        state = self.character(5)
+        panel = state['skills']
+        self.assertEqual(growth.enhance(state, self.tw, 130), growth.LACK_GOLD)
+        state['base']['gold'] = 250
+        before = deepcopy(state)
+        for request, err in (([130, 115], growth.LACK_GOLD), ([130, 119], growth.LEVEL_TOO_LOW),
+                             ([130, 123], growth.LACK_EXP), ([130, 130], growth.CANNOT_ENHANCE),
+                             ([False], growth.CANNOT_ENHANCE), ([{}], growth.CANNOT_ENHANCE),
+                             ([102], growth.CANNOT_ENHANCE), ([], growth.CANNOT_ENHANCE)):
+            self.assertEqual(growth.enhance(state, self.tw, request, quick=True), err)
+            self.assertEqual(state, before)
+        score = state['attr']['XIUWEI']
+        self.assertEqual(growth.enhance(state, self.tw, [130], quick=True), 0)
+        self.assertEqual(panel[130]['_level'], 5)
+        self.assertEqual(state['base']['gold'], 250 - 20 - 40 - 60 - 82)
+        self.assertEqual(growth.enhance(state, self.tw, 1201), 0)
+        self.assertEqual(state['base']['gold'], 18)
+        panel[123]['exp'] = 105
+        self.assertEqual(growth.enhance(state, self.tw, 123), 0)
+        self.assertEqual(panel[123]['exp'], 5)
+        growth.initialize(state, self.tw)
+        self.assertEqual(state['attr']['XIUWEI'], score + 4 + 2 + 20)
+        panel[130]['_level'] = 10**6
+        with self.assertRaises(FieldError):
+            growth.initialize(state, self.tw)
+
+    def test_recalculation_never_revives_or_overfills_resources(self):
+        state = self.character(50)
+        state['attr'].update(HP=0, MP=10)
+        self.tw.grant_exp(state['base'], self.tw.level_start(55) - state['base']['exp'])
+        growth.initialize(state, self.tw)
+        self.assertEqual((state['attr']['HP'], state['attr']['MP']), (0, 10))
+        state['attr'].update(HP=state['attr']['HP_MAX'], MP=state['attr']['MP_MAX'])
+        state['base'].update(level=1, exp=0)
+        growth.recalculate(state, self.tw)
+        self.assertEqual((state['attr']['HP'], state['attr']['MP']), (357, 5000))
+        state['base']['exp'] = 100
+        with self.assertRaises(TableError):
+            growth.recalculate(state, self.tw)
