@@ -45,10 +45,11 @@ def load_handlers():
 
 class Console:
     def __init__(self, world, *, test_inventory=False, test_actions=False, test_balances=False,
-                 chat_controls=False):
+                 chat_controls=False, test_settlement=False):
         self.world = world
         self.test_inventory = test_inventory
         self.test_actions = test_actions
+        self.test_settlement = test_settlement
         self.test_balances = test_balances
         self.chat_controls = chat_controls
         self.handlers = dict(training.HANDLERS)
@@ -150,6 +151,10 @@ class Console:
                                       for _, item in normal],
                         task_items=[(item['No'], item['wrap_count'], item['index'])
                                     for _, item in tasks])
+        if (name == 'chapter' and len(args) == 2 and args[0] == 'interrupt'
+                and self.test_settlement and world.app.config.auto_chapter):
+            async with player.lock:
+                return chapter.arm_interrupt(player, args[1])
         if name == 'chapter' and args == ['offer', '19080'] and world.normal_items:
             async with player.lock:
                 await chapter.offer_side_locked(world, player)

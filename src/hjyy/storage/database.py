@@ -69,6 +69,9 @@ class Database:
     async def delivered(self, receipt):
         await self._run(self.checkpoints.delivered, receipt)
 
+    async def pending(self, entity):
+        return await self._run(self.checkpoints.pending, entity)
+
     async def close(self):
         if self.checkpoints is not None:
             await self._run(self.checkpoints.__exit__, None, None, None)

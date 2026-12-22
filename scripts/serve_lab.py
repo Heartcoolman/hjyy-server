@@ -145,7 +145,8 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
         task = None
         if sys.stdin.isatty():
             print('本地控制台已启用。输入 @status 查看场景，@quit 退出。', flush=True)
-            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog)
+            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog,
+                              test_settlement=catalog_copy or catalog_fresh or catalog_resume is not None)
             task = asyncio.create_task(interact(console, done))
         await done.wait()
         if task:

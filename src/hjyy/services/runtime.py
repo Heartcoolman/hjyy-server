@@ -22,7 +22,7 @@ from .airborne import Airborne
 from .combat import Combat
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
-from .chapter import target as task_target, validate_offer
+from .chapter import SettlementInterrupted, target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint
 from .opening import Opening
@@ -546,7 +546,7 @@ class World:
             previous = player.actor.body.level
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked)
-            except (TariffRejected, OutfitError):
+            except (TariffRejected, OutfitError, SettlementInterrupted):
                 raise
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)

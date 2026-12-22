@@ -17,6 +17,7 @@ async def loading(session, name, args):
                 player.travel.loading_hint_seen = True
                 await correct(player, 'loaded_without_position', time.monotonic())
             if session.app.config.auto_chapter:
+                await chapter.recover_locked(world, player)
                 await chapter.begin_locked(world, player)
 
 

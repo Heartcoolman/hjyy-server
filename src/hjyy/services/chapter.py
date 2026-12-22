@@ -299,6 +299,24 @@ async def begin_locked(world, player):
     await notify_locked(world, player, receipt, tid, number, INSERT)
 
 
+async def recover_locked(world, player):
+    """The login snapshot already includes committed rewards and completed tasks."""
+    session = player.session
+    if session.chapter_recovered or player.pending:
+        return
+    props = player.actor.properties
+    receipts = [r for r in await world.app.db.pending(props.entity_id)
+                if r.operation.startswith('chapter.finish_task.') and r.result == b'finished'
+                and r.revision <= props.revision]
+    if receipts:
+        if props.snapshot_root(TASKS, View.OWNER):
+            await replay_locked(world, player)
+        for receipt in receipts:
+            await world.app.db.delivered(receipt)
+        session.log('protocol', event='chapter_recovered', count=len(receipts), revision=props.revision)
+    session.chapter_recovered = True
+
+
 async def replay_locked(world, player):
     """Local retry after a lost task notification. No state edits or animation restart."""
     tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
@@ -478,6 +496,26 @@ async def _side_locked(world, player, name, tid, item, stuffs):
     await notify_locked(world, player, receipt, tid, side.NUMBER, DELETE, client=True)
 
 
+class SettlementInterrupted(ConnectionError):
+    """Local, one-use disconnect at the boundaries of an actual chapter reward."""
+
+
+def arm_interrupt(player, mode):
+    session = player.session
+    if mode == 'cancel':
+        session.chapter_interrupt = None
+        return dict(armed=False)
+    tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    tid = tasks.get(CURRENT)
+    item = tasks.get(tid)
+    if (mode not in ('lost', 'rollback') or player.pending or session.state != 'IN_GAME'
+            or not item or item['No'] in INDEPENDENT or item['state'] != DOING
+            or session.chapter_interrupt is not None):
+        raise ValueError('Invalid chapter interruption')
+    session.chapter_interrupt = (tid, mode)
+    return dict(armed=True, task=item['No'], mode=mode)
+
+
 async def request_locked(world, player, name, value, stuffs=None):
     """Validate ownership, current map, active objective and location before any write."""
     session, body, tw = player.session, player.actor.body, world.tw
@@ -524,6 +562,11 @@ async def request_locked(world, player, name, value, stuffs=None):
         if player.travel:
             player.travel.limits.destination(destination, body.yaw)
 
+    interrupt = None
+    if not fetching and session.chapter_interrupt and session.chapter_interrupt[0] == tid:
+        _, interrupt = session.chapter_interrupt
+        session.chapter_interrupt = None
+
     def change(state):
         tasks = state[TASKS]
         if fetching:
@@ -546,10 +589,15 @@ async def request_locked(world, player, name, value, stuffs=None):
                 tasks[CURRENT] = tracked
         elif number == START:
             _offer(tasks, NEXT)
+        if interrupt == 'rollback':
+            raise SettlementInterrupted()
         return b'finished'
 
     try:
         receipt = await world.change_locked(player, 'chapter.' + name + '.' + tid, change)
+    except SettlementInterrupted:
+        session.log('protocol', event='chapter_rollback', template=number, revision=props.revision)
+        raise
     except FieldError as exc:
         if exc.reason not in ('bag_full', 'over_limit'):
             raise
@@ -557,5 +605,8 @@ async def request_locked(world, player, name, value, stuffs=None):
         return 'reward_capacity'
     if destination is not None:
         await world.transform_locked(player, destination, body.yaw, source='chapter')
+    if interrupt == 'lost':
+        session.log('protocol', event='chapter_notification_lost', template=number, revision=receipt.revision)
+        raise SettlementInterrupted()
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
