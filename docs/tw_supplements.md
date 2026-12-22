@@ -1,6 +1,11 @@
 # 台服补充表的来源和复建
 
-台服 `63.1.1.79` 的主包有 73 张表。当前另有三组、15 张补充表，合计 7,179 行，表文件共 2,140,782 字节。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
+台服 `63.1.1.79` 的主包有 73 张表。最初另有三组、15 张补充表，现有分组见下方和锁定清单。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
+
+## 成长与战斗补充
+
+`tw-typed-growth` 由 `skill_enhance_level_str_key`、`skill_enhance_money_str_key`、`skill_intensify`、`juexue_enhance`、`avatar_rebirth_attrs`、`life_attr_hum_config` 组成。战斗组 `tw-typed-battle` 用 `battle_params` 和 `magic_fields`。索引和逐表摘要在 [锁定清单](../data/tw_supplements.json)。
+仅脚本表所在的独立组 `tw-typed-juexue` 指定静态脚本读取器。索引中 `juexue_enhance_exp` 只见于 `hexm/client/data/juexue_enhance_exp.py`，保留 19 条元组键。其余分组固定使用二进制表，不作自动回退。外部扩展包另见 [M2 契约](tw_m2_contracts.md)。
 
 ## 明文依据
 
@@ -30,13 +35,13 @@
 
 `data/tw_supplements.json` 只保存构建版本、编码、来源、分组及逐表校验信息。原始位置 `source_ref`、键类型、行数和列数来自研究索引，组内表名、字节数及行摘要来自现有清单。按导出器 `format_table_document` 的相同规则，将 `rows` 按对象键排序并压成 UTF-8 JSON 后计算 `sha256`。另对原始表文件计算 `file_sha256`，覆盖行摘要以外的列名和来源元数据。导出时间、耗时、原始表内容和本地归档路径都不放入锁定清单。
 
-服务端只允许以上三个固定目录提供补充表。校验分组成员、来源、表头、文件长度和摘要，拒绝替代主表、组间重名、目录重定向和未锁定的表。完整复验还会用原有加载器还原类型并核对行摘要。主包的读取方式不变。
+服务端只允许已登记的固定目录提供补充表。校验分组成员、来源、表头、文件长度和摘要，拒绝替代主表、组间重名、目录重定向和未锁定的表。完整复验还会用原有加载器还原类型并核对行摘要。主包的读取方式不变。
 
 ## 如何运行
 
 在服务端目录运行 `python3 -B scripts/prepare_tw_supplements.py --check` 可核对现有导出和研究索引，无需打开资源归档。任意一组缺失或组内文件不全都会报错。
 
-`python3 -B scripts/prepare_tw_supplements.py --rebuild-check` 在私有临时目录重新导出三组，逐项对照锁定清单。退出时删除临时副本，不安装也不替换现有目录。
+`python3 -B scripts/prepare_tw_supplements.py --rebuild-check` 在私有临时目录重新导出全部已登记组，逐项对照锁定清单。退出时删除临时副本，不安装也不替换现有目录。
 
 不带参数时只补整个目录不存在的组。已有目录一律先核验，内容缺失或不符时停止，保留原件。需要补的组都核对通过后，按组使用 macOS 的 `renamex_np` 和 `RENAME_EXCL` 安装。即使另一个进程刚刚创建了同名目录，也不会覆盖。
 

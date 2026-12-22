@@ -18,7 +18,12 @@ OPENING = ROOT / 'runtime/HJYY-Dev/tw-typed-opening'
 STUFFS = ROOT / 'runtime/HJYY-Dev/tw-typed-stuffs'
 ATTACHMENTS = ROOT / 'runtime/HJYY-Dev/tw-typed-attachments'
 SHOP = ROOT / 'runtime/HJYY-Dev/tw-typed-shop'
-SUPPLEMENTS = (EXTRA, OPENING, STUFFS, ATTACHMENTS, SHOP)
+GROWTH = ROOT / 'runtime/HJYY-Dev/tw-typed-growth'
+JUEXUE = ROOT / 'runtime/HJYY-Dev/tw-typed-juexue'
+BATTLE = ROOT / 'runtime/HJYY-Dev/tw-typed-battle'
+GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
+               GROWTH: 6, JUEXUE: 1, BATTLE: 2}
+SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
 
@@ -56,17 +61,22 @@ def supplement_lock():
             or doc.get('source') != 'bin_table' or set(groups) != {p.name for p in SUPPLEMENTS}):
         raise TableError('supplements', reason='invalid_lock')
     seen = set()
-    for folder, count in zip(SUPPLEMENTS, (4, 5, 6, 1, 2), strict=True):
+    for folder, count in GROUP_SIZES.items():
         members = groups[folder.name]
         if type(members) is not dict or len(members) != count:
             raise TableError(folder.name, reason='invalid_group')
         for name, item in members.items():
             if name in seen:
                 raise TableError(name, reason='duplicate_table_source')
+            script = folder == JUEXUE
+            source = 'pyc_static:tagged' if script else 'bin_table'
+            location = (r'hexm/client/data/' + re.escape(name) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
+                        if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
-                    or item.get('key_type') not in ('str', 'int')
+                    or item.get('source', 'bin_table') != source
+                    or item.get('key_type') not in (('tuple',) if script else ('str', 'int'))
                     or type(item.get('source_ref')) is not str
-                    or not re.fullmatch(r'HD/bin_table/index[0-9]+#[0-9]+', item['source_ref'])
+                    or not re.fullmatch(location, item['source_ref'])
                     or not all(_integer(item.get(k)) for k in ('bytes', 'row_count', 'col_count'))
                     or not all(type(item.get(k)) is str and re.fullmatch('[0-9a-f]{64}', item[k])
                                for k in ('sha256', 'file_sha256'))):
@@ -112,7 +122,7 @@ def files(root, *, locked=None):
         expected = {}
         if locked is not None:
             expected = locked.get(name)
-            if (expected is None or item['source'] != 'bin_table'
+            if (expected is None or item['source'] != expected.get('source', 'bin_table')
                     or not _integer(item.get('col_count'))
                     or item.get('key_types') != [expected['key_type']]
                     or any(item.get(k) != expected[k]

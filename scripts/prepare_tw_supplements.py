@@ -1,4 +1,4 @@
-"""Verify or restore the reviewed TW bin_table exports, without replacing files."""
+"""Verify or restore the reviewed TW exports, without replacing files."""
 import argparse
 import ctypes
 import json
@@ -40,9 +40,11 @@ def _sources():
             if name in primary:
                 raise TableError(name, reason='duplicate_table_source')
             source = index['tables'].get(name)
-            if (type(source) is not dict or source.get('source') != 'bin_table'
-                    or any(source.get(k) != entry[k]
-                           for k in ('source_ref', 'row_count', 'col_count', 'key_type'))):
+            script = entry.get('source', '').startswith('pyc_static:')
+            fields = ('source_ref',) if script else ('source_ref', 'row_count', 'col_count', 'key_type')
+            if (type(source) is not dict
+                    or source.get('source') != ('pyc_only' if script else 'bin_table')
+                    or any(source.get(k) != entry[k] for k in fields)):
                 raise TableError(name, reason='source_mismatch')
     return groups
 
@@ -55,10 +57,15 @@ def _verify(folder, expected):
 def _run_exporter(stage, tables):
     env = dict(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(TOOLS),
                PYTHONPYCACHEPREFIX=str(stage / '.cache'), TMPDIR=str(stage))
+    # Dedicated script-only groups must never replace a binary table.
+    modes = {entry.get('source', 'bin_table').split(':')[0] for entry in tables.values()}
+    if len(modes) != 1 or not modes <= {'bin_table', 'pyc_static'}:
+        raise TableError(stage.name, reason='mixed_sources')
+    backend = 'pyc' if modes == {'pyc_static'} else 'bin'
     cmd = [SANDBOX, '-D', f'OUTPUT={stage}', '-D', f'APK={BACKUP / "base.apk"}',
            '-D', f'RESEARCH={EXPORT.parent}', '-D', f'BACKUPS={BACKUP.parent}', '-p', PROFILE,
            sys.executable, '-B', '-S', str(TOOLS / 'export_tw_tables.py'), '--out', str(stage),
-           '--backup-dir', str(BACKUP), '--backend', 'bin', '--encoding', 'typed',
+           '--backup-dir', str(BACKUP), '--backend', backend, '--encoding', 'typed',
            '--tables', ','.join(tables)]
     subprocess.run(cmd, cwd=stage, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    check=True, timeout=120)
@@ -66,7 +73,7 @@ def _run_exporter(stage, tables):
 
 def _export(stage, tables):
     # The supplied exporter uses its output folder for its archive index. Keep
-    # this copy private, forbid writing anywhere else, and never fall back to pyc.
+    # this copy private, forbid writing anywhere else, and never auto-select a backend.
     cache = EXPORT / '.tw_tar_index.json'
     archive = BACKUP / 'resources.tar'
     exporter = TOOLS / 'export_tw_tables.py'

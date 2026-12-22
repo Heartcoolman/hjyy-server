@@ -43,15 +43,23 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=5, tables=18, rows=9413,
-                                      bytes=2728563, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=8, tables=27, rows=17088,
+                                      bytes=6209385, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 18)
+        self.assertEqual(len(rows), 73 + 27)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
                 self.assertEqual(len(rows[name]), info['row_count'])
+
+    def test_tagged_only_table_uses_verified_tuple_key(self):
+        rows = tw_export.ExportRows(extra=tw_export.JUEXUE)
+        self.assertEqual(rows['juexue_enhance_exp'][1, 1]['cost'], 100)
+        with patch.object(tool.subprocess, 'run') as launch:
+            tool._run_exporter(self.root, self.lock[tw_export.JUEXUE.name])
+        cmd, = launch.call_args.args
+        self.assertEqual(cmd[cmd.index('--backend') + 1], 'pyc')
 
     def test_only_standard_folders_may_extend_the_primary_catalog(self):
         for extra in (tw_export.EXPORT, (tw_export.EXTRA, tw_export.EXTRA)):
