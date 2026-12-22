@@ -14,6 +14,22 @@ class GameplayCatalogTests(unittest.TestCase):
         cls.tw = TwData.load()
         cls.catalog = GameplayCatalog(cls.tw)
 
+    def test_experience_thresholds_and_multilevel_award(self):
+        levels = self.tw.rows['player_exp_level']
+        for level, row in levels.items():
+            self.assertEqual(self.tw.level_for_exp(self.tw.level_start(level)), level)
+            self.assertEqual(self.tw.level_for_exp(row['total_need_exp'] - 1), level)
+        base = dict(level=1, exp=self.tw.level_start(1))
+        amount = self.tw.get('tasks', 2490)['exp']
+        self.tw.grant_exp(base, amount)
+        self.assertGreater(base['level'], 2)
+        self.assertEqual(base['exp'], amount)
+        before = base.copy()
+        for invalid in (False, -1, levels[max(levels)]['total_need_exp']):
+            with self.assertRaises(TableError):
+                self.tw.grant_exp(base, invalid)
+            self.assertEqual(base, before)
+
     def test_slot_zero_and_panel_level(self):
         zero = self.catalog.panel(1, 0)
         self.assertEqual(zero['key'], [1, 0])

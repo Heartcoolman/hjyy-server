@@ -205,8 +205,11 @@ class Console:
             elif name == 'lv' and world.normal_items is not None:
                 level, = map(int, args)
                 start = world.tw.level_start(level)
-                if level != data['base']['level']:
-                    data['base'].update(level=level, exp=start)
+                base = data['base']
+                if level > base['level']:
+                    world.tw.grant_exp(base, start - base['exp'])
+                elif level < base['level']:
+                    base.update(level=level, exp=start)
             elif grant:
                 matches = [items for items in (world.normal_items, world.task_items)
                            if number in world.tw.rows[items.table]]

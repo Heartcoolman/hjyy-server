@@ -1,7 +1,8 @@
 """Runtime lookup for the validated 63.1.1.79 export. Documentation samples are not loaded."""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 
 from .preview import parse_models
 from .table_index import valid_key
@@ -28,7 +29,7 @@ class ChatPrice:
         return self.seconds[self.band(level)]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class TwData:
     rows: Mapping
 
@@ -111,3 +112,26 @@ class TwData:
         if type(previous) is not int or previous != total - required:
             raise TableError(table, level, reason='inconsistent_experience')
         return previous
+
+    @cached_property
+    def _exp_starts(self):
+        # common/exp_level_manager.py:37,50,79,90. Level N starts at the
+        # preceding row's total_need_exp. The last total is an exclusive cap.
+        rows = self.rows['player_exp_level']
+        if not rows or set(rows) != set(range(1, len(rows) + 1)):
+            raise TableError('player_exp_level', reason='noncontiguous_levels')
+        return tuple(self.level_start(n) for n in range(1, len(rows) + 1))
+
+    def level_for_exp(self, exp):
+        starts = self._exp_starts
+        if (type(exp) is not int or exp < 0
+                or exp >= self.get('player_exp_level', len(starts))['total_need_exp']):
+            raise TableError('player_exp_level', reason='experience_out_of_range')
+        return bisect_right(starts, exp)
+
+    def grant_exp(self, base, amount):
+        """Apply a verified positive award inside the caller's character transaction."""
+        if (not positive(amount) or self.level_for_exp(base.get('exp')) != base.get('level')):
+            raise TableError('player_exp_level', reason='invalid_experience')
+        total = base['exp'] + amount
+        base.update(level=self.level_for_exp(total), exp=total)
