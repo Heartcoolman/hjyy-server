@@ -1,0 +1,169 @@
+"""Owner-local qfly samples never become a saved or published airborne pose."""
+from dataclasses import dataclass
+import math
+import time
+
+from hjyy.sync.schema import View
+from . import chapter, chapter_rules as rules
+from .movement import MoveError
+from .tables import position
+from .visits import ARRIVAL_TIMEOUT
+
+
+# TaskNavigate.__get_pos / __get_fly_tag:172–181, spaces.s74.navipoint (No=2).
+# These are the only verified task/route pairs. 31 ends above the ship deck.
+ROUTES = {50605: 22, 50606: 48, 50608: 31}
+START, STOP = 'start_local_move', 'stop_local_move'
+
+
+@dataclass(slots=True)
+class Flight:
+    task: str
+    number: int
+    epoch: int
+    started: float
+    source: tuple
+    air_end: tuple
+    ground: tuple
+    radius: float
+    anchor: tuple | None = None
+    last: tuple | None = None
+    passed: bool = False
+
+    def contains(self, xyz):
+        """Horizontal corridor from the observed takeoff to the fixed nav point."""
+        start, end, sample = self.anchor[::2], self.air_end[::2], xyz[::2]
+        length = math.dist(start, end)
+        along = sum((p - a) * (b - a) for p, a, b in zip(sample, start, end)) / length
+        u = min(1., max(0., along / length))
+        nearest = tuple(a + u * (b - a) for a, b in zip(start, end))
+        if math.dist(sample, nearest) > self.radius:
+            return False
+        if self.radius < along < length - self.radius:
+            self.passed = True
+        return True
+
+    def arrived(self, tw, pos, limits, now):
+        # A flight cue may occur before the deck height has settled.
+        bottom, top = sorted((self.air_end[1], self.ground[1]))
+        y = min(top, max(bottom, pos[1]))
+        row = tw.get('tasks', self.number)
+        return (self.passed and self.last is not None
+                and row['target_position'] == self.ground
+                and ('target_trap' not in row or chapter._inside(tw, row, pos))
+                and math.dist(self.last[::2], self.ground[::2]) <= limits.burst
+                and math.dist(self.anchor, self.ground) <= (now - self.started) * limits.max_speed
+                and math.dist(pos, (self.ground[0], y, self.ground[2])) <= self.radius)
+
+
+def _current(world, player):
+    body, props = player.actor.body, player.actor.properties
+    if (not world.app.config.auto_chapter or body.spaceno != rules.SHIP
+            or not player.travel or player.pending or player.air.active or player.combat.forbid_move):
+        return None
+    tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
+    tid = tasks.get(chapter.CURRENT)
+    item = tasks.get(tid, {})
+    number = item.get('No')
+    if (number not in ROUTES or item.get('state') != chapter.DOING
+            or item.get(chapter.ENTERED) or item.get(rules.DESTINATION)
+            or props.snapshot_root('attr', View.OWNER)['HP'] <= 0):
+        return None
+    row = world.tw.get('tasks', number)
+    finished = props.snapshot_root(chapter.FINISHED, View.OWNER)
+    if row['target_space'] == rules.SHIP and all(finished.get(n) for n in row['pre_task']):
+        return tid, number, player.view.epoch
+
+
+def _trace(player, number, action, **fields):
+    player.session.log('protocol', event='chapter_navigation', action=action,
+                       template=number, **fields)
+
+
+def _valid(world, player, now):
+    flight = player.roof
+    return (0 <= now - flight.started <= ARRIVAL_TIMEOUT
+            and _current(world, player) == (flight.task, flight.number, flight.epoch))
+
+
+def sample_locked(world, player, xyz, yaw, speed, now):
+    """Suppress only an eligible local animation, never grant movement credit."""
+    flight, travel = player.roof, player.travel
+    if not _valid(world, player, now):
+        player.roof = None
+        return False
+    if flight.anchor is None:
+        if player.air.on_land:
+            return False
+        # First airborne sample must be an ordinary, reachable takeoff.
+        if math.dist(xyz, flight.source) > flight.radius:
+            _trace(player, flight.number, 'wrong_origin', candidate=xyz)
+            player.roof = None
+            return False
+        travel.check(player.actor.body.position, xyz, yaw, speed, now)
+        flight.anchor = flight.last = xyz
+        flight.started = now
+        _trace(player, flight.number, 'takeoff')
+        return True
+    limits = travel.limits
+    limits.destination(xyz, yaw)
+    if not 0 <= speed <= limits.max_speed:
+        raise MoveError('speed_range')
+    # No verified per-frame animation velocity. Only observe, never publish,
+    # and require progression within the ordinary elapsed distance envelope.
+    if (math.dist(flight.anchor, xyz) > limits.burst + limits.max_speed * (now - flight.started)
+            or not flight.contains(xyz)):
+        _trace(player, flight.number, 'off_route', candidate=xyz)
+        player.roof = None
+        return False
+    flight.last = xyz
+    return True
+
+
+async def local_move(session, name, args):
+    world, guid = session.app.world, session.entity.guid
+    player = world.players.get(guid)
+    if not player or player.session is not session or not session.app.config.auto_chapter:
+        return
+    async with player.lock:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME':
+            return
+        now = time.monotonic()
+        body = player.actor.body
+        if name == START:
+            player.roof = None
+            key = _current(world, player)
+            if not key:
+                return
+            space_id, = args
+            number = key[1]
+            expected = session.app.codec.wire(world.visits.instances[rules.SHIP])
+            if space_id != expected and not (type(space_id) is int and space_id == 0):
+                _trace(player, number, 'wrong_space')
+                return
+            point = world.tw.get('spaces.s74.navipoint', ROUTES[number])
+            ground = world.tw.get('tasks', number)['target_position']
+            source, dest = point['position'], point['qinggong_coordinate']
+            if (point['No'] != 2 or point['serial_id'] != ROUTES[number]
+                    or dest[::2] != ground[::2] or math.dist(body.position, source) > player.travel.limits.burst):
+                _trace(player, number, 'outside_start')
+                return
+            radius = world.tw.get('npc_navigate', 1)['find_npc_radius']
+            player.roof = Flight(*key, now, source, dest, ground, radius)
+            _trace(player, number, 'start')
+            return
+        flight = player.roof
+        if not flight:
+            return
+        pos, change = args
+        valid_pos = type(pos) is list and position(tuple(pos))
+        if (type(change) not in (int, bool) or change != 1 or not valid_pos
+                or not _valid(world, player, now)
+                or not flight.arrived(world.tw, pos, player.travel.limits, now)):
+            _trace(player, flight.number, 'invalid_end', elapsed_ms=round((now - flight.started) * 1000),
+                   candidate=pos if valid_pos else None, last=flight.last)
+            player.roof = None
+            return
+        player.roof = None
+        await world.transform_locked(player, flight.ground, body.yaw, source='chapter_navigation')
+        await chapter.check_trap_locked(world, player)

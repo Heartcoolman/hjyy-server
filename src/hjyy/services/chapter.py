@@ -33,13 +33,13 @@ def instances(tasks):
 
 
 def transit_diagnostic(player, xyz, now):
-    """On a rate-limited correction, retain coordinates only for three scene-74 routes."""
+    """On a rate-limited correction, retain coordinates only for scene-74 routes."""
     body = player.actor.body
     if body.spaceno != rules.SHIP or player.pending:
         return {}
     tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
     item = tasks.get(tasks.get(CURRENT), {})
-    if item.get('No') not in (GLIDER, 50605, 50606) or item.get('state') != DOING:
+    if item.get('No') not in (GLIDER, 50605, 50606, 50608) or item.get('state') != DOING:
         return {}
     return dict(story_task=item['No'], candidate=tuple(round(n, 4) for n in xyz),
                 distance=round(math.dist(body.position, xyz), 4),

@@ -4,7 +4,7 @@ from contextlib import nullcontext
 
 from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
-from hjyy.services import actions, chapter
+from hjyy.services import actions, chapter, story_navigation
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -91,10 +91,17 @@ async def move(session, msg):
                 if player.pending and not info.dir.HasField('yaw'):
                     raise MoveError('arrival_direction')
                 vertical_return = player.air.check(player, xyz, now)
+                if (player.roof and info.pos.HasField('y')
+                        and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, now)):
+                    return
+                if player.roof and player.roof.anchor is not None and xyz != char.position:
+                    player.roof = None
                 player.travel.check(char.position, xyz, yaw, info.speed, now,
                                     arrival_yaw=char.yaw if player.pending else None,
                                     speed_limit=player.air.speed_limit, vertical_return=vertical_return)
         except MoveError as exc:
+            if player and str(exc) not in ('wrong_session', 'wrong_entity'):
+                player.roof = None
             session.app.counters['rejected_moves'] += 1
             detail = {}
             if (str(exc) == 'distance_limit' and session.app.config.catalog_items
