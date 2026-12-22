@@ -37,6 +37,11 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
     }),
     'wardrobe': WARDROBE,
     'normal_stuffs_data': AVATAR.children['normal_stuffs_data'],
+    'task_stuffs_data': Rule(dict, PRIVATE | KEEP, keys=(str,), item=Rule(
+        dict, PRIVATE | KEEP, children={
+            name: Rule(int, PRIVATE | KEEP)
+            for name in ('No', 'wrap_count', 'index', 'remain_use_times')
+        })),
 })
 NPC = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
@@ -74,7 +79,7 @@ def _validate(rule, value, path=()):
 def validate_live(data):
     _validate(LIVE, data)
     for field in LIVE.children:
-        if field not in ('jump', 'wardrobe') and field not in data:
+        if field not in ('jump', 'wardrobe', 'task_stuffs_data') and field not in data:
             raise FieldError((field,), 'missing_root')
     if 'dress_views' in data['equip_views'] and 'wardrobe' not in data:
         raise FieldError(('equip_views', 'dress_views'), 'missing_wardrobe')

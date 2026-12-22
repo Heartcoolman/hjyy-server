@@ -410,8 +410,9 @@ def audit(catalog, world, schools, wardrobe):
                     note = '服务端本地记录见 docs/m1_framework.md 第 80 行，五份规格未独立给出原行。'
             elif table == 'world_chat':
                 ref = known['chat_channel_params', 3]
-                compared = dict(gold=ref['fields']['tongbi_fenduan'][0])
-                note = '仅比较首段数字。频道编号不能证明最低等级，分段表也未证明扣款字段。'
+                compared = dict(channel=ref['key']) if 'channel' in row else dict(
+                    gold=ref['fields']['tongbi_fenduan'][0])
+                note = '核对频道引用或旧版首段数值。最低等级与扣款字段另查安卓实测。'
             record('world.json', table, key, status, ref, row, compared, note)
 
     state = 'test_only' if wardrobe.get('test_only') is True else 'unverified'
@@ -499,13 +500,14 @@ def main():
     parser.add_argument('--lookup', type=int, help='按正向键和明确的关联编号查找')
     parser.add_argument('--domain', help='限制编号类别，如 npc、item、currency')
     parser.add_argument('--write', action='store_true', help='在独立检查目录生成候选和核对报告')
+    parser.add_argument('--output', type=Path, default=OUTPUT, help='配合 --write 指定新目录')
     args = parser.parse_args()
     if args.domain and args.lookup is None:
         parser.error('--domain 需要 --lookup')
     try:
         catalog, report = build(args.research, args.manifest)
         if args.write:
-            publish(OUTPUT, catalog, report)
+            publish(args.output, catalog, report)
         if args.lookup is not None:
             hits = lookup(catalog, args.lookup, args.domain)
             local = local_lookup(report, args.lookup, args.domain)

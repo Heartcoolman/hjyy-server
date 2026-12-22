@@ -6,7 +6,10 @@ from hjyy.config import ROOT
 
 
 def load_models(path):
-    source = json.loads(path.read_text(encoding='utf8'))
+    return parse_models(json.loads(path.read_text(encoding='utf8')))
+
+
+def parse_models(source):
     if source['build'] != '63.1.1.79':
         raise ValueError('Unexpected character data version')
     models = {}

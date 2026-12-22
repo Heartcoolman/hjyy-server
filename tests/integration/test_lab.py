@@ -137,6 +137,30 @@ class LabDatabase(unittest.TestCase):
             self.assertEqual(db.execute('SELECT n FROM counter').fetchone(), (23,))
         self.assertEqual(travel.database.read_bytes(), before)
 
+    def test_catalog_forks_tour_only_once_and_never_shares_a_save(self):
+        lab = self.lab()
+        earlier = [lab_config(lab, p, **options)[0] for p, options in (
+            (False, {}), (True, {}), (False, dict(travel=True)), (False, dict(tour=True)))]
+        self.assertTrue(all(not c.catalog_items for c in earlier))
+        path = lab / 'catalog-server/data/hjyy.sqlite3'
+        path.parent.mkdir(parents=True)
+        for parent in earlier:
+            os.link(parent.database, path)
+            try:
+                with self.assertRaises(ValueError):
+                    lab_config(lab, False, catalog=True)
+            finally:
+                path.unlink()
+        trial, _ = lab_config(lab, False, catalog=True)
+        self.assertEqual(trial.database, path)
+        self.assertTrue(trial.catalog_items and trial.chat_tariff)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('UPDATE counter SET n=33')
+        again, _ = lab_config(lab, False, catalog=True)
+        for config, value in ((earlier[-1], 7), (again, 33)):
+            with closing(sqlite3.connect(config.database)) as db:
+                self.assertEqual(db.execute('SELECT n FROM counter').fetchone(), (value,))
+
     def test_pair_refuses_existing_lab_and_daily_save_aliases(self):
         lab = self.lab()
         solo, _ = lab_config(lab, False)

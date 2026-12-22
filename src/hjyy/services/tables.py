@@ -66,7 +66,7 @@ _CHECKS = {
     'items': dict(max_stack=positive),
 }
 _OPTIONAL = {
-    'world_chat': dict(minimum_level=lambda n: positive(n) and n <= 255, gold=positive,
+    'world_chat': dict(minimum_level=lambda n: positive(n) and n <= 255, channel=positive,
                        test_only=lambda v: v is True),
     'actions': dict(stamina=positive, test_only=lambda v: v is True),
     'visits': dict(home=positive, test_only=lambda v: v is True),

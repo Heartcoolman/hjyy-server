@@ -62,8 +62,8 @@ async def interact(console, done):
         done.set()
 
 
-def lab_config(lab, pair, *, travel=False, tour=False):
-    if sum((pair, travel, tour)) > 1:
+def lab_config(lab, pair, *, travel=False, tour=False, catalog=False):
+    if sum((pair, travel, tour, catalog)) > 1:
         raise ValueError('同时只能选择一个实验库')
     template = Config.load(lab / 'emulator.toml', lab / 'server')
     if (template.host, template.port, template.server_id, template.spaceno) != ('127.0.0.1', 19001, 1001, 74):
@@ -72,16 +72,19 @@ def lab_config(lab, pair, *, travel=False, tour=False):
     if not all((keys / f).is_file() for f in ('private.pem', 'public.pem')):
         raise ValueError('缺少实验服现有测试密钥')
     single = replace(template, runtime=lab / 'm1-server', framework=True,
-                     share_avatars=False, travel_checks=False, chat_tariff=False)
+                     share_avatars=False, travel_checks=False, chat_tariff=False, catalog_items=False)
     dual = replace(single, runtime=lab / 'm1c-server', share_avatars=True)
     movement = replace(dual, runtime=lab / 'm1d-server', travel_checks=True)
     combined = replace(movement, runtime=lab / 'm1g-server', chat_tariff=True,
                        users=(*template.users, 'test_tour_helper'))
-    cfg, source = ((combined, movement.database) if tour else
+    trial = replace(combined, runtime=lab / 'catalog-server', catalog_items=True)
+    cfg, source = ((trial, combined.database) if catalog else
+                   (combined, movement.database) if tour else
                    (movement, dual.database) if travel else
                    (dual, single.database) if pair else (single, template.database))
     protected = {lab.parent / 'data/hjyy.sqlite3', template.database,
-                 single.database, dual.database, movement.database, combined.database} - {cfg.database}
+                 single.database, dual.database, movement.database, combined.database,
+                 trial.database} - {cfg.database}
     if (cfg.database.resolve() != cfg.database or source.resolve() != source
             or cfg.database.exists() and any(f.exists() and cfg.database.samefile(f) for f in protected)):
         raise ValueError('实验库路径与既有存档冲突')
@@ -89,19 +92,20 @@ def lab_config(lab, pair, *, travel=False, tour=False):
     return cfg, keys
 
 
-async def main(pair=False, *, travel=False, tour=False):
+async def main(pair=False, *, travel=False, tour=False, catalog=False):
     os.umask(0o077)
-    cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour)
+    cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog)
     done = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, done.set)
     async with Server(cfg, local_pair(keys)) as app:
-        label = 'M1g 连续游玩' if tour else 'M1d 定位' if travel else 'M1c 双人' if pair else 'M1'
+        label = ('台服数据核对' if catalog else 'M1g 连续游玩' if tour else
+                 'M1d 定位' if travel else 'M1c 双人' if pair else 'M1')
         print('HJYY-Dev', label, '已启动，监听 127.0.0.1 端口', app.port, flush=True)
         task = None
         if sys.stdin.isatty():
             print('本地控制台已启用。输入 @status 查看场景，@quit 退出。', flush=True)
-            console = Console(app.world, test_balances=tour, chat_controls=tour)
+            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog)
             task = asyncio.create_task(interact(console, done))
         await done.wait()
         if task:
@@ -115,5 +119,6 @@ if __name__ == '__main__':
     mode.add_argument('--pair', action='store_true', help='使用独立的双人实验库，开启玩家互见')
     mode.add_argument('--travel', action='store_true', help='在独立数据库里验证同图定位和移动速度')
     mode.add_argument('--tour', action='store_true', help='从定位服复制独立存档，整批验证双人游玩')
+    mode.add_argument('--catalog', action='store_true', help='从双人综合实验库再复制一份，验证台服任务物品')
     options = parser.parse_args()
-    asyncio.run(main(options.pair, travel=options.travel, tour=options.tour))
+    asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog))

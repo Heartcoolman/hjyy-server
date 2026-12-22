@@ -13,7 +13,7 @@ from .chat import roster
 from .tables import TableError
 
 # Terminal controls never become editable training actions.
-CONTROLS = frozenset(('as', 'gm', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+CONTROLS = frozenset(('as', 'gm', 'lookup', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
                       'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
@@ -71,6 +71,14 @@ class Console:
                         npcs={k: dict(guid=v.guid, pose=v.pose) for k, v in world.npcs.items()})
         if name == 'gaps' and not args:
             return world.app.gaps.summary()
+        if name == 'lookup' and len(args) == 2:
+            table, raw = args
+            key = int(raw) if re.fullmatch('0|[1-9][0-9]{0,17}', raw) else raw.removeprefix('s:')
+            try:
+                return world.tw.describe(table, key)
+            except TableError as exc:
+                world.app.gaps.error(exc)
+                raise
         if name == 'reload' and len(args) == 1:
             try:
                 if args[0] == 'tables':
@@ -106,7 +114,10 @@ class Console:
             data = actor.properties.snapshot(View.OWNER)
             return dict(level=data['base']['level'], hp=data['attr']['HP'],
                         hide_weapon=data['equip_views']['hide_weapon'],
-                        stacks=len(data['normal_stuffs_data']), revision=actor.properties.revision)
+                        stacks=len(data['normal_stuffs_data']), revision=actor.properties.revision,
+                        gold=data['base'].get('gold', 0),
+                        task_items=[(item['No'], item['wrap_count'], item['index'])
+                                    for item in data.get('task_stuffs_data', {}).values()])
         if name == 'tp':
             return await world.relocate(player, args)
         if name == 'block' and len(args) == 2 and args[1] in ('0', '1'):
@@ -123,7 +134,8 @@ class Console:
             async with player.lock:
                 dest = world.scene['id'] if args[0] == 'home' else int(args[0])
                 return await world.visits.change(player, dest)
-        if name in ('add', 'wardrobe', 'preview') and not (
+        grant = name == 'add' and world.task_items is not None
+        if name in ('add', 'wardrobe', 'preview') and not grant and not (
                 self.test_inventory and player.session.is_simulator):
             raise ValueError('Synthetic inventory is limited to the Python simulator')
         if name == 'fixture' and self.test_balances and len(args) == 2:
@@ -140,6 +152,8 @@ class Console:
                         raise ValueError('Expired character session')
                     return world.wardrobe.preview(player.actor.properties.snapshot(View.OWNER),
                                                   action, *values)
+        elif grant:
+            number, quantity = map(int, args)
         elif name not in self.handlers:
             raise ValueError('Unsupported local command')
 
@@ -151,10 +165,12 @@ class Console:
                 data['base'][currency] = amount
             elif name == 'wardrobe':
                 world.wardrobe.apply(data, action, *values)
+            elif grant:
+                world.task_items.grant(data, number, quantity)
             elif name == 'add' and 'wardrobe' in data:
-                number, count = map(int, args)
-                world.tables.get('items', number)
-                world.wardrobe.apply(data, 'grant', number, count)
+                item, count = map(int, args)
+                world.tables.get('items', item)
+                world.wardrobe.apply(data, 'grant', item, count)
             else:
                 handler(data, world.tables, tuple(args))
             return name.encode('ascii')

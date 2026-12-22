@@ -28,18 +28,23 @@ class Config:
     share_avatars: bool = False
     travel_checks: bool = False
     chat_tariff: bool = False
+    catalog_items: bool = False
     world_table: Path = ROOT / 'data/world.json'
+    table_index: Path | None = None
     tick_seconds: float = 0.1
 
     def __post_init__(self):
         if any(type(v) is not bool for v in (self.framework, self.share_avatars,
-                                             self.travel_checks, self.chat_tariff)):
+                                             self.travel_checks, self.chat_tariff, self.catalog_items)):
             raise ValueError('Invalid framework switches')
-        if (self.share_avatars or self.travel_checks or self.chat_tariff) and not self.framework:
+        if (self.share_avatars or self.travel_checks or self.chat_tariff
+                or self.catalog_items) and not self.framework:
             raise ValueError('World features require the world framework')
         if type(self.tick_seconds) not in (int, float) or not 0.01 <= self.tick_seconds <= 1:
             raise ValueError('Invalid world tick')
         object.__setattr__(self, 'world_table', ROOT / self.world_table)
+        if self.table_index is not None:
+            object.__setattr__(self, 'table_index', ROOT / self.table_index)
         if self.host != '127.0.0.1' or type(self.port) is not int or not 0 <= self.port <= 65535:
             raise ValueError('M0 only accepts IPv4 loopback')
         if self.id_format not in ('raw', 'base64'):

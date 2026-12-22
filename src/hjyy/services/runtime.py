@@ -17,6 +17,8 @@ from .airborne import Airborne
 from .chat import Chat, TariffRejected
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
+from .tw_data import TwData
+from .task_items import BAG, TaskItems
 from .visibility import Actor, Stationary, Visibility
 from .visits import Visits
 from .wardrobe import Wardrobe
@@ -64,12 +66,20 @@ class World:
 
     def reload_tables(self):
         tables = Tables.load(self.app.config.world_table)
+        tw = TwData.load(index=self.app.config.table_index)
+        tables = replace(tables, schools=tw.schools())
         wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
         if self.app.space.occupants and self.tables and self._wardrobe != wardrobe:
             raise TableError('items', reason='players_in_scene')
         scene = tables.get('scenes', self.app.space.number)
         config = replace(self.app.config, spawn=scene['spawn'], yaw=scene['yaw'])
-        tariff = tables.get('world_chat', 1) if config.chat_tariff else None
+        tariff = tw.chat_price(tables.get('world_chat', 1)) if config.chat_tariff else None
+        task_items = TaskItems.load(tw) if config.catalog_items else None
+        if self.app.space.occupants and self.tables and (
+                tariff != self.chat_tariff or tables.schools != self.tables.schools
+                or task_items and (task_items.slots != self.task_items.slots
+                                   or tw.rows.get('task_stuffs') != self.tw.rows.get('task_stuffs'))):
+            raise TableError('facts', reason='players_in_scene')
         limits = None
         if config.travel_checks:
             limits = Limits.from_row(tables.get('movement', scene['id']))
@@ -99,7 +109,8 @@ class World:
             else:
                 planned[key] = self._npc(tables, row, None)
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
-        self.chat_tariff = tariff
+        self.tw, self.chat_tariff = tw, tariff
+        self.task_items = task_items
         self.limits = limits
         self._wardrobe = wardrobe
         self._automatic = automatic
@@ -147,6 +158,7 @@ class World:
             raise FieldError((), 'storage_conflict') from exc
         restored = state.snapshot(View.OWNER)
         validate_live(restored)
+        self._validate_task_items(restored)
         if not session.is_simulator and ('wardrobe' in restored or restored['normal_stuffs_data']):
             raise FieldError(('wardrobe',), 'simulator_only')
         if restored['base']['level'] != char.level:
@@ -250,6 +262,12 @@ class World:
         async with player.lock:
             pass
 
+    def _validate_task_items(self, state):
+        if BAG in state:
+            if self.task_items is None:
+                raise FieldError((BAG,), 'catalog_required')
+            self.task_items.validate(state)
+
     async def change(self, guid, operation, mutate):
         """A synchronous handler edits a plain dict on a detached transaction copy."""
         player = self.players.get(guid)
@@ -269,6 +287,7 @@ class World:
         def checked(state):
             result = mutate(state)
             validate_live(state)
+            self._validate_task_items(state)
             if not player.session.is_simulator and ('wardrobe' in state or state['normal_stuffs_data']):
                 raise FieldError(('wardrobe',), 'simulator_only')
             if 'wardrobe' in state:

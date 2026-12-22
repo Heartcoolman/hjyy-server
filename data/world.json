@@ -13,7 +13,7 @@
       {"id": 74, "stamina": 1000, "test_only": true}
     ],
     "world_chat": [
-      {"id": 1, "minimum_level": 3, "gold": 2000, "test_only": true}
+      {"id": 1, "minimum_level": 3, "channel": 3, "test_only": true}
     ],
     "visits": [
       {"id": 2104, "home": 74, "test_only": true}

@@ -17,11 +17,12 @@ class TariffRejected(ValueError):
 
 def debit_world_chat(state, tariff):
     base = state['base']
-    if base['level'] < tariff['minimum_level']:
+    if base['level'] < tariff.minimum:
         raise TariffRejected('level_required')
-    if base.get('gold', 0) < tariff['gold']:
+    cost = tariff.price(base['level'])
+    if base.get('gold', 0) < cost:
         raise TariffRejected('insufficient_gold')
-    base['gold'] -= tariff['gold']
+    base['gold'] -= cost
     return b'world_chat'
 
 
