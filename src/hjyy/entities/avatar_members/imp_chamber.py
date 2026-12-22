@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import chamber, diamonds
+from hjyy.services import chamber, diamonds, trades
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
@@ -16,13 +16,18 @@ async def request(session, name, args):
     if not player or player.session is not session:
         return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME' or player.pending):
             return
         event = name.removeprefix('chamber_')
+        trade = name in trades.OPERATIONS
+        if trade:
+            operation = trades.claim_locked(player, name)
+            if operation is None:
+                return
         draft = player.actor.properties.snapshot(View.STORE)
         before = draft.get(chamber.BOOK)
         err, data = chamber.handle(draft, world.normal_items, event, args, int(time.time()))
-        trade = event in ('buy', 'sell', 'batch_buy')
         receipt = None
         if not err and (trade or before != draft.get(chamber.BOOK)):
             def apply(state):
@@ -41,7 +46,10 @@ async def request(session, name, args):
                                 old[key] = stack
                 return name.encode('ascii')
 
-            receipt = await world.change_locked(player, uuid4().hex, apply)
+            if trade:
+                receipt = await trades.settle_locked(world, player, operation, apply)
+            else:
+                receipt = await world.change_locked(player, uuid4().hex, apply)
         async with movement_delivery(session):
             if receipt:
                 await world.flush_owner(player)

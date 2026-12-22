@@ -21,7 +21,7 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
 STACK_COMMANDS = frozenset(('split', 'move', 'merge'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | STACK_COMMANDS | frozenset((
-    'as', 'gm', 'chapter', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+    'as', 'gm', 'chapter', 'trade', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
     'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
@@ -154,6 +154,17 @@ class Console:
                                       for _, item in normal],
                         task_items=[(item['No'], item['wrap_count'], item['index'])
                                     for _, item in tasks])
+        if name == 'trade' and len(args) == 1 and self.test_settlement and world.app.config.catalog_items:
+            async with player.lock:
+                session = player.session
+                if args[0] == 'cancel':
+                    session.trade_probe = None
+                    return dict(armed=False)
+                if (args[0] not in ('repeat', 'lost') or session.trade_probe is not None
+                        or session.state != 'IN_GAME' or player.pending):
+                    raise ValueError('Invalid trade test')
+                session.trade_probe = args[0]
+                return dict(armed=True, mode=args[0])
         if (name == 'chapter' and len(args) == 2 and args[0] == 'interrupt'
                 and self.test_settlement and world.app.config.auto_chapter):
             async with player.lock:

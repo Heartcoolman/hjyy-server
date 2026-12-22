@@ -1,7 +1,7 @@
 """TW NPC shop and ordinary bag recycling, both owner-only."""
 import time
-from uuid import uuid4
 
+from hjyy.services import trades
 from hjyy.services.movement import movement_delivery
 from hjyy.services.shop import OK, SHOP, buy, sell
 from hjyy.services.task_items import NORMAL_BAG
@@ -16,7 +16,11 @@ async def trade(session, name, args):
     if not player or player.session is not session:
         return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME' or player.pending):
+            return
+        operation = trades.claim_locked(player, name)
+        if operation is None:
             return
         # Preflight on a store copy under the same lock. Rejections create no receipt.
         props = player.actor.properties
@@ -41,12 +45,10 @@ async def trade(session, name, args):
                     state[SHOP] = draft[SHOP]
                 return name.encode('ascii')
 
-            receipt = await world.change_locked(player, uuid4().hex, apply)
+            receipt = await trades.settle_locked(world, player, operation, apply)
         async with movement_delivery(session):
             if err == OK:
-                scene = player.actor.body.spaceno
-                await player.view.flush(world.candidates(scene, simulator=session.is_simulator),
-                                        world.tables.get('scenes', scene))
+                await world.flush_owner(player)
             if purchase:
                 # imp_npcshop:10 -> NpcshopService.rpc_buy:419 injects err.
                 # common_quick_buy._on_rpc_buy:55 reads errcode directly.

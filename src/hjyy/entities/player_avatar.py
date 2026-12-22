@@ -4,7 +4,7 @@ from contextlib import nullcontext
 
 from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
-from hjyy.services import actions, chapter, story_navigation
+from hjyy.services import actions, chapter, story_navigation, trades
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -50,6 +50,8 @@ async def enter(session, char):
         session.log('protocol', event='avatar_snapshot', empty_plans=plans)
     if app.world:
         app.world.activate(player)
+        if app.config.catalog_items:
+            await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
 
 
 async def correct(player, reason, now):
