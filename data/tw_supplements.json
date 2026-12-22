@@ -282,6 +282,26 @@
         "sha256": "9d5aa5ed0b782406e3cb5ba73ad0e5be9eec3f67dad29542d8514299d8eeba7a",
         "file_sha256": "a53f36961bbc3e093dc0b553cfe754848be7950cac06c17e4b35ea15968fb4c5"
       }
+    },
+    "tw-typed-school": {
+      "second_school_base_config": {
+        "source_ref": "HD/bin_table/index146#6",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 35,
+        "bytes": 2753,
+        "sha256": "88c0a277e2df5637646ec1bb95b8f41a3d58678717562fc93a4fc01f7fffc2dd",
+        "file_sha256": "4458d0e4842060b84cd08fa0618605126091df77b684586e3fb706bf1ccc23f8"
+      },
+      "school_attrs_summary": {
+        "source_ref": "HD/bin_table/index41#8",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 4,
+        "bytes": 1387,
+        "sha256": "c3903b76678bf40a50acdc0b40e8ffbe8007b525952766ec73e41f4476bc7a91",
+        "file_sha256": "df504a6ae77f47856c7ee0b0266f0da0aec98c996b5527c7979529da313600b8"
+      }
     }
   }
 }

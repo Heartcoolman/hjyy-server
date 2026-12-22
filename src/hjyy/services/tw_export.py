@@ -22,8 +22,10 @@ GROWTH = ROOT / 'runtime/HJYY-Dev/tw-typed-growth'
 JUEXUE = ROOT / 'runtime/HJYY-Dev/tw-typed-juexue'
 BATTLE = ROOT / 'runtime/HJYY-Dev/tw-typed-battle'
 JIANGNAN = ROOT / 'runtime/HJYY-Dev/tw-typed-jiangnan'
+SCHOOL = ROOT / 'runtime/HJYY-Dev/tw-typed-school'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
-               GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2}
+               GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
+               SCHOOL: 2}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
