@@ -847,6 +847,35 @@
         "sha256": "f6c8903887d34842c16b13f4a62d21a5e5d4682a6d570446b99556c191cd835f",
         "file_sha256": "409d470c6abbe1bd154adff7a8ee6329452511cab86ccf5729cdfb020437924f"
       }
+    },
+    "tw-typed-miwen": {
+      "tianjimilu_miwen_condition": {
+        "source_ref": "HD/bin_table/index226#76",
+        "key_type": "int",
+        "row_count": 85,
+        "col_count": 23,
+        "bytes": 22962,
+        "sha256": "4d66126b0b6c974ea78322e76eee8738fa1930897024536df7523222a9fbafd4",
+        "file_sha256": "0c8316ceb59c39d53e4eadb0451976ef1d5a4bdaadcd76e59a23566d4c98c132"
+      },
+      "tianjimilu_miwen_base": {
+        "source_ref": "HD/bin_table/index34#108",
+        "key_type": "int",
+        "row_count": 259,
+        "col_count": 18,
+        "bytes": 172543,
+        "sha256": "a17d84db7c364e3e65edea57b5e643a40dd7d4efd2070d942f9abccd58b3c367",
+        "file_sha256": "e2cae7d63ae0d800a57968c788ee01805a5c26706920dcb5ea9c4a0538dc4c72"
+      },
+      "tianjimilu_miwen_stuff": {
+        "source_ref": "HD/bin_table/index35#76",
+        "key_type": "int",
+        "row_count": 227,
+        "col_count": 14,
+        "bytes": 80329,
+        "sha256": "981f6047a4bf5ec59214935bbcdab34689b57a39ef28afd3391b9eadc901179e",
+        "file_sha256": "b4fefd226361b179d95cd96e17b382867ecbc483ad51d81401d224b90e2b8960"
+      }
     }
   }
 }
