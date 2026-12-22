@@ -19,10 +19,11 @@ def audit(research, backup):
     tree = ast.parse((research / 'tools/pull_net_scripts.py').read_text())
     modules, = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == 'CORE_MODULES']
-    spec = (research / 'M2_GAMEPLAY_DATA_SPEC.md').read_text().split('## 附录 B')[-1]
-    supplement = dict(re.findall(r'^\| `([\w/]+)\.py` \| `([a-f0-9]{2}/[a-f0-9]{32})` \|', spec, re.M))
-    if len(set(modules)) != 34 or len(supplement) != 67:
-        raise ValueError('Review the changed source lists')
+    index = json.loads((research / 'exported_tw_data/tw_module_index.json').read_bytes())
+    paths, reverse = index['path_to_key'], index['key_to_meta']
+    if (index['build'] != '63.1.1.79' or len(paths) != len(reverse)
+            or any(reverse[key][0] != path for path, key in paths.items())):
+        raise ValueError('Review the complete module index')
     names = {m: m.replace('/', '__') for m in modules}
     raw = {m: (research / 'decoded/raw' / (n + '.raw')).read_bytes() for m, n in names.items()}
     by_digest = {hashlib.sha256(data).digest(): m for m, data in raw.items()}
@@ -42,8 +43,9 @@ def audit(research, backup):
     coverage = {}
     if len(expected) != 62405 or len(overrides) != 4:
         raise ValueError('Not the expected 63.1.1.79 manifest and base APK')
-    extra = set(supplement.values())
-    found, matched, checked = {}, set(), set()
+    if set(reverse) != expected.keys():
+        raise ValueError('Full module index differs from resource manifest')
+    found, checked = {}, set()
     with tarfile.open(backup / 'resources.tar', 'r:', stream=True) as archive:
         for info in archive:
             if not info.isfile() or not info.name.startswith((PATCH, 'Package/')):
@@ -69,15 +71,13 @@ def audit(research, backup):
             coverage[key] = 'apk_override' if override else prefix
             if prefix != PATCH:
                 continue
-            if key in extra and listed:
-                matched.add(key)
             module = by_digest.get(hashlib.sha256(data).digest())
             if module is None or raw[module] != data:
                 continue
             if module in found:
                 raise ValueError(f'Ambiguous archive mapping for {module}')
             origin = 'apk_override' if override else 'manifest'
-            if module in supplement and supplement[module] != key:
+            if paths.get(module + '.py') != key:
                 raise ValueError(f'Different resource key for {module}')
             found[module] = (key, origin)
     errors = []
@@ -88,12 +88,12 @@ def audit(research, backup):
             errors.append(m)
         print(f'{origin:14} {key:35} {m}')
     print(f'Core {len(found)}/{len(modules)}', dict(Counter(o for _, o in found.values())))
-    print(f'Appendix B {len(matched)}/{len(extra)}')
+    print(f'Indexed modules {len(paths)}/{len(expected)}')
     print(f'Resource keys {len(coverage)}/{len(expected)}', dict(Counter(coverage.values())))
     if len(coverage) != len(expected):
         raise ValueError(f'Missing {len(expected) - len(coverage)} resource keys')
-    if errors or extra != matched or LIST not in checked:
-        raise ValueError(f'Unverified core {errors}, appendix {sorted(extra - matched)}')
+    if errors or LIST not in checked:
+        raise ValueError(f'Unverified core {errors} or manifest')
 
 
 if __name__ == '__main__':
