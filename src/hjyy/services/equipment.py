@@ -1,4 +1,4 @@
-"""Unenhanced TW equipment. The developer grant never takes client attributes."""
+"""TW equipment instances. The developer grant never takes client attributes."""
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from random import randint
@@ -6,6 +6,7 @@ from random import randint
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.equipment import ATTRS, BAG, WORN
 from hjyy.sync.live import FieldError
+from .equip_upgrade import saved_fields
 from .tables import positive
 
 
@@ -60,7 +61,7 @@ def _attributes(row, saved=None):
 
 
 def _entry(row, saved=None):
-    # Equip.__init__:143, set_bind:185. No durability loss or enhancement yet.
+    # Equip.__init__:143, set_bind:185. New equipment starts unenhanced.
     attrs, rates = _attributes(row, saved)
     return dict(No=row['id'], bind=int(row['bind_type'] == 2), durability=row['durability'],
                 durability_max=row['durability'], base_attr_initialized=1,
@@ -104,6 +105,7 @@ def validate(state, tw):
             row = _template(tw, item.get('No'))
             _require('BASE_ATTR' in item, 'missing_attributes')
             expected = _entry(row, item['BASE_ATTR'])
+            expected.update(saved_fields(item, tw, row))
             if container is bag:
                 slot = item.get('index')
                 _require(slot in range(bag['capacity']), 'invalid_slot')
@@ -134,7 +136,7 @@ def move(state, tw, key, *, remove):
 
 
 def bonuses(state, tw=None):
-    # Equip.get_all_attr:696, _get_equip_basic_attr:710. Only base contributions.
+    # Equip.get_all_attr:696, _get_equip_basic_attr:710–725.
     result = Counter()
     # equip_attr_name uses prop numbers for skill/refine sources; equipment
     # BASE_ATTR already uses the corresponding English attribute names.
@@ -146,4 +148,6 @@ def bonuses(state, tw=None):
                 key = names.get(k, k)
                 if key in ATTRS:
                     result[key] += value
+                    if item.get('enhance_level'):
+                        result[key] += item['BASE_ATTR'][key + '_rat'] * item['enhance_level']
     return dict(result)
