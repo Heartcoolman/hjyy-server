@@ -30,17 +30,17 @@ class RealItemsTests(unittest.TestCase):
         self.assertEqual(self.normal.slots, 40)
         self.assertEqual(self.tasks.slots, 25)
         for catalog, table, size, usable in (
-                (self.normal, 'stuff_items', 29427, 27636),
+                (self.normal, 'stuff_items', 29427, 29427),
                 (self.tasks, 'task_stuffs', 319, 317)):
             rows = self.tw.rows[table]
             self.assertEqual(len(rows), size)
             accepted = 0
             for key, row in rows.items():
-                if 'wraplimit' not in row:
+                if catalog is self.tasks and 'wraplimit' not in row:
                     with self.assertRaises(TableError):
                         catalog.limits(key)
                     continue
-                self.assertEqual(catalog.limits(key), (row['wraplimit'], row.get('carry_max_num')))
+                self.assertEqual(catalog.limits(key), (row.get('wraplimit', 1), row.get('carry_max_num')))
                 isolated = {}
                 catalog.initialize(isolated)
                 catalog.grant(isolated, key, 1)
@@ -228,9 +228,15 @@ class RealItemsTests(unittest.TestCase):
         with patch('hjyy.services.task_items.uuid4', return_value=uuid4()):
             self.rejected(self.normal, {}, 201099, 2)
 
-    def test_missing_stack_sizes_wrong_table_and_invalid_grants(self):
-        for catalog, number in ((self.tasks, 409998), (self.normal, 204001),
-                                (self.tasks, 369001), (self.normal, 700203)):
+    def test_missing_ordinary_stack_size_is_one(self):
+        state = {}
+        self.assertNotIn('wraplimit', self.tw.get('stuff_items', 206043))
+        self.normal.grant(state, 206043, 2)
+        self.assertEqual([v['wrap_count'] for _, v in item_entries(state[NORMAL_BAG])], [1, 1])
+        self.rejected(self.normal, state, 206043, self.normal.slots)
+
+    def test_missing_task_stack_sizes_wrong_table_and_invalid_grants(self):
+        for catalog, number in ((self.tasks, 409998), (self.tasks, 369001), (self.normal, 700203)):
             self.rejected(catalog, {}, number, 1, TableError)
         for number, amount in ((True, 1), (369001, False), (369001, 0), (369001, -1),
                                (369001, 1.0), (369001, 2**31), ('369001', 1)):

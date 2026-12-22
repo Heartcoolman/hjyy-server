@@ -90,7 +90,7 @@ class CatalogItems(WorldCase):
         async with self.client() as a, self.client() as b:
             x, _ = await self.pair(a, b)
             await control.execute('@gm 1', guid=x.actor.guid)
-            for bad in ('409998 1', '204001 1', '700203 2', '700203 0'):
+            for bad in ('409998 1', f'204001 {self.world.normal_items.slots + 1}', '700203 2', '700203 0'):
                 await a.call('chat_send_message', dict(c='space', msg='@add ' + bad))
                 self.assertEqual((await self.chat(a))['msg'], '本機指令未執行'.encode())
             self.assertEqual(x.actor.properties.snapshot(View.OWNER)[BAG],
