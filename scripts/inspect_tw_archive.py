@@ -226,14 +226,37 @@ def social_contract():
                 source=table['source_ref'], friends_1={k: row[k] for k in fields})
 
 
+def stack_contract():
+    """Review the list comprehension omitted by the direct-call catalog."""
+    path = CLIENT + 'service/stuff/stuff_service.py'
+    with reader() as source:
+        module = pyc_tool.convert_code_to_std27(source.load_module_code(path))
+    cls, = (c for c in module.consts if getattr(c, 'name', None) == b'StuffService')
+    fn, = (c for c in cls.consts if getattr(c, 'name', None) == b'force_wrap_stuff')
+    code = list(standard._instructions(fn))
+    call, = (o for o in code if o.arg == 'call_server')
+    line = [(o.op, o.arg) for o in code if o.line == call.line]
+    if (module.filename.decode() != path or call.line != 1468
+            or [v.data for v in fn.varnames] != [b'self', b'ID', b'itm', b'items', b'it']
+            or line != [
+                (116, 'G'), (106, 'net'), (106, 'call_server'), (100, 'rpc_force_wrap_stuffs'),
+                (103, 0), (124, 3), (68, None), (93, 15), (125, 4), (124, 4), (106, 'ID'),
+                (94, 2), (113, 62), (131, 2), (1, None), (100, None), (83, None)]):
+        raise ValueError('unverified list-comprehension RPC')
+    return dict(build=standard.BUILD, module=path, scope=cls.name.decode() + '.' + fn.name.decode(),
+                line=call.line, method=line[3][1], n_pos=line[13][1] - 1, n_kw=0, item=line[10][1])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--review', action='store_true', help='Limit the scan to reviewed groups')
     parser.add_argument('--json', action='store_true', help='Print locations and symbols to stdout')
     parser.add_argument('--social', action='store_true', help='Export social RPC and table evidence')
+    parser.add_argument('--stack', action='store_true', help='Export the item ID list RPC evidence')
     args = parser.parse_args()
-    if args.social:
-        print(json.dumps(social_contract(), sort_keys=True, separators=(',', ':')))
+    if args.social or args.stack:
+        doc = social_contract() if args.social else stack_contract()
+        print(json.dumps(doc, sort_keys=True, separators=(',', ':')))
         return 0
     result = inventory(full=not args.review)
     if not args.json:

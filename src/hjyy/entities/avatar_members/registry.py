@@ -1,18 +1,36 @@
 """Atomic routing snapshots for server-owned gameplay modules."""
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import iscoroutinefunction, signature
+import json
 from pathlib import Path
 import re
 from types import MappingProxyType
 
+from hjyy.config import ROOT as PROJECT
 from hjyy.protocol import rpc_index
 from hjyy.services.chat_contract import INDIRECT
 
 ROOT = Path(__file__).resolve().parent
 _MODULE = re.compile(r'imp_[a-z][a-z0-9_]{0,47}')
 _METHOD = re.compile(r'[a-zA-Z][a-zA-Z_0-9]{0,99}')
+
+
+def _indirect_calls():
+    # inspect_tw_archive.py --stack checks the exact call, scope and one
+    # list-comprehension parameter in the same reviewed TW archive as --social.
+    raw = (PROJECT / 'data/tw_stack.json').read_bytes()
+    if sha256(raw).hexdigest() != '78aba8be7cc90117b1e0d660c90221426dbf17d0ac3f6dc2112168fb3681e8d2':
+        raise ValueError('Changed TW stack evidence')
+    row = json.loads(raw)
+    calls = {('imp_chat', name): (2, 0) for name in INDIRECT}
+    calls['imp_stacks', row['method']] = row['n_pos'], row['n_kw']
+    return MappingProxyType(calls)
+
+
+INDIRECT_CALLS = _indirect_calls()
 # The base protocol also knows outbound and account method names. Only the
 # initial avatar bindings may use those reserved indices, in their own module.
 _RESERVED = {
@@ -102,8 +120,9 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
                 raise ValueError('Ambiguous avatar method')
             if catalog is not None:
                 evidence = catalog.get(index)
-                if evidence is None and owner == 'imp_chat' and name in INDIRECT:
-                    valid = method.signatures == {(2, 0)} and method.requires == 'catalog'
+                indirect = INDIRECT_CALLS.get((owner, name))
+                if evidence is None and indirect:
+                    valid = method.signatures == {indirect} and method.requires == 'catalog'
                 else:
                     valid = (evidence is not None and evidence.name == name
                              and 'C2S' in evidence.directions

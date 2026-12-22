@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions, chat_social, equipment
+from . import actions, chat_social, equipment, stacks
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -18,7 +18,8 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 
 # Terminal controls never become editable training actions.
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
-CONTROLS = QUERIES | CHAPTER_COMMANDS | frozenset((
+STACK_COMMANDS = frozenset(('split', 'move', 'merge'))
+CONTROLS = QUERIES | CHAPTER_COMMANDS | STACK_COMMANDS | frozenset((
     'as', 'gm', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
     'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
@@ -210,6 +211,12 @@ class Console:
                                                   action, *values)
         elif name in ('equip', 'exp') and world.normal_items is not None and len(args) == 1:
             number = int(args[0])
+        elif name in STACK_COMMANDS and world.normal_items is not None:
+            if name == 'split':
+                source, split, target = map(int, args)
+            else:
+                source, target = map(int, args)
+                split = None
         elif grant:
             number, quantity = map(int, args)
         elif name not in self.handlers:
@@ -235,6 +242,8 @@ class Console:
                 world.tw.grant_exp(data['base'], number)
             elif name == 'equip':
                 equipment.grant(data, world.tw, number)
+            elif name in STACK_COMMANDS:
+                stacks.relocate(data, world.normal_items, source, target, split=split, merge=name == 'merge')
             elif grant:
                 matches = [items for items in (world.normal_items, world.task_items)
                            if number in world.tw.rows[items.table]]

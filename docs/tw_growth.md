@@ -12,3 +12,9 @@
 - `main_player.py:289–292` 本地播放 44，向旁观者同步 Levelup(39) 和 No=44。`sync_levelup.py:15` 消费 No。角色经验使用 `player_exp_level` 累计门槛，不公开累计经验。
 - 实表服的 `@exp 正整数` 和战斗、任务奖励共用 `tw.grant_exp`。在同一角色事务中重算属性并写入存档，提交后才发升级事件。重复业务键不重发。台服 `avatar_attrs['1_200_0']` 原始行缺 HP_MAX 等 14 项，拒绝该行并回滚。
 - 台服声明中 XIUWEI、max_xiuwei 标记持久化，未声明本人同步。本服按面板需求额外投影给本人，实机刷新效果仍待验。MP、GP 默认只发本人。后续装备养成在 `equipment.bonuses(state, tw)` 提供英文名及 CF_SCORE，成长层加 EQUIP_ 前缀。
+
+## 台服背包
+
+- `StuffService.clear_up_stuff:1471` 和 `BagMain:970,1105` 使用 rpc_clear_up_stuff(种类)，回 rpc_stuff_operation_back(6, 错误码, 成功时含 stuff_type)。普通包按原格位顺序合并并前移，任务与装备只去空格。失败也回操作 6 解除界面锁。
+- `StuffService.force_wrap_stuff:1468` 使用 rpc_force_wrap_stuffs([it.ID for it in items])，`stuff_consts.py:270` 对应操作 14。直接调用目录漏掉了列表推导。`python3 -B scripts/inspect_tw_archive.py --stack` 复核该行、函数、ID 列表构造与单参数调用。仅接受本人同模板、相同元数据的完整实例集合。
+- 客户端 `rpc_swap_stuff` 在 `bag_new/stuff_func.py:2178–2188` 交换外观模板。未找到普通格位拆分或移动的请求。终端使用 `@split 源格 数量 空格位`、`@move 源格 目标格` 和 `@merge 源格 目标格`，格号从 1 起。拆分保留原实例并创建新实例，移动可交换，合并要求目标能完整容纳。

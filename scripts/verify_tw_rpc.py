@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
-from hjyy.entities.avatar_members.registry import Registry
+from hjyy.entities.avatar_members.registry import INDIRECT_CALLS, Registry
 from hjyy.protocol import rpc_index, rpc_router
 from scripts.build_rpc_catalog import _indices
 
@@ -58,11 +58,13 @@ def registrations(catalog, names):
     if set(members.by_name).intersection(rpc_router._INBOUND):
         raise ValueError('Overlapping server routes')
     inbound = rpc_router._INBOUND | dict(members.by_name)
-    from hjyy.services.chat_contract import INDIRECT
+    indirect = {name: arity for (module, name), arity in INDIRECT_CALLS.items()
+                if name in members.modules.get(module, {})}
     missing, directions, differences, wrapped = [], [], {}, []
     for name, route in sorted(inbound.items()):
         row = catalog.get(name)
-        if row is None and name in INDIRECT and route.arity == (2,) and not route.keywords:
+        if (row is None and name in indirect and route.signatures == {indirect[name]}
+                and route.requires == 'catalog'):
             wrapped.append(name)
         elif row is None:
             missing.append(name)

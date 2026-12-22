@@ -1,0 +1,112 @@
+"""Ordinary TW stacks. Server slots are one-based, unlike projected item.index."""
+from uuid import uuid4
+
+from hjyy.sync import equipment
+from hjyy.sync.live import FieldError
+from .chapter import instance_key
+from .tables import positive
+from .task_items import BAG, NORMAL_BAG, item_entries
+
+# common/consts/stuff_consts.py:7–10,257–270,286–298.
+EQUIPMENT, ORDINARY, TASK = 1, 3, 4
+USE, CLEAR, WRAP = 1, 6, 14
+OK, BAD_COUNT, BAD_TYPE, BAD_INPUT, BAD_ID, BAD_ITEM = 0, 105077, 105093, 105094, 105096, 105097
+
+
+def _identity(item):
+    # No trading transitions. Keep items with different metadata separate.
+    return {k: v for k, v in item.items() if k not in ('index', 'wrap_count', 'ts_got')}
+
+
+def _require(condition, reason):
+    if not condition:
+        raise FieldError((NORMAL_BAG,), reason)
+
+
+def relocate(state, items, source, target, *, split=None, merge=False):
+    """Operator-only move/swap, exact split or complete merge; no guessed client RPC."""
+    items.validate(state)
+    bag = state[NORMAL_BAG]
+    slots = {item['index']: key for key, item in item_entries(bag)}
+    _require(positive(source) and positive(target) and source in slots
+             and target <= bag['capacity'] and source != target, 'invalid_slot')
+    key = slots[source]
+    src, dest = bag[key], bag.get(slots.get(target))
+    if split is not None:
+        _require(not merge and dest is None, 'occupied_slot')
+        _require(positive(split) and split < src['wrap_count'], 'invalid_quantity')
+        new = uuid4().hex[:24]
+        _require(not any(new in state.get(name, {}) for name in (
+            NORMAL_BAG, BAG, equipment.BAG, equipment.WORN)), 'instance_conflict')
+        bag[new] = dict(src, index=target, wrap_count=split)
+        src['wrap_count'] -= split
+    elif merge:
+        _require(dest and _identity(src) == _identity(dest), 'incompatible_stack')
+        total = src['wrap_count'] + dest['wrap_count']
+        _require(total <= items.limits(src['No'])[0], 'over_limit')
+        dest['wrap_count'] = total
+        del bag[key]
+    else:
+        if dest:
+            dest['index'] = source
+        src['index'] = target
+
+
+def _ordered(bag):
+    return sorted(item_entries(bag), key=lambda pair: pair[1]['index'])
+
+
+def _combine(bag, items, pairs):
+    # Keep the lowest slot's instance ID and fill up to each template's limit.
+    open_stacks = {}
+    for key, stack in pairs:
+        no = stack['No']
+        size = items.limits(no)[0]
+        if size == 1:
+            continue
+        signature = tuple(sorted(_identity(stack).items()))
+        target = open_stacks.get(signature)
+        if target is not None:
+            moved = min(size - target['wrap_count'], stack['wrap_count'])
+            target['wrap_count'] += moved
+            stack['wrap_count'] -= moved
+            if target['wrap_count'] == size:
+                del open_stacks[signature]
+            if not stack['wrap_count']:
+                del bag[key]
+                continue
+        if stack['wrap_count'] < size:
+            open_stacks[signature] = stack
+
+
+def organize(state, items, ids):
+    """StuffService.force_wrap_stuff:1468 sends all owned IDs for one number."""
+    bag = state[NORMAL_BAG]
+    if type(ids) is not list or not 2 <= len(ids) <= bag['capacity']:
+        return BAD_COUNT
+    keys = {instance_key(raw) for raw in ids}
+    if (None in keys or not keys <= bag.keys()
+            or any(keys & state.get(name, {}).keys() for name in (BAG, equipment.BAG, equipment.WORN))):
+        return BAD_ID
+    if len(keys) != len(ids):
+        return BAD_INPUT
+    no = bag[next(iter(keys))]['No']
+    pairs = [(key, stack) for key, stack in _ordered(bag) if stack['No'] == no]
+    if keys != {key for key, _ in pairs} or items.limits(no)[0] < 2:
+        return BAD_ITEM
+    if any(_identity(stack) != _identity(pairs[0][1]) for _, stack in pairs):
+        return BAD_ITEM
+    _combine(bag, items, pairs)
+    return OK
+
+
+def compact(state, items, kind):
+    """Preserve relative order. Quest items and equipment only close empty slots."""
+    if type(kind) is not int or kind not in (ORDINARY, EQUIPMENT, TASK):
+        return BAD_TYPE
+    bag = state[{ORDINARY: NORMAL_BAG, EQUIPMENT: equipment.BAG, TASK: BAG}[kind]]
+    if kind == ORDINARY:
+        _combine(bag, items, _ordered(bag))
+    for index, (_, item) in enumerate(_ordered(bag), start=int(kind != EQUIPMENT)):
+        item['index'] = index
+    return OK
