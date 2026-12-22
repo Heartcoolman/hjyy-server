@@ -12,8 +12,8 @@ NORMAL_BAG = 'normal_stuffs_data'
 
 
 def item_entries(bag):
-    """Yield instance pairs, excluding only the declared bag capacity."""
-    return ((key, value) for key, value in bag.items() if key != 'capacity')
+    """Skip capacity and the derived count present only in a client snapshot."""
+    return ((key, value) for key, value in bag.items() if key not in ('capacity', 'count'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +71,7 @@ class _Items:
         if len(entries) > capacity:
             raise FieldError((self.bag,), 'invalid_bag')
         try:
-            LIVE.children[self.bag].validate(entries)
+            LIVE.children[self.bag].validate(bag)
         except ValueError:
             raise FieldError((self.bag,), 'invalid_item') from None
         slots, totals = set(), {}

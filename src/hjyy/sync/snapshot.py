@@ -7,17 +7,29 @@ from .engine import Properties
 from .schema import View
 
 
+def _bag_fields(bag):
+    """Project a validated TW bag without altering the one-based SQLite records.
+
+    Item.wrap_count reads 'wc' (container/item.py:63). Bag.count counts
+    occupied slots, not units (container/bag.py:316,340,382,456).
+    """
+    items = {}
+    for key, value in bag.items():
+        if key == 'capacity':
+            continue
+        entry = value.copy()
+        entry.update(ID=key, index=entry['index'] - 1, wc=entry.pop('wrap_count'))
+        items[key] = entry
+    return dict(capacity=bag['capacity'], count=len(items)) | items
+
+
 def owner_fields(fields):
-    """Derived instance identity on TW bag entries. No duplicated ID in the store."""
+    """Use the same projection for character creation and live owner updates."""
     result = fields.copy()
     for name in ('normal_stuffs_data', 'task_stuffs_data'):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
-            # Both TW bags address the first visible cell as zero. Keep
-            # existing laboratory SQLite slots one-based on disk.
-            result[name] = {key: value if key == 'capacity' else
-                            dict(value, ID=key, index=value['index'] - 1)
-                            for key, value in bag.items()}
+            result[name] = _bag_fields(bag)
     return result
 
 

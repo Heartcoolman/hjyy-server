@@ -116,11 +116,14 @@ def validate_live(data):
     for currency in ('gold', 'silver', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
-    for key, entry in data['normal_stuffs_data'].items():
-        if key == 'capacity':
-            continue
-        if min(entry.get('No', 0), entry.get('wrap_count', 0)) < 1:
-            raise FieldError(('normal_stuffs_data', key), 'invalid_stack')
+    for root in ('normal_stuffs_data', 'task_stuffs_data'):
+        bag = data.get(root, {})
+        for key, entry in bag.items():
+            if key == 'capacity':
+                continue
+            if (min(entry.get('No', 0), entry.get('wrap_count', 0)) < 1
+                    or 'capacity' in bag and not 1 <= entry.get('index', 0) <= bag['capacity']):
+                raise FieldError((root, key), 'invalid_stack')
     # Reject key collisions and unencodable values before a transaction commits.
     assignments(owner_fields(LIVE.project(data, View.OWNER)))
 

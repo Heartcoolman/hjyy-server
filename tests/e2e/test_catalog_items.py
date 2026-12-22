@@ -49,7 +49,7 @@ class CatalogItems(WorldCase):
                 await self.enter(b, 2)
                 await self.appears(a, b)
                 self.assertNotIn(BAG, await self.appears(b, a))
-                self.assertEqual(a.properties[BAG], {'capacity': self.world.task_items.slots})
+                self.assertEqual(a.properties[BAG], {'capacity': self.world.task_items.slots, 'count': 0})
                 guid = owner.actor.guid
                 receipt = await self.admin.execute('@add 700203 1', guid=guid, operation='item1')
                 fields = read_area_fields((await a.expect(10, pb.AoiProp)).props)
@@ -57,7 +57,8 @@ class CatalogItems(WorldCase):
                 (key, item), = item_entries(fields[BAG])
                 self.assertEqual(fields[BAG]['capacity'], self.world.tw.get('stuff_config', 3)['initial_num'])
                 self.assertRegex(key, r'^[0-9a-f]{24}$')
-                self.assertEqual(item, dict(ID=key.encode(), No=700203, wrap_count=1,
+                self.assertEqual(fields[BAG]['count'], 1)
+                self.assertEqual(item, dict(ID=key.encode(), No=700203, wc=1,
                                             index=0, remain_use_times=0))
                 self.assertNotIn('ID', owner.actor.properties.snapshot(View.STORE)[BAG][key])
                 self.assertNotIn(BAG, owner.actor.properties.snapshot(View.OBSERVER))
@@ -75,9 +76,10 @@ class CatalogItems(WorldCase):
             async with self.client() as a, self.client() as b:
                 await self.mobile(a)
                 self.assertEqual(a.properties[BAG], fields[BAG])
-                self.assertEqual(a.properties[NORMAL_BAG], {'capacity': self.world.normal_items.slots})
+                self.assertEqual(a.properties[NORMAL_BAG],
+                                 {'capacity': self.world.normal_items.slots, 'count': 0})
                 await self.enter(b, 2)
-                self.assertEqual(b.properties[BAG], {'capacity': self.world.task_items.slots})
+                self.assertEqual(b.properties[BAG], {'capacity': self.world.task_items.slots, 'count': 0})
                 self.assertNotIn(BAG, await self.appears(b, a))
                 await self.appears(a, b)
             await self.wait_empty()
@@ -174,7 +176,12 @@ class CatalogItems(WorldCase):
                     self.assertEqual(set(raw), {'normal_stuffs_data'})
                     bag = raw['normal_stuffs_data']
                     self.assertEqual(bag['capacity'], self.world.tw.get('stuff_config', 2)['initial_num'])
-                    self.assertEqual(sorted(v['wrap_count'] for _, v in item_entries(bag)), [1, limit])
+                    self.assertEqual(bag['count'], 2)
+                    self.assertEqual(sorted(v['wc'] for _, v in item_entries(bag)), [1, limit])
+                    self.assertTrue(all('wrap_count' not in v for _, v in item_entries(bag)))
+                    stored = owner.actor.properties.snapshot(View.STORE)[NORMAL_BAG]
+                    self.assertNotIn('count', stored)
+                    self.assertEqual(sorted(v['wrap_count'] for _, v in item_entries(stored)), [1, limit])
                     self.assertEqual({v['No'] for _, v in item_entries(bag)}, {369001})
                     self.assertTrue(all(v['ID'] == k.encode() for k, v in item_entries(bag)))
                     self.assertEqual(sorted(v['index'] for _, v in item_entries(bag)), [0, 1])
