@@ -5,6 +5,7 @@
 - imp_friend.py:15 和 friend_service.py:860 将 friend_do_event 的 event、errcode、data 分发给好友界面。成功码为 1。
 - friend_popup_recommend.py:70、236、248、429、470 使用推荐事件 17 和搜索事件 32，读取 _id、server_hostnum、base。性别 2 表示不限，1 男 0 女。头像查询等待半秒后可显示原资料。
 - friend_service.py:167–203 由 friend_send_friend_request(pid,hostnum) 发送申请。事件 3 更新申请按钮，28 提醒收件人。
+- team_confirm.py:243–249、1357–1362、1894–1901 直接从事件 28 的 data.nickname 渲染快捷提示，从同层 pid 同意或拒绝。申请列表另读 friends.friend_requests。
 - avatar/friends.py:12 和 friend_popup_apply.py:147–200、260 用 friends.friend_requests 列表显示申请。每项依次为角色 ID、昵称、等级、门派、体型、服务器号。申请页也有半秒定时刷新。
 - friend_add_friend(pid) 同意，双方收 4 和 5。friend_remove_friend_request(pid) 拒绝。申请列表更新后用 26 刷新。
 - friend_remove_friend(pid) 对双方发 6 和 7。好友初始化 12 按角色 ID 索引，资料包含 id、hostnum、online、base、chat。8 和 9 通知上线和离线。

@@ -62,7 +62,7 @@ class Friends(WorldCase):
         await self.request(a, bid)
         requests = (await self.fields(b))['friends']['friend_requests']
         self.assertEqual(requests, [[aid, '踏青1'.encode(), 5, 1, 1, self.host]])
-        self.assertEqual(await self.event(b, 28), dict(pid=aid))
+        self.assertEqual(await self.event(b, 28), dict(pid=aid, nickname=requests[0][1]))
         await b.call(1594973474, aid)
         self.assertEqual((await self.fields(b))['friends']['friend_requests'], [])
         self.assertEqual((await self.event(b, 4))['id'], aid)
