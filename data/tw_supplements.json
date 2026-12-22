@@ -617,6 +617,18 @@
         "sha256": "88822fced678b834999df7af51a000e275a4ef2d9b66d2a377e425614a42c539",
         "file_sha256": "1904a705dfcd10140692144d19e59c47dbd33168e0cc95096075271e85876255"
       }
+    },
+    "tw-typed-stuff-types": {
+      "stuff_item_no_to_type": {
+        "source_ref": "hexm/client/data/stuff_item_no_to_type.py (a0/a0cf3dbccb1726856439694bc6893064)",
+        "key_type": "int",
+        "row_count": 38437,
+        "col_count": 2,
+        "bytes": 2879618,
+        "sha256": "be75b914810f58f8f6caaf57c40e36ed6557b8534d1db74b2fedec8261b60621",
+        "file_sha256": "8214fb9884533eb8d74bc83e876c9b43cffb82b1387834b015e0bd9b55301bc1",
+        "source": "pyc_static:tagged"
+      }
     }
   }
 }
