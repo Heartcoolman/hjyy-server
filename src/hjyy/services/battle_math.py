@@ -46,12 +46,13 @@ def _modifiers(kind):
 
 
 def elements(tw, attacker, growth):
-    # PRO_DMG_A..E are exactly zero with no elemental attack and no elemental
-    # skill bonus. Otherwise require the real school coefficient before casting.
+    """Return verified inputs, or None when the elemental branch is unavailable."""
     school = attacker.get('m_school', attacker.get('school'))
     result = {}
     for letter in 'ABCDE':
         if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter):
+            if 'school_c_pro_atk' not in tw.rows:
+                return None
             field = 'C_PRO_ATK_' + letter
             row = tw.get('school_c_pro_atk', school)
             if field not in row:
@@ -109,7 +110,14 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
         crit = run('IS_HEAL_CRI')['IS_HEAL_CRI']
         leaves['IS_HEAL_CRI'] = crit
         return Hit(int(run('HEAL_HP')['HEAL_HP']), bool(crit), False, True)
-    leaves.update(elements(tw, attacker, growth))
+    coefficients = elements(tw, attacker, growth)
+    if coefficients is None:
+        # formula_player 3270: PRO_DMG + DIR_DMG + SKILL_EXTRA_DMG. Keep the
+        # verified summands independent of unavailable school coefficients.
+        parts = run('DIR_DMG', 'SKILL_EXTRA_DMG')
+        leaves['ADD_DAMAGE_BASE'] = parts['DIR_DMG'] + parts['SKILL_EXTRA_DMG']
+    else:
+        leaves.update(coefficients)
     check = run('OUT_IS_BLOCK', 'OUT_IS_CRI')
     leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=check['OUT_IS_BLOCK'])
     return Hit(int(run('DAMAGE_FINAL')['DAMAGE_FINAL']),
