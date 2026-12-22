@@ -561,6 +561,62 @@
         "sha256": "8ab6f3a905bb5367a0a1abdc7c5d0f7e4767d18e8959c6b249d39f274a3120a6",
         "file_sha256": "328d83ae10d636de004a747a96ba92b47e465bd259735d99e3771ed30c77580d"
       }
+    },
+    "tw-typed-chamber": {
+      "chamber_items": {
+        "source_ref": "HD/bin_table/index73#156",
+        "key_type": "int",
+        "row_count": 190,
+        "col_count": 11,
+        "bytes": 40310,
+        "sha256": "50ec4b418458aca97d2522b7c8866dbbb41cd611d060d687442c1975f8d63102",
+        "file_sha256": "293591f3235d93c452e26a419ed07a46cd52e0cdad8fc03c9b5f068428d42624"
+      },
+      "chamber_limit_modes": {
+        "source_ref": "HD/bin_table/index22#50",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 201,
+        "bytes": 30909,
+        "sha256": "23a185df812a1481cb8c9b420203f68befaf797f3ba70255fc683fda94198dda",
+        "file_sha256": "53967d783aa15cbb93b6bd6c85dc976b69ad9b9eff7694700eea15eafa9a0c28"
+      },
+      "chamber_parent_types": {
+        "source_ref": "HD/bin_table/index25#42",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 2,
+        "bytes": 1184,
+        "sha256": "1bc3ee601082c5c821221d97f23ed0467aa4399d9b438c53012a58eac9adab72",
+        "file_sha256": "16f37f881ff3194b83e61d93e1ff42e3ba4a73a02c954e4c301077399eb2f566"
+      },
+      "chamber_setting": {
+        "source_ref": "HD/bin_table/index105#42",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 9,
+        "bytes": 610,
+        "sha256": "199e84f5444a965525158c134802ff12f3a147e1b7c0b0a25ea0b57fe29d669e",
+        "file_sha256": "4745074a0e8de85a14c06f086d99b5ee9b0c06e6a89cfc7581e2195f487ffa4a"
+      },
+      "chamber_type_items": {
+        "source_ref": "HD/bin_table/index171#12",
+        "key_type": "int",
+        "row_count": 18,
+        "col_count": 2,
+        "bytes": 3074,
+        "sha256": "34487987d288fd852f68ad59854b66c3b3ee89a818bb27fd964f72ba58adb26f",
+        "file_sha256": "ad1cf94921e5a4e4fd5890b6b66e63bb66633af77ba3e2b47a424e515f371ced"
+      },
+      "chamber_types_name": {
+        "source_ref": "HD/bin_table/index55#92",
+        "key_type": "int",
+        "row_count": 20,
+        "col_count": 2,
+        "bytes": 1814,
+        "sha256": "88822fced678b834999df7af51a000e275a4ef2d9b66d2a377e425614a42c539",
+        "file_sha256": "1904a705dfcd10140692144d19e59c47dbd33168e0cc95096075271e85876255"
+      }
     }
   }
 }
