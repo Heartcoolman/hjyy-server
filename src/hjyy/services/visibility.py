@@ -11,6 +11,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import peer_creation, replacements
 from hjyy.sync.snapshot import creation_props
 from .actions import Activity, LOCAL_ACTION_EVENT
+from .sync_events import SyncStream
 
 STOP_AFTER = 0.6  # Local grace period for a missing stop event, in seconds.
 FINAL_DISTANCE = 2.0
@@ -30,6 +31,12 @@ class Actor:
     stop_pose: tuple | None = None
     stop_distance: float = FINAL_DISTANCE
     activity: Activity = field(default_factory=Activity)
+
+    stream: SyncStream = field(default_factory=SyncStream)
+
+    def sync(self, event, data, *, owner=True, observers=True):
+        """Queue an archive-declared event after this tick's visible properties."""
+        self.stream.emit(self.entity.kind, event, data, owner, observers)
 
     @property
     def guid(self):
@@ -86,6 +93,10 @@ class Member:
     audience: Audience
     motion: tuple
     action_cursor: int | None = None
+    sync_cursor: int = field(init=False)
+
+    def __post_init__(self):
+        self.sync_cursor = self.actor.stream.cursor
 
 
 def distance(origin, target):
@@ -222,8 +233,24 @@ class Visibility:
             events.append(('update', member.actor, dict(revision=delivery.revision,
                                                         fields=list(changed_fields(message)))))
 
+        # The receiving avatar owns sync_by_id. A newly created observer
+        # already has the current snapshot and must not replay prior events.
+        queued = []
+        for member in (self.owner, *(self.members[k] for k in existing)):
+            stream = member.actor.stream
+            if stream.cursor == member.sync_cursor:
+                continue
+            for event in stream.since(member.sync_cursor, own=member is self.owner):
+                queued.append((event, member.actor))
+            # This view has one writer. A failed batch closes its connection.
+            member.sync_cursor = stream.cursor
+        for event, actor in sorted(queued, key=lambda row: row[0].serial):
+            frames.append(event.frame(session.entity, actor.entity))
+            events.append(('sync', actor, dict(sync_event=event.number)))
+
         advances = []
-        if getattr(session, 'is_simulator', False) and session.app.config.travel_checks:
+        if (getattr(session, 'is_simulator', False) and session.app.config.travel_checks
+                and not session.app.config.catalog_items):
             for member in (self.owner, *self.members.values()):
                 actor = member.actor
                 if actor.entity.kind != 'Avatar':

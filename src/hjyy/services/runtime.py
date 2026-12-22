@@ -357,6 +357,17 @@ class World:
                            and (simulator is not False or not p.actor.properties.has_root('wardrobe'))})
         return result
 
+    async def flush_owner(self, player):
+        """Send pending scene properties and events while this viewer is locked."""
+        if not player.lock.locked():
+            raise RuntimeError('Character lock required')
+        if player.pending or self.players.get(player.actor.guid) is not player:
+            return
+        number = player.actor.body.spaceno
+        scene = self.tables.get('scenes', number)
+        candidates = self.candidates(number, simulator=player.session.is_simulator)
+        await player.view.flush(candidates, scene)
+
     async def _watch(self, player):
         session = player.session
         try:
@@ -371,10 +382,7 @@ class World:
                         if self.app.config.catalog_items:
                             await player.combat.tick(player)
                             await self.outfits.expire(self, player, int(time.time()))
-                        number = player.actor.body.spaceno
-                        scene = self.tables.get('scenes', number)
-                        candidates = self.candidates(number, simulator=session.is_simulator)
-                        await player.view.flush(candidates, scene)
+                        await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
         except (ConnectionError, TimeoutError):
             await session.conn.close()
