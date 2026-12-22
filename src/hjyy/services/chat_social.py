@@ -12,24 +12,11 @@ async def refresh(session):
     fields = await app.world.chat.restore(app.db, session.char.id, app.codec)
     packet = pb.AoiProp(guid=session.entity.guid, props=assignments(fields))
     await session.conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())
-    return fields['friends']['chat_history']
 
 
 def info(pid, base, peers, codec):
     return dict(id=codec.wire(pid), base=base, hostnum=base['server_hostnum'],
                 online=int(pid in peers), chat=dict(custom_show={}))
-
-
-async def recent_message(session, message, peers, visible):
-    """Seed the private recent list without the external profile service."""
-    app = session.app
-    other = message.target if session.char.id == message.sender.pid else message.sender
-    if app.codec.wire(other.pid) not in visible:
-        return
-    base = dict(nickname=other.nickname, school=other.school, level=other.level,
-                body_type=other.body_type, server_hostnum=app.config.server_id)
-    await session.reply('friend_do_event', dict(event=SET_HISTORY, errcode=FRIEND_OK,
-                        data=info(other.pid, base, peers, app.codec)))
 
 
 async def _profiles(session, peers, name, args):

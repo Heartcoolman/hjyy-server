@@ -3,23 +3,15 @@ from hjyy.services.chat_contract import FRIENDS, PAGE_SIZE
 from .friends import are_friends, pending, profiles
 
 
-def _recent(db, pid):
-    rows = db.execute('''SELECT peer FROM chat_contacts
-        WHERE owner=? AND recent>0 AND blocked=0 ORDER BY recent DESC LIMIT ?''',
-        (pid, FRIENDS['contact_limit']))
-    return [r[0] for r in rows][::-1]
-
-
-def recent_profiles(db, host, pid):
-    return profiles(db, host, _recent(db, pid))
-
-
 def snapshot(db, pid):
     blocked = [r[0] for r in db.execute(
         'SELECT peer FROM chat_contacts WHERE owner=? AND blocked=1', (pid,))]
+    recent = [r[0] for r in db.execute('''SELECT peer FROM chat_contacts
+        WHERE owner=? AND recent>0 AND blocked=0 ORDER BY recent DESC LIMIT ?''',
+        (pid, FRIENDS['contact_limit']))]
     unread = dict(db.execute('''SELECT sender,count(*) FROM chat_messages
         WHERE target=? AND unread=1 GROUP BY sender''', (pid,)))
-    return blocked, _recent(db, pid), unread, pending(db, pid)
+    return blocked, recent[::-1], unread, pending(db, pid)
 
 
 def _touch(db, pid, peer):
