@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from hjyy.services import equipment, growth
 from hjyy.services.tables import TableError
+from hjyy.services.task_items import BAG, NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import CATALOG, LIVE, FieldError
 from hjyy.sync.schema import View
@@ -162,6 +163,53 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual((skills[123]['_level'], skills[123]['exp']), (2, 5))
         growth.initialize(state, self.tw)
         self.assertEqual(state['attr']['XIUWEI'], score + 6 + 20)
+
+    def test_manual_ultimate_item_uses_native_skill_and_only_selected_stack(self):
+        items = NormalItems.load(self.tw)
+        for school in self.tw.rows['school_attrs_summary']:
+            state = self.character(school=school)
+            items.grant(state, 324001, 10000)
+            (first, _), (last, _) = sorted(item_entries(state[NORMAL_BAG]), key=lambda p: p[1]['index'])
+            no = state['skills']['slot'][9]
+            self.assertEqual(growth.use_ultimate_item(state, self.tw, last), growth.OK)
+            self.assertNotIn(last, state[NORMAL_BAG])
+            self.assertEqual(state[NORMAL_BAG][first]['wrap_count'], 9999)
+            self.assertEqual(state['skills'][no]['exp'], 10)
+            self.assertEqual(state['skills'][no]['_level'], 1)
+            before = deepcopy(state)
+            self.assertEqual(growth.enhance(state, self.tw, [no], quick=True), growth.LACK_EXP)
+            self.assertEqual(state, before)
+
+    def test_manual_ultimate_item_refuses_ambiguous_missing_and_maxed_targets(self):
+        state = self.character()
+        items = NormalItems.load(self.tw)
+        items.grant(state, 324001, 2)
+        items.grant(state, 315000, 1)
+        key, other = [k for k, _ in item_entries(state[NORMAL_BAG])]
+
+        def refused(instance):
+            before = deepcopy(state)
+            self.assertEqual(growth.use_ultimate_item(state, self.tw, instance), growth.CANNOT_ENHANCE)
+            self.assertEqual(state, before)
+
+        for invalid in (None, [], 'capacity', 'count', '0' * 24, other):
+            refused(invalid)
+        state[BAG] = {key: {}}
+        refused(key)
+        del state[BAG]
+        state['skills']['slot'][9] = 217
+        refused(key)
+        state['skills']['slot'][9] = 123
+        state['skills'][123]['_level'] = 20
+        refused(key)
+        state['skills'][123].update(_level=19, exp=9450)
+        self.assertEqual(growth.use_ultimate_item(state, self.tw, key), growth.OK)
+        self.assertEqual(state['skills'][123]['exp'], 9460)
+        refused(key)
+        self.assertEqual(growth.enhance(state, self.tw, [123], quick=True), growth.OK)
+        self.assertEqual(state['skills'][123]['_level'], 20)
+        self.assertEqual(state[NORMAL_BAG][key]['wrap_count'], 1)
+        refused(key)
 
     def test_recalculation_never_revives_or_overfills_resources(self):
         state = self.character(50)

@@ -9,6 +9,7 @@ from hjyy.services.mounts import unlock_mount_locked
 from hjyy.services.recovery import use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
 from hjyy.sync.schema import View
+from .imp_growth import use_ultimate_locked
 from .registry import Method
 
 
@@ -61,6 +62,9 @@ async def apply_outfit(session, name, args):
             if key not in state[NORMAL_BAG] or key in state[BAG]:
                 # Keep unsupported task-item requests in the existing redacted diagnostics.
                 session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
+                return
+            if state[NORMAL_BAG][key]['No'] in world.tw.rows['juexue_enhance_items']:
+                await use_ultimate_locked(world, player, state, key)
                 return
             if await unlock_mount_locked(world, player, key):
                 return

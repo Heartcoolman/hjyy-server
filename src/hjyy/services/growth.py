@@ -7,6 +7,7 @@ from . import equipment, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
+from .task_items import BAG, NORMAL_BAG
 from .tw_contracts import sync_event
 
 # avatar/skill_item:266–287, common/errcode:45,476–478.
@@ -23,7 +24,7 @@ def check_tables(tw):
                  'diamond_mode', 'jewel_type_level', 'diamond_compound_setting',
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
-                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp'):
+                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -64,6 +65,41 @@ def _unlocked(tw, base, panel):
     no = panel['default_skill']
     learn = tw.get('avatar_skill_base', no).get('learn_level', 0)
     return base['level'] >= max(learn, panel['level'])
+
+
+def use_ultimate_item(state, tw, key):
+    """Spend one selected stack unit for the owner's school ultimate on a detached copy."""
+    bag, skills, base = state[NORMAL_BAG], state['skills'], state['base']
+    if type(key) is not str or key in state.get(BAG, {}):
+        return CANNOT_ENHANCE
+    item = bag.get(key)
+    if not isinstance(item, dict) or not positive(item.get('wrap_count')):
+        return CANNOT_ENHANCE
+    row = tw.rows['juexue_enhance_items'].get(item['No'])
+    if not row or row['id'] != item['No'] or not positive(row.get('num')):
+        return CANNOT_ENHANCE
+    # skill_panel_consts.py:65,85, juexue_use_tips.py:37–44. This RPC supplies
+    # only a bag instance, never a target skill, quantity or experience value.
+    slot = 9
+    panel = tw.get('skill_panel', (base['school'], slot))
+    no = panel['default_skill']
+    if (panel['skill_slot'] != 'big_skill_1' or len(skills['slot']) <= slot
+            or skills['slot'][slot] != no or no not in skills
+            or no not in tw.rows['juexue_enhance'] or not _unlocked(tw, base, panel)):
+        return CANNOT_ENHANCE
+    skill = skills[no]
+    # Long press repeats single uses. Once current exp pays for every
+    # remaining rank, additional doses cannot contribute to progression.
+    mode = tw.get('juexue_enhance', no)['cost_mode']
+    remaining = sum(cost['cost'] for (kind, level), cost in tw.rows['juexue_enhance_exp'].items()
+                    if kind == mode and level >= skill['_level'])
+    if skill.get('exp', 0) >= remaining or _cost(tw, no, skill['_level']) is None:
+        return CANNOT_ENHANCE
+    skill['exp'] = skill.get('exp', 0) + row['num']
+    item['wrap_count'] -= 1
+    if not item['wrap_count']:
+        del bag[key]
+    return OK
 
 
 def enhance(state, tw, request, *, quick=False):

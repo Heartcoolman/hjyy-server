@@ -3,8 +3,32 @@ from uuid import uuid4
 
 from hjyy.services import growth
 from hjyy.services.movement import movement_delivery
+from hjyy.services.stacks import USE
+from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.schema import View
 from .registry import Method
+
+
+async def use_ultimate_locked(world, player, draft, key):
+    """The ordinary item handler has already validated the session and instance."""
+    no = draft[NORMAL_BAG][key]['No']
+    err = growth.use_ultimate_item(draft, world.tw, key)
+    if err == growth.OK:
+        def apply(state):
+            state['skills'] = draft['skills']
+            if key in draft[NORMAL_BAG]:
+                state[NORMAL_BAG][key]['wrap_count'] = draft[NORMAL_BAG][key]['wrap_count']
+            else:
+                del state[NORMAL_BAG][key]
+            return b'use_ultimate_item'
+
+        receipt = await world.change_locked(player, uuid4().hex, apply)
+    async with movement_delivery(player.session):
+        if err == growth.OK:
+            await world.flush_owner(player)
+        await player.session.reply('rpc_stuff_operation_back', USE, err, {'No': no})
+    if err == growth.OK:
+        await world.app.db.delivered(receipt)
 
 
 async def upgrade(session, name, args):
