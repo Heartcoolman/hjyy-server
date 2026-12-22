@@ -55,6 +55,11 @@ def outfit_fields(fields):
 def owner_fields(fields):
     """Use the same projection for character creation and live owner updates."""
     result = fields.copy()
+    death = fields.get('base', {}).get('dead_client_info')
+    if death and 'killer_name' in death:
+        info = death.copy()
+        info['killer'] = info.pop('killer_name')
+        result['base'] = dict(fields['base'], dead_client_info=info)
     # Tasks.current_task_id is CustomListType (avatar/tasks.py:199).
     # Keep the saved owner key stable. TaskService:101–111 reads slot 1.
     tasks = fields.get('tasks_data')

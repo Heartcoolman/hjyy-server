@@ -283,6 +283,7 @@ class World:
                     refresh_shop(data, tw, int(time.time()))
                     tasks.initialize(data)
                     base = data['base']
+                    Combat.resolve_killer(tw, base)
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
                     growth.initialize(data, tw)

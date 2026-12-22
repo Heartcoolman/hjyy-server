@@ -304,6 +304,7 @@ async def _monster_strike(world, player, mob, now):
         if not hp:
             data['base']['dead_client_info'] = dict(is_monster=1, killer=mob.template,
                                                     killer_id=mob.entity.wire_id)
+            state.resolve_killer(tw, data['base'])
 
     receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
                                  target=None if hp else b'', manual=None if hp else False, edit=hurt)

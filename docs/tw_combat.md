@@ -10,7 +10,7 @@
 - 怪物按 `formula_monster` 计算生命和攻防。伤害及治疗由技能成长、命中占比和台服公式共同计算。
 - 根属性以子项掩码投影。先发目标生命，再发攻击者 `BehitPacked`，最后发死亡事件、移除和按表刷新。
 - 击杀按怪物实体编号唯一结算。当前表能核对任务击杀条件，`drop_ascription` 只表示归属，不能据此发物品。
-- 玩家死亡将零生命和 `base.dead_client_info` 一起持久化。重登入保留死亡，避免恢复为满血。
+- 玩家死亡将零生命和 `base.dead_client_info` 一起持久化。`dead_page_new.py:278` 直接显示 killer，`state_die.py:30` 将其拼入聊天。存档保留模板号，死亡和重登时按 `monsters_show[No].name` 给本人发送名字。
 - `revive_inplace` 从背包扣除 `dead_revive[1].i_revive_item`，按表恢复生命、内力和无敌时间。
 - `revive_nearest_place` 读取本场景出生点。两种复活只接受死亡角色，重复请求不再消耗。
 - `state_die.py:30` 和 `player_other/sync_die.py:24` 先读死亡事件第三项。按 `fushen_dead_net_info.py:8`、`net_info_base.py:11,17,25`，未附身也应为 baby_id、pos、yaw 三个空串；传空列表会在 OPEN_DEAD_UI 前越界。
