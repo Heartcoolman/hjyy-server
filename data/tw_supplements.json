@@ -389,6 +389,44 @@
         "sha256": "8fc513b1f02c5dd072a0f66e35894edefe4ccc24bfe358df2f14bf1e3ff12305",
         "file_sha256": "bb728844178f5bad563b0b537525f1a165c013e896176a72070b75179d98f2ba"
       }
+    },
+    "tw-typed-dialogs": {
+      "npc_navigate": {
+        "source_ref": "HD/bin_table/index24#110",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 2,
+        "bytes": 538,
+        "sha256": "de44ac52575fa7522a4384835f3d6d43eb78d78887362eab70c0ff4425d7a97a",
+        "file_sha256": "f148bf1f7a44a598d881af104a990645a15c7ca77f1447459fd9f1968644b9b2"
+      },
+      "slide_task_dialogs": {
+        "source_ref": "HD/bin_table/index182#86",
+        "key_type": "int",
+        "row_count": 24,
+        "col_count": 10,
+        "bytes": 15481,
+        "sha256": "ce6ec8ac4517d8575a6697bc4c67d13c29298fb911119c2a8348ceb6295a4d92",
+        "file_sha256": "22431efa13675b85b3eac347ddfaf4c40c2eaff36a5971db5afb42f7f5bae75f"
+      },
+      "pre_task_dialogs": {
+        "source_ref": "HD/bin_table/index14#42",
+        "key_type": "int",
+        "row_count": 1462,
+        "col_count": 24,
+        "bytes": 1028776,
+        "sha256": "7bfdc86f586edc912a5e64b9b2ddf4fb7b16d4f46aca9455d1c415a84bdafa8c",
+        "file_sha256": "c4a38718b678f0aac2d7c6d1161892954cc4f8e23d5908ce833d264518976f25"
+      },
+      "finish_task_dialogs": {
+        "source_ref": "HD/bin_table/index158#0",
+        "key_type": "int",
+        "row_count": 12004,
+        "col_count": 35,
+        "bytes": 18274827,
+        "sha256": "4c9f036283606598eb3dc8e8a756b99e2117e35c3b04318c2ff2fd71515168fe",
+        "file_sha256": "030452feec313f9620951d1474cb5bc71751bc637eee44eca6db2ef696a88b97"
+      }
     }
   }
 }

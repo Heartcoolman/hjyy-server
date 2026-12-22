@@ -26,12 +26,14 @@ SCHOOL = ROOT / 'runtime/HJYY-Dev/tw-typed-school'
 RIDING = ROOT / 'runtime/HJYY-Dev/tw-typed-riding'
 DYES = ROOT / 'runtime/HJYY-Dev/tw-typed-dyes'
 CHAPTER = ROOT / 'runtime/HJYY-Dev/tw-typed-chapter'
+DIALOGS = ROOT / 'runtime/HJYY-Dev/tw-typed-dialogs'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
                RIDING: 1,
                DYES: 4,
-               CHAPTER: 4}
+               CHAPTER: 4,
+               DIALOGS: 4}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
