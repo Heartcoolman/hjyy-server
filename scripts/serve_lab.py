@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.app import Server
 from hjyy.config import Config
 from hjyy.gateway.handshake import local_pair
+from hjyy.gm import GmServer, GmService
 from hjyy.services.console import Console
 from hjyy.services.movement import MoveError
 
@@ -127,12 +128,15 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
 
 
 async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_copy=False,
-               catalog_fresh=False, catalog_resume=None):
+               catalog_fresh=False, catalog_resume=None, gm_port=None):
+    isolated = catalog_copy or catalog_fresh or catalog_resume is not None
+    if gm_port is not None and (not isolated or not 1 <= gm_port <= 65535):
+        raise ValueError('Web GM 仅允许隔离实验副本，端口范围 1 至 65535')
     os.umask(0o077)
     cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog,
                            catalog_copy=catalog_copy, catalog_fresh=catalog_fresh,
                            catalog_resume=catalog_resume)
-    if catalog_copy or catalog_fresh or catalog_resume is not None:
+    if isolated:
         print('本轮独立实验目录', cfg.runtime, flush=True)
         catalog = True
     done = asyncio.Event()
@@ -143,15 +147,27 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
                  'M1d 定位' if travel else 'M1c 双人' if pair else 'M1')
         print('HJYY-Dev', label, '已启动，监听 127.0.0.1 端口', app.port, flush=True)
         task = None
+        gm = None
+        console = None
+        if sys.stdin.isatty() or gm_port is not None:
+            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog,
+                              test_settlement=isolated)
+        if gm_port is not None:
+            mode_tag = 'catalog-resume' if catalog_resume else 'catalog-copy' if catalog_copy else 'catalog-fresh'
+            service = GmService(app=app, console=console, mode=mode_tag, repo_root=ROOT)
+            gm = await GmServer(service, port=gm_port).start()
+            print('Web GM 后台已启动（仅本机回环）：', gm.url, flush=True)
         if sys.stdin.isatty():
             print('本地控制台已启用。输入 @status 查看场景，@quit 退出。', flush=True)
-            console = Console(app.world, test_balances=tour or catalog, chat_controls=tour or catalog,
-                              test_settlement=catalog_copy or catalog_fresh or catalog_resume is not None)
             task = asyncio.create_task(interact(console, done))
-        await done.wait()
-        if task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        try:
+            await done.wait()
+        finally:
+            if gm is not None:
+                await gm.close()
+            if task:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 if __name__ == '__main__':
@@ -164,7 +180,8 @@ if __name__ == '__main__':
     mode.add_argument('--catalog-copy', action='store_true', help='从实表实验库建立新副本，存档和日志均独立保留')
     mode.add_argument('--catalog-fresh', action='store_true', help='全新隔离的实表空库，从创建角色开始')
     mode.add_argument('--catalog-resume', metavar='DIRNAME', help='仅重开工具新建的实验副本，传入目录名')
+    parser.add_argument('--gm-port', type=int, help='仅在独立副本上开启本机 Web GM')
     options = parser.parse_args()
     asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
                      catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
-                     catalog_resume=options.catalog_resume))
+                     catalog_resume=options.catalog_resume, gm_port=options.gm_port))

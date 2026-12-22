@@ -112,6 +112,15 @@ check_listener() {
         [[ $command == *" $lab/serve.py" || $command == *" runtime/HJYY-Dev/serve.py" ||
            $command == *" $root/scripts/serve_lab.py" || $command == *" scripts/serve_lab.py" ]] || fail '端口未由指定的实验服进程监听。'
     else
+        # Recognize only the isolated launch forms. Keep the resume marker and cwd checks below.
+        local gm_args='^(--catalog-(copy|fresh)|--catalog-resume catalog-(copy|fresh)-[a-z0-9_]{8})( --gm-port [0-9]{1,5})?$'
+        if [[ $command == *" $root/scripts/serve_gm.py --live "* || $command == *" scripts/serve_gm.py --live "* ]]; then
+            [[ ${command##*serve_gm.py --live } =~ $gm_args ]] || fail '请明确指定 Web GM 隔离副本模式。'
+            command=" scripts/serve_lab.py ${BASH_REMATCH[1]}"
+        elif [[ $command == *" $root/scripts/serve_lab.py --catalog-"* || $command == *" scripts/serve_lab.py --catalog-"* ]]; then
+            [[ ${command##*serve_lab.py } =~ $gm_args ]] || fail '隔离副本参数不符。'
+            command=" scripts/serve_lab.py ${BASH_REMATCH[1]}"
+        fi
         if [[ $command == *" $root/scripts/serve_lab.py --catalog-resume "* ||
               $command == *" scripts/serve_lab.py --catalog-resume "* ]]; then
             resume_dir=${command##* }

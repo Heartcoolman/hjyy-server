@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>江湖大梦 · 本机 GM 后台</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="authGate" class="auth-gate" hidden>
+  <form id="authForm" class="auth-card">
+    <div class="auth-brand">
+      <img src="/favicon.svg" width="38" height="38" alt="">
+      <div>
+        <h1>江湖大梦 GM 后台</h1>
+        <p>仅限本机 127.0.0.1 回环访问</p>
+      </div>
+    </div>
+    <p class="auth-hint">请使用服务端启动输出的完整链接打开，或粘贴启动令牌登录。</p>
+    <label class="field">
+      <span>访问令牌</span>
+      <input id="authTokenInput" type="password" autocomplete="off" placeholder="粘贴启动日志中的 token">
+    </label>
+    <div id="authError" class="inline-error" hidden></div>
+    <button type="submit" class="btn btn-primary btn-block">验证并进入</button>
+  </form>
+</div>
+
+<div id="appShell" class="app-shell" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" width="32" height="32" alt="">
+      <span class="brand-title">江湖大梦</span>
+      <span class="brand-sub">本机 GM 后台</span>
+    </div>
+    <div class="top-meta">
+      <span id="modeBadge" class="pill pill-neutral">加载中</span>
+      <span id="endpointText" class="meta-text"></span>
+      <span id="draftPill" class="pill pill-amber" title="未在真实台服客户端跑通的操作仍视为 server-only draft">server-only draft</span>
+    </div>
+    <div class="top-actions">
+      <label class="toggle-chip" id="autoRefreshWrap">
+        <input type="checkbox" id="autoRefreshToggle">
+        <span>自动刷新</span>
+      </label>
+      <button type="button" id="refreshBtn" class="btn btn-ghost">刷新</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <nav class="sidebar" aria-label="后台导航">
+      <button type="button" class="nav-item active" data-view="overview">
+        <span class="nav-label">总览与运维</span>
+      </button>
+      <button type="button" class="nav-item" data-view="players">
+        <span class="nav-label">在线玩家</span>
+        <span id="onlineBadge" class="nav-count">0</span>
+      </button>
+      <button type="button" class="nav-item" data-view="scenes">
+        <span class="nav-label">场景与刷怪</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db">
+        <span class="nav-label">存档浏览器</span>
+        <span class="nav-subtag">只读</span>
+      </button>
+      <button type="button" class="nav-item" data-view="catalog">
+        <span class="nav-label">台服查表器</span>
+        <span class="nav-subtag">63.1.1.79</span>
+      </button>
+      <button type="button" class="nav-item" data-view="console">
+        <span class="nav-label">命令台与审计</span>
+      </button>
+      <div class="sidebar-foot">
+        <div>回环隔离 · 仅本机</div>
+        <div>禁止部署到 NAS</div>
+      </div>
+    </nav>
+
+    <main id="mainContent" class="content" tabindex="-1">
+      <section id="view-overview" class="view active" aria-label="总览与运维"></section>
+      <section id="view-players" class="view" hidden aria-label="在线玩家操控"></section>
+      <section id="view-scenes" class="view" hidden aria-label="场景与刷怪"></section>
+      <section id="view-db" class="view" hidden aria-label="存档浏览器"></section>
+      <section id="view-catalog" class="view" hidden aria-label="台服查表器"></section>
+      <section id="view-console" class="view" hidden aria-label="命令台与审计"></section>
+    </main>
+  </div>
+</div>
+
+<div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+<aside id="detailDrawer" class="drawer" hidden aria-label="详情面板">
+  <div class="drawer-head">
+    <div>
+      <h2 id="drawerTitle">详情</h2>
+      <div id="drawerMeta" class="meta-text"></div>
+    </div>
+    <div class="drawer-head-actions">
+      <div id="drawerExtraActions"></div>
+      <button type="button" id="drawerCloseBtn" class="btn btn-ghost">关闭</button>
+    </div>
+  </div>
+  <div id="drawerBody" class="drawer-body"></div>
+</aside>
+
+<div id="toastHost" class="toast-host" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>
