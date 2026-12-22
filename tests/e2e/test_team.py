@@ -57,8 +57,9 @@ class Team(WorldCase):
 
     async def accept(self, a, b):
         await self.call(b, 'team_deal_invite', a.entity.id, '0', {})
-        self.assertEqual((await self.event(b, 1003))['opt'], 0)
-        self.assertEqual((await self.event(a, 3003))['pid'], b.entity.id)
+        self.assertEqual((await self.event(b, 1003))['opt'], b'0')
+        self.assertEqual(await self.event(a, 3003),
+                         dict(pid=b.entity.id, opt=b'0', nickname=b.properties['base']['nickname']))
         team = await self.update(b)
         self.assertEqual(await self.update(a), team)
         await self.event(b, 12)
@@ -81,7 +82,8 @@ class Team(WorldCase):
             await self.invite(a, b)
             await self.call(b, 'team_deal_invite', aid, '1', {})
             await self.event(b, 1003)
-            self.assertEqual((await self.event(a, 3003))['opt'], 1)
+            self.assertEqual(await self.event(a, 3003),
+                             dict(pid=bid, opt=b'1', nickname=b.properties['base']['nickname']))
             await self.call(b, 'team_deal_invite', aid, '0', {})
             await self.event(b, 1003, 1002)
             self.assertFalse(b.properties['team']['team_id'])
@@ -147,7 +149,7 @@ class Team(WorldCase):
             await self.event(b, 7, 1003)
             await self.call(a, 'team_deal_apply', bid, '1')
             self.assertEqual((await self.update(a))['apply_data'], {'ids': []})
-            await self.event(a, 8)
+            self.assertEqual((await self.event(a, 8))['opt'], b'1')
             await self.call(a, 'team_deal_apply', bid, '0')
             await self.event(a, 8, 6)
             await self.call(b, 'team_apply_teams', [tid], [], '0')
@@ -155,7 +157,7 @@ class Team(WorldCase):
             await self.update(a)
             await self.event(a, 2007)
             await self.call(a, 'team_deal_apply', bid, '0')
-            await self.event(a, 8)
+            self.assertEqual((await self.event(a, 8))['opt'], b'0')
             self.assertEqual((await self.update(a))['apply_data'], {'ids': []})
             await self.event(a, 2009)
             self.assertEqual((await self.update(b))['team_id'], tid)
@@ -166,7 +168,7 @@ class Team(WorldCase):
             self.assertNotIn(bid, (await self.update(a))['members'])
             await self.event(a, 2011)
             self.assertFalse((await self.update(b))['team_id'])
-            await self.event(b, 11)
+            self.assertEqual((await self.event(b, 11))['leader_nickname'], a.properties['base']['nickname'])
             await c.time_sync()
 
     async def test_offline_reconnect_both_members_and_automatic_leader_handover(self):

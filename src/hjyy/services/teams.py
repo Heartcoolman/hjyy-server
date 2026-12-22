@@ -177,7 +177,10 @@ class Teams:
         if connection := self.connections.get(pid):
             connection.watch_positions = False
             connection.positions = None
-        self.send(pid, event(reason, tid=team.tid, pid=pid), refresh=True)
+        data = dict(tid=team.tid, pid=pid)
+        if reason == Event.KICK:
+            data['leader_nickname'] = team.profiles[team.leader]['nickname']
+        self.send(pid, event(reason, **data), refresh=True)
         if not team.profiles:
             del self.groups[team.tid]
             return

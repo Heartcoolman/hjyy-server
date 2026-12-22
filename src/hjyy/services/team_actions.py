@@ -131,8 +131,11 @@ class Requests:
                 raise Denied(tc.FORBIDDEN)
             self.available(self.pid, team)
         del self.book.invitations[key]
-        self.book.send(self.pid, event(Event.DEAL_INVITE, pid=inviter, opt=op))
-        self.book.send(inviter, event(Event.DEAL_INVITE.notify, pid=self.pid, opt=op))
+        # The responder is still outside the roster when the leader sees this event.
+        name = self.book.profile(self.pid)['nickname']
+        self.book.send(self.pid, event(Event.DEAL_INVITE, pid=inviter, opt=str(op)))
+        self.book.send(inviter, event(Event.DEAL_INVITE.notify, pid=self.pid,
+                                      opt=str(op), nickname=name))
         if op == tc.ACCEPT:
             self.book.join(team, self.pid, Event.ACCEPT)
 
@@ -198,7 +201,7 @@ class Requests:
         if op == tc.ACCEPT:
             self.available(pid, team)
         del team.applications[pid]
-        self.book.send(self.pid, event(Event.DEAL_APPLY, pid=pid, opt=op), refresh=op == tc.REJECT)
+        self.book.send(self.pid, event(Event.DEAL_APPLY, pid=pid, opt=str(op)), refresh=op == tc.REJECT)
         if op == tc.ACCEPT:
             self.book.join(team, pid, Event.APPLIED)
 
