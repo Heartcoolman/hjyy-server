@@ -20,6 +20,7 @@ def item_entries(bag):
 class _Items:
     data: object
     slots: int
+    max_slots: int
     bag: ClassVar[str]
     table: ClassVar[str]
     config: ClassVar[int]
@@ -32,8 +33,8 @@ class _Items:
                 or ('num_cap' in row and (not positive(row['num_cap'])
                                            or row['initial_num'] > row['num_cap']))):
             raise TableError('stuff_config', cls.config, reason='invalid_capacity')
-        # Slot count is the initial capacity, with no expansion operation.
-        return cls(data, row['initial_num'])
+        # The initial capacity is the base slot count; stuff_config may cap expansion.
+        return cls(data, row['initial_num'], row.get('num_cap', row['initial_num']))
 
     def _template(self, number):
         if not positive(number):
@@ -66,7 +67,8 @@ class _Items:
         if type(bag) is not dict:
             raise FieldError((self.bag,), 'invalid_bag')
         capacity = bag.get('capacity', self.slots)
-        if type(capacity) is not int or capacity != self.slots:
+        if (type(capacity) is not int or not self.slots <= capacity <= self.max_slots
+                or (capacity - self.slots) % 5 != 0):
             raise FieldError((self.bag, 'capacity'), 'invalid_capacity')
         entries = dict(item_entries(bag))
         if len(entries) > capacity:
@@ -84,7 +86,7 @@ class _Items:
             number = item['No']
             size, cap = self.limits(number)
             count, index = item.get('wrap_count'), item.get('index')
-            if (not positive(index) or index > self.slots or index in slots
+            if (not positive(index) or index > capacity or index in slots
                     or not positive(count) or count > size):
                 raise FieldError((self.bag,), 'invalid_stack')
             slots.add(index)
@@ -104,6 +106,7 @@ class _Items:
             raise FieldError((self.bag,), 'over_limit')
         self.validate(state)
         original = state.get(self.bag, {})
+        capacity = original.get('capacity', self.slots)
         bag = {iid: item.copy() for iid, item in item_entries(original)}
         existing = [item for item in bag.values() if item['No'] == number]
         if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
@@ -114,11 +117,11 @@ class _Items:
             amount -= extra
             if not amount:
                 break
-        if amount > (self.slots - len(bag)) * size:
+        if amount > (capacity - len(bag)) * size:
             raise FieldError((self.bag,), 'bag_full')
         used = {item['index'] for item in bag.values()}
         # These keys and one-based slot numbers belong only to the local lab.
-        for index in range(1, self.slots + 1):
+        for index in range(1, capacity + 1):
             if not amount:
                 break
             if index in used:
