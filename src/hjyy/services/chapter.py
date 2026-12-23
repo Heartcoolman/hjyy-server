@@ -1,7 +1,6 @@
 """Owner-only TW chapter events, position checks and atomic settlement."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
-import tomllib
 from uuid import uuid4
 
 from generated import common_pb2 as pb
@@ -11,8 +10,8 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
 from . import (adventure, chapter_rules as rules, island_story as island,
                story_engine, task_materials, task_receiver as side)
-from .movement import Limits, MoveError, movement_delivery
-from .tables import TableError, _freeze, position, positive
+from .movement import MoveError, movement_delivery
+from .tables import TableError, position, positive
 
 
 INIT = 2  # avatar/tasks.py, task_service.py:501–519. Not STATE_DONE.
@@ -457,7 +456,7 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
     await world.app.db.delivered(receipt)
 
 
-async def begin_locked(world, player):
+async def begin_locked(world, player, *, initial_load=False):
     """First successful load and resume of in-progress main story. No reward here."""
     scene = player.actor.body.spaceno
     if (not world.app.config.auto_chapter or player.pending
@@ -473,17 +472,15 @@ async def begin_locked(world, player):
 
     prologue_done = (set(rules.route(world.tw, base['school']))
                      if base['school'] in world.tw.rows['xinshou_info'] else set())
-    in_island_prefix = (
-        base['school'] == island.SCHOOL and rules.END in done and island.END not in done
-        and done <= (prologue_done | set(range(island.START, island.END + 1)))
-    )
-    if not in_island_prefix and rules.END in done:
+    island_history = (base['school'] == island.SCHOOL and rules.END in done
+                      and done <= (prologue_done | set(range(island.START, island.END + 1))))
+    if rules.END in done and (not island_history or island.END in done):
         # Passive generic resume continues generic main story once 15250 is done.
         if scene == rules.SHIP:
             return
-        if (scene == island.SCENE and base['school'] == island.SCHOOL and island.END in done
-                and not any(story_engine.is_generic_main(world.tw, i['No']) and not _island_segment(i['No'])
-                            for _, i in main)):
+        # 15410 ends the reviewed island segment. Keep the landing snapshot
+        # empty, then follow post_task on the next accepted ground sample.
+        if initial_load and scene == island.SCENE and island_history and not main:
             return
         cap = getattr(world.app.config, 'level_cap', None)
         has_generic_done = any(story_engine.is_generic_main(world.tw, n) for n in done)
@@ -606,11 +603,7 @@ async def _resume_generic_locked(world, player, school, done, level, cap, *, str
 
 
 async def advance_generic_locked(world, player):
-    """Explicitly advance/resume generic main story after a reviewed boundary (e.g. 15410).
-
-    Unlike passive begin_locked, this helper may start 15411 on scene 23 after
-    15400..15410 are complete. Returns the active task number or None.
-    """
+    """Explicitly advance/resume the generic main story. Return the active task number or None."""
     if (not world.app.config.auto_chapter or player.pending
             or world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME'
             or player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
@@ -778,83 +771,21 @@ async def check_trap_locked(world, player):
             await _mark(world, player, tid, item['No'], ENTERED)
 
 
-def _movement_limits(world, dest):
-    tables = getattr(world, 'tables', None)
-    if tables is not None and dest in tables.rows.get('movement', {}):
-        return Limits.from_row(tables.rows['movement'][dest])
-    movement = world.tw.get('move_speed', 1)
-    speeds = [movement[k] for k in ('run', 'swim', 'crash', 'riding_run', 'riding_crash',
-                                    'boat_speed_normal', 'water_crash')
-              if type(movement.get(k)) in (int, float) and movement[k] > 0]
-    burst = getattr(getattr(world, 'limits', None), 'burst', None) or 4.0
-    max_speed = max(speeds) if speeds else 20.0
-    return Limits((-3.4e38,) * 3, (3.4e38,) * 3, max_speed, burst)
-
-
-def _register_scene(world, space):
-    """Ensure world.tables carries a runtime scene/movement entry for flush_owner."""
-    from .catalog_world import POLICY
-    tables = getattr(world, 'tables', None)
-    if tables is None or space in tables.rows.get('scenes', {}):
-        return
-    info = world.tw.get('scene_info', space)
-    enter, leave = 8.0, 11.0
-    try:
-        with POLICY.open('rb') as stream:
-            lab = tomllib.load(stream)
-            enter, leave = float(lab['visibility_enter']), float(lab['visibility_leave'])
-    except Exception:
-        pass
-    scenes = dict(tables.rows['scenes'])
-    movement = dict(tables.rows.get('movement', {}))
-    scenes[space] = _freeze(dict(id=space, map_no=info['map_no'], spawn=info['entrance'],
-                                 yaw=info.get('orientation', 0.0), enter=enter, leave=leave))
-    movement[space] = _freeze(dict(id=space, minimum=(-3.4e38,) * 3, maximum=(3.4e38,) * 3,
-                                   max_speed=_movement_limits(world, space).max_speed,
-                                   burst=_movement_limits(world, space).burst))
-    rows = dict(tables.rows)
-    rows['scenes'], rows['movement'] = _freeze(scenes), _freeze(movement)
-    object.__setattr__(tables, 'rows', _freeze(rows))
-
-
-def _can_transfer(world, player, dest):
-    session = player.session
-    info = world.tw.rows.get('scene_info', {}).get(dest) if positive(dest) else None
-    return bool(
-        info and position(info.get('entrance'))
-        and session.state == 'IN_GAME' and world.players.get(player.actor.guid) is player
-        and dest not in getattr(session, 'missing_maps', ()))
-
-
 async def _teleport_locked(world, player, space, xyz=None, yaw=None, *, reason='task_inst'):
-    """Move the owner's runtime body via Visits._transfer without mutating session.char.spaceno."""
+    """Start a visit or relocate within the current scene. Only a position frame confirms arrival."""
     session, body = player.session, player.actor.body
+    if (player.pending or session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player
+            or space in session.missing_maps or not positive(space) or space not in world.tw.rows['scene_info']):
+        return False
     if space == body.spaceno:
-        if position(xyz) and not player.pending:
-            use_yaw = body.yaw if yaw is None else float(yaw)
-            if not player.travel or abs(use_yaw) > math.tau:
-                use_yaw = body.yaw
-            await world.transform_locked(player, tuple(float(v) for v in xyz), use_yaw, source='chapter')
-        return False
-    if not _can_transfer(world, player, space):
-        return False
-    if position(xyz) and yaw is not None and abs(float(yaw)) <= math.tau:
-        target_xyz, target_yaw = tuple(float(v) for v in xyz), float(yaw)
-    else:
-        t = story_engine.transfer_target(world.tw, {'no': 0, 'parallel_universes': space,
-                                                    'fetch_space_no': space})
-        if not t:
-            return False
-        _, target_xyz, target_yaw = t
         if position(xyz):
-            target_xyz = tuple(float(v) for v in xyz)
-        if yaw is not None and abs(float(yaw)) <= math.tau:
-            target_yaw = float(yaw)
-    _register_scene(world, space)
-    limits = _movement_limits(world, space)
-    new_body = replace(session.char, spaceno=space, position=target_xyz, yaw=target_yaw)
-    await world.visits._transfer(player, new_body, limits, reason)
-    world.visits.landed(player)
+            use_yaw = body.yaw if yaw is None or abs(yaw) > math.tau else float(yaw)
+            await world.transform_locked(player, tuple(map(float, xyz)), use_yaw, source='chapter')
+        return False
+    scene = world.visits.scene(space)
+    target_xyz = tuple(map(float, xyz)) if position(xyz) else scene['spawn']
+    target_yaw = float(yaw) if yaw is not None and abs(yaw) <= math.tau else scene['yaw']
+    await world.visits.story_transfer(player, space, target_xyz, target_yaw, reason)
     return True
 
 
@@ -1008,7 +939,7 @@ def arm_interrupt(player, mode):
 
 async def _transfer_to_task_inst_locked(world, player, tid, row):
     """try_transfer_to_task_inst: move owner into the task's parallel instance scene."""
-    tw, body = world.tw, player.actor.body
+    tw = world.tw
     if not story_engine.is_generic_main(tw, row['no']) or _island_segment(row['no']):
         return 'unsupported_request'
     space = (row.get('parallel_universes') or row.get('fetch_space_no')
@@ -1020,10 +951,9 @@ async def _transfer_to_task_inst_locked(world, player, tid, row):
         return 'invalid_story_destination'
     _, xyz, yaw = target
     moved = await _teleport_locked(world, player, space, xyz, yaw, reason='task_inst')
-    from . import story_monsters
-    story_monsters.reconcile(world, player)
-    async with movement_delivery(player.session):
-        await world.flush_owner(player)
+    if not moved and player.actor.body.spaceno != space:
+        return 'invalid_story_destination'
+    # The first post-arrival world tick rebuilds the private view.
     player.session.log('protocol', event='task_inst_transfer', task=row['no'], scene=space, moved=moved)
     return None
 
@@ -1096,8 +1026,16 @@ def _near_receiver(tw, row, body):
     return True
 
 
+def valid_answer_percent(percent):
+    # TW normal_answer_panel.py:284 and normal_answer_panel_new.py:405 both
+    # submit float(_right) / _sum. TaskService:1607 forwards the ratio unchanged.
+    return type(percent) in (int, float) and 0 <= percent <= 1
+
+
 async def request_locked(world, player, name, value, stuffs=None, *extra):
     """Validate ownership, current map, active objective and location before any write."""
+    if player.pending:
+        return 'transition'
     session, body, tw = player.session, player.actor.body, world.tw
     tid = instance_key(value)
     props = player.actor.properties
@@ -1189,7 +1127,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                 if allowed and (type(stuffs) is not int or stuffs not in allowed):
                     return await _failure(session, name, tid, number, rules.REQUIRED[rules.GAMEPLAY])
             elif key == rules.NORMAL_Q:
-                if type(stuffs) not in (int, float) or not 0 <= stuffs <= 1:
+                if not valid_answer_percent(stuffs):
                     return await _failure(session, name, tid, number, rules.REQUIRED[rules.NORMAL_Q])
             elif key in (rules.PINTU, rules.CUTSCENE):
                 pass
@@ -1320,7 +1258,15 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
 
     if not strict_legacy and destination is not None and not player.pending:
         if ft_target and ft_target[0] != player.actor.body.spaceno:
-            await _teleport_locked(world, player, ft_target[0], ft_target[1], ft_target[2], reason='task_finish')
+            # The transaction is durable. Leave its receipt undelivered until a
+            # validated arrival (including a fallback home) or login recovery.
+            player.pending_finish = (receipt, tid, number)
+            try:
+                if await _teleport_locked(world, player, *ft_target, reason='task_finish'):
+                    return
+            finally:
+                if not player.pending:
+                    player.pending_finish = None
         elif player.travel:
             try:
                 player.travel.limits.destination(destination, body.yaw)
@@ -1332,11 +1278,6 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
 
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
-    if not fetching and not strict_legacy and number != island.END:
-        from . import story_monsters
-        story_monsters.reconcile(world, player)
-        async with movement_delivery(session):
-            await world.flush_owner(player)
     if not fetching and number == rules.END and world.app.config.auto_chapter:
         if session.chapter_recovered:
             await world.visits.leave_ship(player)

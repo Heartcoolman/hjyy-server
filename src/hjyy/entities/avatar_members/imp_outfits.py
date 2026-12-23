@@ -90,9 +90,7 @@ async def apply_outfit(session, name, args):
 
         receipt = await world.change_locked(player, uuid4().hex, save)
         # The unlock callback opens the wardrobe immediately and reads has_views.
-        scene = player.actor.body.spaceno
-        await player.view.flush(world.candidates(scene, simulator=session.is_simulator),
-                                world.tables.get('scenes', scene))
+        await world.flush_owner(player)
         await session.reply('equips_do_event', event)
         await session.app.db.delivered(receipt)
 

@@ -28,3 +28,9 @@
 - 本服离线策略是仅在自动序章模式下，完成本门派整段序章并成功交付 15250 后离开 74。旧存档重登在 `worldm.py:1050` 的首次加载完成后按已提交进度恢复。使用 `PlayerAvatar:295,300` 的 `on_teleport_out/in`，不接取后继、不补发奖励、不改引导和出生存档。死亡、已有转场或客户端报告缺图时不发起，加载失败沿用单次回退，不循环。[双安卓重登](../runtime/HJYY-Dev/checks/overnight-1222/w4-trades-exit-android.log)已确认华山与云梦自动到达并能打开角色面板。交付当场离开仅做了自动化回归。原服传送时机未确认。
 - 两次离线安卓记录均在交付 15250 后才上报动画开始，约 26 秒后上报结束。按 `task_manager.py:909–955`、`cutscene_manager.py:159,299,620` 绑定本人已下发的动画、当前场景和同一个播放 ID。交付和有效的结束通知都到达后才传送，允许客户端主动跳过动画。中断连接后按已提交任务恢复，不用固定延时。
 - `Net.update_invalid_world:570` 发的是世界资源批次号，两版 `WorldBatchHandle.get_resource_keys:43,54` 均按 `datam.map[batch_id]` 读取资源。实表服按 `scene_info.map_no` 匹配缺图，华山为 19、云梦为 16。
+
+## 通用主线的切图和续接（server-only draft）
+
+- 沧海 `tasks[15410].post_task` 指向 15411，后者的 `pre_task` 指回 15410。两项都在场景 23，交付人物都是 15229。本服保留 15410 交付后和重登落地时的空任务栏，收到下一次有效地面位置后自动接取 15411。玩家走一步即可触发，原服的接取时机未确认。
+- `tasks[15417].finish_space_no` 与 `tasks[15418].parallel_universes` 都是 15111。沿用 `PlayerAvatar:295,300` 的传送消息，按 `scene_info` 只读解析场景。加载提示不能确认到达。本服等待首个通过位置和朝向校验的移动包，再同步已提交的交付与后继任务。加载失败回到原地图后也要确认落地，断线则沿用登录恢复，均不重复发奖。
+- 台服 `normal_answer_panel.py:284` 和 `normal_answer_panel_new.py:405` 的 `close_answer` 都计算 `float(self._right) / self._sum`。`task_service.py:1607` 原样转发，故 `finish_task_normal_question` 接受 0 到 1 的比例，含两端。`avatar/tasks.py:87` 默认值为 −1，`task_checker.py:212` 只把负值判为未答。归档里的主线没有同时配置 `ques_bank_no` 和 `ques_num` 的任务，未为此开放其他任务类型。

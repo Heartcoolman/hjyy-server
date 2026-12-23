@@ -31,10 +31,8 @@ async def equip(session, name, args):
             return b'equipment'
 
         receipt = await world.change_locked(player, uuid4().hex, save)
-        scene = player.actor.body.spaceno
         async with movement_delivery(session):
-            await player.view.flush(world.candidates(scene, simulator=session.is_simulator),
-                                    world.tables.get('scenes', scene))
+            await world.flush_owner(player)
             # imp_equips:24, imp_stuffs:14, StuffService.rpc_callback:219.
             # stuff_consts.ACTION_EQUIP_STUFF=3, common/errcode.ERR_OK=0.
             if removing:

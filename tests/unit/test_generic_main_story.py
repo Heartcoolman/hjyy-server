@@ -266,6 +266,7 @@ class GenericStoryLive(WorldCase):
         self.admin = Console(self.world, test_inventory=True, test_actions=True)
         self._readers = {}
         self._inboxes = {}
+        self._clients = {}
         self.addAsyncCleanup(self._stop_readers)
         return self.server
 
@@ -342,6 +343,7 @@ class GenericStoryLive(WorldCase):
         task = asyncio.create_task(reader(), name=f'test-reader-{school}-{user_index}')
         self._readers[c.entity.guid] = task
         self._inboxes[c.entity.guid] = (queue, {})
+        self._clients[c.entity.guid] = c
         if prepared_done is not None:
             await self.set_done(player, prepared_done, level=level)
         return c, player
@@ -432,27 +434,35 @@ class GenericStoryLive(WorldCase):
             return b'lv'
         await self.edit_state(player, 'test.level.' + chapter.uuid4().hex, apply)
 
+    async def barrier(self, client):
+        await client.call('time_sync', time.time())
+        await self.rpc_inbox(client, 'client_sync', pred=lambda args: args[0] == 900001)
+
+    async def sample(self, player):
+        """Confirm the server processed a real position frame through the loopback client."""
+        c = self._clients[player.actor.guid]
+        body = player.actor.body
+        await c.send(c.movement(*body.position, yaw=body.yaw, speed=0))
+        await self.barrier(c)
+        self.assertFalse(player.pending)
+
     async def place(self, player, scene, xyz, yaw=0.0):
-        """Move the real runtime body to (scene, xyz) via server relocation / transfer."""
+        """Use a verified arrival for a map change and relocation within the same map."""
         xyz = tuple(float(v) for v in xyz)
         yaw = float(yaw)
         if not math.isfinite(yaw) or abs(yaw) > math.tau:
             yaw = math.remainder(yaw, math.tau) if math.isfinite(yaw) else 0.0
+        self.assertFalse(player.pending)
         async with player.lock:
-            player.arrival_deadline = 0.0
-            player.return_unconfirmed = False
             if player.actor.body.spaceno != scene:
-                moved = await chapter._teleport_locked(
-                    self.world, player, scene, xyz, yaw, reason='test_place')
-                self.assertTrue(moved or player.actor.body.spaceno == scene, (scene, xyz))
-                player.arrival_deadline = 0.0
-            if player.travel:
-                player.travel.limits = chapter.Limits((-3.4e38,) * 3, (3.4e38,) * 3,
-                                                      player.travel.limits.max_speed, 1e9)
-                player.travel.remaining = 1e9
-            await self.world.transform_locked(player, xyz, yaw, source='test')
-            self.assertEqual(player.actor.body.spaceno, scene)
-            self.assertFalse(player.pending)
+                self.assertTrue(await chapter._teleport_locked(
+                    self.world, player, scene, xyz, yaw, reason='test_place'))
+                self.assertTrue(player.pending)
+            else:
+                await self.world.transform_locked(player, xyz, yaw, source='test')
+        if player.pending:
+            await self.sample(player)
+        self.assertEqual(player.actor.body.spaceno, scene)
 
     def _server_item(self, player, tid):
         tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.STORE)
@@ -466,6 +476,9 @@ class GenericStoryLive(WorldCase):
         async with player.lock:
             reason = await chapter.request_locked(
                 self.world, player, name, tid_b, *args)
+        if player.pending:
+            self.assertGreater(player.arrival_deadline, time.monotonic())
+            await self.sample(player)
         return reason
 
     def active_tid_for(self, player, number):
@@ -686,7 +699,7 @@ class GenericMainStoryServer(GenericStoryLive):
                 if school != 10 and player.actor.body.spaceno == rules.SHIP:
                     async with player.lock:
                         await self.world.visits.leave_ship(player)
-                    self.world.visits.landed(player)
+                    await self.sample(player)
                     self.assertFalse(player.pending)
                     entry_row = tw.get('tasks', entry)
                     fscene, fpos = entry_row.get('fetch_space_no'), entry_row.get('fetch_space_position')
@@ -831,7 +844,7 @@ class GenericMainStoryServer(GenericStoryLive):
         # Leave the ship through the real landing pipeline onto scene 23.
         async with player.lock:
             await self.world.visits.leave_ship(player)
-        self.world.visits.landed(player)
+        await self.sample(player)
         self.assertEqual(player.actor.body.spaceno, 23)
         self.assertFalse(player.pending)
 
@@ -868,9 +881,9 @@ class GenericMainStoryServer(GenericStoryLive):
         self.assertTrue(set(range(15400, 15411)) <= st['done'])
         self.assertTrue(all(i['No'] not in range(15411, 15447) for _, i in chapter.instances(st['tasks'])))
 
-        # Generic segment: passive advance on scene 23 after 15410 uses explicit advance.
-        nxt = await self.request_advance(player)
-        self.assertEqual(nxt, 15411)
+        # The next accepted position starts 15411 without any administrative advance.
+        await self.sample(player)
+        self.assertEqual(current_main_no(), 15411)
 
         visited = []
         transfer_checks = []
@@ -944,10 +957,6 @@ class GenericMainStoryServer(GenericStoryLive):
         await self.complete_objectives(player, 2730)
         self.assertIsNone(await self.request(player, 'finish_task', 2730))
         self.assertIn(2730, self.props(player)['done'])
-
-    async def request_advance(self, player):
-        async with player.lock:
-            return await chapter.advance_generic_locked(self.world, player)
 
     async def test_level_cap_39_stop_at_chapter4_and_59_resume_15750(self):
         await self.start(level_cap=39)

@@ -53,13 +53,17 @@ class SceneCatalog:
             raise TableError(table, field=column, reason='invalid_key')
         return _identity(table, key, self.tw.get(table, key), column)
 
-    def scene(self, scene):
+    def entrance(self, scene):
         info = self._get('scene_info', scene, 'space_no')
         entrance, yaw = _pose('scene_info', scene, info, 'entrance')
         if not positive(info.get('map_no')):
             raise TableError('scene_info', scene, 'map_no', 'invalid_reference')
+        return dict(scene=scene, map_no=info['map_no'], entrance=entrance, yaw=yaw)
+
+    def scene(self, scene):
+        result = self.entrance(scene)
+        result['points'] = None
         table = f'spaces.s{scene}.npc'
-        result = dict(scene=scene, map_no=info['map_no'], entrance=entrance, yaw=yaw, points=None)
         if table in self.tw.rows:
             rows = self.tw.rows[table]
             loaded = unloaded = 0
