@@ -14,7 +14,7 @@ from hjyy.services import (
     battle_effects as buffs, battle_range, combat, equipment, growth, skill_panel,
 )
 from hjyy.services.battle_hits import (
-    _apply, _invincible, _monster_strike, _point, _targets, report,
+    _apply, _functional_hit, _invincible, _monster_strike, _point, _targets, report,
 )
 from hjyy.services.battle_math import Hit, calculate, monster_attrs, player_attrs
 from hjyy.services.combat import Cast, Combat, SCHOOL_RES_MAX, _visible_target, valid_party
@@ -425,6 +425,22 @@ class BuffTests(unittest.TestCase):
         self.assertAlmostEqual(defense_out['P_DEF'], 400)
         self.assertAlmostEqual(defense_out['M_DEF'], 400)
 
+    def test_stacked_real_defense_debuffs_never_make_defense_negative(self):
+        effects = {no: buffs.Effect(self.tw.get('buffs', no), 0.0, 5, 0.0, 1)
+                   for no in ('20005_11', '1048_1')}
+        out = buffs.adjust({'P_DEF': 100, 'M_DEF': 100}, effects)
+        self.assertEqual((out['P_DEF'], out['M_DEF']), (0, 0))
+
+    def test_attack_and_defense_percentage_floor(self):
+        keys = ('P_DEF', 'M_DEF', 'P_ATK_MIN', 'P_ATK_MAX', 'M_ATK_MIN', 'M_ATK_MAX')
+        for rate in (-1.5, -1.0, -0.5, 0.5):
+            with self.subTest(rate=rate), patch.object(
+                    buffs, 'modifier', side_effect=lambda fx, key:
+                    rate if key in {k + '_RATE' for k in keys} else 0):
+                out = buffs.adjust(dict.fromkeys(keys, 100), {1: object()})
+                for key in keys:
+                    self.assertEqual(out[key], 100 * max(0, 1 + rate))
+
     def test_invincibility_helper(self):
         self.assertFalse(_invincible({}))
         fx = {}
@@ -608,33 +624,51 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
         p = self.world.add(_character(self.tw, school=7, level=40))[0]
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self.begin(p, 705, now=100.0))
-        self.assertEqual(p.combat.charges.get(705), (1, 101.0))
+        self.assertEqual(p.combat.charges.get(705), (1, 120.0))
         self.assertNotIn(705, p.combat.deadlines)
         self.assertIsNone(p.combat.start_cd([705], 100.1))
         self.assertNotIn(705, p.combat.deadlines)
-        self.assertIsNone(await self.begin(p, 705, now=100.2, tid=2))
+        self.assertIsNone(await self.begin(p, 705, now=102.0, tid=2))
         self.assertNotIn(705, p.combat.charges)
-        self.assertEqual(p.combat.deadlines[705], 120.2)
+        self.assertNotIn(705, p.combat.deadlines)
+        self.assertIsNone(p.combat.start_cd([705], 102.5))
+        self.assertEqual(p.combat.deadlines[705], 122.5)
+        self.assertIsNone(p.combat.start_cd([705], 103.0))
+        p.combat.stop(p, 103.5)
+        self.assertEqual(p.combat.deadlines[705], 122.5)
         # Expired charge enters the full main cooldown instead of casting.
         p = self.world.add(_character(self.tw, school=7, level=40))[0]
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self.begin(p, 705, now=100.0))
-        self.assertEqual(await self.begin(p, 705, now=102.0, tid=2), 'cooldown')
+        self.assertEqual(await self.begin(p, 705, now=121.0, tid=2), 'cooldown')
         self.assertNotIn(705, p.combat.charges)
-        self.assertEqual(p.combat.deadlines[705], 122.0)
+        self.assertEqual(p.combat.deadlines[705], 141.0)
 
         # 1001018 release_count=3 and on-start replacement 1001047.
         p = self.world.add(_character(self.tw, school=10, level=40))[0]
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self.begin(p, 1001018, now=100.0))
-        self.assertEqual(p.combat.charges[1001018][0], 2)
+        self.assertEqual(p.combat.charges[1001018], (2, 110.0))
         self.assertEqual(p.combat.replaced_skills[1001018][0], 1001047)
         self.assertGreaterEqual(p.combat.replaced_skills[1001018][1], 108.0)
-        self.assertIsNone(await self.begin(p, 1001047, now=100.1, tid=2))
+        self.assertIsNone(await self.begin(p, 1001047, now=102.0, tid=2))
         self.assertEqual(p.combat.charges[1001018][0], 1)
-        self.assertIsNone(await self.begin(p, 1001018, now=100.2, tid=3))
+        self.assertIsNone(await self.begin(p, 1001018, now=104.0, tid=3))
         self.assertNotIn(1001018, p.combat.charges)
-        self.assertEqual(p.combat.deadlines[1001018], 108.2)
+        self.assertNotIn(1001018, p.combat.deadlines)
+        p.combat.stop(p, 104.5)
+        self.assertEqual(p.combat.deadlines[1001018], 112.5)
+        self.assertIsNone(p.combat.start_cd([1001018], 105.0))
+        self.assertEqual(p.combat.deadlines[1001018], 112.5)
+
+    async def test_self_cast_with_locked_monster_and_group_heal_locked_ally(self):
+        for no, school in ((226, 2), (3201, 3)):
+            with self.subTest(no=no):
+                p = self.world.add(_character(self.tw, school=school))[0]
+                p.state['attr'].update(MP=10**6, SCHOOL_RES=100)
+                target = (self.world.add_monster(_monster(self.tw), p) if no == 226
+                          else self.world.add(_character(self.tw, guid=2))[0].actor)
+                self.assertIsNone(await self.begin(p, no, target=target.entity.wire_id))
 
     async def test_on_end_replacement_211_228_and_310_326(self):
         p = self.world.add(_character(self.tw, school=2, level=40))[0]
@@ -814,6 +848,17 @@ class HitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mob.body.hate)
         for no in (2022, 103, 2038):
             self.assertIn(no, p.combat.effects)
+
+    async def test_functional_team_friend_buffs_do_not_apply_to_monsters(self):
+        p = self.world.add(_character(self.tw, school=3))[0]
+        mob = self.world.add_monster(_monster(self.tw), p)
+        row = self.tw.get('skill', '326_1')
+        cast = Cast(row, None, 310, 1, 1, b'', 110.0)
+        point = _point(self.tw, cast, '326_1_32601')
+        self.assertTrue(any(b.get('target') == 4 for b in point['buffs']))
+        await _functional_hit(self.world, p, [mob], cast, point, 100.0)
+        self.assertEqual(mob.body.effects, {})
+        self.assertEqual(mob.published, [])
 
     async def test_functional_hit_on_ally_applies_tuple_target_four_buffs(self):
         p = self.world.add(_character(self.tw, school=3, level=40, guid=1))[0]
@@ -1029,6 +1074,36 @@ class GuanShanDamageTests(unittest.TestCase):
         self.assertEqual(attrs['m_school'], 10)
         self.assertIn('P_ATK_MIN', attrs)
         self.assertEqual(attrs['SCHOOL_RES'], 0)
+
+class MissingAttackRangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tw = TwData.load()
+
+    def test_all_self_cast_panel_skills_accept_locked_targets(self):
+        source = _character(self.tw).actor
+        target = _monster(self.tw)
+        checked = set()
+        for school in range(1, 11):
+            for _, panel in skill_panel.rows(self.tw, school):
+                no = panel['default_skill']
+                row = self.tw.get('skill', f'{no}_1')
+                if (row.get('attack_distance_horizontal') is None
+                        and row.get('attack_distance_vertical') is None):
+                    with self.subTest(no=no):
+                        self.assertTrue(battle_range.in_reach(self.tw, source, target, row))
+                    checked.add(no)
+        self.assertTrue({207, 226, 217, 131, 3201, 314, 421, 520,
+                         1001011, 1001009} <= checked)
+
+    def test_find_distance_fallback_still_checks_distance(self):
+        source = _character(self.tw).actor
+        target = _monster(self.tw)
+        row = dict(self.tw.get('skill', '705_1'), attack_distance_horizontal=None,
+                   attack_distance_vertical=None)
+        self.assertTrue(battle_range.in_reach(self.tw, source, target, row))
+        target.body.position = (row['find_distance_horizontal'] + 100, 0, 0)
+        self.assertFalse(battle_range.in_reach(self.tw, source, target, row))
 
 
 if __name__ == '__main__':

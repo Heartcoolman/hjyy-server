@@ -135,7 +135,7 @@ def adjust(attrs, effects, *, player_tw=None):
             ('M_ATK_MIN', ('M_ATK_RATE', 'M_ATK_MIN_RATE')),
             ('M_ATK_MAX', ('M_ATK_RATE', 'M_ATK_MAX_RATE'))):
         rate = sum(modifier(effects, name) for name in rates)
-        result[key] = result.get(key, 0) * (1 + rate)
+        result[key] = result.get(key, 0) * max(0.0, 1 + rate)
     for key in _RATE_KEYS:
         result[key] = attrs.get(key, 0) + modifier(effects, key)
     for key in STATS:

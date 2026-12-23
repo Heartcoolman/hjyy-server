@@ -26,6 +26,11 @@ def in_reach(tw, source, target, skill):
         return True
     horizontal = skill.get('attack_distance_horizontal')
     vertical = skill.get('attack_distance_vertical')
+    if horizontal is None and vertical is None:
+        horizontal = skill.get('find_distance_horizontal')
+        vertical = skill.get('find_distance_vertical')
+        if horizontal is None and vertical is None:
+            return True
     return bool(horizontal and vertical and within(
         source.body.position, target.body.position, horizontal + collision_radius(tw, target), vertical))
 

@@ -207,8 +207,6 @@ async def _functional_hit(world, player, targets, cast, point, now):
             applied = body.effects.copy()
             _apply(tw, applied, point, 2, index, now, body.point.scene, True,
                    body.point.innate)
-            _apply(tw, applied, point, 4, index, now, body.point.scene, True,
-                   body.point.innate)
             if applied != body.effects:
                 monster_updates.append((target, applied))
         elif target.entity.kind == 'Avatar':

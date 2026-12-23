@@ -25,7 +25,7 @@ def _quick_drug_update(tw, drug_list, level, held, current):
         no = drug_list[position]
         if no != -1:
             if (no <= 0 or not settings._eligible(tw, settings.CALLS[name], no, level)
-                    or no not in held):
+                    or (no not in held and no not in {current.get(k) for k in fields[2:]})):
                 return None
         if not all(key in result for key in fields):
             for key, default in zip(fields, _DEFAULTS):

@@ -142,7 +142,7 @@ def valid_party(player, actor, row):
         if actor is player.actor:
             # TARGET_SELF=4, TARGET_FRIEND=1. Type 4/6/7 include self skills.
             return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
-        return 1 in party or 3 in party
+        return 1 in party or 3 in party or row.get('type') == 6
     return False
 
 
@@ -564,10 +564,8 @@ class Combat:
             if same_ids:
                 self.same_cd[main] = same_ids
             if release_count > 1:
-                interval = (row.get('count_skill_interval') or first.get('count_skill_interval')
-                            or row.get('common_cd') or first.get('common_cd') or 0)
-                charge_window = max(interval, row.get('comb_duration') or 0,
-                                    first.get('comb_duration') or 0)
+                # count_skill_interval is a recharge interval, not charge expiry.
+                charge_window = max(first['cd'], 10.0)
                 if charging:
                     remaining, until = self.charges.get(main, (0, now))
                     remaining -= 1
@@ -575,9 +573,6 @@ class Combat:
                         self.charges[main] = (remaining, until)
                     else:
                         self.charges.pop(main, None)
-                        self.deadlines[main] = now + first['cd']
-                        for alias in same_ids:
-                            self.deadlines[alias] = now + first['cd']
                 else:
                     self.charges[main] = (release_count - 1, now + charge_window)
             ids = _skill_ids(row.get('skill_change_on_start'), tw)

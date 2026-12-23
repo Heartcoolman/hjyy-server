@@ -27,8 +27,20 @@ def _randint(low, high):
     return random.randint(low, high)
 
 
-def _add_stuff(stuffs, number, count):
+def _normalize_item_no(tw, number):
+    tables = ('stuff_items', 'equips', 'task_stuffs')
+    if any(number in tw.rows.get(table, {}) for table in tables):
+        return number
+    if number > 10_000_000:
+        base = number - 10_000_000
+        if any(base in tw.rows.get(table, {}) for table in tables):
+            return base
+    return number
+
+
+def _add_stuff(tw, stuffs, number, count):
     if type(number) is int and number > 0 and type(count) is int and count > 0:
+        number = _normalize_item_no(tw, number)
         stuffs[number] = stuffs.get(number, 0) + count
 
 
@@ -50,7 +62,7 @@ def _roll_range(pair):
     return low if low == high else _randint(low, high)
 
 
-def _roll_once(reward, stuffs, tokens):
+def _roll_once(tw, reward, stuffs, tokens):
     for entry in reward.get('fixed_stuff') or ():
         if type(entry) not in (tuple, list) or len(entry) != 3:
             continue
@@ -64,7 +76,7 @@ def _roll_once(reward, stuffs, tokens):
             continue
         low = max(low, 1)
         count = low if low == high else _randint(low, high)
-        _add_stuff(stuffs, number, count)
+        _add_stuff(tw, stuffs, number, count)
     for pool in reward.get('random_stuff_list') or ():
         if type(pool) not in (tuple, list) or not pool:
             continue
@@ -82,13 +94,13 @@ def _roll_once(reward, stuffs, tokens):
             continue
         if len(choices) == 1:
             number, count, _ = choices[0]
-            _add_stuff(stuffs, number, count)
+            _add_stuff(tw, stuffs, number, count)
             continue
         pick = _randint(1, total)
         for number, count, weight in choices:
             pick -= weight
             if pick <= 0:
-                _add_stuff(stuffs, number, count)
+                _add_stuff(tw, stuffs, number, count)
                 break
     _add_token(tokens, _GOLD, _roll_range(reward.get('gold')))
     _add_token(tokens, _SILVER, _roll_range(reward.get('silver')))
@@ -103,11 +115,11 @@ def _payload(stuffs, tokens):
     return payload
 
 
-def roll_reward(reward, count):
+def roll_reward(tw, reward, count):
     """Roll a locked rewards row `count` times into one canonical reward mapping."""
     stuffs, tokens = {}, {}
     for _ in range(count):
-        _roll_once(reward, stuffs, tokens)
+        _roll_once(tw, reward, stuffs, tokens)
     return _payload(stuffs, tokens)
 
 
@@ -196,7 +208,7 @@ async def use_box_locked(world, player, key, count=1):
         await _reply_error(session, BAD_ITEM, item_no)
         return True
     try:
-        payload = roll_reward(reward, count)
+        payload = roll_reward(world.tw, reward, count)
     except (TypeError, ValueError):
         await _reply_error(session, BAD_ITEM, item_no)
         return True
@@ -260,7 +272,7 @@ async def use_choose_locked(world, player, key, count, choose):
         stuffs, tokens = {}, {}
         for child, pick in picks:
             for _ in range(pick):
-                _roll_once(child, stuffs, tokens)
+                _roll_once(world.tw, child, stuffs, tokens)
         payload = _payload(stuffs, tokens)
     except (TypeError, ValueError):
         return await _reply_error(session, BAD_ITEM, item_no)

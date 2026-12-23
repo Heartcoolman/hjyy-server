@@ -630,3 +630,52 @@ class Boxes(ConsumablesHarness):
                          ('rpc_stuff_operation_back', 1, 0, {'No': 313001}))
         self.assertEqual(self.wrap(props, food), 1)
         self.assertIn(13, props.snapshot_root(TIMERS, View.STORE))
+
+
+class AuditRegressions(ConsumablesHarness):
+    async def test_real_bound_choose_rewards_enter_bag_with_base_number(self):
+        for no, expected in ((391022, 321026), (505231, 363054)):
+            with self.subTest(no=no):
+                state = self.make_state()
+                key = self.add(state, no, 2)
+                world, player, props, session = self.make_player(state)
+                self.assertEqual(await consumables.use_choose_locked(
+                    world, player, key, 2, {0: 2}), stacks.OK)
+                entries = {r['No']: r['wrap_count'] for _, r in item_entries(self.bag(props))}
+                self.assertEqual(entries, {expected: 2})
+
+    async def test_real_random_bound_reward_enters_bag(self):
+        state = self.make_state()
+        key = self.add(state, 301186, 1)
+        world, player, props, session = self.make_player(state)
+        with patch('hjyy.services.consumables._randint', return_value=1):
+            self.assertTrue(await consumables.use_box_locked(world, player, key))
+        self.assertEqual(session.reply.await_args.args[2], stacks.OK)
+        entries = {r['No']: r['wrap_count'] for _, r in item_entries(self.bag(props))}
+        self.assertEqual(entries, {305003: 1})
+
+    def test_normalization_preserves_known_and_unknown_numbers(self):
+        for table in ('stuff_items', 'equips', 'task_stuffs'):
+            no = next(n for n in self.tw.rows[table] if type(n) is int and 0 < n < 10_000_000)
+            with self.subTest(table=table):
+                self.assertEqual(consumables._normalize_item_no(self.tw, no), no)
+                self.assertEqual(consumables._normalize_item_no(self.tw, no + 10_000_000), no)
+        self.assertEqual(consumables._normalize_item_no(self.tw, 10_000_000), 10_000_000)
+        self.assertEqual(consumables._normalize_item_no(self.tw, 99_999_999), 99_999_999)
+
+    async def test_quick_drug_preserves_empty_configured_slot_when_other_changes(self):
+        for name, selected, held in (
+                ('rpc_set_drug_blood', [315000, 316001], 316001),
+                ('rpc_set_drug_magic', [315000, 316001], 315000)):
+            with self.subTest(name=name):
+                state = self.make_state(40)
+                fields = item_settings.FIELDS[name]
+                old = selected[0 if name.endswith('blood') else 1]
+                state[item_settings.DATA] = {fields[2]: old}
+                self.add(state, held, 1)
+                world, player, props, session = self.make_player(state)
+                await imp_quick_drug.set_quick_drug(session, 'rpc_set_quick_drug', (selected,))
+                self.assertEqual(session.reply.await_args.args, ('rpc_set_quick_drug_back', 0, 0))
+                self.assertEqual(props.snapshot_root(item_settings.DATA, View.OWNER)[fields[2]], old)
+                self.assertIsNone(imp_quick_drug._quick_drug_update(
+                    self.tw, selected, 40, {held}, {}))
