@@ -323,6 +323,48 @@ button:disabled { opacity: 0.52; cursor: not-allowed; }
   border-color: var(--amber-line);
   background: #fffaf1;
 }
+
+/* Collapsible observation cards */
+.obs-list { display: grid; gap: 10px; }
+.obs-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.obs-card[open] { background: var(--surface); }
+.obs-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.obs-summary::-webkit-details-marker { display: none; }
+.obs-summary::before {
+  content: '▸';
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.obs-card[open] > .obs-summary::before { content: '▾'; }
+.obs-title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+}
+.obs-body {
+  padding: 0 12px 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.obs-body table.grid th { background: var(--surface); }
 .inline-error {
   padding: 8px 10px;
   border-radius: var(--radius-sm);

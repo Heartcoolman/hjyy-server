@@ -515,7 +515,10 @@
           el('h2', { text: `${player.nickname} (GUID ${player.guid})` }),
           el('div', { class: 'meta-text', text: `${player.school_name || '门派 ' + player.school} · 体型编码 ${player.body_type} · ${player.scene_name || ''} (${player.map}) · 坐标 ${fmtPos(player.position)} · 朝向 ${player.yaw}` })
         ),
-        el('span', { class: 'pill pill-neutral', text: `版本 r${player.revision}` })
+        el('div', { class: 'gap-6' },
+          teamStatusNode(currentPlayerDump(player)),
+          el('span', { class: 'pill pill-neutral', text: `版本 r${player.revision}` })
+        )
       );
       const summary = el('div', { class: 'kv-grid mb-14' },
         el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '等级 / 经验' }), el('div', { class: 'kv-v', text: `Lv.${player.level ?? '-'} · ${player.exp ?? '-'}` })),
@@ -556,6 +559,12 @@
     clearAndAppend(root, head, el('div', { class: 'players-grid' }, list, detail));
   }
 
+  const MONEY_SHORTCUTS = [
+    ['10,000', 10000],
+    ['50,000', 50000],
+    ['100,000', 100000],
+  ];
+
   const ATTR_SUMMARY_ROWS = [
     ['XIUWEI', '修为'],
     ['max_xiuwei', '最高修为'],
@@ -576,6 +585,171 @@
 
   function currentPlayerDump(p) {
     return state.playerDumpGuid === p.guid ? state.playerDump : null;
+  }
+
+  function teamStatusNode(dump) {
+    const social = dump && dump.social_summary ? dump.social_summary : null;
+    if (!social) return null;
+    if (!social.in_team) return el('span', { class: 'pill pill-neutral', text: '队伍状态：未组队' });
+    const role = social.is_leader ? '队长' : '队员';
+    const target = social.target !== undefined && social.target !== null ? ` · 目标 ${social.target}` : '';
+    return el('span', { class: 'pill pill-jade', text: `队伍状态：${role} ${social.member_count}/${social.capacity}${target}` });
+  }
+
+  function obsCard(title, badge, open, ...children) {
+    return el('details', { class: 'obs-card', open: open ? true : null },
+      el('summary', { class: 'obs-summary' },
+        el('span', { class: 'obs-title', text: title }),
+        badge ? el('span', { class: `pill ${badge.class || 'pill-neutral'}`, text: badge.text }) : null
+      ),
+      el('div', { class: 'obs-body' }, ...children)
+    );
+  }
+
+  function renderEquipmentDetailCard(dump) {
+    const items = Array.isArray(dump.equipment_detail) ? dump.equipment_detail : [];
+    const wornCount = items.filter((it) => it.worn).length;
+    const body = items.length
+      ? el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+          el('thead', {}, el('tr', {},
+            el('th', { text: '装备' }),
+            el('th', { text: '状态' }),
+            el('th', { text: '部位 / 格位' }),
+            el('th', { text: '强化等级' }),
+            el('th', { text: '洗炼条数' }),
+            el('th', { text: '镶嵌宝石' }),
+            el('th', { text: '战力' })
+          )),
+          el('tbody', {}, ...items.map((it) => {
+            const gemNames = Array.isArray(it.diamonds)
+              ? it.diamonds.map((gem) => gem.name || `#${gem.no}`).join('、')
+              : '';
+            const slotText = it.worn
+              ? (it.slot_name || `部位 ${it.slot ?? '-'}`)
+              : `格位 ${it.slot ?? '-'}`;
+            const enhance = Number.isFinite(Number(it.enhance_level)) ? Number(it.enhance_level) : 0;
+            return el('tr', {},
+              el('td', {},
+                el('strong', { text: it.name || `#${it.no ?? '-'}` }),
+                el('span', { class: 'meta-text', text: ` #${it.no ?? '-'}` })
+              ),
+              el('td', {}, el('span', { class: `pill ${it.worn ? 'pill-jade' : 'pill-neutral'}`, text: it.worn ? '穿戴中' : '装备包' })),
+              el('td', { class: 'mono', text: slotText }),
+              el('td', { class: 'mono', text: `+${enhance}` }),
+              el('td', { class: 'mono', text: fmtNum(it.refine_count ?? 0) }),
+              el('td', { text: gemNames || '无' }),
+              el('td', { class: 'mono', text: fmtNum(it.power ?? 0) })
+            );
+          }))
+        ))
+      : el('span', { class: 'meta-text', text: '当前角色没有穿戴或装备包中的装备。' });
+    return obsCard('穿戴与装备养成',
+      { text: `${wornCount} 穿戴 / ${items.length - wornCount} 包内`, class: items.length ? 'pill-jade' : 'pill-neutral' },
+      true, body);
+  }
+
+  function renderSkillsDetailCard(dump) {
+    const skills = Array.isArray(dump.skills_detail) ? dump.skills_detail : [];
+    const expSkills = skills.filter((s) => s.exp !== null && s.exp !== undefined);
+    const body = skills.length
+      ? el('div', { class: 'stack-10' },
+          expSkills.length
+            ? el('div', { class: 'chips' }, ...expSkills.map((s) =>
+                el('span', { class: 'chip', text: `${s.name || `#${s.no}`} · 绝学心得 ${fmtNum(s.exp)}` })))
+            : el('span', { class: 'meta-text', text: '当前没有绝学心得进度；使用绝学心得丹后此处显示累计心得。' }),
+          el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+            el('thead', {}, el('tr', {},
+              el('th', { text: '武学' }),
+              el('th', { text: '等级' }),
+              el('th', { text: '绝学心得' }),
+              el('th', { text: '出战' })
+            )),
+            el('tbody', {}, ...skills.map((s) =>
+              el('tr', {},
+                el('td', {},
+                  el('strong', { text: s.name || `#${s.no}` }),
+                  el('span', { class: 'meta-text', text: ` #${s.no}` })
+                ),
+                el('td', { class: 'mono', text: fmtNum(s.level) }),
+                el('td', { class: 'mono', text: s.exp !== null && s.exp !== undefined ? fmtNum(s.exp) : '—' }),
+                el('td', {}, el('span', { class: `pill ${s.in_slot ? 'pill-jade' : 'pill-neutral'}`, text: s.in_slot ? '已出战' : '未出战' }))
+              ))
+            )
+          ))
+        )
+      : el('span', { class: 'meta-text', text: '当前角色没有已学武学。' });
+    return obsCard('武学与绝学心得',
+      { text: `${skills.length} 项 · 出战 ${skills.filter((s) => s.in_slot).length}`, class: skills.length ? 'pill-jade' : 'pill-neutral' },
+      true, body);
+  }
+
+  function renderPotentialCard(dump) {
+    const pot = dump.potential_summary || { available: false };
+    if (!pot.available) {
+      return obsCard('潜能加点面板', { text: '未启用', class: 'pill-neutral' }, false,
+        el('span', { class: 'meta-text', text: '当前角色存档未包含潜能加点字段；合并潜能分支后将自动展示总点、方案余点与洗点次数。' }));
+    }
+    const plans = pot.potential_plan && typeof pot.potential_plan === 'object' ? pot.potential_plan : {};
+    const points = pot.potential_point && typeof pot.potential_point === 'object' ? pot.potential_point : {};
+    const opened = pot.open_potential_plan && typeof pot.open_potential_plan === 'object' ? pot.open_potential_plan : {};
+    const keys = Array.from(new Set([
+      '0', ...Object.keys(plans), ...Object.keys(points), ...Object.keys(opened),
+      String(pot.used_potential_plan ?? 0),
+    ])).sort((a, b) => Number(a) - Number(b));
+    const planRows = keys.map((key) => {
+      const alloc = plans[key] && typeof plans[key] === 'object' ? plans[key] : {};
+      const allocated = Object.values(alloc).reduce((sum, value) => sum + (Number(value) || 0), 0);
+      const isOpen = key === '0' || opened[key] === true;
+      const active = Number(key) === Number(pot.used_potential_plan);
+      const attrs = Object.entries(alloc)
+        .filter(([, value]) => Number(value))
+        .map(([name, value]) => `${name} ${value}`)
+        .join(' · ') || '未分配';
+      return el('tr', {},
+        el('td', {},
+          el('strong', { text: `方案 ${key}` }),
+          active ? el('span', { class: 'pill pill-jade ml-6', text: '当前' }) : null
+        ),
+        el('td', { text: `${isOpen ? '已开放' : '未开放'} · ${attrs}` }),
+        el('td', { class: 'mono', text: fmtNum(allocated) }),
+        el('td', { class: 'mono', text: fmtNum(points[key] ?? '-') })
+      );
+    });
+    const body = el('div', { class: 'stack-10' },
+      el('div', { class: 'kv-grid' },
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '总潜能点' }), el('div', { class: 'kv-v mono', text: fmtNum(pot.total_potential_point) })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '当前方案' }), el('div', { class: 'kv-v mono', text: fmtNum(pot.used_potential_plan) })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '上次方案' }), el('div', { class: 'kv-v mono', text: fmtNum(pot.last_potential_plan) })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '洗点次数' }), el('div', { class: 'kv-v mono', text: fmtNum(pot.wash_time) })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '经验兑换潜能' }), el('div', { class: 'kv-v mono', text: fmtNum(pot.exp_potential) })),
+        el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '钻石 / 免费钻石' }), el('div', { class: 'kv-v mono', text: `${fmtNum(pot.diamond)} / ${fmtNum(pot.free_diamond)}` }))
+      ),
+      el('div', { class: 'table-wrap' }, el('table', { class: 'grid' },
+        el('thead', {}, el('tr', {},
+          el('th', { text: '方案' }),
+          el('th', { text: '属性分配' }),
+          el('th', { text: '已分配' }),
+          el('th', { text: '剩余点' })
+        )),
+        el('tbody', {}, ...planRows)
+      ))
+    );
+    return obsCard('潜能加点面板', { text: `总点 ${fmtNum(pot.total_potential_point)} · 洗点 ${fmtNum(pot.wash_time)}`, class: 'pill-jade' }, true, body);
+  }
+
+  function renderSocialSummaryCard(dump) {
+    const social = dump.social_summary || { in_team: false };
+    if (!social.in_team) {
+      return obsCard('队伍状态', { text: '未组队', class: 'pill-neutral' }, false,
+        el('span', { class: 'meta-text', text: '当前角色未加入队伍。' }));
+    }
+    const target = social.target !== undefined && social.target !== null ? social.target : '无';
+    const body = el('div', { class: 'kv-grid' },
+      el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '队伍身份' }), el('div', { class: 'kv-v', text: social.is_leader ? '队长' : '队员' })),
+      el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '队伍成员' }), el('div', { class: 'kv-v mono', text: `${social.member_count} / ${social.capacity}` })),
+      el('div', { class: 'kv' }, el('div', { class: 'kv-k', text: '队伍目标' }), el('div', { class: 'kv-v mono', text: fmtNum(target) }))
+    );
+    return obsCard('队伍状态', { text: `${social.member_count}/${social.capacity} · ${social.is_leader ? '队长' : '队员'}`, class: 'pill-jade' }, true, body);
   }
 
   function renderPlayerDumpCards(p) {
@@ -660,7 +834,13 @@
 
     return el('div', { class: 'stack-14' },
       attrCard,
-      el('div', { class: 'form-grid' }, equipCard, gemCard)
+      el('div', { class: 'form-grid' }, equipCard, gemCard),
+      el('div', { class: 'obs-list' },
+        renderEquipmentDetailCard(dump),
+        renderSkillsDetailCard(dump),
+        renderPotentialCard(dump),
+        renderSocialSummaryCard(dump)
+      )
     );
   }
 
@@ -720,6 +900,46 @@
           ),
           !state.consoleFlags.test_balances ? el('span', { class: 'meta-text', text: '当前模式未启用 test_balances' }) : null
         )
+      ),
+      el('div', { class: 'action-box action-box-amber' },
+        el('div', { class: 'row-between' },
+          el('h3', { text: '安全测试预设' }),
+          el('span', { class: 'pill pill-amber', text: '复用 Console 命令' })
+        ),
+        el('div', { class: 'form-row' },
+          el('button', {
+            type: 'button', class: 'btn btn-primary',
+            disabled: !(state.consoleFlags.test_balances && state.consoleFlags.catalog_items),
+            text: '备齐 68 级测试环境',
+            onclick: () => {
+              if (!window.confirm('确认执行「备齐 68 级测试环境」？将把等级设为 68、铜钱覆写为 100000，并发放玉珀 ×5 与绝学心得丹 ×10。')) return;
+              run({ action: 'preset_growth_lab' }, '已备齐 68 级测试环境');
+            },
+          })
+        ),
+        !(state.consoleFlags.test_balances && state.consoleFlags.catalog_items)
+          ? el('span', { class: 'meta-text', text: '需要同时开启 test_balances 与 catalog_items 模式' }) : null,
+        el('div', { class: 'stack-6' },
+          el('div', { class: 'meta-text', text: '测试铜钱快捷按钮' }),
+          el('div', { class: 'form-row' }, ...MONEY_SHORTCUTS.map(([label, amount]) =>
+            el('button', {
+              type: 'button', class: 'btn btn-sm', disabled: !state.consoleFlags.test_balances,
+              text: `铜钱 ${label}`,
+              onclick: () => run({ action: 'grant_money_cap', currency: 'gold', amount }, `已设置测试铜钱 ${label}`),
+            })
+          ))
+        ),
+        el('div', { class: 'stack-6' },
+          el('div', { class: 'meta-text', text: '测试银两快捷按钮' }),
+          el('div', { class: 'form-row' }, ...MONEY_SHORTCUTS.map(([label, amount]) =>
+            el('button', {
+              type: 'button', class: 'btn btn-sm', disabled: !state.consoleFlags.test_balances,
+              text: `银两 ${label}`,
+              onclick: () => run({ action: 'grant_money_cap', currency: 'silver', amount }, `已设置测试银两 ${label}`),
+            })
+          ))
+        ),
+        !state.consoleFlags.test_balances ? el('span', { class: 'meta-text', text: '当前模式未启用 test_balances' }) : null
       )
     );
   }
