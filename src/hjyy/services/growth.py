@@ -3,7 +3,7 @@ from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, skill_panel
+from . import equipment, potential, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -24,7 +24,8 @@ def check_tables(tw):
                  'diamond_mode', 'jewel_type_level', 'diamond_compound_setting',
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
-                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items'):
+                 'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items',
+                 'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -191,7 +192,11 @@ def initialize(state, tw):
 def formula_inputs(state, tw):
     """Use the same trusted sources for saved attributes and on-demand panel details."""
     base, attr = state['base'], state['attr']
-    if tw.level_for_exp(base['exp']) != base['level']:
+    if base.get('rebirth_level', 0) > 0:
+        if (base['level'] < 160
+                or base['exp'] < potential.floor_exp(tw, base)):
+            raise TableError('player_exp_level', reason='inconsistent_experience')
+    elif tw.level_for_exp(base['exp']) != base['level']:
         raise TableError('player_exp_level', reason='inconsistent_experience')
     level_key, rebirth_key = school_keys(tw, base)
     # Life-attribute gameplay is disabled. Do not synthesize the nonzero
@@ -199,6 +204,8 @@ def formula_inputs(state, tw):
     inputs = dict(school=base['school'], school_level=level_key, school_rebirth=rebirth_key,
                   level=base['level'], ID1=1, F_NAILI_QG_Value=0, _HP_INPUT=attr['HP'])
     inputs.update(_skill_inputs(tw, base, state['skills']))
+    for key, value in potential.bonuses(state).items():
+        inputs['FREE_ADD_' + key] = value
     for key, value in equipment.bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
     return inputs
@@ -207,6 +214,7 @@ def formula_inputs(state, tw):
 def recalculate(state, tw, *, initial=False):
     """Run in the same detached transaction as inventory, XP and skill edits."""
     base, attr = state['base'], state['attr']
+    potential.sync_points(state, tw)
     values = evaluate(tw, 'player', (*INTEGERS, *STATS), formula_inputs(state, tw))
     full = initial and 0 < attr['HP'] == attr['HP_MAX']
     attr.update({k: int(values[k]) for k in INTEGERS})
