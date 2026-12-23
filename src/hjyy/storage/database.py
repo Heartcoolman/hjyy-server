@@ -10,6 +10,7 @@ from generated.common_pb2 import PropItem
 from hjyy.config import ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.prop_codec import decode, encode
+from hjyy.storage import emails as email_store
 from hjyy.storage.models import Character
 from hjyy.sync.store import Checkpoints
 
@@ -37,6 +38,8 @@ class Database:
             for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql',
                               '004_friends.sql', '005_friend_groups.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
+            self.db.executescript(email_store.SCHEMA)
+            self.db.commit()
         await self._run(init)
 
     async def chat(self, operation, *args):
@@ -51,13 +54,15 @@ class Database:
         return await self._run(lambda: self.checkpoints.load(
             entity, guid, schema, version, defaults, post_restore=post_restore, migrations=migrations))
 
-    async def commit_properties(self, state, operation, change):
+    async def commit_properties(self, state, operation, change, *, extra_commit=None):
         def update_level(db, entity, saved):
             # The selection screen and the property checkpoint share this transaction.
             level = saved['base']['level']
             if db.execute('UPDATE avatars SET level=? WHERE id=? AND remove_ts=0',
                           (level, entity)).rowcount != 1:
                 raise ValueError('Missing active character')
+            if extra_commit is not None:
+                extra_commit(db, entity, saved)
 
         draft = state.fork()
         old_revision = draft.revision

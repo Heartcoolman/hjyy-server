@@ -1,12 +1,15 @@
 """Unified GM service facade supporting live same-process control and offline read-only mode."""
 import asyncio
 from collections.abc import Mapping
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import time
 from typing import Any
 
 from hjyy.config import ROOT
-from hjyy.services import diamonds
+from hjyy.services import diamonds, mail as mail_service
+from hjyy.storage import emails as email_store
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN as EQUIP_WORN
 from hjyy.services.chapter import CURRENT, instances
 from hjyy.services.movement import MoveError
@@ -895,3 +898,116 @@ class GmService:
                 summary = f'合并背包格 {source} → {target}'
             return await self._exec_audited(action=action, line=line, guid=guid, summary=summary)
         raise ValueError(f'不支持的操作: {action}')
+
+    # ---- Wave 2B mail helpers (offline / online delivery, read-only listing) ----
+
+    def _has_live_db(self) -> bool:
+        return (self.app is not None and getattr(self.app, 'db', None) is not None
+                and getattr(self.app.db, 'db', None) is not None)
+
+    def _mail_offline_path(self, db_key: str | None = None) -> Path:
+        path = self._resolve_db_key(db_key)
+        if path is None:
+            path = self._active_db()
+        if path is None:
+            raise ValueError('未指定邮件数据库路径')
+        return Path(path)
+
+    async def send_mail(self, character_id, title, content, reward=None, *,
+                        etype: int = 3, sender: str = '系统管理员', sender_npc: int = 8007,
+                        template_no: int = 0, expire_days: int = 30,
+                        idempotency_key: str | None = None, source: str = 'gm',
+                        db_key: str | None = None) -> dict:
+        """Send a system/mailbox message to an online or offline character.
+
+        Raises ValueError (and records a failed audit entry) when inputs or item
+        IDs are invalid; never fabricates item templates.
+        """
+        t0 = time.monotonic()
+        summary = f'发信给 {str(character_id)[:24]}: {str(title)[:24]}'
+        try:
+            if self._has_live_db() and (db_key is None or db_key == 'active'):
+                detail = await mail_service.send_mail_detail(
+                    self.app, character_id, etype=etype, title=title, content=content,
+                    sender=sender, sender_npc=sender_npc, template_no=template_no,
+                    reward=reward, expire_days=expire_days, source=source,
+                    idempotency_key=idempotency_key)
+                eid, created = detail['eid'], detail['created']
+            else:
+                cat = await self.get_catalog()
+                tw = cat.tw
+                fields = mail_service.prepare_record(
+                    tw, character_id, etype=etype, title=title, content=content,
+                    sender=sender, sender_npc=sender_npc, template_no=template_no,
+                    reward=reward, expire_days=expire_days, source=source,
+                    idempotency_key=idempotency_key)
+                path = self._mail_offline_path(db_key)
+
+                def write_row():
+                    with closing(sqlite3.connect(path, timeout=10.0)) as conn:
+                        conn.row_factory = sqlite3.Row
+                        email_store.ensure_schema(conn)
+                        row, flag = email_store.insert_email(conn, **fields)
+                        return row, flag
+
+                row, created = await asyncio.to_thread(write_row)
+                eid = row['eid']
+            audit = self.audit.record(
+                action='send_mail', target_guid=None, summary=summary,
+                ok=True, elapsed_ms=(time.monotonic() - t0) * 1000, source='gm')
+            return {'ok': True, 'eid': eid, 'created': bool(created), 'audit': audit}
+        except Exception as exc:
+            self.audit.record(
+                action='send_mail', target_guid=None, summary=summary,
+                ok=False, elapsed_ms=(time.monotonic() - t0) * 1000,
+                error=f'{type(exc).__name__}: {exc}', source='gm')
+            if isinstance(exc, ValueError):
+                raise ValueError(str(exc)) from exc
+            raise
+
+    async def list_emails(self, character_id, *, etype: int | None = None,
+                          include_deleted: bool = False, limit: int = 50,
+                          offset: int = 0, db_key: str | None = None) -> list[dict]:
+        """Read-only listing of a character's stored mails (newest first)."""
+        char_hex = mail_service.owner_key(character_id)
+        limit = max(1, min(int(limit), 300))
+        offset = max(0, int(offset))
+        now = int(time.time())
+        if etype is not None and type(etype) is not int:
+            raise ValueError('etype 必须是整数')
+
+        def decorate(rows):
+            out = []
+            for row in rows:
+                item = dict(row)
+                item['is_read'] = bool(item['is_read'])
+                item['is_claimed'] = bool(item['is_claimed'])
+                item['deleted'] = bool(item['deleted'])
+                item['reward'] = email_store.reward_of(row)
+                out.append(item)
+            return out
+
+        if self._has_live_db() and (db_key is None or db_key == 'active'):
+            rows = await self.app.db.chat(
+                lambda conn: email_store.admin_list(
+                    conn, char_hex, etype=etype, include_deleted=include_deleted,
+                    now=now, limit=limit, offset=offset))
+            return decorate(rows)
+
+        path = self._mail_offline_path(db_key)
+        if not path.is_file():
+            return []
+
+        def read_rows():
+            uri = path.resolve().as_uri() + '?mode=ro'
+            with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as conn:
+                conn.row_factory = sqlite3.Row
+                tables = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'character_emails' not in tables:
+                    return []
+                return email_store.admin_list(
+                    conn, char_hex, etype=etype, include_deleted=include_deleted,
+                    now=now, limit=limit, offset=offset)
+
+        return decorate(await asyncio.to_thread(read_rows))
