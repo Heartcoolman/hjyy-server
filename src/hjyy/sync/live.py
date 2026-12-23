@@ -119,12 +119,19 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
                            **{key: Rule(bool, PRIVATE | KEEP) for key in (
                                'finish_enter_trap', 'finish_target_position', 'finish_animation',
                                'finish_open_letter', 'finish_dialog', 'finish_hand_in_npc',
-                               'finish_hand_normal_stuffs')},
+                               'finish_hand_normal_stuffs',
+                               'finish_debate', 'finish_follow_npc', 'finish_pintu')},
+                           'finish_gameplay': Rule(int, PRIVATE | KEEP),
+                           'finish_normal_question': Rule(int, PRIVATE | KEEP),
+                           'after_task_nos': Rule(list, SERVER | KEEP, item=Rule(int, SERVER | KEEP)),
                            'finish_task_event': Rule(int, PRIVATE | KEEP),
+                           # avatar/tasks.Task: need_stuffs_num / normal_stuffs_num are
+                           # CustomMapType OWN_CLIENT|PERSISTENT (flag 10).
                            **{key: Rule(dict, PRIVATE | KEEP, keys=(int,),
                                         item=Rule(int, PRIVATE | KEEP)) for key in (
                                'kill_special_monsters_num', 'normal_monsters_num',
-                               'normal_stuffs_num', 'normal_stuffs_num_need', 'need_collection_stuff_num')},
+                               'normal_stuffs_num', 'normal_stuffs_num_need',
+                               'need_stuffs_num', 'need_collection_stuff_num')},
                        })),
     # TaskService.get_task_state/check_task_finished use numeric keys and a False default.
     'tasks_finish_map': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),

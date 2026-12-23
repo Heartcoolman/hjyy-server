@@ -1,6 +1,7 @@
 """Owner-only TW chapter events, position checks and atomic settlement."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
+import tomllib
 from uuid import uuid4
 
 from generated import common_pb2 as pb
@@ -8,13 +9,15 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
-from . import adventure, chapter_rules as rules, island_story as island, task_materials, task_receiver as side
-from .movement import movement_delivery
-from .tables import TableError, positive, position
+from . import (adventure, chapter_rules as rules, island_story as island,
+               story_engine, task_materials, task_receiver as side)
+from .movement import Limits, MoveError, movement_delivery
+from .tables import TableError, _freeze, position, positive
 
 
 INIT = 2  # avatar/tasks.py, task_service.py:501–519. Not STATE_DONE.
 DOING = 3
+FAILED = 7  # task_const.STATE_FAILED
 TASKS = 'tasks_data'
 CURRENT = 'current_task_id'
 FINISHED = 'tasks_finish_map'
@@ -25,7 +28,81 @@ GLIDER, GLIDER_SCENE = 15259, 15242
 # common/consts/task_const: CLIENT_TASK_EVENT_* and E_OK / E_TASK_*.
 CAN_TAKE, INSERT, MODIFY, DELETE = 7970001, 7970002, 7970003, 7970005
 OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
+CANNOT_ABANDON = 21  # task_const.E_TASK_CANNOT_ABANDON
 INDEPENDENT = {side.NUMBER, *adventure.CHAIN}
+
+
+def _island_segment(number):
+    return island.START <= number <= island.END
+
+
+def _island_chain(tw, school):
+    return island.route(tw, school) if school == island.SCHOOL and school in tw.rows['xinshou_info'] else ()
+
+
+def _prologue_chain(tw, school):
+    if school in tw.rows['xinshou_info']:
+        return rules.route(tw, school)
+    # School 10 (关山) has no xinshou_info row in TW 63.1.1.79; 15250 has no school_no.
+    return ()
+
+
+def _legacy_segment(tw, number):
+    """Strict prologue-74 chain rows and reviewed island rows 15400..15410."""
+    if _island_segment(number):
+        return True
+    row = tw.rows.get('tasks', {}).get(number)
+    return bool(row and row.get('task_type') == 1 and row.get('parallel_universes') == rules.SHIP)
+
+
+def _missing(tw, row, item):
+    """rules.missing with a safe fallback for unreviewed letter panels (e.g. hawk 87300)."""
+    try:
+        return tuple(rules.missing(tw, row, item))
+    except TableError:
+        try:
+            objectives = tuple(rules.requirements(tw, row))
+        except TableError:
+            objectives = ()
+        out = []
+        for key in objectives:
+            if key == rules.LETTER:
+                continue
+            if key in (rules.KILLS, rules.NORMAL):
+                targets = rules.quotas(row, key)
+                if any(item.get(key, {}).get(no, 0) < n for no, n in targets.items()):
+                    out.append(key)
+            elif not item.get(key, -1 if key == rules.NORMAL_Q else False) and not (
+                    key == rules.NORMAL_Q and item.get(key, -1) >= 0):
+                out.append(key)
+        return tuple(out)
+
+
+def _material_targets(tw, row, level):
+    if not (row.get('normal_stuffs_no') or row.get('need_stuffs_no')
+            or row.get('need_collection_stuff_no')):
+        return {}
+    try:
+        return task_materials.requirements(tw, row['no'], max(1, level or 1))
+    except TableError:
+        return {}
+
+
+def _refresh_material_progress(state, tw, tid):
+    item = state[TASKS].get(tid)
+    if not item or not story_engine.is_generic_main(tw, item.get('No')):
+        return ()
+    row = tw.get('tasks', item['No'])
+    if not (row.get('normal_stuffs_no') or row.get('need_stuffs_no')):
+        return ()
+    if not _material_targets(tw, row, state['base'].get('level')):
+        return ()
+    before = {k: item.get(k) for k in rules.DERIVED_MAPS}
+    try:
+        item.update(task_materials.progress(state, tw, tid))
+    except (TableError, FieldError):
+        return ()
+    return tuple(k for k in sorted(rules.DERIVED_MAPS) if before[k] != item.get(k))
 
 
 @dataclass(slots=True)
@@ -151,6 +228,8 @@ def _stage(tw, number):
     """Reject unrelated chapters, other objectives and unreviewed payouts."""
     if island.START <= number <= island.END:
         return island.stage(tw, number)
+    if story_engine.is_generic_main(tw, number):
+        return tw.get('tasks', number)
     row = tw.get('tasks', number)
     if number not in (START, NEXT):
         if row['no'] != number or row.get('parallel_universes') != rules.SHIP:
@@ -173,7 +252,7 @@ def _stage(tw, number):
 
 
 def validate_offer(data, tw):
-    """Only a prefix of the reviewed sequence may be complete; no stale pointers."""
+    """Legacy prefix rules for prologue-74 / 15400..15410; graph rules once on generic main."""
     tasks, done = data[TASKS], data[FINISHED]
     adventure.validate(data, tw)
     if not tasks and not done:
@@ -182,18 +261,62 @@ def validate_offer(data, tw):
             flag is True for flag in done.values()):
         raise FieldError((FINISHED,), 'invalid_history')
     school = data['base']['school']
-    prologue = rules.route(tw, school)
     history = set(done) - INDEPENDENT
-    # Finishing 15250 and arriving in 23 are separate durable boundaries.
-    # Old saves and a disconnect during the movie can have no current task.
-    chain = prologue
-    if len(history) >= len(prologue):
-        chain += island.route(tw, school)
-    if history != set(chain[:len(history)]):
-        raise FieldError((FINISHED,), 'invalid_history')
     if CURRENT in tasks and (tasks[CURRENT] == CURRENT
                              or tasks.get(tasks[CURRENT], {}).get('state') != DOING):
         raise FieldError((TASKS,), 'invalid_tracking')
+
+    generic_mode = rules.END in history
+    prologue = _prologue_chain(tw, school)
+    chain = prologue + (_island_chain(tw, school) if prologue and len(history) >= len(prologue) else ())
+
+    if not generic_mode:
+        # Byte-identical legacy prologue / early island checks.
+        if history != set(chain[:len(history)]):
+            raise FieldError((FINISHED,), 'invalid_history')
+        seen = set()
+        for tid, item in instances(tasks):
+            number = item.get('No')
+            if (item.get('ID') != tid or item.get('state') not in (INIT, DOING)
+                    or number in done or number in seen):
+                raise FieldError((TASKS,), 'invalid_offer')
+            if number == side.NUMBER:
+                side.validate(data, tw, tid)
+            elif number not in adventure.CHAIN:
+                if len(history) >= len(chain) or number != chain[len(history)]:
+                    raise FieldError((TASKS,), 'unexpected_task')
+                row = _stage(tw, number)
+                rules.validate(tw, item, row)
+                if data['base']['level'] < row.get('open_level', 1):
+                    raise FieldError((TASKS,), 'opening_conditions')
+            seen.add(number)
+        if (not seen - INDEPENDENT and history and len(history) not in (len(prologue), len(chain))
+                and history != {START, NEXT}):
+            raise FieldError((FINISHED,), 'missing_successor')
+        return
+
+    # Generic data-driven main story (15250 completed).
+    ship_tasks = {n for n, r in tw.rows['tasks'].items()
+                  if r.get('task_type') == 1 and r.get('parallel_universes') == rules.SHIP}
+    pool = prologue if school in tw.rows['xinshou_info'] else tuple(sorted(
+        n for n, r in tw.rows['tasks'].items()
+        if n in ship_tasks and (not r.get('school_no') or school in r['school_no'])))
+    prologue_pool = set(pool)
+    if school != island.SCHOOL and (history & set(range(island.START, island.END + 1))):
+        raise FieldError((FINISHED,), 'invalid_history')
+    canghai = {n for n in history if _island_segment(n)}
+    if canghai:
+        top = max(canghai)
+        if set(range(island.START, top + 1)) - history:
+            raise FieldError((FINISHED,), 'invalid_history')
+    if not story_engine.justify_history(tw, school, history):
+        raise FieldError((FINISHED,), 'invalid_history')
+    main_nos = {n for n, r in tw.rows['tasks'].items()
+                if r.get('task_type') == 1 and r.get('parallel_universes') != rules.SHIP}
+    if history - main_nos - prologue_pool:
+        raise FieldError((FINISHED,), 'invalid_history')
+    seq = tuple(pool) + _island_chain(tw, school)
+
     seen = set()
     for tid, item in instances(tasks):
         number = item.get('No')
@@ -203,16 +326,25 @@ def validate_offer(data, tw):
         if number == side.NUMBER:
             side.validate(data, tw, tid)
         elif number not in adventure.CHAIN:
-            if len(history) >= len(chain) or number != chain[len(history)]:
-                raise FieldError((TASKS,), 'unexpected_task')
             row = _stage(tw, number)
             rules.validate(tw, item, row)
-            if data['base']['level'] < row.get('open_level', 1):
-                raise FieldError((TASKS,), 'opening_conditions')
+            if row.get('school_no') and school not in row['school_no']:
+                raise FieldError((TASKS,), 'wrong_school')
+            if _legacy_segment(tw, number):
+                if number not in seq or number in history:
+                    raise FieldError((TASKS,), 'unexpected_task')
+                if len(history) < len(seq) and number != seq[len(history)]:
+                    raise FieldError((TASKS,), 'unexpected_task')
+            else:
+                open_level = row.get('open_level') or 1
+                if data['base']['level'] < open_level:
+                    raise FieldError((TASKS,), 'opening_conditions')
+                cands = story_engine.next_candidates(
+                    tw, school, history, level=max(open_level, data['base']['level']), level_cap=None)
+                if number not in cands and not (row.get('pre_task') and set(row['pre_task']) & history):
+                    raise FieldError((TASKS,), 'unexpected_task')
         seen.add(number)
-    if (not seen - INDEPENDENT and history and len(history) not in (len(prologue), len(chain))
-            and history != {START, NEXT}):
-        # The legacy trial stopped after the second trap.
+    if canghai and max(canghai) < island.END and not (seen - INDEPENDENT):
         raise FieldError((FINISHED,), 'missing_successor')
 
 
@@ -326,21 +458,67 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
 
 
 async def begin_locked(world, player):
-    """First successful load, including a save from the two-trap trial. No reward here."""
+    """First successful load and resume of in-progress main story. No reward here."""
     scene = player.actor.body.spaceno
-    if (not world.app.config.auto_chapter or player.pending or scene not in (rules.SHIP, island.SCENE)
+    if (not world.app.config.auto_chapter or player.pending
             or world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME'):
         return
     props = player.actor.properties
     tasks = props.snapshot_root(TASKS, View.OWNER)
     main = [(tid, item) for tid, item in instances(tasks) if item['No'] not in INDEPENDENT]
-    if (props.snapshot_root('attr', View.OWNER)['HP'] <= 0
-            or main and main[0][1]['state'] == DOING and CURRENT in tasks):
+    if props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
         return
     base = props.snapshot_root('base', View.OWNER)
+    done = set(props.snapshot_root(FINISHED, View.OWNER)) - INDEPENDENT
+
+    prologue_done = (set(rules.route(world.tw, base['school']))
+                     if base['school'] in world.tw.rows['xinshou_info'] else set())
+    in_island_prefix = (
+        base['school'] == island.SCHOOL and rules.END in done and island.END not in done
+        and done <= (prologue_done | set(range(island.START, island.END + 1)))
+    )
+    if not in_island_prefix and rules.END in done:
+        # Passive generic resume continues generic main story once 15250 is done.
+        if scene == rules.SHIP:
+            return
+        if (scene == island.SCENE and base['school'] == island.SCHOOL and island.END in done
+                and not any(story_engine.is_generic_main(world.tw, i['No']) and not _island_segment(i['No'])
+                            for _, i in main)):
+            return
+        cap = getattr(world.app.config, 'level_cap', None)
+        has_generic_done = any(story_engine.is_generic_main(world.tw, n) for n in done)
+        if not has_generic_done and main and not any(i['No'] in (15400,) for _, i in main):
+            # Do not override an in-progress non-generic offer.
+            return
+        # Fresh ship-exit landing spot contract (test_prologue.school_arrival):
+        # standing motionless on the exact fetch_space_position landing of a new
+        # school entry keeps tasks_data empty until the player steps off it.
+        # School 6's reviewed scene-23 arrival still starts 15400 via the legacy path below.
+        if not has_generic_done and not (base['school'] == island.SCHOOL and scene == island.SCENE):
+            cands = story_engine.next_candidates(
+                world.tw, base['school'], done, level=base['level'], level_cap=cap)
+            in_entry_scene = False
+            for entry_no in cands:
+                entry = world.tw.get('tasks', entry_no)
+                fscene, fpos = entry.get('fetch_space_no'), entry.get('fetch_space_position')
+                entry_scene = fscene or entry.get('parallel_universes') or entry.get('target_space')
+                if entry_scene == scene:
+                    in_entry_scene = True
+                    if position(fpos) and math.dist(player.actor.body.position, fpos) <= 0.5:
+                        return
+            if not in_entry_scene:
+                return
+        if has_generic_done:
+            return await _resume_generic_locked(
+                world, player, base['school'], done, base['level'], cap, strict_track=True)
+        return await _resume_generic_locked(
+            world, player, base['school'], done, base['level'], cap, strict_track=False)
+    if scene not in (rules.SHIP, island.SCENE):
+        return
     if base['school'] not in world.tw.rows['xinshou_info']:
         return
-    done = set(props.snapshot_root(FINISHED, View.OWNER)) - INDEPENDENT
+    if main and main[0][1]['state'] == DOING and CURRENT in tasks:
+        return
     if scene == island.SCENE:
         if base['school'] != island.SCHOOL or rules.END not in done or island.END in done:
             return
@@ -369,6 +547,84 @@ async def begin_locked(world, player):
     receipt = await world.change_locked(player, uuid4().hex, accept)
     tid = props.snapshot_root(TASKS, View.OWNER)[CURRENT]
     await notify_locked(world, player, receipt, tid, number, INSERT)
+
+
+async def _resume_generic_locked(world, player, school, done, level, cap, *, strict_track=False):
+    """Promote a matching active task or start the frontier candidate. Returns its No."""
+    tw = world.tw
+    props = player.actor.properties
+    tasks = props.snapshot_root(TASKS, View.OWNER)
+    current = tasks.get(CURRENT)
+    if strict_track and current and tasks.get(current, {}).get('state') == DOING:
+        item = tasks[current]
+        if story_engine.is_generic_main(tw, item.get('No')):
+            return item['No']
+    cands = story_engine.next_candidates(tw, school, done, level=level, level_cap=cap)
+    active = [(tid, i) for tid, i in instances(tasks)
+              if i['No'] not in INDEPENDENT and story_engine.is_generic_main(tw, i['No'])]
+    pick_tid = None
+    if strict_track and current and tasks.get(current, {}).get('state') == DOING:
+        item = tasks[current]
+        if item.get('No') not in INDEPENDENT and not story_engine.is_generic_main(tw, item['No']):
+            # An unrelated side/adventure chain is currently tracked; do not override it.
+            return None
+    for n in cands:
+        hits = [(tid, i) for tid, i in active if i['No'] == n and i['state'] in (INIT, DOING)]
+        if hits:
+            pick_tid, pick_item = hits[0]
+            number = n
+            break
+    else:
+        if active and strict_track and any(i['state'] == DOING for _, i in active):
+            return None
+        if not cands:
+            return None
+        number = cands[0]
+        pick_tid = None
+        pick_item = None
+
+    def accept(state):
+        if pick_tid and pick_tid in state[TASKS]:
+            state[TASKS][pick_tid]['state'] = DOING
+            state[TASKS][CURRENT] = pick_tid
+            tid_local = pick_tid
+        else:
+            tid_local = _start(state[TASKS], number)
+        _refresh_material_progress(state, tw, tid_local)
+        return b'chapter'
+
+    receipt = await world.change_locked(player, 'chapter.resume.' + uuid4().hex, accept)
+    tid = props.snapshot_root(TASKS, View.OWNER)[CURRENT]
+    event = INSERT if pick_item is None or pick_item['state'] == INIT else MODIFY
+    if event == INSERT:
+        await notify_locked(world, player, receipt, tid, number, INSERT)
+    else:
+        async with movement_delivery(player.session):
+            await world.flush_owner(player)
+        await world.app.db.delivered(receipt)
+    return number
+
+
+async def advance_generic_locked(world, player):
+    """Explicitly advance/resume generic main story after a reviewed boundary (e.g. 15410).
+
+    Unlike passive begin_locked, this helper may start 15411 on scene 23 after
+    15400..15410 are complete. Returns the active task number or None.
+    """
+    if (not world.app.config.auto_chapter or player.pending
+            or world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME'
+            or player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
+        return None
+    props = player.actor.properties
+    base = props.snapshot_root('base', View.OWNER)
+    done = set(props.snapshot_root(FINISHED, View.OWNER)) - INDEPENDENT
+    if rules.END not in done:
+        return None
+    cap = getattr(world.app.config, 'level_cap', None)
+    result = await _resume_generic_locked(world, player, base['school'], done, base['level'], cap)
+    from . import story_monsters
+    story_monsters.reconcile(world, player)
+    return result
 
 
 async def recover_locked(world, player):
@@ -404,36 +660,95 @@ async def replay_locked(world, player):
 
 def target(tw, player):
     tasks = player.actor.properties.snapshot_root(TASKS, View.OWNER)
+    body = player.actor.body
     for tid, item in sorted(instances(tasks), key=lambda pair: pair[0] != tasks.get(CURRENT)):
         row = tw.get('tasks', item['No'])
         if item['No'] in adventure.CHAIN:
-            if player.actor.body.spaceno != adventure.SCENE:
+            if body.spaceno != adventure.SCENE:
                 continue
             if item['No'] in adventure.COLLECTIONS:
                 return row['collection_stuff_pos'], row['collection_stuff_yaw']
             point = tw.get('spaces.s5.npc', adventure.SERIAL)
             return point['position'], point['orientation']
-        if item['No'] == side.NUMBER and player.actor.body.spaceno == side.SCENE:
+        if item['No'] == side.NUMBER and body.spaceno == side.SCENE:
             if not item.get(rules.DESTINATION):
-                return row['target_position'], player.actor.body.yaw
+                return row['target_position'], body.yaw
             point = tw.get('spaces.s5.npc', side.SERIAL)
             return point['position'], point['orientation']
-        for field in rules.missing(tw, row, item):
-            if field == rules.DIALOG and not row.get('finish_npc_no'):
+        generic = story_engine.is_generic_main(tw, item['No']) and not _island_segment(item['No'])
+        for field in _missing(tw, row, item):
+            if field == rules.DIALOG and not row.get('finish_npc_no') and not generic:
                 continue
             if field in (ENTERED, rules.EVENT, rules.DESTINATION, rules.DIALOG):
-                point, scene = rules.destination(tw, row, field)
-                if player.actor.body.spaceno == scene:
-                    return point, row.get('target_position_yaw', player.actor.body.yaw)
+                try:
+                    point, scene = rules.destination(tw, row, field)
+                    if body.spaceno == scene and rules.in_range(tw, row, field, body.spaceno, point):
+                        return point, row.get('target_position_yaw', body.yaw)
+                except (TableError, KeyError, TypeError):
+                    pass
+            if not generic:
+                continue
+            if field == rules.DIALOG and row.get('finish_npc_no'):
+                pts = story_engine.npc_points(tw, body.spaceno, row['finish_npc_no'])
+                if pts:
+                    return pts[0], body.yaw
+            if field == rules.DEBATE and row.get('ques_npc_no'):
+                pts = story_engine.npc_points(tw, body.spaceno, row['ques_npc_no'])
+                if pts:
+                    return pts[0], body.yaw
+            if field == rules.FOLLOW and position(row.get('follow_npc_position')):
+                if body.spaceno == row.get('follow_npc_scene'):
+                    return row['follow_npc_position'], body.yaw
+            if field in (rules.CUTSCENE, rules.LETTER, rules.PINTU, rules.GAMEPLAY, rules.NORMAL_Q,
+                         rules.DEBATE, rules.FOLLOW, rules.DIALOG):
+                return body.position, body.yaw
     raise ValueError('No task location in this scene')
 
 
-async def _mark(world, player, tid, number, field):
+def _grant_event_items(state, world, item, row):
+    """npcs.get_item_no/get_item_num granted when the player finishes an event NPC objective."""
+    from .task_items import NormalItems, TaskItems
+    no = row.get('event_npc_no')
+    npc = world.tw.rows.get('npcs', {}).get(no) if no else None
+    if not npc or not npc.get('get_item_no'):
+        return
+    nums = npc.get('get_item_num') or tuple(1 for _ in npc['get_item_no'])
+    if len(nums) != len(npc['get_item_no']):
+        return
+    tw = world.tw
+    for ino, qty in zip(npc['get_item_no'], nums):
+        if not positive(ino) or not positive(qty):
+            continue
+        if ino in tw.rows.get('stuff_items', {}):
+            (getattr(world, 'normal_items', None) or NormalItems.load(tw)).grant(state, ino, qty)
+        elif ino in tw.rows.get('task_stuffs', {}):
+            (getattr(world, 'task_items', None) or TaskItems.load(tw)).grant(state, ino, qty)
+
+
+async def _mark(world, player, tid, number, field, *, value=None):
+    generic = story_engine.is_generic_main(world.tw, number) and not _legacy_segment(world.tw, number)
+
     def change(state):
-        state[TASKS][tid][field] = 1 if field == rules.EVENT else True
+        entry = state[TASKS][tid]
+        if value is not None:
+            entry[field] = value
+        elif field in rules._INT_FIELDS:
+            entry[field] = 1
+        else:
+            entry[field] = True
+        if generic:
+            row = world.tw.get('tasks', number)
+            if field == rules.EVENT:
+                _grant_event_items(state, world, entry, row)
+            return b'objective' + ('|' + ','.join(_refresh_material_progress(state, world.tw, tid))).encode()
         return b'objective'
+
     receipt = await world.change_locked(player, uuid4().hex, change)
-    await notify_locked(world, player, receipt, tid, number, MODIFY, keys=(field,),
+    keys = (field,)
+    if generic and isinstance(receipt.result, bytes) and b'|' in receipt.result:
+        extra = receipt.result.split(b'|', 1)[1].decode().split(',')
+        keys = tuple([field] + [k for k in extra if k and k != field])
+    await notify_locked(world, player, receipt, tid, number, MODIFY, keys=keys,
                         client=field != ENTERED)
 
 
@@ -446,11 +761,101 @@ async def check_trap_locked(world, player):
     for tid, item in instances(tasks):
         if item['state'] != DOING or item.get(ENTERED):
             continue
+        if item['No'] in INDEPENDENT:
+            continue
         row = world.tw.get('tasks', item['No'])
         body = player.actor.body
-        if ('target_trap' in row and body.spaceno == row.get('trap_space_no')
-                and _inside(world.tw, row, body.position)):
+        if not row.get('target_trap') or body.spaceno != row.get('trap_space_no'):
+            continue
+        inside = False
+        try:
+            inside = _inside(world.tw, row, body.position)
+        except TableError:
+            inside = False
+        if not inside and story_engine.is_generic_main(world.tw, item['No']) and not _legacy_segment(world.tw, item['No']):
+            inside = story_engine.in_range_generic(world.tw, row, ENTERED, body.spaceno, body.position)
+        if inside:
             await _mark(world, player, tid, item['No'], ENTERED)
+
+
+def _movement_limits(world, dest):
+    tables = getattr(world, 'tables', None)
+    if tables is not None and dest in tables.rows.get('movement', {}):
+        return Limits.from_row(tables.rows['movement'][dest])
+    movement = world.tw.get('move_speed', 1)
+    speeds = [movement[k] for k in ('run', 'swim', 'crash', 'riding_run', 'riding_crash',
+                                    'boat_speed_normal', 'water_crash')
+              if type(movement.get(k)) in (int, float) and movement[k] > 0]
+    burst = getattr(getattr(world, 'limits', None), 'burst', None) or 4.0
+    max_speed = max(speeds) if speeds else 20.0
+    return Limits((-3.4e38,) * 3, (3.4e38,) * 3, max_speed, burst)
+
+
+def _register_scene(world, space):
+    """Ensure world.tables carries a runtime scene/movement entry for flush_owner."""
+    from .catalog_world import POLICY
+    tables = getattr(world, 'tables', None)
+    if tables is None or space in tables.rows.get('scenes', {}):
+        return
+    info = world.tw.get('scene_info', space)
+    enter, leave = 8.0, 11.0
+    try:
+        with POLICY.open('rb') as stream:
+            lab = tomllib.load(stream)
+            enter, leave = float(lab['visibility_enter']), float(lab['visibility_leave'])
+    except Exception:
+        pass
+    scenes = dict(tables.rows['scenes'])
+    movement = dict(tables.rows.get('movement', {}))
+    scenes[space] = _freeze(dict(id=space, map_no=info['map_no'], spawn=info['entrance'],
+                                 yaw=info.get('orientation', 0.0), enter=enter, leave=leave))
+    movement[space] = _freeze(dict(id=space, minimum=(-3.4e38,) * 3, maximum=(3.4e38,) * 3,
+                                   max_speed=_movement_limits(world, space).max_speed,
+                                   burst=_movement_limits(world, space).burst))
+    rows = dict(tables.rows)
+    rows['scenes'], rows['movement'] = _freeze(scenes), _freeze(movement)
+    object.__setattr__(tables, 'rows', _freeze(rows))
+
+
+def _can_transfer(world, player, dest):
+    session = player.session
+    info = world.tw.rows.get('scene_info', {}).get(dest) if positive(dest) else None
+    return bool(
+        info and position(info.get('entrance'))
+        and session.state == 'IN_GAME' and world.players.get(player.actor.guid) is player
+        and dest not in getattr(session, 'missing_maps', ()))
+
+
+async def _teleport_locked(world, player, space, xyz=None, yaw=None, *, reason='task_inst'):
+    """Move the owner's runtime body via Visits._transfer without mutating session.char.spaceno."""
+    session, body = player.session, player.actor.body
+    if space == body.spaceno:
+        if position(xyz) and not player.pending:
+            use_yaw = body.yaw if yaw is None else float(yaw)
+            if not player.travel or abs(use_yaw) > math.tau:
+                use_yaw = body.yaw
+            await world.transform_locked(player, tuple(float(v) for v in xyz), use_yaw, source='chapter')
+        return False
+    if not _can_transfer(world, player, space):
+        return False
+    if position(xyz) and yaw is not None and abs(float(yaw)) <= math.tau:
+        target_xyz, target_yaw = tuple(float(v) for v in xyz), float(yaw)
+    else:
+        t = story_engine.transfer_target(world.tw, {'no': 0, 'parallel_universes': space,
+                                                    'fetch_space_no': space})
+        if not t:
+            return False
+        _, target_xyz, target_yaw = t
+        if position(xyz):
+            target_xyz = tuple(float(v) for v in xyz)
+        if yaw is not None and abs(float(yaw)) <= math.tau:
+            target_yaw = float(yaw)
+    _register_scene(world, space)
+    limits = _movement_limits(world, space)
+    new_body = replace(session.char, spaceno=space, position=target_xyz, yaw=target_yaw)
+    await world.visits._transfer(player, new_body, limits, reason)
+    world.visits.landed(player)
+    return True
 
 
 def on_kill(state, tw, monster_no, *, task_id, scene):
@@ -601,16 +1006,114 @@ def arm_interrupt(player, mode):
     return dict(armed=True, task=item['No'], mode=mode)
 
 
-async def request_locked(world, player, name, value, stuffs=None):
+async def _transfer_to_task_inst_locked(world, player, tid, row):
+    """try_transfer_to_task_inst: move owner into the task's parallel instance scene."""
+    tw, body = world.tw, player.actor.body
+    if not story_engine.is_generic_main(tw, row['no']) or _island_segment(row['no']):
+        return 'unsupported_request'
+    space = (row.get('parallel_universes') or row.get('fetch_space_no')
+             or row.get('task_npc_world') or row.get('target_space'))
+    if not positive(space):
+        return 'invalid_story_destination'
+    target = story_engine.transfer_target(tw, row, space)
+    if not target or target[0] != space:
+        return 'invalid_story_destination'
+    _, xyz, yaw = target
+    moved = await _teleport_locked(world, player, space, xyz, yaw, reason='task_inst')
+    from . import story_monsters
+    story_monsters.reconcile(world, player)
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+    player.session.log('protocol', event='task_inst_transfer', task=row['no'], scene=space, moved=moved)
+    return None
+
+
+async def _abandon_generic_locked(world, player, tid, number, item, row):
+    """abandon_task: reset progress on the same instance when init_cancel == 1."""
+    session = player.session
+    if not story_engine.is_generic_main(world.tw, number) or _island_segment(number):
+        return 'unsupported_request'
+    if row.get('init_cancel') != 1 or item['state'] not in (DOING, FAILED):
+        await session.reply('abandon_task_back', False, CANNOT_ABANDON, {'task_no': number}, False)
+        return 'cannot_abandon'
+
+    def reset(state):
+        state[TASKS][tid] = {'ID': tid, 'No': number, 'state': DOING}
+        state[TASKS][CURRENT] = tid
+        _refresh_material_progress(state, world.tw, tid)
+        return b'abandoned'
+
+    receipt = await world.change_locked(player, 'chapter.abandon.' + tid + '.' + uuid4().hex, reset)
+    from . import story_monsters
+    story_monsters.reconcile(world, player)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        await session.reply('task_event_from_server', tid, {'task_no': number}, MODIFY, [])
+        await session.reply('abandon_task_back', True, OK, {'task_no': number}, False)
+    await world.app.db.delivered(receipt)
+    return None
+
+
+async def _generic_hand_in_locked(world, player, name, tid, number, row, item, stuffs):
+    tw, body = world.tw, player.actor.body
+    if not row.get('receiver_id') or not _material_targets(tw, row, props_level(player)):
+        return 'unsupported_request'
+    snapshot = player.actor.properties.snapshot(View.OWNER)
+
+    def try_submit(state):
+        return task_materials.hand_in(state, tw, tid, stuffs, scene=body.spaceno, npc_no=row['receiver_id'])
+
+    pre = try_submit(snapshot)
+    if pre:
+        return await _failure(player.session, name, tid, number, pre if isinstance(pre, int) else task_materials.BAD_ITEMS)
+
+    def submit(state):
+        if task_materials.hand_in(state, tw, tid, stuffs, scene=body.spaceno, npc_no=row['receiver_id']):
+            raise FieldError((TASKS,), 'hand_in_conflict')
+        _refresh_material_progress(state, tw, tid)
+        return b'hand_in'
+
+    receipt = await world.change_locked(player, 'chapter.hand.' + tid + '.' + uuid4().hex, submit)
+    keys = [rules.HAND_IN]
+    if row.get('normal_stuffs_no'):
+        keys.append(rules.NORMAL_HAND)
+    keys.extend(('normal_stuffs_num', 'need_stuffs_num'))
+    await notify_locked(world, player, receipt, tid, number, MODIFY, client=True, keys=tuple(dict.fromkeys(keys)))
+    return None
+
+
+def props_level(player):
+    return player.actor.properties.snapshot_root('base', View.OWNER)['level']
+
+
+def _near_receiver(tw, row, body):
+    if body.spaceno != row.get('receiver_space_id'):
+        return False
+    pts = story_engine.npc_points(tw, body.spaceno, row.get('receiver_id'))
+    if pts:
+        return any(math.dist(body.position, p) <= max(rules.NPC_RADIUS, story_engine._find_radius(tw))
+                   for p in pts)
+    return True
+
+
+async def request_locked(world, player, name, value, stuffs=None, *extra):
     """Validate ownership, current map, active objective and location before any write."""
     session, body, tw = player.session, player.actor.body, world.tw
     tid = instance_key(value)
     props = player.actor.properties
-    item = props.snapshot_root(TASKS, View.OWNER).get(tid)
+    item = props.snapshot_root(TASKS, View.OWNER).get(tid) if tid else None
     if not item:
         return 'no_owner_task'
     number = item['No']
     fetching = name == 'fetch_task'
+
+    if name == 'try_transfer_to_task_inst':
+        if item['state'] != DOING or props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
+            return 'state_error'
+        return await _transfer_to_task_inst_locked(world, player, tid, tw.get('tasks', number))
+    if name == 'abandon_task':
+        return await _abandon_generic_locked(world, player, tid, number, item, tw.get('tasks', number))
+
     if item['state'] != (INIT if fetching else DOING) or props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
         return await _failure(session, name, tid, number, STATE_ERROR)
     if number == side.NUMBER:
@@ -618,43 +1121,126 @@ async def request_locked(world, player, name, value, stuffs=None):
     if number in adventure.CHAIN:
         return await adventure.request_locked(world, player, name, tid, item)
     row = _stage(tw, number)
-    if body.spaceno != row['parallel_universes']:
+    legacy_ship = row.get('parallel_universes') == rules.SHIP
+    legacy_island = _island_segment(number)
+    strict_legacy = legacy_ship or legacy_island
+    base = props.snapshot_root('base', View.OWNER)
+    school = base['school']
+    if strict_legacy and body.spaceno != row['parallel_universes']:
         return 'wrong_scene'
-    if body.spaceno == island.SCENE and (
-            not world.app.config.auto_chapter
-            or props.snapshot_root('base', View.OWNER)['school'] != island.SCHOOL):
+    if legacy_island and body.spaceno == island.SCENE and (
+            not world.app.config.auto_chapter or school != island.SCHOOL):
         return 'wrong_school'
-    pending = tuple(rules.missing(tw, row, item))
+    if not strict_legacy and row.get('school_no') and school not in row['school_no']:
+        return 'wrong_school'
+    pending = _missing(tw, row, item)
+    level = base['level']
+    mat_targets = {} if strict_legacy else _material_targets(tw, row, level)
+
     if name in rules.REQUESTS:
         key = rules.REQUESTS[name]
         if key not in pending:
-            return await _failure(session, name, tid, number, 15 if item.get(key) else STATE_ERROR)
-        if body.spaceno == island.SCENE and key != pending[0]:
+            code = 15 if (item.get(key) or (key == rules.NORMAL_Q and item.get(key, -1) >= 0)) else STATE_ERROR
+            return await _failure(session, name, tid, number, code)
+        if strict_legacy and body.spaceno == island.SCENE and key != pending[0]:
             return await _failure(session, name, tid, number, rules.REQUIRED[pending[0]])
-        # Task 15402 opens a letter and then a monologue, both without an NPC.
-        reading = (body.spaceno == island.SCENE and row.get('letter_no')
-                   and not row.get('finish_npc_no') and key in (rules.LETTER, rules.DIALOG))
-        if key == rules.CUTSCENE:
-            if len(pending) != 1:
-                return 'premature_animation'
-        elif player.air.active or (not reading and not rules.in_range(tw, row, key, body.spaceno, body.position)):
-            return await _failure(session, name, tid, number, 18 if key == rules.EVENT else 26)
-        await _mark(world, player, tid, number, key)
-        return
+
+        if key == rules.DEBATE:
+            task_nos = stuffs if isinstance(stuffs, (list, tuple)) else []
+            after_nos = extra[1] if len(extra) > 1 else []
+            if not isinstance(stuffs, (list, tuple)):
+                return await _failure(session, name, tid, number, rules.REQUIRED[rules.DEBATE])
+            ok, chosen = story_engine.debate_choice(
+                tw, row.get('ques_argue_no'), list(task_nos),
+                list(after_nos) if isinstance(after_nos, (list, tuple)) else [])
+            if not ok:
+                await _failure(session, name, tid, number, rules.REQUIRED[rules.DEBATE])
+                return 'debate_branch'
+            if not strict_legacy and player.air.active:
+                return 'task_conditions'
+            if not strict_legacy and not rules.in_range(tw, row, key, body.spaceno, body.position):
+                return await _failure(session, name, tid, number, rules.REQUIRED[rules.DEBATE])
+
+            def mark_debate(state):
+                entry = state[TASKS][tid]
+                entry[rules.DEBATE] = True
+                entry[rules.AFTER_TASKS] = list(chosen)
+                return b'debate'
+
+            receipt = await world.change_locked(player, 'chapter.debate.' + tid + '.' + uuid4().hex, mark_debate)
+            await notify_locked(world, player, receipt, tid, number, MODIFY, keys=(rules.DEBATE,),
+                                client=True)
+            return None
+
+        if strict_legacy:
+            # Task 15402 opens a letter and then a monologue, both without an NPC.
+            reading = (body.spaceno == island.SCENE and row.get('letter_no')
+                       and not row.get('finish_npc_no') and key in (rules.LETTER, rules.DIALOG))
+            if key == rules.CUTSCENE:
+                if len(pending) != 1:
+                    return 'premature_animation'
+            elif player.air.active or (not reading and not rules.in_range(tw, row, key, body.spaceno, body.position)):
+                return await _failure(session, name, tid, number, 18 if key == rules.EVENT else rules.REQUIRED.get(key, 26))
+        else:
+            if player.air.active:
+                return 'task_conditions'
+            if key == rules.GAMEPLAY:
+                allowed = row.get('task_play_finish') or ()
+                if allowed and (type(stuffs) is not int or stuffs not in allowed):
+                    return await _failure(session, name, tid, number, rules.REQUIRED[rules.GAMEPLAY])
+            elif key == rules.NORMAL_Q:
+                if type(stuffs) not in (int, float) or not 0 <= stuffs <= 1:
+                    return await _failure(session, name, tid, number, rules.REQUIRED[rules.NORMAL_Q])
+            elif key in (rules.PINTU, rules.CUTSCENE):
+                pass
+            elif key == rules.LETTER and not row.get('finish_npc_no'):
+                allowed = story_engine._allowed_scenes(row, row.get('task_npc_world'))
+                if allowed and body.spaceno not in allowed:
+                    return await _failure(session, name, tid, number, rules.REQUIRED[rules.LETTER])
+            elif not rules.in_range(tw, row, key, body.spaceno, body.position):
+                return await _failure(session, name, tid, number, rules.REQUIRED.get(key, 26))
+        value_arg = 1 if key == rules.NORMAL_Q else (1 if key == rules.GAMEPLAY else None)
+        await _mark(world, player, tid, number, key, value=value_arg)
+        return None
+
+    if not fetching and name == side.HAND_IN:
+        if rules.HAND_IN in pending:
+            if strict_legacy:
+                return 'unsupported_request'
+            if not _near_receiver(tw, row, body):
+                return await _failure(session, name, tid, number, task_materials.NPC)
+            return await _generic_hand_in_locked(world, player, name, tid, number, row, item, stuffs)
+        return await _failure(session, name, tid, number, 15 if item.get(rules.HAND_IN) else STATE_ERROR)
+
     if not fetching and name != 'finish_task':
         return 'unsupported_request'
     if not fetching and pending:
         if pending == (rules.CUTSCENE,):
             await session.reply('task_play_finish_animation', {'task_no': number})
-            return
-        return await _failure(session, name, tid, number, rules.REQUIRED[pending[0]])
+            return None
+        return await _failure(session, name, tid, number, rules.REQUIRED.get(pending[0], STATE_ERROR))
+    if not fetching and mat_targets:
+        snapshot = props.snapshot(View.OWNER)
+        err = task_materials.check(snapshot, tw, tid)
+        if err:
+            return await _failure(session, name, tid, number, err)
 
-    destination = None if fetching else row.get('finish_space_position')
-    if destination is not None:
-        if not position(destination) or row.get('finish_space_no') != body.spaceno:
-            return 'invalid_story_destination'
-        if player.travel:
-            player.travel.limits.destination(destination, body.yaw)
+    destination = None
+    ft_target = None
+    if not fetching:
+        if strict_legacy:
+            destination = row.get('finish_space_position')
+            if destination is not None:
+                if not position(destination) or row.get('finish_space_no') != body.spaceno:
+                    return 'invalid_story_destination'
+                if player.travel:
+                    player.travel.limits.destination(destination, body.yaw)
+        else:
+            ft_target = story_engine.finish_transfer_target(tw, row)
+            if ft_target and ft_target[0] in tw.rows.get('scene_info', {}):
+                destination = ft_target[1] if position(ft_target[1]) else None
+            else:
+                ft_target = None
 
     interrupt = None
     if not fetching and session.chapter_interrupt and session.chapter_interrupt[0] == tid:
@@ -667,23 +1253,53 @@ async def request_locked(world, player, name, value, stuffs=None):
             tasks[tid]['state'] = DOING
             if world.app.config.auto_chapter:
                 tasks[CURRENT] = tid
+            if not strict_legacy:
+                _refresh_material_progress(state, tw, tid)
             return b'accepted'
+        if mat_targets:
+            if task_materials.settle(state, tw, tid):
+                raise FieldError((TASKS,), 'hand_in_conflict')
         rules.award(state, world, row)
+        after_tasks = list(tasks[tid].get(rules.AFTER_TASKS) or ())
         state[FINISHED][number] = True
         del tasks[tid]
         tracked = tasks.get(CURRENT)
         if tracked == tid:
             tasks.pop(CURRENT)
-        if world.app.config.auto_chapter:
-            route = island.route if body.spaceno == island.SCENE else rules.route
-            chain = route(tw, state['base']['school'])
-            index = chain.index(number) + 1
-            if index < len(chain):
-                _start(tasks, chain[index])
-            if tracked in tasks:
-                tasks[CURRENT] = tracked
-        elif number == START:
-            _offer(tasks, NEXT)
+        if strict_legacy:
+            if world.app.config.auto_chapter:
+                route = island.route if legacy_island else rules.route
+                chain = route(tw, state['base']['school'])
+                index = chain.index(number) + 1
+                if index < len(chain):
+                    _start(tasks, chain[index])
+                if tracked in tasks:
+                    tasks[CURRENT] = tracked
+            elif number == START:
+                _offer(tasks, NEXT)
+        elif world.app.config.auto_chapter:
+            cap = getattr(world.app.config, 'level_cap', None)
+            done_now = set(state[FINISHED]) - INDEPENDENT
+            cands = []
+            if after_tasks:
+                cands = story_engine.next_candidates(
+                    tw, state['base']['school'], done_now, chosen_next=after_tasks,
+                    level=state['base']['level'], level_cap=cap)
+            if not cands:
+                cands = story_engine.next_candidates(
+                    tw, state['base']['school'], done_now, current_row=row,
+                    level=state['base']['level'], level_cap=cap)
+            if not cands:
+                cands = story_engine.next_candidates(
+                    tw, state['base']['school'], done_now,
+                    level=state['base']['level'], level_cap=cap)
+            if cands:
+                _start(tasks, cands[0])
+            elif CURRENT not in tasks:
+                for key_t, act in instances(tasks):
+                    if act.get('state') == DOING and key_t not in INDEPENDENT:
+                        tasks[CURRENT] = key_t
+                        break
         if interrupt == 'rollback':
             raise SettlementInterrupted()
         return b'finished'
@@ -694,17 +1310,33 @@ async def request_locked(world, player, name, value, stuffs=None):
         session.log('protocol', event='chapter_rollback', template=number, revision=props.revision)
         raise
     except FieldError as exc:
-        if exc.reason not in ('bag_full', 'over_limit'):
+        if exc.reason not in ('bag_full', 'over_limit', 'hand_in_conflict'):
             raise
         await _failure(session, name, tid, number, 119)
         return 'reward_capacity'
-    if destination is not None:
-        await world.transform_locked(player, destination, body.yaw, source='chapter')
     if interrupt == 'lost':
         session.log('protocol', event='chapter_notification_lost', template=number, revision=receipt.revision)
         raise SettlementInterrupted()
+
+    if not strict_legacy and destination is not None and not player.pending:
+        if ft_target and ft_target[0] != player.actor.body.spaceno:
+            await _teleport_locked(world, player, ft_target[0], ft_target[1], ft_target[2], reason='task_finish')
+        elif player.travel:
+            try:
+                player.travel.limits.destination(destination, body.yaw)
+                await world.transform_locked(player, destination, body.yaw, source='chapter')
+            except MoveError:
+                pass
+    elif strict_legacy and destination is not None:
+        await world.transform_locked(player, destination, body.yaw, source='chapter')
+
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
+    if not fetching and not strict_legacy and number != island.END:
+        from . import story_monsters
+        story_monsters.reconcile(world, player)
+        async with movement_delivery(session):
+            await world.flush_owner(player)
     if not fetching and number == rules.END and world.app.config.auto_chapter:
         if session.chapter_recovered:
             await world.visits.leave_ship(player)

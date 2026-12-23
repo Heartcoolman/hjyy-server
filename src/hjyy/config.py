@@ -30,6 +30,7 @@ class Config:
     chat_tariff: bool = False
     catalog_items: bool = False
     auto_chapter: bool = False
+    level_cap: int | None = None
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
     tick_seconds: float = 0.1
@@ -41,6 +42,8 @@ class Config:
             raise ValueError('Invalid framework switches')
         if self.auto_chapter and not self.catalog_items:
             raise ValueError('Automatic chapters require a TW catalog')
+        if self.level_cap is not None and (type(self.level_cap) is not int or self.level_cap <= 0):
+            raise ValueError('level_cap must be a positive integer or None')
         if (self.share_avatars or self.travel_checks or self.chat_tariff
                 or self.catalog_items) and not self.framework:
             raise ValueError('World features require the world framework')
