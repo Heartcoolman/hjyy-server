@@ -259,7 +259,7 @@ def validate_live(data, schema=LIVE):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
     potential_fields = (
-        'diamond', 'free_diamond', 'total_potential_point', 'potential_point',
+        'total_potential_point', 'potential_point',
         'potential_plan', 'open_potential_plan', 'used_potential_plan',
         'last_potential_plan', 'wash_time', 'exp_potential',
     )
