@@ -3,7 +3,7 @@ from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, potential, skill_panel
+from . import equipment, potential, secret_book, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -25,7 +25,11 @@ def check_tables(tw):
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
                  'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items',
-                 'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level'):
+                 'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level',
+                 'secret_book', 'secret_book_enhance', 'secret_book_enhance_level_limit',
+                 'secret_book_level_stuff', 'secret_book_money', 'secret_book_yueli',
+                 'secret_book_star', 'secret_book_group', 'secret_book_plan_config',
+                 'secret_book_lock', 'secret_book_piece_points', 'secret_book_exp'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -208,6 +212,9 @@ def formula_inputs(state, tw):
         inputs['FREE_ADD_' + key] = value
     for key, value in equipment.bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
+    for key, value in secret_book.bonuses(state, tw).items():
+        if key in secret_book.BOOK_FIELDS:
+            inputs['BOOK_' + key] = value
     return inputs
 
 
