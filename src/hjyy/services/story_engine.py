@@ -127,11 +127,15 @@ def _walk_debate(tw, ques_argue_no):
     return branches, afters
 
 
+def _debate_options(tw, ques_argue_no):
+    if not positive(ques_argue_no):
+        return set(), {}
+    return _cached(tw, 'debate', ques_argue_no, lambda: _walk_debate(tw, ques_argue_no))
+
+
 def valid_debate_branches(tw, ques_argue_no) -> set[tuple[int, ...]]:
     """所有合法终结分支的 task_nos 元组集合（'-1' 终结规范化为 ()）。"""
-    if not positive(ques_argue_no):
-        return set()
-    branches, _ = _cached(tw, 'debate', ques_argue_no, lambda: _walk_debate(tw, ques_argue_no))
+    branches, _ = _debate_options(tw, ques_argue_no)
     return set(branches)
 
 
@@ -141,7 +145,7 @@ def debate_choice(tw, ques_argue_no, task_nos, after_task_nos):
     Returns (ok, chosen_next_ids). For a '-1'/no-branch ending, chosen_next_ids
     is [] so settlement falls back to row['post_task'].
     """
-    branches, afters = _walk_debate(tw, ques_argue_no)
+    branches, afters = _debate_options(tw, ques_argue_no)
     if not branches:
         return False, []
     t_list = list(task_nos or [])

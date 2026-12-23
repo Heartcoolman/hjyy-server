@@ -162,10 +162,10 @@ def reconcile(world, player):
             if occ >= quotas.get(no, 0) - progress.get(no, 0):
                 continue
             key = (tid, no) if occ == 0 else (tid, no, occ)
-            desired[key] = (no, xyz, yaw, duration)
+            desired[key] = (row, no, xyz, yaw, duration)
     view.expired_monsters.intersection_update(desired)
     current = view.private_monsters
-    for key, (no, xyz, yaw, duration) in desired.items():
+    for key, (row, no, xyz, yaw, duration) in desired.items():
         if key in current or key in view.expired_monsters:
             continue
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
