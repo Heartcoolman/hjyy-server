@@ -5,12 +5,12 @@ from typing import NamedTuple
 from hjyy.sync.battle import PUBLIC_COUNTERS
 from hjyy.sync.growth import STATS
 from .formula import evaluate
-from .tables import TableError
+from .tables import TableError, positive
 
 _LOG = logging.getLogger(__name__)
 _RATE_KEYS = ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'M_DMG_RATE_UP',
               'P_DMG_RATE_UP', 'BEHEAL_RATE_UP', 'boss_dmg_re_rate',
-              'boss_dmg_increase_rate')
+              'boss_dmg_increase_rate', 'rate_re_final_no_gp', 'REDUCE_GP_DAMAGE')
 _TS_BASE = 1561910400  # common/consts/buff_consts.TS_BASE
 # scene_info.entre_add_buff on the two reviewed maps. Both are hidden
 # (buff_service.is_show:200 compares show with buff_consts.BUFF_SHOW=1).
@@ -106,6 +106,92 @@ def purge_control(effects):
     return {no: fx for no, fx in effects.items()
             if not ((fx.row.get('control') or fx.row.get('fb_skill') or fx.row.get('fb_move'))
                     and fx.row.get('No') not in _ENTRY)}
+
+
+def _number(value):
+    return value if (type(value) in (int, float) and not isinstance(value, bool)
+                     and value > 0) else 0
+
+
+def init_shields(effects, attrs, shields, gp_shields):
+    """Create remaining shield pools for newly active buffs and prune stale ones."""
+    for no in list(shields):
+        if no not in effects:
+            del shields[no]
+    for no in list(gp_shields):
+        if no not in effects:
+            del gp_shields[no]
+    hp_max = _number(attrs.get('HP_MAX'))
+    for no, effect in effects.items():
+        row = effect.row
+        if no not in shields:
+            total = (_number(row.get('hp_shield'))
+                     + (_number(row.get('hp_per_shield'))
+                        + _number(row.get('self_hp_per_shield'))) * hp_max)
+            if total > 0:
+                shields[no] = total
+        if no not in gp_shields:
+            gp = _number(row.get('GP_shield'))
+            if gp > 0:
+                gp_shields[no] = gp
+
+
+def pending_shields(effects, shields, gp_shields):
+    """Whether effects contain shield pools that still need synchronization."""
+    if any(no not in effects for no in shields):
+        return True
+    if any(no not in effects for no in gp_shields):
+        return True
+    for no, effect in effects.items():
+        row = effect.row
+        if no not in shields and (_number(row.get('hp_shield'))
+                                  or _number(row.get('hp_per_shield'))
+                                  or _number(row.get('self_hp_per_shield'))):
+            return True
+        if no not in gp_shields and _number(row.get('GP_shield')):
+            return True
+    return False
+
+
+def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True):
+    """Absorb damage with HP shields, break depleted buffs, return overflow."""
+    remaining = amount if amount and amount > 0 else 0
+    broken = []
+    if remaining <= 0:
+        return remaining, broken
+    for no in list(shields):
+        if remaining <= 0:
+            break
+        if no not in effects:
+            del shields[no]
+            continue
+        value = shields.get(no, 0)
+        if value <= 0:
+            del shields[no]
+            continue
+        if remaining < value:
+            shields[no] = value - remaining
+            remaining = 0
+            break
+        remaining -= value
+        del shields[no]
+        effect = effects.pop(no, None)
+        broken.append(no)
+        if effect is None:
+            continue
+        row = effect.row
+        ids = row.get('shield_break_buff_id') or ()
+        if type(ids) not in (tuple, list):
+            ids = (ids,)
+        times = row.get('shield_break_buff_time') or ()
+        if type(times) not in (tuple, list):
+            times = (times,)
+        for index, number in enumerate(ids):
+            if not positive(number):
+                continue
+            duration = times[index] if index < len(times) else None
+            apply(effects, tw, number, now, scene, duration=duration, battle=battle)
+    return remaining, broken
 
 
 def has(effects, key):

@@ -135,6 +135,8 @@ class Monster:
     last_step: float = 0
     next_attack: float = 0
     sequence: int = 0
+    taunt_by: int | None = None
+    taunt_until: float = 0.0
 
     def public(self):
         return dict(attr={k: self.attrs[k] for k in ('HP', 'HP_MAX')},
@@ -171,7 +173,8 @@ class Monster:
 
     def _eligible(self, player):
         if (not player or player.pending or player.combat.dead
-                or player.actor.body.spaceno != self.point.scene):
+                or player.actor.body.spaceno != self.point.scene
+                or buffs.has(player.combat.effects, 'invisible_self')):
             return False
         pos = player.actor.body.position
         row = self.point.template
@@ -189,11 +192,23 @@ class Monster:
         for guid in list(self.hate):
             if not self._eligible(world.players.get(guid)):
                 del self.hate[guid]
-        if self.hate:
-            leader = world.players[max(self.hate, key=self.hate.get)]
-            self.target = leader.actor.entity.wire_id
-        elif self.target:
-            self.target, self.returning = b'', True
+        leader = None
+        if self.taunt_by is not None:
+            taunter = world.players.get(self.taunt_by)
+            if now < self.taunt_until and self._eligible(taunter):
+                leader = taunter
+                self.hate.setdefault(taunter.actor.guid,
+                                     max(self.hate.values(), default=0) + 1)
+                self.target = taunter.actor.entity.wire_id
+            else:
+                self.taunt_by = None
+                self.taunt_until = 0.0
+        if leader is None:
+            if self.hate:
+                leader = world.players[max(self.hate, key=self.hate.get)]
+                self.target = leader.actor.entity.wire_id
+            elif self.target:
+                self.target, self.returning = b'', True
         if before != self.target or changed:
             self.publish(actor)
         elapsed = max(now - self.last_step, 0)
@@ -206,7 +221,7 @@ class Monster:
                 self.effects.clear()
                 self.publish(actor)
             return False
-        if not self.target or not self.point.attack:
+        if not self.target or not self.point.attack or leader is None:
             return False
         _, point, radius, _ = self.point.attack
         destination = leader.actor.body.position

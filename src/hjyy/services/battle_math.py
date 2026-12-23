@@ -82,6 +82,10 @@ class Hit:
     heal: bool
 
 
+def _rate(value):
+    return value if (type(value) in (int, float) and not isinstance(value, bool)) else 0
+
+
 def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
               random_float=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
@@ -96,9 +100,15 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
         for key, value in row.items():
             if key.startswith('SKILL_') or key == 'atk_type':
                 leaves[prefix + key] = value
+    ratio = 1 + (_rate(skill.get('boss_damage_rate')) if boss else 0)
+    if boss:
+        ratio += _rate(attacker.get('boss_dmg_increase_rate'))
+        ratio *= max(0.0, 1.0 - _rate(victim.get('boss_dmg_re_rate')))
+    if kind == 'monster' and _rate(victim.get('GP')) <= 0:
+        ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
                   level=attacker['level'], IS_PVE=1, FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
-                  DAMAGE_FINAL_RATIO=1 + (skill.get('boss_damage_rate', 0) if boss else 0),
+                  DAMAGE_FINAL_RATIO=ratio,
                   MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])
 
     if kind == 'player':
@@ -123,9 +133,15 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
         result = run('IS_CRI', 'IS_BLOCK', 'DAMAGE_FINAL')
         return Hit(int(result['DAMAGE_FINAL']), bool(result['IS_CRI']), bool(result['IS_BLOCK']), False)
     if skill.get('type') == 6:
+        # HEAL_HP already carries a generic BB.BEHEAL_RATE_UP leaf; apply the
+        # victim's assembled rate explicitly without double counting.
+        beheal = _rate(victim.get('BEHEAL_RATE_UP'))
+        leaves['BB.BEHEAL_RATE_UP'] = 0
         crit = run('IS_HEAL_CRI')['IS_HEAL_CRI']
         leaves['IS_HEAL_CRI'] = crit
-        return Hit(int(run('HEAL_HP')['HEAL_HP']), bool(crit), False, True)
+        raw = run('HEAL_HP')['HEAL_HP']
+        amount = max(0, int(raw * max(0.0, 1.0 + beheal)))
+        return Hit(amount, bool(crit), False, True)
     coefficients = elements(tw, attacker, growth)
     if coefficients is None:
         # formula_player 3270: PRO_DMG + DIR_DMG + SKILL_EXTRA_DMG. Keep the
