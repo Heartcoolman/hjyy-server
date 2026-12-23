@@ -1,6 +1,14 @@
 # 台服补充表的来源和复建
 
-台服 `63.1.1.79` 的主包有 73 张表，另有 36 组、167 张补充表。合入 [M2 扩展表](tw_m2_contracts.md) 的 23 张表并去除重复的 `move_speed` 后，共 262 张。用 `python3 -B scripts/verify_tw_tables.py --extra --m2` 校验完整目录。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
+台服 `63.1.1.79` 的主包有 73 张表，另有 39 组、192 张补充表。合入 [M2 扩展表](tw_m2_contracts.md) 的 23 张表并去除重复的 `move_speed` 后，共 287 张。用 `python3 -B scripts/verify_tw_tables.py --extra --m2` 校验完整目录。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
+
+## 装备成长、邮件与副本
+
+以下三组只使用 `bin_table`，主键均为整数。锁定清单中的来源、行列数和主键类型可用 `python3 -B scripts/prepare_tw_supplements.py --check` 对照原始索引核验。
+
+- `tw-typed-equip-growth` 含装备继承、合成、升阶、升级、套装和特技配置，共 7 张表、5,675 行。
+- `tw-typed-mail` 含系统、副本和交易邮件模板，共 3 张表、183 行。
+- `tw-typed-dungeon-69` 含 6 张副本配置表及场景 2040、2041、2050 各自的怪物、人物和陷阱表，共 15 张表、585 行。
 
 ## 成长与战斗补充
 
