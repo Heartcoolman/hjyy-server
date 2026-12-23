@@ -43,15 +43,30 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=31, tables=101, rows=134470,
-                                      bytes=51824632, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=34, tables=120, rows=142052,
+                                      bytes=53767074, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 101)
+        self.assertEqual(len(rows), 73 + 120)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
                 self.assertEqual(len(rows[name]), info['row_count'])
+
+    def test_secret_book_and_jingmai_sources_in_full_catalog(self):
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
+        self.assertEqual(len(rows), 215)
+        for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
+            for name in self.lock[folder.name]:
+                self.assertEqual(rows.entries[name].source, 'bin_table')
+        for name in ('jingmai_data', 'jingmai_graph'):
+            self.assertEqual(rows.entries[name].path.parent.parent, tw_export.M2DE)
+        entry = rows.entries['secret_book_exp']
+        self.assertEqual(entry.path.parent.parent, tw_export.SECRET_BOOK_EXP)
+        self.assertEqual(entry.source, 'pyc_static:columns_index_table')
+        self.assertEqual((entry.key_type, entry.rows, entry.col_count), ('int', 5, 50))
+        self.assertEqual(rows['secret_book_exp'][1]['exp_1'], 1000)
+        self.assertEqual(rows['jingmai_lvup_effect']['10001_0_1']['xuewei_id'], 10001)
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)

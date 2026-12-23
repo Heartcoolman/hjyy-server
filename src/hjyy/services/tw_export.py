@@ -44,6 +44,9 @@ MIWEN_SCENE = ROOT / 'runtime/HJYY-Dev/tw-typed-miwen-scene'
 JUEXUE_ITEMS = ROOT / 'runtime/HJYY-Dev/tw-typed-juexue-items'
 CANGHAI = ROOT / 'runtime/HJYY-Dev/tw-typed-canghai'
 POTENTIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-potential'
+SECRET_BOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-secret-book'
+SECRET_BOOK_EXP = ROOT / 'runtime/HJYY-Dev/tw-typed-secret-book-exp'
+JINGMAI = ROOT / 'runtime/HJYY-Dev/tw-typed-jingmai'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -66,10 +69,13 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                MIWEN_SCENE: 1,
                JUEXUE_ITEMS: 1,
                CANGHAI: 5,
-               POTENTIAL: 4}
+               POTENTIAL: 4,
+               SECRET_BOOK: 11, SECRET_BOOK_EXP: 1,
+               JINGMAI: 7}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
-               STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',)}
-SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table'}
+               STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',)}
+SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
+                  (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*')
