@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from hjyy.entities.base import Entity
 from hjyy.services import battle_effects, battle_fields, growth, equipment
-from hjyy.services.battle_math import monster_attrs
+from hjyy.services.battle_math import Hit, monster_attrs
 from hjyy.services.combat import Cast, Combat
 from hjyy.services.tw_data import TwData
 from hjyy.sync.schema import View
@@ -247,9 +247,13 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
                                 now + 1000.0)
                     target = b''
                 if row.get('center') == 2 and row['no'] not in placeholders:
-                    party = tuple(row.get('target_party') or ())
+                    party = tuple(cast.row.get('target_party') or (0,))
                     if 0 in party:
                         target = mob.entity.wire_id
+                    elif 3 in party and 1 not in party and 4 not in party:
+                        ally = _character(self.tw, school=school, guid=2)
+                        world.add(ally)
+                        target = ally.actor.entity.wire_id
                     else:
                         target = player.actor.entity.wire_id
                     cast.target = target
@@ -261,6 +265,106 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertNotEqual(error, 'unsupported_magic_field')
                     self.assertIsNone(error)
+
+    def test_705_ally_center_uses_skill_party_and_reach(self):
+        world, caster, mob = self._school_player(7)
+        ally = _character(self.tw, school=7, guid=2, pos=(30.0, 0.0, 0.0))
+        world.add(ally)
+        target = ally.actor.entity.wire_id
+        mob.body.position = (30.0, 0.0, 0.0)
+        caster.combat.cast = _cast(self.tw, 705, target=mob.entity.wire_id)
+        self.assertEqual(battle_fields.create(
+            world, caster, _field_request(705001, mob.entity.wire_id, 705), 1000.0),
+            'invalid_magic_target')
+        mob.body.position = caster.actor.body.position
+        caster.combat.cast = _cast(self.tw, 705, target=target)
+        request = _field_request(705001, target, 705)
+        self.assertEqual(battle_fields.create(world, caster, request, 1000.0),
+                         'invalid_magic_target')
+        ally.actor.body.position = (1.0, 0.0, 0.0)
+        self.assertIsNone(battle_fields.create(world, caster, request, 1000.0))
+        field, = caster.combat.fields
+        self.assertEqual(field.center, (1.0, 1.0, 0.0))
+        self.assertEqual(field.row['target_party'], (0,))
+        self.assertEqual(battle_fields._field_mobs(world, caster, field), [mob])
+
+    def test_center_uses_dead_ally_for_revive_cast(self):
+        world, caster, _ = self._school_player(3)
+        ally = _character(self.tw, guid=2, pos=(2.0, 0.0, 0.0))
+        world.add(ally)
+        ally.combat.dead = True
+        cast = _cast(self.tw, 310, target=ally.actor.entity.wire_id)
+        row = self.tw.get('magic_fields', '413001_1')
+        center = battle_fields._initial_center(world, caster, row, cast, _field_request(413001))
+        self.assertEqual(center, ally.actor.body.position)
+
+    async def test_413001_grants_caster_buff_when_mob_leaves(self):
+        world, caster, mob = self._school_player(4)
+        target = mob.entity.wire_id
+        caster.combat.cast = _cast(self.tw, 413, target=target)
+        self.assertIsNone(battle_fields.create(
+            world, caster, _field_request(413001, target, 413), 1000.0))
+        mob.body.position = (30.0, 0.0, 0.0)
+        await battle_fields.tick(world, caster, 1000.1)
+        self.assertEqual(caster.combat.effects[4016].duration, 25.0)
+
+    async def test_damage_field_dispatches_friendly_target_two_once(self):
+        # Exercise the routing matrix with real caster and mixed-party buff entries.
+        base = self.tw.get('magic_fields', '413001_1')
+        mixed = self.tw.get('magic_fields', '10639_1')
+        for dct in (1, 2, 3):
+            for party in ((1,), mixed['target_party']):
+                with self.subTest(dct=dct, party=party):
+                    world, caster, mob = self._school_player(4)
+                    ally = _character(self.tw, school=4, guid=2)
+                    world.add(ally)
+                    row = dict(base, damage_calc_type=dct, target_party=party,
+                               buffs=base['buffs'] + mixed['buffs'])
+                    field = battle_fields.Field(_cast(self.tw, 413), row,
+                                                mob.body.position, 1000.0, ())
+                    # A lethal hit clears effects, so keep the mob alive for the count.
+                    with patch('hjyy.services.battle_hits.calculate',
+                               return_value=Hit(1, False, False, False)), \
+                            patch.object(battle_effects, 'apply', wraps=battle_effects.apply) as apply:
+                        await battle_fields._fire(world, caster, field, 1000.0)
+                    self.assertIn(4016, caster.combat.effects)
+                    self.assertIn(9694, caster.combat.effects)
+                    self.assertIn(9694, ally.combat.effects)
+                    self.assertIsNone(mob.body.died)
+                    self.assertEqual(9694 in mob.body.effects, 0 in party)
+                    numbers = [call.args[2] for call in apply.call_args_list]
+                    self.assertEqual(numbers.count(4016), 1)
+                    self.assertEqual(numbers.count(9694), 2 + int(0 in party))
+
+    async def test_ally_state_rechecked_under_lock_for_buff_and_heal(self):
+        for changed in ('dead', 'scene'):
+            for action in ('heal', 'buff'):
+                with self.subTest(changed=changed, action=action):
+                    world, caster, _ = self._school_player(3)
+                    ally = _character(self.tw, guid=2)
+                    world.add(ally)
+                    ally.state['attr']['HP'] = 10
+
+                    class ChangingLock(asyncio.Lock):
+                        async def __aenter__(self):
+                            await super().__aenter__()
+                            if changed == 'dead':
+                                ally.combat.dead = True
+                            else:
+                                ally.actor.body.spaceno += 1
+
+                    ally.lock = ChangingLock()
+                    if action == 'heal':
+                        row = self.tw.get('magic_fields', '20007_1')
+                        field = battle_fields.Field(_cast(self.tw, 3201), row,
+                                                    caster.actor.body.position, 1000.0, ())
+                        await battle_fields._fire(world, caster, field, 1000.0)
+                        self.assertEqual(ally.state['attr']['HP'], 10)
+                    else:
+                        buff, = self.tw.get('magic_fields', '413001_1')['buffs']
+                        await battle_fields._apply_ally_buff(world, caster, ally, buff, 0, 1000.0)
+                        self.assertNotIn(4016, ally.combat.effects)
+                    self.assertTrue(ally.combat.dead or ally.actor.body.spaceno != 5)
 
     def test_trigger_timers_for_all_js_types(self):
         build = battle_fields._build_timers

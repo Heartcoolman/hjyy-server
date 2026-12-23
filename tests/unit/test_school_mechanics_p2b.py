@@ -223,6 +223,45 @@ class ShieldTests(_Base):
         self.assertNotIn(7865, g3)
         self.assertIn(7883, g3)
 
+    async def test_recast_replenishes_only_reapplied_shields(self):
+        p, = self.world.add(_character(self.tw))
+        fx = {}
+        for no in (1018, 540022, 7865):
+            buffs.apply(fx, self.tw, no, self.now, 5, battle=True)
+        await p.combat.commit(self.world, p, effects=fx, battle=True)
+        full = p.state['attr']['HP_MAX'] * 0.2
+        p.combat.shields.update({1018: 30, 540022: 20})
+        p.combat.gp_shields[7865] = 40
+        refreshed = fx.copy()
+        for no in (1018, 7865):
+            buffs.apply(refreshed, self.tw, no, self.now + 1, 5, battle=True)
+        await p.combat.commit(self.world, p, effects=refreshed)
+        self.assertEqual(p.combat.shields, {1018: full, 540022: 20})
+        self.assertEqual(p.combat.gp_shields, {7865: 100})
+        again = refreshed.copy()
+        buffs.apply(again, self.tw, 540022, self.now + 2, 5, battle=True)
+        await p.combat.commit(self.world, p, effects=again)
+        self.assertEqual(p.combat.shields[540022], full)
+
+    async def test_death_prunes_shields_before_flight_cancellation(self):
+        p, = self.world.add(_character(self.tw))
+        fx = {}
+        for no in (540022, 7865):
+            buffs.apply(fx, self.tw, no, self.now, 5, battle=True)
+        await p.combat.commit(self.world, p, effects=fx, battle=True)
+        self.assertIn(7865, p.combat.gp_shields)
+
+        async def check_pools(world, player):
+            self.assertFalse(player.combat.shields)
+            self.assertFalse(player.combat.gp_shields)
+
+        lethal = Hit(p.state['attr']['HP_MAX'] * 2, False, False, False)
+        with patch.object(battle_hits, 'calculate', return_value=lethal), \
+                patch.object(battle_hits, 'cancel_flight_locked', check_pools):
+            await _monster_strike(self.world, p, _attack_mob(self.tw), self.now)
+        self.assertTrue(p.combat.dead)
+        self.assertFalse(p.combat.shields or p.combat.gp_shields)
+
     async def test_huashan_shield_absorbs_and_break_applies_2049(self):
         p = self.world.add(_character(self.tw, school=1, level=40, guid=1))[0]
         fx = {}
@@ -292,15 +331,20 @@ class ShieldTests(_Base):
         with patch('hjyy.services.battle_hits.calculate',
                    return_value=Hit(0, False, False, False)):
             await _monster_strike(self.world, p3, mob3, 100.0)
-        self.assertEqual(p3.combat.gp_shields[7865], 0.0)
+        self.assertNotIn(7865, p3.combat.gp_shields)
         self.assertEqual(p3.state['attr']['GP'], 80)
+        self.assertIn(7865, p3.combat.effects)
         # A depleted GP shield is not reinitialized while the buff remains.
         mob4 = _attack_mob(self.tw, guid=214, gp_damage=60)
         with patch('hjyy.services.battle_hits.calculate',
                    return_value=Hit(0, False, False, False)):
             await _monster_strike(self.world, p3, mob4, 101.0)
-        self.assertEqual(p3.combat.gp_shields[7865], 0.0)
+        self.assertNotIn(7865, p3.combat.gp_shields)
         self.assertEqual(p3.state['attr']['GP'], 44)  # 80 - 60*0.6
+        new_fx = p3.combat.effects.copy()
+        buffs.apply(new_fx, self.tw, 7865, 102.0, 5, battle=True)
+        await p3.combat.commit(self.world, p3, effects=new_fx)
+        self.assertEqual(p3.combat.gp_shields[7865], 100)
 
 
 class TauntStealthTests(_Base):
@@ -408,6 +452,14 @@ class _Dungeon:
 
 
 class ReviveTests(_Base):
+    def test_revive_duration_falls_back_for_invalid_or_missing_buff(self):
+        self.assertEqual(battle_hits._revive_duration({}), 3.0)
+        for duration in (None, False, True, 0, -1, '5', math.inf, math.nan):
+            with self.subTest(duration=duration):
+                point = {'buffs': ({'no': 11, 'duration': duration},)}
+                self.assertEqual(battle_hits._revive_duration(point), 3.0)
+
+
     async def test_310_revives_dead_ally_in_boss_combat_without_item(self):
         p = self.world.add(_character(self.tw, school=3, level=40, guid=1))[0]
         ally = self.world.add(_character(self.tw, school=3, level=40, guid=2))[0]
@@ -427,7 +479,7 @@ class ReviveTests(_Base):
         self.assertIsNone(reason)
         self.assertFalse(ally.combat.dead)
         self.assertIn(11, ally.combat.effects)
-        self.assertEqual(ally.combat.effects[11].duration, 3.0)
+        self.assertEqual(ally.combat.effects[11].duration, 5.0)
         self.assertEqual(ally.state['attr']['HP'],
                          max(1, ally.state['attr']['HP_MAX'] * 50 // 100))
         self.assertEqual(ally.state['attr']['MP'],

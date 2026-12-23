@@ -128,9 +128,9 @@ def _initial_center(world, player, row, cast, data):
         target_id = data[8] or cast.target
         if not target_id:
             return 'invalid_magic_target'
-        if not _visible_target(world, player, target_id, row):
+        if not _visible_target(world, player, target_id, cast.row):
             return 'invalid_magic_target'
-        if (row.get('target_type') or 0) == 3:
+        if cast.row.get('target_type') == 3:
             actor = visible_dead_ally(world, player, target_id)
         else:
             actor = visible(world, player, target_id)
@@ -395,6 +395,8 @@ async def _apply_ally_buff(world, player, ally, buff, index, now):
     if ally.lock.locked():
         return
     async with ally.lock:
+        if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
+            return
         effects = ally.combat.effects.copy()
         _apply_one_buff(world.tw, effects, buff, index, now,
                         ally.actor.body.spaceno, ally.combat.in_battle)
@@ -414,7 +416,7 @@ async def _apply_mob_buff(world, mob, buff, index, now):
         body.publish(mob)
 
 
-async def _dispatch_buffs(world, player, field, now, codes=None):
+async def _dispatch_buffs(world, player, field, now, codes=None, *, after_strike=False):
     row = field.row
     buffs = row.get('buffs') or ()
     if not buffs:
@@ -431,7 +433,11 @@ async def _dispatch_buffs(world, player, field, now, codes=None):
         no = buff.get('no')
         if no is None or no == 0 or buff.get('req') or buff.get('req_list'):
             continue
-        for index, (kind, target) in enumerate(_buff_targets(world, player, field, code, party)):
+        # strike already applied target 2 to mobs. Target 8 still needs mobs.
+        parties = party
+        if after_strike and code == 2:
+            parties = tuple(value for value in party if value in (1, 3, 4))
+        for index, (kind, target) in enumerate(_buff_targets(world, player, field, code, parties)):
             if kind == 'mob':
                 await _apply_mob_buff(world, target, buff, index, now)
             else:
@@ -471,6 +477,8 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
         if ally.lock.locked():
             continue
         async with ally.lock:
+            if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
+                return
             await _heal_many(world, player, [ally], sub_cast, point, now)
 
 
@@ -510,13 +518,15 @@ async def _fire(world, player, field, now):
     dct = row.get('damage_calc_type')
     party = tuple(row.get('target_party') or ())
     if dct in (1, 2, 3):
-        if 0 in party:
-            targets = _field_mobs(world, player, field)
-            if targets:
-                result = await strike(world, player, targets, sub_cast, point, now)
-                if not result:
-                    _reduce_cooldown(player, field, targets)
-        await _dispatch_buffs(world, player, field, now, codes=(3, 8, 9, 12, 13))
+        targets = _field_mobs(world, player, field) if 0 in party else []
+        if not targets:
+            await _dispatch_buffs(world, player, field, now, codes=_BUFF_TARGETS)
+            return
+        result = await strike(world, player, targets, sub_cast, point, now)
+        if not result:
+            _reduce_cooldown(player, field, targets)
+        await _dispatch_buffs(world, player, field, now, codes=(2, 3, 8, 9, 12, 13),
+                              after_strike=True)
     elif dct == 6:
         await _heal_field(world, player, field, sub_cast, point, row, now)
         await _dispatch_buffs(world, player, field, now, codes=(3, 8, 9, 12, 13))

@@ -189,6 +189,15 @@ def _targets(world, player, cast, point, rows, selected):
     return found
 
 
+def _revive_duration(point):
+    for buff in point.get('buffs') or ():
+        if hasattr(buff, 'get') and buff.get('no') == 11:
+            duration = _rate(buff.get('duration'))
+            if duration and math.isfinite(duration):
+                return float(duration)
+    return 3.0
+
+
 async def report(world, player, args, now):
     state = player.combat
     tid, data, extra = args
@@ -209,6 +218,7 @@ async def report(world, player, args, now):
     if (cast.row.get('type') == 7 and cast.row.get('target_type') == 3
             and any(target.entity.kind == 'Avatar' for target in targets)):
         from .revive import revive_ally_locked
+        inv_sec = _revive_duration(point)
         remaining, revived = [], False
         for target in targets:
             if target.entity.kind != 'Avatar':
@@ -223,7 +233,7 @@ async def report(world, player, args, now):
                 continue
             if owner is not player and not owner.lock.locked():
                 return 'unlocked_heal_target'
-            if await revive_ally_locked(world, player, owner, now):
+            if await revive_ally_locked(world, player, owner, now, invincible_sec=inv_sec):
                 revived = True
         targets = remaining
         if revived and not targets:
@@ -520,7 +530,7 @@ async def _monster_strike(world, player, mob, now):
     else:
         hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point,
                         boss=body.point.template.get('base_type') == 'BOSS')
-    buffs.init_shields(effects, attrs, state.shields, state.gp_shields)
+    buffs.init_shields(effects, attrs, state.shields, state.gp_shields, state.spent_gp)
     remaining, _broken = buffs.absorb_damage(effects, state.shields, hit.amount, tw,
                                              now, scene, battle=True)
     gp_after = None
@@ -540,7 +550,8 @@ async def _monster_strike(world, player, mob, now):
                     continue
                 if gp_damage >= value:
                     gp_damage -= value
-                    state.gp_shields[no] = 0.0
+                    del state.gp_shields[no]
+                    state.spent_gp.add((no, effects[no].start))
                 else:
                     state.gp_shields[no] = value - gp_damage
                     gp_damage = 0.0
@@ -564,6 +575,7 @@ async def _monster_strike(world, player, mob, now):
             buffs.apply(effects, tw, dead_buff, now, scene, battle=True)
     if not hp:
         effects = buffs.active(effects, now, scene, battle=False, death=True)
+        buffs.prune_shields(effects, state.shields, state.gp_shields)
         await cancel_flight_locked(world, player)
         await dismount(world, player)
     else:

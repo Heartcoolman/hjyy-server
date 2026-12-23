@@ -224,6 +224,8 @@ class Combat:
     effects: dict = field(default_factory=dict)
     shields: dict[int, float] = field(default_factory=dict)
     gp_shields: dict[int, float] = field(default_factory=dict)
+    # A spent pool stays absent until the next application of the buff.
+    spent_gp: set[tuple[int, float]] = field(default_factory=set)
     buff_hit_progress: dict[tuple[int, float], int] = field(default_factory=dict)
     dead: bool = False
     in_battle: bool = False
@@ -289,13 +291,7 @@ class Combat:
         epoch = player.view.epoch if manual else None
         status = battle != self.in_battle or target != self.target
         if effects == self.effects and not status and self.manual_epoch == epoch and not edit:
-            if buffs.pending_shields(effects, self.shields, self.gp_shields):
-                buffs.init_shields(effects, _shield_attrs(player),
-                                   self.shields, self.gp_shields)
-            alive = {(no, fx.start) for no, fx in effects.items()}
-            for key in list(self.buff_hit_progress):
-                if key not in alive:
-                    del self.buff_hit_progress[key]
+            self._sync_effects(player)
             return
 
         public_target = _public_target(player, target)
@@ -316,20 +312,27 @@ class Combat:
         receipt = await world.change_locked(player, operation or uuid4().hex, change)
         for no in self.effects.keys() | effects.keys():
             previous, current = self.effects.get(no), effects.get(no)
+            if previous and current and current.start != previous.start:
+                self.shields.pop(no, None)
+                self.gp_shields.pop(no, None)
             if ((current or previous).row.get('buff_level_coefficient')
                     and (not previous or not current or previous.stacks != current.stacks)):
                 player.session.log('protocol', event='buff_stack', buff=no,
                                    stacks=current.stacks if current else 0)
         self.effects, self.in_battle, self.target = effects, battle, target
         self.manual_epoch = epoch
-        if buffs.pending_shields(effects, self.shields, self.gp_shields):
-            buffs.init_shields(effects, _shield_attrs(player),
-                               self.shields, self.gp_shields)
-        alive = {(no, fx.start) for no, fx in effects.items()}
+        self._sync_effects(player)
+        return receipt
+
+    def _sync_effects(self, player):
+        alive = {(no, fx.start) for no, fx in self.effects.items()}
+        self.spent_gp.intersection_update(alive)
+        if buffs.pending_shields(self.effects, self.shields, self.gp_shields, self.spent_gp):
+            buffs.init_shields(self.effects, _shield_attrs(player),
+                               self.shields, self.gp_shields, self.spent_gp)
         for key in list(self.buff_hit_progress):
             if key not in alive:
                 del self.buff_hit_progress[key]
-        return receipt
 
     def _active_replacement(self, main, now):
         entry = self.replaced_skills.get(main)

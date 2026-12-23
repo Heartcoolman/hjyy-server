@@ -113,14 +113,15 @@ def _number(value):
                      and value > 0) else 0
 
 
-def init_shields(effects, attrs, shields, gp_shields):
+def prune_shields(effects, shields, gp_shields):
+    for pool in (shields, gp_shields):
+        for no in pool.keys() - effects.keys():
+            del pool[no]
+
+
+def init_shields(effects, attrs, shields, gp_shields, spent_gp=()):
     """Create remaining shield pools for newly active buffs and prune stale ones."""
-    for no in list(shields):
-        if no not in effects:
-            del shields[no]
-    for no in list(gp_shields):
-        if no not in effects:
-            del gp_shields[no]
+    prune_shields(effects, shields, gp_shields)
     hp_max = _number(attrs.get('HP_MAX'))
     for no, effect in effects.items():
         row = effect.row
@@ -130,13 +131,13 @@ def init_shields(effects, attrs, shields, gp_shields):
                         + _number(row.get('self_hp_per_shield'))) * hp_max)
             if total > 0:
                 shields[no] = total
-        if no not in gp_shields:
+        if no not in gp_shields and (no, effect.start) not in spent_gp:
             gp = _number(row.get('GP_shield'))
             if gp > 0:
                 gp_shields[no] = gp
 
 
-def pending_shields(effects, shields, gp_shields):
+def pending_shields(effects, shields, gp_shields, spent_gp=()):
     """Whether effects contain shield pools that still need synchronization."""
     if any(no not in effects for no in shields):
         return True
@@ -148,7 +149,8 @@ def pending_shields(effects, shields, gp_shields):
                                   or _number(row.get('hp_per_shield'))
                                   or _number(row.get('self_hp_per_shield'))):
             return True
-        if no not in gp_shields and _number(row.get('GP_shield')):
+        if (no not in gp_shields and (no, effect.start) not in spent_gp
+                and _number(row.get('GP_shield'))):
             return True
     return False
 
