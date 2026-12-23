@@ -267,7 +267,11 @@ def _grant_gear(state, tw, number, amount):
         equipment.initialize(state, tw)
         for _ in range(amount):
             equipment.grant(state, tw, number)
-    except (TableError, FieldError, KeyError, TypeError):
+    except FieldError as exc:
+        # Capacity errors must abort the entire reward transaction (task error 119).
+        if exc.reason in ('bag_full', 'over_limit'):
+            raise
+    except (TableError, KeyError, TypeError):
         return
 
 
@@ -298,14 +302,13 @@ def award(state, world, row):
             # Unknown templates (not in the 262 TW tables) are never fabricated.
     sb, sbn = row.get('reward_stuff_by_school_no'), row.get('reward_stuff_by_school_num')
     if sb and sbn:
-        # Legacy gear rows (15401/15405/15409/15240/50613) carry one exact entry per school.
+        # Nine-group prologue rows (15237, 15240) use the school - 1 index.
         legacy_schools = len(sb) == 9
         groups = []
         if legacy_schools and base['school'] <= len(sb):
             groups.append((sb[base['school'] - 1], sbn[base['school'] - 1]))
-        elif not legacy_schools and base['school'] <= len(sb):
-            # Archived 5/6/9-element tuples order entries by school_require (1..N);
-            # 10-element tuples index by school directly. Pick the group matching school_require.
+        elif not legacy_schools:
+            # A group count does not constrain the school IDs on the equipment.
             matches = [i for i, grp in enumerate(sb)
                        if grp and any(tw.rows.get('equips', {}).get(no, {}).get('school_require') == base['school']
                                       for no in grp)]
