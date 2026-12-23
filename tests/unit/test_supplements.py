@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=36, tables=167, rows=156257,
-                                      bytes=56715549, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=39, tables=192, rows=162700,
+                                      bytes=57858469, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 167)
+        self.assertEqual(len(rows), 73 + 192)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 262)
+        self.assertEqual(len(rows), 287)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -91,6 +91,47 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual((branch['param_1'], branch['param_2']), (('2734',), ('2735',)))
         self.assertEqual(rows['spaces.s80227.npc'][1]['npc_no'], 90055)
         self.assertEqual(rows['spaces.s15204.trap'][1]['radius'], 3.0)
+
+    def test_equip_growth_mail_and_dungeon_binary_groups(self):
+        scenes = (2040, 2041, 2050)
+        expected = {
+            tw_export.EQUIP_GROWTH: {
+                'inherit_cost', 'equip_compose', 'equip_stage', 'equip_upgrade_target_nos',
+                'equip_suits', 'equip_suits_addition', 'equip_teji_config',
+            },
+            tw_export.MAIL: {'sys_emails', 'fuben_emails', 'tran_emails'},
+            tw_export.DUNGEON_69: {
+                'instance_guide', 'fuben_rewards', 'fuben_confirm_data', 'fuben_id_to_team_task',
+                'fuben_reward_mode', 'instance_rescue',
+            } | {f'spaces.s{scene}.{kind}' for scene in scenes for kind in ('monster', 'npc', 'trap')},
+        }
+        rows = tw_export.ExportRows(extra=tuple(expected))
+        for folder, names in expected.items():
+            self.assertNotIn(folder, tw_export.SCRIPT_KEYS)
+            self.assertEqual(set(self.lock[folder.name]), names)
+            for name in names:
+                with self.subTest(table=name):
+                    entry = rows.entries[name]
+                    self.assertEqual((entry.source, entry.key_type), ('bin_table', 'int'))
+                    self.assertTrue(all(type(key) is int for key in rows[name]))
+        self.assertEqual(rows['equip_teji_config'][1]['equip_skills_unlock_price'], (100000, 300000))
+        self.assertEqual(rows['fuben_emails'][1]['category'], 3)
+        for scene in scenes:
+            self.assertEqual(rows['fuben_id_to_team_task'][scene]['fuben_id'], scene)
+            self.assertEqual(len(rows['instance_guide'][scene]['all_boss_id']),
+                             len(rows['fuben_rewards'][scene]['boss_no']))
+
+    def test_new_binary_groups_reject_string_keys_and_script_sources(self):
+        path = self.root / tw_export.SUPPLEMENT_LOCK.name
+        doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
+        for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69):
+            item = next(iter(doc['groups'][folder.name].values()))
+            for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
+                with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):
+                    path.write_text(json.dumps(doc))
+                    with patch.object(tw_export, 'SUPPLEMENT_LOCK', path):
+                        with self.assertRaisesRegex(TableError, 'invalid_lock'):
+                            tw_export.supplement_lock()
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)

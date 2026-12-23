@@ -49,6 +49,9 @@ SECRET_BOOK_EXP = ROOT / 'runtime/HJYY-Dev/tw-typed-secret-book-exp'
 JINGMAI = ROOT / 'runtime/HJYY-Dev/tw-typed-jingmai'
 STORY_DEBATE = ROOT / 'runtime/HJYY-Dev/tw-typed-story-debate'
 STORY_SPACES = ROOT / 'runtime/HJYY-Dev/tw-typed-story-spaces'
+EQUIP_GROWTH = ROOT / 'runtime/HJYY-Dev/tw-typed-equip-growth'
+MAIL = ROOT / 'runtime/HJYY-Dev/tw-typed-mail'
+DUNGEON_69 = ROOT / 'runtime/HJYY-Dev/tw-typed-dungeon-69'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -73,7 +76,9 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                CANGHAI: 5,
                POTENTIAL: 4,
                SECRET_BOOK: 11, SECRET_BOOK_EXP: 1,
-               JINGMAI: 7, STORY_DEBATE: 2, STORY_SPACES: 45}
+               JINGMAI: 7, STORY_DEBATE: 2, STORY_SPACES: 45,
+               EQUIP_GROWTH: 7, MAIL: 3, DUNGEON_69: 15}
+INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
@@ -120,6 +125,7 @@ def supplement_lock():
         members = groups[folder.name]
         if type(members) is not dict or len(members) != count:
             raise TableError(folder.name, reason='invalid_group')
+        key_types = ('int',) if folder in INT_KEY_GROUPS else SCRIPT_KEYS.get(folder, ('str', 'int'))
         for name, item in members.items():
             if name in seen:
                 raise TableError(name, reason='duplicate_table_source')
@@ -129,7 +135,7 @@ def supplement_lock():
                         if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
                     or item.get('source', 'bin_table') != source
-                    or item.get('key_type') not in SCRIPT_KEYS.get(folder, ('str', 'int'))
+                    or item.get('key_type') not in key_types
                     or type(item.get('source_ref')) is not str
                     or not re.fullmatch(location, item['source_ref'])
                     or not all(_integer(item.get(k)) for k in ('bytes', 'row_count', 'col_count'))
