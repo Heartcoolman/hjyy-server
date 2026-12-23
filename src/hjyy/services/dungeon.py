@@ -450,8 +450,11 @@ class DungeonManager:
                 return
 
         # Re-join an existing instance owned by this team if still alive and not full.
-        existing = self._team_live_instance(players)
-        if existing is not None and existing.spaceno == spaceno and self._member_belongs(existing, session.entity.wire_id, players):
+        existing = self._team_live_instance(players, spaceno)
+        if existing is not None and self._member_belongs(existing, session.entity.wire_id, players):
+            if existing.boss_in_combat:
+                await self._fail(session, spaceno, ERR_ENTER_SPACE_OF_SPACE_IN_BOSS_BATTLE)
+                return
             await self._enter_group(existing, players)
             return
 
@@ -494,14 +497,14 @@ class DungeonManager:
             except (ConnectionError, OSError, TimeoutError, MoveError):
                 continue
 
-    def _team_live_instance(self, players):
+    def _team_live_instance(self, players, spaceno):
         if not players:
             return None
         pid = players[0].session.entity.wire_id
         team = self._team_of_pid(pid)
         owner_key = self._owner_key_for_player(players[0])
         for inst in self.instances.values():
-            if inst.destroyed or inst.expires_at < time.time():
+            if inst.spaceno != spaceno or inst.destroyed or inst.expires_at < time.time():
                 continue
             if team is not None and inst.team_id == team.tid:
                 return inst

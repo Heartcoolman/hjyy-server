@@ -383,10 +383,18 @@ class DungeonCoop(OfflineTest):
 
     async def test_boss_fight_blocks_resync_team_reentry_and_back(self):
         (leader, lp, _), _ = await self.make_team(0, [])
+        # The first instance is still in its empty grace period when we return to 2040.
+        await leader.call('apply_enter_space', 2041, b'', {})
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
+        await leader.call('apply_exit_from_team_dungeon')
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
         await leader.call('apply_enter_space', 2040, b'', {})
         await leader.wait_rpc('on_teleport_in')
         await leader.confirm_arrival()
         inst = self.mgr.instance_for_player(lp)
+        self.assertEqual(len(self.mgr.instances), 2)
         boss = inst.boss_actors[18017]
         boss.body.target = lp.session.entity.wire_id
         await self.mgr.tick()
