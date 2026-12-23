@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=34, tables=120, rows=142052,
-                                      bytes=53767074, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=36, tables=167, rows=156257,
+                                      bytes=56715549, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 120)
+        self.assertEqual(len(rows), 73 + 167)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 215)
+        self.assertEqual(len(rows), 262)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -67,6 +67,30 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual((entry.key_type, entry.rows, entry.col_count), ('int', 5, 50))
         self.assertEqual(rows['secret_book_exp'][1]['exp_1'], 1000)
         self.assertEqual(rows['jingmai_lvup_effect']['10001_0_1']['xuewei_id'], 10001)
+
+    def test_story_binary_groups_and_debate_branch(self):
+        debate, spaces = tw_export.STORY_DEBATE, tw_export.STORY_SPACES
+        npcs = (8, 10, 12, 17, 21, 30, 37, 43, 46, 47, 2731, 6000, 6001, 15110, 15111,
+                15200, 15201, 15204, 15205, 15206, 15208, 15209, 15210, 15211, 15212,
+                15219, 15228, 19286, 19287, 19291, 19326, 19368, 19369, 19370, 21059,
+                22004, 22005, 22006, 22007, 22010, 22011, 80227)
+        expected = {f'spaces.s{scene}.npc' for scene in npcs}
+        expected.update(f'spaces.s{scene}.trap' for scene in (5, 15200, 15204))
+        self.assertEqual(set(self.lock[spaces.name]), expected)
+        self.assertEqual(set(self.lock[debate.name]), {'debate', 'debate_idx'})
+        rows = tw_export.ExportRows(extra=(debate, spaces))
+        for folder in (debate, spaces):
+            self.assertNotIn(folder, tw_export.SCRIPT_KEYS)
+            for name in self.lock[folder.name]:
+                entry = rows.entries[name]
+                self.assertEqual(entry.source, 'bin_table')
+                self.assertEqual(entry.key_type, 'str' if name == 'debate_idx' else 'int')
+        self.assertEqual((len(rows['debate']), len(rows['debate_idx'])), (2935, 2931))
+        branch = rows['debate'][rows['debate_idx']['2733_1']['debate_idx']]
+        self.assertEqual((branch['ques_argue_no'], branch['ques_each_no']), (2733, 1))
+        self.assertEqual((branch['param_1'], branch['param_2']), (('2734',), ('2735',)))
+        self.assertEqual(rows['spaces.s80227.npc'][1]['npc_no'], 90055)
+        self.assertEqual(rows['spaces.s15204.trap'][1]['radius'], 3.0)
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)

@@ -47,6 +47,8 @@ POTENTIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-potential'
 SECRET_BOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-secret-book'
 SECRET_BOOK_EXP = ROOT / 'runtime/HJYY-Dev/tw-typed-secret-book-exp'
 JINGMAI = ROOT / 'runtime/HJYY-Dev/tw-typed-jingmai'
+STORY_DEBATE = ROOT / 'runtime/HJYY-Dev/tw-typed-story-debate'
+STORY_SPACES = ROOT / 'runtime/HJYY-Dev/tw-typed-story-spaces'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -71,7 +73,7 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                CANGHAI: 5,
                POTENTIAL: 4,
                SECRET_BOOK: 11, SECRET_BOOK_EXP: 1,
-               JINGMAI: 7}
+               JINGMAI: 7, STORY_DEBATE: 2, STORY_SPACES: 45}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',

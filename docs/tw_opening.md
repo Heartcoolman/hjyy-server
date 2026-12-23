@@ -79,7 +79,7 @@
 
 ## 关联实体与缺口
 
-- [场景查询](tw_scenes.md) 按 `tasks` 的 `create_local_npc`、`battle_npcs_no`、`event_npc_no` 等字段和 `task_create_npcs[任务号].npc_list` 区分来源。序章共涉及 21 个不同的 NPC 编号，均有 `npcs` 模板。515101 未匹配到可用的 `npcs_show.model_id`。六张已导出的场景 NPC 表里能找到其中 12 个编号的固定位置。任务 15240 引用本地 NPC 15147，场景 74 的第 63 号点也引用它。任务 15250 对应的 `npc_list` 仅列 3248、3249，没有坐标。仅凭这些引用无法确定创建方、时机或位置。
+- [场景查询](tw_scenes.md) 按 `tasks` 的 `create_local_npc`、`battle_npcs_no`、`event_npc_no` 等字段和 `task_create_npcs[任务号].npc_list` 区分来源。序章共涉及 21 个不同的 NPC 编号，均有 `npcs` 模板。515101 未匹配到可用的 `npcs_show.model_id`。场景 74 能找到其中 12 个编号的固定位置。另有 3247、3248、3249 在场景 10、6000、6001 各有一个点位，不能用作序章的生成坐标。任务 15240 引用本地 NPC 15147，场景 74 的第 63 号点也引用它。任务 15250 对应的 `npc_list` 仅列 3248、3249，没有坐标。仅凭这些引用无法确定创建方、时机或位置。
 - 16 个任务的 `trap_space_no` 与 `target_trap` 对应 `spaces.s74.trap` 中 8 个不同的 `serial_id`。另有 5 个任务引用 14 个不同的 `kill_special_monsters_no`，在 `monsters` 与 `monsters_show` 均能按 `No` 找到。触发条件、战斗结算和刷怪次序待验。
 - `Opening(tw).button('bag')` 查单条索引及章节终点，`Opening(tw).chain(15250)` 查前置图与实体关系。结果可直接转成 JSON。图中缺行、无对应后续、环路及未找到的实体单独列在 `gaps`。例如原表 14842 指向自身，14244 引用查不到的 1424114242。保留原编号，不拆分或猜测修正。
 

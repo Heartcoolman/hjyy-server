@@ -174,14 +174,24 @@ class OpeningQueries(unittest.TestCase):
         graph = self.lookup.chain(15250)
         self.assertEqual(graph['target_npcs'], {'task_create_npcs': [3248, 3249]})
         self.assertEqual(graph['npc_count'], 21)
-        self.assertEqual(len(graph['npc_points']), 12)
-        self.assertIn([15147, 74, 63], graph['npc_points'])
+        local = [point for point in graph['npc_points'] if point[1] == 74]
+        self.assertEqual(len(local), 12)
+        self.assertIn([15147, 74, 63], local)
+        # These templates also appear outside the prologue, in three separate scenes.
+        other = [point for point in graph['npc_points'] if point[1] != 74]
+        self.assertCountEqual(other, [
+            [3247, 10, 121], [3248, 10, 122], [3249, 10, 123],
+            [3247, 6000, 123], [3248, 6000, 124], [3249, 6000, 125],
+            [3247, 6001, 123], [3248, 6001, 124], [3249, 6001, 125],
+        ])
+        for npc, scene, serial in other:
+            self.assertEqual(self.tw.get(f'spaces.s{scene}.npc', serial)['npc_no'], npc)
         direct = self.lookup.chain(15240)['target_npcs']
         self.assertEqual(direct['create_local_npc'], [15146, 15147])
         self.assertEqual(graph['npcs']['battle_npcs_no'], [15908, 96005])
         self.assertEqual(graph['gaps']['no_npc_model'], [515101])
         self.assertEqual(graph['gaps']['no_static_point'], [
-            3247, 3248, 3249, 60136, 60180, 60184, 515099, 515100, 515101])
+            60136, 60180, 60184, 515099, 515100, 515101])
         self.assertNotIn('missing_post_task', graph['gaps'])
         self.assertNotIn('missing_tasks', graph['gaps'])
         self.assertNotIn('missing_traps', graph['gaps'])

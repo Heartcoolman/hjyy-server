@@ -1,11 +1,18 @@
 # 台服补充表的来源和复建
 
-台服 `63.1.1.79` 的主包有 73 张表，另有 34 组、120 张补充表。合入 [M2 扩展表](tw_m2_contracts.md) 的 23 张表并去除重复的 `move_speed` 后，共 215 张。用 `python3 -B scripts/verify_tw_tables.py --extra --m2` 校验完整目录。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
+台服 `63.1.1.79` 的主包有 73 张表，另有 36 组、167 张补充表。合入 [M2 扩展表](tw_m2_contracts.md) 的 23 张表并去除重复的 `move_speed` 后，共 262 张。用 `python3 -B scripts/verify_tw_tables.py --extra --m2` 校验完整目录。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
 
 ## 成长与战斗补充
 
 `tw-typed-growth` 由 `skill_enhance_level_str_key`、`skill_enhance_money_str_key`、`skill_intensify`、`juexue_enhance`、`avatar_rebirth_attrs`、`life_attr_hum_config` 组成。战斗组 `tw-typed-battle` 用 `battle_params` 和 `magic_fields`。索引和逐表摘要在 [锁定清单](../data/tw_supplements.json)。
 `SCRIPT_KEYS` 中登记的组使用静态脚本读取器，其余组固定使用二进制表，不作自动回退。例如 `tw-typed-juexue` 中的 `juexue_enhance_exp` 只见于 `hexm/client/data/juexue_enhance_exp.py`，保留 19 条元组键。
+
+## 通用主线
+
+两组均固定使用 `bin_table`。即使场景索引同时列出脚本，也只读二进制分片。
+
+- `tw-typed-story-debate` 的 `debate` 有 2,935 行，主键为整数。`debate_idx` 有 2,931 行，主键为字符串。例如 `2733_1` 指向第 371 号记录，两个选项分别指向任务 2734 和 2735。
+- `tw-typed-story-spaces` 的 42 张 `.npc` 和 3 张 `.trap` 共 8,339 行，均用整数主键。完整场景清单和来源见[锁定清单](../data/tw_supplements.json)。
 
 ## 秘籍与经脉
 
