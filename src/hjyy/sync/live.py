@@ -8,7 +8,7 @@ from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
-from .schema import Rule, View
+from .schema import Flag, Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
 LIVE_VERSION = 2
@@ -151,8 +151,64 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
             for name in ('No', 'wrap_count', 'index', 'remain_use_times')
         })),
 })
+# common/property_define/avatar/instance.py, drop_ascription.py, votes.py, roll_votes.py.
+# Transient vote roots are edited in memory under the character lock and never
+# projected to STORE, while instance_data/drop_ascrip_data persist as flagged.
+_SAVE_POINT = Rule(dict, PRIVATE | KEEP, children={
+    'save_point_no': Rule(int, PRIVATE | KEEP),
+    'pos': Rule(list, PRIVATE | KEEP, item=Rule(float, PRIVATE | KEEP)),
+    'yaw': Rule(float, PRIVATE | KEEP),
+})
+INSTANCE_DATA = Rule(dict, PRIVATE | KEEP, children={
+    'finished_inst_no': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
+    'save_points': Rule(dict, PRIVATE | KEEP, keys=(int,), item=_SAVE_POINT),
+    'deaths': Rule(int, Flag.PERSISTENT),
+    'zhuli_transport_switch': Rule(bool, PRIVATE | KEEP),
+    'kill_self_ts': Rule(int, PRIVATE | KEEP),
+})
+DUNGEON_ROOTS = {
+    'instance_data': INSTANCE_DATA,
+    # SERVER_ONLY: never sent to the owner (drop_ascription mask 4104).
+    'drop_ascrip_data': Rule(dict, SERVER | KEEP, children={
+        'refresh_ts': Rule(int, SERVER | KEEP),
+        'num_map': Rule(dict, SERVER | KEEP, keys=(int,), item=Rule(int, SERVER | KEEP)),
+    }),
+    'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+        'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(str, PRIVATE)),
+        'extra': Rule(dict, PRIVATE, children={
+            'spaceno': Rule(int, PRIVATE),
+            'leader_id': Rule(bytes, PRIVATE),
+        }),
+        'ts': Rule(int, PRIVATE),
+    })),
+    'roll_votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+        'votes': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(dict, PRIVATE, children={
+            'roll_num': Rule(int, PRIVATE),
+            'timestamp': Rule(float, PRIVATE),
+            'vote_type': Rule(str, PRIVATE),
+        })),
+        'extra': Rule(dict, PRIVATE, children={
+            'stuff_no': Rule(int, PRIVATE),
+            'count': Rule(int, PRIVATE),
+            'boss_no': Rule(int, PRIVATE),
+            'spaceno': Rule(int, PRIVATE),
+        }),
+        'ts': Rule(int, PRIVATE),
+        'vote_pids': Rule(list, PRIVATE, item=Rule(bytes, PRIVATE)),
+        'vote_timeout': Rule(int, PRIVATE),
+        'vote_weights': Rule(list, PRIVATE, item=Rule(int, PRIVATE)),
+    })),
+}
+
+
+def default_instance_data():
+    return {'finished_inst_no': {}, 'save_points': {}, 'deaths': 0,
+            'zhuli_transport_switch': True, 'kill_self_ts': 0}
+
+
 CATALOG = replace(LIVE, children={
     **LIVE.children,
+    **DUNGEON_ROOTS,
     **mobility.ROOTS,
     # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
     'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
@@ -314,7 +370,7 @@ def validate_live(data, schema=LIVE):
                 'secret_book', 'secret_book_stuffs_data',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN,
-                recovery.DATA, recovery.TIMERS, item_settings.DATA):
+                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
