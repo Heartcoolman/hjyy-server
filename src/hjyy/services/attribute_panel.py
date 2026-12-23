@@ -103,7 +103,8 @@ class AttributePanel:
         if delivery.audience.view is not View.OWNER:
             return
         if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
-                   or c.path[0] == WORN or c.path == ('base', 'level')
+                   or c.path[0] == WORN or c.path[0] == 'jingmai_data'
+                   or c.path == ('base', 'level')
                    for c in delivery.delta):
             return
         values = _values(props, tw, self.attrs.keys() | self.core.keys())

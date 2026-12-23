@@ -306,6 +306,8 @@ class World:
                     Combat.resolve_killer(tw, base)
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
+                    if 'jingmai_data' not in data:
+                        data['jingmai_data'] = empty_plans()
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
@@ -338,11 +340,8 @@ class World:
         # Opaque appearance is attached only to the verified owner's login.
         props.props.extend(assignments({'appearance': char.appearance}))
         if self.app.config.catalog_items:
-            # avatar/jingmai.py:106-125. The profile popup reads plan.points
-            # on the viewer. Empty plans grant no active points or bonuses.
-            props.props.extend(assignments({
-                'jingmai_data': empty_plans(),
-            }))
+            # jingmai_data is initialized in restore only when absent; real
+            # progress is part of the normal CATALOG owner snapshot.
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)
             props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None

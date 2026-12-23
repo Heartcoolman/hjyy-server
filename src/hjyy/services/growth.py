@@ -3,7 +3,7 @@ from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, potential, skill_panel
+from . import equipment, jingmai, potential, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -25,7 +25,10 @@ def check_tables(tw):
                  'school_attrs_summary', 'second_school_base_config', 'jump_resume', 'life_attr_hum_config',
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
                  'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items',
-                 'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level'):
+                 'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level',
+                 'jingmai_data', 'jingmai_graph', 'jingmai_point', 'jingmai_line_exp',
+                 'jingmai_lvup_cost', 'jingmai_lvup_effect', 'jingmai_setting',
+                 'jingmai_unlock_group', 'jingmai_upgrade_cost'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -208,6 +211,9 @@ def formula_inputs(state, tw):
         inputs['FREE_ADD_' + key] = value
     for key, value in equipment.bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
+    for key, value in jingmai.bonuses(state, tw).items():
+        if key in jingmai.AP_ATTRS:
+            inputs['AP_' + key] = value
     return inputs
 
 
