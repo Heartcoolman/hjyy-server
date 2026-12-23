@@ -1,24 +1,39 @@
 """TW ordinary bag food and medicine. All durable edits use the character lock."""
+from collections.abc import Mapping
 import time
 from uuid import uuid4
 
 from hjyy.sync.live import FieldError
 from hjyy.sync.recovery import COOLDOWNS, DATA, TIMERS
 from hjyy.sync.schema import View
+from . import battle_effects, item_settings
 from .combat_effect import combat_effect
 from .movement import movement_delivery
 from .stacks import BAD_COUNT, BAD_ID, BAD_ITEM, OK, USE
-from .task_items import BAG, NORMAL_BAG
+from .tables import positive
+from .task_items import BAG, NORMAL_BAG, item_entries
 
 # common/consts/stuff_consts.py:136–139,286–317,866. The HP and MP
 # cooldown errors are shared by food and medicine, the timers are separate.
 FORBIDDEN, LOW_LEVEL, IN_BATTLE = 6, 109053, 109013
 FULL = {'HP': 105102, 'MP': 105103}
 COOLING = {'HP': 105105, 'MP': 105104}
+REGEN_INTERVAL_MS = 2000
 
 
 def wall_ms():
     return time.time_ns() // 1_000_000
+
+
+def _root(props, name, view, default=None):
+    checker = getattr(props, 'has_root', None)
+    if checker is not None and not checker(name):
+        return default
+    try:
+        value = props.snapshot_root(name, view)
+    except KeyError:
+        return default
+    return default if value is None else value
 
 
 def _resource(kind):
@@ -26,13 +41,33 @@ def _resource(kind):
 
 
 def _supported(tw, row):
+    if not isinstance(row, Mapping):
+        return False
     kind = row.get('subtype')
-    if (row.get('type') != 3 or row.get('use_func') != 13
-            or row.get('f_use_location') != 1 or kind not in COOLDOWNS):
+    if (row.get('type') != 3 or row.get('f_use_location') != 1
+            or kind not in COOLDOWNS):
         return False
     if kind in (13, 14):
-        return row['no'] in tw.get('stuff_mp_hp_food', kind - 12)['stuff_no_list']
-    return True
+        if row.get('use_func') not in (None, 13):
+            return False
+        if row.get('no') not in tw.get('stuff_mp_hp_food', kind - 12)['stuff_no_list']:
+            return False
+        resource = 'hp' if kind == 13 else 'mp'
+        return (positive(row.get('recover_time'))
+                and positive(row.get(resource + '_recover_per_sec')))
+    return row.get('use_func') == 13
+
+
+def _is_buff_food(tw, row):
+    if not isinstance(row, Mapping):
+        return False
+    return (row.get('type') == 3 and row.get('subtype') == 26
+            and positive(row.get('buff_no'))
+            and f"{row['buff_no']}_1" in tw.rows['buffs'])
+
+
+def supports(tw, row):
+    return _supported(tw, row) or _is_buff_food(tw, row)
 
 
 def _duration(row):
@@ -76,7 +111,7 @@ def consume(state, tw, key, count, now, *, in_battle):
         return BAD_ITEM
     if not attr['HP'] or state['base'].get('dead_client_info'):
         return FORBIDDEN
-    if state['base']['level'] < row['level_require']:
+    if state['base']['level'] < (row.get('level_require') or 1):
         return LOW_LEVEL
     kind = row['subtype']
     if in_battle and kind in (13, 14):
@@ -143,9 +178,9 @@ def _effects(actor, before):
         combat_effect(actor, code, after[resource] - before[resource])
 
 
-async def tick(world, player):
+async def _settle_timers(world, player):
     props = player.actor.properties
-    timers = props.snapshot_root(TIMERS, View.STORE)
+    timers = _root(props, TIMERS, View.STORE, {})
     if not timers:
         return
     now, tw = wall_ms(), world.tw
@@ -163,15 +198,227 @@ async def tick(world, player):
     await world.app.db.delivered(receipt)
 
 
+def _regen_ms(player):
+    combat = getattr(player, 'combat', None)
+    return getattr(combat, '_regen_ms', None) if combat is not None else None
+
+
+def _set_regen_ms(player, now):
+    combat = getattr(player, 'combat', None)
+    if combat is not None:
+        try:
+            combat._regen_ms = now
+        except (AttributeError, TypeError):
+            pass
+
+
+async def _regen(world, player):
+    now = wall_ms()
+    combat = getattr(player, 'combat', None)
+    if combat is None:
+        return
+    if getattr(combat, 'dead', False) or getattr(combat, 'in_battle', False):
+        _set_regen_ms(player, now)
+        return
+    node = getattr(getattr(player, 'view', None), 'collection', None)
+    if node is not None and getattr(node, 'deadline', None) is not None:
+        # An active gather streams its own completion delta; keep natural
+        # recovery out of that ordered reply window.
+        _set_regen_ms(player, now)
+        return
+    props = player.actor.properties
+    attr = _root(props, 'attr', View.OWNER, {})
+    base = _root(props, 'base', View.OWNER, {})
+    if attr.get('HP', 0) <= 0 or base.get('dead_client_info'):
+        _set_regen_ms(player, now)
+        return
+    hp_max, hp = attr.get('HP_MAX', 0), attr.get('HP', 0)
+    mp_max, mp = attr.get('MP_MAX', 0), attr.get('MP', 0)
+    hp_gain = min(max(1, hp_max // 20), hp_max - hp) if hp_max > 0 and hp < hp_max else 0
+    mp_gain = min(max(1, mp_max // 20), mp_max - mp) if mp_max > 0 and mp < mp_max else 0
+    if not hp_gain and not mp_gain:
+        _set_regen_ms(player, now)
+        return
+    last = _regen_ms(player)
+    if last is None:
+        _set_regen_ms(player, now)
+        return
+    if now - last < REGEN_INTERVAL_MS:
+        return
+
+    def apply(state):
+        target = state['attr']
+        if hp_gain:
+            target['HP'] = min(hp_max, target['HP'] + hp_gain)
+        if mp_gain:
+            target['MP'] = min(mp_max, target['MP'] + mp_gain)
+        return b'regen'
+
+    receipt = await world.change_locked(player, uuid4().hex, apply)
+    _set_regen_ms(player, now)
+    if hp_gain:
+        combat_effect(player.actor, 'hp', hp_gain)
+    if mp_gain:
+        combat_effect(player.actor, 'mp', mp_gain)
+    await world.flush_owner(player)
+    await world.app.db.delivered(receipt)
+
+
+async def _auto_use_one(world, player, prefix, resource, subtype, in_battle):
+    props = player.actor.properties
+    prefs = _root(props, item_settings.DATA, View.OWNER, None)
+    if not isinstance(prefs, Mapping) or prefs.get(f'{prefix}_auto') is not True:
+        return False
+    state = props.snapshot(View.STORE)
+    if NORMAL_BAG not in state or 'attr' not in state or 'base' not in state:
+        return False
+    base, attr = state['base'], state['attr']
+    if (getattr(player.combat, 'dead', False) or not attr.get('HP')
+            or base.get('dead_client_info')):
+        return False
+    if subtype in state.get(TIMERS, {}):
+        return False
+    maximum = attr.get(resource + '_MAX', 0)
+    current = attr.get(resource, 0)
+    if type(maximum) is not int or maximum <= 0 or current >= maximum:
+        return False
+    ratio = prefs.get(f'{prefix}_rat', 0.5)
+    if type(ratio) not in (int, float) or not 0 < ratio <= 1:
+        return False
+    if current / maximum >= ratio:
+        return False
+    bag = state.get(NORMAL_BAG)
+    if not isinstance(bag, dict):
+        return False
+    owned = {}
+    for key, entry in item_entries(bag):
+        if isinstance(entry, Mapping):
+            owned.setdefault(entry.get('No'), []).append((entry.get('index', 0), key))
+    for slot in range(1, item_settings.SLOTS + 1):
+        no = prefs.get(f'{prefix}_{slot}', -1)
+        if type(no) is not int or no <= 0:
+            continue
+        row = world.tw.rows['stuff_items'].get(no)
+        if row is None or row.get('subtype') != subtype:
+            continue
+        if base['level'] < (row.get('level_require') or 1) or not _supported(world.tw, row):
+            continue
+        candidates = sorted(owned.get(no, ()))
+        if not candidates:
+            continue
+        key = candidates[0][1]
+        draft = props.snapshot(View.STORE)
+        draft[DATA] = _root(props, DATA, View.OWNER,
+                            dict.fromkeys(COOLDOWNS.values(), 0))
+        draft.setdefault(TIMERS, {})
+        before = props.snapshot_root('attr', View.OWNER)
+        if consume(draft, world.tw, key, 1, wall_ms(), in_battle=in_battle) != OK:
+            continue
+
+        def apply(state, draft=draft, key=key):
+            for name in (DATA, TIMERS):
+                state[name] = draft[name]
+            for name in ('HP', 'MP'):
+                state['attr'][name] = draft['attr'][name]
+            if key in draft[NORMAL_BAG]:
+                state[NORMAL_BAG][key]['wrap_count'] = draft[NORMAL_BAG][key]['wrap_count']
+            else:
+                del state[NORMAL_BAG][key]
+            return b'auto_recovery'
+
+        receipt = await world.change_locked(player, uuid4().hex, apply)
+        _effects(player.actor, before)
+        await world.flush_owner(player)
+        await world.app.db.delivered(receipt)
+        return True
+    return False
+
+
+async def _auto_use(world, player):
+    props = player.actor.properties
+    prefs = _root(props, item_settings.DATA, View.OWNER, None)
+    if not isinstance(prefs, Mapping):
+        return
+    combat = getattr(player, 'combat', None)
+    if combat is None or getattr(combat, 'dead', False):
+        return
+    in_battle = bool(getattr(combat, 'in_battle', False))
+    groups = ((('drug_blood', 'HP', 15), ('drug_magic', 'MP', 16)) if in_battle
+              else (('food_blood', 'HP', 13), ('food_magic', 'MP', 14)))
+    for prefix, resource, subtype in groups:
+        await _auto_use_one(world, player, prefix, resource, subtype, in_battle)
+
+
+async def tick(world, player):
+    await _settle_timers(world, player)
+    await _regen(world, player)
+    await _auto_use(world, player)
+
+
+async def _use_buff_food_locked(world, player, key, count, item, row):
+    props, session = player.actor.properties, player.session
+    item_no = item.get('No')
+    draft = props.snapshot(View.STORE)
+    bag = draft.get(NORMAL_BAG)
+    entry = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
+    if (not isinstance(entry, Mapping) or key == 'capacity' or key in draft.get(BAG, {})
+            or entry.get('No') != item_no):
+        err = BAD_ID
+    elif (getattr(player.combat, 'dead', False) or not draft['attr'].get('HP')
+          or draft['base'].get('dead_client_info')):
+        err = FORBIDDEN
+    elif draft['base']['level'] < (row.get('level_require') or 1):
+        err = LOW_LEVEL
+    elif type(count) is not int or count != 1 or count > entry.get('wrap_count', 0):
+        err = BAD_COUNT
+    else:
+        err = OK
+    if err != OK:
+        async with movement_delivery(session):
+            await session.reply('rpc_stuff_operation_back', USE, err, {'No': item_no})
+        return True
+    updated = dict(player.combat.effects)
+    body = getattr(player.actor, 'body', None)
+    scene = getattr(body, 'spaceno', 0)
+    battle_effects.apply(updated, world.tw, row['buff_no'], time.time(), scene,
+                         duration=row.get('buff_time'),
+                         battle=bool(getattr(player.combat, 'in_battle', False)))
+
+    def deduct(state):
+        stack = state[NORMAL_BAG].get(key)
+        if (not isinstance(stack, Mapping) or stack.get('No') != item_no
+                or stack.get('wrap_count', 0) < 1):
+            raise FieldError((NORMAL_BAG,), 'invalid_item')
+        if stack['wrap_count'] == 1:
+            del state[NORMAL_BAG][key]
+        else:
+            stack['wrap_count'] -= 1
+        return b'use_buff_food'
+
+    receipt = await player.combat.commit(world, player, effects=updated, edit=deduct)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        await session.reply('rpc_stuff_operation_back', USE, OK, {'No': item_no})
+    await world.app.db.delivered(receipt)
+    return True
+
+
 async def use_locked(world, player, key, count, *, multi=False):
     """Return False when another verified single-item handler should receive this item."""
     props, session = player.actor.properties, player.session
-    item = props.snapshot_root(NORMAL_BAG, View.OWNER).get(key)
-    if not multi and (not item or not _supported(world.tw, world.tw.get('stuff_items', item['No']))):
+    owner_bag = props.snapshot_root(NORMAL_BAG, View.OWNER)
+    item = owner_bag.get(key) if type(key) is str else None
+    row = (world.tw.rows['stuff_items'].get(item.get('No'))
+           if isinstance(item, Mapping) else None)
+    buff_food = _is_buff_food(world.tw, row) if row is not None else False
+    if not multi and not buff_food and (row is None or not _supported(world.tw, row)):
         return False
-    await tick(world, player)
+    await _settle_timers(world, player)
+    if buff_food:
+        return await _use_buff_food_locked(world, player, key, count, item, row)
     draft = props.snapshot(View.STORE)
-    draft[DATA] = props.snapshot_root(DATA, View.OWNER)
+    draft[DATA] = _root(props, DATA, View.OWNER, dict.fromkeys(COOLDOWNS.values(), 0))
+    draft.setdefault(TIMERS, {})
     err = consume(draft, world.tw, key, count, wall_ms(),
                   in_battle=getattr(player.combat, 'in_battle', False))
     if err == OK:
