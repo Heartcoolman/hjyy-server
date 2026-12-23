@@ -24,23 +24,62 @@ class Visits:
         return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
                 for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
 
+    def is_dungeon(self, number):
+        return self.world.dungeons is not None and self.world.dungeons.supported(number)
+
+    def limits_for(self, number):
+        """Reuse verified movement limits; never mutate the frozen Tables."""
+        tables = self.world.tables
+        if number in tables.rows.get('movement', {}):
+            return Limits.from_row(tables.get('movement', number))
+        if self.is_dungeon(number):
+            row = self.world.tw.get('move_speed', 1)
+            speeds = [row[k] for k in ('run', 'swim', 'crash', 'riding_run', 'riding_crash',
+                                       'boat_speed_normal', 'water_crash')]
+            burst = self.world.limits.burst if self.world.limits else 4.0
+            return Limits((-3.4e38,) * 3, (3.4e38,) * 3, max(speeds), burst)
+        return Limits.from_row(tables.get('movement', self.home))
+
     def scene(self, number):
         """Resolve story maps without adding diagnostic routes or changing the table generation."""
         world = self.world
         if number in world.tables.rows['scenes'] or not world.app.config.catalog_items:
             return world.tables.get('scenes', number)
         entry = world.scenes.entrance(number)
+        if self.is_dungeon(number):
+            # Instances are large PvE rooms; keep the whole entrance hall visible
+            # to its own subscribers while candidates remain instance-scoped.
+            return _freeze(dict(id=number, map_no=entry['map_no'], spawn=entry['entrance'],
+                                yaw=entry['yaw'] or 0.0, enter=600.0, leave=650.0))
         return _freeze(dict(id=number, map_no=entry['map_no'], spawn=entry['entrance'],
                             yaw=entry['yaw'] or 0.0, enter=world.scene['enter'], leave=world.scene['leave']))
 
-    async def story_transfer(self, player, dest, xyz, yaw, reason):
+    async def story_transfer(self, player, dest, xyz, yaw, reason, *, space_id=None):
         # catalog_world uses the same verified move_speed and transport limits
         # for all TW maps. Prefer explicit per-scene limits where present.
-        tables = self.world.tables
-        key = dest if dest in tables.rows['movement'] else self.home
-        limits = Limits.from_row(tables.get('movement', key))
+        limits = self.limits_for(dest)
         body = replace(player.session.char, spaceno=dest, position=xyz, yaw=yaw)
-        return await self._transfer(player, body, limits, reason)
+        return await self._transfer(player, body, limits, reason, space_id=space_id)
+
+    async def dungeon_transfer(self, player, spaceno, space_id, xyz, yaw, reason):
+        return await self.story_transfer(player, spaceno, xyz, yaw, reason, space_id=space_id)
+
+    def return_point(self, player, fallback=(5, None, None)):
+        """Choose a safe world return outside team dungeons."""
+        scene_no, xyz, yaw = fallback
+        for number in (scene_no, 5, self.home):
+            info = self.world.tw.rows.get('scene_info', {}).get(number, {})
+            if not number or self.is_dungeon(number) or info.get('space_type') == 1:
+                continue
+            if xyz is None:
+                entry = self.world.scenes.entrance(number)
+                xyz, yaw = entry['entrance'], entry['yaw'] or 0.0
+            try:
+                self.limits_for(number).destination(xyz, float(yaw or 0.0))
+            except Exception:
+                continue
+            return int(number), tuple(float(v) for v in xyz), float(yaw or 0.0)
+        return self.home, tuple(self.world.scene['spawn']), float(self.world.scene['yaw'])
 
     def _completed_landing(self, player):
         exits = self.world.tables.rows.get('chapter_exits')
@@ -110,14 +149,15 @@ class Visits:
         body, limits = self._destination(player, dest)
         return await self._transfer(player, body, limits, reason)
 
-    async def _transfer(self, player, body, limits, reason):
+    async def _transfer(self, player, body, limits, reason, *, space_id=None):
         dest = body.spaceno
         limits.destination(body.position, body.yaw)
         actor, session, world = player.actor, player.session, self.world
         source = actor.body.spaceno
-        if dest not in self.instances:
-            self.instances[dest] = new_id()
-        space_id = world.app.codec.wire(self.instances[dest])
+        if space_id is None:
+            if dest not in self.instances:
+                self.instances[dest] = new_id()
+            space_id = world.app.codec.wire(self.instances[dest])
         batch = [session.entity.rpc('on_teleport_out', dest),
                  session.entity.rpc('on_teleport_in', dest, space_id,
                                     list(map(float, body.position)), float(body.yaw))]

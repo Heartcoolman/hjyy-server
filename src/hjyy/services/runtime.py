@@ -11,7 +11,8 @@ from hjyy.entities.base import Entity
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
-from hjyy.sync.live import CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, defaults, validate_live
+from hjyy.sync.live import (CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, default_instance_data,
+                           defaults, validate_live)
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
@@ -22,6 +23,7 @@ from . import equipment, growth, guides, item_settings, mounts, qinggong, recove
 from .airborne import Airborne
 from .combat import Combat
 from .diamonds import DiamondItems
+from .dungeon import DungeonManager, daily_reset_ts
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chamber import refresh_chamber
@@ -96,6 +98,7 @@ class World:
         self.epochs = count(1)
         self.visits = Visits(self)
         self.teams = Teams(self)
+        self.dungeons = DungeonManager(self)
         self.chat = None
         self.friends_lock = asyncio.Lock()
         self._reload_lock = asyncio.Lock()
@@ -312,6 +315,16 @@ class World:
                         data['jingmai_data'] = empty_plans()
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
+                    if schema is CATALOG:
+                        data.setdefault('instance_data', default_instance_data())
+                        drop = data.setdefault('drop_ascrip_data', {'refresh_ts': 0, 'num_map': {}})
+                        drop.setdefault('refresh_ts', daily_reset_ts(time.time()))
+                        drop.setdefault('num_map', {})
+                        data.setdefault('votes', {})
+                        data.setdefault('roll_votes', {})
+                    elif schema is not CATALOG:
+                        for key in ('instance_data', 'drop_ascrip_data', 'votes', 'roll_votes'):
+                            data.pop(key, None)
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
                     now = time.time()
@@ -435,8 +448,15 @@ class World:
             self.teams.online(player)
         player.task = asyncio.create_task(self._watch(player), name=f'world-view-{key}')
 
-    def candidates(self, scene_id=None, *, simulator=None):
+    def candidates(self, scene_id=None, *, simulator=None, viewer=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
+        if self.dungeons is not None and self.dungeons.supported(scene_id):
+            if viewer is not None:
+                scoped = self.dungeons.candidates_for(viewer)
+                if scoped is not None:
+                    return scoped
+            # Dungeon scenes never expose global NPCs or monsters of another instance.
+            return {}
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
         if scene_id == task_receiver.SCENE and self.task_receiver:
@@ -460,7 +480,7 @@ class World:
             return
         number = player.actor.body.spaceno
         scene = self.visits.scene(number)
-        candidates = self.candidates(number, simulator=player.session.is_simulator)
+        candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
         await player.view.flush(candidates, scene)
 
     async def _watch(self, player):
@@ -497,6 +517,8 @@ class World:
         player = self.players.pop(session.entity.guid, None)
         if player is None:
             return
+        if self.dungeons is not None:
+            self.dungeons.on_player_offline(player)
         if self.app.config.catalog_items:
             self.teams.offline(player)
         ended = time.time()

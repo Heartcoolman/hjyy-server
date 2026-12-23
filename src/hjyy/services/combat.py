@@ -43,12 +43,18 @@ def visible(world, player, eid):
     if eid == player.actor.entity.wire_id:
         return player.actor
     scene = player.actor.body.spaceno
-    current = world.candidates(scene, simulator=player.session.is_simulator)
-    # A cue can arrive between the task's lifetime limit and the next tick.
-    now = time.time()
-    current.update({mob.guid: mob for mob in player.view.private_monsters.values()
-                    if mob.body.point.scene == scene and mob.body.expires is not None
-                    and now < mob.body.expires})
+    dungeons = getattr(world, 'dungeons', None)
+    inst = dungeons.instance_for_player(player) if dungeons is not None else None
+    if inst is not None:
+        # Strictly scoped to this team's private monster pool and instance members.
+        current = dungeons.candidates_for(player) or {}
+    else:
+        current = world.candidates(scene, simulator=player.session.is_simulator)
+        # A cue can arrive between the task's lifetime limit and the next tick.
+        now = time.time()
+        current.update({mob.guid: mob for mob in player.view.private_monsters.values()
+                        if mob.body.point.scene == scene and mob.body.expires is not None
+                        and now < mob.body.expires})
     for guid, member in player.view.members.items():
         actor = member.actor
         if actor.entity.wire_id == eid and current.get(guid) is actor:
@@ -385,7 +391,11 @@ class Combat:
         if self.fields:
             await battle_fields.tick(world, player, now)
         battle = False
-        for mob in (*world.monsters.values(), *player.view.private_monsters.values()):
+        dungeons = getattr(world, 'dungeons', None)
+        inst = dungeons.instance_for_player(player) if dungeons is not None else None
+        pool = (dungeons.private_monster_pool(inst) if inst is not None
+                else (*world.monsters.values(), *player.view.private_monsters.values()))
+        for mob in pool:
             body = mob.body
             if body.point.scene != scene or not (body.hate or body.returning or body.effects):
                 continue
