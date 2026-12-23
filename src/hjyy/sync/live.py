@@ -126,6 +126,30 @@ CATALOG = replace(LIVE, children={
     'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
     # avatar/stuffs.py:720 ToyStuffs(NormalStuffs) and avatar/story_collect.py.
     'toy_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    # avatar/secret_book.py (SecretBooks) and avatar/stuffs.py SecretBookStuffs.
+    'secret_book': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
+                        children={
+                            'secret_book_plan': Rule(dict, PRIVATE | KEEP, keys=(int,), children={
+                                'current_plan': Rule(int, PRIVATE | KEEP),
+                                'last_switch_ts': Rule(int, SERVER | KEEP),
+                            }, item=Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
+                                         item=Rule(int, PRIVATE | KEEP))),
+                            'dunwu_total_times': Rule(int, PRIVATE | KEEP),
+                        },
+                        item=Rule(dict, PRIVATE | KEEP, children={
+                            'ID': Rule(str, PRIVATE | KEEP),
+                            'No': Rule(int, PRIVATE | KEEP),
+                            'equiped': Rule(int, PRIVATE | KEEP),
+                            'level': Rule(int, PRIVATE | KEEP),
+                            'enhance_level': Rule(int, PRIVATE | KEEP),
+                            'expire_ts': Rule(int, PRIVATE | KEEP),
+                            'dunwu_level': Rule(int, PRIVATE | KEEP),
+                            'refine_attr': Rule(list, PRIVATE | KEEP,
+                                                item=Rule(int, PRIVATE | KEEP)),
+                            'temp_refine_attr': Rule(list, PRIVATE | KEEP,
+                                                     item=Rule(int, PRIVATE | KEEP)),
+                        })),
+    'secret_book_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
     'story_collect': Rule(dict, PRIVATE | KEEP, children={
         'toy_collected': Rule(dict, PRIVATE | KEEP, keys=(int,),
                               item=Rule(int, PRIVATE | KEEP)),
@@ -233,6 +257,7 @@ def validate_live(data, schema=LIVE):
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team',
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
+                'secret_book', 'secret_book_stuffs_data',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
@@ -280,7 +305,8 @@ def validate_live(data, schema=LIVE):
     if (schema is CATALOG and 'skills' in data
             or any(field in data['base'] for field in potential_fields)):
         _validate_potential(data['base'])
-    for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data', 'toy_stuffs_data'):
+    for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data',
+                 'toy_stuffs_data', 'secret_book_stuffs_data'):
         bag = data.get(root, {})
         for key, entry in bag.items():
             if key == 'capacity':

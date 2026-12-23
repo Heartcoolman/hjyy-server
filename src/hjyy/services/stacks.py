@@ -6,6 +6,7 @@ from hjyy.sync.live import FieldError
 from . import diamonds
 from .chapter import instance_key
 from .movement import movement_delivery
+from .secret_book import SecretBookBag
 from .tables import TableError, positive
 from .task_items import BAG, NORMAL_BAG, item_entries
 
@@ -145,6 +146,21 @@ def compact(state, items, kind):
     """Preserve relative order. Quest items and equipment only close empty slots."""
     if type(kind) is not int:
         return BAD_TYPE
+    if kind == 32:
+        bag = state.get('secret_book_stuffs_data', {})
+        if type(bag) is not dict:
+            return BAD_TYPE
+        if not bag.keys() - {'capacity'}:
+            return OK
+        try:
+            secret = SecretBookBag.load(items.data)
+            secret.validate(state)
+        except (FieldError, TableError):
+            return BAD_TYPE
+        _combine(bag, secret, _ordered(bag))
+        for index, (_, item) in enumerate(_ordered(bag), start=1):
+            item['index'] = index
+        return OK
     if kind in _EXTRA_TABS:
         extra = state
         for key in _EXTRA_TABS[kind].split('.'):
