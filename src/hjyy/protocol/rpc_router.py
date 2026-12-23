@@ -51,6 +51,11 @@ def resolve(entity: str, state: str, index: int, *, members=None) -> str | None:
 
 
 def validate_arity(method_name: str, args: list | tuple, *, members=None) -> None:
-    route = _INBOUND.get(method_name) or (members or _defaults()).by_name.get(method_name)
-    if route is None or len(args) not in route.arity:
+    route = _INBOUND.get(method_name)
+    if route is not None:
+        valid = len(args) in route.arity
+    else:
+        member = (members or _defaults()).by_name.get(method_name)
+        valid = member and any(n == len(args) for n, _ in member.wire_signatures)
+    if not valid:
         raise ValueError(f'unexpected positional argument count for {method_name}')

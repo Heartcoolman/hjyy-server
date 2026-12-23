@@ -74,6 +74,21 @@ class Reload(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(rpc_router.resolve('PlayerAvatar', 'IN_GAME', number, members=after))
         self.assertNotIn('local_example', after.by_name)
 
+    def test_alternative_signatures_match_exact_keys_in_declared_order(self):
+        source = SOURCE.replace('(1,)', "(1,), alternatives=((1, ('second', 'first')), (2, ()))")
+        current = self.replace(source)
+        method = current.by_name['local_example']
+        self.assertEqual(method.match_keywords(1, {}), ())
+        self.assertEqual(method.match_keywords(1, {'first': 1, 'second': 2}), ('second', 'first'))
+        rpc_router.validate_arity('local_example', [1, 2], members=current)
+        with self.assertRaises(ValueError):
+            method.match_keywords(2, {'second': 2, 'first': 1})
+        for invalid in ("((1, ()),)", "((2, ('a', 'a')),)", "((True, ()),)",
+                        "((2, ('a', 'b')), (2, ('b', 'a')))"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.replace(SOURCE.replace('(1,)', '(1,), alternatives=' + invalid))
+            self.assertIs(self.routes.current, current)
+
     def test_bad_candidates_are_atomic(self):
         prior = self.replace(SOURCE)
         cases = [
