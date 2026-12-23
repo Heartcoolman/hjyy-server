@@ -19,7 +19,7 @@ _REFINE = Rule(dict, _FLAGS, keys=(int,), item=Rule(list, _FLAGS, item=Rule(int,
 # avatar/equips.Equip:40, avatar/stuffs.EquipStuff:424, avatar/stuff_base:14.
 _ITEM = Rule(dict, _FLAGS, children={
     **{key: Rule(int, _FLAGS) for key in ('No', 'index', 'bind', 'durability', 'durability_max',
-                                         'base_attr_initialized', 'power', 'enhance_level',
+                                         'base_attr_initialized', 'power', 'enhance_level', 'stage',
                                          'limit_refine_count', 'limit_refine_last_ts')},
     'refine_info': _REFINE, 'refine_info_new': _REFINE,
     'diamond_info': Rule(dict, _FLAGS, keys=(int,), item=Rule(int, _FLAGS)),

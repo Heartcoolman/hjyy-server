@@ -261,7 +261,7 @@ def _grant_gear(state, tw, number, amount):
     if not template or template.get('type') != 1 or template.get('subtype') not in range(1, 13):
         return
     if (not positive(template.get('durability')) or template.get('bind_type') not in (1, 2)
-            or template.get('is_wjb') or template.get('upstep_mode')):
+            or template.get('is_wjb')):
         return
     try:
         equipment.initialize(state, tw)

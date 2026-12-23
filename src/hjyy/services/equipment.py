@@ -29,7 +29,7 @@ def _template(tw, no):
     _require(row.get('id') == no and row.get('type') == 1 and row.get('wraplimit') == 1
              and slot in range(1, 13) and tw.get('equip_type_name', slot)['equip_subtype_no'] == slot
              and positive(row.get('durability')) and row.get('bind_type') in (1, 2)
-             and not row.get('is_wjb') and not row.get('upstep_mode'), 'unsupported_equipment')
+             and not row.get('is_wjb'), 'unsupported_equipment')
     return row
 
 
@@ -111,6 +111,16 @@ def validate(state, tw):
             expected.update(equip_upgrade.saved_fields(item, tw, row))
             expected.update(equip_refine.saved_fields(item, tw, row))
             expected.update(equip_gems.saved_fields(item, tw, row, state))
+            # Equip.set_bind:185 leaves bind_type==1 gear unbound until a bound
+            # source/material marks it; set_bind never unbinds a bound item.
+            _require(type(item.get('bind')) is int and item['bind'] in (0, 1), 'invalid_bind')
+            expected['bind'] = item['bind']
+            # Equip.stage (property_define/avatar/equips.py:40) defaults to 1.
+            if 'stage' in item:
+                stage = item['stage']
+                _require(type(stage) is int and 1 <= stage <= max(1, row.get('upstep_num') or 1),
+                         'invalid_stage')
+                expected['stage'] = stage
             if container is bag:
                 slot = item.get('index')
                 _require(slot in range(bag['capacity']), 'invalid_slot')
@@ -147,17 +157,70 @@ def bonuses(state, tw=None):
     # BASE_ATTR already uses the corresponding English attribute names.
     names = {row['prop_no']: row['prop_name_en']
              for row in tw.rows['equip_attr_name'].values()} if tw is not None else {}
+    stage_rows = tw.rows.get('equip_stage', {}) if tw is not None else {}
+    equip_rows = tw.rows.get('equips', {}) if tw is not None else {}
+    suit_totals = {}
     for item in state[WORN].values():
         if item['durability'] > 0:
+            row = equip_rows.get(item['No']) or {}
+            stage = item.get('stage', 1)
+            rat = 0
+            # Equip._get_equip_basic_attr:710: stage_attr is base_value * pct,
+            # added alongside enhance_attr, not multiplied with it.
+            if row.get('upstep_mode') and type(stage) is int and stage > 1:
+                stage_row = stage_rows.get(row['upstep_mode'] * 100 + stage) or {}
+                rat = stage_row.get('add_property_pct', 0) or 0
             for k, value in item['BASE_ATTR'].items():
                 key = names.get(k, k)
                 if key in ATTRS:
                     result[key] += value
                     if item.get('enhance_level'):
-                        result[key] += item['BASE_ATTR'][key + '_rat'] * item['enhance_level']
+                        result[key] += item['BASE_ATTR'].get(key + '_rat', 0) * item['enhance_level']
+                    if rat:
+                        result[key] += value * rat
             for prop, value in item.get('refine_info', {}).values():
                 result[tw.get('attr_name_consts', prop)['prop_name_en']] += value
             for no in item.get('diamond_info', {}).values():
                 gem = tw.get('stuff_items', no)
                 result[tw.get('attr_name_consts', gem['gem_prop'])['prop_name_en']] += gem['num_prop']
+            suit_id = row.get('suit_id')
+            if suit_id:
+                entry = suit_totals.setdefault(suit_id, [0, 0])
+                entry[0] += 1
+                entry[1] += stage if type(stage) is int and stage > 0 else 1
+    if tw is not None and suit_totals:
+        # EquipAttrManager.get_suit_attr:209 and get_suit_attr_or_skill_with_effect:251.
+        attr_consts = tw.rows.get('attr_name_consts', {})
+        suit_defs = tw.rows.get('equip_suits', {})
+        additions = tw.rows.get('equip_suits_addition', {})
+        for suit_id, (count, total_stage) in suit_totals.items():
+            suit = suit_defs.get(suit_id)
+            if not suit:
+                continue
+            active_nums, effect_nos = suit.get('suit_active_num'), suit.get('suit_effect_no')
+            if not active_nums or not effect_nos or len(active_nums) != len(effect_nos):
+                continue
+            for inx, active_num in enumerate(active_nums):
+                if count < active_num:
+                    continue
+                effect = additions.get(effect_nos[inx])
+                if not effect or effect.get('attr_or_skill') != 1:
+                    continue
+                levels = effect.get('suit_effect_level_by_upstep')
+                if not levels or total_stage < levels[0]:
+                    continue
+                target_inx = 0
+                for idx, upstep in enumerate(levels):
+                    if total_stage >= upstep and (idx + 1 == len(levels) or total_stage < levels[idx + 1]):
+                        target_inx = idx + 1
+                        break
+                if not target_inx:
+                    continue
+                for pair in effect.get(f'upstep_{target_inx}_attr') or ():
+                    if type(pair) not in (list, tuple) or len(pair) != 2:
+                        continue
+                    prop_no, value = pair
+                    const = attr_consts.get(prop_no)
+                    if const and type(value) in (int, float):
+                        result[const['prop_name_en']] += value
     return dict(result)
