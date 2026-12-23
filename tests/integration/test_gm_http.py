@@ -493,7 +493,11 @@ class GmLiveHttpTests(WorldCase):
                 for key in ('equipment_detail', 'skills_detail', 'potential_summary', 'social_summary'):
                     self.assertIn(key, dump)
                 self.assertEqual(dump['equipment_detail'], [])
-                self.assertEqual(dump['potential_summary'], {'available': False})
+                potential = dump['potential_summary']
+                self.assertTrue(potential['available'])
+                self.assertEqual(potential['total_potential_point'], 0)
+                self.assertEqual(potential['potential_plan'], {'0': {}})
+                self.assertEqual(potential['potential_point'], {'0': 0})
                 self.assertEqual(dump['social_summary'], {'in_team': False})
                 self.assertTrue(dump['skills_detail'])
                 self.assertTrue(all(set(item) == {'no', 'name', 'level', 'exp', 'in_slot'}
@@ -565,6 +569,8 @@ class GmLiveHttpTests(WorldCase):
                 self.assertEqual(status, 200, data)
                 dump = data['data']
                 self.assertEqual((dump['level'], dump['gold']), (68, 100000))
+                self.assertEqual(dump['potential_summary']['total_potential_point'], 196)
+                self.assertEqual(dump['potential_summary']['potential_point'], {'0': 196})
                 named = {item['no']: item for item in dump['normal_items_named']}
                 self.assertEqual((named[306001]['name'], named[306001]['count']), ('玉珀', 5))
                 self.assertEqual((named[324001]['name'], named[324001]['count']), ('心得丹', 10))
