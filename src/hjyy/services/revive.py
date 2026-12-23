@@ -18,6 +18,11 @@ async def revive(world, player, name, now):
     row = tw.get('dead_revive', 1)
     inplace = name == 'revive_inplace'
     if inplace:
+        dungeons = getattr(world, 'dungeons', None)
+        inst = dungeons.instance_for_player(player) if dungeons is not None else None
+        if (inst is not None and inst.boss_in_combat
+                and tw.get('scene_info', scene).get('boss_jinzhi_fuhuo') == 3):
+            return 'boss_in_combat'
         # dead_page_new._affirm checks one i_revive_item, not a premium balance.
         bag = prop.snapshot_root(NORMAL_BAG, View.OWNER)
         key = next((key for key, item in item_entries(bag)
