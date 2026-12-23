@@ -94,8 +94,11 @@ def _eligible(base, row):
 
 def validate(state, tw):
     bag, worn = state.get(BAG), state.get(WORN)
-    _require(isinstance(bag, dict) and isinstance(worn, dict)
-             and bag.get('capacity') == tw.get('stuff_config', 1)['initial_num']
+    _require(isinstance(bag, dict) and isinstance(worn, dict), 'invalid_equipment_bag')
+    cfg = tw.get('stuff_config', 1)
+    cap = bag.get('capacity')
+    _require(type(cap) is int and cfg['initial_num'] <= cap <= cfg['num_cap']
+             and (cap - cfg['initial_num']) % 5 == 0
              and not bag.keys() & worn.keys(), 'invalid_equipment_bag')
     for container in (bag, worn):
         slots = set()
