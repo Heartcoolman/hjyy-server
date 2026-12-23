@@ -1,12 +1,13 @@
 """Unified GM service facade supporting live same-process control and offline read-only mode."""
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 import time
 from typing import Any
 
 from hjyy.config import ROOT
 from hjyy.services import diamonds
-from hjyy.sync.equipment import BAG as EQUIP_BAG
+from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN as EQUIP_WORN
 from hjyy.services.chapter import CURRENT, instances
 from hjyy.services.movement import MoveError
 from hjyy.services.tables import TableError
@@ -56,6 +57,147 @@ def _attr_summary(raw: dict) -> dict:
         if key != 'XIUWEI':
             summary[key] = attr.get(key)
     return summary
+
+
+POTENTIAL_FIELDS = (
+    'total_potential_point', 'used_potential_plan', 'last_potential_plan', 'wash_time',
+    'exp_potential', 'open_potential_plan', 'potential_plan', 'potential_point',
+    'diamond', 'free_diamond',
+)
+POTENTIAL_DEFAULTS = {
+    'total_potential_point': 0, 'used_potential_plan': 0, 'last_potential_plan': -1,
+    'wash_time': 0, 'exp_potential': 0, 'open_potential_plan': {}, 'potential_plan': {},
+    'potential_point': {}, 'diamond': 0, 'free_diamond': 0,
+}
+
+
+def _gem_entries(item: Mapping, cat: GmCatalog) -> list[dict]:
+    info = item.get('diamond_info')
+    if not isinstance(info, Mapping):
+        return []
+    pairs = []
+    for slot, no in info.items():
+        key = (0, slot) if type(slot) is int else (1, str(slot))
+        pairs.append((key, slot, no))
+    pairs.sort(key=lambda entry: entry[0])
+    rows = []
+    for _, slot, no in pairs:
+        name = cat.item_name(no)[0] if type(no) is int else None
+        rows.append({'slot': slot, 'no': no, 'name': name})
+    return rows
+
+
+def _equipment_detail(state: Mapping, cat: GmCatalog) -> list[dict]:
+    templates = cat.tw.rows.get('equips', {})
+    result = []
+    for root, worn in ((EQUIP_WORN, True), (EQUIP_BAG, False)):
+        container = state.get(root)
+        if not isinstance(container, Mapping):
+            continue
+        rows = []
+        for raw_id, item in container.items():
+            if raw_id == 'capacity' or not isinstance(item, Mapping):
+                continue
+            no = item.get('No')
+            name = cat.item_name(no)[0] if type(no) is int else None
+            subtype = None
+            if type(no) is int:
+                template = templates.get(no)
+                if isinstance(template, Mapping):
+                    subtype = template.get('subtype')
+            slot = subtype if worn else item.get('index')
+            refine = item.get('refine_info')
+            enhance = item.get('enhance_level', 0)
+            power = item.get('power', 0)
+            rows.append({
+                'id': raw_id if isinstance(raw_id, str) else str(raw_id),
+                'no': no,
+                'name': name,
+                'worn': worn,
+                'slot': slot,
+                'enhance_level': enhance if type(enhance) is int else 0,
+                'refine_count': len(refine) if isinstance(refine, Mapping) else 0,
+                'diamonds': _gem_entries(item, cat),
+                'power': power if type(power) is int else 0,
+            })
+        rows.sort(key=lambda row: (0, row['slot']) if type(row['slot']) is int else (1, 0))
+        result.extend(rows)
+    return result
+
+
+def _skills_detail(state: Mapping, cat: GmCatalog) -> list[dict]:
+    skills = state.get('skills')
+    if not isinstance(skills, Mapping):
+        return []
+    hotbar = skills.get('slot')
+    hotbar = list(hotbar) if isinstance(hotbar, (list, tuple)) else []
+    hotbar_pos = {no: index for index, no in enumerate(hotbar) if type(no) is int}
+    base = state.get('base')
+    school = base.get('school') if isinstance(base, Mapping) else None
+    panel_order = {}
+    if type(school) is int:
+        for (sid, slot), row in cat.tw.rows.get('skill_panel', {}).items():
+            if sid != school or type(slot) is not int or not isinstance(row, Mapping):
+                continue
+            no = row.get('default_skill')
+            if type(no) is int and no not in panel_order:
+                panel_order[no] = slot
+    bases = cat.tw.rows.get('avatar_skill_base', {})
+    result = []
+    for key, item in skills.items():
+        if key == 'slot' or not isinstance(item, Mapping):
+            continue
+        no = key if type(key) is int else item.get('skill_id')
+        row = bases.get(no) if type(no) is int else None
+        name = row.get('name') if isinstance(row, Mapping) else None
+        result.append({
+            'no': no,
+            'name': name,
+            'level': item.get('_level'),
+            'exp': item.get('exp'),
+            'in_slot': no in hotbar_pos,
+        })
+
+    def order(entry):
+        no = entry['no']
+        if no in hotbar_pos:
+            return (0, hotbar_pos[no], str(no))
+        if no in panel_order:
+            return (1, panel_order[no], str(no))
+        return (2, 0, str(no))
+
+    result.sort(key=order)
+    return result
+
+
+def _potential_summary(state: Mapping) -> dict:
+    base = state.get('base') if isinstance(state, Mapping) else None
+    if not isinstance(base, Mapping) or 'total_potential_point' not in base:
+        return {'available': False}
+    result = {'available': True}
+    for field in POTENTIAL_FIELDS:
+        result[field] = to_jsonable(base.get(field, POTENTIAL_DEFAULTS[field]))
+    return result
+
+
+def _social_summary(world, player) -> dict:
+    wire_id = player.actor.entity.wire_id
+    teams = getattr(world, 'teams', None)
+    by_member = getattr(teams, 'by_member', None)
+    team = by_member.get(wire_id) if isinstance(by_member, Mapping) else None
+    if team is None:
+        return {'in_team': False}
+    slots = getattr(team, 'slots', ())
+    slots = slots if isinstance(slots, (list, tuple)) else ()
+    base = getattr(team, 'base', {})
+    target = base.get('target') if isinstance(base, Mapping) else None
+    return {
+        'in_team': True,
+        'is_leader': getattr(team, 'leader', None) == wire_id,
+        'capacity': len(slots),
+        'member_count': sum(1 for member in slots if member),
+        'target': target,
+    }
 
 
 def _outfit_items(raw: dict, cat: GmCatalog) -> tuple[list[dict], list[dict]]:
@@ -349,6 +491,8 @@ class GmService:
         await self._require_live()
         cat = await self.get_catalog()
         raw = await self.console.execute('@dump', guid=guid)
+        player = self.console._player(guid)
+        state = player.actor.properties.snapshot(View.OWNER)
         # Enrich item numbers with real TW names only (leave unknown names None).
         def enrich_items(entries):
             out = []
@@ -367,6 +511,10 @@ class GmService:
         result['diamond_items_named'] = enrich_items(raw.get('diamond_items', ()))
         result['task_items_named'] = enrich_items(raw.get('task_items', ()))
         result['attr_summary'] = _attr_summary(raw)
+        result['equipment_detail'] = _equipment_detail(state, cat)
+        result['skills_detail'] = _skills_detail(state, cat)
+        result['potential_summary'] = _potential_summary(state)
+        result['social_summary'] = _social_summary(self.app.world, player)
         if 'tasks' in raw:
             result['tasks_named'] = [{
                 'no': no,
@@ -559,6 +707,44 @@ class GmService:
             amount = _int_arg(payload, 'amount', minimum=0, maximum=100000)
             return await self._exec_audited(action='fixture', line=f'@fixture {currency} {amount}',
                                             guid=guid, summary=f'调试余额覆写 {currency} → {amount}')
+        if action == 'preset_growth_lab':
+            if not self.console.test_balances:
+                raise ValueError('preset_growth_lab 需要开启 test_balances 调试余额覆写')
+            if not self.app.config.catalog_items:
+                raise ValueError('preset_growth_lab 需要开启 catalog_items 模式')
+            player = self.console._player(guid)
+            target_guid = player.actor.guid
+            plan = (
+                ('@lv 68', '68 级测试环境：设置等级 → 68'),
+                ('@fixture gold 100000', '68 级测试环境：调试余额覆写 gold → 100000'),
+                ('@add 306001 5', '68 级测试环境：发放玉珀 306001 × 5'),
+                ('@add 324001 10', '68 级测试环境：发放绝学心得丹 324001 × 10'),
+            )
+            steps = []
+            for line, summary in plan:
+                steps.append(await self._exec_audited(
+                    action='preset_growth_lab', line=line, guid=target_guid, summary=summary))
+            failures = [step.get('error') for step in steps if not step.get('ok')]
+            result = {
+                'ok': not failures, 'guid': target_guid, 'steps': steps,
+                'audits': [step.get('audit') for step in steps],
+                'audit': steps[-1].get('audit') if steps else None,
+            }
+            if failures:
+                result['error'] = '；'.join(dict.fromkeys(str(f) for f in failures if f))
+                result['type'] = next((step.get('type') for step in steps
+                                       if not step.get('ok')), 'ValueError')
+            return result
+        if action == 'grant_money_cap':
+            currency = _safe_str(payload, 'currency', max_len=16)
+            if currency not in ('gold', 'silver'):
+                raise ValueError('currency 仅支持 gold 或 silver')
+            amount = _int_arg(payload, 'amount', minimum=0, maximum=100000)
+            if not self.console.test_balances:
+                raise ValueError('grant_money_cap 需要开启 test_balances 调试余额覆写')
+            return await self._exec_audited(
+                action='grant_money_cap', line=f'@fixture {currency} {amount}',
+                guid=guid, summary=f'安全调整测试货币 {currency} → {amount}')
         if action == 'add':
             item_no = _int_arg(payload, 'item_no', minimum=1)
             qty = _int_arg(payload, 'qty', minimum=1, maximum=99999)

@@ -3,6 +3,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import sqlite3
 import stat
 import tempfile
@@ -12,6 +13,9 @@ from hjyy.gm import GmService, db_view
 from hjyy.gm.audit import AuditLog
 from hjyy.gm.catalog import GmCatalog
 from hjyy.gm.security import CSRF_HEADER, SESSION_COOKIE, TOKEN_HEADER, GmAuth
+from hjyy.gm.service import (
+    _equipment_detail, _potential_summary, _skills_detail, _social_summary,
+)
 
 
 class GmAuthTests(unittest.TestCase):
@@ -155,6 +159,109 @@ class GmCatalogTests(unittest.TestCase):
         self.assertIn('C2S', rpc_detail['data']['directions'])
 
 
+class GmObservationHelperTests(unittest.TestCase):
+    @staticmethod
+    def fake_catalog(rows):
+        class FakeCatalog:
+            tw = SimpleNamespace(rows=rows)
+
+            @staticmethod
+            def item_name(item_no):
+                for table in ('equips', 'stuff_items'):
+                    row = rows.get(table, {}).get(item_no)
+                    if row:
+                        return row.get('name'), table
+                return None, None
+        return FakeCatalog()
+
+    def test_equipment_detail_includes_gems_refine_and_worn_slot(self):
+        cat = self.fake_catalog({
+            'equips': {101172: {'name': '震岳剑', 'subtype': 1}},
+            'stuff_items': {303002: {'name': '1级天河石'}},
+        })
+        state = {
+            'equips_data': {
+                'aaaa': {
+                    'No': 101172, 'enhance_level': 2, 'power': 18,
+                    'refine_info': {1: [10, 5], 2: [11, 6]},
+                    'diamond_info': {1: 303002},
+                },
+            },
+            'equip_stuffs_data': {
+                'capacity': 40,
+                'bbbb': {'No': 101172, 'index': 3, 'BASE_ATTR': {}, 'BASE_ATTR_RATE': {}},
+            },
+        }
+        self.assertEqual(_equipment_detail(state, cat), [
+            {
+                'id': 'aaaa', 'no': 101172, 'name': '震岳剑', 'worn': True, 'slot': 1,
+                'enhance_level': 2, 'refine_count': 2,
+                'diamonds': [{'slot': 1, 'no': 303002, 'name': '1级天河石'}], 'power': 18,
+            },
+            {
+                'id': 'bbbb', 'no': 101172, 'name': '震岳剑', 'worn': False, 'slot': 3,
+                'enhance_level': 0, 'refine_count': 0, 'diamonds': [], 'power': 0,
+            },
+        ])
+
+    def test_skills_detail_uses_panel_order_and_keeps_optional_exp(self):
+        cat = self.fake_catalog({
+            'avatar_skill_base': {101: {'name': '鸣剑诀'}, 123: {'name': '快雪时晴'}},
+            'skill_panel': {
+                (1, 0): {'default_skill': 101},
+                (1, 9): {'default_skill': 123},
+            },
+        })
+        state = {
+            'base': {'school': 1},
+            'skills': {
+                'slot': [101],
+                101: {'skill_id': 101, '_level': 3},
+                123: {'skill_id': 123, '_level': 5, 'exp': 7},
+            },
+        }
+        self.assertEqual(_skills_detail(state, cat), [
+            {'no': 101, 'name': '鸣剑诀', 'level': 3, 'exp': None, 'in_slot': True},
+            {'no': 123, 'name': '快雪时晴', 'level': 5, 'exp': 7, 'in_slot': False},
+        ])
+
+    def test_potential_summary_is_defensive_and_normalizes_maps(self):
+        self.assertEqual(_potential_summary({}), {'available': False})
+        self.assertEqual(_potential_summary({'base': {}}), {'available': False})
+        summary = _potential_summary({'base': {
+            'total_potential_point': 50,
+            'used_potential_plan': 1,
+            'last_potential_plan': 0,
+            'wash_time': 2,
+            'exp_potential': 5,
+            'open_potential_plan': {1: True},
+            'potential_plan': {0: {'STR': 10}, 1: {'CON': 20}},
+            'potential_point': {0: 40, 1: 30},
+            'diamond': 3,
+            'free_diamond': 4,
+        }})
+        self.assertTrue(summary['available'])
+        self.assertEqual(summary['total_potential_point'], 50)
+        self.assertEqual(summary['used_potential_plan'], 1)
+        self.assertEqual(summary['wash_time'], 2)
+        self.assertEqual(summary['potential_plan'], {'0': {'STR': 10}, '1': {'CON': 20}})
+        self.assertEqual(summary['potential_point'], {'0': 40, '1': 30})
+        self.assertEqual(summary['open_potential_plan'], {'1': True})
+        self.assertEqual((summary['diamond'], summary['free_diamond']), (3, 4))
+
+    def test_social_summary_reads_team_directory_without_mutation(self):
+        wire = b'0123456789abcdef01234567'
+        player = SimpleNamespace(actor=SimpleNamespace(entity=SimpleNamespace(wire_id=wire)))
+        world = SimpleNamespace(teams=SimpleNamespace(by_member={}))
+        self.assertEqual(_social_summary(world, player), {'in_team': False})
+        team = SimpleNamespace(leader=wire, slots=[wire, b'', b''], base={'target': 3})
+        world.teams.by_member[wire] = team
+        self.assertEqual(_social_summary(world, player), {
+            'in_team': True, 'is_leader': True, 'capacity': 3,
+            'member_count': 1, 'target': 3,
+        })
+
+
 class GmServiceOfflineTests(unittest.IsolatedAsyncioTestCase):
     async def test_offline_service_refuses_new_actions_and_dump(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -171,6 +278,8 @@ class GmServiceOfflineTests(unittest.IsolatedAsyncioTestCase):
                 {'action': 'stack_split', 'source': 1, 'split': 2, 'target': 2},
                 {'action': 'stack_move', 'source': 1, 'target': 2},
                 {'action': 'stack_merge', 'source': 1, 'target': 2},
+                {'action': 'preset_growth_lab'},
+                {'action': 'grant_money_cap', 'currency': 'gold', 'amount': 100},
             )
             for payload in payloads:
                 with self.subTest(action=payload['action']):

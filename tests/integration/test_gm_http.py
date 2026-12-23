@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from hjyy.gm import GmServer, GmService
@@ -141,6 +142,8 @@ class GmOfflineHttpTests(unittest.IsolatedAsyncioTestCase):
                     {'action': 'stack_split', 'source': 1, 'split': 2, 'target': 2},
                     {'action': 'stack_move', 'source': 1, 'target': 2},
                     {'action': 'stack_merge', 'source': 1, 'target': 2},
+                    {'action': 'preset_growth_lab'},
+                    {'action': 'grant_money_cap', 'currency': 'gold', 'amount': 100},
                 )
                 for payload in payloads:
                     with self.subTest(action=payload['action']):
@@ -167,6 +170,25 @@ class GmOfflineHttpTests(unittest.IsolatedAsyncioTestCase):
                 unlocks = json.loads(data)['data']['links']['mount_unlocks']
                 self.assertEqual(unlocks['stuff_nos'], [206043, 206083])
                 self.assertTrue(all(item['name'] for item in unlocks['items']))
+
+
+    async def test_v3_growth_controls_use_safe_dom_and_expose_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = GmService(mode='offline', repo_root=Path(tmp))
+            async with GmServer(svc, port=0) as gm:
+                status, headers, body = await raw_http(gm.port, 'GET', '/app.js')
+                self.assertEqual(status, 200)
+                self.assertIn('javascript', headers['content-type'])
+                script = body.decode('utf8')
+                for forbidden in ('innerHTML', 'insertAdjacentHTML', 'eval(', 'new Function'):
+                    self.assertNotIn(forbidden, script)
+                for needed in (
+                    'equipment_detail', 'skills_detail', 'potential_summary', 'social_summary',
+                    '穿戴与装备养成', '武学与绝学心得', '潜能加点面板', '队伍状态',
+                    '备齐 68 级测试环境', 'window.confirm', 'preset_growth_lab',
+                    'grant_money_cap', '10,000', '50,000', '100,000',
+                ):
+                    self.assertIn(needed, script)
 
 
 class GmLiveHttpTests(WorldCase):
@@ -442,6 +464,136 @@ class GmLiveHttpTests(WorldCase):
                     self.assertEqual(data['audits'][0]['action'], 'outfit_grant_suit')
                     self.assertFalse(data['audits'][0]['ok'])
                     self.assertIn(fragment, data['error'])
+            await self.wait_empty()
+
+    async def test_live_v3_observation_cards_and_safe_presets(self):
+        self.config = replace(self.config, catalog_items=True, auto_chapter=True, chat_tariff=True)
+        await self.start()
+        console = Console(self.world, test_balances=True, chat_controls=True, test_settlement=True)
+        svc = GmService(app=self.server, console=console, mode='catalog-copy', repo_root=self.root)
+        async with GmServer(svc, port=0) as gm:
+            headers = {TOKEN_HEADER: gm.auth.launch_token, 'Content-Type': 'application/json'}
+
+            async def request(path, **payload):
+                body = json.dumps(payload).encode() if payload else b''
+                status, _, response = await raw_http(
+                    gm.port, 'POST' if payload else 'GET', '/api/' + path, headers=headers, body=body)
+                return status, json.loads(response)
+
+            async with self.client() as client:
+                player = await self.enter(client)
+                guid = client.entity.guid
+
+                # Read-only observation blocks do not mutate the player revision.
+                revision = player.actor.properties.revision
+                status, data = await request(f'player/dump?guid={guid}')
+                self.assertEqual(status, 200, data)
+                dump = data['data']
+                self.assertEqual(player.actor.properties.revision, revision)
+                for key in ('equipment_detail', 'skills_detail', 'potential_summary', 'social_summary'):
+                    self.assertIn(key, dump)
+                self.assertEqual(dump['equipment_detail'], [])
+                self.assertEqual(dump['potential_summary'], {'available': False})
+                self.assertEqual(dump['social_summary'], {'in_team': False})
+                self.assertTrue(dump['skills_detail'])
+                self.assertTrue(all(set(item) == {'no', 'name', 'level', 'exp', 'in_slot'}
+                                    for item in dump['skills_detail']))
+                basic = next(item for item in dump['skills_detail'] if item['no'] == 101)
+                self.assertEqual((basic['name'], basic['level'], basic['in_slot'], basic['exp']),
+                                 ('鸣剑诀', 1, True, None))
+
+                status, data = await request('action', action='equip', guid=guid, equip_no=101172)
+                self.assertEqual(status, 200, data)
+                status, data = await request(f'player/dump?guid={guid}')
+                self.assertEqual(status, 200, data)
+                equipment_rows = data['data']['equipment_detail']
+                self.assertEqual(len(equipment_rows), 1)
+                row = equipment_rows[0]
+                self.assertEqual(set(row), {
+                    'id', 'no', 'name', 'worn', 'slot', 'enhance_level',
+                    'refine_count', 'diamonds', 'power',
+                })
+                bag = player.actor.properties.snapshot(View.OWNER)['equip_stuffs_data']
+                item_id = next(key for key in bag if key != 'capacity')
+                self.assertEqual(row, {
+                    'id': item_id, 'no': 101172, 'name': '震岳剑', 'worn': False, 'slot': 0,
+                    'enhance_level': 0, 'refine_count': 0, 'diamonds': [], 'power': 0,
+                })
+
+                # Safe test-currency shortcut reuses @fixture and records audit.
+                for currency, amount in (('gold', 10000), ('silver', 50000)):
+                    status, data = await request(
+                        'action', action='grant_money_cap', guid=guid,
+                        currency=currency, amount=amount)
+                    self.assertEqual(status, 200, data)
+                    self.assertTrue(data['ok'])
+                    self.assertEqual(data['result']['command'], 'fixture')
+                    self.assertEqual(data['audit']['action'], 'grant_money_cap')
+                    snapshot = player.actor.properties.snapshot(View.OWNER)
+                    self.assertEqual(snapshot['base'][currency], amount)
+
+                before = player.actor.properties.revision
+                for payload, fragment in (
+                    ({'currency': 'copper', 'amount': 10}, 'currency 仅支持 gold 或 silver'),
+                    ({'currency': 'gold', 'amount': -1}, 'amount 不能小于 0'),
+                    ({'currency': 'gold', 'amount': 100001}, 'amount 不能大于 100000'),
+                    ({'currency': 'gold', 'amount': True}, 'amount 必须是整数'),
+                    ({'amount': 10}, 'currency 必须是字符串'),
+                ):
+                    status, data = await request(
+                        'action', action='grant_money_cap', guid=guid, **payload)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn(fragment, data['error'])
+                self.assertEqual(player.actor.properties.revision, before)
+
+                # One-click 68 growth lab resolves the sole online player by default.
+                status, data = await request('action', action='preset_growth_lab')
+                self.assertEqual(status, 200, data)
+                self.assertTrue(data['ok'])
+                self.assertEqual(data['guid'], guid)
+                self.assertEqual(len(data['steps']), 4)
+                self.assertEqual([step['result']['command'] for step in data['steps']],
+                                 ['lv', 'fixture', 'add', 'add'])
+                self.assertTrue(all(step['ok'] and step['audit']['action'] == 'preset_growth_lab'
+                                    and step['audit']['target_guid'] == guid
+                                    for step in data['steps']))
+                self.assertEqual(data['audits'], [step['audit'] for step in data['steps']])
+                self.assertEqual(data['audit'], data['steps'][-1]['audit'])
+
+                status, data = await request(f'player/dump?guid={guid}')
+                self.assertEqual(status, 200, data)
+                dump = data['data']
+                self.assertEqual((dump['level'], dump['gold']), (68, 100000))
+                named = {item['no']: item for item in dump['normal_items_named']}
+                self.assertEqual((named[306001]['name'], named[306001]['count']), ('玉珀', 5))
+                self.assertEqual((named[324001]['name'], named[324001]['count']), ('心得丹', 10))
+
+                status, data = await request('audit?limit=100')
+                self.assertEqual(status, 200, data)
+                actions = [item['action'] for item in data['data']['items']]
+                self.assertGreaterEqual(actions.count('preset_growth_lab'), 4)
+                self.assertIn('grant_money_cap', actions)
+                self.assertTrue(svc.audit.path.is_file())
+
+                # Missing console/catalog switches produce explicit business errors.
+                svc.console = Console(self.world, test_balances=False)
+                for action_name, extra in (
+                    ('preset_growth_lab', {}),
+                    ('grant_money_cap', {'currency': 'gold', 'amount': 100}),
+                ):
+                    status, data = await request('action', action=action_name, guid=guid, **extra)
+                    self.assertEqual(status, 400, data)
+                    self.assertFalse(data['ok'])
+                    self.assertIn('test_balances', data['error'])
+                svc.console = console
+                svc.app = SimpleNamespace(
+                    config=replace(self.server.config, catalog_items=False, auto_chapter=False),
+                    world=self.world)
+                status, data = await request('action', action='preset_growth_lab', guid=guid)
+                self.assertEqual(status, 400, data)
+                self.assertFalse(data['ok'])
+                self.assertIn('catalog_items', data['error'])
             await self.wait_empty()
 
     async def test_live_v2_stack_reservation_and_boundaries(self):
