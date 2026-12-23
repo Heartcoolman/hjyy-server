@@ -1,0 +1,873 @@
+"""Wave 2B mail service on the TW 63.1.1.79 RPC contract (server-only draft).
+
+Client contract evidence (TW archive `63.1.1.79`):
+- `hexm/common/consts/email_consts.py` (PULL_EMAIL_NUM_LIMIT=50, EMAIL_NUM_DELETE_OR_GET=50,
+  MEMORY_CACHE_EMAIL_NUM_LIMIT=300, EMAIL_DEFAULT_EXPIRE_TS=2592000, etype 1/2/3/4/5).
+- `hexm/common/errcode.py` (16001..16010).
+- `hexm/client/net/entities/avatar_members/imp_email.py:14,22,28,41,47,54,64,80,89`
+  and `hexm/client/service/emails/email_service.py` (C2S signatures and callbacks).
+- `hexm/common/property_define/avatar/emails.py` (EmailItem.DEFAULTS, has_reward,
+  has_receive_reward reading `info.get('is_re', True)`, EmailBagEx.get_emails_by_etype
+  returning a list only for etype 1/2/3 and None for other etypes, so callbacks that
+  touch the cache only receive e_c=0 for etype 1/2/3).
+- `hexm/common/reward_pack/reward_pack.py` (`SIMPLE_KEYS`, `DICT_KEYS` containing
+  `'stuffs'`/`'tokens'`, `_dict2bivector`/`_bivector2dict` pair-list encoding).
+- `hexm/common/consts/money_consts.py` (0=TYPE_DIAMOND, 2=TYPE_SILVER, 3=TYPE_GOLD,
+  2000=TYPE_BIND_DIMOND). Token type 1 (TYPE_BLACK_COIN) is not a base currency and is rejected.
+"""
+import asyncio
+from collections.abc import Mapping
+import copy
+import json
+import sqlite3
+import time
+from uuid import uuid4
+
+from hjyy.storage import emails as store
+from hjyy.sync.schema import View
+from . import diamonds as diamond_service, equipment, level_cap
+from .diamonds import DiamondItems
+from .movement import movement_delivery
+from .task_items import NormalItems, TaskItems
+
+# email_consts.py
+TRAN_EMAIL = 1
+GUILD_EMAIL = 2
+SYS_EMAIL = 3
+SEND_EMAIL = 4
+NPC_EMAIL = 5
+INBOX_ETYPES = (TRAN_EMAIL, GUILD_EMAIL, SYS_EMAIL)
+MAIL_ETYPES = (TRAN_EMAIL, GUILD_EMAIL, SYS_EMAIL, NPC_EMAIL)
+PULL_EMAIL_NUM_LIMIT = 50
+EMAIL_NUM_DELETE_OR_GET = 50
+MEMORY_CACHE_EMAIL_NUM_LIMIT = 300
+EMAIL_DEFAULT_EXPIRE_TS = 2592000
+EMAIL_DEFAULT_REMIND_DAY = 30
+ONE_DAY_SECOND = 86400
+
+# errcode.py
+ERR_OK = 0
+ERR_EMAIL_PULL_FAILED = 16001
+ERR_EMAIL_EID_INVALID = 16002
+ERR_EMAIL_RECEIVE_AGAIN = 16003
+ERR_EMAIL_NO_REWARD = 16004
+ERR_EMAIL_SET_READ_FAILED = 16005
+ERR_EMAIL_DELETE_FAILED = 16006
+ERR_EMAIL_RECEIVE_REWARD_FAILED = 16007
+ERR_EMAIL_NO_PULL = 16008
+ERR_EMAIL_REWARD_NOT_RECEIVE = 16009
+ERR_EMAIL_INDEX = 16010
+
+DEFAULT_SENDER = '系统管理员'
+DEFAULT_SENDER_NPC = 8007
+TOKEN_FIELDS = {0: 'diamond', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
+INT64_MAX = (1 << 63) - 1
+
+_ITEM_CACHE = {}
+
+
+class MailError(ValueError):
+    """Invalid mail input or reward template; never writes anything."""
+
+
+def _int_or(value, fallback):
+    return value if type(value) is int else fallback
+
+
+def _integer(value, label):
+    if type(value) is bool or not isinstance(value, int):
+        raise MailError(f'{label} must be an integer')
+    return int(value)
+
+
+def _text(value, label, *, allow_bytes=True):
+    if allow_bytes and type(value) is bytes:
+        try:
+            value = value.decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise MailError(f'{label} must be utf-8 text') from exc
+    if type(value) is not str:
+        raise MailError(f'{label} must be text')
+    return value
+
+
+def owner_key(character_id):
+    """Canonical character_id TEXT (hex of the 12-byte ObjectId) in character_emails."""
+    if isinstance(character_id, bytes):
+        if len(character_id) != 12:
+            raise MailError('character_id must be a 12-byte id')
+        return character_id.hex()
+    text = _text(character_id, 'character_id', allow_bytes=False).strip()
+    if len(text) == 24:
+        try:
+            return bytes.fromhex(text).hex()
+        except ValueError as exc:
+            raise MailError('character_id hex is invalid') from exc
+    if len(text) == 16:
+        import base64
+        try:
+            raw = base64.b64decode(text.encode('ascii'), validate=True)
+        except Exception:
+            raw = None
+        if raw is not None and len(raw) == 12:
+            return raw.hex()
+    if text:
+        return text
+    raise MailError('character_id must not be empty')
+
+
+def _merge_pairs(raw, label, *, allowed_keys=None):
+    """Normalize dict / [(k, v), ...] into sorted positive {int: int}."""
+    if raw is None:
+        return {}
+    if isinstance(raw, Mapping):
+        items = list(raw.items())
+    elif isinstance(raw, (list, tuple)):
+        items = []
+        for entry in raw:
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                raise MailError(f'{label} entries must be (key, value) pairs')
+            items.append((entry[0], entry[1]))
+    else:
+        raise MailError(f'{label} must be a mapping or bivector list')
+    merged = {}
+    for key, value in items:
+        if type(key) is str and label == 'tokens':
+            named = {v: k for k, v in TOKEN_FIELDS.items()}
+            if key not in named:
+                raise MailError(f'unsupported token key {key!r}')
+            key = named[key]
+        key = _integer(key, f'{label} key')
+        value = _integer(value, f'{label} count')
+        if value <= 0:
+            # RewardPack._dict2bivector skips falsy values; never emit v <= 0.
+            continue
+        # money_consts.TYPE_DIAMOND is 0; item template numbers are >= 1.
+        min_key = 0 if label == 'tokens' else 1
+        if key < min_key:
+            raise MailError(f'{label} key must be >= {min_key}')
+        if allowed_keys is not None and key not in allowed_keys:
+            raise MailError(f'unsupported token type {key}')
+        total = merged.get(key, 0) + value
+        if total > INT64_MAX:
+            raise MailError(f'{label} amount overflow')
+        merged[key] = total
+    return merged
+
+
+def _bags(tw):
+    cached = _ITEM_CACHE.get(id(tw))
+    if cached is not None and cached[0] is tw:
+        return cached[1]
+    normal, diamond, task = NormalItems.load(tw), DiamondItems.load(tw), TaskItems.load(tw)
+    if len(_ITEM_CACHE) > 8:
+        _ITEM_CACHE.clear()
+    _ITEM_CACHE[id(tw)] = (tw, (normal, diamond, task))
+    return normal, diamond, task
+
+
+def item_kind(tw, number):
+    """Resolve a real item template in the locked TW tables; raise MailError if unknown."""
+    number = _integer(number, 'item number')
+    if number <= 0:
+        raise MailError('item number must be positive')
+    normal, diamond, task = _bags(tw)
+    rows = tw.rows
+    if number in rows.get('stuff_items', {}):
+        if diamond_service.is_diamond(tw, number):
+            diamond._template(number)
+            return 'diamond'
+        normal._template(number)
+        return 'normal'
+    if number in rows.get('task_stuffs', {}):
+        task._template(number)
+        return 'task'
+    if number in rows.get('equips', {}):
+        row = equipment._template(tw, number)
+        equipment._attributes(row)
+        return 'equip'
+    raise MailError(f'unknown item template {number} in locked TW tables')
+
+
+def normalize_reward(tw, reward):
+    """Validate reward against locked tables; return canonical JSON-ready dict."""
+    if reward is None:
+        return {}
+    if not isinstance(reward, Mapping):
+        raise MailError('reward must be a mapping')
+    exp_raw = reward.get('exp', 0)
+    exp = 0 if exp_raw is None else _integer(exp_raw, 'exp')
+    if exp < 0 or exp > INT64_MAX:
+        raise MailError('exp must be non-negative and within int64')
+    tokens = _merge_pairs(reward.get('tokens'), 'tokens', allowed_keys=set(TOKEN_FIELDS))
+    stuffs = _merge_pairs(reward.get('stuffs'), 'stuffs')
+    for no in stuffs:
+        item_kind(tw, no)
+    out = {}
+    if exp > 0:
+        out['exp'] = exp
+    if tokens:
+        out['tokens'] = [[k, tokens[k]] for k in sorted(tokens)]
+    if stuffs:
+        out['stuffs'] = [[k, stuffs[k]] for k in sorted(stuffs)]
+    return out
+
+
+def normalize_stored_reward(row):
+    """Read reward_json of a stored row without needing item re-validation."""
+    return store.reward_of(row)
+
+
+def reward_to_wire(reward):
+    """RewardPack wire dict: scalars direct, tokens/stuffs as bivector tuples [(k, v), ...]."""
+    if not reward:
+        return None
+    wire = {}
+    exp = reward.get('exp', 0)
+    if type(exp) is int and exp > 0:
+        wire['exp'] = exp
+    tokens_map = _merge_pairs(reward.get('tokens'), 'tokens')
+    stuffs_map = _merge_pairs(reward.get('stuffs'), 'stuffs')
+    tokens = [(k, tokens_map[k]) for k in sorted(tokens_map)]
+    stuffs = [(k, stuffs_map[k]) for k in sorted(stuffs_map)]
+    if tokens:
+        wire['tokens'] = tokens
+    if stuffs:
+        wire['stuffs'] = stuffs
+    return wire or None
+
+
+def reward_pack_data(reward):
+    """Inverse of RewardPack.unserialize: {exp, tokens: {...}, stuffs: {...}} dicts."""
+    if not reward:
+        return {}
+    out = {}
+    if reward.get('exp', 0) > 0:
+        out['exp'] = int(reward['exp'])
+    for key in ('tokens', 'stuffs'):
+        pairs = reward.get(key) or []
+        d = {int(k): int(v) for k, v in pairs if int(v) > 0}
+        if d:
+            out[key] = d
+    return out
+
+
+def serialize_email(row, character_id=None):
+    """Build the exact `em` dict consumed by reward_pack.unserialize_email + EmailItem."""
+    reward_json = row.get('reward_json') if isinstance(row, Mapping) else row['reward_json']
+    reward = store.reward_of({'reward_json': reward_json}) if reward_json else None
+    claimed = bool(row['is_claimed'])
+    info = {'sender_npc': int(row['sender_npc'])}
+    wire_reward = reward_to_wire(reward)
+    if wire_reward:
+        info['is_re'] = claimed
+        info['reward'] = wire_reward
+    owner = row['character_id'] if character_id is None else character_id
+    if isinstance(owner, bytes):
+        owner = owner.hex()
+    return {
+        'eid': str(row['eid']),
+        'No': int(row['template_no']),
+        'etype': int(row['etype']),
+        'sender': str(row['sender']),
+        'receiver': str(owner),
+        'etime': int(row['created_at']),
+        'expire_ts': int(row['expire_at']),
+        'title': str(row['title']),
+        'content': str(row['content']),
+        'is_read': bool(row['is_read']),
+        'is_favorites': False,
+        'info': info,
+    }
+
+
+async def _store_call(app, fn, *args, **kwargs):
+    """Call a storage function on app.db.chat, or directly on a sqlite3-like handle."""
+    db = getattr(app, 'db', app)
+    if hasattr(db, 'chat'):
+        return await db.chat(lambda conn, *a: fn(conn, *a, **kwargs), *args)
+    return fn(db, *args, **kwargs)
+
+
+def _tw_for(app):
+    world = getattr(app, 'world', None)
+    if world is not None and getattr(world, 'tw', None) is not None:
+        return world.tw
+    from .tw_data import TwData
+    return TwData.load()
+
+
+def _online_player(app, char_hex):
+    world = getattr(app, 'world', None)
+    if world is None:
+        return None
+    for player in list(world.players.values()):
+        char = getattr(player.session, 'char', None)
+        if char is not None and char.id is not None and char.id.hex() == char_hex:
+            return player
+    return None
+
+
+async def _safe_reply(session, rpc, *args):
+    try:
+        async with movement_delivery(session):
+            await session.reply(rpc, *args)
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_expire_ts(expire_days, created):
+    if expire_days is None:
+        return created + EMAIL_DEFAULT_EXPIRE_TS
+    days = _integer(expire_days, 'expire_days')
+    if days == -1:
+        return -1
+    if days <= 0:
+        raise MailError('expire_days must be positive or -1 (never expires)')
+    if days * ONE_DAY_SECOND > INT64_MAX // 2:
+        raise MailError('expire_days too large')
+    return created + days * ONE_DAY_SECOND
+
+
+async def send_mail(app, character_id, *, etype=SYS_EMAIL, title, content,
+                    sender=DEFAULT_SENDER, sender_npc=DEFAULT_SENDER_NPC, template_no=0,
+                    reward=None, expire_days=EMAIL_DEFAULT_REMIND_DAY, source='system',
+                    idempotency_key=None, now=None):
+    """Validate, persist and (if online) push one mail. Returns the eid string."""
+    detail = await send_mail_detail(
+        app, character_id, etype=etype, title=title, content=content, sender=sender,
+        sender_npc=sender_npc, template_no=template_no, reward=reward,
+        expire_days=expire_days, source=source, idempotency_key=idempotency_key, now=now)
+    return detail['eid']
+
+
+def prepare_record(tw, character_id, *, etype=SYS_EMAIL, title, content,
+                   sender=DEFAULT_SENDER, sender_npc=DEFAULT_SENDER_NPC,
+                   template_no=0, reward=None, expire_days=EMAIL_DEFAULT_REMIND_DAY,
+                   source='system', idempotency_key=None, now=None):
+    etype = _integer(etype, 'etype')
+    if etype not in MAIL_ETYPES:
+        raise MailError('etype must be 1, 2, 3 or 5')
+    title = _text(title, 'title')
+    content = _text(content, 'content')
+    sender = _text(sender, 'sender')
+    sender_npc = _integer(sender_npc, 'sender_npc')
+    template_no = _integer(template_no, 'template_no')
+    if sender_npc < 0 or template_no < 0:
+        raise MailError('sender_npc and template_no must be non-negative')
+    if len(title) > 1024 or len(content) > 65536:
+        raise MailError('title or content too long')
+    if idempotency_key is not None:
+        idempotency_key = _text(idempotency_key, 'idempotency_key')
+        if not idempotency_key:
+            raise MailError('idempotency_key must not be empty')
+
+    canonical = normalize_reward(tw, reward)
+    reward_json = json.dumps(canonical, ensure_ascii=False, separators=(',', ':')) if canonical else None
+    char_hex = owner_key(character_id)
+    created = int(time.time()) if now is None else _integer(now, 'now')
+    expire_ts = _resolve_expire_ts(expire_days, created)
+    return dict(
+        eid=uuid4().hex, character_id=char_hex, etype=etype, template_no=template_no,
+        sender=sender, sender_npc=sender_npc, title=title, content=content,
+        reward_json=reward_json, created_at=created, expire_at=expire_ts,
+        source=_text(source, 'source'), idempotency_key=idempotency_key)
+
+
+async def send_mail_detail(app, character_id, *, etype=SYS_EMAIL, title, content,
+                           sender=DEFAULT_SENDER, sender_npc=DEFAULT_SENDER_NPC,
+                           template_no=0, reward=None, expire_days=EMAIL_DEFAULT_REMIND_DAY,
+                           source='system', idempotency_key=None, now=None):
+    tw = _tw_for(app)
+    fields = prepare_record(
+        tw, character_id, etype=etype, title=title, content=content, sender=sender,
+        sender_npc=sender_npc, template_no=template_no, reward=reward,
+        expire_days=expire_days, source=source, idempotency_key=idempotency_key, now=now)
+    char_hex = fields['character_id']
+    etype = fields['etype']
+    row, created_flag = await _store_call(app, store.insert_email, **fields)
+
+    if created_flag and row['deleted'] == 0:
+        player = _online_player(app, char_hex)
+        if player is not None and etype in INBOX_ETYPES:
+            session = player.session
+            async with player.lock:
+                if (getattr(app.world, 'players', {}).get(player.actor.guid) is player
+                        and session.state == 'IN_GAME'):
+                    now_ts = int(time.time())
+                    unread = await _store_call(app, store.count_unread, char_hex, etype, now_ts)
+                    em = serialize_email(row, character_id=char_hex)
+                    if await _safe_reply(session, 'rpc_email_receive_email', ERR_OK, em):
+                        await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, etype, unread)
+    return {
+        'eid': row['eid'], 'created': created_flag, 'character_id': char_hex,
+        'etype': int(row['etype']), 'expire_at': int(row['expire_at']),
+        'em': serialize_email(row, character_id=char_hex),
+    }
+
+
+def _token_delta(pairs):
+    out = {}
+    for pair in pairs or ():
+        tok, count = int(pair[0]), int(pair[1])
+        if tok not in TOKEN_FIELDS:
+            raise MailError(f'unsupported token type {tok}')
+        if count <= 0:
+            continue
+        field = TOKEN_FIELDS[tok]
+        out[field] = out.get(field, 0) + count
+    return out
+
+
+def apply_reward(world, state, reward):
+    """Grant all tokens/exp/items to detached `state` or raise (leaving `state` untouched)."""
+    tw = world.tw
+    app_config = getattr(getattr(world, 'app', None), 'config', None)
+    cap = getattr(app_config, 'level_cap', None)
+    normal, diamond, task = _bags(tw)
+
+    base = state['base']
+    deltas = _token_delta(reward.get('tokens'))
+    for field, amount in deltas.items():
+        if base.get(field, 0) + amount > INT64_MAX:
+            raise MailError('currency overflow')
+
+    # Pre-check all templates & stack sizes on copies of the bags so any failure
+    # leaves `state` untouched even when apply_reward is called directly in tests.
+    tmp = copy.deepcopy(state)
+    base_copy = tmp['base']
+    exp = reward.get('exp', 0)
+    if exp and exp > 0:
+        level_cap.grant_exp_capped(tw, base_copy, int(exp), cap)
+    for field, amount in deltas.items():
+        base_copy[field] = base_copy.get(field, 0) + amount
+    equipment.initialize(tmp, tw)
+
+    for pair in reward.get('stuffs') or ():
+        no, count = int(pair[0]), int(pair[1])
+        kind = item_kind(tw, no)
+        if kind == 'diamond':
+            diamond.grant(tmp, no, count)
+        elif kind == 'normal':
+            normal.grant(tmp, no, count)
+        elif kind == 'task':
+            task.grant(tmp, no, count)
+        else:  # equip
+            for _ in range(count):
+                equipment.grant(tmp, tw, no)
+
+    # Everything succeeded on tmp; publish into `state` in one step.
+    base.clear()
+    base.update(tmp['base'])
+    for root in ('normal_stuffs_data', 'diamond_stuffs_data', 'task_stuffs_data',
+                 equipment.BAG, equipment.WORN):
+        if root in tmp:
+            state[root] = tmp[root]
+    return state
+
+
+def _receipt_key(eid):
+    return 'email.claim.' + eid
+
+
+async def claim_reward(world, player, etype, eid, *, _already_locked=False):
+    """Claim one mail atomically under player.lock. Returns (err_code, receipt, unread)."""
+    session = player.session
+    app = session.app
+    char_id = session.char.id
+    char_hex = char_id.hex()
+    now = int(time.time())
+    etype_v = etype if type(etype) is int else -1
+    if type(eid) is bytes:
+        try:
+            eid = eid.decode('ascii')
+        except UnicodeDecodeError:
+            eid = ''
+    if type(eid) is not str or not eid or etype_v not in INBOX_ETYPES:
+        return ERR_EMAIL_EID_INVALID, None, None
+
+    lock_ctx = _NullLock() if _already_locked else player.lock
+    async with lock_ctx:
+        if (app.world.players.get(player.actor.guid) is not player
+                or session.state != 'IN_GAME'):
+            return ERR_EMAIL_EID_INVALID, None, None
+        await _store_call(app, store.cleanup_expired, char_hex, now)
+        row = await _store_call(app, store.get_email, char_hex, eid)
+        unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+        if (row is None or row['deleted'] or row['character_id'] != char_hex
+                or row['etype'] != etype_v or (0 < row['expire_at'] <= now)):
+            return ERR_EMAIL_EID_INVALID, None, unread
+        reward = normalize_stored_reward(row)
+        if not reward:
+            return ERR_EMAIL_NO_REWARD, None, unread
+        if row['is_claimed']:
+            return ERR_EMAIL_RECEIVE_AGAIN, None, unread
+
+        # 1) Full precheck on a detached draft: zero partial grants on any failure.
+        draft = player.actor.properties.snapshot(View.STORE)
+        try:
+            apply_reward(world, draft, reward)
+        except Exception:
+            return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
+
+        rewards_snapshot = json.loads(json.dumps(reward))
+
+        def apply(state):
+            apply_reward(world, state, rewards_snapshot)
+            return b'email.claim'
+
+        def extra_commit(db, _entity, _projection):
+            store.claim_in_transaction(db, char_hex, eid, etype_v, now)
+
+        # 2) Atomic commit of character properties + is_claimed=1 in one SQLite transaction.
+        try:
+            receipt = await world.change_locked(
+                player, _receipt_key(eid), apply, extra_commit=extra_commit)
+        except sqlite3.Error:
+            row_now = await _store_call(app, store.get_email, char_hex, eid)
+            if row_now is not None and row_now['is_claimed']:
+                unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+                return ERR_OK, None, unread
+            unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+            return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
+        except Exception:
+            # Non-storage errors (e.g. session expired during commit) are not asset failures.
+            row_now = await _store_call(app, store.get_email, char_hex, eid)
+            unread_now = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+            if row_now is not None and row_now['is_claimed']:
+                return ERR_OK, None, unread_now
+            if app.world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return ERR_EMAIL_EID_INVALID, None, None
+            return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread_now
+
+        # Heal path in case Checkpoints deduped an old receipt without running extra_commit.
+        await _store_call(app, store.mark_claimed, char_hex, eid, etype_v, now)
+        unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+        return ERR_OK, receipt, unread
+
+
+class _NullLock:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def _clean_eids(eids):
+    if not isinstance(eids, (list, tuple)):
+        return None
+    out = []
+    for e in eids:
+        if type(e) is bytes:
+            try:
+                e = e.decode('utf-8')
+            except UnicodeDecodeError:
+                return None
+        if type(e) is not str or not e:
+            return None
+        if e not in out:
+            out.append(e)
+    return out
+
+
+def _echo_eids(eids):
+    """Text-only echo list for non-zero callbacks (client ignores it on e_c != 0)."""
+    if not isinstance(eids, (list, tuple)):
+        return []
+    out = []
+    for e in eids:
+        if type(e) is bytes:
+            try:
+                e = e.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+        if type(e) is str and e:
+            out.append(e)
+    return out
+
+
+async def mark_read(world, player, etype, eids):
+    app = world.app
+    char_hex = player.session.char.id.hex()
+    now = int(time.time())
+    etype_v = etype if type(etype) is int else -1
+    if etype_v not in INBOX_ETYPES:
+        return ERR_EMAIL_SET_READ_FAILED, [], None
+    ids = _clean_eids(eids)
+    if ids is None or len(ids) > EMAIL_NUM_DELETE_OR_GET:
+        return ERR_EMAIL_SET_READ_FAILED, [], None
+    await _store_call(app, store.cleanup_expired, char_hex, now)
+    ok = await _store_call(app, store.mark_read, char_hex, etype_v, ids, now)
+    rows = await _store_call(app, store.find_by_eids, char_hex, etype_v, ids)
+    live_ids = [e for e in ids if e in rows]
+    unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
+    return (ERR_OK if ok else ERR_EMAIL_EID_INVALID), live_ids, unread
+
+
+async def delete_mails(world, player, etype, eids):
+    app = world.app
+    char_hex = player.session.char.id.hex()
+    now = int(time.time())
+    etype_v = etype if type(etype) is int else -1
+    if etype_v not in INBOX_ETYPES:
+        return ERR_EMAIL_DELETE_FAILED, [], None
+    ids = _clean_eids(eids)
+    if not ids or len(ids) > EMAIL_NUM_DELETE_OR_GET:
+        return ERR_EMAIL_DELETE_FAILED, [], None
+    await _store_call(app, store.cleanup_expired, char_hex, now)
+    code, deleted, unread = await _store_call(
+        app, store.delete_emails, char_hex, etype_val_int(etype_v), ids, now)
+    return code, deleted, unread
+
+
+def etype_val_int(value):
+    return value if type(value) is int else -1
+
+
+async def on_login(world, player):
+    """After character login: clean expired mail and push non-zero unread badges."""
+    app = world.app
+    session = player.session
+    char = session.char
+    if char is None or char.id is None:
+        return
+    char_hex = char.id.hex()
+    try:
+        now = int(time.time())
+        await _store_call(app, store.cleanup_expired, char_hex, now)
+        counts = await _store_call(app, store.unread_counts, char_hex, now, MAIL_ETYPES)
+        async with player.lock:
+            if (world.players.get(player.actor.guid) is not player
+                    or session.state != 'IN_GAME'):
+                return
+            for et in MAIL_ETYPES:
+                count = counts.get(et, 0)
+                if count > 0:
+                    if not await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, et, count):
+                        return
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        app.counters['mail_login_failed'] += 1
+        session.log('errors', event='mail_login_failed', reason=type(exc).__name__)
+
+
+def _player_for(session):
+    world = session.app.world
+    if world is None or session.state != 'IN_GAME' or session.char is None:
+        return None, None
+    guid = session.entity.guid if session.entity is not None else None
+    if guid is None:
+        return world, None
+    player = world.players.get(guid)
+    if player is None or player.session is not session or player.actor.guid != guid:
+        return world, None
+    return world, player
+
+
+async def handle_pull(session, name, args):
+    world, player = _player_for(session)
+    if player is None:
+        return
+    etype, start, num = args
+    etype_v = _int_or(etype, -1)
+    start_v = _int_or(start, -1)
+    num_v = num if type(num) is int else 0
+    if etype_v not in INBOX_ETYPES:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_pull_emails_back', ERR_EMAIL_PULL_FAILED, [], etype_v, start_v)
+        return
+    if start_v < 0:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_pull_emails_back', ERR_EMAIL_INDEX, [], etype_v, start_v)
+        return
+    limit = max(0, min(num_v, PULL_EMAIL_NUM_LIMIT))
+    char_hex = session.char.id.hex()
+    app = session.app
+    now = int(time.time())
+    try:
+        async with player.lock:
+            if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return
+            await _store_call(app, store.cleanup_expired, char_hex, now)
+            rows = (await _store_call(app, store.list_emails, char_hex, etype_v, now,
+                                      offset=start_v, limit=limit)) if limit else []
+            emails = [serialize_email(r, character_id=char_hex) for r in rows]
+    except sqlite3.Error:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_pull_emails_back', ERR_EMAIL_PULL_FAILED, [], etype_v, start_v)
+        return
+    async with movement_delivery(session):
+        await session.reply('rpc_email_pull_emails_back', ERR_OK, emails, etype_v, start_v)
+
+
+async def handle_read(session, name, args):
+    world, player = _player_for(session)
+    if player is None:
+        return
+    etype, eids = args
+    etype_v = _int_or(etype, -1)
+    echo = _echo_eids(eids)
+    try:
+        async with player.lock:
+            if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return
+            code, changed, unread = await mark_read(world, player, etype_v, eids)
+    except sqlite3.Error:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_set_emails_read_back', ERR_EMAIL_SET_READ_FAILED, etype_v, echo)
+        return
+    async with movement_delivery(session):
+        await session.reply('rpc_email_set_emails_read_back', code, etype_v,
+                            changed if code == ERR_OK else echo)
+        if code == ERR_OK and unread is not None and etype_v in INBOX_ETYPES:
+            await session.reply('rpc_email_unread_num_changed', ERR_OK, etype_v, unread)
+
+
+async def handle_delete(session, name, args):
+    world, player = _player_for(session)
+    if player is None:
+        return
+    etype, eids = args
+    etype_v = _int_or(etype, -1)
+    echo = _echo_eids(eids)
+    try:
+        async with player.lock:
+            if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return
+            code, deleted, unread = await delete_mails(world, player, etype_v, eids)
+    except sqlite3.Error:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_delete_emails_back', ERR_EMAIL_DELETE_FAILED, etype_v, echo)
+        return
+    async with movement_delivery(session):
+        await session.reply('rpc_email_delete_emails_back', code, etype_v,
+                            deleted if code == ERR_OK else echo)
+        if code in (ERR_OK, ERR_EMAIL_REWARD_NOT_RECEIVE) and unread is not None and etype_v in INBOX_ETYPES:
+            await session.reply('rpc_email_unread_num_changed', ERR_OK, etype_v, unread)
+
+
+async def _deliver_receipts(app, receipts):
+    for receipt in receipts:
+        if receipt is not None:
+            try:
+                await app.db.delivered(receipt)
+            except Exception:
+                pass
+
+
+async def handle_claim_one(session, name, args):
+    world, player = _player_for(session)
+    if player is None:
+        return
+    etype, eid = args
+    etype_v = _int_or(etype, -1)
+    eid_v = eid.decode('utf-8', 'ignore') if type(eid) is bytes else (eid if type(eid) is str else '')
+    try:
+        async with player.lock:
+            if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return
+            code, receipt, unread = await claim_reward(world, player, etype_v, eid, _already_locked=True)
+            if code == ERR_OK and receipt is not None:
+                await world.flush_owner(player)
+            async with movement_delivery(session):
+                await session.reply('rpc_email_receive_email_reward_back', code, etype_v, eid_v)
+                if code == ERR_OK and etype_v in INBOX_ETYPES and eid_v:
+                    await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid_v])
+                    if unread is not None:
+                        await session.reply('rpc_email_unread_num_changed', ERR_OK, etype_v, unread)
+    except sqlite3.Error:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_receive_email_reward_back',
+                                ERR_EMAIL_RECEIVE_REWARD_FAILED, etype_v, eid_v)
+        return
+    await _deliver_receipts(session.app, [receipt])
+
+
+async def handle_claim_multi(session, name, args):
+    world, player = _player_for(session)
+    if player is None:
+        return
+    etype, eids = args
+    etype_v = _int_or(etype, -1)
+    clean_eids = _clean_eids(eids)
+    if (clean_eids is None or not clean_eids or len(clean_eids) > EMAIL_NUM_DELETE_OR_GET
+            or etype_v not in INBOX_ETYPES):
+        code = ERR_EMAIL_NO_REWARD if (etype_v in INBOX_ETYPES and clean_eids == []) else ERR_EMAIL_EID_INVALID
+        async with movement_delivery(session):
+            await session.reply('rpc_email_receive_email_reward_back', code, etype_v, '')
+        return
+
+    receipts = []
+    successes = []
+    failed = None
+    try:
+        async with player.lock:
+            for eid in clean_eids:
+                if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                    break
+                code, receipt, _unread = await claim_reward(
+                    world, player, etype_v, eid, _already_locked=True)
+                if code == ERR_OK:
+                    successes.append(eid)
+                    receipts.append(receipt)
+                    continue
+                failed = (code, eid)
+                break
+
+            if successes:
+                await world.flush_owner(player)
+            char_hex = session.char.id.hex()
+            unread = await _store_call(world.app, store.count_unread, char_hex, etype_v, int(time.time()))
+            async with movement_delivery(session):
+                for eid in successes:
+                    await session.reply('rpc_email_receive_email_reward_back', ERR_OK, etype_v, eid)
+                    await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid])
+                if failed is not None:
+                    await session.reply('rpc_email_receive_email_reward_back', failed[0], etype_v, failed[1])
+                await session.reply('rpc_email_unread_num_changed', ERR_OK, etype_v, unread)
+    except sqlite3.Error:
+        async with movement_delivery(session):
+            await session.reply('rpc_email_receive_email_reward_back',
+                                ERR_EMAIL_RECEIVE_REWARD_FAILED, etype_v, clean_eids[len(successes)])
+    await _deliver_receipts(session.app, receipts)
+
+
+async def handle_notify_receive(session, name, args):
+    """Client receipt confirmation (only sent under uWSGI). No response required."""
+    if args and not isinstance(args[0], (list, tuple)):
+        raise ValueError('Expected eids list')
+    return
+
+
+async def handle_send_box_pull(session, name, args):
+    start, num = args
+    start_v = start if type(start) is int else -1
+    code = ERR_OK if start_v >= 0 else ERR_EMAIL_INDEX
+    async with movement_delivery(session):
+        await session.reply('rpc_email_send_box_pull_emails_back', code, [], max(0, start_v))
+
+
+async def handle_send_box_delete(session, name, args):
+    eids, = args
+    clean = _echo_eids(eids)
+    async with movement_delivery(session):
+        await session.reply('rpc_email_send_box_delete_emails_back', ERR_OK, clean)
+
+
+class _MailService:
+    """Facade so Wave 3 / GM callers can use `mail_service.send_mail(...)`."""
+
+    send_mail = staticmethod(send_mail)
+    send_mail_detail = staticmethod(send_mail_detail)
+    claim_reward = staticmethod(claim_reward)
+    on_login = staticmethod(on_login)
+    serialize_email = staticmethod(serialize_email)
+    normalize_reward = staticmethod(normalize_reward)
+    reward_to_wire = staticmethod(reward_to_wire)
+    apply_reward = staticmethod(apply_reward)
+
+
+mail_service = _MailService()
