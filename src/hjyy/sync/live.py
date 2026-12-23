@@ -141,6 +141,11 @@ CATALOG = replace(LIVE, children={
     'gameplay_opening': Rule(dict, PRIVATE | KEEP, children={
         'has_open': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
     }),
+    # avatar/__init__.py:1581 and avatar/tianjimilu.py (OWN_CLIENT | PERSISTENT).
+    'tianjimilu': Rule(dict, PRIVATE | KEEP, children={
+        'news_unlocked': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
+            dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP))),
+    }),
     item_settings.DATA: Rule(dict, PRIVATE | KEEP, children={
         key: Rule(kind, PRIVATE | KEEP) for group in item_settings.FIELDS.values()
         for key, kind in zip(group, item_settings.TYPES, strict=True)
@@ -227,7 +232,7 @@ def validate_live(data, schema=LIVE):
         if field not in data and field not in (
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team',
-                'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect',
+                'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')

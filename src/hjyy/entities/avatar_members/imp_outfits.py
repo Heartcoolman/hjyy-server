@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import dyeing
+from hjyy.services import dyeing, miwen
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError
 from hjyy.services.mounts import unlock_mount_locked
@@ -69,6 +69,8 @@ async def apply_outfit(session, name, args):
             if await unlock_mount_locked(world, player, key):
                 return
             if await use_locked(world, player, key, 1):
+                return
+            if await miwen.use_locked(world, player, key):
                 return
         try:
             event = _apply(world.outfits, state, name, args, int(time.time()))
