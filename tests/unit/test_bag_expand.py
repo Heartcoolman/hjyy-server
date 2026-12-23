@@ -75,14 +75,20 @@ class BagExpandTests(unittest.TestCase):
         self.assertEqual(bag_expand.expand(state, self.tw, 1, 10), bag_expand.OK)
         self.assertEqual((state['equip_stuffs_data']['capacity'], state['base']['gold']), (50, 0))
 
-        # Normal bag 40 -> 45 uses item row 1; diamond 200 -> 205 also row 1.
+        # Normal bag 40 -> 45 uses item row 1.
         state = self.state(30000)
         self.assertEqual(bag_expand.expand(state, self.tw, 3, 5), bag_expand.OK)
         self.assertEqual((state[NORMAL_BAG]['capacity'], state['base']['gold']), (45, 0))
         state['base']['gold'] = 50000
         self.assertEqual(bag_expand.expand(state, self.tw, 3, 5), bag_expand.OK)
         self.assertEqual((state[NORMAL_BAG]['capacity'], state['base']['gold']), (50, 0))
-        state = self.state(30000)
+        # DiamondStuffs inherits the same pricing base: (200 - 40) / 5 + 1.
+        self.assertEqual(rows[33]['item_each_coin'], 200000)
+        state = self.state(999999)
+        before = deepcopy(state)
+        self.assertEqual(bag_expand.expand(state, self.tw, 303, 5), bag_expand.LACK_GOLD)
+        self.assertEqual(state, before)
+        state['base']['gold'] = 1000000
         self.assertEqual(bag_expand.expand(state, self.tw, 303, 5), bag_expand.OK)
         self.assertEqual((state[DIAMOND_BAG]['capacity'], state['base']['gold']), (205, 0))
 
@@ -184,7 +190,7 @@ class BagExpandTests(unittest.TestCase):
         equipment.validate(state, self.tw)
 
         # Diamonds fill their own 200-slot bag through the shared bag class.
-        state = self.state(30000)
+        state = self.state(1000000)
         self.diamonds.grant(state, 303001, self.diamonds.limits(303001)[0] * 200)
         with self.assertRaises(FieldError):
             self.diamonds.grant(state, 303001, 1)

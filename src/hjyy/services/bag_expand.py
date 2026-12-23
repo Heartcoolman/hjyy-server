@@ -57,7 +57,10 @@ def expand(draft, tw, stuff_type, cap):
         return INVALID_PARA
     if cur_cap + cap > max_cap:
         return SPACE_LIMIT
-    expand_num = (cur_cap - init_cap) // CAP_PER_EXPAND
+    # stuffs.py:643-659,712-716,766: DiamondStuffs inherits NormalStuffs'
+    # pricing base (stuff_config[2]), but its actual capacity uses row 6.
+    price_base = _config(tw, 2)['initial_num'] if stuff_type == 303 else init_cap
+    expand_num = (cur_cap - price_base) // CAP_PER_EXPAND
     steps = cap // CAP_PER_EXPAND
     cost = 0
     for i in range(1, steps + 1):

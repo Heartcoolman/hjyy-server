@@ -34,6 +34,14 @@ class BagExpand(WorldCase):
         await self.world.app.db.delivered(receipt)
         return await self.delta(client)
 
+    async def fund_gem_expansion(self, client):
+        # The client quotes more than the GM fixture limit. Fund only the test draft.
+        def fund(data):
+            data['base']['gold'] += 1000000
+            return b'gem-expansion-funds'
+
+        await self.commit(client, 'gem-expansion-funds', fund)
+
     async def test_expand_costs_errors_order_privacy_and_restart(self):
         async with Server(self.config) as server:
             self.attach(server)
@@ -63,7 +71,13 @@ class BagExpand(WorldCase):
 
                 for kind, root, capacity, gold in (
                         (1, EQUIP, 35, 70000), (3, NORMAL_BAG, 45, 40000),
-                        (303, DIAMOND, 205, 10000)):
+                        (303, DIAMOND, 205, 40000)):
+                    if kind == 303:
+                        revision = props.revision
+                        await a.call(index, kind, 5)
+                        await self.reply(a, 22)
+                        self.assertEqual(props.revision, revision)
+                        await self.fund_gem_expansion(a)
                     revision = props.revision
                     await a.call(index, kind, 5)
                     delta = await self.delta(a)
@@ -76,13 +90,13 @@ class BagExpand(WorldCase):
                     self.assertEqual(props.snapshot_root('base', View.STORE)['gold'], gold)
                     await b.time_sync()
 
-                # Normal bag at 45 costs row 2 * 5 = 50000, but only 10000 remains.
+                # Normal bag at 45 costs row 2 * 5 = 50000, but only 40000 remains.
                 revision = props.revision
                 await a.call(index, 3, 5)
                 await self.reply(a, 22)
                 self.assertEqual(props.revision, revision)
                 self.assertEqual(props.snapshot_root(NORMAL_BAG, View.STORE)['capacity'], 45)
-                self.assertEqual(props.snapshot_root('base', View.STORE)['gold'], 10000)
+                self.assertEqual(props.snapshot_root('base', View.STORE)['gold'], 40000)
                 await a.time_sync()
                 observer = props.snapshot(View.OBSERVER)
                 for root in (EQUIP, NORMAL_BAG, DIAMOND, BAG):
@@ -92,7 +106,7 @@ class BagExpand(WorldCase):
             self.attach(server)
             async with self.client() as a:
                 await self.enter(a)
-                self.assertEqual(a.properties['base']['gold'], 10000)
+                self.assertEqual(a.properties['base']['gold'], 40000)
                 self.assertEqual((a.properties[EQUIP]['capacity'],
                                   a.properties[NORMAL_BAG]['capacity'],
                                   a.properties[DIAMOND]['capacity']), (35, 45, 205))
@@ -164,8 +178,7 @@ class BagExpand(WorldCase):
                 self.assertEqual(a.properties[DIAMOND]['count'], 200)
                 with self.assertRaises(FieldError):
                     await self.admin.execute('@add 303001 1', guid=guid)
-                await self.admin.execute('@fixture gold 30000', guid=guid)
-                await self.delta(a)
+                await self.fund_gem_expansion(a)
                 await a.call(index, 303, 5)
                 delta = await self.delta(a)
                 self.assertEqual((delta[DIAMOND]['capacity'], delta['base']['gold']), (205, 0))
