@@ -5,7 +5,7 @@ from itertools import count
 import math
 import time
 
-from hjyy.storage import chat as store
+from hjyy.storage import chat as store, friend_groups as group_store
 from .tw_data import TwData
 
 NEARBY_RADIUS = 40
@@ -163,12 +163,17 @@ class Chat:
     async def restore(self, db, pid, codec):
         """avatar/{chat,friends}.py:84/12 mark these properties owner-only."""
         blocked, recent, unread, requests = await db.chat(store.snapshot, pid)
+        groups, group_order_list = await db.chat(group_store.snapshot, pid)
         self._blocks = {pair for pair in self._blocks if pair[0] != pid}
         self._blocks.update((pid, other) for other in blocked)
         self.persistent = True
         return dict(friends=dict(friend_requests=[[codec.wire(k), *r] for k, *r in requests],
                                  blacklist={codec.wire(k): self.hostnum for k in blocked},
-                                 chat_history=[codec.wire(k) for k in recent]),
+                                 chat_history=[codec.wire(k) for k in recent],
+                                 groups=[dict(group_id=group['group_id'], name=group['name'],
+                                              members=[codec.wire(peer) for peer in group['members']])
+                                         for group in groups],
+                                 group_order_list=group_order_list),
                     chat=dict(personal_unread={codec.wire(k): n for k, n in unread.items()}))
 
     def remember(self, pid):
