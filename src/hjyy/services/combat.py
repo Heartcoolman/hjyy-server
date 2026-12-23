@@ -13,18 +13,56 @@ from .movement import movement_delivery
 from .tables import TableError, positive
 from .tw_contracts import sync_event
 
+SCHOOL_RES_MAX = 100
+
 
 def _row(tw, school, no):
     # common_prop/skills.py:26,400 creates default SkillItem(_level=1).
     sid = f'{no}_1'
-    row = tw.get('skill', sid)
-    base = tw.get('avatar_skill_base', no)
+    row = tw.rows.get('skill', {}).get(sid)
+    base = tw.rows.get('avatar_skill_base', {}).get(no)
+    if row is None or base is None:
+        raise TableError('skill', sid, reason='unsupported_default')
+    cd = row.get('cd')
+    if cd is None:
+        cd = base.get('cd')
+    if cd is None:
+        cd = 0.0
     if (row.get('sid') != sid or row.get('id') != no or row.get('school') != school
             or base.get('id') != no or base.get('school') != school
-            or row.get('level', 1) != 1 or row.get('cd') != base.get('cd')
-            or type(row.get('cd')) not in (int, float) or row['cd'] < 0):
+            or row.get('level', 1) != 1
+            or type(cd) not in (int, float) or isinstance(cd, bool) or cd < 0):
         raise TableError('skill', sid, reason='unsupported_default')
+    cd = float(cd)
+    if row.get('cd') != cd:
+        row = dict(row, cd=cd)
     return row
+
+
+def _amount(value):
+    return value if (type(value) in (int, float) and not isinstance(value, bool)
+                     and value > 0) else 0
+
+
+def _skill_ids(raw, tw):
+    if raw is None:
+        return []
+    values = raw if type(raw) in (tuple, list) else (raw,)
+    rows = tw.rows.get('skill') if tw is not None else None
+    result = []
+    for value in values:
+        if not positive(value):
+            continue
+        if rows is not None and f'{value}_1' not in rows:
+            continue
+        result.append(value)
+    return result
+
+
+def _same_cd_ids(row):
+    raw = row.get('same_cd_skill')
+    values = raw if type(raw) in (tuple, list) else (raw,)
+    return tuple(value for value in values if positive(value))
 
 
 def mana_cost(growth, skill, attrs, effects):
@@ -64,6 +102,30 @@ def visible(world, player, eid):
                 return actor
 
 
+def visible_dead_ally(world, player, eid):
+    """A downed same-scene avatar in the player's current AOI subscription."""
+    if type(eid) is not bytes or not eid or eid == player.actor.entity.wire_id:
+        return
+    scene = player.actor.body.spaceno
+    dungeons = getattr(world, 'dungeons', None)
+    inst = dungeons.instance_for_player(player) if dungeons is not None else None
+    if inst is not None:
+        current = dungeons.candidates_for(player) or {}
+    else:
+        candidates = getattr(world, 'candidates', None)
+        if candidates is not None:
+            current = candidates(scene, simulator=player.session.is_simulator)
+        else:
+            current = {guid: owner.actor for guid, owner in world.players.items()}
+    for guid, member in player.view.members.items():
+        actor = member.actor
+        if (actor.entity.wire_id == eid and actor.entity.kind == 'Avatar'
+                and actor.body.spaceno == scene and current.get(guid) is actor):
+            owner = world.players.get(guid)
+            if owner is not None and owner.combat.dead:
+                return actor
+
+
 def _public_target(player, eid):
     if eid and any(mob.entity.wire_id == eid for mob in player.view.private_monsters.values()):
         return b''
@@ -71,13 +133,17 @@ def _public_target(player, eid):
 
 
 def valid_party(player, actor, row):
-    if row.get('type') == 6:
-        if actor.entity.kind != 'Avatar':
-            return False
-        # common/consts/combat_consts: TARGET_FRIEND=1, TARGET_SELF=4,
-        # TARGET_TEAM_FRIEND=3. Local PvE avatars are friendly, not teammates.
-        return (4 if actor is player.actor else 1) in row.get('target_party', ())
-    return actor.entity.kind == 'Monster'
+    if actor is None:
+        return False
+    party = row.get('target_party') or (0,)
+    if actor.entity.kind == 'Monster':
+        return 0 in party
+    if actor.entity.kind == 'Avatar':
+        if actor is player.actor:
+            # TARGET_SELF=4, TARGET_FRIEND=1. Type 4/6/7 include self skills.
+            return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+        return 1 in party or 3 in party
+    return False
 
 
 def _cast_error(tw, player, actor, row):
@@ -90,8 +156,13 @@ def _cast_error(tw, player, actor, row):
 
 
 def _visible_target(world, player, target_id, row):
+    if type(target_id) is not bytes:
+        return False
     if not target_id:
-        return type(target_id) is bytes and row.get('target_type') == 0
+        return row.get('target_type') in (None, 0, 3, 4)
+    if (row.get('target_type') or 0) == 3:
+        actor = visible_dead_ally(world, player, target_id)
+        return actor is not None and valid_party(player, actor, row)
     return _cast_error(world.tw, player, visible(world, player, target_id), row) is None
 
 
@@ -148,6 +219,9 @@ class Combat:
     manual_epoch: int | None = None
     target: bytes = b''
     cast: Cast | None = None
+    charges: dict = field(default_factory=dict)
+    replaced_skills: dict = field(default_factory=dict)
+    same_cd: dict = field(default_factory=dict)
 
     @property
     def forbid_move(self):
@@ -173,16 +247,16 @@ class Combat:
     @staticmethod
     def skills(tw, base):
         # avatar/skills.py:169,334,346 indexes slot by integer. A locked slot
-        # still shows its default icon. School 10's non-contiguous tail isn't
-        # representable without guessing placeholders; omit that tail.
+        # still shows its default icon. School 10's sparse tail keeps explicit
+        # zero placeholders up to its highest panel slot.
         school = base['school']
-        slots = []
+        panels = skill_panel.rows(tw, school)
+        max_slot = max((slot for slot, _ in panels), default=-1)
+        slots = [0] * (max_slot + 1)
         result = {'slot': slots}
-        for slot, panel in skill_panel.rows(tw, school):
-            if slot != len(slots):
-                break
+        for slot, panel in panels:
             no = panel['default_skill']
-            slots.append(no)
+            slots[slot] = no
             while no and no not in result:
                 try:
                     row = _row(tw, school, no)
@@ -232,6 +306,34 @@ class Combat:
         self.manual_epoch = epoch
         return receipt
 
+    def _active_replacement(self, main, now):
+        entry = self.replaced_skills.get(main)
+        if entry is None:
+            return None
+        rid, expiry = entry
+        if now <= expiry:
+            return rid
+        self.replaced_skills.pop(main, None)
+        return None
+
+    def _on_end_replacement(self, cast, now, tw):
+        raw = cast.row.get('skill_change_on_end')
+        if raw is None:
+            return
+        values = raw if type(raw) in (tuple, list) else (raw,)
+        rid = values[0] if values else None
+        rows = tw.rows.get('skill') if tw is not None else None
+        if not positive(rid) or (rows is not None and f'{rid}_1' not in rows):
+            return
+        seconds = 0.0
+        for value in values[1:]:
+            if _amount(value):
+                seconds = float(value)
+                break
+        window = max(seconds, cast.row.get('skill_change_cd') or 0,
+                     cast.row.get('comb_duration') or 0)
+        self.replaced_skills[cast.main] = (rid, now + window)
+
     def start_cd(self, value, now):
         # SkillService.report_skill_cd:482 sends skill_id=[main_id] at the
         # end of a combo or on interrupt (SkillStatePre:24, SkillBase:214).
@@ -241,6 +343,13 @@ class Combat:
             return  # The server already closed the same cast. Never extend the deadline.
         if value[0] != self.pending_cd:
             return 'unmatched_cooldown'
+        charge = self.charges.get(value[0])
+        if charge is not None and charge[0] > 0 and now <= charge[1]:
+            # A multi-release skill keeps its remaining charges out of main cd.
+            self.reported_cd = value[0], self.last_tid
+            self.pending_cd = self.combo = None
+            self.combo_until = 0
+            return
         self.deadlines[value[0]] = now + self.duration
         self.reported_cd = value[0], self.last_tid
         self.pending_cd = self.combo = None
@@ -263,10 +372,15 @@ class Combat:
             self.stop(player, now)
         else:
             self.combo_until = cast.expiry
-            self._finish_cast(player)
+            self._finish_cast(player, now)
 
-    def _finish_cast(self, player):
+    def _finish_cast(self, player, now=None):
         cast = self.cast
+        if cast is not None and now is not None:
+            session = getattr(player, 'session', None)
+            world = getattr(getattr(session, 'app', None), 'world', None)
+            tw = getattr(world, 'tw', None)
+            self._on_end_replacement(cast, now, tw)
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
@@ -274,7 +388,7 @@ class Combat:
 
     def stop(self, player, now):
         if self.cast:
-            self._finish_cast(player)
+            self._finish_cast(player, now)
         if self.pending_cd:
             self.start_cd([self.pending_cd], now)
 
@@ -294,79 +408,185 @@ class Combat:
                 or type(waiting) is not int or waiting not in (0, 1) or data[12] != []
                 or type(target) is not bytes):
             return 'invalid_cast'
-        if self.dead or buffs.has(self.effects, 'fb_skill'):
+        if self.dead:
             return 'disabled_cast'
-        # A packet may arrive just before the next service tick.
-        self._expire_cast(player, now)
         tw, actor = world.tw, player.actor
         school = actor.body.school
         row = _row(tw, school, no)
-        main = row.get('main_skill', no)
+        main = row.get('main_skill') or no
+        if main == no:
+            # On-end replacement rows may omit main_skill; resolve the owner
+            # from the still-active skill-change window.
+            for owner, (rid, expiry) in list(self.replaced_skills.items()):
+                if rid != no:
+                    continue
+                if now <= expiry:
+                    main = owner
+                else:
+                    self.replaced_skills.pop(owner, None)
+                break
+        disabled = buffs.has(self.effects, 'fb_skill') or buffs.has(self.effects, 'control')
+        if disabled and row.get('decontrol') != 1:
+            return 'disabled_cast'
+        # A packet may arrive just before the next service tick.
+        self._expire_cast(player, now)
         first = _row(tw, school, main)
         roll = row.get('mode') == 'roll'
         locked = None
+        panel = None
+        replacements = {}
+        replaced = None
+        growth = None
+        cost = 0
+        res_cost = 0
+        res_gain = 0
+        charging = False
+        expired_charge = False
+        ignore_gcd = False
+        same_ids = ()
         if roll:
             jump = tw.get('jump_cost', f'{school}_roll_1')
             if jump['id'] != no or jump['mode'] != row['mode'] or buffs.has(self.effects, 'fb_roll'):
                 return 'invalid_roll'
-            target, growth, cost = b'', None, 0  # rpc_server_jump_cost_by_roll owns QP.
+            target = b''  # rpc_server_jump_cost_by_roll owns QP.
         else:
             panel = skill_panel.native(tw, school, main)
-            replacements = {}
             for effect in self.effects.values():
-                pairs = effect.row.get('skill_replace', ())
+                pairs = effect.row.get('skill_replace') or ()
                 replacements.update(zip(pairs[::2], pairs[1::2]))
-            if not panel or no not in (main, replacements.get(main), self.combo):
+            replaced = self._active_replacement(main, now)
+            if not panel or no not in (main, replacements.get(main), self.combo, replaced):
                 return 'unavailable_skill'
+            slot_name = panel.get('skill_slot', '')
+            if not (slot_name in ('attack', 'big_skill_1', 'fly_skill_1', 'qianjinzhui', 'attack_new')
+                    or slot_name.startswith('skill_')):
+                return 'unsupported_skill'
             if actor.body.level < max(panel['level'], first.get('learn_level', 0)):
                 return 'locked_skill'
-            if (first.get('release_count', 1) > 1 or first.get('same_cd_skill')
-                    or first.get('ignore_gcd') or row.get('target_type') != 0
-                    or panel['skill_slot'] != 'attack' and not panel['skill_slot'].startswith('skill_')):
-                return 'unsupported_skill'
             if target:
-                locked = visible(world, player, target)
-                error = _cast_error(tw, player, locked, row)
-                if error:
-                    return error
-            if (now + 0.2 <= self.deadlines.get(main, -math.inf)
-                    or self.common_id != main and now <= self.common_end
-                    or self.pending_cd is not None and no != self.combo):
+                if (row.get('target_type') or 0) == 3:
+                    locked = visible_dead_ally(world, player, target)
+                    if locked is None:
+                        return 'cast_target_not_visible'
+                    if not valid_party(player, locked, row):
+                        return 'cast_target_party'
+                else:
+                    locked = visible(world, player, target)
+                    error = _cast_error(tw, player, locked, row)
+                    if error:
+                        return error
+            release_count = row.get('release_count') or first.get('release_count') or 1
+            if type(release_count) is not int or release_count < 1:
+                release_count = 1
+            charge = self.charges.get(main)
+            if release_count > 1 and charge is not None:
+                remaining, until = charge
+                if remaining > 0 and now <= until:
+                    charging = True
+                else:
+                    self.charges.pop(main, None)
+                    expired_charge = remaining > 0
+                    charge = None
+            ignore_gcd = bool(row.get('ignore_gcd') or first.get('ignore_gcd'))
+            same_ids = tuple(sorted(
+                (set(_same_cd_ids(first)) | set(_same_cd_ids(row))
+                 | set(self.same_cd.get(main, ()))) - {main}))
+            if expired_charge:
+                self.deadlines[main] = now + first['cd']
+                for alias in same_ids:
+                    self.deadlines[alias] = now + first['cd']
+            # An on-end variant is the follow-up press after the main cast;
+            # it has its own row while reusing the main skill's growth data.
+            followup = (no == replaced
+                        and no in _skill_ids(first.get('skill_change_on_end'), tw))
+            if (not followup and (
+                    now + 0.2 <= self.deadlines.get(main, -math.inf)
+                    or any(now + 0.2 <= self.deadlines.get(alias, -math.inf)
+                           for alias in same_ids)
+                    or not ignore_gcd and self.common_id != main and now <= self.common_end)
+                    or self.pending_cd is not None and not charging
+                    and no not in (self.combo, replaced)):
                 return 'cooldown'
             skills = actor.properties.snapshot_root('skills', View.OWNER)
             learned = skills.get(main, {}).get('_level')
             if not positive(learned) or main not in skills['slot']:
                 return 'unlearned_skill'
-            if actor.body.level < tw.get('skill_panel', (school, skills['slot'].index(main)))['level']:
+            slot_index = skills['slot'].index(main)
+            panel_row = tw.rows['skill_panel'].get((school, slot_index))
+            if panel_row is None or actor.body.level < panel_row['level']:
                 return 'locked_skill'
-            growth = tw.get('skill_dmg', f'{main}_{learned}')
+            growth = tw.rows.get('skill_dmg', {}).get(f'{main}_{learned}')
             attrs = player_attrs(actor)
-            cost = mana_cost(growth, skills[main], attrs, self.effects) if no != self.combo else 0
+            res_cost = _amount(row.get('SCHOOL_RES'))
+            if res_cost and attrs.get('SCHOOL_RES', 0) < res_cost:
+                return 'insufficient_school_res'
+            cost = (mana_cost(growth, skills[main], attrs, self.effects)
+                    if growth is not None and no != self.combo else 0)
             if cost > attrs['MP']:
                 return 'insufficient_mp'
-            if row.get('type') != 6 and elements(tw, attrs, growth) is None:
+            if growth is not None and row.get('type') != 6 and elements(tw, attrs, growth) is None:
                 player.session.log('protocol', event='damage_component_unavailable',
                                    skill=no, component='PRO_DMG', table='school_c_pro_atk')
-        additions = buffs.active(self.effects, now, actor.body.spaceno, battle=self.in_battle, casting=True)
-        for number in row.get('skill_begin_buff', ()):
-            buffs.apply(additions, tw, number, now, actor.body.spaceno, battle=self.in_battle)
+            res_gain = int((row.get('SCHOOL_RES_GET') or 0)
+                           + (row.get('skill_begin_nuqi') or 0))
+            if self.combo is not None and no == self.combo:
+                res_gain = int(row.get('SCHOOL_RES_GET') or 0)
+        additions = buffs.active(self.effects, now, actor.body.spaceno,
+                                 battle=self.in_battle, casting=True)
+        if row.get('decontrol') == 1:
+            additions = buffs.purge_control(additions)
+        for number in row.get('skill_begin_buff', ()) or ():
+            if positive(number):
+                buffs.apply(additions, tw, number, now, actor.body.spaceno,
+                            battle=self.in_battle)
 
         def debit(state):
-            state['attr']['MP'] -= cost
+            if cost:
+                state['attr']['MP'] -= cost
+            if res_cost or res_gain:
+                value = state['attr'].get('SCHOOL_RES', 0)
+                value = min(SCHOOL_RES_MAX, max(0, value - res_cost) + res_gain)
+                state['attr']['SCHOOL_RES'] = value
 
         await dismount(world, player)
-        receipt = await self.commit(world, player, effects=additions, edit=debit if cost else None)
+        receipt = await self.commit(world, player, effects=additions,
+                                    edit=debit if (cost or res_cost or res_gain) else None)
         if roll:
             self.stop(player, now)
             self.common_end, self.common_id = 0, None
-        elif panel['skill_slot'] != 'attack':
-            self.common_end = now + row.get('common_cd', 0) + tw.get('operation_config', 1)['skill_common_cd_time']
+        elif not ignore_gcd and panel['skill_slot'] != 'attack':
+            self.common_end = now + (row.get('common_cd') or 0) + tw.get('operation_config', 1)['skill_common_cd_time']
             self.common_id = main
         self.pending_cd, self.duration = main, first['cd']
         self.combo, self.last_tid = row.get('combo'), tid
         self.combo_until = 0
+        if not roll:
+            if same_ids:
+                self.same_cd[main] = same_ids
+            if release_count > 1:
+                interval = (row.get('count_skill_interval') or first.get('count_skill_interval')
+                            or row.get('common_cd') or first.get('common_cd') or 0)
+                charge_window = max(interval, row.get('comb_duration') or 0,
+                                    first.get('comb_duration') or 0)
+                if charging:
+                    remaining, until = self.charges.get(main, (0, now))
+                    remaining -= 1
+                    if remaining > 0:
+                        self.charges[main] = (remaining, until)
+                    else:
+                        self.charges.pop(main, None)
+                        self.deadlines[main] = now + first['cd']
+                        for alias in same_ids:
+                            self.deadlines[alias] = now + first['cd']
+                else:
+                    self.charges[main] = (release_count - 1, now + charge_window)
+            ids = _skill_ids(row.get('skill_change_on_start'), tw)
+            if ids:
+                change_window = max(row.get('skill_change_cd') or 0,
+                                    row.get('comb_duration') or 0, 8.0)
+                self.replaced_skills[main] = (ids[-1], now + change_window)
         # Allow the configured cue buffer after the skill's common/combination window.
-        window = max(row.get('common_cd', 0), row.get('comb_duration', 0))
+        window = max(row.get('common_cd') or 0, row.get('comb_duration') or 0)
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
                          yaw=facing(actor, locked, row))

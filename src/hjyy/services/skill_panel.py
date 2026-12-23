@@ -18,19 +18,28 @@ def native(tw, school, no):
 def slot_error(tw, base, current, requested, *, restoring=False):
     """SkillForceEquipOp moves existing unlocked martial arts by swapping IDs."""
     if (type(requested) is not list or len(requested) != len(current)
-            or not all(map(positive, requested)) or sorted(current) != sorted(requested)):
+            or not all(type(no) is int for no in requested)):
         return INVALID
     required = 0
     for slot, no in enumerate(requested):
+        panel = tw.rows['skill_panel'].get((base['school'], slot))
+        if panel is None:
+            # Non-panel indices are placeholders and cannot hold a skill.
+            if no != 0 or current[slot] != 0:
+                return INVALID
+            continue
+        if not positive(no):
+            return INVALID
         if current[slot] == no:
             continue
-        panel = tw.get('skill_panel', (base['school'], slot))
         if not panel.get('change') or not panel['skill_slot'].startswith('skill_'):
             return INVALID
         skill = tw.get('avatar_skill_base', no)
         if skill.get('school') != base['school'] or skill.get('main_skill'):
             return INVALID
         required = max(required, panel['level'], skill.get('learn_level', 0))
+    if sorted(current) != sorted(requested):
+        return INVALID
     return LOCKED if not restoring and base['level'] < required else OK
 
 

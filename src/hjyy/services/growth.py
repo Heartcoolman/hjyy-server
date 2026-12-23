@@ -4,7 +4,7 @@ from heapq import heappop, heappush
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
 from . import equipment, jingmai, potential, secret_book, skill_panel
-from .combat import Combat
+from .combat import Combat, SCHOOL_RES_MAX
 from .formula import evaluate, graphs
 from .tables import TableError, positive
 from .task_items import BAG, NORMAL_BAG
@@ -43,6 +43,8 @@ def school_keys(tw, base):
     variant = 0
     if school in tw.rows['second_school_base_config']:
         variant = tw.rows['school_attrs_summary'].get(old, {}).get('atk_type', 1)
+        if variant not in (1, 2):
+            variant = 1
     level, rebirth = base['level'], base.get('rebirth_level', 0)
     return f'{school}_{level}_{variant}', f'{school}_{rebirth}_{variant}'
 
@@ -167,7 +169,12 @@ def enhance(state, tw, request, *, quick=False):
 def _skill_inputs(tw, base, skills):
     # Hotbar order never changes the skill's native level gate or score weight.
     for slot in range(len(skills['slot'])):
-        panel = tw.get('skill_panel', (base['school'], slot))
+        panel = tw.rows['skill_panel'].get((base['school'], slot))
+        if panel is None:
+            # School 10's non-contiguous tail has placeholder slots.
+            if skills['slot'][slot] == 0:
+                continue
+            raise FieldError(('skills', 'slot'), 'unexpected_skill')
         no = panel['default_skill']
         if no not in skills or no not in skills['slot']:
             raise FieldError(('skills', 'slot'), 'unexpected_skill')
@@ -182,6 +189,14 @@ def initialize(state, tw):
     base = state['base']
     default = Combat.skills(tw, base)
     skills = state.setdefault('skills', default)
+    if (base['school'] == 10 and type(skills) is dict
+            and type(skills.get('slot')) is list and len(skills['slot']) == 15
+            and len(default['slot']) == 19):
+        # Older Guan Shan saves only stored the contiguous 15 slots.
+        skills['slot'].extend(default['slot'][15:])
+        for no, item in default.items():
+            if no != 'slot' and no not in skills:
+                skills[no] = dict(item)
     if (skills.keys() != default.keys() or
             skill_panel.slot_error(tw, base, default['slot'], skills['slot'], restoring=True)):
         raise FieldError(('skills',), 'unexpected_panel')
@@ -238,6 +253,10 @@ def recalculate(state, tw, *, initial=False):
         if type(current) is not int or current < 0:
             raise FieldError(('attr', key), 'invalid_resource')
         attr[key] = min(limit, current)
+    resource = attr.get('SCHOOL_RES', 0)
+    if type(resource) is not int:
+        raise FieldError(('attr', 'SCHOOL_RES'), 'invalid_resource')
+    attr['SCHOOL_RES'] = min(SCHOOL_RES_MAX, max(0, resource))
     if 'jump' in state:
         jump = state['jump']
         jump['JP'] = float(min(jump['JP'], attr['QINGGONG_VALUE']))

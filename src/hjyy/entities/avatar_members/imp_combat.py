@@ -3,23 +3,38 @@ from contextlib import AsyncExitStack
 import time
 
 from hjyy.services import battle_fields, battle_hits
-from hjyy.services.combat import finish, visible
+from hjyy.services.combat import finish, valid_party, visible, visible_dead_ally
 from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
 from .registry import Method
 
 
 def _participants(world, player, name, args):
-    """A friendly heal locks both owners in GUID order before rechecking the cast."""
-    if name == 'combat_hit' and player.combat.cast and player.combat.cast.row.get('type') == 6:
-        data = args[1]
-        if type(data) is list and len(data) == 6 and type(data[4]) is list and len(data[4]) == 1:
-            entry = data[4][0]
-            if type(entry) is list and entry:
-                target = visible(world, player, entry[-1])
-                if target and target is not player.actor and target.entity.kind == 'Avatar':
-                    return sorted((player, world.players[target.guid]), key=lambda p: p.actor.guid)
-    return (player,)
+    """A multi-target heal or friendly buff locks all owners before rechecking."""
+    cast = player.combat.cast
+    if name != 'combat_hit' or cast is None:
+        return (player,)
+    data = args[1] if len(args) > 1 else None
+    if type(data) is not list or len(data) != 6 or type(data[4]) is not list:
+        return (player,)
+    row = cast.row
+    owners = {player.actor.guid: player}
+    for entry in data[4]:
+        if type(entry) is not list or not entry or type(entry[-1]) is not bytes:
+            continue
+        target = visible(world, player, entry[-1])
+        if target is None and row.get('target_type') == 3:
+            target = visible_dead_ally(world, player, entry[-1])
+        if target is None or target is player.actor or target.entity.kind != 'Avatar':
+            continue
+        owner = world.players.get(target.guid)
+        if owner is None:
+            continue
+        if row.get('type') == 6 or valid_party(player, target, row):
+            owners[owner.actor.guid] = owner
+    if len(owners) == 1:
+        return (player,)
+    return tuple(sorted(owners.values(), key=lambda p: p.actor.guid))
 
 
 def _rejected_cue(session, state, name, args, reason):

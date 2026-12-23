@@ -1,10 +1,16 @@
 """Timed, exclusive and stacking effects used by the TW combat service."""
+import logging
 from typing import NamedTuple
 
 from hjyy.sync.battle import PUBLIC_COUNTERS
+from hjyy.sync.growth import STATS
 from .formula import evaluate
 from .tables import TableError
 
+_LOG = logging.getLogger(__name__)
+_RATE_KEYS = ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'M_DMG_RATE_UP',
+              'P_DMG_RATE_UP', 'BEHEAL_RATE_UP', 'boss_dmg_re_rate',
+              'boss_dmg_increase_rate')
 _TS_BASE = 1561910400  # common/consts/buff_consts.TS_BASE
 # scene_info.entre_add_buff on the two reviewed maps. Both are hidden
 # (buff_service.is_show:200 compares show with buff_consts.BUFF_SHOW=1).
@@ -25,20 +31,26 @@ def fields(effects, innate=()):
     for no, (row, start, _, duration, stacks) in effects.items():
         if no in _ENTRY:
             continue
-        data = dict(No=no, level=row['level'], duration=round(duration * 10) if duration else 999999,
+        level = row.get('level')
+        if type(level) is not int:
+            level = 1
+        data = dict(No=no, level=level, duration=round(duration * 10) if duration else 999999,
                     start_ts=int((start - _TS_BASE) * 10))
         if row.get('buff_level_coefficient'):
             data['charge_level'] = stacks
         result[str(no)] = data
     rows = [*innate, *(effect.row for effect in effects.values())]
-    return {'oc_buffs': result, **{k: sum(int(row.get(k, 0)) for row in rows)
+    return {'oc_buffs': result, **{k: sum(int(row.get(k) or 0) for row in rows)
                                   for k in PUBLIC_COUNTERS}}
 
 
 def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=()):
-    row = tw.get('buffs', f'{no}_{level}')
-    if row.get('No') != no or row.get('level') != level:
-        raise TableError('buffs', no, reason='invalid_effect')
+    rows = tw.rows.get('buffs', {})
+    row = rows.get(f'{no}_{level}')
+    if (row is None or row.get('No') != no
+            or row.get('level') not in (None, level)):
+        _LOG.warning('buff row unavailable: %s_%s', no, level)
+        return
     if row.get('add_buff_must_when_battle') and not battle:
         return
     existing = [*innate, *(effect.row for effect in effects.values())]
@@ -46,10 +58,15 @@ def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, 
            row.get('type') in buff.get('immune_buff_type', ())
            and no not in buff.get('ignore_immune_buff_no', ()) for buff in existing):
         return
-    if duration is None:
-        duration = row.get('rm_param', 0) if row.get('rm_cond') in (1, 8) else 0
-    if duration <= 0 and row.get('rm_cond') not in (3, 21):
-        raise TableError('buffs', no, reason='unknown_duration')
+    if type(duration) not in (int, float) or isinstance(duration, bool) or duration <= 0:
+        rm_param = row.get('rm_param')
+        if (type(rm_param) in (int, float) and not isinstance(rm_param, bool)
+                and rm_param > 0):
+            duration = float(rm_param)
+        elif row.get('rm_cond') == 1 and rm_param is None:
+            duration = 5.0
+        else:
+            duration = 0.0
     stacks = 1
     if no in effects and row.get('buff_level_coefficient'):
         stacks = min(effects[no].stacks + 1, len(row['buff_level_coefficient']))
@@ -80,8 +97,15 @@ def active(effects, now, scene, *, battle, death=False, casting=False):
             if not ((fx.duration and now >= fx.start + fx.duration)
                     or fx.row.get('change_space_delete') and scene != fx.scene
                     or death and fx.row.get('die_delete', 1)
-                    or casting and fx.row.get('rm_cond') == 8
+                    or casting and fx.row.get('rm_cond') in (7, 8)
                     or not battle and fx.row.get('rm_cond') == 21)}
+
+
+def purge_control(effects):
+    """Remove removable control effects when a decontrol skill is cast."""
+    return {no: fx for no, fx in effects.items()
+            if not ((fx.row.get('control') or fx.row.get('fb_skill') or fx.row.get('fb_move'))
+                    and fx.row.get('No') not in _ENTRY)}
 
 
 def has(effects, key):
@@ -96,7 +120,7 @@ def modifier(effects, key):
             column = row['buff_level_coefficient_name'].index(key)
             value += row['buff_level_coefficient'][effect.stacks - 1][column]
         else:
-            value += row.get(key, 0)
+            value += row.get(key) or 0
     return value
 
 
@@ -104,10 +128,22 @@ def adjust(attrs, effects, *, player_tw=None):
     if not effects:
         return attrs
     result = dict(attrs)
-    for key in ('M_DEF', 'P_DEF'):
-        result[key] *= 1 + modifier(effects, key + '_RATE')
-    for key in ('RATE_RE_FINAL', 'RATE_RE_CRI', 'M_DMG_RATE_UP', 'P_DMG_RATE_UP'):
+    for key, rates in (
+            ('M_DEF', ('M_DEF_RATE',)), ('P_DEF', ('P_DEF_RATE',)),
+            ('P_ATK_MIN', ('P_ATK_RATE', 'P_ATK_MIN_RATE')),
+            ('P_ATK_MAX', ('P_ATK_RATE', 'P_ATK_MAX_RATE')),
+            ('M_ATK_MIN', ('M_ATK_RATE', 'M_ATK_MIN_RATE')),
+            ('M_ATK_MAX', ('M_ATK_RATE', 'M_ATK_MAX_RATE'))):
+        rate = sum(modifier(effects, name) for name in rates)
+        result[key] = result.get(key, 0) * (1 + rate)
+    for key in _RATE_KEYS:
         result[key] = attrs.get(key, 0) + modifier(effects, key)
+    for key in STATS:
+        if key in ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'RATE_UP_FINAL'):
+            continue
+        bonus = modifier(effects, key)
+        if bonus:
+            result[key] = result.get(key, 0) + bonus
     base, bonus = attrs.get('RATE_UP_FINAL', 0), modifier(effects, 'RATE_UP_FINAL')
     if player_tw is not None and bonus:
         # The saved growth projection already accounts for school and gear.

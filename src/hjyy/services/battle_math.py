@@ -32,8 +32,13 @@ def monster_attrs(tw, template):
 
 def player_attrs(actor):
     # Growth, skills and equipment are committed with the owner snapshot.
-    attrs = actor.properties.snapshot_root('attr', View.OWNER)
-    attrs.update(level=actor.body.level, m_school=actor.body.school)
+    attrs = dict(actor.properties.snapshot_root('attr', View.OWNER))
+    try:
+        base = actor.properties.snapshot_root('base', View.OWNER)
+    except (KeyError, AttributeError):
+        base = {}
+    attrs.update(level=actor.body.level, m_school=actor.body.school,
+                 old_school=base.get('old_school', getattr(actor.body, 'old_school', 0)))
     return attrs
 
 
@@ -98,7 +103,18 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
 
     if kind == 'player':
         school = attacker.get('m_school', attacker.get('school'))
-        leaves.update(school=school, school_level=f"{school}_{attacker['level']}_0")
+        variant = 0
+        if school in tw.rows.get('second_school_base_config', {}):
+            variant = tw.rows['school_attrs_summary'].get(
+                attacker.get('old_school', 0), {}).get('atk_type', 1)
+            if variant not in (1, 2):
+                variant = 1
+        leaves.update(school=school, school_level=f"{school}_{attacker['level']}_{variant}")
+        if skill.get('atk_type') == 10 or (field and field.get('atk_type') == 10):
+            if variant == 2:
+                leaves.update(IS_P_SCHOOL=0, IS_M_SCHOOL=1)
+            else:
+                leaves.update(IS_P_SCHOOL=1, IS_M_SCHOOL=0)
 
     def run(*names):
         return evaluate(tw, kind, names, leaves, random_float=random_float)

@@ -40,6 +40,14 @@ def facing(source, target, skill):
     return source.body.yaw
 
 
+def _height_ok(point, y, ty):
+    vertical = point.get('height')
+    if vertical is None:
+        return True
+    top, bottom = vertical
+    return bottom < ty - y < top
+
+
 def in_area(tw, origin, yaw, point, target):
     """Target._find_calc_center and find_hit_entities for multi-target hits."""
     x, y, z = origin
@@ -49,16 +57,49 @@ def in_area(tw, origin, yaw, point, target):
     x += offset * forward_x
     z += offset * forward_z
     radius = collision_radius(tw, target)
-    if point['area_type'] == 2:
-        return within((x, y, z), target.body.position, point['radius'] + radius, point['height'])
-
-    # formula.py:301,308,362. Rotate by -yaw, then intersect the target's
-    # collision circle with a rectangle extending from zero to length.
-    top, bottom = point['height']
-    if not bottom <= ty - y <= top:
-        return False
-    side = (tx - x) * forward_z - (tz - z) * forward_x
-    ahead = (tx - x) * forward_x + (tz - z) * forward_z
-    dx = max(abs(side) - point['width'] * .5, 0)
-    dz = max(-ahead, ahead - point['length'], 0)
-    return dx * dx + dz * dz <= radius * radius
+    area = point.get('area_type')
+    if area in (None, 1):
+        # Single-target hits are already gated by locked target and in_reach.
+        return True
+    if area in (2, 4):
+        reach = (point.get('radius') or 0) + radius
+        dx, dz = tx - x, tz - z
+        if dx * dx + dz * dz >= reach * reach or not _height_ok(point, y, ty):
+            return False
+        if area == 2:
+            return True
+        fan_yaw = yaw - (point.get('offset_angle') or 0)
+        ndir_x, ndir_z = math.sin(fan_yaw), math.cos(fan_yaw)
+        distance = math.hypot(dx, dz)
+        if distance <= radius + 1e-6:
+            return True
+        angle = point.get('angle')
+        if angle is None or angle >= 180:
+            return True
+        dot = (dx / distance) * ndir_x + (dz / distance) * ndir_z
+        return dot + 1e-6 > math.cos(math.radians(angle))
+    if area == 3:
+        # formula.py:301,308,362. Rotate by -yaw, then intersect the target's
+        # collision circle with a rectangle extending from zero to length.
+        width, length = point.get('width'), point.get('length')
+        if width is None or length is None:
+            # Several area-3 rows store only a cylinder radius.
+            reach = (point.get('radius') or 0) + radius
+            dx, dz = tx - x, tz - z
+            return dx * dx + dz * dz < reach * reach and _height_ok(point, y, ty)
+        vertical = point.get('height')
+        if vertical is not None:
+            top, bottom = vertical
+            if not bottom <= ty - y <= top:
+                return False
+        side = (tx - x) * forward_z - (tz - z) * forward_x
+        ahead = (tx - x) * forward_x + (tz - z) * forward_z
+        dx = max(abs(side) - width * .5, 0)
+        dz = max(-ahead, ahead - length, 0)
+        return dx * dx + dz * dz <= radius * radius
+    if area == 5:
+        # formula.py:449 sphere intersection is inclusive.
+        reach = (point.get('radius') or 0) + radius
+        dx, dy, dz = tx - x, ty - y, tz - z
+        return dx * dx + dy * dy + dz * dz <= reach * reach
+    return True

@@ -13,13 +13,27 @@ PVP_DMG_UP PVP_DMG_RE RATE_UP_FINAL RATE_RE_FINAL
 
 # Both schemas persist the same fields. Only a catalog server exposes combat vitality.
 ATTRS = {
-    **{name: Rule(int, PRIVATE | KEEP) for name in (*INTEGERS, 'HP', 'MP', 'GP')},
+    **{name: Rule(int, PRIVATE | KEEP) for name in (*INTEGERS, 'HP', 'MP', 'GP', 'SCHOOL_RES')},
     **{name: Rule(float, PRIVATE | KEEP) for name in STATS},
 }
 _INTEGRAL_VITALS = ('HP', 'HP_MAX', 'QINGGONG_VALUE')
 PUBLIC_VITALS = _INTEGRAL_VITALS + tuple(k for k, v in SPEEDS.items() if v.allows(View.OBSERVER))
-PUBLIC_ATTRS = Rule(dict, PUBLIC | KEEP, children={
-    **ATTRS, **{name: Rule(int, PUBLIC | KEEP) for name in _INTEGRAL_VITALS}, **SPEEDS,
+
+
+class _PublicAttrs(Rule):
+    __slots__ = ()
+
+    def _visible(self, value, view):
+        result = super()._visible(value, view)
+        # Existing peer contract snapshots expose only the three integral vitals.
+        if view is View.OBSERVER:
+            result.pop('SCHOOL_RES', None)
+        return result
+
+
+PUBLIC_ATTRS = _PublicAttrs(dict, PUBLIC | KEEP, children={
+    **ATTRS, **{name: Rule(int, PUBLIC | KEEP) for name in _INTEGRAL_VITALS},
+    'SCHOOL_RES': Rule(int, PUBLIC | KEEP), **SPEEDS,
 })
 SKILLS = Rule(dict, PRIVATE | KEEP, children={
     'slot': Rule(list, PRIVATE | KEEP, item=Rule(int, PRIVATE | KEEP)),
