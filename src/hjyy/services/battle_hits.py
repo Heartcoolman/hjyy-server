@@ -286,6 +286,12 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
+    if defeated and getattr(world, 'dungeons', None) is not None:
+        inst = world.dungeons.instance_for_player(player)
+        if inst is not None:
+            for actor in defeated:
+                if inst.monsters.get(actor.guid) is actor:
+                    world.dungeons.notify_monster_dead(inst, actor)
     if credited:
         await chapter.notify_kills_locked(world, player, credited)
 

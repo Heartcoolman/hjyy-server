@@ -494,13 +494,39 @@ class DungeonCoop(OfflineTest):
         boss_b = inst_b.boss_actors[18017]
         self.assertIsNot(boss_a, boss_b)
         hp_b_before = boss_b.body.attrs['HP']
-        boss_a.body.attrs['HP'] = 0
-        boss_a.body.died = time.time()
-        await self.mgr.on_monster_killed(inst_a, boss_a)
-        await asyncio.sleep(0.2)
+        # Use the actual multi-target kill transaction. Only the damage roll is fixed.
+        from hjyy.services import battle_hits
+        from hjyy.services.battle_math import Hit
+        from hjyy.services.combat import Cast
+
+        tw = self.world.tw
+        mob = next(a for a in inst_a.monsters.values() if a.template == 19100)
+        targets = [boss_a, mob]
+        cast = Cast(tw.get('skill', '101_1'), tw.get('skill_dmg', '101_1'),
+                    101, 1, lpa.view.epoch, boss_a.entity.wire_id, 0)
+        point = tw.get('hit_points', '101_1_10101')
+        hits = [Hit(a.body.attrs['HP'], False, False, False) for a in targets]
+        async with lpa.lock:
+            with mock.patch.object(battle_hits, 'calculate', side_effect=hits), \
+                    mock.patch.object(self.mgr, 'notify_monster_dead',
+                                      wraps=self.mgr.notify_monster_dead) as notify:
+                await battle_hits.strike(self.world, lpa, targets, cast, point, time.time())
+                self.assertEqual(notify.call_count, len(targets))
+                self.assertEqual(notify.call_args_list, [mock.call(inst_a, a) for a in targets])
+
+        # proto_monsters[38].death_remain_time is one second for monster 19100.
+        deadline = mob.body.died + mob.body.point.corpse_time
+        await self.mgr.tick(now_wall=deadline - 0.01)
+        self.assertIn(mob.guid, self.mgr.candidates_for(lpa))
+        await self.mgr.tick(now_wall=deadline)
+        self.assertTrue(mob.body.retired)
+        self.assertNotIn(mob.guid, self.mgr.candidates_for(lpa))
+        await self.mgr.tick(now_wall=boss_a.body.died + boss_a.body.point.corpse_time)
+        self.assertFalse(boss_a.body.retired)
+        self.assertFalse(any(a.body.retired for a in inst_b.monsters.values()))
         self.assertIsNone(boss_b.body.died)
         self.assertEqual(boss_b.body.attrs['HP'], hp_b_before)
-        self.assertIn(18017, inst_a.killed_bosses)
+        self.assertEqual(inst_a.killed_bosses, [18017])
         self.assertEqual(inst_b.killed_bosses, [])
 
         # AOI candidates: A players never see B monsters or B avatars.

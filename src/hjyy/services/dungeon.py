@@ -1332,6 +1332,14 @@ class DungeonManager:
                 await self._destroy_instance(inst, notify=True)
                 continue
 
+            # Combat timestamps deaths in wall time. Keep bosses for encounter tracking.
+            for actor in inst.monsters.values():
+                body = actor.body
+                if (body.died is not None and not body.resolving and not body.retired
+                        and actor.template not in inst.boss_numbers
+                        and now_wall >= body.died + body.point.corpse_time):
+                    body.retired = True
+
             present = self._present_members(inst)
             for pid in list(inst.members):
                 inst.member_online[pid] = self._online_player(inst, pid) is not None
@@ -1392,6 +1400,9 @@ class DungeonManager:
         alive_bosses = []
         in_combat = False
         for no, actor in inst.boss_actors.items():
+            # Do not let the polling fallback settle a kill before combat finishes.
+            if actor.body.resolving and actor.body.died is not None:
+                continue
             if no in inst.killed_bosses or actor.body.died is not None:
                 # Catch direct HP=0 kills not yet settled via combat callbacks.
                 if actor.body.died is None and actor.body.attrs['HP'] <= 0:
