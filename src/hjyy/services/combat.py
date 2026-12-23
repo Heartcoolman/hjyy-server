@@ -192,6 +192,14 @@ async def dismount(world, player):
         await dismount_locked(world, player)
 
 
+def _shield_attrs(player):
+    actor = player.actor
+    try:
+        return player_attrs(actor)
+    except (AttributeError, KeyError, TypeError):
+        return dict(actor.properties.snapshot_root('attr', View.OWNER))
+
+
 def avatar_death(hit=None):
     # state_die.enter and player_other/sync_die.die both deserialize
     # FushenDeadInfo before continuing. InfoBase indexes all three slots
@@ -214,6 +222,9 @@ class Combat:
     combo_until: float = 0
     fields: list = field(default_factory=list)
     effects: dict = field(default_factory=dict)
+    shields: dict[int, float] = field(default_factory=dict)
+    gp_shields: dict[int, float] = field(default_factory=dict)
+    buff_hit_progress: dict[tuple[int, float], int] = field(default_factory=dict)
     dead: bool = False
     in_battle: bool = False
     manual_epoch: int | None = None
@@ -278,6 +289,13 @@ class Combat:
         epoch = player.view.epoch if manual else None
         status = battle != self.in_battle or target != self.target
         if effects == self.effects and not status and self.manual_epoch == epoch and not edit:
+            if buffs.pending_shields(effects, self.shields, self.gp_shields):
+                buffs.init_shields(effects, _shield_attrs(player),
+                                   self.shields, self.gp_shields)
+            alive = {(no, fx.start) for no, fx in effects.items()}
+            for key in list(self.buff_hit_progress):
+                if key not in alive:
+                    del self.buff_hit_progress[key]
             return
 
         public_target = _public_target(player, target)
@@ -304,6 +322,13 @@ class Combat:
                                    stacks=current.stacks if current else 0)
         self.effects, self.in_battle, self.target = effects, battle, target
         self.manual_epoch = epoch
+        if buffs.pending_shields(effects, self.shields, self.gp_shields):
+            buffs.init_shields(effects, _shield_attrs(player),
+                               self.shields, self.gp_shields)
+        alive = {(no, fx.start) for no, fx in effects.items()}
+        for key in list(self.buff_hit_progress):
+            if key not in alive:
+                del self.buff_hit_progress[key]
         return receipt
 
     def _active_replacement(self, main, now):
@@ -594,7 +619,7 @@ class Combat:
 
     async def tick(self, player):
         from . import battle_fields, battle_rewards, story_monsters
-        from .battle_hits import monster_strike
+        from .battle_hits import monster_strike, tick_buff_hits
         world, now = player.session.app.world, time.time()
         actor, scene = player.actor, player.actor.body.spaceno
         if scene == battle_rewards.SCENE:
@@ -605,6 +630,7 @@ class Combat:
         story_monsters.tick(world, player, now)
         if self.fields:
             await battle_fields.tick(world, player, now)
+        await tick_buff_hits(world, player, now)
         battle = False
         dungeons = getattr(world, 'dungeons', None)
         inst = dungeons.instance_for_player(player) if dungeons is not None else None

@@ -62,3 +62,42 @@ async def revive(world, player, name, now):
     actor.sync(sync_event('Revive'), dict(pos=list(pos), yaw=float(yaw)))
     await finish(world, player, receipt)
     player.session.log('protocol', event='avatar_revived', method=name, scene=scene)
+
+
+async def revive_ally_locked(world, caster, ally, now, *, hp_ratio=50, mp_ratio=50,
+                             invincible_sec=3.0):
+    """Combat revive for a downed same-scene party member; consumes no item."""
+    if not ally.combat.dead:
+        return False
+    actor = ally.actor
+    if actor.body.spaceno != caster.actor.body.spaceno:
+        return False
+    tw, scene = world.tw, actor.body.spaceno
+    effects = ally.combat.effects.copy()
+    # common/consts/revive_consts.py REVIVE_BUFF; combat revives use their own window.
+    buffs.apply(effects, tw, 11, now, scene, duration=invincible_sec)
+
+    def restore(state):
+        attr = state['attr']
+        attr['HP'] = max(1, attr['HP_MAX'] * hp_ratio // 100)
+        attr['MP'] = attr['MP_MAX'] * mp_ratio // 100
+        state['base']['dead_client_info'] = {}
+
+    receipt = await ally.combat.commit(world, ally, effects=effects, battle=False,
+                                       target=b'', edit=restore)
+    ally.combat.dead = False
+    stamp = time.monotonic()
+    pos, yaw = actor.body.position, actor.body.yaw
+    stop_run = getattr(actor, 'stop_run', None)
+    if stop_run is not None:
+        stop_run(stamp, landing=True)
+    travel = getattr(ally, 'travel', None)
+    if travel:
+        travel.relocate(stamp)
+    actor.sync(sync_event('Revive'), dict(pos=list(pos), yaw=float(yaw)))
+    await finish(world, ally, receipt)
+    session = getattr(ally, 'session', None)
+    log = getattr(session, 'log', None)
+    if log is not None:
+        log('protocol', event='avatar_revived', method='skill_revive', scene=scene)
+    return True
