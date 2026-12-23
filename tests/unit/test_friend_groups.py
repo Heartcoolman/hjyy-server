@@ -137,6 +137,20 @@ class FriendGroupStore(unittest.TestCase):
         self.assertEqual(self.pos(1, []), (16, {}))
         self.assertEqual(self.pos(3, []), (1, {'order_list': []}))
 
+    def test_builtin_and_custom_order_survives_add_remove_and_rejected_edits(self):
+        self.add(1, '甲')
+        self.add(1, '乙')
+        order = [2, 'all_friends', 1, 'special_following', 'special_followers', 'team_history']
+        self.assertEqual(self.pos(1, order), (1, {'order_list': order}))
+        for bad in (order[:-1], order + [b'all_friends'], order + ['unknown'], order + [[]]):
+            self.assertEqual(self.pos(1, bad), (16, {}))
+        self.assertEqual(self.snapshot(1)[1], order)
+        self.assertEqual(self.snapshot(2)[1], [])
+        self.remove(1, '甲')
+        self.add(1, '丙')
+        order.remove(1)
+        self.assertEqual(self.snapshot(1)[1], order + [3])
+
     def test_enter_exit_edit_membership_rules_and_rollback(self):
         for peer in (2, 3, 4):
             self.befriend(1, peer)

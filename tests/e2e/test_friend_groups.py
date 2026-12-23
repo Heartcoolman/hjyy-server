@@ -173,6 +173,7 @@ class FriendGroups(WorldCase):
         await self.wait_empty()
 
     async def test_groups_persist_restart_and_filter_removed_friend(self):
+        order = [2, b'all_friends', 1, b'special_following', b'special_followers', b'team_history']
         async with Server(self.config) as server:
             self.attach(server)
             async with self.client() as a, self.client() as b:
@@ -184,7 +185,7 @@ class FriendGroups(WorldCase):
                 await self.ok(a, 'friend_add_group', 13, '固定组'.encode())
                 await self.ok(a, 'friend_add_group', 13, '第二组'.encode())
                 await self.ok(a, 'friend_enter_group', 15, [bid], 0)
-                await self.ok(a, 'friend_change_groups_pos', 30, [2, 1])
+                await self.ok(a, 'friend_change_groups_pos', 30, order)
             await self.wait_empty()
         async with Server(self.config) as server:
             self.attach(server)
@@ -194,7 +195,7 @@ class FriendGroups(WorldCase):
                     [(g['group_id'], g['name'], g['members'])
                      for g in a.properties['friends']['groups']],
                     [(1, '固定组'.encode(), [bid]), (2, '第二组'.encode(), [])])
-                self.assertEqual(a.properties['friends']['group_order_list'], [2, 1])
+                self.assertEqual(a.properties['friends']['group_order_list'], order)
                 initial = await self.event(a, 12)
                 self.assertEqual((initial[bid.decode()]['id'],
                                   initial[bid.decode()]['online']), (bid, 0))
@@ -207,5 +208,5 @@ class FriendGroups(WorldCase):
                     [(g['group_id'], g['name'], g['members'])
                      for g in friends['groups']],
                     [(1, '固定组'.encode(), []), (2, '新组'.encode(), [])])
-                self.assertEqual(friends['group_order_list'], [2, 1])
+                self.assertEqual(friends['group_order_list'], order)
             await self.wait_empty()

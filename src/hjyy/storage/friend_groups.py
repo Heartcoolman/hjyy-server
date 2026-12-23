@@ -12,6 +12,10 @@ ERR_WRONG_PARAMS = 16
 ERR_GROUP_NICKNAME_LIMIT = 20
 NAME_LIMIT = 24
 
+# friend_util.py:59-64 and friend_list_all.py:128-157. The four editable
+# system sections travel alongside numeric custom IDs (friend_list_group.py:211-217).
+_BUILTINS = {'all_friends', 'special_following', 'special_followers', 'team_history'}
+
 
 def decode_name(value):
     if type(value) is bytes:
@@ -59,6 +63,12 @@ def _parse_many(codec, values, *, allow_empty):
     return parsed
 
 
+def _order(db, owner):
+    return [row[0] for row in db.execute('''SELECT group_id,sort_order FROM friend_groups
+        WHERE owner=? UNION ALL SELECT group_key,sort_order FROM friend_builtin_order
+        WHERE owner=? ORDER BY sort_order,group_id''', (owner, owner))]
+
+
 def snapshot(db, owner):
     """Raw owner groups in group_id order plus display order, friends only."""
     ids = friend_ids(db, owner)
@@ -69,9 +79,7 @@ def snapshot(db, owner):
             WHERE owner=? AND group_id=? ORDER BY peer''', (owner, group_id))
             if row[0] in ids]
         groups.append(dict(group_id=group_id, name=name, members=members))
-    order = [row[0] for row in db.execute('''SELECT group_id FROM friend_groups
-        WHERE owner=? ORDER BY sort_order ASC, group_id ASC''', (owner,))]
-    return groups, order
+    return groups, _order(db, owner)
 
 
 def add(db, owner, name, limit=20):
@@ -89,7 +97,10 @@ def add(db, owner, name, limit=20):
         if any(row[1] == text for row in rows):
             return ERR_HAS_GROUP, {}
         group_id = max((row[0] for row in rows), default=0) + 1
-        sort_order = max((row[2] for row in rows), default=-1) + 1
+        sort_order = db.execute('''SELECT COALESCE(MAX(sort_order), -1) + 1 FROM (
+            SELECT sort_order FROM friend_groups WHERE owner=?
+            UNION ALL SELECT sort_order FROM friend_builtin_order WHERE owner=?)''',
+            (owner, owner)).fetchone()[0]
         db.execute('''INSERT INTO friend_groups(owner,group_id,name,sort_order)
             VALUES(?,?,?,?)''', (owner, group_id, text, sort_order))
         return ERR_OK, dict(name=text, group_id=group_id)
@@ -111,11 +122,6 @@ def remove(db, owner, name):
                    (owner, group_id))
         db.execute('DELETE FROM friend_groups WHERE owner=? AND group_id=?',
                    (owner, group_id))
-        remaining = list(db.execute('''SELECT group_id FROM friend_groups WHERE owner=?
-            ORDER BY sort_order ASC, group_id ASC''', (owner,)))
-        for index, (gid,) in enumerate(remaining):
-            db.execute('UPDATE friend_groups SET sort_order=? WHERE owner=? AND group_id=?',
-                       (index, owner, gid))
         return ERR_OK, dict(name=text)
 
 
@@ -141,20 +147,27 @@ def change_name(db, owner, old_name, new_name):
 
 
 def change_pos(db, owner, order_list):
-    if (type(order_list) is not list
-            or any(type(group_id) is not int for group_id in order_list)
-            or len(set(order_list)) != len(order_list)):
+    if type(order_list) is not list:
+        return ERR_WRONG_PARAMS, {}
+    order_list = [key.decode('ascii') if type(key) is bytes and key.isascii() else key
+                  for key in order_list]
+    if (any(type(key) is not int and (type(key) is not str or key not in _BUILTINS)
+            for key in order_list) or len(set(order_list)) != len(order_list)):
         return ERR_WRONG_PARAMS, {}
     with db:
         if not db.in_transaction:
             db.execute('BEGIN IMMEDIATE')
-        current = [row[0] for row in db.execute(
-            'SELECT group_id FROM friend_groups WHERE owner=?', (owner,))]
-        if set(order_list) != set(current):
+        current = {row[0] for row in _groups(db, owner)}
+        if set(order_list) not in (current, current | _BUILTINS):
             return ERR_WRONG_PARAMS, {}
+        db.execute('DELETE FROM friend_builtin_order WHERE owner=?', (owner,))
         for index, group_id in enumerate(order_list):
-            db.execute('UPDATE friend_groups SET sort_order=? WHERE owner=? AND group_id=?',
-                       (index, owner, group_id))
+            if type(group_id) is str:
+                db.execute('INSERT INTO friend_builtin_order VALUES(?,?,?)',
+                           (owner, group_id, index))
+            else:
+                db.execute('UPDATE friend_groups SET sort_order=? WHERE owner=? AND group_id=?',
+                           (index, owner, group_id))
         return ERR_OK, dict(order_list=list(order_list))
 
 
