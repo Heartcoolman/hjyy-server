@@ -96,7 +96,7 @@ class ChapterRules(unittest.TestCase):
         state[chapter.FINISHED][15400] = True
         with self.assertRaises(FieldError):
             chapter.validate_offer(state, self.tw)
-        state[chapter.FINISHED].update(dict.fromkeys(range(15401, 15406), True))
+        state[chapter.FINISHED].update(dict.fromkeys(range(15401, 15411), True))
         chapter.validate_offer(state, self.tw)
 
     def test_branch_and_task_identity_must_match_history(self):

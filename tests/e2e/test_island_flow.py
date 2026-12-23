@@ -1,10 +1,10 @@
-"""TW prologue exit, island checkpoints and the first Canghai kill reward."""
+"""TW prologue exit, island checkpoints and the full Canghai chapter reward chain."""
 import asyncio
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
-from hjyy.services.task_items import item_entries
+from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG
 from tests.simulator.client import CHARACTER
 from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
@@ -32,6 +32,15 @@ class IslandFlow(ChapterCase):
         key = self.tid(c, no)
         await self.call(c, 'finish_task', key)
         self.assertEqual(await self.packet(c, 'finish_task_back'), [0, code, {'task_no': no}, key])
+
+    async def local_cue(self, c, player, npc_no):
+        local = dict(npc_id=self.server.codec.wire(new_id()), npc_no=npc_no)
+        revision = player.actor.properties.revision
+        for name in ('chat_with_npc_begin', 'chat_with_npc_end'):
+            await self.call(c, name, local)
+            await c.time_sync()
+            self.assertIsNone(player.view.dialog_npc)
+            self.assertEqual(player.actor.properties.revision, revision)
 
     async def first_battle(self, c, player):
         await self.call(c, 'finish_task', self.tid(c, 15404))
@@ -66,8 +75,9 @@ class IslandFlow(ChapterCase):
                         break
         self.assertTrue(died)
         self.assertEqual(c.properties['tasks_data'][key.decode()]['kill_special_monsters_num'], {24050: 1})
+        return target.guid
 
-    async def test_letter_resumes_before_monologue_and_first_kill_pays_only_once(self):
+    async def test_letter_resumes_before_monologue_and_full_canghai_chain_pays_once(self):
         await self.start()
         async with self.client() as c:
             with patch.dict(CHARACTER, school=6, body_type=2):
@@ -111,16 +121,10 @@ class IslandFlow(ChapterCase):
             await self.approach(c)
             await self.mark(c, 15403, 'finish_task_position', 'finish_target_position')
             await self.finish(c, 15403, 15404)
-            local = dict(npc_id=self.server.codec.wire(new_id()), npc_no=15227)
-            revision = player.actor.properties.revision
-            for name in ('chat_with_npc_begin', 'chat_with_npc_end'):
-                await self.call(c, name, local)
-                await c.time_sync()
-                self.assertIsNone(player.view.dialog_npc)
-                self.assertEqual(player.actor.properties.revision, revision)
+            await self.local_cue(c, player, 15227)
             await self.blocked(c, 15404, 10)
             await self.mark(c, 15404, 'finish_npc_dialog', 'finish_dialog')
-            await self.first_battle(c, player)
+            monster = await self.first_battle(c, player)
             key = self.tid(c, 15405)
             self.assertEqual(c.properties['base']['exp'], exp + 350)
             self.assertEqual(c.properties['base']['gold'], gold + 8500)
@@ -128,9 +132,59 @@ class IslandFlow(ChapterCase):
                 await self.call(c, 'finish_task', key)
             await self.completed(c, key, 15405)
             self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': 15405}, key])
+            await self.notice(c, self.tid(c, 15406), 15406, 7970002)
             await c.time_sync()
             self.assertEqual(c.properties['base']['exp'], exp + 420)
             self.assertEqual(c.properties['base']['gold'], gold + 10200)
+
+            await self.approach(c)
+            await self.local_cue(c, player, 15228)
+            await self.blocked(c, 15406, 10)
+            await self.mark(c, 15406, 'finish_npc_dialog', 'finish_dialog')
+            await self.finish(c, 15406, 15407)
+            await self.approach(c)
+            await self.local_cue(c, player, 15228)
+            await self.mark(c, 15407, 'finish_npc_dialog', 'finish_dialog')
+            await self.finish(c, 15407, 15408)
+
+            tid8 = self.tid(c, 15408)
+            await self.call(c, 'finish_npc_dialog', tid8)
+            await c.time_sync()
+            self.assertNotIn('finish_dialog', c.properties['tasks_data'][tid8.decode()])
+            await self.blocked(c, 15408, 24)
+            await self.approach(c)
+            notice = await c.expect(9, pb.AoiGuid)
+            self.assertIn(monster, [*notice.leave, *notice.remove])
+            await self.mark(c, 15408, None, 'finish_enter_trap')
+            await self.blocked(c, 15408, 10)
+            await self.approach(c)
+            await self.local_cue(c, player, 15229)
+            await self.mark(c, 15408, 'finish_npc_dialog', 'finish_dialog')
+            await self.finish(c, 15408, 15409)
+
+            await self.approach(c)
+            await self.mark(c, 15409, 'try_finish_task_event', 'finish_task_event')
+            self.assertEqual(await self.packet(c, 'finish_task_event_back'),
+                             [1, 0, self.tid(c, 15409), {'task_no': 15409}])
+            await self.finish(c, 15409, 15410)
+
+            await self.approach(c)
+            await self.local_cue(c, player, 15229)
+            await self.blocked(c, 15410, 10)
+            await self.mark(c, 15410, 'finish_npc_dialog', 'finish_dialog')
+            tid10 = self.tid(c, 15410)
+            await self.call(c, 'finish_task', tid10)
+            self.assertEqual(await self.packet(c, 'task_play_finish_animation'), [{'task_no': 15410}])
+            await self.mark(c, 15410, 'finish_task_animation', 'finish_animation')
+            for _ in range(2):
+                await self.call(c, 'finish_task', tid10)
+            await self.completed(c, tid10, 15410)
+            self.assertEqual(await self.packet(c, 'finish_task_back'), [1, 0, {'task_no': 15410}, tid10])
+            await c.time_sync()
+            self.assertEqual(c.properties['base']['exp'], exp + 770)
+            self.assertEqual(c.properties['base']['gold'], gold + 18700)
+            self.assertFalse(c.properties['tasks_data'])
+            self.assertNotIn(15411, c.properties['tasks_finish_map'])
         await self.wait_empty()
         async with self.client() as c:
             player = await self.enter(c)
@@ -138,7 +192,10 @@ class IslandFlow(ChapterCase):
             await self.land(c)
             self.assertFalse(player.view.private_monsters)
             self.assertFalse(c.properties['tasks_data'])
-            self.assertEqual(c.properties['tasks_finish_map'][15405], 1)
-            self.assertEqual(c.properties['base']['exp'], exp + 420)
-            self.assertEqual(c.properties['base']['gold'], gold + 10200)
-            self.assertCountEqual([v['No'] for _, v in item_entries(c.properties[BAG])], [101601, 105601])
+            self.assertEqual(c.properties['tasks_finish_map'][15410], 1)
+            self.assertEqual(c.properties['base']['exp'], exp + 770)
+            self.assertEqual(c.properties['base']['gold'], gold + 18700)
+            self.assertCountEqual([v['No'] for _, v in item_entries(c.properties[BAG])],
+                                  [101601, 105601, 104601])
+            self.assertEqual({v['No']: v['wc'] for _, v in item_entries(c.properties[NORMAL_BAG])},
+                             {3391049: 1, 830600: 1})

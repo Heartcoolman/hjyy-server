@@ -20,7 +20,9 @@ class IslandObjectives(unittest.TestCase):
         expected = {
             15400: (rules.CUTSCENE,), 15401: (rules.EVENT,),
             15402: (rules.LETTER, rules.DIALOG), 15403: (rules.ENTERED, rules.DESTINATION),
-            15404: (rules.DIALOG,), 15405: (rules.KILLS,),
+            15404: (rules.DIALOG,), 15405: (rules.KILLS,), 15406: (rules.DIALOG,),
+            15407: (rules.DIALOG,), 15408: (rules.ENTERED, rules.DIALOG),
+            15409: (rules.EVENT,), 15410: (rules.DIALOG, rules.CUTSCENE),
         }
         for number, targets in expected.items():
             with self.subTest(task=number):
@@ -82,7 +84,9 @@ class IslandObjectives(unittest.TestCase):
                 (15402, {rules.DIALOG: True}), (15402, {rules.LETTER: 1}),
                 (15402, {rules.LETTER: False}), (15402, {rules.LETTER: True, 'state': chapter.INIT}),
                 (15403, {rules.DESTINATION: True}), (15403, {rules.DIALOG: True}),
-                (15404, {rules.LETTER: True})):
+                (15404, {rules.LETTER: True}), (15406, {rules.LETTER: True}),
+                (15408, {rules.DIALOG: True}), (15408, {rules.DESTINATION: True}),
+                (15409, {rules.DIALOG: True}), (15410, {rules.CUTSCENE: True})):
             with self.subTest(task=number, fields=fields), self.assertRaises(FieldError):
                 rules.validate(self.tw, dict(No=number, state=chapter.DOING) | fields,
                                self.tw.get('tasks', number))
@@ -119,6 +123,41 @@ class IslandObjectives(unittest.TestCase):
         self.assertTrue(rules.in_range(self.tw, row, rules.DIALOG, 23, (x, y + 5, z)))
         beyond = math.nextafter(y + 5, math.inf)
         self.assertFalse(rules.in_range(self.tw, row, rules.DIALOG, 23, (x, beyond, z)))
+
+    def test_trap_four_then_dialog_and_final_dialog_before_animation(self):
+        trap = self.tw.get('spaces.s23.trap', 4)
+        row = self.tw.get('tasks', 15408)
+        self.assertEqual(rules.destination(self.tw, row, rules.ENTERED), (trap['position'], 23))
+        self.assertTrue(chapter._inside(self.tw, row, trap['position']))
+        npc = self.tw.get('spaces.s23.npc', 118)
+        self.assertEqual(rules.destination(self.tw, row, rules.DIALOG), (npc['position'], 23))
+        self.assertFalse(chapter._inside(self.tw, row, npc['position']))
+        self.assertTrue(rules.in_range(self.tw, row, rules.DIALOG, 23, npc['position']))
+        item = dict(No=row['no'], state=chapter.DOING)
+        self.assertEqual(tuple(rules.missing(self.tw, row, item)), (rules.ENTERED, rules.DIALOG))
+        item[rules.ENTERED] = True
+        rules.validate(self.tw, item, row)
+        self.assertEqual(tuple(rules.missing(self.tw, row, item)), (rules.DIALOG,))
+        item[rules.DIALOG] = True
+        rules.validate(self.tw, item, row)
+        self.assertFalse(tuple(rules.missing(self.tw, row, item)))
+
+        event = self.tw.get('tasks', 15409)
+        self.assertEqual(rules.destination(self.tw, event, rules.EVENT),
+                         (event['event_npc_pos'], 23))
+        self.assertTrue(rules.in_range(self.tw, event, rules.EVENT, 23, event['event_npc_pos']))
+        self.assertFalse(rules.in_range(self.tw, event, rules.EVENT, rules.SHIP, event['event_npc_pos']))
+
+        final = self.tw.get('tasks', 15410)
+        self.assertEqual(rules.destination(self.tw, final, rules.DIALOG), (npc['position'], 23))
+        with self.assertRaises(TableError):
+            rules.destination(self.tw, final, rules.CUTSCENE)
+        saved = dict(No=final['no'], state=chapter.DOING, **{rules.DIALOG: True})
+        rules.validate(self.tw, saved, final)
+        self.assertEqual(tuple(rules.missing(self.tw, final, saved)), (rules.CUTSCENE,))
+        saved[rules.CUTSCENE] = True
+        rules.validate(self.tw, saved, final)
+        self.assertFalse(tuple(rules.missing(self.tw, final, saved)))
 
     def test_only_story_monster_matches_the_saved_quota(self):
         row = self.tw.get('tasks', 15405)

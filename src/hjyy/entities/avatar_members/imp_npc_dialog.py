@@ -11,17 +11,21 @@ from .registry import Method
 def _local_notice(world, player, number, name):
     """LocalNpcManager:784 owns the client ID. This path may only log the notice."""
     body, props = player.actor.body, player.actor.properties
-    if (number != island.GUARD or body.spaceno != island.SCENE or body.school != island.SCHOOL
+    steps = island.LOCAL_DIALOGS.get(number, ())
+    if (not steps or body.spaceno != island.SCENE or body.school != island.SCHOOL
             or not world.app.config.auto_chapter or player.air.active or player.combat.dead):
         return False
     tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
     done = props.snapshot_root(chapter.FINISHED, View.OWNER)
-    # The closing cue can follow finish_task, after 15405 is already active.
-    if not (any(t['No'] == island.TALK and t['state'] == chapter.DOING
-                for _, t in chapter.instances(tasks))
-            or name == 'chat_with_npc_end' and done.get(island.TALK) and not done.get(island.END)):
+    active = next((t.get('No') for _, t in chapter.instances(tasks)
+                   if t.get('state') == chapter.DOING and t.get('No') in steps), None)
+    # The closing cue can follow finish_task, after the next step is already active.
+    closing = next((n for n in steps if name == 'chat_with_npc_end' and done.get(n)
+                    and (n == island.END or not done.get(n + 1))), None)
+    current = active if active is not None else closing
+    if current is None:
         return False
-    row = island.stage(world.tw, island.TALK)
+    row = island.stage(world.tw, current)
     return chapter_rules.in_range(world.tw, row, chapter_rules.DIALOG, body.spaceno, body.position)
 
 
