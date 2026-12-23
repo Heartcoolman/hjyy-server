@@ -77,14 +77,10 @@ async def dispatch(session, method, payload):
             and type(kwargs.get('callback_id')) is int
             and kwargs['callback_id'] in (1, -1)):
         del kwargs['callback_id']
-    if msg.method.md5 and msg.method.md5 != name.encode():
+    if (not member and kwargs) or (msg.method.md5 and msg.method.md5 != name.encode()):
         raise ValueError('Unexpected RPC signature')
-    if member:
-        keys = member.match_keywords(len(args), kwargs)
-    else:
-        if kwargs:
-            raise ValueError('Unexpected RPC signature')
-        rpc_router.validate_arity(name, args, members=members)
+    rpc_router.validate_arity(name, args, members=members)
+    keys = member.match_keywords(len(args), kwargs) if member else ()
     session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
     if name == 'space_sync_not_download':
         # Missing resources can cancel a pending visit. Never start a download.

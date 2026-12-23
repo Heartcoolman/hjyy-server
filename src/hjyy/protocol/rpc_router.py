@@ -56,6 +56,7 @@ def validate_arity(method_name: str, args: list | tuple, *, members=None) -> Non
         valid = len(args) in route.arity
     else:
         member = (members or _defaults()).by_name.get(method_name)
-        valid = member and any(n == len(args) for n, _ in member.wire_signatures)
+        valid = member and (len(args) in member.arity
+                            or any(n == len(args) for n, _ in member.alternatives))
     if not valid:
         raise ValueError(f'unexpected positional argument count for {method_name}')

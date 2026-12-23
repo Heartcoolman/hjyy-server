@@ -940,7 +940,8 @@ class WireCallbacks(OfflineTest):
                                   (12, {'callback_id': 77, 'other': 1}), (13, {})):
                 with self.subTest(count=count, kwargs=kwargs):
                     msg.param.CopyFrom(prop(dict(kwargs, __args=[0] * count)))
-                    with self.assertRaisesRegex(ValueError, 'Unexpected RPC signature'):
+                    reason = 'unexpected positional' if count == 13 else 'Unexpected RPC signature'
+                    with self.assertRaisesRegex(ValueError, reason):
                         await dispatch(session, PASSTHROUGH, game_frame(9, msg)[6:])
 
     async def test_wire_callbacks_8_12_args_compound_minus_one_and_relogin(self):
