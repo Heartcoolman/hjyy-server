@@ -244,6 +244,8 @@ class DungeonManager:
         self.pending_votes = {}        # vote_id(bytes) -> EntryVote
         self._player_votes = {}        # pid(bytes) -> vote_id(bytes)
         self._loop_task = None
+        self._jobs = set()
+        self._closed = False
 
     # ------------------------------------------------------------------ helpers
     def supported(self, spaceno):
@@ -354,6 +356,8 @@ class DungeonManager:
                 return ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD, []
             other = self.instance_for_player(target)
             if other is not None and not other.destroyed:
+                if other.spaceno == spaceno and other.team_id == team.tid and other.boss_in_combat:
+                    return ERR_ENTER_SPACE_OF_SPACE_IN_BOSS_BATTLE, []
                 return ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, []
             src = target.actor.body.spaceno
             if src not in self.world.tables.rows.get('scenes', {}) and not self.supported(src):
@@ -421,11 +425,9 @@ class DungeonManager:
 
     def _member_finished(self, player):
         props = player.actor.properties
-        try:
-            root = props.snapshot_root('instance_data', View.STORE)
-        except Exception:
-            root = props._state.get('instance_data', {})
-        return (root or {}).get('finished_inst_no', {})
+        if not props.has_root('instance_data'):
+            return {}
+        return props.snapshot_root('instance_data', View.STORE).get('finished_inst_no', {})
 
     # ------------------------------------------------------------ entry flow
     async def apply_enter(self, session, spaceno, spaceid, cntl_info):
@@ -440,20 +442,12 @@ class DungeonManager:
         async with player.lock:
             code, players = self._validate_entry_locked(player, spaceno)
             current = self.instance_for_player(player)
-            if code == ERR_OK and current is not None and current.spaceno == spaceno:
-                pass  # handled outside the lock below
-            elif code:
+            if code:
                 await self._fail(session, spaceno, code)
                 return
-
-        if current is not None and not current.destroyed:
-            # Already inside: re-sync position at the instance entrance.
-            if current.spaceno != spaceno:
+            if current is not None:
+                await self._enter_player_locked(current, player)
                 return
-            if not player.lock.locked():
-                async with player.lock:
-                    await self._enter_player_locked(current, player)
-            return
 
         # Re-join an existing instance owned by this team if still alive and not full.
         existing = self._team_live_instance(players)
@@ -462,7 +456,7 @@ class DungeonManager:
             return
 
         if len(players) == 1:
-            await self._create_and_dispatch(players, spaceno)
+            await self._create_and_dispatch(player, spaceno)
             return
 
         # 2..5 players: create entry confirmation vote.
@@ -477,6 +471,7 @@ class DungeonManager:
             team_id=team.tid if team is not None else None,
         )
         self.pending_votes[vote_id] = vote
+        self.ensure_loop()
         for p in players:
             self._player_votes[p.session.entity.wire_id] = vote_id
         ts = int(time.time())
@@ -552,7 +547,7 @@ class DungeonManager:
         if outcome == 'continue':
             # Broadcast state + persist to participants' votes map, one lock at a time.
             for m in list(vote.members):
-                await self._record_vote_entry(vote, m, broadcast_only=False)
+                await self._record_vote_entry(vote, m, pid)
             return
 
         # Cancel/complete: remove from pending synchronously so timeout tick won't race.
@@ -565,11 +560,12 @@ class DungeonManager:
         if outcome == 'agree':
             # Write all 'a' votes then end_fuben_vote and teleport.
             for m in list(vote.members):
-                await self._record_vote_entry(vote, m, broadcast_only=False)
+                await self._record_vote_entry(vote, m, pid)
         for m in list(vote.members):
             await self._close_vote_for(vote, m)
         if outcome == 'agree':
-            await self._create_and_dispatch(vote.members, spaceno, skip_level_recheck=True)
+            leader = next(m for m in vote.members if m.session.entity.wire_id == vote.leader_pid)
+            await self._create_and_dispatch(leader, spaceno, vote=vote)
         else:
             for m in list(vote.members):
                 p = self.world.players.get(m.actor.guid)
@@ -577,24 +573,23 @@ class DungeonManager:
                     async with p.lock:
                         await self._fail(p.session, spaceno, ERR_ENTER_SPACE_OF_VOTE_FAIL)
 
-    async def _record_vote_entry(self, vote, member, *, broadcast_only=False):
+    async def _record_vote_entry(self, vote, member, pid):
         p = self.world.players.get(member.actor.guid)
         if p is None or p.session.state != 'IN_GAME':
             return
         votes_snapshot = dict(vote.votes)
         try:
             async with p.lock:
-                def write(state, vid=vote.vote_id, snap=votes_snapshot):
+                def write(state, vid=vote.vote_id):
                     self._ensure_roots(state)
                     entry = state['votes'].get(vid)
                     if entry is not None:
-                        entry['votes'].update(snap)
+                        entry['votes'].update(votes_snapshot)
                     return b'dungeon_vote'
                 if p.actor.properties.has_root('votes'):
                     await self._mutate_locked(p, f'dungeon:vote:{vote.vote_id.hex()}:{uuid4().hex}', write)
                 async with movement_delivery(p.session):
-                    for pid, choice in votes_snapshot.items():
-                        await p.session.reply('rpc_notify_fuben_vote', vote.vote_id, pid)
+                    await p.session.reply('rpc_notify_fuben_vote', vote.vote_id, pid)
                     await self.world.flush_owner(p)
         except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
             pass
@@ -638,35 +633,25 @@ class DungeonManager:
         levels = [p.actor.properties.snapshot_root('base', View.OWNER)['level'] for p in players]
         return sum(levels) / max(1, len(levels)) or 1.0
 
-    async def _create_and_dispatch(self, players, spaceno, *, skip_level_recheck=False):
-        valid_players = []
-        for p in players:
-            if self.world.players.get(p.actor.guid) is p and p.session.state == 'IN_GAME':
-                valid_players.append(p)
-        if not valid_players:
-            return None
-        leader = valid_players[0]
+    async def _create_and_dispatch(self, leader, spaceno, *, vote=None):
         async with leader.lock:
-            if skip_level_recheck:
-                code, players_checked = self._validate_entry_locked(leader, spaceno)
-                # Vote already confirmed membership & levels; allow team re-check non-blocking
-                # on members that stayed online and are in world scenes.
-                if code != ERR_OK and code != ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD:
-                    code_final = code
-                else:
-                    code_final = ERR_OK
-                if code_final == ERR_OK:
-                    players_checked = [p for p in valid_players if not self.instance_for_player(p)]
-                    if not players_checked:
-                        return None
-                    players_checked, code_final = valid_players, ERR_OK
-                else:
-                    code_final = ERR_OK
-                    players_checked = valid_players
-            else:
-                code_final, players_checked = self._validate_entry_locked(leader, spaceno)
-            if code_final != ERR_OK:
-                await self._fail(leader.session, spaceno, code_final)
+            if (self.world.players.get(leader.actor.guid) is not leader
+                    or leader.session.state != 'IN_GAME'):
+                return None
+            code, players_checked = self._validate_entry_locked(leader, spaceno)
+            team = self._team_of_pid(leader.session.entity.wire_id)
+            # A smaller team can still meet team_min_num. Only the original
+            # team and the sessions that voted may use this confirmation.
+            if code == ERR_OK and self.instance_for_player(leader) is not None:
+                code = ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN
+            if code == ERR_OK and vote is not None:
+                if (team is None or team.tid != vote.team_id
+                        or {p.session.entity.wire_id for p in players_checked} != set(vote.votes)):
+                    code = ERR_ENTER_SPACE_OF_NOT_IN_TEAM
+                elif any(self.world.players.get(p.actor.guid) is not p for p in vote.members):
+                    code = ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD
+            if code != ERR_OK:
+                await self._fail(leader.session, spaceno, code)
                 return None
 
         avg_level = self._average_level(players_checked)
@@ -678,8 +663,7 @@ class DungeonManager:
         now = time.time()
         inst = DungeonInstance(
             space_id=wire_space_id, spaceno=spaceno,
-            team_id=(self._team_of_pid(leader.session.entity.wire_id).tid
-                     if self._team_of_pid(leader.session.entity.wire_id) is not None else None),
+            team_id=team.tid,
             owner_key=self._owner_key_for_player(leader),
             created_at=now, expires_at=now + (scene.get('duration') or 7200),
             entrance=tuple(float(v) for v in scene['entrance']),
@@ -719,6 +703,9 @@ class DungeonManager:
 
     async def _enter_player_locked(self, inst, player):
         """Caller holds player.lock."""
+        if inst.boss_in_combat:
+            await self._fail(player.session, inst.spaceno, ERR_ENTER_SPACE_OF_SPACE_IN_BOSS_BATTLE)
+            return
         pid = player.session.entity.wire_id
         inst.departed.discard(pid)
         inst.members_in_space.add(pid)
@@ -960,8 +947,8 @@ class DungeonManager:
             wp = self._online_player(inst, winner_pid)
             if wp is not None:
                 await self._grant_with_mail(
-                    wp, rs.boss_no, inst.spaceno, inst.hard_level,
-                    {'stuffs': [[rs.stuff_no, rs.count]]}, increment=False)
+                    wp, inst, rs.boss_no, {'stuffs': [[rs.stuff_no, rs.count]]},
+                    increment=False, tag=f'roll_{rs.vote_id.hex()}')
 
         # Broadcast settlement result (imp_space.rpc_notify_vote_result expects flat list).
         for pid in rs.vote_pids:
@@ -1038,7 +1025,7 @@ class DungeonManager:
         # 2) Personal reward (boss_bonus_individual) for eligible members.
         personal = self._reward_payload(ind_rid)
         for _, p in eligible:
-            await self._grant_with_mail(p, number, inst.spaceno, inst.hard_level, personal, increment=True)
+            await self._grant_with_mail(p, inst, number, personal, increment=True, tag=f'drop_{number}')
 
         # 3) Team roll rewards (boss_bonus_team random_stuff_list).
         team_items = []
@@ -1051,13 +1038,14 @@ class DungeonManager:
                 if team_rid:
                     await self._send_rpc(p, 'rpc_fuben_roll_empty', (number,))
         else:
-            for no, cnt in team_items:
+            for index, (no, cnt) in enumerate(team_items):
                 if not eligible:
                     break
                 if len(eligible) == 1:
                     _, p = eligible[0]
-                    await self._grant_with_mail(p, number, inst.spaceno, inst.hard_level,
-                                               {'stuffs': [[no, cnt]]}, increment=False)
+                    await self._grant_with_mail(
+                        p, inst, number, {'stuffs': [[no, cnt]]},
+                        increment=False, tag=f'team_{number}_{index}')
                 else:
                     # Start one RollSession per item (sequential or concurrent; per-item vote_id).
                     rs = await self.start_roll(inst, number, no, cnt, [pid for pid, _ in eligible],
@@ -1068,8 +1056,8 @@ class DungeonManager:
                             p = self._online_player(inst, rs.vote_pids[0])
                             if p is not None:
                                 await self._grant_with_mail(
-                                    p, number, inst.spaceno, inst.hard_level,
-                                    {'stuffs': [[rs.stuff_no, rs.count]]}, increment=False)
+                                    p, inst, number, {'stuffs': [[rs.stuff_no, rs.count]]},
+                                    increment=False, tag=f'roll_{rs.vote_id.hex()}')
 
         # 4) All bosses killed -> dungeon clear.
         if all(b in inst.killed_bosses for b in inst.boss_numbers):
@@ -1099,8 +1087,9 @@ class DungeonManager:
         entry = self._member_drop_entry(player)
         return boss_reward_count(entry, boss_no, hard_level, time.time() if now is None else now)
 
-    async def _grant_with_mail(self, player, boss_no, spaceno, hard_level, reward, *, increment):
+    async def _grant_with_mail(self, player, inst, boss_no, reward, *, increment, tag):
         """Grant atomically into bag + bump num_map; fall back to mail on bag full."""
+        hard_level = inst.hard_level
         stuffs = reward.get('stuffs') or []
         if not stuffs:
             if increment:
@@ -1130,7 +1119,7 @@ class DungeonManager:
         # Full bag (or offline during commit): fallback to Wave 2B mail (never lose drops).
         if increment and player.actor.properties.entity_id is not None:
             await self._bump_drop_count(player, boss_no, hard_level)
-        await self._send_dungeon_mail(player, spaceno, reward=reward, tag=f'drop_{boss_no}')
+        await self._send_dungeon_mail(player, inst, reward=reward, tag=tag)
         return False
 
     async def _bump_drop_count(self, player, boss_no, hard_level):
@@ -1171,7 +1160,7 @@ class DungeonManager:
             # Full bag fallback: mail first-clear items and still record first clear once.
             await self._bump_finished_only(player, inst)
             if reward.get('stuffs'):
-                await self._send_dungeon_mail(player, spaceno, reward=reward, tag='first_bonus')
+                await self._send_dungeon_mail(player, inst, reward=reward, tag='first_bonus')
         inst.rewarded_once.add(player.session.entity.wire_id)
 
     async def _bump_finished_only(self, player, inst):
@@ -1195,7 +1184,7 @@ class DungeonManager:
         present = self._present_members(inst)
         for pid in list(present):
             p = self._online_player(inst, pid)
-            if p is None or pid in inst.rewarded_once and False:
+            if p is None:
                 continue
             fin = self._member_finished(p)
             already_first = fin.get(inst.spaceno, 0) > 0 or pid in inst.rewarded_once
@@ -1204,12 +1193,12 @@ class DungeonManager:
             else:
                 inst.rewarded_once.add(pid)
             # Clear commemorative mail + right-bottom congratulation dialog.
-            await self._send_dungeon_mail(p, inst.spaceno, reward=None, tag='clear')
+            await self._send_dungeon_mail(p, inst, reward=None, tag='clear')
             await self._send_rpc(p, 'rpc_instance_get_email_reward', (inst.spaceno,))
 
-    async def _send_dungeon_mail(self, player, spaceno, *, reward, tag):
+    async def _send_dungeon_mail(self, player, inst, *, reward, tag):
         tpl = self.world.tw.rows.get('fuben_emails', {}).get(1)
-        guide = self.world.tw.get('instance_guide', spaceno)
+        guide = self.world.tw.get('instance_guide', inst.spaceno)
         if tpl is None:
             tpl = {'title': '系统邮件', 'content': '{instance}', 'sender': '系统管理员',
                    'sender_npc': 8007, 'remind_day': 30}
@@ -1226,7 +1215,7 @@ class DungeonManager:
                 sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
                 template_no=tpl.get('id', 1), reward=reward,
                 expire_days=tpl.get('remind_day', 30), source='dungeon',
-                idempotency_key=f'dungeon:{spaceno}:{tag}:{uuid4().hex}')
+                idempotency_key=f'dungeon:{inst.space_id.hex()}:{player.session.char.id.hex()}:{tag}')
         except Exception as exc:
             if hasattr(self.world.app, 'gaps'):
                 self.world.app.gaps.error(exc)
@@ -1270,7 +1259,7 @@ class DungeonManager:
     # ------------------------------------------------------------- loop/tick
     def ensure_loop(self):
         task = self._loop_task
-        if task is not None and not task.done():
+        if self._closed or (task is not None and not task.done()):
             return
         self._loop_task = asyncio.create_task(self._loop(), name='dungeon-manager-loop')
 
@@ -1291,16 +1280,31 @@ class DungeonManager:
                 self.world.app.gaps.error(exc)
 
     def _schedule_coro(self, coro):
-        t = asyncio.create_task(coro, name='dungeon-job')
-        t.add_done_callback(lambda task: self._swallow(task))
-
-    @staticmethod
-    def _swallow(task):
-        if task.cancelled():
+        if self._closed:
+            coro.close()
             return
-        exc = task.exception()
-        if exc is not None and isinstance(exc, (ConnectionError, OSError)):
-            pass
+        task = asyncio.create_task(coro, name='dungeon-job')
+        self._jobs.add(task)
+        task.add_done_callback(self._job_done)
+
+    def _job_done(self, task):
+        self._jobs.discard(task)
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None and not isinstance(exc, (ConnectionError, OSError)):
+                self.world.app.gaps.error(exc)
+
+    async def shutdown(self):
+        """Stop accepting work before cancelling jobs, including their cleanup."""
+        self._closed = True
+        tasks = set(self._jobs)
+        if self._loop_task is not None:
+            tasks.add(self._loop_task)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._loop_task = None
 
     async def tick(self, now_mono=None, now_wall=None):
         """Advance votes, rolls, wipe resets and instance lifecycle timers."""
@@ -1503,11 +1507,9 @@ class DungeonManager:
         vote_id = self._player_votes.pop(pid, None)
         if vote_id and vote_id in self.pending_votes:
             vote = self.pending_votes[vote_id]
-            vote.members = [m for m in vote.members if m.session.entity.wire_id != pid]
-            vote.votes.pop(pid, None)
-            if len(vote.members) <= 1:
+            if not vote.deciding:
                 vote.deciding = True
-                self._schedule_coro(self._cancel_entry_vote(vote, 0))
+                self._schedule_coro(self._cancel_entry_vote(vote, ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD))
         for inst in self.instances.values():
             if pid in inst.members and not inst.destroyed:
                 inst.member_online[pid] = False
@@ -1516,7 +1518,8 @@ class DungeonManager:
     async def _cancel_entry_vote(self, vote, code):
         self.pending_votes.pop(vote.vote_id, None)
         for m in vote.members:
-            self._player_votes.pop(m.session.entity.wire_id, None)
+            if self._player_votes.get(m.session.entity.wire_id) == vote.vote_id:
+                self._player_votes.pop(m.session.entity.wire_id, None)
         for m in vote.members:
             await self._close_vote_for(vote, m)
             p = self.world.players.get(m.actor.guid)

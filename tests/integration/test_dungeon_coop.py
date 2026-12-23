@@ -159,12 +159,6 @@ class DungeonCoop(OfflineTest):
 
     async def asyncTearDown(self):
         # Close client sockets before Server.__aexit__ so disconnect cleanup runs.
-        if hasattr(self.mgr, '_loop_task') and self.mgr._loop_task is not None:
-            self.mgr._loop_task.cancel()
-            try:
-                await self.mgr._loop_task
-            except (asyncio.CancelledError, Exception):
-                pass
         for p in list(self.open_peers):
             try:
                 await p.close()
@@ -322,6 +316,98 @@ class DungeonCoop(OfflineTest):
             await peer.call('apply_exit_from_team_dungeon')
             await peer.wait_for(lambda: player.actor.body.spaceno != spaceno, desc=f'exit {spaceno}')
 
+    async def _start_entry_vote(self, leader, member, spaceno):
+        await leader.call('apply_enter_space', spaceno, b'', {})
+        vid, = await leader.wait_rpc('rpc_start_fuben_vote')
+        self.assertEqual(await member.wait_rpc('rpc_start_fuben_vote'), [vid])
+        return vid
+
+    async def test_vote_rechecks_cap_and_rejects_shrunken_team(self):
+        (leader, lp, _), [(member, mp)] = await self.make_team(0, [1], level=60)
+        vid = await self._start_entry_vote(leader, member, 2050)
+        with mock.patch.object(self.server, 'config', replace(self.config, level_cap=59)):
+            await member.call('rpc_fuben_vote_result', vid, 'a')
+            self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2050, 10405])
+        self.assertFalse(self.mgr.instances)
+        vid = await self._start_entry_vote(leader, member, 2040)
+        await member.call('team_leave')
+        await leader.wait_for(lambda: mp.session.entity.wire_id not in self.world.teams.by_member)
+        await member.call('rpc_fuben_vote_result', vid, 'a')
+        self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10403])
+        self.assertFalse(self.mgr.instances)
+        for peer, player in ((leader, lp), (member, mp)):
+            self.assertFalse(peer.teleports)
+            self.assertFalse(player.actor.properties.snapshot_root('votes', View.OWNER))
+
+    async def test_disconnect_cancels_vote_without_reducing_the_team(self):
+        (leader, _, _), [(member, _), (other, _)] = await self.make_team(0, [1, 2])
+        vid = await self._start_entry_vote(leader, member, 2040)
+        await other.wait_rpc('rpc_start_fuben_vote')
+        await other.close()
+        self.open_peers.remove(other)
+        self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10446])
+        self.assertEqual(await member.wait_rpc('rpc_end_fuben_vote'), [vid])
+        self.assertNotIn(vid, self.mgr.pending_votes)
+        self.assertFalse(self.mgr.instances)
+
+    async def test_old_vote_cannot_move_member_out_of_another_dungeon(self):
+        (leader, lp, _), [(member, mp)] = await self.make_team(0, [1])
+        old = await self._start_entry_vote(leader, member, 2040)
+        new = await self._start_entry_vote(leader, member, 2041)
+        await member.call('rpc_fuben_vote_result', new, 'a')
+        for peer in (leader, member):
+            await peer.wait_rpc('on_teleport_in')
+            await peer.confirm_arrival()
+        await leader.call('apply_exit_from_team_dungeon')
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
+        await member.call('rpc_fuben_vote_result', old, 'a')
+        self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10426])
+        self.assertEqual(len(self.mgr.instances), 1)
+        self.assertIsNone(self.mgr.instance_for_player(lp))
+        self.assertEqual(self.mgr.instance_for_player(mp).spaceno, 2041)
+
+    async def test_vote_notifies_only_current_voter_and_preserves_prior_choices(self):
+        (leader, lp, _), [(first, fp), (last, last_player)] = await self.make_team(0, [1, 2])
+        vid = await self._start_entry_vote(leader, first, 2040)
+        await last.wait_rpc('rpc_start_fuben_vote')
+        await first.call('rpc_fuben_vote_result', vid, 'a')
+        await last.wait_rpc('rpc_notify_fuben_vote', lambda a: a[1] == fp.session.entity.wire_id)
+        choices = lp.actor.properties.snapshot_root('votes', View.OWNER)[vid]['votes']
+        self.assertEqual(choices, {lp.session.entity.wire_id: 'a', fp.session.entity.wire_id: 'a'})
+        await last.call('rpc_fuben_vote_result', vid, 'a')
+        await leader.wait_rpc('rpc_end_fuben_vote')
+        self.assertEqual(leader.seen('rpc_notify_fuben_vote'),
+                         [[vid, fp.session.entity.wire_id], [vid, last_player.session.entity.wire_id]])
+        await last.wait_rpc('on_teleport_in')
+
+    async def test_boss_fight_blocks_resync_team_reentry_and_back(self):
+        (leader, lp, _), _ = await self.make_team(0, [])
+        await leader.call('apply_enter_space', 2040, b'', {})
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
+        inst = self.mgr.instance_for_player(lp)
+        boss = inst.boss_actors[18017]
+        boss.body.target = lp.session.entity.wire_id
+        await self.mgr.tick()
+        self.assertTrue(inst.boss_in_combat)
+        await leader.call('apply_enter_space', 2040, b'', {})
+        self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10413])
+        await leader.call('apply_exit_from_team_dungeon')
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
+        for name, args in [('apply_enter_space', (2040, b'', {})),
+                           ('apply_back_to_fuben_space', (inst.space_id,))]:
+            await leader.call(name, *args)
+            self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10413])
+            self.assertIn(lp.session.entity.wire_id, inst.departed)
+            self.assertFalse(leader.seen('on_teleport_in'))
+        boss.body.target = b''
+        await self.mgr.tick()
+        await leader.call('apply_back_to_fuben_space', inst.space_id)
+        await leader.wait_rpc('on_teleport_in')
+        self.assertIs(self.mgr.instance_for_player(lp), inst)
+
     async def test_two_player_vote_agree_reject_and_timeout(self):
         # Agree path
         (leader, lp, _), members = await self.make_team(0, [1])
@@ -434,6 +520,26 @@ class DungeonCoop(OfflineTest):
         self.assertIn(boss_a.guid, lpa.view.members)
         self.assertNotIn(boss_b.guid, lpa.view.members)
 
+    async def test_mail_retry_keeps_distinct_rewards_from_the_same_boss(self):
+        (leader, lp, _), _ = await self.make_team(0, [])
+        await leader.call('apply_enter_space', 2040, b'', {})
+        await leader.wait_rpc('on_teleport_in')
+        await leader.confirm_arrival()
+        inst = self.mgr.instance_for_player(lp)
+        await self._fill_equip_bag(lp)
+        drops = [(101170, 1), (101170, 1)]
+        personal = {'stuffs': [[101170, 1]]}
+        with mock.patch.object(self.mgr, '_reward_payload', return_value=personal), \
+                mock.patch.object(dmod, 'draw_team_items', return_value=drops):
+            await self._force_kill_boss(inst, 18017)
+        await self.mgr._send_dungeon_mail(lp, inst, reward=personal, tag='drop_18017')
+        char_hex = lp.session.char.id.hex()
+        rows = await self.server.db._run(
+            lambda: email_store.list_emails(self.server.db.db, char_hex, mail.SYS_EMAIL, int(time.time())))
+        prefix = f'dungeon:{inst.space_id.hex()}:{char_hex}:'
+        self.assertCountEqual([row['idempotency_key'] for row in rows if row['source'] == 'dungeon'],
+                              [prefix + tag for tag in ('drop_18017', 'team_18017_0', 'team_18017_1')])
+
     async def test_boss_rewards_daily_limit_first_clear_mail_and_full_bag_fallback(self):
         (leader, lp, _), _ = await self.make_team(0, [])
         # make_team with no members creates 1-person team via team_create.
@@ -449,7 +555,8 @@ class DungeonCoop(OfflineTest):
         self.assertEqual(self._equip_bag_free(lp), 0)
         before_full = lp.actor.properties._state['drop_ascrip_data']['num_map'].get(18017, 0)
         with mock.patch('hjyy.services.mail.mail_service.send_mail', wraps=mail.mail_service.send_mail) as send_spy:
-            ok = await self.mgr._grant_with_mail(lp, 18017, 2040, 0, {'stuffs': [[101170, 1]]}, increment=True)
+            ok = await self.mgr._grant_with_mail(
+                lp, inst, 18017, {'stuffs': [[101170, 1]]}, increment=True, tag='drop_18017')
             self.assertFalse(ok)
             self.assertTrue(send_spy.called)
         self.assertEqual(lp.actor.properties._state['drop_ascrip_data']['num_map'].get(18017, 0), before_full + 1)
@@ -481,6 +588,11 @@ class DungeonCoop(OfflineTest):
         inst.rewarded_once.clear()
         await self.mgr._finish_dungeon(inst)
         self.assertEqual(self._count_item(lp, 505100), count_505100_first)
+        mail_after_retry = await self.server.db._run(
+            lambda: email_store.list_emails(self.server.db.db, char_hex, mail.SYS_EMAIL, int(time.time()), limit=50))
+        self.assertEqual(len(mail_after_retry), len(mail_db_rows))
+        keys = [row['idempotency_key'] for row in mail_after_retry]
+        self.assertEqual(keys.count(f'dungeon:{inst.space_id.hex()}:{char_hex}:clear'), 1)
 
         # Exit and enter a fresh 2040 instance: Boss 1 reward count becomes 1, still below daily limit 2.
         # Verify weekly boss 2041 limit = 1 -> second kill sends rpc_instance_boss_reward_full.

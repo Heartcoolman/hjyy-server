@@ -126,6 +126,8 @@ class Server:
             await self.listener.wait_closed()
             await self._saver
         finally:
+            if self.world is not None:
+                await self.world.dungeons.shutdown()
             await self.db.close()
             self.logs.write('server', event='stopped', counters=dict(self.counters))
             self.logs.close()
