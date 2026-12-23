@@ -31,6 +31,18 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         # balance or change the login snapshot of a pre-existing character.
         'gold': Rule(int, PRIVATE | KEEP),
         'silver': Rule(int, PRIVATE | KEEP),
+        # PlayerBase OWN_CLIENT | PERSISTENT: free potential allocation and plans.
+        'diamond': Rule(int, PRIVATE | KEEP),
+        'free_diamond': Rule(int, PRIVATE | KEEP),
+        'total_potential_point': Rule(int, PRIVATE | KEEP),
+        'potential_point': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
+        'potential_plan': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
+            dict, PRIVATE | KEEP, keys=(str,), item=Rule(int, PRIVATE | KEEP))),
+        'open_potential_plan': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
+        'used_potential_plan': Rule(int, PRIVATE | KEEP),
+        'last_potential_plan': Rule(int, PRIVATE | KEEP),
+        'wash_time': Rule(int, PRIVATE | KEEP),
+        'exp_potential': Rule(int, PRIVATE | KEEP),
         'school': Rule(int, PUBLIC),
         'body_type': Rule(int, PUBLIC),
     }),
@@ -163,6 +175,44 @@ def _validate(rule, value, path=()):
             raise FieldError(path, 'range') from None
 
 
+def _validate_potential(base):
+    def fail(field, reason='range'):
+        raise FieldError(('base', field), reason)
+
+    used = base.get('used_potential_plan', 0)
+    if used not in (0, 1, 2):
+        fail('used_potential_plan')
+    if base.get('last_potential_plan', -1) not in (-1, 0, 1, 2):
+        fail('last_potential_plan')
+    if base.get('wash_time', 0) < 0:
+        fail('wash_time')
+    if base.get('exp_potential', 0) < 0:
+        fail('exp_potential')
+    total = base.get('total_potential_point', 0)
+    if total < 0:
+        fail('total_potential_point')
+    opened_map = base.get('open_potential_plan', {})
+    if any(key not in (1, 2) for key in opened_map):
+        fail('open_potential_plan')
+    opened = {0} | {key for key, value in opened_map.items() if value is True}
+    if used != 0 and opened_map.get(used) is not True:
+        fail('used_potential_plan', 'closed_plan')
+    plans, points = base.get('potential_plan', {}), base.get('potential_point', {})
+    if set(plans) != opened or set(points) != opened:
+        fail('potential_plan', 'plan_keys')
+    for idx in opened:
+        plan = plans[idx]
+        if any(key not in ('CON', 'STR', 'VQI', 'END', 'GUA') for key in plan):
+            fail('potential_plan', 'attr_key')
+        if any(type(value) is not int or value < 0 for value in plan.values()):
+            fail('potential_plan', 'attr_value')
+        rest = points[idx]
+        if type(rest) is not int or rest < 0:
+            fail('potential_point')
+        if sum(plan.values()) + rest != total:
+            fail('potential_point', 'invariant')
+
+
 def validate_live(data, schema=LIVE):
     _validate(schema, data)
     for field in schema.children:
@@ -205,9 +255,17 @@ def validate_live(data, schema=LIVE):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
         raise FieldError(('base', 'level'), 'range')
-    for currency in ('gold', 'silver', 'exp'):
+    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
+    potential_fields = (
+        'diamond', 'free_diamond', 'total_potential_point', 'potential_point',
+        'potential_plan', 'open_potential_plan', 'used_potential_plan',
+        'last_potential_plan', 'wash_time', 'exp_potential',
+    )
+    if (schema is CATALOG and 'skills' in data
+            or any(field in data['base'] for field in potential_fields)):
+        _validate_potential(data['base'])
     for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data'):
         bag = data.get(root, {})
         for key, entry in bag.items():
