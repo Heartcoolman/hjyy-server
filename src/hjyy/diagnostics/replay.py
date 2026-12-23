@@ -40,11 +40,14 @@ def _mapping(items, top=False):
     return result
 
 
-def check_avatar(payload, peer=None):
-    """Check the encoded avatar, including the empty viewer-side plan template."""
+def check_avatar(payload, peer=None, *, owner_plans=None):
+    """Check saved owner plans or the strictly empty viewer-side template."""
     msg = pb.AreaCreateEntityMsg.FromString(payload)
     name = b'jingmai_data'
-    plans = empty_plans()
+    template = empty_plans()
+    plans = template if owner_plans is None else owner_plans
+    if (peer is not None and owner_plans is not None) or not template.keys() <= plans.keys():
+        raise ValueError('Unexpected avatar plans')
     expected = _mapping(assignments({'jingmai_data': plans}), True)
     if peer is None:
         fields = (field for field in msg.props.props if field.name.svalue == name)
@@ -54,7 +57,7 @@ def check_avatar(payload, peer=None):
         expected.update(_mapping(assignments(outfit_fields(peer)), True))
     if _mapping(fields, True) != expected:
         raise ValueError('Unexpected avatar snapshot')
-    return len(plans)
+    return sum(plans[key] == blank for key, blank in template.items())
 
 
 def check(state, batch, payload, *, prior=()):

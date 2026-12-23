@@ -3,7 +3,7 @@ from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, potential, secret_book, skill_panel
+from . import equipment, jingmai, potential, secret_book, skill_panel
 from .combat import Combat
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -29,7 +29,10 @@ def check_tables(tw):
                  'secret_book', 'secret_book_enhance', 'secret_book_enhance_level_limit',
                  'secret_book_level_stuff', 'secret_book_money', 'secret_book_yueli',
                  'secret_book_star', 'secret_book_group', 'secret_book_plan_config',
-                 'secret_book_lock', 'secret_book_piece_points', 'secret_book_exp'):
+                 'secret_book_lock', 'secret_book_piece_points', 'secret_book_exp',
+                 'jingmai_data', 'jingmai_graph', 'jingmai_point', 'jingmai_line_exp',
+                 'jingmai_lvup_cost', 'jingmai_lvup_effect', 'jingmai_setting',
+                 'jingmai_unlock_group', 'jingmai_upgrade_cost'):
         if not tw.rows.get(name):
             raise TableError(name, reason='missing_growth_table')
 
@@ -215,6 +218,9 @@ def formula_inputs(state, tw):
     for key, value in secret_book.bonuses(state, tw).items():
         if key in secret_book.BOOK_FIELDS:
             inputs['BOOK_' + key] = value
+    for key, value in jingmai.bonuses(state, tw).items():
+        if key in jingmai.AP_ATTRS:
+            inputs['AP_' + key] = value
     return inputs
 
 

@@ -7,13 +7,38 @@ from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from .nested import child_writes
-from .tw_permissions import empty_plans
+from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Rule, View
 from .snapshot import creation_props, login_properties, outfit_fields, owner_fields
 
 LIVE_VERSION = 2
 INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
 CAPACITY = Rule(int, PRIVATE | KEEP)
+# avatar/jingmai.py:41-117. JingMaiBag/JingMai/JMPoint/JMLine are OWN_CLIENT|PERSISTENT.
+JINGMAI_POINT = Rule(dict, PRIVATE | KEEP, children={
+    'ID': Rule(int, PRIVATE | KEEP),
+    'is_unlocked': Rule(int, PRIVATE | KEEP),
+    'stage': Rule(int, PRIVATE | KEEP),
+    'is_active': Rule(int, PRIVATE | KEEP),
+    'jm_attr': Rule(dict, PRIVATE | KEEP),
+    'jm_total': Rule(dict, PRIVATE | KEEP),
+})
+JINGMAI_LINE = Rule(dict, PRIVATE | KEEP, children={
+    'ID': Rule(int, PRIVATE | KEEP),
+    'exp': Rule(int, PRIVATE | KEEP),
+})
+JINGMAI_PLAN = Rule(dict, PRIVATE | KEEP, children={
+    'ID': Rule(int, PRIVATE | KEEP),
+    'No': Rule(int, PRIVATE | KEEP),
+    'points': Rule(dict, PRIVATE | KEEP, keys=(int,), item=JINGMAI_POINT),
+    'lines': Rule(dict, PRIVATE | KEEP, keys=(int,), item=JINGMAI_LINE),
+})
+JINGMAI_DATA = Rule(dict, PRIVATE | KEEP, keys=(int,), children={
+    'status': Rule(int, PRIVATE | KEEP),
+    'jm_attr_cand': Rule(dict, PRIVATE | KEEP),
+    'jm_group_lock_status': Rule(dict, PRIVATE | KEEP, keys=(int,),
+                                 item=Rule(int, PRIVATE | KEEP)),
+}, item=JINGMAI_PLAN)
 LIVE = Rule(dict, PUBLIC | KEEP, children={
     **LOGIN.children,
     **equipment.roots(INSTANCE_ID),
@@ -150,6 +175,10 @@ CATALOG = replace(LIVE, children={
                                                      item=Rule(int, PRIVATE | KEEP)),
                         })),
     'secret_book_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    # avatar/__init__.py:503 and avatar/jingmai.py. The initial empty plans
+    # must remain exactly empty_plans() (no status or lock-status default).
+    'jingmai_data': JINGMAI_DATA,
+    'jingmai_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
     'story_collect': Rule(dict, PRIVATE | KEEP, children={
         'toy_collected': Rule(dict, PRIVATE | KEEP, keys=(int,),
                               item=Rule(int, PRIVATE | KEEP)),
@@ -250,6 +279,24 @@ def _validate_potential(base):
             fail('potential_point', 'invariant')
 
 
+def _validate_jingmai(jingmai):
+    for plan_id, plan in jingmai.items():
+        if type(plan_id) is not int:
+            continue
+        if plan_id not in JINGMAI_PLANS:
+            raise FieldError(('jingmai_data', plan_id), 'plan')
+        if ('ID' in plan and plan['ID'] != plan_id) or ('No' in plan and plan['No'] != plan_id):
+            raise FieldError(('jingmai_data', plan_id), 'plan_id')
+        for xuewei_id, point in plan.get('points', {}).items():
+            if 'ID' in point and point['ID'] != xuewei_id:
+                raise FieldError(('jingmai_data', plan_id, 'points', xuewei_id), 'point_id')
+        for edge_id, line in plan.get('lines', {}).items():
+            if 'ID' in line and line['ID'] != edge_id:
+                raise FieldError(('jingmai_data', plan_id, 'lines', edge_id), 'line_id')
+            if line.get('exp', 0) < 0:
+                raise FieldError(('jingmai_data', plan_id, 'lines', edge_id), 'range')
+
+
 def validate_live(data, schema=LIVE):
     _validate(schema, data)
     for field in schema.children:
@@ -258,6 +305,7 @@ def validate_live(data, schema=LIVE):
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team',
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
                 'secret_book', 'secret_book_stuffs_data',
+                'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA):
             raise FieldError((field,), 'missing_root')
@@ -305,8 +353,10 @@ def validate_live(data, schema=LIVE):
     if (schema is CATALOG and 'skills' in data
             or any(field in data['base'] for field in potential_fields)):
         _validate_potential(data['base'])
-    for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data',
-                 'toy_stuffs_data', 'secret_book_stuffs_data'):
+    if 'jingmai_data' in data:
+        _validate_jingmai(data['jingmai_data'])
+    for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data', 'toy_stuffs_data',
+                 'secret_book_stuffs_data', 'jingmai_stuffs_data'):
         bag = data.get(root, {})
         for key, entry in bag.items():
             if key == 'capacity':

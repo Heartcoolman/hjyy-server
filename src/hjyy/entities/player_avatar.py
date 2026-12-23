@@ -42,7 +42,7 @@ async def enter(session, char):
              avatar.rpc('on_teleport_in', char.spaceno, app.codec.wire(app.space.id),
                         list(char.position), char.yaw)]
     if app.config.auto_chapter:
-        plans = replay.check_avatar(batch[1][1])
+        plans = replay.check_avatar(batch[1][1], owner_plans=snapshot.snapshot['jingmai_data'])
     await session.conn.send_batch(batch)
     state.sent(snapshot)
     session.transition('IN_GAME')
