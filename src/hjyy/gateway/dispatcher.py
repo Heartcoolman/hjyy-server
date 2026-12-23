@@ -95,8 +95,9 @@ async def dispatch(session, method, payload):
             # Net.update_invalid_world sends map batch numbers, not scene IDs.
             # The original simulator fixtures only have a scene ID.
             batches = frozenset(missing)
-            unavailable = frozenset(no for no, scene in world.tables.rows['scenes'].items()
-                                    if scene.get('map_no', no) in batches)
+            scenes = (world.tw.rows['scene_info'] if world.app.config.catalog_items
+                      else world.tables.rows['scenes'])
+            unavailable = frozenset(no for no, scene in scenes.items() if scene.get('map_no', no) in batches)
             session.missing_maps = unavailable
         session.log('protocol', event='map_resources', missing_count=len(missing),
                     current_map_missing=current in unavailable)

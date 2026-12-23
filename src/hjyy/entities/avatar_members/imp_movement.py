@@ -18,7 +18,7 @@ async def loading(session, name, args):
                 await correct(player, 'loaded_without_position', time.monotonic())
             if session.app.config.auto_chapter:
                 await chapter.recover_locked(world, player)
-                await chapter.begin_locked(world, player)
+                await chapter.begin_locked(world, player, initial_load=True)
         if session.app.config.catalog_items and not player.friends_ready:
             await friends.online(world, player)
 

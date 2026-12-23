@@ -36,7 +36,8 @@ async def task(session, name, args):
         if player.pending:
             session.app.gaps.record('task', name, 'transition', session=session)
             return
-        if name in ('fetch_task', 'finish_task', HAND_IN) or name in REQUESTS:
+        if (name in ('fetch_task', 'finish_task', HAND_IN, 'try_transfer_to_task_inst',
+                     'abandon_task') or name in REQUESTS):
             reason = await request_locked(world, player, name, *args)
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
@@ -62,6 +63,16 @@ async def task(session, name, args):
                     template=tasks[key]['No'], revision=props.revision)
 
 
-ROUTES = {name: Method(task, (1,), 'catalog')
-          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task', *REQUESTS)}
+EXTRA_ARITY = {
+    'finish_task_debate': (4,),
+    'task_try_finish_follow_npc': (1,),
+    'finish_task_pintu': (1,),
+    'finish_task_gameplay': (2,),
+    'finish_task_normal_question': (2,),
+    'try_transfer_to_task_inst': (1,),
+    'abandon_task': (1,),
+}
+ROUTES = {name: Method(task, EXTRA_ARITY.get(name, (1,)), 'catalog')
+          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task', *REQUESTS,
+                       'try_transfer_to_task_inst', 'abandon_task')}
 ROUTES[HAND_IN] = Method(task, (2,), 'catalog')

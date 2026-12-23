@@ -28,7 +28,7 @@ async def revive(world, player, name, now):
             return 'missing_revive_item'
         pos, yaw = actor.body.position, actor.body.yaw
     else:
-        anchor = world.tables.get('scenes', scene)
+        anchor = world.visits.scene(scene)
         pos, yaw = anchor['spawn'], anchor['yaw']
     if player.travel:
         player.travel.limits.destination(pos, yaw)

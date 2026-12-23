@@ -16,7 +16,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
-from hjyy.sync.store import Conflict
+from hjyy.sync.store import Conflict, Receipt
 from . import adventure, friends, task_collection
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
@@ -56,6 +56,7 @@ class Player:
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
+    pending_finish: tuple[Receipt, str, int] | None = None
     roof: Flight | None = None
     friends_ready: bool = False
 
@@ -453,10 +454,11 @@ class World:
         """Send pending scene properties and events while this viewer is locked."""
         if not player.lock.locked():
             raise RuntimeError('Character lock required')
-        if player.pending or self.players.get(player.actor.guid) is not player:
+        # Dismounting during departure can also request an owner update.
+        if player.pending or player.pending_finish or self.players.get(player.actor.guid) is not player:
             return
         number = player.actor.body.spaceno
-        scene = self.tables.get('scenes', number)
+        scene = self.visits.scene(number)
         candidates = self.candidates(number, simulator=player.session.is_simulator)
         await player.view.flush(candidates, scene)
 

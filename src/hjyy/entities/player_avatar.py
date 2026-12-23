@@ -129,9 +129,14 @@ async def move(session, msg):
         previous = char.position
         char.position, char.yaw = xyz, yaw
         if player:
-            if player.pending:
+            arriving = player.pending
+            if arriving:
                 world.visits.landed(player)
                 player.actor.stop_run(now, landing=True)
+                if player.pending_finish:
+                    receipt, tid, number = player.pending_finish
+                    player.pending_finish = None
+                    await chapter.notify_locked(world, player, receipt, tid, number, chapter.DELETE, client=True)
             actor = player.actor
             if player.view.collection:
                 player.view.collection.observe(actor)
@@ -145,7 +150,7 @@ async def move(session, msg):
             if (session.app.config.catalog_items and info.HasField('pos')
                     and not player.air.active and not player.pending):
                 if session.app.config.auto_chapter:
-                    await chapter.begin_locked(world, player)
+                    await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
     if msg.pos.HasField('stamp'):
         session.last_move_stamp = msg.pos.stamp

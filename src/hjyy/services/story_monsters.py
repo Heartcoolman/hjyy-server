@@ -1,50 +1,93 @@
-"""TW prologue and Canghai special monsters. One viewer per task instance."""
+"""TW main-story special monsters. One private view per task instance."""
 import math
 import time
 
 from hjyy.sync.schema import View
+from .battle_math import monster_attrs
 from .chapter import DOING, FINISHED, TASKS, instances
-from .monsters import MonsterPoint
+from .monsters import MonsterPoint, Stationary, _attack
 from .tables import TableError, position, positive
+
+ISLAND_SCENE, ISLAND_GATE, ISLAND_FIRST = 23, 15410, 15405
+
+
+def quotas_of(row):
+    return dict(zip(row.get('kill_special_monsters_no') or (),
+                    row.get('kill_special_monsters_num') or ()))
+
+
+def _entries(row, number):
+    """Expand special_monsters_no/counts/pos/yaw/live_time into (no, xyz, yaw, duration)."""
+    waves = row.get('special_monsters_no') or ()
+    counts = row.get('special_monsters_num') or ()
+    pos_waves = row.get('special_monsters_pos') or ()
+    yaw_waves = row.get('special_monsters_yaw') or ()
+    life = row.get('special_monsters_live_time') or ()
+    if not waves or any(type(w) is not tuple or not w for w in waves):
+        raise TableError('tasks', number, reason='unsupported_story_placement')
+    total = sum(len(w) for w in waves)
+    flat_i = 0
+    result = []
+    for wi, wave in enumerate(waves):
+        w_counts = counts[wi] if wi < len(counts) and type(counts[wi]) is tuple else (1,) * len(wave)
+        w_pos = pos_waves[wi] if wi < len(pos_waves) else ()
+        w_yaw = yaw_waves[wi] if wi < len(yaw_waves) else ()
+        for mi, no in enumerate(wave):
+            amount = w_counts[mi] if mi < len(w_counts) else 0
+            xyz = w_pos[mi] if mi < len(w_pos) else (w_pos[0] if w_pos else None)
+            if not position(xyz) or not positive(no) or not positive(amount):
+                raise TableError('tasks', number, reason='unsupported_story_placement')
+            yaw = w_yaw[0] if len(w_yaw) == 1 else (w_yaw[mi] if mi < len(w_yaw) else 0.0)
+            if type(yaw) not in (int, float) or not -math.tau <= yaw <= math.tau:
+                yaw = 0.0
+            if len(life) == 1 and positive(life[0]):
+                duration = life[0]
+            elif len(life) == total and positive(life[flat_i]):
+                duration = life[flat_i]
+            elif wi < len(life) and positive(life[wi]):
+                duration = life[wi]
+            else:
+                duration = 600
+            for _ in range(amount):
+                result.append((no, tuple(xyz), float(yaw), duration))
+            flat_i += 1
+    return result
 
 
 def _placements(row, number):
-    # The reviewed story tasks have one wave, one position per monster and
-    # one heading shared by that wave. Reject other layouts until reviewed.
-    try:
-        numbers, = row['special_monsters_no']
-        counts, = row['special_monsters_num']
-        positions, = row['special_monsters_pos']
-        (yaw,), = row['special_monsters_yaw']
-        life = row['special_monsters_live_time']
-        if (not numbers or numbers != row['kill_special_monsters_no']
-                or len(set(numbers)) != len(numbers)
-                or counts != (1,) * len(numbers) or counts != row['kill_special_monsters_num']
-                or row['special_monsters_type'] != counts
-                or type(yaw) not in (float, int) or not -math.tau <= yaw <= math.tau):
-            raise ValueError
-        for no, xyz, duration in zip(numbers, positions, life, strict=True):
-            if not position(xyz) or not positive(no) or not positive(duration):
-                raise ValueError
-            yield no, xyz, yaw, duration
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TableError('tasks', number, reason='unsupported_story_placement') from exc
+    return _entries(row, number)
 
 
 def _eligible(actor, number, row):
     scene = actor.body.spaceno
-    if (row.get('no') != number
-            or row.get('special_monsters_world') != scene or row.get('parallel_universes') != scene):
+    world_scene = row.get('special_monsters_world')
+    pu = row.get('parallel_universes')
+    if (row.get('no') != number or not world_scene or scene != world_scene
+            or not row.get('kill_special_monsters_no') or not row.get('special_monsters_no')):
         return False
-    if scene == 74:
-        return True
-    # Other school and daily tasks share this scene. Only the first duel
-    # after the ship is reviewed. The chapter service validates the full route.
-    if (scene != 23 or number != 15405 or row.get('school_no') != (actor.body.school,)
-            or actor.body.level < row['open_level']):
+    if pu is not None and pu != scene or row.get('task_type') != 1:
         return False
     done = actor.properties.snapshot_root(FINISHED, View.OWNER)
-    return not done.get(number) and all(done.get(n) is True for n in row['pre_task'])
+    if done.get(number):
+        return False
+    if scene == 74:
+        return pu == 74
+    school = getattr(actor.body, 'school', None)
+    level = getattr(actor.body, 'level', None)
+    schools = row.get('school_no')
+    open_level = row.get('open_level') or 1
+    if (school is not None and schools and school not in schools
+            or level is not None and level < open_level):
+        return False
+    pre = row.get('pre_task') or ()
+    if scene == ISLAND_SCENE and number == ISLAND_FIRST:
+        return (row.get('school_no') == (school,)
+                and level is not None and level >= row.get('open_level', 1)
+                and all(done.get(n) is True for n in pre))
+    # On scene 23 generic story mobs wait for the reviewed 15400..15410 segment.
+    if scene == ISLAND_SCENE and not done.get(ISLAND_GATE):
+        return False
+    return not pre or any(done.get(n) is True for n in pre)
 
 
 def can_credit(player, monster, now):
@@ -58,9 +101,43 @@ def can_credit(player, monster, now):
         # Public mobs carry no task ID. The chapter checker excludes these
         # from special quotas, including a console copy with the same No.
         return True
-    key = point.task_id, point.number
-    return (player.view.private_monsters.get(key) is monster
+    return (any(k[0] == point.task_id and m is monster
+                for k, m in player.view.private_monsters.items())
             and body.expires is not None and now < body.expires)
+
+
+def story_monster_point(tw, actor, row, scene, no, xyz, yaw, duration, tid):
+    """Build a private MonsterPoint resolving story create_monster_level_mode from tables.
+
+    TW monsters rows for create_monster_level_mode=1 tasks often omit `level`.
+    Derive from task_level / mode / monsters.level without editing archived rows.
+    """
+    template = tw.get('monsters', no)
+    mode = row.get('create_monster_level_mode')
+    if mode == 0 or mode is None:
+        level = template.get('level')
+        if not positive(level) and mode is None and positive(row.get('task_level')):
+            level = row['task_level']
+    elif mode > 1:
+        level = mode
+    else:
+        level = row.get('task_level') or template.get('level')
+    if not positive(level):
+        level = row.get('open_level') or actor.body.level or 1
+    level = int(level)
+    if template.get('level') != level:
+        template = dict(template, level=level)
+        display = tw.get('monsters_show', no)
+        if (template.get('No') != no or display.get('No') != no
+                or not positive(display.get('model_id'))):
+            raise TableError('monsters', no, reason='invalid_template')
+        proto = tw.get('proto_monsters', template['prototype_id'])
+        innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
+        return MonsterPoint(
+            scene, 0, no, Stationary(xyz, yaw), template,
+            monster_attrs(tw, template), innate, _attack(tw, proto),
+            proto.get('death_remain_time', 8), None, tid)
+    return MonsterPoint.template_at(tw, scene, 0, no, xyz, yaw, task_id=tid)
 
 
 def reconcile(world, player):
@@ -77,17 +154,22 @@ def reconcile(world, player):
         if not _eligible(actor, task['No'], row):
             continue
         progress = task.get('kill_special_monsters_num', {})
-        for no, xyz, yaw, duration in _placements(row, task['No']):
-            if progress.get(no, 0) == 0:
-                desired[tid, no] = xyz, yaw, duration
+        quotas = quotas_of(row)
+        occurrences = {}
+        for no, xyz, yaw, duration in _entries(row, task['No']):
+            occ = occurrences.get(no, 0)
+            occurrences[no] = occ + 1
+            if occ >= quotas.get(no, 0) - progress.get(no, 0):
+                continue
+            key = (tid, no) if occ == 0 else (tid, no, occ)
+            desired[key] = (row, no, xyz, yaw, duration)
     view.expired_monsters.intersection_update(desired)
     current = view.private_monsters
-    for key, (xyz, yaw, duration) in desired.items():
+    for key, (row, no, xyz, yaw, duration) in desired.items():
         if key in current or key in view.expired_monsters:
             continue
-        tid, no = key
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
-        point = MonsterPoint.template_at(world.tw, scene, 0, no, xyz, yaw, task_id=tid)
+        point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
         mob = point.create(world.app)
         mob.body.expires = now + duration
         current[key] = mob

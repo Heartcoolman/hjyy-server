@@ -2,7 +2,8 @@
 import math
 
 from hjyy.sync.live import FieldError
-from . import equipment
+from . import equipment, level_cap, story_engine, task_materials
+from .task_items import NormalItems, TaskItems
 from .tables import TableError, positive, position
 
 START, NEXT, END, SHIP = 15229, 15251, 15250, 74
@@ -14,14 +15,30 @@ LETTER = 'finish_open_letter'
 DIALOG = 'finish_dialog'
 KILLS = 'kill_special_monsters_num'
 NORMAL = 'normal_monsters_num'
+DEBATE = 'finish_debate'
+FOLLOW = 'finish_follow_npc'
+PINTU = 'finish_pintu'
+GAMEPLAY = 'finish_gameplay'
+NORMAL_Q = 'finish_normal_question'
+COLLECT = 'need_collection_stuff_num'
+HAND_IN = 'finish_hand_in_npc'
+NORMAL_HAND = 'finish_hand_normal_stuffs'
+AFTER_TASKS = 'after_task_nos'
 # npc_manager.py:20,405–423. The interaction check uses squared 3D distance.
 NPC_RADIUS = 5
 REQUESTS = {'finish_task_position': DESTINATION, 'try_finish_task_event': EVENT,
             'finish_task_animation': CUTSCENE, 'finish_npc_dialog': DIALOG,
-            'finish_task_open_letter': LETTER}
+            'finish_task_open_letter': LETTER, 'finish_task_debate': DEBATE,
+            'task_try_finish_follow_npc': FOLLOW, 'finish_task_pintu': PINTU,
+            'finish_task_gameplay': GAMEPLAY, 'finish_task_normal_question': NORMAL_Q}
 # common/consts/task_const.py:14–63.
 REQUIRED = {ENTERED: 24, DESTINATION: 26, EVENT: 20, CUTSCENE: 32, DIALOG: 10,
-            KILLS: 7, NORMAL: 6, LETTER: 50}
+            KILLS: 7, NORMAL: 6, LETTER: 50, DEBATE: 31, FOLLOW: 75, PINTU: 40,
+            GAMEPLAY: 53, NORMAL_Q: 33, COLLECT: 55, HAND_IN: 25, NORMAL_HAND: 25}
+_INT_FIELDS = frozenset({EVENT, GAMEPLAY, NORMAL_Q})
+_MAP_FIELDS = frozenset({KILLS, NORMAL, COLLECT})
+# task_materials.progress derived counters synced alongside inventory grants.
+DERIVED_MAPS = frozenset({'normal_stuffs_num', 'normal_stuffs_num_need', 'need_stuffs_num'})
 
 
 def route(tw, school):
@@ -74,6 +91,11 @@ def quotas(row, field=KILLS):
     return dict(zip(row.get(name, ()), row.get(field, ()), strict=True))
 
 
+def _collect_targets(row):
+    nos, nums = row.get('need_collection_stuff_no', ()), row.get('need_collection_stuff_num', ())
+    return dict(zip(nos, nums))
+
+
 def requirements(tw, row):
     if row.get('letter_no'):
         # StateOpenLetter:40–61 and TaskLetter:235–240. Only ordinary letters
@@ -94,91 +116,253 @@ def requirements(tw, row):
     for key in (KILLS, NORMAL):
         if row.get(key):
             yield key
+    if row.get('need_collection_stuff_no'):
+        yield COLLECT
+    # task_checker._check_hand_in_item_finish requires finish_hand_in_npc only
+    # when receiver_id is set. Items without a receiver_id are auto-recycled or
+    # verified against inventory at settlement (check_need_find_stuff reads
+    # the derived normal_stuffs_num maps).
+    if row.get('receiver_id') and (row.get('normal_stuffs_no') or row.get('need_stuffs_no')):
+        yield HAND_IN
     # TaskService:1146–1161 and NpcTalk:819–843 also report the monologue
     # after opening a letter. A trap slide is a separate type of dialog.
     if row.get('finish_npc_no') or row.get('letter_no'):
         dialog = tw.rows['finish_task_dialogs'].get(row['no'])
         if dialog and dialog.get('type') == 2:
             yield DIALOG
+    if row.get('ques_argue_no'):
+        yield DEBATE
+    if row.get('follow_npc_id'):
+        yield FOLLOW
+    if row.get('need_pintu'):
+        yield PINTU
+    if row.get('task_play_finish'):
+        yield GAMEPLAY
+    if row.get('ques_bank_no') and row.get('ques_num'):
+        yield NORMAL_Q
     if 1 in row.get('animation_type', ()):
         yield CUTSCENE
 
 
 def missing(tw, row, item):
     for key in requirements(tw, row):
-        if key in (KILLS, NORMAL):
-            if any(item.get(key, {}).get(no, 0) < count for no, count in quotas(row, key).items()):
+        if key in _MAP_FIELDS:
+            targets = quotas(row, key) if key in (KILLS, NORMAL) else _collect_targets(row)
+            if any(item.get(key, {}).get(no, 0) < count for no, count in targets.items()):
+                yield key
+        elif key == NORMAL_Q:
+            # Task schema default is -1 (unanswered); >= 0 means answered percent.
+            if not item.get(key, -1) >= 0:
                 yield key
         elif not item.get(key):
             yield key
 
 
 def validate(tw, item, row):
-    fields = set(item) - {'No', 'ID', 'state'}
-    objectives = tuple(requirements(tw, row))
+    fields = set(item) - {'No', 'ID', 'state', AFTER_TASKS} - DERIVED_MAPS
+    if NORMAL_HAND in fields:
+        # finish_hand_normal_stuffs accompanies a completed normal hand-in.
+        if item[NORMAL_HAND] is not True or item.get(HAND_IN) is not True or not row.get('normal_stuffs_no'):
+            raise FieldError(('tasks_data',), 'invalid_objective')
+        fields.discard(NORMAL_HAND)
+    derived = set(item) & DERIVED_MAPS
+    if derived and not (row.get('normal_stuffs_no') or row.get('need_stuffs_no')):
+        raise FieldError(('tasks_data',), 'invalid_objective')
+    for key in derived:
+        value = item[key]
+        if (type(value) is not dict
+                or any(type(n) is not int or n <= 0 or type(c) is not int or c < 0
+                       for n, c in value.items())):
+            raise FieldError(('tasks_data',), 'invalid_objective')
+    if AFTER_TASKS in item and (type(item[AFTER_TASKS]) is not list
+                                or any(type(n) is not int for n in item[AFTER_TASKS])):
+        raise FieldError(('tasks_data',), 'invalid_objective')
+    try:
+        objectives = tuple(requirements(tw, row))
+    except TableError as exc:
+        raise FieldError(('tasks_data',), 'unsupported_objective') from exc
     if (not fields <= set(objectives) or fields and item['state'] != 3
-            or any(item[k] is not True for k in fields - {EVENT, KILLS, NORMAL})
+            or any(item[k] is not True for k in fields - _INT_FIELDS - _MAP_FIELDS)
             or EVENT in fields and item[EVENT] != 1):
         raise FieldError(('tasks_data',), 'invalid_objective')
-    # StateNavigate:363,405,656,776. Island saves resume after the letter
-    # or the trap, never with only the following objective marked complete.
-    if row.get('parallel_universes') == 23 and fields != set(objectives[:len(fields)]):
+    if GAMEPLAY in fields and not positive(item[GAMEPLAY]):
+        raise FieldError(('tasks_data',), 'invalid_objective')
+    if NORMAL_Q in fields and (type(item[NORMAL_Q]) is not int or item[NORMAL_Q] < 0):
+        raise FieldError(('tasks_data',), 'invalid_objective')
+    # Legacy island rows and strict prologue keep prefix ordering; generic rows allow
+    # independent objectives (e.g. hand-in + trap) in client-reported order.
+    if row.get('parallel_universes') == 23 and 15400 <= row.get('no', 0) <= 15410 and (
+            fields != set(objectives[:len(fields)])):
         raise FieldError(('tasks_data',), 'out_of_order_objective')
     for field in fields & {KILLS, NORMAL}:
         target = quotas(row, field)
-        if any(n not in target or not 0 < done <= target[n] for n, done in item[field].items()):
+        if any(type(n) is not int or n not in target or type(done) is not int or not 0 < done <= target[n]
+               for n, done in item[field].items()):
+            raise FieldError(('tasks_data',), 'invalid_kill_count')
+    if COLLECT in fields:
+        target = _collect_targets(row)
+        if any(type(n) is not int or n not in target or type(done) is not int or not 0 < done <= target[n]
+               for n, done in item[COLLECT].items()):
             raise FieldError(('tasks_data',), 'invalid_kill_count')
 
 
 def destination(tw, row, key):
     """Only use coordinates from the exact active row or its linked table."""
-    if key == ENTERED:
-        trap = tw.get(f"spaces.s{row['trap_space_no']}.trap", row['target_trap'])
-        return trap['position'], row['trap_space_no']
-    if key == DESTINATION:
-        return row['target_position'], row['target_space']
-    if key == EVENT:
-        no = row['event_npc_no']
-        if no == row.get('need_event_no') and tw.get('npcs', no)['npc_id'] == no:
-            return row['event_npc_pos'], row['event_npc_world']
-    if key == DIALOG and row.get('finish_npc_no'):
-        scene = row['task_npc_world']
-        hits = [v['position'] for v in tw.rows[f'spaces.s{scene}.npc'].values()
-                if v.get('npc_no') == row['finish_npc_no']]
-        if len(hits) == 1:
-            return hits[0], scene
+    try:
+        if key == ENTERED:
+            trap = tw.get(f"spaces.s{row['trap_space_no']}.trap", row['target_trap'])
+            return trap['position'], row['trap_space_no']
+        if key == DESTINATION:
+            return row['target_position'], row['target_space']
+        if key == EVENT:
+            no = row['event_npc_no']
+            if no == row.get('need_event_no') and tw.get('npcs', no)['npc_id'] == no:
+                return row['event_npc_pos'], row['event_npc_world']
+        if key == DIALOG and row.get('finish_npc_no'):
+            scene = row['task_npc_world']
+            table = f'spaces.s{scene}.npc'
+            hits = [v['position'] for v in tw.rows.get(table, {}).values()
+                    if v.get('npc_no') == row['finish_npc_no']]
+            if len(hits) == 1:
+                return hits[0], scene
+    except (TableError, KeyError, TypeError):
+        pass
     raise TableError('tasks', row['no'], reason='no_unambiguous_location')
 
 
 def in_range(tw, row, key, scene, xyz):
-    target, space = destination(tw, row, key)
+    legacy = (row.get('parallel_universes') == SHIP
+              or 15400 <= row.get('no', 0) <= 15410 and row.get('parallel_universes') == 23)
+    try:
+        target, space = destination(tw, row, key)
+    except TableError:
+        return story_engine.in_range_generic(tw, row, key, scene, xyz)
     radius = NPC_RADIUS if key in (EVENT, DIALOG) else tw.get('npc_navigate', 1)['find_npc_radius']
-    return scene == space and position(target) and math.dist(xyz, target) <= radius
+    if scene == space and position(target) and math.dist(xyz, target) <= radius:
+        return True
+    if not legacy:
+        return story_engine.in_range_generic(tw, row, key, scene, xyz)
+    return False
+
+
+def _world_normal_items(world, tw):
+    items = getattr(world, 'normal_items', None)
+    return items if items is not None else NormalItems.load(tw)
+
+
+def _world_task_items(world, tw):
+    items = getattr(world, 'task_items', None)
+    return items if items is not None else TaskItems.load(tw)
+
+
+def _grant_gear(state, tw, number, amount):
+    """Grant real equippable equipment instances; skip non-slot or incomplete templates."""
+    template = tw.rows.get('equips', {}).get(number)
+    if not template or template.get('type') != 1 or template.get('subtype') not in range(1, 13):
+        return
+    if (not positive(template.get('durability')) or template.get('bind_type') not in (1, 2)
+            or template.get('is_wjb') or template.get('upstep_mode')):
+        return
+    try:
+        equipment.initialize(state, tw)
+        for _ in range(amount):
+            equipment.grant(state, tw, number)
+    except FieldError as exc:
+        # Capacity errors must abort the entire reward transaction (task error 119).
+        if exc.reason in ('bag_full', 'over_limit'):
+            raise
+    except (TableError, KeyError, TypeError):
+        return
 
 
 def award(state, world, row):
     """Caller owns a detached transaction. Never mark completion before all grants succeed."""
     tw, base = world.tw, state['base']
-    if 'gold' in row:
+    config = getattr(getattr(world, 'app', None), 'config', None)
+    cap = getattr(config, 'level_cap', None)
+    if row.get('gold'):
         base['gold'] = base.get('gold', 0) + row['gold']
-    if 'exp' in row:
-        tw.grant_exp(base, row['exp'])
-    for number, amount in zip(row.get('reward_stuffs_no', ()), row.get('reward_stuffs_num', ()),
-                              strict=True):
-        world.normal_items.grant(state, number, amount)
-    if 'reward_stuff_by_school_no' in row:
-        i = base['school'] - 1
-        for no, qty in zip(row['reward_stuff_by_school_no'][i],
-                           row['reward_stuff_by_school_num'][i], strict=True):
-            if not positive(qty) or no not in tw.rows['equips']:
-                raise TableError('tasks', row['no'], reason='invalid_school_grant')
-            for _ in range(qty):
-                equipment.grant(state, tw, no)
-    if 'reward_table_no' in row:
+    if row.get('silver'):
+        base['silver'] = base.get('silver', 0) + row['silver']
+    if row.get('exp'):
+        level_cap.grant_exp_capped(tw, base, row['exp'], cap)
+    numbers, counts = row.get('reward_stuffs_no', ()), row.get('reward_stuffs_num', ())
+    if len(numbers) == len(counts):
+        normal_items = _world_normal_items(world, tw)
+        task_items = _world_task_items(world, tw)
+        for no, amount in zip(numbers, counts, strict=True):
+            if not positive(no) or not positive(amount):
+                continue
+            if no in tw.rows.get('stuff_items', {}):
+                normal_items.grant(state, no, amount)
+            elif no in tw.rows.get('task_stuffs', {}):
+                task_items.grant(state, no, amount)
+            elif no in tw.rows.get('equips', {}):
+                _grant_gear(state, tw, no, amount)
+            # Unknown templates (not in the 262 TW tables) are never fabricated.
+    sb, sbn = row.get('reward_stuff_by_school_no'), row.get('reward_stuff_by_school_num')
+    if sb and sbn:
+        # Nine-group prologue rows (15237, 15240) use the school - 1 index.
+        legacy_schools = len(sb) == 9
+        groups = []
+        if legacy_schools and base['school'] <= len(sb):
+            groups.append((sb[base['school'] - 1], sbn[base['school'] - 1]))
+        elif not legacy_schools:
+            # A group count does not constrain the school IDs on the equipment.
+            matches = [i for i, grp in enumerate(sb)
+                       if grp and any(tw.rows.get('equips', {}).get(no, {}).get('school_require') == base['school']
+                                      for no in grp)]
+            if matches:
+                i = matches[0]
+                groups.append((sb[i], sbn[i] if i < len(sbn) else tuple(1 for _ in sb[i])))
+        for nos, amts in groups:
+            if len(nos) != len(amts):
+                continue
+            for no, qty in zip(nos, amts):
+                if not positive(qty) or no not in tw.rows.get('equips', {}):
+                    continue
+                template = tw.rows['equips'][no]
+                if template.get('school_require') in (None, 0, base['school']):
+                    _grant_gear(state, tw, no, qty)
+    t_nos, t_nums = row.get('reward_task_stuffs_no'), row.get('reward_task_stuffs_num')
+    if t_nos and t_nums and len(t_nos) == len(t_nums):
+        task_items = _world_task_items(world, tw)
+        for no, qty in zip(t_nos, t_nums, strict=True):
+            if positive(no) and positive(qty) and no in tw.rows.get('task_stuffs', {}):
+                task_items.grant(state, no, qty)
+    if row.get('reward_table_no'):
         key = row['reward_table_no']
         reward = tw.get('rewards', key)
-        if (key != 112094 or reward['id'] != key or reward['is_random'] or reward['extra_reward_list']
-                or reward['reward_level_limit'] or reward['fixed_stuff'] != ((3391049, 1, 1),)):
+        if reward['id'] != key:
             raise TableError('rewards', key, reason='unsupported_reward')
-        for no, amount, _ in reward['fixed_stuff']:
-            world.normal_items.grant(state, no, amount)
+        if key == 112094:
+            if (reward['is_random'] or reward['extra_reward_list']
+                    or reward['reward_level_limit'] or reward['fixed_stuff'] != ((3391049, 1, 1),)):
+                raise TableError('rewards', key, reason='unsupported_reward')
+            _world_normal_items(world, tw).grant(state, 3391049, 1)
+        elif not reward.get('is_random'):
+            normal_items = _world_normal_items(world, tw)
+            for entry in reward.get('fixed_stuff') or ():
+                if not entry:
+                    continue
+                no, amount = entry[0], entry[1] if len(entry) > 1 else 1
+                if not positive(no) or not positive(amount):
+                    continue
+                if no in tw.rows.get('stuff_items', {}):
+                    normal_items.grant(state, no, amount)
+                elif no in tw.rows.get('task_stuffs', {}):
+                    _world_task_items(world, tw).grant(state, no, amount)
+                elif no in tw.rows.get('equips', {}):
+                    _grant_gear(state, tw, no, amount)
+            g = reward.get('gold')
+            if isinstance(g, (tuple, list)) and g and positive(g[0]):
+                base['gold'] = base.get('gold', 0) + g[0]
+            elif type(g) is int and g > 0:
+                base['gold'] = base.get('gold', 0) + g
+            sil = reward.get('silver')
+            if isinstance(sil, (tuple, list)) and sil and positive(sil[0]):
+                base['silver'] = base.get('silver', 0) + sil[0]
+            elif type(sil) is int and sil > 0:
+                base['silver'] = base.get('silver', 0) + sil
+            if positive(reward.get('exp')):
+                level_cap.grant_exp_capped(tw, base, reward['exp'], cap)

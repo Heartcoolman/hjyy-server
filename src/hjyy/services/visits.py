@@ -7,6 +7,7 @@ from hjyy.sync.schema import View
 from . import chapter, chapter_rules, mounts, qinggong
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
+from .tables import _freeze
 from .visibility import Actor
 
 ARRIVAL_TIMEOUT = 25.0
@@ -22,6 +23,24 @@ class Visits:
     def routes(self, tables):
         return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
                 for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
+
+    def scene(self, number):
+        """Resolve story maps without adding diagnostic routes or changing the table generation."""
+        world = self.world
+        if number in world.tables.rows['scenes'] or not world.app.config.catalog_items:
+            return world.tables.get('scenes', number)
+        entry = world.scenes.entrance(number)
+        return _freeze(dict(id=number, map_no=entry['map_no'], spawn=entry['entrance'],
+                            yaw=entry['yaw'] or 0.0, enter=world.scene['enter'], leave=world.scene['leave']))
+
+    async def story_transfer(self, player, dest, xyz, yaw, reason):
+        # catalog_world uses the same verified move_speed and transport limits
+        # for all TW maps. Prefer explicit per-scene limits where present.
+        tables = self.world.tables
+        key = dest if dest in tables.rows['movement'] else self.home
+        limits = Limits.from_row(tables.get('movement', key))
+        body = replace(player.session.char, spaceno=dest, position=xyz, yaw=yaw)
+        return await self._transfer(player, body, limits, reason)
 
     def _completed_landing(self, player):
         exits = self.world.tables.rows.get('chapter_exits')
