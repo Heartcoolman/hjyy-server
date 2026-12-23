@@ -434,9 +434,6 @@ class World:
         if self.app.config.catalog_items:
             self.teams.online(player)
         player.task = asyncio.create_task(self._watch(player), name=f'world-view-{key}')
-        from . import mail
-        player.mail_login_task = asyncio.create_task(
-            mail.on_login(self, player), name=f'world-mail-login-{key}')
 
     def candidates(self, scene_id=None, *, simulator=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id

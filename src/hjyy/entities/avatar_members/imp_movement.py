@@ -1,8 +1,9 @@
 """Map arrival hints and stop requests, separate from position frames."""
+import asyncio
 import time
 
 from hjyy.entities.player_avatar import correct
-from hjyy.services import chapter, friends
+from hjyy.services import chapter, friends, mail
 from .registry import Method
 
 
@@ -19,6 +20,11 @@ async def loading(session, name, args):
             if session.app.config.auto_chapter:
                 await chapter.recover_locked(world, player)
                 await chapter.begin_locked(world, player, initial_load=True)
+            # WorldManager.__all_load_complete:1050 also runs after map changes.
+            # Keep the first task on the player until logout, even after it finishes.
+            if session.app.config.catalog_items and player.mail_login_task is None:
+                player.mail_login_task = asyncio.create_task(
+                    mail.on_login(world, player), name=f'world-mail-login-{player.actor.guid}')
         if session.app.config.catalog_items and not player.friends_ready:
             await friends.online(world, player)
 

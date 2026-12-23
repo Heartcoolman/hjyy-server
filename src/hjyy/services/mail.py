@@ -7,8 +7,8 @@ Client contract evidence (TW archive `63.1.1.79`):
 - `hexm/client/net/entities/avatar_members/imp_email.py:14,22,28,41,47,54,64,80,89`
   and `hexm/client/service/emails/email_service.py` (C2S signatures and callbacks).
 - `hexm/common/property_define/avatar/emails.py` (EmailItem.DEFAULTS, has_reward,
-  has_receive_reward reading `info.get('is_re', True)`, EmailBagEx.get_emails_by_etype
-  returning a list only for etype 1/2/3 and None for other etypes, so callbacks that
+  has_receive_reward reading `info.get('is_re', True)`, EmailBagEx.set_unread_num and get_emails_by_etype
+  support inbox types 1/2/3 only, so callbacks that
   touch the cache only receive e_c=0 for etype 1/2/3).
 - `hexm/common/reward_pack/reward_pack.py` (`SIMPLE_KEYS`, `DICT_KEYS` containing
   `'stuffs'`/`'tokens'`, `_dict2bivector`/`_bivector2dict` pair-list encoding).
@@ -390,7 +390,8 @@ async def send_mail_detail(app, character_id, *, etype=SYS_EMAIL, title, content
 
     if created_flag and row['deleted'] == 0:
         player = _online_player(app, char_hex)
-        if player is not None and etype in INBOX_ETYPES:
+        # While loading, leave new mail in storage for the first inbox count.
+        if player is not None and player.mail_login_task is not None and etype in INBOX_ETYPES:
             session = player.session
             async with player.lock:
                 if (getattr(app.world, 'players', {}).get(player.actor.guid) is player
@@ -637,12 +638,12 @@ async def on_login(world, player):
     try:
         now = int(time.time())
         await _store_call(app, store.cleanup_expired, char_hex, now)
-        counts = await _store_call(app, store.unread_counts, char_hex, now, MAIL_ETYPES)
         async with player.lock:
             if (world.players.get(player.actor.guid) is not player
                     or session.state != 'IN_GAME'):
                 return
-            for et in MAIL_ETYPES:
+            counts = await _store_call(app, store.unread_counts, char_hex, now, INBOX_ETYPES)
+            for et in INBOX_ETYPES:
                 count = counts.get(et, 0)
                 if count > 0:
                     if not await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, et, count):
@@ -770,9 +771,9 @@ async def handle_claim_one(session, name, args):
             if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
                 return
             code, receipt, unread = await claim_reward(world, player, etype_v, eid, _already_locked=True)
-            if code == ERR_OK and receipt is not None:
-                await world.flush_owner(player)
             async with movement_delivery(session):
+                if code == ERR_OK and receipt is not None:
+                    await world.flush_owner(player)
                 await session.reply('rpc_email_receive_email_reward_back', code, etype_v, eid_v)
                 if code == ERR_OK and etype_v in INBOX_ETYPES and eid_v:
                     await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid_v])
@@ -803,35 +804,33 @@ async def handle_claim_multi(session, name, args):
     receipts = []
     successes = []
     failed = None
-    try:
-        async with player.lock:
-            for eid in clean_eids:
-                if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
-                    break
-                code, receipt, _unread = await claim_reward(
+    unread = None
+    async with player.lock:
+        for eid in clean_eids:
+            if world.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                return
+            try:
+                code, receipt, unread = await claim_reward(
                     world, player, etype_v, eid, _already_locked=True)
-                if code == ERR_OK:
-                    successes.append(eid)
-                    receipts.append(receipt)
-                    continue
+            except sqlite3.Error:
+                failed = (ERR_EMAIL_RECEIVE_REWARD_FAILED, eid)
+                break
+            if code != ERR_OK:
                 failed = (code, eid)
                 break
+            successes.append(eid)
+            receipts.append(receipt)
 
+        async with movement_delivery(session):
             if successes:
                 await world.flush_owner(player)
-            char_hex = session.char.id.hex()
-            unread = await _store_call(world.app, store.count_unread, char_hex, etype_v, int(time.time()))
-            async with movement_delivery(session):
-                for eid in successes:
-                    await session.reply('rpc_email_receive_email_reward_back', ERR_OK, etype_v, eid)
-                    await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid])
-                if failed is not None:
-                    await session.reply('rpc_email_receive_email_reward_back', failed[0], etype_v, failed[1])
+            for eid in successes:
+                await session.reply('rpc_email_receive_email_reward_back', ERR_OK, etype_v, eid)
+                await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid])
+            if failed is not None:
+                await session.reply('rpc_email_receive_email_reward_back', failed[0], etype_v, failed[1])
+            if unread is not None:
                 await session.reply('rpc_email_unread_num_changed', ERR_OK, etype_v, unread)
-    except sqlite3.Error:
-        async with movement_delivery(session):
-            await session.reply('rpc_email_receive_email_reward_back',
-                                ERR_EMAIL_RECEIVE_REWARD_FAILED, etype_v, clean_eids[len(successes)])
     await _deliver_receipts(session.app, receipts)
 
 

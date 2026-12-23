@@ -5,6 +5,7 @@ temporary directories. Client contract evidence cited in src/hjyy/services/mail.
 """
 import asyncio
 import copy
+from contextlib import asynccontextmanager
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ import struct
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.app import Server
@@ -75,13 +77,6 @@ def bag_count(state, root, no):
 
 def equip_count(state, no):
     return sum(1 for v in bag_entries(state, equipment.BAG) if v['No'] == no)
-
-
-def make_memory_db():
-    conn = sqlite3.connect(':memory:')
-    conn.row_factory = sqlite3.Row
-    store.ensure_schema(conn)
-    return conn
 
 
 def non_stack_normal_ids(tw, count):
@@ -202,7 +197,10 @@ class MailWireAndStorageUnitTests(unittest.TestCase):
             mail.normalize_reward(self.tw, {'exp': -1})
 
     def test_store_idempotency_expiry_unread_and_delete_guard(self):
-        conn = make_memory_db()
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        store.ensure_schema(conn)
         now = 1_700_000_000
         r1, c1 = store.insert_email(
             conn, eid='e1', character_id='u1', etype=3, title='t1', content='c1',
@@ -397,7 +395,7 @@ class _MailLoopback(unittest.IsolatedAsyncioTestCase):
         except Exception:
             pass
 
-    async def login(self, user_index, *, server=None):
+    async def login(self, user_index, *, server=None, loaded=True):
         """Login (reusing existing character if present) and start background reader."""
         srv = server or self.server
         uid = self.config.users[user_index]
@@ -413,6 +411,12 @@ class _MailLoopback(unittest.IsolatedAsyncioTestCase):
         await self.barrier(c)
         raw_id = player.session.char.id
         self._install_reader(c)
+        if loaded:
+            await c.call('loading_completed', {})
+            await c.call('time_sync', time.time())
+            await self.wait_rpc(c, 'client_sync', pred=lambda a: a and a[0] == 900001)
+            if player.mail_login_task is not None:
+                await player.mail_login_task
         return c, player, raw_id
 
     async def create_offline_character(self, user_index):
@@ -470,6 +474,79 @@ class _MailLoopback(unittest.IsolatedAsyncioTestCase):
 
 
 class MailLifecycleLiveTests(_MailLoopback):
+    async def test_login_badges_wait_for_loading_and_only_cover_inbox_once(self):
+        raw_id = await self.create_offline_character(0)
+        for etype in (1, 2, 3, 5):
+            await mail.send_mail(self.server, raw_id, etype=etype, title='未读', content='离线信件')
+        c, player, _ = await self.login(0, loaded=False)
+        self.assertIsNone(player.mail_login_task)
+        await mail.send_mail(self.server, raw_id, etype=3, title='未读', content='加载期间')
+        await self.settle(c)
+        self.assertEqual(self.drain_named(c, 'rpc_email_receive_email'), [])
+        self.assertEqual(self.drain_named(c, 'rpc_email_unread_num_changed'), [])
+
+        await c.call('loading_completed', {})
+        await self.settle(c)
+        task = player.mail_login_task
+        self.assertIsNotNone(task)
+        await task
+        await c.call('loading_completed', {})
+        await self.settle(c)
+        self.assertIs(player.mail_login_task, task)
+        self.assertEqual(self.drain_named(c, 'rpc_email_unread_num_changed'),
+                         [[0, 1, 1], [0, 2, 1], [0, 3, 2]])
+
+    async def test_catalog_disabled_never_starts_mail_login(self):
+        await self.stop_server()
+        config = replace(self._make_config(), catalog_items=False)
+        async with Server(config) as server:
+            with patch.object(mail, 'on_login') as on_login:
+                c, player, raw_id = await self.login(0, server=server)
+                self.assertIsNone(player.mail_login_task)
+                on_login.assert_not_called()
+            await mail.send_mail(server, raw_id, title='未读', content='未开启邮件功能')
+            await self.settle(c)
+            self.assertEqual(self.drain_named(c, 'rpc_email_unread_num_changed'), [])
+
+    async def test_single_and_multi_claim_flush_before_replies_in_same_delivery(self):
+        c, player, raw_id = await self.login(0)
+        session = player.session
+        flush, reply, delivery = self.world.flush_owner, session.reply, mail.movement_delivery
+        events = []
+
+        @asynccontextmanager
+        async def track_delivery(owner):
+            async with delivery(owner):
+                events.append('begin')
+                yield
+                events.append('end')
+
+        async def track_flush(owner):
+            await flush(owner)
+            if asyncio.current_task() is not player.task:
+                events.append('flush')
+
+        async def track_reply(name, *args):
+            events.append(name)
+            await reply(name, *args)
+
+        for multi in (False, True):
+            with self.subTest(multi=multi):
+                ids = [await mail.send_mail(self.server, raw_id, title='附件', content='铜钱',
+                                            reward={'tokens': [(3, 50)]})
+                       for _ in range(2 if multi else 1)]
+                events.clear()
+                with (patch.object(mail, 'movement_delivery', track_delivery),
+                      patch.object(self.world, 'flush_owner', track_flush),
+                      patch.object(session, 'reply', track_reply)):
+                    if multi:
+                        await mail.handle_claim_multi(session, 'rpc_email_receive_multi_emails_reward', [3, ids])
+                    else:
+                        await mail.handle_claim_one(session, 'rpc_email_receive_email_reward', [3, ids[0]])
+                self.assertEqual(events, ['begin', 'flush'] + [
+                    'rpc_email_receive_email_reward_back', 'rpc_email_set_emails_read_back'
+                ] * len(ids) + ['rpc_email_unread_num_changed', 'end'])
+
     async def test_full_lifecycle_with_level_seal_online_push_and_restart(self):
         raw_id = await self.create_offline_character(0)
         reward = {
@@ -809,6 +886,27 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
         self.assertEqual((await self.get_row(raw_id, eid_equip))['is_claimed'], 0)
         self.assertEqual(player.actor.properties.snapshot_root('base', View.STORE).get('gold', 0),
                          gold_before_eq)
+
+    async def test_multi_claim_reports_prior_success_on_storage_error(self):
+        c, player, raw_id = await self.login(0)
+        ids = [await mail.send_mail(self.server, raw_id, title='附件', content='铜钱',
+                                    reward={'tokens': [(3, 50)]}) for _ in range(2)]
+        claim = mail.claim_reward
+
+        async def fail_second(world, owner, etype, eid, **kwargs):
+            if eid == ids[1]:
+                raise sqlite3.OperationalError()
+            return await claim(world, owner, etype, eid, **kwargs)
+
+        before = c.properties['base'].get('gold', 0)
+        with patch.object(mail, 'claim_reward', fail_second):
+            await mail.handle_claim_multi(player.session, 'rpc_email_receive_multi_emails_reward', [3, ids])
+        await self.settle(c)
+        replies = self.drain_named(c, 'rpc_email_receive_email_reward_back')
+        self.assertEqual([(code, text(eid)) for code, _, eid in replies],
+                         [(0, ids[0]), (mail.ERR_EMAIL_RECEIVE_REWARD_FAILED, ids[1])])
+        self.assertEqual(c.properties['base']['gold'], before + 50)
+        self.assertEqual((await self.get_row(raw_id, ids[1]))['is_claimed'], 0)
 
     async def test_multi_claim_stops_at_middle_full_bag_keeping_prior_claims(self):
         raw_id = await self.create_offline_character(3)
