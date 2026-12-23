@@ -24,7 +24,9 @@ from hjyy.config import Config, ROOT
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import Method, Registry
+from hjyy.gateway.dispatcher import dispatch
 from hjyy.protocol.rpc_index import calculate_rpc_index
+from hjyy.transport.framing import PASSTHROUGH
 from hjyy.services import (
     chapter_rules, diamonds, equipment, equip_gems, equip_growth as growth_pack, equip_refine as refine,
     equip_upgrade as enhance, growth,
@@ -167,8 +169,7 @@ class PureGrowth(unittest.TestCase):
         inherit = snapshot.by_name['rpc_inherit_equip']
         self.assertIsInstance(inherit, Method)
         self.assertEqual(inherit.signatures, {(8, 0), (12, 1)})
-        self.assertIs(type(inherit.keywords), tuple)
-        self.assertEqual(inherit.keywords, ())
+        self.assertEqual(inherit.wire_signatures, ((8, ()), (12, ('callback_id',))))
         evidence = catalog.get(RPC_INDICES['rpc_inherit_equip'])
         self.assertEqual(inherit.signatures, set(evidence.sampled_arities))
         for name in ('rpc_upgrade_equip', 'rpc_compound_equip', 'rpc_upstage_equip'):
@@ -246,6 +247,26 @@ class PureGrowth(unittest.TestCase):
         equipment.validate(state, self.tw)
 
     # -- 1. Inherit --------------------------------------------------------
+
+    def test_pickup_bound_equipment_cannot_be_unbound_in_bag_or_worn(self):
+        state = self.fresh()
+        key = self.grant(state, 101113)
+        self.assertEqual(self.tw.get('equips', 101113)['bind_type'], 2)
+        for root in (BAG, WORN):
+            with self.subTest(root=root):
+                if root == WORN:
+                    equipment.move(state, self.tw, key, remove=False)
+                equipment.validate(state, self.tw)
+                state[root][key]['bind'] = 0
+                with self.assertRaisesRegex(FieldError, 'invalid_bind'):
+                    equipment.validate(state, self.tw)
+                state[root][key]['bind'] = 1
+
+        key = self.grant(state, 103117)
+        self.assertEqual(self.tw.get('equips', 103117)['bind_type'], 1)
+        for bind in (0, 1):
+            state[BAG][key]['bind'] = bind
+            equipment.validate(state, self.tw)
 
     def test_inherit_8_and_12_args_power_refine_bind_and_cost(self):
         for argc in (8, 12):
@@ -908,6 +929,20 @@ class WireCallbacks(OfflineTest):
 
         await self.world_mutate(guid, op)
 
+    async def test_dispatch_rejects_mismatched_inherit_signatures(self):
+        async with self.client() as c:
+            guid, _ = await self.create_player(c)
+            session = self.world.players[guid].session
+            msg = pb.AreaMessage(
+                type=pb.AreaMessage.MT_CLIENT_GAME, id=c.entity.id, guid=guid,
+                method=pb.Md5OrIndex(index=RPC_INDICES['rpc_inherit_equip']))
+            for count, kwargs in ((8, {'callback_id': 77}), (12, {}), (12, {'other': 77}),
+                                  (12, {'callback_id': 77, 'other': 1}), (13, {})):
+                with self.subTest(count=count, kwargs=kwargs):
+                    msg.param.CopyFrom(prop(dict(kwargs, __args=[0] * count)))
+                    with self.assertRaisesRegex(ValueError, 'Unexpected RPC signature'):
+                        await dispatch(session, PASSTHROUGH, game_frame(9, msg)[6:])
+
     async def test_wire_callbacks_8_12_args_compound_minus_one_and_relogin(self):
         inherit_wire = 'b64inherit00012345'
         async with self.client() as c:
@@ -945,20 +980,7 @@ class WireCallbacks(OfflineTest):
             self.assertIn(('rpc_inherit_equip_back', [112026, 0, inherit8.encode()]), replies8)
             self.assertFalse(any(n == 'rpc_helper_from_server' for n, _ in replies8), replies8)
 
-            # 3) 12-pos without callback kwarg still works (12, 0 handled gracefully).
-            k_src3 = await self.add_equip(c, 101113)
-            await self.add_goods(c, 302001, 5)
-            await self.world_mutate(
-                guid, lambda state: enhance.enhance(state, self.tw, k_src3.encode(), 302001, 1))
-            inherit_nokw = 'noKwCallback0012'
-            replies_nokw = await self.roundtrip_rpc(c, 'rpc_inherit_equip', [
-                k_src3.encode(), k_dst.encode(), True, False, False,
-                False, False, 0, 0, [], [], inherit_nokw,
-            ])
-            self.assertIn(('rpc_inherit_equip_back', [112026, 0, inherit_nokw.encode()]), replies_nokw)
-            self.assertFalse(any(n == 'rpc_helper_from_server' for n, _ in replies_nokw), replies_nokw)
-
-            # 4) Inherit failure callback (action 112027, err, r=0).
+            # 3) Inherit failure callback (action 112027, err, r=0).
             fail_replies = await self.roundtrip_rpc(c, 'rpc_inherit_equip', [
                 k_dst.encode(), k_dst.encode(), True, False, False,
                 False, False, 0, 0, [], [], 'failcb0000000001',
@@ -968,7 +990,7 @@ class WireCallbacks(OfflineTest):
             self.assertEqual(helper_fail, [[88, {
                 'r': 0, 'err': 112024, 'inherit_id': b'failcb0000000001'}]])
 
-            # 5) Upgrade over wire: e_ID echoed, 101115 -> 101116.
+            # 4) Upgrade over wire: e_ID echoed, 101115 -> 101116.
             k_up = await self.add_equip(c, 101115)
             await self.add_goods(c, 309003, 5)
             up_replies = await self.roundtrip_rpc(c, 'rpc_upgrade_equip', [k_up.encode()])
@@ -979,7 +1001,7 @@ class WireCallbacks(OfflineTest):
             bad_up = await self.roundtrip_rpc(c, 'rpc_upgrade_equip', [k_bad.encode()])
             self.assertIn(('rpc_upgrade_equip_back', [112027, 112011, k_bad.encode()]), bad_up)
 
-            # 6) Compound over wire: success (112026, 0, e_No), failure (112027, err, -1).
+            # 5) Compound over wire: success (112026, 0, e_No), failure (112027, err, -1).
             r_comp = self.tw.get('equips', 103117)
             await self.add_goods(c, r_comp['compound_material_no'], r_comp['compound_material_amount'])
             await self.add_goods(c, r_comp['compound_paper_no'], r_comp['compound_paper_amount'])
@@ -988,7 +1010,7 @@ class WireCallbacks(OfflineTest):
             comp_fail = await self.roundtrip_rpc(c, 'rpc_compound_equip', [103217])
             self.assertIn(('rpc_compound_equip_back', [112027, 112011, -1]), comp_fail)
 
-            # 7) Upstage over wire: 2-tuple reply only, product 103117 has upstep_mode 12.
+            # 6) Upstage over wire: 2-tuple reply only, product 103117 has upstep_mode 12.
             stage_row = self.tw.get('equip_stage', 12 * 100 + 2)
             for no, amount in zip(stage_row['cost_stuff_no_list'], stage_row['cost_stuff_num_list']):
                 await self.add_goods(c, no, amount)

@@ -114,6 +114,8 @@ def validate(state, tw):
             # Equip.set_bind:185 leaves bind_type==1 gear unbound until a bound
             # source/material marks it; set_bind never unbinds a bound item.
             _require(type(item.get('bind')) is int and item['bind'] in (0, 1), 'invalid_bind')
+            if row['bind_type'] == 2:
+                _require(item['bind'] == 1, 'invalid_bind')
             expected['bind'] = item['bind']
             # Equip.stage (property_define/avatar/equips.py:40) defaults to 1.
             if 'stage' in item:

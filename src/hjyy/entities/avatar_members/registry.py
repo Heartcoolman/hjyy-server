@@ -53,10 +53,23 @@ class Method:
     arity: tuple[int, ...]
     requires: str = 'world'
     keywords: tuple[str, ...] = ()
+    alternatives: tuple[tuple[int, tuple[str, ...]], ...] = ()
+
+    @property
+    def wire_signatures(self):
+        return tuple((n, self.keywords) for n in self.arity) + self.alternatives
 
     @property
     def signatures(self):
-        return {(n, len(self.keywords)) for n in self.arity}
+        return {(n, len(keys)) for n, keys in self.wire_signatures}
+
+    def match_keywords(self, count, kwargs):
+        # The wire dictionary may arrive in any order. The handler receives
+        # keyword values in the order declared by the matching signature.
+        for n, keys in self.wire_signatures:
+            if n == count and kwargs.keys() == set(keys):
+                return keys
+        raise ValueError('Unexpected RPC signature')
 
     def enabled(self, *, world, travel, simulator, catalog=False):
         return self.requires == 'base' or world and (
@@ -90,14 +103,20 @@ def _read(path, name):
         if type(key) is not str or not _METHOD.fullmatch(key) or not isinstance(method, Method):
             raise ValueError('Invalid member declaration')
         if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog', 'personal')
-                or type(method.keywords) is not tuple
-                or not all(type(k) is str and _METHOD.fullmatch(k) for k in method.keywords)
-                or len(set(method.keywords)) != len(method.keywords)
                 or type(method.arity) is not tuple or not method.arity
-                or not all(type(n) is int and 0 <= n <= 64 for n in method.arity)
-                or len(set(method.arity)) != len(method.arity)
+                or type(method.alternatives) is not tuple
                 or not iscoroutinefunction(method.handler)):
             raise ValueError('Invalid member signature')
+        seen = set()
+        for shape in method.wire_signatures:
+            if type(shape) is not tuple or len(shape) != 2:
+                raise ValueError('Invalid member signature')
+            n, keys = shape
+            if (type(n) is not int or not 0 <= n <= 64 or type(keys) is not tuple
+                    or not all(type(k) is str and _METHOD.fullmatch(k) for k in keys)
+                    or len(set(keys)) != len(keys) or (n, frozenset(keys)) in seen):
+                raise ValueError('Invalid member signature')
+            seen.add((n, frozenset(keys)))
         try:
             signature(method.handler).bind(None, key, ())
         except TypeError as exc:
@@ -109,8 +128,8 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
     methods, indices = {}, {}
     for owner, routes in modules.items():
         for key, (gate, count) in _RESERVED.get(owner, {}).items():
-            if (key not in routes or routes[key].keywords
-                    or (routes[key].requires, routes[key].arity) != (gate, (count,))):
+            if (key not in routes or routes[key].requires != gate
+                    or routes[key].wire_signatures != ((count, ()),)):
                 raise ValueError('Missing or incompatible core method')
         for name, method in routes.items():
             index = rpc_index.calculate_rpc_index(name)

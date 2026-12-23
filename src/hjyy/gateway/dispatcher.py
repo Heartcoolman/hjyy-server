@@ -70,7 +70,6 @@ async def dispatch(session, method, payload):
                                                   catalog=session.app.config.catalog_items):
         session.unknown('entity', index, len(body), name or lookup(index), args, kwargs)
         return
-    keys = member.keywords if member else ()
     # SkillService:486 and SelectTargetService:301,313 use avatar.rpc_helper
     # without a callback. NetCallHelper:12,15,33-38 still appends its
     # initial or reset marker. Never discard unrelated keyword arguments.
@@ -78,9 +77,14 @@ async def dispatch(session, method, payload):
             and type(kwargs.get('callback_id')) is int
             and kwargs['callback_id'] in (1, -1)):
         del kwargs['callback_id']
-    if kwargs.keys() != set(keys) or (msg.method.md5 and msg.method.md5 != name.encode()):
+    if msg.method.md5 and msg.method.md5 != name.encode():
         raise ValueError('Unexpected RPC signature')
-    rpc_router.validate_arity(name, args, members=members)
+    if member:
+        keys = member.match_keywords(len(args), kwargs)
+    else:
+        if kwargs:
+            raise ValueError('Unexpected RPC signature')
+        rpc_router.validate_arity(name, args, members=members)
     session.log('protocol', event='receive', rpc_name=name, payload_size=len(body))
     if name == 'space_sync_not_download':
         # Missing resources can cancel a pending visit. Never start a download.

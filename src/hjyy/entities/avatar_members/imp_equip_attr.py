@@ -1,5 +1,4 @@
 """Owner-only TW equipment operations, committed before the client callback."""
-import sys
 import time
 from uuid import uuid4
 
@@ -12,53 +11,6 @@ from hjyy.sync.schema import View
 from .registry import Method
 
 _GROWTH_NAMES = ('rpc_inherit_equip', 'rpc_upgrade_equip', 'rpc_compound_equip', 'rpc_upstage_equip')
-
-
-class _InheritMethod(Method):
-    """rpc_inherit_equip has two wire shapes (rpc_catalog_full.json index 1375347618).
-
-    EquipAttrService.inherit_equip:582 calls ``avatar.server.rpc_inherit_equip``
-    with 8 positional args and no kwargs (8, 0). EquipInherit:947 and
-    AutoInheritDialog:184 go through NetCallHelper.call_server:30, which attaches
-    ``callback_id`` as the only kwarg (12, 1).
-
-    gateway/dispatcher.py checks ``kwargs.keys() != set(keys)`` against
-    ``member.keywords`` and extends ``args`` with ``kwargs[key]`` for each key.
-    Reporting ``('callback_id',)`` only while inside ``dispatch`` with exactly
-    ``{'callback_id'}`` lets both shapes pass and delivers 8 or 9 args (8+kw /
-    12+kw) to ``operate``. ``signatures`` stays pinned to the catalog arities.
-    """
-
-    @property
-    def keywords(self):
-        frame = sys._getframe(1)
-        code = frame.f_code
-        if code.co_name == 'dispatch' and code.co_filename.endswith('gateway/dispatcher.py'):
-            kwargs = frame.f_locals.get('kwargs')
-            if isinstance(kwargs, dict) and set(kwargs) == {'callback_id'}:
-                return ('callback_id',)
-        return ()
-
-    @keywords.setter
-    def keywords(self, value):
-        pass
-
-    @property
-    def signatures(self):
-        return {(8, 0), (12, 1)}
-
-
-def _inherit_args(args):
-    """Return (service_args, callback_id). callback_id is None for direct 8-pos calls."""
-    if len(args) == 8:
-        return args, None
-    if len(args) == 9:
-        return args[:8], args[8]
-    if len(args) == 12:
-        return args, None
-    if len(args) == 13:
-        return args[:12], args[12]
-    return (), None
 
 
 async def operate(session, name, args):
@@ -89,12 +41,14 @@ async def operate(session, name, args):
                                           quick=name == 'rpc_quick_sym_diamond')
             extra = (info,)
         elif name == 'rpc_inherit_equip':
-            params, inherit_callback = _inherit_args(args)
-            raw_id = params[-1] if params else b''
+            params = args
+            if len(args) == 13:
+                params, inherit_callback = args[:-1], args[-1]
+            raw_id = params[-1]
             if isinstance(raw_id, (str, bytes)):
                 inherit_id_wire = raw_id
             extra = (inherit_id_wire,)
-            err = equip_growth.inherit(draft, world.tw, *params) if params else equip_growth.INVALID
+            err = equip_growth.inherit(draft, world.tw, *params)
         elif name == 'rpc_upgrade_equip':
             err = equip_growth.upgrade(draft, world.tw, *args) if len(args) == 1 else upgrade.INVALID
             raw_id = args[0] if args else b''
@@ -159,4 +113,7 @@ ROUTES = {name: Method(operate, (arity,), 'catalog') for name, arity in (
     ('rpc_sym_diamond', 3), ('rpc_quick_sym_diamond', 4),
     ('rpc_upgrade_equip', 1), ('rpc_compound_equip', 1), ('rpc_upstage_equip', 1),
 )}
-ROUTES['rpc_inherit_equip'] = _InheritMethod(operate, (8, 12), 'catalog', ('callback_id',))
+# EquipAttrService.inherit_equip:588 calls directly. EquipInherit:1001 and
+# AutoInheritDialog:206 use NetCallHelper.call_server with a callback.
+ROUTES['rpc_inherit_equip'] = Method(
+    operate, (8,), 'catalog', alternatives=((12, ('callback_id',)),))
