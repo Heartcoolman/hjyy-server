@@ -4320,6 +4320,35 @@
         "sha256": "6f72dd99aed42f9c864de3432868699f190c68ecc18c430f12c1d7138f973913",
         "file_sha256": "99bc30de6c8494b2c4e20745732dd0d3d26643a6b1ab85a2977888e8b722494b"
       }
+    },
+    "tw-typed-p5-rewards": {
+      "reward_group_limit": {
+        "source_ref": "HD/bin_table/index55#6",
+        "key_type": "int",
+        "row_count": 2793,
+        "col_count": 9,
+        "bytes": 360473,
+        "sha256": "b6ecfd4d086b826fa320acf1cef541b8b43ae1fb5d73e6c8ce2627c23b2aff9a",
+        "file_sha256": "d66d9f8c185d4415bb302d96144e5684d3c5845c098ed5f7e60319501aadc0fe"
+      },
+      "reward_no_group": {
+        "source_ref": "HD/bin_table/index92#18",
+        "key_type": "int",
+        "row_count": 4615,
+        "col_count": 2,
+        "bytes": 345883,
+        "sha256": "7e5be7879d5dbcfb9dceba1d9e05baabccb37a7058ea8ee5661b1793f6ffde0a",
+        "file_sha256": "f25e316276c5c22989e2e916cc8f1d16ef97e99539c9d3427b3b3266f283e208"
+      },
+      "zongmen_miji_mapping": {
+        "source_ref": "HD/bin_table/index35#44",
+        "key_type": "int",
+        "row_count": 37,
+        "col_count": 2,
+        "bytes": 3479,
+        "sha256": "3458ac2d22d18cf08a400fc38f191713ce364a134ed02645cf4ab75432e4670b",
+        "file_sha256": "145aa81ce67ef9ef2a2cd7f63eae203fafedb511832c0246819a034552d77a1d"
+      }
     }
   }
 }

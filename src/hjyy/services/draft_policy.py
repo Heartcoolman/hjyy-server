@@ -1,0 +1,55 @@
+"""SERVER_DRAFT_POLICY: tunable private-server rules, never archive data.
+
+Only rules the TW 63.1.1.79 archive does not contain live here. They are read
+from config/draft_rewards.json, kept apart from every locked table.
+
+- monster_kill: an ordinary open-world monster whose monsters row has no
+  related_drop_num gives level * exp_per_level and level * gold_per_level,
+  at most daily_limit kills per character and game day. enabled false: nothing.
+- signin.retroactive_reset: 'month' clears retroactive_count on a new calendar
+  month; 'never' keeps it.
+- lunjian.disconnect: 'void' records no result; 'forfeit' makes the absent side
+  lose and the other win with the archived score formula.
+- guild_sit.cultivation_per_tick: cultivation per 打坐 reward tick (formula not
+  archived).
+"""
+from functools import lru_cache
+import json
+from types import MappingProxyType
+
+from hjyy.config import ROOT
+from .tables import TableError, unique
+
+PATH = ROOT / 'config/draft_rewards.json'
+_SECTIONS = {
+    'monster_kill': {'enabled': bool, 'exp_per_level': int, 'gold_per_level': int, 'daily_limit': int},
+    'signin': {'retroactive_reset': ('month', 'never')},
+    'lunjian': {'disconnect': ('void', 'forfeit')},
+    'guild_sit': {'cultivation_per_tick': int},
+}
+
+
+def parse(document):
+    """Validated read-only sections, or TableError."""
+    if type(document) is not dict or document.get('policy') != 'SERVER_DRAFT_POLICY':
+        raise TableError('draft_rewards', reason='not_a_draft_policy')
+    if set(document) != {'policy', 'note', *_SECTIONS}:
+        raise TableError('draft_rewards', reason='unknown_section')
+    result = {}
+    for name, fields in _SECTIONS.items():
+        section = document[name]
+        if type(section) is not dict or set(section) != set(fields):
+            raise TableError('draft_rewards', field=name, reason='unknown_field')
+        for key, kind in fields.items():
+            value = section[key]
+            valid = (value in kind if type(kind) is tuple else
+                     type(value) is kind and (kind is bool or 0 <= value <= 1_000_000))
+            if not valid:
+                raise TableError('draft_rewards', field=f'{name}.{key}', reason='invalid_value')
+        result[name] = MappingProxyType(dict(section))
+    return MappingProxyType(result)
+
+
+@lru_cache(maxsize=1)
+def load():
+    return parse(json.loads(PATH.read_bytes(), object_pairs_hook=unique))
