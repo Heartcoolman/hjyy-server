@@ -1,0 +1,93 @@
+"""TW ordinary 论剑 requests (LunjianService, LunjianResultUI). server-only draft.
+
+Client call sites (TW 63.1.1.79):
+- lunjian_service.py:51 match, :54 remove_match, :57 lunjian_add_wei_bucket,
+  :60 get_reward, :215 _on_confirm_lunjian_add_map, :219 lunjian_add_hangup_time(t).
+- lunjian_result.py:169 (also arena_result_new.py:78, dungeon_leave_back.py:729)
+  lunjian_result_world_entities(pids, entities).
+The server notifications lunjian_do_event and rpc_lunjian_ask_to_* are sent,
+never routed. rpc_lunjian_can_enter_prepare_space belongs to the post season.
+"""
+from hjyy.services import lunjian_match
+from .registry import Method
+
+
+def _player(session):
+    world = session.app.world
+    player = world.players.get(session.entity.guid)
+    if player is None or player.session is not session:
+        return world, None
+    return world, player
+
+
+def _ready(world, player, session):
+    return (world.players.get(session.entity.guid) is player and session.state == 'IN_GAME'
+            and not player.pending)
+
+
+async def _match(world, player, session, args):
+    await lunjian_match.match_locked(world, player)
+
+
+async def _remove(world, player, session, args):
+    await lunjian_match.remove_locked(world, player)
+
+
+async def _wei(world, player, session, args):
+    if not lunjian_match.widen_locked(world, player, 'wei'):
+        session.app.gaps.record('lunjian', 'lunjian_add_wei_bucket', 'not_asked', session=session)
+
+
+async def _map(world, player, session, args):
+    if not lunjian_match.widen_locked(world, player, 'map'):
+        session.app.gaps.record('lunjian', 'lunjian_add_map_bucket', 'not_asked', session=session)
+
+
+async def _reward(world, player, session, args):
+    await lunjian_match.reward_locked(world, player)
+
+
+async def _hangup(world, player, session, args):
+    seconds, = args
+    if type(seconds) is not int or seconds < 0:
+        session.app.gaps.record('lunjian', 'lunjian_add_hangup_time', 'invalid_request',
+                                session=session)
+        return
+    # rules.GAPS['hangup_penalty']: a_times/b_times/down_rate are not applied.
+    session.log('protocol', event='lunjian_hangup', seconds=seconds)
+    session.app.gaps.record('lunjian', 'lunjian_add_hangup_time', 'penalty_unverified',
+                            session=session)
+
+
+async def _entities(world, player, session, args):
+    # A client display report. It is never a winner, a loser or a settlement.
+    session.app.gaps.record('lunjian', 'lunjian_result_world_entities', 'display_only',
+                            session=session)
+
+
+_REQUESTS = {
+    'lunjian_match': (0, _match),
+    'lunjian_remove_match': (0, _remove),
+    'lunjian_add_wei_bucket': (0, _wei),
+    'lunjian_add_map_bucket': (0, _map),
+    'lunjian_reward': (0, _reward),
+    'lunjian_add_hangup_time': (1, _hangup),
+    'lunjian_result_world_entities': (2, _entities),
+}
+
+
+async def request(session, name, args):
+    world, player = _player(session)
+    if player is None:
+        return
+    arity, operation = _REQUESTS[name]
+    if len(args) != arity:
+        session.app.gaps.record('lunjian', name, 'invalid_request', session=session)
+        return
+    async with player.lock:
+        if not _ready(world, player, session):
+            return
+        await operation(world, player, session, args)
+
+
+ROUTES = {name: Method(request, (arity,), 'catalog') for name, (arity, _) in _REQUESTS.items()}
