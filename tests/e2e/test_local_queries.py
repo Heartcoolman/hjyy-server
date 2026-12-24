@@ -63,6 +63,15 @@ class LocalQueries(WorldCase):
             self.assertEqual(revision, player.actor.properties.revision)
             self.assertFalse(player.session.unknown_counts)
 
+    async def test_task_message_board_is_empty_and_checks_key(self):
+        await self.start()
+        async with self.client() as c:
+            await self.enter(c)
+            for key, err in ((b'fenzhi_task6020', 0), (b'fenzhi_taskx', 109097), (b'', 109097)):
+                info = await self.request(c, 'message_board_get_msg', key)
+                data = dict(message_key=key, msg_data=[]) if not err else {}
+                self.assertEqual(info['rpc_message_board_event'], [dict(event=2, errcode=err, data=data)])
+
     async def test_private_telemetry_and_timing_echo(self):
         await self.start()
         async with self.client() as c:

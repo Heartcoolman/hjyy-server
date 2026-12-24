@@ -41,6 +41,14 @@ async def local(session, name, args):
         await session.reply('home2022_do_event', 2038, 0, dict(estate_id=''))
     elif name == 'rpc_guild_home_world_stop_offline_work':
         await session.reply('rpc_guild_home_world_stop_offline_work_back', 0, name + '_back', {})
+    elif name == 'message_board_get_msg':
+        key, = args
+        prefix = b'fenzhi_task'
+        valid = (type(key) is bytes and key.startswith(prefix)
+                 and len(key) <= len(prefix) + 10 and key[len(prefix):].isdigit())
+        data = dict(message_key=key, msg_data=[]) if valid else {}
+        await session.reply('rpc_message_board_event',
+                            dict(event=2, errcode=0 if valid else NOT_OPEN, data=data))
     elif name == 'npc_find_all_collections':
         await session.reply('rpc_npc_collect_do_event', dict(event=6, npc_no=0,
                             data=dict(local={}, database={})))
@@ -103,7 +111,7 @@ ROUTES = {name: Method(read, (0,), 'catalog') for name in READS}
 ROUTES.update({name: Method(local, arity, 'catalog') for name, arity in {
     'rpc_get_next_guild_competition_info': (1,), 'big_home_get_sale_info': (0, 1),
     'big_home_get_lottery_status': (0,), 'rpc_guild_home_world_stop_offline_work': (0,),
-    'npc_find_all_collections': (0,), 'world_event_query_curr_stage_progress': (0,),
+    'message_board_get_msg': (1,), 'npc_find_all_collections': (0,), 'world_event_query_curr_stage_progress': (0,),
     'rpc_formation_get_all_benefit_event': (2,), 'weather_get_all_spaces_data': (0, 1),
     'radio_attention_fetch_rooms': (0,), 'radio_get_room_info': (0,),
     'rpc_get_privateparam': (1,), 'rpc_yigui_fetch_friend_event': (0,),
