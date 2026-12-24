@@ -222,6 +222,23 @@ async def report(world, player, args, now):
             or data[0] != cast.row['id']):
         return 'unmatched_hit'
     point = _point(world.tw, cast, data[1])
+    # HD skill_cues[(4102, 1003/1009)] emits 210101, unlike skill.hitpoint.
+    # skill_helper.py:565–573 preserves the original key even on a local fallback.
+    if (not point and cast.main == 4101 and cast.row['id'] == 4102
+            and cast.row.get('mode') == 'drop' and cast.row.get('start') == cast.main
+            and cast.row.get('school') == 4):
+        if type(data[4]) is not list or type(data[5]) is not bytes:
+            return 'invalid_hit_target'
+        matches = data[1] == b'4102_1_210101'
+        player.session.log('protocol', event='drop_landing_cue', skill=4102,
+                           matches_animation=matches, target_count=len(data[4]),
+                           empty_selection=not data[5])
+        if not matches or 210101 in cast.points:
+            return 'invalid_hit_point'
+        if data[4] or data[5]:
+            return 'missing_drop_hit_definition'
+        cast.points.add(210101)
+        return
     if not point or point['hit_point'] in cast.points:
         return 'invalid_hit_point'
     targets = _targets(world, player, cast, point, data[4], data[5])

@@ -10,6 +10,9 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'anqi_data': ('other_avatar/anqi.AnqiProp',),
+    'interactcom': ('other_avatar/interactcom.Interactcom',),
+    'damage_stat_data': ('avatar/damage_stat.DamageStat',),
     'chamber_data': ('avatar/chamber.ChamberProp',),
     'gameplay_opening': ('avatar/gameplay_opening.GameplayOpening',),
     'combat': ('other_avatar/combat.CombatProp', 'avatar/combat.CombatProp'),
