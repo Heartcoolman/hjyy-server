@@ -202,6 +202,7 @@ class Xingdang(CoachHelpers):
             self.assertEqual((state['new_identity'], state['history_new_identity'],
                               state['version_two_switch_times'], state['new_identity_change_cd'],
                               state['new_identity_jingli']), (2, [2], 1, 0, 700))
+            self.assertEqual((state['grave_robber_level'], state['new_identity_level']), (1, 0))
             replies = await self.request(client, 'identity_get_all_count')
             [event] = replies['identity_do_event']
             self.assertEqual((event['event'], event['errcode']), (8, 1))

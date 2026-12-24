@@ -15,7 +15,8 @@ Client evidence:
 
 Inference (not in the archive): text_msg[152116] "每周只能切换一次" is applied to
 paid switches as a cooldown ending at next Monday 05:00; start_jingli is set on
-the first join only; every confirmed choice counts in version_two_switch_times.
+the first join only; every confirmed choice counts in version_two_switch_times;
+each 行当 starts at level 1 (new_identity_attr["1_1"].exp is 0).
 Gaps: per-行当 levels, skills, 绝活 production and energy recovery.
 """
 from datetime import datetime, time, timedelta
@@ -31,6 +32,8 @@ HAS_IDENTITY, NOT_ENOUGH_LEVEL = 136170, 136173
 IN_CD, TYPE_INVALID, LACK_MONEY, LACK_STUFF = 152205, 152206, 152207, 152208
 FREE, MONEY, DOCUMENT = 0, 1, 2
 SILVER = 2
+# identity.py property of each 行当's own level.
+LEVEL_FIELDS = {1: 'new_identity_level', 2: 'grave_robber_level', 3: 'trader_level', 4: 'haoxia_level'}
 
 
 def next_week(tw, now):
@@ -43,6 +46,12 @@ def next_week(tw, now):
 def expire(state, now):
     if state['new_identity_change_cd'] and now >= state['new_identity_change_cd']:
         state['new_identity_change_cd'] = 0
+
+
+def ensure_level(state):
+    field = LEVEL_FIELDS.get(state['new_identity'])
+    if field and not state[field]:
+        state[field] = 1
 
 
 def switch_type(state, identity):
@@ -81,6 +90,7 @@ def confirm(data, tw, identity, kind, now):
         if not _consume(data, number, count):
             return LACK_STUFF
     state['new_identity'] = identity
+    ensure_level(state)
     if identity not in state['history_new_identity']:
         state['history_new_identity'].append(identity)
     state['version_two_switch_times'] += 1

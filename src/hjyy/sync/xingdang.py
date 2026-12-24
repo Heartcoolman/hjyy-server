@@ -27,6 +27,12 @@ ROOTS = {
         'new_identity_change_cd': _INT,
         'new_identity_jingli': _INT,
         'jingli_last_check_ts': _INT,
+        # identity_advanced_main reads new_identity_attr["{identity}_{level}"];
+        # the client default 0 has no row, so a joined 行当 starts at level 1.
+        'new_identity_level': _INT,
+        'grave_robber_level': _INT,
+        'trader_level': _INT,
+        'haoxia_level': _INT,
     }),
     FUYUAN: Rule(dict, SYNC, children={
         'npcs': Rule(dict, SYNC, keys=(int,), item=_INT),
@@ -39,7 +45,8 @@ ROOTS = {
 
 _EMPTY = {
     IDENTITY: dict(new_identity=0, history_new_identity=[], version_two_switch_times=0,
-                   new_identity_change_cd=0, new_identity_jingli=0, jingli_last_check_ts=0),
+                   new_identity_change_cd=0, new_identity_jingli=0, jingli_last_check_ts=0,
+                   new_identity_level=0, grave_robber_level=0, trader_level=0, haoxia_level=0),
     FUYUAN: dict(npcs={}, divine_count=0, last_divine=-1, today_divine=-1, ts_refresh=0),
 }
 
@@ -53,4 +60,5 @@ def initialize(data, tw, now=None):
             current.setdefault(key, type(value)() if type(value) in (dict, list) else value)
     now = time.time() if now is None else now
     new_identity.expire(data[IDENTITY], now)
+    new_identity.ensure_level(data[IDENTITY])
     fuyuan.refresh(data, tw, now)
