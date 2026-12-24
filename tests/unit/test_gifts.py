@@ -121,12 +121,22 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
                                                                          'auctions': []}}])])
         self.assertEqual(await game.call('hongbao_get_current_visible'),
                          [('hongbao_do_event', [{'event': 5, 'errcode': 0, 'data': {}}])])
-        self.assertEqual(await game.call('silver_bank_refresh'),
-                         [('rpc_silver_bank', [b'refresh', 0, {}])])
-        self.assertEqual(await game.call('jieyuan_fund_refresh'),
-                         [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
-                                                      'errcode': 0, 'data': {}}])])
         self.assertEqual(await game.call('rpc_trader_stock_pull_info'),
                          [('stock_trade_do_event', [2, 6, {}])])
         self.assertEqual(await self.call(game, 'hongbao_refresh_ts'), [])
         self.assertEqual(game.state()['hongbao']['hongbao_refresh_time'], self.now)
+
+    async def test_bag_refresh_does_not_retrigger_empty_fund_redpoint(self):
+        game = self.start()
+        before = game.state()
+        for _ in range(2):
+            self.assertEqual(await game.call('silver_bank_refresh'),
+                             [('rpc_silver_bank', [b'refresh', 0, {}])])
+            # bag_main:398,1343,809–810 starts both requests again on success.
+            self.assertEqual(await game.call('jieyuan_fund_refresh'), [])
+        self.assertEqual(game.state(), before)
+        await game.server_event('fund', lambda state: state['silver_bank_data'].update(
+            open_jieyuan_fund=True))
+        self.assertEqual(await game.call('jieyuan_fund_refresh'),
+                         [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
+                                                      'errcode': 6, 'data': {}}])])

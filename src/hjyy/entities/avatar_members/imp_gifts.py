@@ -104,13 +104,17 @@ async def query(session, name, args):
             if name == 'silver_bank_refresh':
                 code = gifts.FORBIDDEN if bank['principal'] or bank['interest'] else 0
                 reply = 'rpc_silver_bank', 'refresh', code, {}
+            elif bank['open_jieyuan_fund'] or bank['principal_jy'] or bank['interest_jy']:
+                reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': gifts.FORBIDDEN,
+                                                  'data': {}}
             else:
-                active = bank['open_jieyuan_fund'] or bank['principal_jy'] or bank['interest_jy']
-                code = gifts.FORBIDDEN if active else 0
-                reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': code, 'data': {}}
+                # bag_main:398,1343 reissues both queries on a fund success.
+                # An unopened empty fund only needs the owner's properties.
+                reply = None
         async with movement_delivery(session):
             await session.app.world.flush_owner(player)
-            await session.reply(*reply)
+            if reply is not None:
+                await session.reply(*reply)
 
 
 ROUTES = {

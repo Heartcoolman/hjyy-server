@@ -14,7 +14,7 @@
   按这一事件的午夜界点结算，时区沿用本服 UTC+8。:44–54 读取 refresh_config[1] 的 05:00 发另一事件 E_DAY_CHANGE_REFRESH。
   online_award_id 对应 rewards 6001–6005，含子奖励 55199。用现有日常发奖事务。online_gift_service:63–121 回 rpc_online_gift(fetch 或 refresh,err,{})。
 * bank/silver_bank_service:15–57、jieyuan/jieyuan_fund_service:21–47,135 和 imp_bank:14 都读 silver_bank_data。
-  仅刷新本地空账户显示。前者回 rpc_silver_bank(refresh,err,{})，后者回 rpc_jieyuan_fund_back 的 event、errcode、data 字典。
+  仅刷新本地空账户显示。前者回 rpc_silver_bank(refresh,err,{})。已开户或有余额的侠缘基金仍用 rpc_jieyuan_fund_back 回未开放。
   利息结算、存取、侠缘开户均未开放。xingshang/daheng_business_service:28,45,134 的股票事件为 trader_consts:81 的 2。
   缺行情服务，按 imp_daheng_business:14 和 errcode:27、text_msg[6] 回未开放。
 * auction_consts:18,52–59 与 auction_service:84–93,125,220 读事件 3 的 data.flag 和 auctions。
@@ -24,3 +24,9 @@
   当前 MentorProp 未找到该字段，不补造。拍卖、发抢红包未开放。
 - 离线安卓独立副本 verified。daily-gifts.png、daily-first.png 和 bag-check.png 可见一次领取初中高三种免费江湖礼，刷新间隔为 1、3、7 天，背包各一个。wardrobe.png 为钱庄，steps-play/protocol.jsonl 记录钱庄与侠缘账户查询。未验证开箱或实际存取。
 - 10 分钟在线礼包 verified。三次复制同一安卓副本继续登录，自然累计 10 分钟。online-ready.png、online-received.png、online-bag.png 以及 plans-play/protocol.jsonl 记录按钮可领、回执和背包材料 ×10。后续档次待实测。
+
+## 侠缘空账户重复刷新（server-only draft）
+
+- 实体手机 `phone-play/market/before-protocol.jsonl` 两次会话各 271、614 轮。第 178–185 行可见两次钱庄及侠缘请求和回包。每次侠缘回包到下次钱庄请求的间隔中位数分别约 78、80 毫秒。
+- 台服 `jieyuan_fund_service.py:96–103,135–141` 仅在成功时派发 E_JIEYUAN_FUND_REFRESH。`bag_new/bag_main.py:398,1341–1343,808–813` 收到该事件后重发两条请求，再读属性判断红点。
+- `bag_new/money_shop.py:166–170,217–229,231–267,379–383` 从属性读钱庄数据并检查侠缘开放状态。离线兼容处理为未开户且本金、利息均为空时仅同步已有属性，不派发侠缘成功事件。银钱庄回包不变。待复测打开背包并切换钱庄时的请求次数。
