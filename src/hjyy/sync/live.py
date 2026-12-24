@@ -280,8 +280,9 @@ CATALOG = replace(LIVE, children={
             dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP))),
     }),
     item_settings.DATA: Rule(dict, PRIVATE | KEEP, children={
-        key: Rule(kind, PRIVATE | KEEP) for group in item_settings.FIELDS.values()
-        for key, kind in zip(group, item_settings.TYPES, strict=True)
+        **{key: Rule(kind, PRIVATE | KEEP) for group in item_settings.FIELDS.values()
+           for key, kind in zip(group, item_settings.TYPES, strict=True)},
+        'saved_run_mode': Rule(int, PRIVATE | KEEP | Flag.SOUL_NEED),
     }),
     'attr': growth.PUBLIC_ATTRS,
     'guides': guides.GUIDES,
@@ -388,11 +389,14 @@ def validate_live(data, schema=LIVE):
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team', 'title',
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
-                'secret_book', 'secret_book_stuffs_data',
+                'secret_book', 'secret_book_stuffs_data', 'move_data',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS):
             raise FieldError((field,), 'missing_root')
+    for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
+        if data.get(group, {}).get(key, 0) not in (0, 1):
+            raise FieldError((group, key), 'range')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
         if 'wardrobe' in data or not {'dress_views', 'dress_pos', 'has_views'} <= equip.keys():

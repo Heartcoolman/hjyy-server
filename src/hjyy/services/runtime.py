@@ -337,6 +337,8 @@ class World:
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
+                        # MoveProp listeners need an incremental run_mode change on the first tap.
+                        data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())
                         drop = data.setdefault('drop_ascrip_data', {'refresh_ts': 0, 'num_map': {}})
                         drop.setdefault('refresh_ts', daily_reset_ts(time.time()))

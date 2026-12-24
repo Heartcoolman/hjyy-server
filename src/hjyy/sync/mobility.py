@@ -6,6 +6,10 @@ SPEEDS = {name: Rule(float, PUBLIC | KEEP) for name in ('SPD_SLOW', 'SPD_FAST', 
 SPEEDS['FLY_SPD'] = Rule(float, PRIVATE)
 _MOUNT_MAP = PUBLIC | KEEP | Flag.SOUL_NEED | Flag.HOMEWORLD_NEED
 ROOTS = {
+    # avatar/__init__.py:778 limits the MoveProp container to its owner.
+    'move_data': Rule(dict, PRIVATE | KEEP | Flag.SOUL_NEED | Flag.HOMEWORLD_NEED, children={
+        'run_mode': Rule(int, PUBLIC | KEEP | Flag.SOUL_NEED),
+    }),
     'jump': Rule(dict, PUBLIC | KEEP, children={
         **{name: Rule(float, PRIVATE | KEEP) for name in
            ('JP', 'JP_resume_ts', 'JP_resume_speed', 'JP_resume_accelerated_speed')},

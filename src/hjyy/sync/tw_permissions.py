@@ -21,6 +21,7 @@ _GROUPS = {
     'mounts_data': ('other_avatar/equip_views.Mounts',),
     'mount': ('other_avatar/mount.MountProperty', 'avatar/mount.MountProperty'),
     'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
+    'move_data': ('other_avatar/move.MoveProp', 'avatar/move.MoveProp'),
     'player_setting_data': ('avatar/player_setting.PlayerSetting',),
     'team': ('other_avatar/team.TeamProp', 'avatar/team.TeamProp'),
     'zongmen': ('avatar/zongmen.ZongMenProperty',),

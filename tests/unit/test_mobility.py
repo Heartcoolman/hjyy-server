@@ -27,9 +27,9 @@ class Mobility(unittest.TestCase):
         actual = {}
         for path, mod in modules.items():
             if path.endswith(tuple(f'/{owner}/{file}.py' for owner in ('avatar', 'other_avatar')
-                                   for file in ('attr', 'jump', 'mount', 'equip_views'))):
+                                   for file in ('attr', 'jump', 'mount', 'equip_views', 'move'))):
                 for c in mod['classes']:
-                    if c['name'] in ('PlayerAttr', 'JumpAttr', 'MountProperty', 'Mounts'):
+                    if c['name'] in ('PlayerAttr', 'JumpAttr', 'MountProperty', 'Mounts', 'MoveProp'):
                         actual.update({p['name']: p['flag_mask'] for p in c['properties']})
         for rule in [SPEEDS, *(r.children for r in ROOTS.values())]:
             for name, child in rule.items():

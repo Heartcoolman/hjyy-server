@@ -22,3 +22,4 @@
 - `JumpAttr.update_new_jp:610` 的在线耗气和恢复在动作、速率变化、耗尽、回满或退出时结算。退出先按连接结束时刻结算，防止滑翔途中退出免除耗气。此为本地存档策略，离线时间不计入。写入失败时不发布新的动作或坐骑。
 - `RideMainPlayer.can_ride:113–115` 检查场景 fb_riding。临时访问不保存访问地图，断线后仍从原场景登录。本服在返回禁骑场景时把下马、速度还原和气力结算一起写入存档，保留永久坐骑及选择。原场景允许骑乘时沿用原规则。
 - `unlock_consts.ID_RIDE=Button_zuoji`，`unlock_buttons` 与 `unlock_buttons_data[12]` 的按钮等级为 10。`MountService.is_ride_unlocked:188` 还看 15 级以下角色的引导进度。此处只作为界面操作依据。联调可在 15 级使用桃花驹 206043，选陆地槽并进入 2104，74 的 fb_riding 禁止上马。
+- 台服 `main_player.py:252–283,492` 通过 `rpc_run_set_mode_manually(mode)` 手动切换，重置时把 `player_setting_data.saved_run_mode` 传给 `rpc_run_set_mode(mode)`。两者都更新 `move_data.run_mode`（1 快跑，0 慢跑），仅手动操作保存偏好。按 `avatar/__init__.py:778`、`other_avatar/move.py:14`、`avatar/player_setting.py:63` 同步属性，客户端监听 MoveProp 更新，无成功回包。按 `right_side_control_buttons.py:419–445` 和 `scene_info.fb_run` 检查轻功、战斗和场景限制，距离校验不变。

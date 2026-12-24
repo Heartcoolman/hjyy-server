@@ -20,7 +20,7 @@ class ItemSettings(unittest.TestCase):
         verify_permissions(CATALOG)
         self.assertNotIn(settings.DATA, LIVE.children)
         fields = CATALOG.children[settings.DATA].children
-        self.assertEqual(len(fields), 24)
+        self.assertEqual(len(fields), 25)
         source = 'hexm/common/property_define/avatar/player_setting.py'
         props = property_schema()['modules'][source]['classes'][0]['properties']
         expected = {p['name']: p for p in props}
