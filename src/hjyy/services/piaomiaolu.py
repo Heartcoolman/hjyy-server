@@ -31,12 +31,23 @@ Tables
 - Entrance chain: tasks[n].task_entrance_npc_no -> npcs[npc].instance_id -> scene_info.
   Task numbers are not scene numbers (9001..9008 as scenes are a level 109 activity).
 
+Repeat clears
+- text_msg 209767: below level 109 five challenges a week, cleared or not, all
+  pay; from 109 only uncleared stages may be entered, for the first clear.
+  play_index[15].max_in_level is 108 and tag_havenotdone 每周5次.
+- piaomiaolu_main: refresh_right_info:353 compares len(ins_finish_today) with
+  times_week, refresh_btn:92 offers no run for a stage already done this week,
+  and a repeat shows daily_award[stage] (first clear: first_award[stage]).
+- So a repeat pays daily_award once per stage and week, never fragments, and a
+  first clear also uses one of the five.
+
 Choices the archive does not settle (gaps):
 - easy/mid/dif_reward are paid as fragments on each stage's first clear (their sum
   equals the six chip_req).
-- refresh_right_info:353 counts times_week. No verified consumer equates times_day
-  with play_index.daily_max or a repeat payout cap. Do not grant repeats.
-- The week starts Monday 05:00.
+- No client consumer of piaomiaolu_config.times_day: no daily limit is applied.
+- The week starts Monday 05:00 (inference).
+- exp_id curves and buff_reward of the award rows are not paid. Sweeping is not
+  implemented.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -136,6 +147,8 @@ def accept_error(rules, root, level, idx, now):
         return ERR_INS_IS_DURING
     if idx > root['max_ins_avail']:
         return ERR_INS_UNABLE
+    if level > rules.max_level and idx in root['ins_finish_before']:
+        return ERR_LEVEL_LIMIT
     done = set(root['ins_finish_today']) - set(stale_clears(root, now))
     if idx in done or len(done) >= rules.runs_per_week:
         return ERR_NUM_LIMIT
@@ -214,6 +227,10 @@ def owed(rules, state, number, idx, now):
     root, stage = state[ROOT], idx % 100
     if idx not in root['ins_finish_before']:
         return rules.first_rewards[stage], rules.fragments[stage]
+    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
+    if (state['base']['level'] <= rules.max_level and idx not in done
+            and len(done) < rules.runs_per_week):
+        return rules.repeat_rewards[stage], 0
     return None, 0
 
 

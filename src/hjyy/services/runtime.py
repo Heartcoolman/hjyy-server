@@ -103,6 +103,7 @@ class World:
         self.entrance_npcs = {}
         self.monsters = {}
         self.reward_encounters = {}
+        self.reward_tasks = set()
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)

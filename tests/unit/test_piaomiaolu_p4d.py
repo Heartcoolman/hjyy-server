@@ -580,7 +580,7 @@ class Runs(Case):
         self.assertEqual((await self.event(player, 'piaomiaolu_challenge_boss'))['errcode'], 8)
         self.assertEqual((await self.event(player, 'piaomiaolu_exchange_chip'))['errcode'], 8)
 
-    async def test_week_boundary_does_not_authorize_repeat_payouts(self):
+    async def test_a_new_week_pays_one_repeat_award_per_stage_and_no_fragment(self):
         player = await self.character()
         self.world.now = local(2026, 3, 1, 12)                     # Sunday
         for idx in (100, 101, 102):
@@ -593,27 +593,41 @@ class Runs(Case):
         self.assertEqual(set(self.read(player)['ins_finish_before']), {100, 101, 102})
 
         first_clear = dict(self.read(player)['ins_finish_before'])
-        for idx in (100, 101):
+        for idx, row in ((100, 47201), (101, 47202), (102, 47203)):
             before = self.store(player)
             await self.clear(player, idx)
             after = self.store(player)
-            self.assertEqual(after['base']['exp'], before['base']['exp'])
-            self.assertEqual(after[NORMAL_BAG], before[NORMAL_BAG])
+            paid = TW.get('rewards', row)
+            self.assertEqual(after['base']['exp'], before['base']['exp'])   # exp_id curve absent
             for key in ('gold', 'silver'):
-                self.assertEqual(after['base'].get(key), before['base'].get(key))
+                self.assertEqual(after['base'].get(key, 0) - before['base'].get(key, 0), paid[key][0])
+            held = lambda state: sum(item['wrap_count'] for key, item in state[NORMAL_BAG].items()
+                                     if key != 'capacity' and item['No'] == 310001)
+            self.assertEqual(held(after) - held(before), 3)
             self.assertEqual(after[ROOT]['fragment'], 6)
-        before = self.store(player)
-        await self.clear(player, 102)                               # third of the day
-        self.assertEqual(self.store(player)[NORMAL_BAG], before[NORMAL_BAG])
+            self.assertEqual((await self.event(player, 'piaomiaolu_add_ins', idx))['errcode'], 3)
         self.assertEqual(self.read(player)['ins_finish_before'], first_clear)
+        self.assertEqual(set(self.read(player)['ins_finish_today']), {100, 101, 102})
 
-        self.world.now = local(2026, 3, 9, 6)
-        state = self.store(player)
-        state['base']['level'] = 109
+    async def test_repeat_rules_follow_level_and_the_five_weekly_runs(self):
         rules = service.load_rules(TW)
-        self.assertEqual(service.owed(rules, state, 9008, 100, self.world.now), (None, 0))
-        state['base']['level'] = 108
-        self.assertEqual(service.owed(rules, state, 9008, 100, self.world.now), (None, 0))
+        now = local(2026, 3, 9, 6)
+        root = dict(sync.defaults(), ins_finish_before={100: 1}, max_ins_avail=102)
+
+        def state(level, done=()):
+            return {'base': {'level': level},
+                    ROOT: dict(root, ins_finish_today={key: now for key in done})}
+
+        self.assertEqual(service.owed(rules, state(108), 9008, 100, now), (47201, 0))
+        self.assertEqual(service.owed(rules, state(109), 9008, 100, now), (None, 0))
+        self.assertEqual(service.owed(rules, state(108, [100]), 9008, 100, now), (None, 0))
+        self.assertEqual(service.owed(rules, state(108, range(1, 6)), 9008, 100, now), (None, 0))
+        self.assertEqual(service.owed(rules, state(109), 9006, 101, now), (47101, rules.fragments[1]))
+
+        fresh = state(109)[ROOT]
+        self.assertEqual(service.accept_error(rules, fresh, 109, 100, now), service.ERR_LEVEL_LIMIT)
+        self.assertEqual(service.accept_error(rules, fresh, 108, 100, now), service.ERR_OK)
+        self.assertEqual(service.accept_error(rules, fresh, 109, 101, now), service.ERR_OK)
 
     async def test_full_bag_keeps_the_finished_run_until_there_is_room(self):
         player = await self.character()
