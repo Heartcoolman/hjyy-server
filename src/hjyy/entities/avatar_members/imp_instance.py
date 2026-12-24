@@ -6,7 +6,10 @@ Client evidence:
   apply_enter_space(spaceno, spaceid, cntl_info), rpc_fuben_vote_result(vote_id, result),
   apply_exit_from_team_dungeon(), apply_back_to_fuben_space(space_id),
   rpc_roll_vote_result(vote_id, vote_type), instance_team_get_teammate_boss_reward_num().
+- apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
+from hjyy.services import coach
+
 from .registry import Method
 
 
@@ -25,6 +28,8 @@ async def handle(session, name, args):
         solo = session.app.world.piaomiaolu
         if type(spaceno) is int and spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
             await _guild_enter(world, session, spaceno, spaceid)
+        elif coach.supported(world.tw, spaceno):
+            await coach.enter(world, session, spaceno, spaceid, cntl_info)
         elif type(spaceno) is int and solo.supported(spaceno):
             if spaceid or not isinstance(cntl_info, dict):
                 return
