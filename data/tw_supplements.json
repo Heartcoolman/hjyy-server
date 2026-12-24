@@ -3791,6 +3791,26 @@
         "file_sha256": "be12a9152c0a01b2f1672fbae688c4a3b45e574238c04d8c0a52d77445998d45"
       }
     },
+    "tw-typed-gifts": {
+      "mall_items_gift": {
+        "source_ref": "HD/bin_table/index171#54",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 14,
+        "bytes": 1763,
+        "sha256": "6e8f52c3df81bd181e240b370ace9e3e84169edeb48d93a1699060aecea138e0",
+        "file_sha256": "6368dca3d66f829e95eab507e9e72c24be941d9869fbe71d6076f500e8a4c002"
+      },
+      "online_gifts": {
+        "source_ref": "HD/bin_table/index45#10",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 3,
+        "bytes": 771,
+        "sha256": "22e6204c99cb1233c4480b64786a56f35d90f08d0778ad54a575ead920bed123",
+        "file_sha256": "1ecff7eb8ad56cba278027763993ce399e147eef96de8557e2e5496e63cdb541"
+      }
+    },
     "tw-typed-p5-transport": {
       "spaces.s2.transportation_npc": {
         "source_ref": "HD/bin_table/index216#130",

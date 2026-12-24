@@ -7,6 +7,7 @@ from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from . import title as title_sync
+from . import gifts
 from . import daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
@@ -220,6 +221,7 @@ _TASK_ITEM = replace(_TASKS.item, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **P4_ROOTS,
+    **gifts.ROOTS,
     'base': replace(LIVE.children['base'], children={
         **LIVE.children['base'].children, **guild.BASE_FIELDS}),
     'tasks_data': replace(_TASKS, item=_TASK_ITEM,
@@ -392,7 +394,8 @@ def validate_live(data, schema=LIVE):
                 'secret_book', 'secret_book_stuffs_data', 'move_data',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN,
-                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS):
+                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS,
+                *gifts.ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):

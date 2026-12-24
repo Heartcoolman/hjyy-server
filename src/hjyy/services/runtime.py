@@ -19,6 +19,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, friends, task_collection
+from . import gifts
 from . import chapter, guild, guild_sit, lunjian, lunjian_battle, piaomiaolu_instance, zongmen
 from hjyy.sync.live import P4_MODULES
 from hjyy.sync import daily, lunjian as duel_props
@@ -357,6 +358,7 @@ class World:
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
                     now = time.time()
+                    gifts.login(data, now)
                     qinggong.initialize(data, tw, now)
                     mounts.initialize(data, tw, char.spaceno, int(now))
                     if self.app.config.auto_chapter:
@@ -596,7 +598,8 @@ class World:
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
             if self.app.config.catalog_items:
-                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw))
+                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
+                           gifts.logout_change(player, ended))
                 if any(changes):
                     def save(state):
                         return b'+'.join(change(state) for change in changes if change is not None)
