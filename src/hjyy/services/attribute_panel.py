@@ -103,7 +103,7 @@ class AttributePanel:
         if delivery.audience.view is not View.OWNER:
             return
         if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
-                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data')
+                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title')
                    or c.path == ('base', 'level')
                    for c in delivery.delta):
             return

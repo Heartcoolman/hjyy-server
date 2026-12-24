@@ -9,6 +9,7 @@ PUBLIC = {'base': {'nickname', 'level', 'school', 'body_type'},
 SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST'}
 VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'} | SPEEDS
 TEAM = {'team_id', 'leader_id', 'capacity', 'cs_team_tag', 'cs_team_members'}
+TITLE = {'equip_title', 'auto', 'speed'}
 MOBILITY = {'jump': {'InWater', 'InDeepWater'},
             'mount': {'is_riding', 'used_mount', 'is_flying', 'riding_mode'},
             'mounts_data': {'has_mounts', 'dress_mount', 'dress_mounts'}}
@@ -99,6 +100,15 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
                 require('team.' + field not in fields, 'duplicate team field')
                 fields.add('team.' + field)
             continue
+        if catalog and root == 'title':
+            require(type(leaves) is dict and leaves and leaves.keys() <= TITLE,
+                    'private title information')
+            if initial:
+                require(not path and leaves.keys() == TITLE, 'missing title information')
+            for field in leaves:
+                require('title.' + field not in fields, 'duplicate title field')
+                fields.add('title.' + field)
+            continue
         if catalog and root in MOBILITY:
             require(type(leaves) is dict and leaves.keys() <= MOBILITY[root], 'private mobility field')
             if initial:
@@ -160,6 +170,8 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
             health.update(root + '.' + field for root in MOBILITY for field in MOBILITY[root])
             if any(field.startswith('team.') for field in fields):
                 health.update('team.' + field for field in TEAM)
+            if any(field.startswith('title.') for field in fields):
+                health.update('title.' + field for field in TITLE)
         require(fields - {'equip_views.dress_views', 'equip_views.dress_pos', 'jingmai_data'} ==
                 health | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')
