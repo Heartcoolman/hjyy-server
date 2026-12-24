@@ -23,3 +23,11 @@
 - `RideMainPlayer.can_ride:113–115` 检查场景 fb_riding。临时访问不保存访问地图，断线后仍从原场景登录。本服在返回禁骑场景时把下马、速度还原和气力结算一起写入存档，保留永久坐骑及选择。原场景允许骑乘时沿用原规则。
 - `unlock_consts.ID_RIDE=Button_zuoji`，`unlock_buttons` 与 `unlock_buttons_data[12]` 的按钮等级为 10。`MountService.is_ride_unlocked:188` 还看 15 级以下角色的引导进度。此处只作为界面操作依据。联调可在 15 级使用桃花驹 206043，选陆地槽并进入 2104，74 的 fb_riding 禁止上马。
 - 台服 `main_player.py:252–283,492` 通过 `rpc_run_set_mode_manually(mode)` 手动切换，重置时把 `player_setting_data.saved_run_mode` 传给 `rpc_run_set_mode(mode)`。两者都更新 `move_data.run_mode`（1 快跑，0 慢跑），仅手动操作保存偏好。按 `avatar/__init__.py:778`、`other_avatar/move.py:14`、`avatar/player_setting.py:63` 同步属性，客户端监听 MoveProp 更新，无成功回包。按 `right_side_control_buttons.py:419–445` 和 `scene_info.fb_run` 检查轻功、战斗和场景限制，距离校验不变。
+
+## 武当翻滚 400（server-only draft）
+
+- 台服手机寿宴试玩副本在 400 施法后紧接着发 `rpc_server_jump_cost_by_roll`，首组移动从 0.146 秒起被拒绝。翻滚期间也会发 `jump_change_land_state(0/1)`。见主仓库 `runtime/HJYY-Dev/checks/phone-play/roll-phone-before.jsonl`，拒绝日志没有原请求的坐标。
+- `skill[400_1]` 与 `jump_cost[4_roll_1]` 确认门派 4、动作 roll。`school_show[4].bodytype/model_id_2` 将体型 1、3 对应到 1003、1009。HD 第五片 `skill_cues` 按 `yun-cues.json` 结构独立读取全部 8906 行。两条 (400, model) 的 105 结束事件均在 1.467 秒，`trans` 分别沿 +Z 前进 10 米、8.34 米。见 `common/consts/cue_consts.py:43` 和 `roll-cues.json`。
+- 两个模型的 `base_graph` 均有 `@use_skill_400`、`wudang_dodge` 和缩放向量 `1 1 2`。`wudang_dodge.anim` 的 MOTION_DATA 各有九个时间及位移关键帧。前进量在 233、266 毫秒达到终点，之后保持不动。动作平均速度不能代表前段移动。
+- 本地校验只给已成功扣气的当前技能一次前进额度。第一笔正常移动确定朝向，后续按动画最大分段速度、服务器经过时间和原地图突发容量限制累计距离，不能将整段位移一次性用于起步。高度、侧移、速度字段、换图初始位置仍走原校验。此为本地防护，尚未在手机复测。
+- 同目录 `roll-before.log` 记录三项超距复现，`roll-after.log` 记录 95 项定向单测通过。测试用真实技能、扣气和位置包处理流程，坐标由动作数据构造，未替代手机复测。

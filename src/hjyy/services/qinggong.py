@@ -179,6 +179,7 @@ async def _change(world, player, code, *, force_fall=False):
         # The lock spans validation, the SQLite commit and this transition.
         # Never expose a new airborne body before its charge has committed.
         if not old:
+            player.travel.roll = None
             air.begin(player, tick)
         # StateJump._change_state:149 plays fly_stand_1003. Its final descent
         # can precede both FALL and LAND cues (:504,520). Arm only after payment.
@@ -235,7 +236,13 @@ async def handle_locked(world, player, name, args):
             return _reject(player, name, 'not_enough_jp')
         jump['JP'] -= required
         _set_speed(world.tw, school, attrs, jump, 0, battle, now)
-        await _publish(world, player, jump)
+
+        def confirm_roll():
+            roll = player.travel.roll if player.travel else None
+            if roll and player.combat.cast is roll.cast:
+                roll.paid = True
+
+        await _publish(world, player, jump, after_commit=confirm_roll)
 
 
 async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False):
