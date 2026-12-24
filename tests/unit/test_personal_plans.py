@@ -1,4 +1,5 @@
 """TW phone plan initialization and owner isolation, without a device or live database."""
+from hjyy.diagnostics import replay
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.services import equipment
@@ -48,6 +49,8 @@ class PersonalPlans(ConsumablesHarness):
         await self.invoke(session, FACE, PREVIEW, 1)
         batch = props.prepare(me)
         delta = replacements(props, batch)
+        counts = replay.check(props, batch, delta.SerializeToString())
+        self.assertEqual((counts['insert'], counts['nested']), (1, 1))
         self.assertEqual([([p.svalue for p in i.path], i.name.svalue) for i in delta.props],
                          [([b'appearance'], b'makeup_plan')])
         props.sent(batch)
