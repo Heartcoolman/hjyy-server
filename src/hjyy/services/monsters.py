@@ -165,10 +165,11 @@ class Monster:
                 or row.get('aggro_type') != 0 or row.get('sight_range_use_fan')
                 or actor.guid not in player.view.members or not self._eligible(player)):
             return
-        if self.point.task_id and not any(
-                key[0] == self.point.task_id and mob is actor
-                for key, mob in player.view.private_monsters.items()):
-            return
+        if self.point.task_id:
+            if not player.view.scene_loaded or not any(
+                    key[0] == self.point.task_id and mob is actor
+                    for key, mob in player.view.private_monsters.items()):
+                return
         sight = row.get('sight_range')
         height = row.get('aggro_height_check')
         pos = player.actor.body.position

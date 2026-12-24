@@ -159,6 +159,7 @@ class Visibility:
         self.private_monsters = {}
         self.expired_monsters = set()
         self.story_revision = -1
+        self.scene_loaded = False
         self.initial = True
 
     def _leave_story(self):
@@ -167,6 +168,7 @@ class Visibility:
         self.private_monsters.clear()
         self.expired_monsters.clear()
         self.story_revision = -1
+        self.scene_loaded = False
 
     def release(self):
         for member in (self.owner, *self.members.values()):

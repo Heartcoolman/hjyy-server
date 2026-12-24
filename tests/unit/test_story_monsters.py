@@ -167,6 +167,7 @@ class StoryMonsters(unittest.TestCase):
         for task in (15238, 15256, 15244):
             player, mobs = self.wave(task)
             player.pending = False
+            player.view.scene_loaded = True
             player.combat = SimpleNamespace(dead=False, effects={})
             player.actor.guid = 100
             self.world.players = {player.actor.guid: player}
@@ -187,6 +188,10 @@ class StoryMonsters(unittest.TestCase):
                     body.notice(player, mob, 100)
                     self.assertFalse(body.hate)
                     player.view.private_monsters[self.tid, no] = mob
+                    player.view.scene_loaded = False
+                    body.notice(player, mob, 100)
+                    self.assertFalse(body.hate)
+                    player.view.scene_loaded = True
                     body.notice(player, mob, 100)
                     self.assertEqual(body.hate, {player.actor.guid: 0})
                     self.assertFalse(body.advance(self.world, player, mob, 101))

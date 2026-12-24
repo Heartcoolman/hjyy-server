@@ -179,7 +179,9 @@ class DungeonCoop(OfflineTest):
         pid = await raw.create(f'少侠{index + 1}号')
         await raw.enter(pid)
         player = self.world.players[raw.entity.guid]
-        peer = Peer(raw, player.actor.properties.snapshot(View.OWNER))
+        # Include transient owner-only maps delivered with the login snapshot.
+        self.assertIn('reverse_aggro_table', raw.properties)
+        peer = Peer(raw, raw.properties)
         self.open_peers.append(peer)
         async with player.lock:
             def setup(state):
