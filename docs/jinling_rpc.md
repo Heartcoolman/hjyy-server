@@ -9,3 +9,4 @@
 - NpcCollectionService:35/77 用 E_FIND_ALL_NPC_COLLECTIONS=6 与 local/database。WorldEventService:22、AirDropService:144 接收进行中事件及空投的字典。ZhenfaSkillService:104/248 用 E_OP_GET_BENEFIT_EVENT=11 与 benefit_events。
 - CloakroomService:201/535/617 查询本人展厅。imp_equips:50 取好友衣柜事件列表。MentorService:147/213 依 E_PULL_RECRUITMENT=1 和 filter 取招募。独立服没有跨服列表。
 - imp_cc:80/168/182、imp_video:42。独立服不接入直播和论坛，推荐与关注列表为空。radio_consts.EVENT_GET_RADIO_INFO=20，ERR_RADIO_NOT_OPEN=110280。ChargeService:288/323/395 通过 rpc_charge 的 privateparam 事件返回 ERR_CHARGE_BAN_PAY=259180，不能触发支付。
+- 另在安卓重登选角页实收 face_info_fetch_avatar_data(bytes)。FaceService:527/533、Account:160、face_local_entity:30、face_mixin:175 通过 _id 和 face_data 读取本服本人创角时的 face_info 原始字节。无有效面容时客户端跳过空字典。只查角色列表，不选角或写入登录时间。

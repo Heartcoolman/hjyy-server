@@ -16,6 +16,8 @@ INDEX = {
     'show_player': 1758354496,
     'get_chat_face_and_nickname': 813223073,
     'get_chat_face_and_nickname_back': 161746881,
+    'face_info_fetch_avatar_data': 1905058073,
+    'face_info_fetch_avatar_data_back': 857431173,
     'insert_chat_face_info': 477715379,
     'insert_chat_face_info_back': 803993216,
     'remove_chat_face_info': 1567230638,
