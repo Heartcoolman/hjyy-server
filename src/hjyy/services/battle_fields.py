@@ -478,7 +478,7 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
             continue
         async with ally.lock:
             if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
-                return
+                continue
             await _heal_many(world, player, [ally], sub_cast, point, now)
 
 

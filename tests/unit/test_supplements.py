@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=39, tables=192, rows=162700,
-                                      bytes=57858469, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=43, tables=247, rows=166378,
+                                      bytes=58991814, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 192)
+        self.assertEqual(len(rows), 73 + 247)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 287)
+        self.assertEqual(len(rows), 342)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -121,10 +121,40 @@ class SupplementTests(unittest.TestCase):
             self.assertEqual(len(rows['instance_guide'][scene]['all_boss_id']),
                              len(rows['fuben_rewards'][scene]['boss_no']))
 
+    def test_p3_binary_groups_and_key_types(self):
+        expected = {
+            tw_export.P3_BOSS: {
+                'boss_skill_tips_info', 'boss_stage_change_tips_info',
+                'spaces.s2040.bossArea', 'spaces.s2041.bossArea', 'spaces.s2050.bossArea',
+            },
+            tw_export.P3_STORY_WORLD: (
+                {f'spaces.s{s}.npc' for s in (4902, 4903, 12235, 12236, 15207, 15213, 15214,
+                                              15215, 15216, 15218, 21000, 21001, 21037)}
+                | {f'spaces.s{s}.trap' for s in (7, 11, 17, 21, 24, 28, 47, 4902, 4903, 19287, 19369, 19370)}
+                | {f'spaces.s{s}.monster' for s in (7, 11, 17, 21, 28, 4902, 4903, 19287, 19369, 19370)}
+                | {f'spaces.s{s}.reservation' for s in (7, 11, 21, 28, 31, 47, 19287, 19369, 19370)}
+            ),
+            tw_export.P3_EQUIP_OPS: {'equip_repair', 'stuff_batch_decompose_config'},
+            tw_export.P3_TITLE: {'title', 'title_class', 'title_class_second', 'title_change_school'},
+        }
+        rows = tw_export.ExportRows(extra=tuple(expected))
+        for folder, names in expected.items():
+            self.assertNotIn(folder, tw_export.SCRIPT_KEYS)
+            self.assertEqual(set(self.lock[folder.name]), names)
+            for name in names:
+                with self.subTest(table=name):
+                    entry = rows.entries[name]
+                    expected_key = 'str' if name in ('title', 'title_change_school') else 'int'
+                    self.assertEqual((entry.source, entry.key_type), ('bin_table', expected_key))
+        self.assertEqual(rows['equip_repair'][1]['durability_need_special'], 50)
+        self.assertIn(18017, rows['boss_stage_change_tips_info'])
+        self.assertEqual(len(rows['title']), 2224)
+
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
         doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
-        for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69):
+        for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69,
+                       tw_export.P3_BOSS, tw_export.P3_STORY_WORLD, tw_export.P3_EQUIP_OPS):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):

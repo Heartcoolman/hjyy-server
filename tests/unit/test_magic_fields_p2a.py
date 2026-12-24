@@ -355,11 +355,15 @@ class MagicFieldsP2ATests(unittest.IsolatedAsyncioTestCase):
 
                     ally.lock = ChangingLock()
                     if action == 'heal':
+                        ally2 = _character(self.tw, guid=3)
+                        world.add(ally2)
+                        ally2.state['attr']['HP'] = 10
                         row = self.tw.get('magic_fields', '20007_1')
                         field = battle_fields.Field(_cast(self.tw, 3201), row,
                                                     caster.actor.body.position, 1000.0, ())
                         await battle_fields._fire(world, caster, field, 1000.0)
                         self.assertEqual(ally.state['attr']['HP'], 10)
+                        self.assertGreater(ally2.state['attr']['HP'], 10)
                     else:
                         buff, = self.tw.get('magic_fields', '413001_1')['buffs']
                         await battle_fields._apply_ally_buff(world, caster, ally, buff, 0, 1000.0)
