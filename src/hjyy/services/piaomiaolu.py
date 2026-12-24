@@ -31,9 +31,8 @@ Tables
 Choices the archive does not settle (gaps):
 - easy/mid/dif_reward are paid as fragments on each stage's first clear (their sum
   equals the six chip_req).
-- Repeat rewards are paid only while fewer than times_day stages were cleared since
-  05:00, and never carry exp: rows 47201..47203 only name exp_id, whose reward_exp
-  table is not in the archive. buff_reward and the marquee are not applied.
+- refresh_right_info:353 counts times_week. No verified consumer equates times_day
+  with play_index.daily_max or a repeat payout cap. Do not grant repeats.
 - The week starts Monday 05:00.
 """
 from collections.abc import Mapping
@@ -47,7 +46,7 @@ from hjyy.sync.schema import View
 from . import mail
 from .chapter import CURRENT, DOING, FAILED, TASKS
 from .consumables import roll_reward
-from .dungeon import daily_reset_ts, weekly_reset_ts
+from .dungeon import weekly_reset_ts
 from .movement import movement_delivery
 from .tables import TableError
 
@@ -94,6 +93,9 @@ def load_rules(tw):
         chain.append((number, scene_no))
     if tuple(chain) != CHAIN:
         raise TableError('piaomiaolu_boss', BOSS, 'stage_list', reason='changed_chain')
+    if any(tuple(boss[name + '_group']) != (no,)
+           for name, no in zip(('easy', 'mid', 'dif'), STAGE_TASKS, strict=True)):
+        raise TableError('piaomiaolu_boss', BOSS, reason='changed_difficulty')
     return Rules(
         boss_levels={no: row['boss_level'] for no, row in tw.rows['piaomiaolu_boss'].items()},
         open_level=play['open_level'], max_level=play['max_in_level'],
@@ -127,7 +129,7 @@ def accept_error(rules, root, level, idx, now):
         return ERR_TASK_LEVEL_LIMIT if need is not None and level < need else ERR_ERROR_IDX
     if stage >= len(STAGE_TASKS):
         return ERR_ERROR_IDX
-    if root['task_ins']:
+    if root['task_ins'] or root['task_boss_id']:
         return ERR_INS_IS_DURING
     if idx > root['max_ins_avail']:
         return ERR_INS_UNABLE
@@ -148,6 +150,8 @@ def exchange_error(rules, root):
 
 
 def challenge_error(rules, root, level):
+    if root['task_ins']:
+        return ERR_INS_IS_DURING
     if root['task_boss_id']:
         return ERR_HAS_CHALLENGE_BOSS
     if root['boss_idx'] != BOSS:
@@ -207,10 +211,6 @@ def owed(rules, state, number, idx, now):
     root, stage = state[ROOT], idx % 100
     if idx not in root['ins_finish_before']:
         return rules.first_rewards[stage], rules.fragments[stage]
-    today = daily_reset_ts(now)
-    cleared = sum(ts >= today for ts in root['ins_finish_today'].values())
-    if state['base']['level'] <= rules.max_level and cleared < rules.rewarded_per_day:
-        return rules.repeat_rewards[stage], 0
     return None, 0
 
 
@@ -281,10 +281,12 @@ def validate(data):
             refuse('pointer')
         pointed[root['task_ins_id']] = STAGE_TASKS[stage]
     if root['task_boss_id']:
+        if pointed or root['chip'] != 6 or root['boss_idx'] != BOSS:
+            refuse('pointer')
         pointed[root['task_boss_id']] = BOSS_TASK
     for tid, number in pointed.items():
         entry = tasks.get(tid)
-        if not entry or entry.get('No') != number or entry.get('state') != DOING:
+        if not isinstance(entry, Mapping) or entry.get('No') != number or entry.get('state') != DOING:
             refuse('pointer')
     for tid, entry in tasks.items():
         if tid != CURRENT and entry.get('No') in TASK_NUMBERS and (
@@ -383,6 +385,7 @@ async def request(session, name, args):
         return
     rules = load_rules(world.tw)
     async with player.lock:
-        if player.pending or session.state != 'IN_GAME':
+        if (world.players.get(session.entity.guid) is not player or player.session is not session
+                or player.pending or session.state != 'IN_GAME'):
             return
         await _HANDLERS[name](world, player, rules, int(manager.clock()), *args)

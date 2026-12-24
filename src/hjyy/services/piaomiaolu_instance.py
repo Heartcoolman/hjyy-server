@@ -124,7 +124,7 @@ class Instances:
     def on_player_offline(self, player):
         char_id = player.session.char.id
         for key, run in list(self.runs.items()):
-            if key[0] == char_id:
+            if key[0] == char_id and run.owner is player:
                 run.owner = None
                 if run.settled:
                     self._discard(run)
@@ -189,11 +189,12 @@ class Instances:
         world = self.world
         player = world.players.get(session.entity.guid)
         if (player is None or player.session is not session or session.state != 'IN_GAME'
-                or not self.supported(spaceno)):
+                or type(spaceno) is not int or not self.supported(spaceno)):
             return
         number = rules_of.SCENE_TASKS[spaceno]
         async with player.lock:
-            if player.pending or session.state != 'IN_GAME':
+            if (world.players.get(session.entity.guid) is not player or player.session is not session
+                    or player.pending or session.state != 'IN_GAME'):
                 return
             dungeons = getattr(world, 'dungeons', None)
             if (self.instance_for_player(player) is not None
@@ -227,6 +228,9 @@ class Instances:
         if player is None or player.session is not session or session.state != 'IN_GAME':
             return False
         async with player.lock:
+            if (self.world.players.get(session.entity.guid) is not player
+                    or player.session is not session or session.state != 'IN_GAME' or player.pending):
+                return False
             run = self.instance_for_player(player)
             if run is None:
                 return False
@@ -423,6 +427,8 @@ class Instances:
                 continue
             try:
                 async with player.lock:
+                    if self.runs.get(key) is not run:
+                        continue
                     if run.owner is None and not run.finished and now >= run.expires_at:
                         self._discard(run)        # expired while away: no penalty
                     elif self.world.players.get(player.actor.guid) is player:

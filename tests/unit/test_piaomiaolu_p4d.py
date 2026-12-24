@@ -529,7 +529,7 @@ class Runs(Case):
         self.assertEqual((await self.event(player, 'piaomiaolu_challenge_boss'))['errcode'], 8)
         self.assertEqual((await self.event(player, 'piaomiaolu_exchange_chip'))['errcode'], 8)
 
-    async def test_week_boundary_daily_allowance_and_level_cap_for_repeats(self):
+    async def test_week_boundary_does_not_authorize_repeat_payouts(self):
         player = await self.character()
         self.world.now = local(2026, 3, 1, 12)                     # Sunday
         for idx in (100, 101, 102):
@@ -542,12 +542,14 @@ class Runs(Case):
         self.assertEqual(set(self.read(player)['ins_finish_before']), {100, 101, 102})
 
         first_clear = dict(self.read(player)['ins_finish_before'])
-        for idx in (100, 101):                                      # two rewarded repeats
+        for idx in (100, 101):
             before = self.store(player)
             await self.clear(player, idx)
             after = self.store(player)
             self.assertEqual(after['base']['exp'], before['base']['exp'])
-            self.assertNotEqual(after[NORMAL_BAG], before[NORMAL_BAG])
+            self.assertEqual(after[NORMAL_BAG], before[NORMAL_BAG])
+            for key in ('gold', 'silver'):
+                self.assertEqual(after['base'].get(key), before['base'].get(key))
             self.assertEqual(after[ROOT]['fragment'], 6)
         before = self.store(player)
         await self.clear(player, 102)                               # third of the day
@@ -560,7 +562,7 @@ class Runs(Case):
         rules = service.load_rules(TW)
         self.assertEqual(service.owed(rules, state, 9008, 100, self.world.now), (None, 0))
         state['base']['level'] = 108
-        self.assertEqual(service.owed(rules, state, 9008, 100, self.world.now), (47201, 0))
+        self.assertEqual(service.owed(rules, state, 9008, 100, self.world.now), (None, 0))
 
     async def test_full_bag_keeps_the_finished_run_until_there_is_room(self):
         player = await self.character()
