@@ -220,8 +220,13 @@ class Visibility:
             if self.collection:
                 actor = self.collection.actor
                 candidates[actor.guid] = actor
-            candidates.update({mob.guid: mob for mob in self.private_monsters.values()
-                               if mob.body.point.scene == me.body.spaceno})
+            for mob in self.private_monsters.values():
+                if mob.body.point.scene != me.body.spaceno:
+                    continue
+                candidates[mob.guid] = mob
+                ally = mob.body.story_ally
+                if ally is not None and mob.body.died is None:
+                    candidates[ally.guid] = ally
         for guid, actor in candidates.items():
             if guid == me.guid:
                 continue

@@ -20,3 +20,8 @@
 - 60 万血仍未解决。spaces.s74.npc[77] 注明云永望助战，npcs_fight_special 也无 96005，boss_stage 无这两个模板。31188 的伤害加成已有公式上限。现有资料未确认助战伤害、血量修正和教学转阶段，不能以当前输出认定可通关。查表与脚本常量记录见 jindao-data.log、jindao-all-references.log。
 - 全量测试期间，副本奖励测试可能在客户端收到切图前确认位置，重复复活测试可能先收到属性同步。分别改为等目标切图、核对属性包并验证血量没有再变。失败记录见 jindao-full.log、latest.log，定向复测见 arrival-after.log、revive-after.log。
 - [最终全量测试](../runtime/HJYY-Dev/checks/phone-play/checked.log) 1198 项通过。board-results.log 仅分离插在测试名和结果间的缺表警告，原文保留在完整日志中。
+
+## 云永望出场
+- tasks[50607] 的 battle_npcs_world=74、battle_npcs_type=(3,)、battle_npcs_no=(96005,)、battle_npcs_num=(1,)，位置 (39.4, -25.7, 69.99)、朝向 -2.28、存续 600 秒，与 81022 同一任务同一时限。spaces.s74.npc[77] 标注「云永望助战」，is_loaded=0，采用任务行坐标和朝向。npcs[96005] 的 is_battle_type=1、forbid_to_click=1，npcs_show.model_id=14659。
+- net/entities/battle_npc.py:26,41,54 根据 No 创建战斗 NPC。property_define/npc/__init__.py:28,30 公开 No 和 serial_id。与其他任务生成实体一样用默认序号 0，限本人任务视野，绝不作为敌方击杀目标。手机 50607 日志未见此实体。
+- common/property_define/battle_npc/skills.py:16,31 按 No 查 npcs_fight，再取技能列表或原型。台服二进制表和字节码同名查找均未命中，npcs_fight_template 也无此编号。只补可验证的出场和移除，未推定攻击、仇恨分担或阶段扣血规则。

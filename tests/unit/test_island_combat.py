@@ -245,6 +245,31 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mob.body.resolving)
         self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
 
+    async def test_banquet_ally_is_private_and_expires_with_the_encounter(self):
+        owner, tid = self.owner(50607)
+        boss = owner.view.private_monsters[tid, 81022]
+        await self.flush(owner)
+        allies = [m.actor for m in owner.view.members.values() if m.actor.entity.kind == 'BattleNpc']
+        self.assertEqual([a.template for a in allies], [96005])
+        ally, = allies
+        task = self.tw.get('tasks', 50607)
+        self.assertEqual(ally.body.position, task['battle_npcs_pos'][0])
+        self.assertEqual(ally.body.yaw, task['battle_npcs_yaw'][0])
+        self.assertEqual(ally.properties.snapshot(View.OBSERVER), {'No': 96005, 'serial_id': 0})
+        self.assertIsNone(visible(self.world, owner, ally.entity.wire_id))
+        peer, _ = self.owner(15248)
+        peer.actor.body.position = ally.body.position
+        await self.flush(peer)
+        self.assertNotIn(ally.guid, peer.view.members)
+        story_monsters.reconcile(self.world, owner)
+        await self.flush(owner)
+        self.assertIs(owner.view.members[ally.guid].actor, ally)
+        story_monsters.tick(self.world, owner, boss.body.expires)
+        story_monsters.reconcile(self.world, owner)
+        await self.flush(owner)
+        self.assertNotIn(ally.guid, owner.view.members)
+        self.assertFalse(owner.view.private_monsters)
+
     async def test_deck_watchers_are_visible_through_their_sight_range(self):
         player, tid = self.owner(15238)
         # Phone position 284. All four within sight, only two in the local AOI.

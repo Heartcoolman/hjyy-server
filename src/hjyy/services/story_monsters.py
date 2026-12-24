@@ -3,11 +3,15 @@ from dataclasses import replace
 import math
 import time
 
+from hjyy.protocol.entity_id import new_id
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.schema import View
 from .battle_math import monster_attrs
 from .chapter import DOING, FINISHED, TASKS, instances
 from .monsters import MonsterPoint, Stationary, _attack
 from .tables import TableError, position, positive
+from .visibility import Actor
 
 ISLAND_SCENE, ISLAND_GATE, ISLAND_FIRST = 23, 15410, 15405
 
@@ -146,6 +150,25 @@ def story_monster_point(tw, actor, row, scene, no, xyz, yaw, duration, tid):
     return MonsterPoint.template_at(tw, scene, 0, no, xyz, yaw, task_id=tid)
 
 
+def _banquet_ally(world, row, duration):
+    # 50607 spawns one battle NPC for exactly the same lifetime as 81022.
+    # Point 77 is unloaded. Use the task pose, not its static placement.
+    no = 96005
+    if (row.get('battle_npcs_world') != 74 or row.get('battle_npcs_no') != (no,)
+            or row.get('battle_npcs_num') != (1,) or row.get('battle_npcs_type') != (3,)
+            or row.get('battle_npcs_live_time') != (duration,)
+            or world.tw.get('npcs', no).get('is_battle_type') != 1
+            or not positive(world.tw.get('npcs_show', no).get('model_id'))):
+        raise TableError('tasks', row['no'], reason='unsupported_banquet_ally')
+    xyz, = row['battle_npcs_pos']
+    yaw, = row['battle_npcs_yaw']
+    if not position(xyz) or type(yaw) not in (float, int) or not math.isfinite(yaw):
+        raise TableError('tasks', row['no'], reason='invalid_banquet_placement')
+    entity = world.app.entity('BattleNpc', new_id())
+    props = Properties(entity.guid, NPC, LIVE_VERSION, dict(No=no, serial_id=0))
+    return Actor(entity, props, Stationary(tuple(xyz), float(yaw)), 0, no)
+
+
 def reconcile(world, player):
     """Synchronous; call under the owner lock or before the player is activated."""
     view, actor = player.view, player.actor
@@ -191,6 +214,8 @@ def reconcile(world, player):
             point = replace(point, template=dict(point.template, run_move_speed=speed), watch=True)
         mob = point.create(world.app, owner_id=actor.entity.wire_id)
         mob.body.expires = now + duration
+        if scene == 74 and row['no'] == 50607 and no == 81022:
+            mob.body.story_ally = _banquet_ally(world, row, duration)
         current[key] = mob
     for key in current.keys() - desired.keys():
         # Let the killing blow's Die packet reach the victim before despawn.

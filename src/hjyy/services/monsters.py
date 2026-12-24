@@ -151,6 +151,7 @@ class Monster:
     taunt_by: int | None = None
     taunt_until: float = 0.0
     boss_state: object | None = None
+    story_ally: Actor | None = None
 
     def public(self):
         return dict(attr={k: self.attrs[k] for k in ('HP', 'HP_MAX')},
