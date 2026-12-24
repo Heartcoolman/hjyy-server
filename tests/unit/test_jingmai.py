@@ -23,7 +23,7 @@ from hjyy.services.runtime import World
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import item_entries
 from hjyy.services.tw_data import TwData
-from hjyy.services.world import Space
+from hjyy.app import Server
 from hjyy.storage.models import Character
 from hjyy.sync.delta import Change, Op
 from hjyy.sync.engine import Properties
@@ -914,7 +914,7 @@ class JingmaiRuntimeTests(JingmaiCase, unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = replace(Config.for_test(Path(tmp)), framework=True, catalog_items=True,
                              auto_chapter=False, tick_seconds=0.02, spaceno=74)
-            app = SimpleNamespace(config=config, space=Space(74), entity=lambda *a: None)
+            app = Server(config)
             world = World(app)
             world.chat.restore = AsyncMock(return_value={})
             db = SimpleNamespace(delivered=AsyncMock())
