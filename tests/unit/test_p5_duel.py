@@ -24,7 +24,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
 from hjyy.sync.zongmen import OBJ, ROOT as SECT, TASK_FIELD
 from tests.e2e.world_case import WorldCase
-from . import test_lunjian_p4f as p4f
+from tests.unit import test_lunjian_p4f as p4f
 
 
 def tw_time(*args):
