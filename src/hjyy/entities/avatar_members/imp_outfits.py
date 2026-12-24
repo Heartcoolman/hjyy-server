@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, miwen
+from hjyy.services import consumables, dyeing, miwen, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError
 from hjyy.services.mounts import unlock_mount_locked
@@ -71,6 +71,8 @@ async def apply_outfit(session, name, args):
             if await use_locked(world, player, key, 1):
                 return
             if await miwen.use_locked(world, player, key):
+                return
+            if await title.use_item_locked(world, player, key):
                 return
             if await consumables.use_box_locked(world, player, key, 1):
                 return

@@ -3,7 +3,7 @@ from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, jingmai, potential, secret_book, skill_panel
+from . import equipment, jingmai, potential, secret_book, skill_panel, title
 from .combat import Combat, SCHOOL_RES_MAX
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -208,6 +208,7 @@ def initialize(state, tw):
                 or not positive(level) or item.get('exp', 0) < 0
                 or level > 1 and (no not in skills['slot'] or _cost(tw, no, level - 1) is None)):
             raise FieldError(('skills',), 'invalid_saved_skill')
+    title.initialize(state, tw)
     recalculate(state, tw, initial='XIUWEI' not in state['attr'])
 
 
@@ -236,6 +237,10 @@ def formula_inputs(state, tw):
     for key, value in jingmai.bonuses(state, tw).items():
         if key in jingmai.AP_ATTRS:
             inputs['AP_' + key] = value
+    for key, value in title.title_bonuses(state, tw).items():
+        inputs['TITLE_' + key] = value
+    for key, value in title.equip_buff_bonuses(state, tw).items():
+        inputs['BUFF_' + key] = value
     return inputs
 
 
@@ -243,6 +248,9 @@ def recalculate(state, tw, *, initial=False):
     """Run in the same detached transaction as inventory, XP and skill edits."""
     base, attr = state['base'], state['attr']
     potential.sync_points(state, tw)
+    if title.ROOT in state:
+        # No expiry timer: a lapsed title leaves on the next commit or login.
+        title.prune_expired(state[title.ROOT], tw)
     values = evaluate(tw, 'player', (*INTEGERS, *STATS), formula_inputs(state, tw))
     full = initial and 0 < attr['HP'] == attr['HP_MAX']
     attr.update({k: int(values[k]) for k in INTEGERS})

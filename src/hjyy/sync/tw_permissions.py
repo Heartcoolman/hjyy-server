@@ -23,6 +23,7 @@ _GROUPS = {
     'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
     'player_setting_data': ('avatar/player_setting.PlayerSetting',),
     'team': ('other_avatar/team.TeamProp', 'avatar/team.TeamProp'),
+    'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
 _LOCAL = {'wardrobe', 'world_chat_ready_ms'}
 
@@ -73,7 +74,8 @@ def verify_permissions(schema):
         if key not in owner or rule.allows(View.OBSERVER) and key not in peer:
             raise TableError(key, reason='unknown_entity_root')
         # GameplayOpening is owner-only. Its has_open child carries PERSISTENT.
-        if key not in ('base', 'attr', 'jump', 'combat', 'buffs_data', 'gameplay_opening', 'team'):
+        if key not in ('base', 'attr', 'jump', 'combat', 'buffs_data',
+                       'gameplay_opening', 'team', 'title'):
             _check(owner[key], rule, key)
         if key in _GROUPS:
             fields = _members(key)
