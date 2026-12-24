@@ -63,6 +63,7 @@ class Player:
     story_movie: StoryMovie | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
     roof: Flight | None = None
+    roof_retry: Flight | None = None
     space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)

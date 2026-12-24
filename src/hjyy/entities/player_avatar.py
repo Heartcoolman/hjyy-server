@@ -124,6 +124,9 @@ async def move(session, msg):
                         xz_size=len(info.posxz), xyz_size=len(info.posxyz))
             if (player and player.travel
                     and str(exc) not in ('wrong_session', 'wrong_entity', 'awaiting_position')):
+                if (str(exc) == 'distance_limit' and player.roof_retry
+                        and await story_navigation.recover_roof_locked(world, player, xyz, now)):
+                    return
                 await correct(player, str(exc), now)
             return
         previous = char.position

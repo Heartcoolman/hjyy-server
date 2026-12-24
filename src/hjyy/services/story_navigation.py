@@ -136,6 +136,20 @@ def sample_locked(world, player, xyz, yaw, speed, now):
     return True
 
 
+async def recover_roof_locked(world, player, xyz, now):
+    """Reject an instantaneous 50606 landing, returning only to the previous roof."""
+    retry, player.roof_retry = player.roof_retry, None
+    if (not retry or not 0 <= now - retry.started <= ARRIVAL_TIMEOUT
+            or _current(world, player) != (retry.task, 50606, retry.epoch)
+            or player.actor.body.position != retry.anchor
+            or math.dist(xyz, retry.ground) > retry.radius
+            or not chapter._inside(world.tw, world.tw.get('tasks', 50606), xyz)):
+        return False
+    await world.transform_locked(player, retry.source, player.actor.body.yaw,
+                                 source='chapter_retry_takeoff')
+    return True
+
+
 async def local_move(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
@@ -147,7 +161,7 @@ async def local_move(session, name, args):
         now = time.monotonic()
         body = player.actor.body
         if name == START:
-            player.roof = None
+            player.roof = player.roof_retry = None
             key = _current(world, player)
             if not key:
                 return
@@ -168,7 +182,18 @@ async def local_move(session, name, args):
                 if math.dist(body.position, deck) <= radius:
                     source = deck
             if (point['No'] != 2 or point['serial_id'] != ROUTES[number]
-                    or dest[::2] != ground[::2] or math.dist(body.position, source) > player.travel.limits.burst):
+                    or dest[::2] != ground[::2]):
+                _trace(player, number, 'invalid_route')
+                return
+            if math.dist(body.position, source) > player.travel.limits.burst:
+                # The phone can rejoin below the route after a rejected flight.
+                # Remember this attempt only; the start signal cannot move anyone.
+                if (number == 50606 and source == world.tw.get('tasks', 50605)['target_position']
+                        and body.position[1] < min(source[1], ground[1])
+                        and all(min(a, b) < v < max(a, b) for a, b, v in
+                                zip(source[::2], ground[::2], body.position[::2]))):
+                    player.roof_retry = Flight(*key, now, source, dest, ground, radius,
+                                               anchor=body.position)
                 _trace(player, number, 'outside_start')
                 return
             player.roof = Flight(*key, now, source, dest, ground, radius)

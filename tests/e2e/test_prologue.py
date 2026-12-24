@@ -435,6 +435,27 @@ class Prologue(ChapterCase):
                     self.assertEqual(self.tid(c, number), key)
             self.assertEqual(self.server.counters['rejected_moves'], 0)
 
+    async def test_qfly_stranded_rejoin_corrects_to_previous_roof_only(self):
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            # Real saved position after 50606 flight was rejected on the phone.
+            low = (114.39903259277344, -21.51388168334961, 125.4461898803711)
+            key = await self.flight_task(c, player, 50606, low)
+            roof = self.world.tw.get('tasks', 50605)['target_position']
+            end = self.world.tw.get('tasks', 50606)['target_position']
+            revision = player.actor.properties.revision
+            await c.send(c.movement(*end))
+            await c.correction()
+            self.assertEqual(player.actor.body.position, low)
+            await self.named(c, 'start_local_move', space_id=c.space_id)
+            await self.named(c, 'stop_local_move', pos=end, b=True)
+            await c.send(c.movement(*end))
+            await c.correction()
+            self.assertEqual(player.actor.body.position, roof)
+            self.assertEqual(self.tid(c, 50606), key)
+            self.assertEqual(player.actor.properties.revision, revision)
+
     async def test_qfly_rejects_over_budget_speed_and_backwards_first_samples(self):
         from types import SimpleNamespace
         from hjyy.entities import player_avatar
