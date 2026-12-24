@@ -26,6 +26,7 @@ MONSTER = Rule(dict, PUBLIC, children={
     'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(int, PUBLIC)}),
     'combat': Rule(dict, PUBLIC, children={
         'in_battle': Rule(bool, PUBLIC), 'max_aggro_entity_id': Rule(bytes, PUBLIC),
+        'max_aggro_entity_name': Rule(str, PUBLIC),
     }),
     'buffs_data': BUFFS,
 })
@@ -137,6 +138,7 @@ class Monster:
     effects: dict = field(default_factory=dict)
     hate: dict = field(default_factory=dict)
     target: bytes = b''
+    target_name: str = ''
     died: float | None = None
     expires: float | None = None
     retired: bool = False
@@ -152,7 +154,8 @@ class Monster:
 
     def public(self):
         return dict(attr={k: self.attrs[k] for k in ('HP', 'HP_MAX')},
-                    combat=dict(in_battle=bool(self.target), max_aggro_entity_id=self.target),
+                    combat=dict(in_battle=bool(self.target), max_aggro_entity_id=self.target,
+                                max_aggro_entity_name=self.target_name if self.target else ''),
                     buffs_data=buffs.fields(self.effects, self.point.innate))
 
     def publish(self, actor):
@@ -216,9 +219,10 @@ class Monster:
             leader = world.players[guid]
         if leader is not None:
             self.target = leader.actor.entity.wire_id
+            self.target_name = getattr(leader.actor.body, 'nickname', '')
             self.returning = False
         elif self.target:
-            self.target, self.returning = b'', True
+            self.target, self.target_name, self.returning = b'', '', True
         return leader
 
     def _move(self, destination, elapsed):

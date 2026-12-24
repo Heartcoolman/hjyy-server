@@ -225,6 +225,7 @@ class StoryMonsters(unittest.TestCase):
                 player.actor.guid = 100
                 self.world.players = {player.actor.guid: player}
                 x, y, z = body.position
+                player.actor.body.nickname = '测试角色'
                 player.actor.body.position = (x + 15, y, z)
                 player.view.scene_loaded = False
                 body.notice(player, mob, 99)
@@ -234,6 +235,8 @@ class StoryMonsters(unittest.TestCase):
                 self.assertIn(player.actor.guid, body.hate)
                 self.assertFalse(body.advance(self.world, player, mob, 101))
                 self.assertEqual(body.target, player.actor.entity.wire_id)
+                self.assertEqual(mob.properties.snapshot(View.OBSERVER)['combat']['max_aggro_entity_name'],
+                                 player.actor.body.nickname)
                 self.assertAlmostEqual(body.position[0], x + 5)
                 self.assertFalse(body.advance(self.world, player, mob, 102))
                 self.assertTrue(body.advance(self.world, player, mob, 103))
@@ -243,6 +246,7 @@ class StoryMonsters(unittest.TestCase):
                 self.assertFalse(body.advance(self.world, player, mob, 106))
                 self.assertFalse(body.hate)
                 self.assertEqual(body.position, (x, y, z))
+                self.assertEqual(mob.properties.snapshot(View.OBSERVER)['combat']['max_aggro_entity_name'], '')
 
     def test_visibility_lifetime_task_completion_and_relogin(self):
         owner, peer = self.player(), self.player()
