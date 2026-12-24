@@ -184,7 +184,7 @@ def reconcile(world, player):
             model = world.tw.get('model', world.tw.get('monsters_show', no)['model_id'])
             speed = point.template.get('run_move_speed') or model.get('run_move_speed') or 5
             point = replace(point, template=dict(point.template, run_move_speed=speed), watch=True)
-        mob = point.create(world.app)
+        mob = point.create(world.app, owner_id=actor.entity.wire_id)
         mob.body.expires = now + duration
         current[key] = mob
     for key in current.keys() - desired.keys():

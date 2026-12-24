@@ -19,7 +19,9 @@ from .visibility import Actor, Stationary, distance
 MONSTER = Rule(dict, PUBLIC, children={
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
     'task_data': Rule(dict, PUBLIC, children={'task_id': Rule(str, PUBLIC)}),
-    'base': Rule(dict, PUBLIC, children={'level': Rule(int, PUBLIC)}),
+    'base': Rule(dict, PUBLIC, children={
+        'level': Rule(int, PUBLIC), 'VPlayer': Rule(bytes, PUBLIC),
+    }),
     'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(int, PUBLIC)}),
     'combat': Rule(dict, PUBLIC, children={
         'in_battle': Rule(bool, PUBLIC), 'max_aggro_entity_id': Rule(bytes, PUBLIC),
@@ -109,11 +111,16 @@ class MonsterPoint:
         # Separate internal key spaces. Never put a negative serial on the wire.
         return self.scene, -self.serial if self.refresh else self.serial
 
-    def create(self, app):
+    def create(self, app, *, owner_id=None):
         entity = app.entity('Monster', new_id())
         body = Monster(self, self.location.position, self.location.yaw, self.attrs.copy())
         data = dict(No=self.number, serial_id=self.serial, base=dict(level=self.attrs['level']))
         if self.task_id:
+            # monster/base.py:18 and entity_new/monster/monster.py:322.
+            # Task monsters need VPlayer to use the dedicated billboard rules.
+            if not owner_id:
+                raise ValueError('Private monster requires its owner entity ID')
+            data['base']['VPlayer'] = owner_id
             data['task_data'] = {'task_id': self.task_id}
         data.update(body.public())
         state = Properties(entity.guid, MONSTER, LIVE_VERSION, data)

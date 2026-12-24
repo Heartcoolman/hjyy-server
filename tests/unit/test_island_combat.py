@@ -7,8 +7,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from generated import common_pb2 as pb
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import new_id
+from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.services import battle_hits, chapter, chapter_rules, equipment, growth, story_monsters
 from hjyy.services.catalog_world import catalog_world
 from hjyy.services.combat import visible
@@ -242,6 +244,61 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(mob.body.died)
         self.assertFalse(mob.body.resolving)
         self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
+
+    async def test_deck_billboard_private_owner_on_creation_only(self):
+        player, tid = self.owner(15238)
+        mob = player.view.private_monsters[tid, 81013]
+        public = replace(mob.body.point, task_id=None).create(self.world.app)
+        self.assertNotIn('VPlayer', public.properties.snapshot(View.OBSERVER)['base'])
+        await self.flush(player)
+        frames = player.session.conn.send_batch.await_args.args[0]
+        created = [pb.AreaCreateEntityMsg.FromString(payload) for method, payload in frames
+                   if method == GATE_CLIENT['area_create_entity']]
+        self.assertIn(mob.entity.wire_id, {m.id for m in created})
+        for entity in created:
+            base, = (p for p in entity.props.props if p.name.svalue == b'base')
+            fields = {p.name.svalue: p.value.svalue for p in base.dict.item}
+            self.assertEqual(fields.get(b'VPlayer'), player.actor.entity.wire_id)
+
+    async def test_reverse_aggro_is_per_viewer_and_tracks_membership(self):
+        player, tid = self.owner(15238)
+        peer, _ = self.owner(15238)
+        mob = player.view.private_monsters[tid, 81013]
+        await self.flush(player)
+        conn = player.session.conn
+        conn.reset_mock()
+
+        def check(frames, op):
+            packets = [pb.AoiProp.FromString(raw) for method, raw in frames
+                       if method == GATE_CLIENT['update_aoi_props']]
+            entries = [(msg.guid, p.name.svalue, p.oper, p.value.ivalue)
+                       for msg in packets for p in msg.props
+                       if [k.svalue for k in p.path] == [b'reverse_aggro_table']]
+            expected = [(player.actor.guid, mob.entity.wire_id, op, int(op == 6))] if op else []
+            self.assertEqual(entries, expected)
+
+        mob.body.hate[peer.actor.guid] = 1
+        mob.body.target = peer.actor.entity.wire_id
+        mob.body.publish(mob)
+        await self.flush(player)
+        check(conn.send_batch.await_args.args[0], None)
+        # Membership still counts at zero hate, even with another primary target.
+        mob.body.hate[player.actor.guid] = 0
+        await self.flush(player)
+        check(conn.send_batch.await_args.args[0], 6)
+        conn.reset_mock()
+        mob.body.hate[player.actor.guid] += 1
+        await self.flush(player)
+        conn.send_batch.assert_not_awaited()
+        del mob.body.hate[player.actor.guid]
+        await self.flush(player)
+        check(conn.send_batch.await_args.args[0], 4)
+        mob.body.hate[player.actor.guid] = 0
+        await self.flush(player)
+        check(conn.send_batch.await_args.args[0], 6)
+        await player.view.depart(2)
+        check([call.args for call in conn.send.await_args_list], 4)
+        self.assertFalse(player.actor.properties.has_root('reverse_aggro_table'))
 
     async def test_main_skill_and_combo_hit_all_five_ship_encounters(self):
         for number in (15238, 15256, 15244, 50607, 15248):
