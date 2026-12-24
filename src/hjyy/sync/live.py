@@ -6,6 +6,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
+from . import phone_cleanup
 from . import title as title_sync
 from . import daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen
 from .nested import child_writes
@@ -227,6 +228,7 @@ CATALOG = replace(LIVE, children={
     'normal_stuffs_data': daily.bound_bag(LIVE.children['normal_stuffs_data']),
     **DUNGEON_ROOTS,
     **mobility.ROOTS,
+    **phone_cleanup.ROOTS,
     # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
     'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
     # avatar/stuffs.py:720 ToyStuffs(NormalStuffs) and avatar/story_collect.py.
@@ -391,7 +393,7 @@ def validate_live(data, schema=LIVE):
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
                 'secret_book', 'secret_book_stuffs_data', 'move_data',
                 'jingmai_data', 'jingmai_stuffs_data',
-                equipment.BAG, equipment.WORN,
+                equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
