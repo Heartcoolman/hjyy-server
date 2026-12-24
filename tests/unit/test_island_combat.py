@@ -43,7 +43,7 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         app = SimpleNamespace(entity=lambda kind, raw: Entity(kind, raw, next(guids)),
                               config=SimpleNamespace(catalog_items=True, auto_chapter=True),
                               counters=Counter())
-        self.world = SimpleNamespace(app=app, tw=self.tw, monsters={}, change_locked=self.change,
+        self.world = SimpleNamespace(app=app, tw=self.tw, monsters={}, players={}, change_locked=self.change,
                                      flush_owner=self.flush, candidates=self.candidates)
         app.world = self.world
 
@@ -83,6 +83,7 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         audience = props.join(session.session_id, 1, entity.guid)
         props.sent(props.prepare(audience))
         player = Player(session, Visibility(session, 1, actor, audience))
+        self.world.players[entity.guid] = player
         player.combat.enter_scene(self.tw, scene)
         story_monsters.reconcile(self.world, player)
         return player, tid

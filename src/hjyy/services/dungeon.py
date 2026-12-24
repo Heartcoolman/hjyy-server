@@ -1452,6 +1452,7 @@ class DungeonManager:
                     continue
                 body.attrs['HP'] = body.attrs['HP_MAX']
                 body.hate.clear()
+                body.taunt_by, body.taunt_until = None, 0.0
                 body.target = b''
                 body.returning = False
                 body.position = body.point.location.position

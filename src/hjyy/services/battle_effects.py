@@ -23,12 +23,14 @@ class Effect(NamedTuple):
     scene: int
     duration: float
     stacks: int
+    source_guid: int | None = None
 
 
 def fields(effects, innate=()):
     # battle_members/imp_common:7 and buff_item2:35,74,78 use tenths.
     result = {}
-    for no, (row, start, _, duration, stacks) in effects.items():
+    for no, effect in effects.items():
+        row, start, duration, stacks = effect.row, effect.start, effect.duration, effect.stacks
         if no in _ENTRY:
             continue
         level = row.get('level')
@@ -44,7 +46,7 @@ def fields(effects, innate=()):
                                   for k in PUBLIC_COUNTERS}}
 
 
-def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=()):
+def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=(), source_guid=None):
     rows = tw.rows.get('buffs', {})
     row = rows.get(f'{no}_{level}')
     if (row is None or row.get('No') != no
@@ -75,7 +77,7 @@ def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, 
                 or number in row.get('remove_buff_no', ())
                 or old.row.get('type') in row.get('remove_buff_type', ())):
             del effects[number]
-    effects[no] = Effect(row, now, scene, duration, stacks)
+    effects[no] = Effect(row, now, scene, duration, stacks, source_guid)
 
 
 def enter_scene(effects, tw, scene, now, *, dead):

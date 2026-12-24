@@ -353,7 +353,8 @@ class TauntStealthTests(_Base):
         p2 = self.world.add(_character(self.tw, school=1, level=40, guid=2))[0]
         mob = _real_monster(self.tw, no=10114, xyz=(0.0, 0.0, 0.0), guid=1000)
         self.world.add_monster(mob)
-        mob.body.hate = {p2.guid: 500, p1.guid: 1}
+        mob.body.hate = {p2.guid: mob.body.attrs["HP"], p1.guid: 1}
+        before = mob.body.attrs["HP"]
         mob.body.target = p2.actor.entity.wire_id
         skill = self.tw.get('skill', '207_1')
         growth_row = self.tw.get('skill_dmg', '207_1')
@@ -364,10 +365,10 @@ class TauntStealthTests(_Base):
         self.assertEqual(mob.body.taunt_by, p1.guid)
         self.assertAlmostEqual(mob.body.taunt_until, 105.0)
         self.assertEqual(mob.body.target, p1.actor.entity.wire_id)
-        self.assertGreaterEqual(mob.body.hate[p1.guid], 501)
-
-        mob.body.hate[p2.guid] = 9999
-        mob.body.target = p2.actor.entity.wire_id
+        damage = before - mob.body.attrs['HP']
+        self.assertEqual(mob.body.hate[p1.guid], 1 + damage * skill['skill_hate_para'])
+        mob.body.provoke(p2.actor, self.tw.get('skill', '101_1'), damage, 101.0, self.world)
+        self.assertEqual(mob.body.target, p1.actor.entity.wire_id)
         mob.body.advance(self.world, p1, mob, 101.0)
         self.assertEqual(mob.body.target, p1.actor.entity.wire_id)
         self.assertEqual(mob.body.taunt_by, p1.guid)
@@ -379,18 +380,22 @@ class TauntStealthTests(_Base):
 
     async def test_taunt_applied_via_functional_hit(self):
         p = self.world.add(_character(self.tw, school=2, level=40, guid=1))[0]
-        mob = _monster(self.tw, guid=300, no=10114, scene=5, pos=(1.0, 0.0, 0.0))
+        mob = _real_monster(self.tw, guid=300, no=10114, scene=5, xyz=(1.0, 0.0, 0.0))
         self.world.add_monster(mob)
         mob.body.effects = {}
-        mob.body.hate = {2: 50}
+        mob.body.hate = {}
         mob.body.target = b''
         point = dict(self.tw.get('hit_points', '207_1_20701'), damage_pct=0.0)
         cast = Cast(self.tw.get('skill', '207_1'), None, 207, 1, 1, b'', 200.0)
         await _functional_hit(self.world, p, [mob], cast, point, 100.0)
         self.assertEqual(mob.body.taunt_by, p.guid)
         self.assertEqual(mob.body.target, p.actor.entity.wire_id)
-        self.assertGreaterEqual(mob.body.hate[p.guid], 51)
+        self.assertEqual(mob.body.hate, {})
         self.assertIn(4, mob.body.effects)
+        mob.body.advance(self.world, p, mob, 101.0)
+        self.assertEqual(mob.body.hate, {})
+        mob.body.advance(self.world, p, mob, 105.0)
+        self.assertFalse(mob.body.target)
 
     async def test_stealth_drops_aggro_and_cast_breaks_it(self):
         p1 = self.world.add(_character(self.tw, school=5, level=40, guid=1))[0]
@@ -436,6 +441,123 @@ class TauntStealthTests(_Base):
         mob.body.target = p2.actor.entity.wire_id
         mob.body.advance(self.world, p1, mob, 103.0)
         self.assertEqual(mob.body.target, p1.actor.entity.wire_id)
+
+
+class AggroTests(_Base):
+    def setUp(self):
+        super().setUp()
+        self.healer, self.tank = self.world.add(
+            _character(self.tw, school=3, guid=1), _character(self.tw, school=2, guid=2))
+        self.mob = self.world.add_monster(_real_monster(self.tw))
+        self.body = self.mob.body
+        self.body.hate = {self.tank.guid: 1}
+        self.body.target = self.tank.actor.entity.wire_id
+
+    def cast(self, no):
+        skill = self.tw.get('skill', f'{no}_1')
+        main = skill.get('main_skill', no)
+        return Cast(skill, self.tw.get('skill_dmg', f'{main}_1'), main, 1, 1,
+                    self.tank.actor.entity.wire_id, 200.0)
+
+    def test_tie_stealth_and_immediate_reselection(self):
+        skill = self.tw.get('skill', '101_1')
+        self.body.provoke(self.healer.actor, skill, 1, 100, self.world)
+        self.assertEqual(self.body.hate[1], self.body.hate[2])
+        self.assertEqual(self.body.target, self.tank.actor.entity.wire_id)
+        self.body.provoke(self.healer.actor, skill, 1, 101, self.world)
+        self.assertEqual(self.body.target, self.healer.actor.entity.wire_id)
+        buffs.apply(self.healer.combat.effects, self.tw, 5002, 102, 5, duration=5, battle=True)
+        self.body.provoke(self.healer.actor, skill, 1, 103, self.world)
+        self.assertNotIn(1, self.body.hate)
+        self.assertEqual(self.body.target, self.tank.actor.entity.wire_id)
+
+    async def test_maximum_order_masks_taunt_until_removed(self):
+        point = self.tw.get('hit_points', '207_1_20701')
+        await _functional_hit(self.world, self.healer, [self.mob], self.cast(207), point, 100)
+        self.assertEqual(self.body.target, self.healer.actor.entity.wire_id)
+        buffs.apply(self.body.effects, self.tw, 31725, 101, 5, battle=True)
+        self.body.advance(self.world, self.tank, self.mob, 101)
+        self.assertEqual(self.body.target, self.tank.actor.entity.wire_id)
+        self.body.effects.pop(31725)
+        self.body.advance(self.world, self.tank, self.mob, 102)
+        self.assertEqual(self.body.target, self.healer.actor.entity.wire_id)
+        self.body.effects.pop(4)
+        self.body.advance(self.world, self.tank, self.mob, 103)
+        self.assertEqual(self.body.target, self.tank.actor.entity.wire_id)
+        self.assertEqual(self.body.hate, {2: 1})
+
+    async def test_direct_heal_actual_delta_no_pull_or_overheal(self):
+        other = self.world.add_monster(_real_monster(self.tw, guid=1001))
+        point = self.tw.get('hit_points', '324_1_32401')
+        tank = self.tank
+        attr = tank.state['attr']
+        attr['HP'] = attr['HP_MAX'] - 4
+        async with tank.lock:
+            for _ in range(2):
+                await battle_hits._heal(self.world, self.healer, tank, self.cast(324), point, 100)
+        self.assertEqual(tank.state['attr']['HP'], attr['HP_MAX'])
+        self.assertEqual(self.body.hate, {1: 3, 2: 1})
+        self.assertFalse(other.body.hate)
+        self.assertEqual(self.body.target, self.healer.actor.entity.wire_id)
+        self.healer.view.members.pop(self.mob.guid)
+        tank.state['attr']['HP'] -= 4
+        async with tank.lock:
+            await battle_hits._heal(self.world, self.healer, tank, self.cast(324), point, 101)
+        self.assertEqual(self.body.hate[1], 3)
+
+    async def test_periodic_heal_retains_caster_and_respects_immunity(self):
+        tank = self.tank
+        tank.state['attr']['HP'] = 1
+        point = self.tw.get('hit_points', '326_1_32601')
+        async with tank.lock:
+            await _functional_hit(self.world, self.healer, [tank.actor], self.cast(326), point, 100)
+        await tick_buff_hits(self.world, tank, 100)
+        restored = tank.state['attr']['HP'] - 1
+        self.assertGreater(restored, 0)
+        self.assertEqual(self.body.hate, {1: restored * .75, 2: 1})
+        buffs.apply(tank.combat.effects, self.tw, 6, 101, 5, battle=True)
+        await tick_buff_hits(self.world, tank, 102)
+        self.assertEqual(self.body.hate, {1: restored * .75, 2: 1})
+        tank.combat.effects.pop(6)
+        del self.world.players[self.healer.guid]
+        await tick_buff_hits(self.world, tank, 104)
+        self.assertEqual(self.body.hate[2], 1)
+
+    async def test_field_uses_original_skill_hate(self):
+        from hjyy.services import battle_fields
+        for no, field_no, rate in ((325, 325001, .1), (327, 327001, .75)):
+            with self.subTest(no=no):
+                tank = self.tank
+                tank.state['attr']['HP'] = 1
+                self.body.hate = {2: 1}
+                self.body.target = tank.actor.entity.wire_id
+                row = self.tw.get('magic_fields', f'{field_no}_1')
+                field = battle_fields.Field(self.cast(no), row, tank.actor.body.position, 100, ())
+                sub, _ = battle_fields._resolve_cast(self.tw, self.healer, field.cast, row, field)
+                self.assertEqual(sub.row['type'], row['damage_calc_type'])
+                await battle_fields._fire(self.world, self.healer, field, 100)
+                restored = tank.state['attr']['HP'] - 1
+                self.assertGreater(restored, 0)
+                self.assertAlmostEqual(self.body.hate[1], restored * rate)
+
+    def test_loaded_active_passive_and_weather_points(self):
+        for scene, serial, reservation, active in ((4902, 1, False, True), (31, 1, True, True),
+                                                    (5, 10006, True, False), (5, 10032, True, False)):
+            with self.subTest(scene=scene, serial=serial):
+                point = MonsterPoint.load(self.tw, scene, serial, reservation)
+                x, y, z = point.location.position
+                body = Monster(point, (x, y, z), point.location.yaw, point.attrs.copy())
+                mob = self.world.add_monster(_MonsterActor(body, 1002))
+                p = self.tank
+                p.actor.body.spaceno = scene
+                p.actor.body.position = (x, y, z + point.template['sight_range'] + 1)
+                body.notice(p, mob, 100)
+                self.assertFalse(body.hate)
+                p.actor.body.position = (x, y, z)
+                body.notice(p, mob, 101)
+                body.advance(self.world, p, mob, 101)
+                self.assertEqual(body.hate, {p.guid: 0} if active else {})
+                self.assertEqual(body.target, p.actor.entity.wire_id if active else b'')
 
 
 class _Dungeon:
@@ -581,10 +703,10 @@ class BuffHitTests(_Base):
         await p.combat.commit(self.world, p, effects=fx, battle=True)
         real = battle_hits._buff_hit
 
-        async def flaky(world, player, hit_id, hit_lv, now):
+        async def flaky(world, player, hit_id, hit_lv, now, source_guid):
             if hit_id == 21702:
                 raise TableError('hit_points', hit_id, reason='missing_formula_field')
-            return await real(world, player, hit_id, hit_lv, now)
+            return await real(world, player, hit_id, hit_lv, now, source_guid)
 
         with patch('hjyy.services.battle_hits._buff_hit', side_effect=flaky):
             await tick_buff_hits(self.world, p, 100.0)

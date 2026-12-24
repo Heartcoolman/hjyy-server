@@ -41,7 +41,7 @@ def _packed(actor, attack, victims, *, owner=True, observers=True):
                owner=owner, observers=observers)
 
 
-def _apply(tw, effects, point, side, index, now, scene, battle, innate=()):
+def _apply(tw, effects, point, side, index, now, scene, battle, innate=(), *, source_guid=None):
     for buff in point.get('buffs', ()) or ():
         if not hasattr(buff, 'get'):
             continue
@@ -71,7 +71,7 @@ def _apply(tw, effects, point, side, index, now, scene, battle, innate=()):
             else:
                 duration = durations
             buffs.apply(effects, tw, number, now, scene, level=level,
-                        duration=duration, battle=battle, innate=innate)
+                        duration=duration, battle=battle, innate=innate, source_guid=source_guid)
 
 
 def _rate(value):
@@ -88,29 +88,42 @@ def _skill_gp_damage(cast, point):
     return 0
 
 
-def _apply_taunt(body, player, applied, now):
-    """Redirect a monster to the taunter when a new target_change buff lands."""
-    previous = getattr(body, 'effects', {})
-    until = None
+def _apply_taunt(world, body, player, applied, now):
+    previous = body.effects
+    body.effects = applied
     for no, effect in applied.items():
-        if previous.get(no) == effect:
-            continue
-        if effect.row.get('target_change') == 1:
-            until = now + (effect.duration or 5.0)
-    if until is None:
+        if (effect.row.get('target_change') == 1 and previous.get(no) != effect
+                and effect.duration > 0):
+            if not body.target:
+                body.last_step = now
+            body.taunt_by = player.actor.guid
+            body.taunt_until = effect.start + effect.duration
+    if getattr(body, 'taunt_by', None) is not None:
+        body.select_target(world, now)
+
+
+def _healing_hate(world, player, ally, skill, restored, now, source_guid):
+    if restored <= 0 or 'skill_hate_para' not in skill:
         return
-    guid = player.actor.guid
-    hate = getattr(body, 'hate', None)
-    if hate is None:
-        hate = {}
-        body.hate = hate
-    peak = max(hate.values(), default=0)
-    hate[guid] = max(hate.get(guid, 0), peak + 1)
-    body.taunt_by = guid
-    body.taunt_until = until
-    body.target = player.actor.entity.wire_id
-    if hasattr(body, 'returning'):
-        body.returning = False
+    healer = player if source_guid is None else world.players.get(source_guid)
+    if not healer or healer.actor.body.spaceno != ally.actor.body.spaceno:
+        return
+    for member in healer.view.members.values():
+        mob = member.actor
+        if mob.entity.kind != 'Monster':
+            continue
+        body = mob.body
+        if (ally.actor.guid not in body.hate and ally.actor.entity.wire_id != body.target):
+            continue
+        if (body.died is not None or body.retired or body.returning or body.resolving
+                or visible(world, healer, mob.entity.wire_id) is not mob
+                or visible(world, ally, mob.entity.wire_id) is not mob
+                or not body._eligible(ally)):
+            continue
+        before = body.target
+        body.provoke(healer.actor, skill, restored, now, world)
+        if before != body.target:
+            body.publish(mob)
 
 
 def _point(tw, cast, key):
@@ -281,7 +294,6 @@ async def _functional_hit(world, player, targets, cast, point, now):
             _apply(tw, applied, point, 2, index, now, body.point.scene, True,
                    body.point.innate)
             if applied != body.effects:
-                _apply_taunt(body, player, applied, now)
                 monster_updates.append((target, applied))
         elif target.entity.kind == 'Avatar':
             owner = player if target is source else world.players.get(target.guid)
@@ -295,9 +307,9 @@ async def _functional_hit(world, player, targets, cast, point, now):
                     return 'unlocked_heal_target'
                 applied = owner.combat.effects.copy()
                 _apply(tw, applied, point, 2, index, now,
-                       owner.actor.body.spaceno, True)
+                       owner.actor.body.spaceno, True, source_guid=source.guid)
                 _apply(tw, applied, point, 4, index, now,
-                       owner.actor.body.spaceno, True)
+                       owner.actor.body.spaceno, True, source_guid=source.guid)
                 if applied != owner.combat.effects:
                     ally_updates.append((owner, applied))
     receipt = await state.commit(world, player, effects=effects)
@@ -307,8 +319,9 @@ async def _functional_hit(world, player, targets, cast, point, now):
         ally_receipts.append((owner, ally_receipt))
     for target, applied in monster_updates:
         body = target.body
-        body.effects = applied
-        body.publish(target)
+        if body.died is None and not body.resolving:
+            _apply_taunt(world, body, player, applied, now)
+            body.publish(target)
     await finish(world, player, receipt)
     for owner, ally_receipt in ally_receipts:
         await finish(world, owner, ally_receipt)
@@ -341,7 +354,9 @@ async def _heal(world, player, ally, cast, point, now):
     return await _heal_many(world, player, [ally], cast, point, now)
 
 
-async def _heal_many(world, player, allies, cast, point, now):
+async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None, source_guid=None):
+    if hate_skill is None:
+        hate_skill = cast.row
     src, tw = player.actor, world.tw
     scene = src.body.spaceno
     state = player.combat
@@ -363,8 +378,8 @@ async def _heal_many(world, player, allies, cast, point, now):
             if not ally.lock.locked():
                 return 'unlocked_heal_target'
             applied = ally.combat.effects.copy()
-            _apply(tw, applied, point, 2, index, now, dst.body.spaceno, True)
-            _apply(tw, applied, point, 4, index, now, dst.body.spaceno, True)
+            _apply(tw, applied, point, 2, index, now, dst.body.spaceno, True, source_guid=src.guid)
+            _apply(tw, applied, point, 4, index, now, dst.body.spaceno, True, source_guid=src.guid)
         prepared.append((ally, hit, applied))
 
     receipts = []
@@ -372,11 +387,15 @@ async def _heal_many(world, player, allies, cast, point, now):
         if ally is player:
             continue
 
+        before = player_attrs(ally.actor)['HP']
+
         def heal(state, amount=hit.amount):
             attr = state['attr']
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + amount)
 
         receipt = await ally.combat.commit(world, ally, effects=applied, edit=heal)
+        _healing_hate(world, player, ally, hate_skill, player_attrs(ally.actor)['HP'] - before,
+                      now, source_guid)
         battle_rewards.assisted(world, player, ally)
         receipts.append((ally, receipt))
     self_hit = next((hit for ally, hit, _ in prepared if ally is player), None)
@@ -386,9 +405,13 @@ async def _heal_many(world, player, allies, cast, point, now):
             attr = state['attr']
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + self_hit.amount)
 
+    if self_hit is not None:
+        before = player_attrs(src)['HP']
     caster = await player.combat.commit(
         world, player, effects=effects, edit=heal_self if self_hit is not None else None)
     if self_hit is not None:
+        _healing_hate(world, player, player, hate_skill, player_attrs(src)['HP'] - before,
+                      now, source_guid)
         battle_rewards.assisted(world, player, player)
     _packed(src, _attack(src, point, cast.yaw),
             [_behit(ally.actor, hit, cast.row) for ally, hit, _ in prepared])
@@ -427,7 +450,6 @@ async def _strike(world, player, targets, cast, point, now):
         applied = body.effects.copy()
         if health:
             _apply(tw, applied, point, 2, index, now, scene, True, body.point.innate)
-            _apply_taunt(body, player, applied, now)
         strikes.append(Strike(target, hit, health, applied, _behit(target, hit, cast.row)))
     _apply(tw, effects, point, 1, 0, now, scene, True)
     defeated = [s.target for s in strikes if not s.health]
@@ -474,12 +496,13 @@ async def _strike(world, player, targets, cast, point, now):
         body = actor.body
         body.attrs['HP'] = strike.health
         if strike.health:
-            body.provoke(source, cast.row, strike.hit.amount, now)
-            body.effects = strike.effects
+            _apply_taunt(world, body, player, strike.effects, now)
+            body.provoke(source, cast.row, strike.hit.amount, now, world)
         else:
             body.died = now
             body.target = b''
             body.hate.clear()
+            body.taunt_by, body.taunt_until = None, 0.0
             body.effects.clear()
             actor.sync(sync_event('Die'), [attack, strike.packet])
             player.session.log('protocol', event='monster_killed', monster=actor.template,
@@ -704,7 +727,7 @@ def _buff_targets(world, player, cast, skill):
     return [choices[0][2]]
 
 
-async def _buff_hit(world, player, hit_id, hit_lv, now):
+async def _buff_hit(world, player, hit_id, hit_lv, now, source_guid=None):
     tw = world.tw
     point = _hit_points(tw).get(hit_id)
     if point is None:
@@ -722,7 +745,7 @@ async def _buff_hit(world, player, hit_id, hit_lv, now):
         return
     cast = Cast(skill, growth, main, 0, player.view.epoch, b'', now + 1.0)
     if skill.get('type') == 6:
-        await _heal_many(world, player, [player], cast, point, now)
+        await _heal_many(world, player, [player], cast, point, now, source_guid=source_guid)
         return
     targets = _buff_targets(world, player, cast, skill)
     if targets:
@@ -771,6 +794,6 @@ async def tick_buff_hits(world, player, now):
             if type(hit_lv) is not int or hit_lv <= 0:
                 hit_lv = 1
             try:
-                await _buff_hit(world, player, hit_id, hit_lv, now)
+                await _buff_hit(world, player, hit_id, hit_lv, now, effect.source_guid)
             except TableError:
                 continue

@@ -262,6 +262,9 @@ def _resolve_cast(tw, player, cast, row, field=None):
         growth = growth_rows.get(f'{usn}_{level}') or growth_rows.get(f'{usn}_1')
         if skill is None or growth is None:
             return None
+        # 327001 borrows the type-7 skill 313 for scaling, but is a heal.
+        if dct == 6 and skill.get('type') != dct:
+            skill = dict(skill, type=dct)
         sub_cast = Cast(skill, growth, usn, cast.tid, cast.epoch, cast.target,
                         cast.expiry, yaw=yaw)
         return sub_cast, point
@@ -472,14 +475,14 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
         friends.extend(others)
     for ally in friends:
         if ally is player:
-            await _heal_many(world, player, [player], sub_cast, point, now)
+            await _heal_many(world, player, [player], sub_cast, point, now, hate_skill=field.cast.row)
             continue
         if ally.lock.locked():
             continue
         async with ally.lock:
             if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
                 continue
-            await _heal_many(world, player, [ally], sub_cast, point, now)
+            await _heal_many(world, player, [ally], sub_cast, point, now, hate_skill=field.cast.row)
 
 
 def _reduce_cooldown(player, field, targets):

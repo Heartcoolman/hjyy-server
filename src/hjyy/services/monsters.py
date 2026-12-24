@@ -1,5 +1,5 @@
 """Explicit TW placements, shared aggro and one incarnation per local spawn."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 from hjyy.protocol.entity_id import new_id
@@ -62,6 +62,7 @@ class MonsterPoint:
     corpse_time: float
     refresh: float | None
     task_id: str | None = None
+    watch: bool = False
 
     @classmethod
     def load(cls, tw, scene, serial, reservation=False):
@@ -86,7 +87,8 @@ class MonsterPoint:
         if (point.get('serial_id') != serial or not positive(number) or not position(xyz)
                 or type(yaw) not in (int, float) or not -math.tau <= yaw <= math.tau):
             raise TableError(table, serial, reason='invalid_placement')
-        return cls.template_at(tw, scene, serial, number, xyz, yaw, refresh=refresh)
+        spawn = cls.template_at(tw, scene, serial, number, xyz, yaw, refresh=refresh)
+        return replace(spawn, watch=point.get('is_loaded') == 1 and 'weather_id' not in point)
 
     @classmethod
     def template_at(cls, tw, scene, serial, number, xyz, yaw, *, refresh=None, task_id=None):
@@ -148,14 +150,62 @@ class Monster:
         with actor.properties.edit() as state:
             state.update(self.public())
 
-    def provoke(self, actor, skill, amount, now):
-        if not self.hate:
+    def notice(self, player, actor, now):
+        """Only explicit, loaded placements use the billboard's active monster mode."""
+        row = self.point.template
+        if (not self.point.watch or not self.point.attack or self.retired or self.resolving
+                or self.died is not None or self.returning or self.hate or self.target
+                or row.get('aggro_type') != 0 or row.get('sight_range_use_fan')
+                or actor.guid not in player.view.members or not self._eligible(player)):
+            return
+        sight = row.get('sight_range')
+        height = row.get('aggro_height_check')
+        pos = player.actor.body.position
+        if (sight and sight > 0 and distance(self.position, pos) <= sight
+                and (height is None or abs(pos[1] - self.position[1]) <= height)):
+            self.last_step = now
+            self.hate[player.actor.guid] = 0
+
+    def provoke(self, actor, skill, amount, now, world):
+        if not self._eligible(world.players.get(actor.guid)):
+            self.select_target(world, now)
+            return
+        if not self.hate and not self.target:
             self.last_step = now
         hate = amount * skill.get('skill_hate_para', 1) + skill.get('skill_hate', 0)
         self.hate[actor.guid] = self.hate.get(actor.guid, 0) + hate
-        if self.hate[actor.guid] >= max(self.hate.values()):
-            self.target = actor.entity.wire_id
-        self.returning = False
+        self.select_target(world, now)
+
+    def select_target(self, world, now):
+        for guid in list(self.hate):
+            if not self._eligible(world.players.get(guid)):
+                del self.hate[guid]
+        leader = None
+        if self.taunt_by is not None:
+            taunter = world.players.get(self.taunt_by)
+            live = [fx for fx in self.effects.values()
+                    if fx.row.get('target_change') and
+                    (not fx.duration or now < fx.start + fx.duration)]
+            if (now < self.taunt_until and self._eligible(taunter)
+                    and any(fx.row['target_change'] == 1 for fx in live)):
+                # Only 31725 declares priority. An explicit maximum-hate order
+                # can mask the timed redirect without changing either score.
+                order = max(live, key=lambda fx: ('target_change_priority' in fx.row,
+                                                  fx.row.get('target_change_priority'), fx.start))
+                if order.row['target_change'] == 1:
+                    leader = taunter
+            else:
+                self.taunt_by, self.taunt_until = None, 0.0
+        if leader is None and self.hate:
+            guid = max(self.hate, key=lambda key: (
+                self.hate[key], world.players[key].actor.entity.wire_id == self.target))
+            leader = world.players[guid]
+        if leader is not None:
+            self.target = leader.actor.entity.wire_id
+            self.returning = False
+        elif self.target:
+            self.target, self.returning = b'', True
+        return leader
 
     def _move(self, destination, elapsed):
         x, y, z = self.position
@@ -190,26 +240,7 @@ class Monster:
         changed = effects != self.effects
         self.effects = effects
         before = self.target
-        for guid in list(self.hate):
-            if not self._eligible(world.players.get(guid)):
-                del self.hate[guid]
-        leader = None
-        if self.taunt_by is not None:
-            taunter = world.players.get(self.taunt_by)
-            if now < self.taunt_until and self._eligible(taunter):
-                leader = taunter
-                self.hate.setdefault(taunter.actor.guid,
-                                     max(self.hate.values(), default=0) + 1)
-                self.target = taunter.actor.entity.wire_id
-            else:
-                self.taunt_by = None
-                self.taunt_until = 0.0
-        if leader is None:
-            if self.hate:
-                leader = world.players[max(self.hate, key=self.hate.get)]
-                self.target = leader.actor.entity.wire_id
-            elif self.target:
-                self.target, self.returning = b'', True
+        leader = self.select_target(world, now)
         if before != self.target or changed:
             self.publish(actor)
         elapsed = max(now - self.last_step, 0)

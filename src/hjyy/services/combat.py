@@ -655,11 +655,15 @@ class Combat:
                 else (*world.monsters.values(), *player.view.private_monsters.values()))
         for mob in pool:
             body = mob.body
-            if body.point.scene != scene or not (body.hate or body.returning or body.effects):
+            if body.point.scene != scene:
+                continue
+            if inst is None and not body.point.task_id:
+                body.notice(player, mob, now)
+            if not (body.hate or body.returning or body.effects or body.taunt_by is not None):
                 continue
             if body.advance(world, player, mob, now):
                 await monster_strike(world, player, mob, now)
-            battle |= actor.guid in body.hate and not self.dead
+            battle |= (actor.guid in body.hate or body.target == actor.entity.wire_id) and not self.dead
         target = self.target if visible(world, player, self.target) else b''
         effects = buffs.active(self.effects, now, scene, battle=battle)
         receipt = await self.commit(world, player, battle=battle, target=target, effects=effects)

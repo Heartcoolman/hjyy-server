@@ -227,7 +227,7 @@ class BattleTables(unittest.TestCase):
         world = SimpleNamespace(players={hero.guid: player})
         self.assertFalse(body.advance(world, player, mob, 0))
         skill = self.tw.get('skill', '101_1')
-        body.provoke(hero, skill, 1, 0)
+        body.provoke(hero, skill, 1, 0, world)
         body.attrs['HP'] -= 1
         self.assertFalse(body.advance(world, player, mob, 1))
         self.assertAlmostEqual(body.position[2] - z, point.template['run_move_speed'])
