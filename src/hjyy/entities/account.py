@@ -54,6 +54,17 @@ async def handle(session, name, args):
         session.is_simulator = not args[0].get('37wanpc')
         session.transition('CHARACTER_SELECT')
         await show_players(session)
+    elif name == 'face_info_fetch_avatar_data':
+        # Preview must not update last_login_at or reveal another account's face.
+        result = {}
+        if isinstance(args[0], bytes):
+            for char in await app.db.characters(session.account_id, config.server_id):
+                if not char.remove_ts and app.codec.text(char.id).encode('ascii') == args[0]:
+                    data = char.appearance.get('face_info')
+                    if isinstance(data, bytes) and data:
+                        result = {'_id': args[0], 'face_data': data}
+                    break
+        await session.reply('face_info_fetch_avatar_data_back', result)
     elif name == 'get_chat_face_and_nickname':
         draft = await app.db.face_draft(session.account_id, config.server_id)
         await session.reply('get_chat_face_and_nickname_back', draft)

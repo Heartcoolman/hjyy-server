@@ -10,6 +10,7 @@ _NAMES = (
     'recover_role_from_history', 'recover_player_try_new_nickname',
     'become_player', 'rpc_hotfix', 'show_player', 'login_fail', 'heart_bit_callback',
     'get_chat_face_and_nickname', 'get_chat_face_and_nickname_back',
+    'face_info_fetch_avatar_data', 'face_info_fetch_avatar_data_back',
     'insert_chat_face_info', 'insert_chat_face_info_back',
     'remove_chat_face_info', 'remove_chat_face_info_back',
     'remove_chat_nickname', 'remove_chat_nickname_back',

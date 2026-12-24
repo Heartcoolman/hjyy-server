@@ -42,6 +42,27 @@ class AndroidIdentity(unittest.TestCase):
 
 
 class AndroidLogin(OfflineTest):
+    async def test_select_face_only_for_current_owner(self):
+        from tests.simulator.client import CHARACTER
+        self.config = replace(self.config, id_format='base64')
+        await self.start()
+        face = b'\xff\x00face'
+        async with self.client() as c:
+            await c.login()
+            await c.call('create_player', dict(CHARACTER, nickname='江南客', face_info=face))
+            await c._show_players()
+            pid = c.avatars[0]['id']
+            await c.call('face_info_fetch_avatar_data', pid)
+            self.assertEqual(await c._receive_rpc('face_info_fetch_avatar_data_back', 1),
+                             [{'_id': pid.encode(), 'face_data': face}])
+        await self.wait_empty()
+        async with self.client() as c:
+            await c.login('test_user_002')
+            for key in (pid, 'bad'):
+                await c.call('face_info_fetch_avatar_data', key)
+                self.assertEqual(await c._receive_rpc('face_info_fetch_avatar_data_back', 1), [{}])
+        await self.wait_empty()
+
     async def read_draft(self, c):
         await c.call('get_chat_face_and_nickname')
         result, = await c._receive_rpc('get_chat_face_and_nickname_back', 1)

@@ -18,6 +18,7 @@ _INBOUND = {
     'check_version': Route(('WAIT_VERSION',), (3,)),
     'sdk_login': Route(('WAIT_LOGIN',), (3,)),
     'get_chat_face_and_nickname': Route(('CHARACTER_SELECT',), (0,)),
+    'face_info_fetch_avatar_data': Route(('CHARACTER_SELECT',), (1,)),
     'insert_chat_face_info': Route(('CHARACTER_SELECT',), (2,)),
     'remove_chat_face_info': Route(('CHARACTER_SELECT',), (0,)),
     'remove_chat_nickname': Route(('CHARACTER_SELECT',), (0,)),
