@@ -100,7 +100,9 @@ def state(world):
 
 
 def peek(world):
-    return _STATES.get(world)
+    if not _STATES:
+        return None
+    return _STATES.get(world) if hasattr(world, '__weakref__') else None
 
 
 async def close(world):

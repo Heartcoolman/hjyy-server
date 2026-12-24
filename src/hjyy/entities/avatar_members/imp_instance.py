@@ -19,9 +19,29 @@ async def handle(session, name, args):
     manager = _manager(session)
     if manager is None:
         return
+    world = session.app.world
     if name == 'apply_enter_space':
         spaceno, spaceid, cntl_info = args
-        await manager.apply_enter(session, spaceno, spaceid, cntl_info)
+        solo = session.app.world.piaomiaolu
+        if type(spaceno) is int and spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
+            await _guild_enter(world, session, spaceno, spaceid)
+        elif type(spaceno) is int and solo.supported(spaceno):
+            if spaceid or not isinstance(cntl_info, dict):
+                return
+            await solo.enter_space(session, spaceno)
+        else:
+            await manager.apply_enter(session, spaceno, spaceid, cntl_info)
+    elif name == 'apply_exit_space':
+        # common_leave_wanfa.confirm_leave_dungeon:209 calls without arguments.
+        if not await world.piaomiaolu.exit_player(session):
+            player = world.players.get(session.entity.guid)
+            if player and player.session is session:
+                async with player.lock:
+                    if (world.players.get(session.entity.guid) is player and not player.pending
+                            and player.actor.body.spaceno in (
+                                world.tw.get('guild_sit_config', 588)['map_id'],
+                                world.tw.get('zongmen_scene_birth_conf', 1)['space_no'])):
+                        await world.visits.change(player, world.visits.home, reason='private_exit')
     elif name == 'rpc_fuben_vote_result':
         vote_id, result = args
         await manager.fuben_vote(session, vote_id, result)
@@ -37,7 +57,28 @@ async def handle(session, name, args):
         await manager.teammate_boss_reward_num(session)
 
 
+async def _guild_enter(world, session, scene, space_id):
+    # guild_activity_handler._navigate_to_guild_task_npc:1122 sends the guild id.
+    from hjyy.services import guild
+    from hjyy.storage import guild as store
+    player = world.players.get(session.entity.guid)
+    if player is None or player.session is not session:
+        return
+    async with guild.guild_lock(world), player.lock:
+        member = await world.app.db.chat(store.membership, session.char.id)
+        if (not member or world.app.codec.wire(member[0]) != space_id
+                or not guild.present(world, player) or player.pending or player.combat.dead
+                or not player.travel or scene in session.missing_maps
+                or world.visits.is_dungeon(player.actor.body.spaceno)
+                or player.actor.body.spaceno == scene):
+            return
+        entry = world.scenes.entrance(scene)
+        await world.visits.story_transfer(player, scene, entry['entrance'], float(entry['yaw'] or 0.0),
+                                          'guild_enter', space_id=space_id)
+
+
 ROUTES = {
+    'apply_exit_space': Method(handle, (0,), 'catalog'),
     'apply_enter_space': Method(handle, (3,), 'catalog'),
     'rpc_fuben_vote_result': Method(handle, (2,), 'catalog'),
     'apply_exit_from_team_dungeon': Method(handle, (0,), 'catalog'),

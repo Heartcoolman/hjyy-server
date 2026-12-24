@@ -55,6 +55,7 @@ class Run:
     points: dict                # monster serial -> MonsterPoint
     home: tuple = (None, None, None)    # visits.return_point fallback
     owner: object = None        # PlayerRuntime that is inside
+    epoch: int | None = None
     started: bool = False
     resend: bool = False
     fired: set = field(default_factory=set)
@@ -105,7 +106,11 @@ class Instances:
         if number is None:
             return None
         run = self.runs.get((player.session.char.id, number))
-        return run if run is not None and run.owner is player else None
+        if run is None or run.owner is not player or not self._current(player, run.scene):
+            return None
+        if run.epoch is not None and player.view.epoch != run.epoch:
+            return None
+        return run
 
     def candidates_for(self, player):
         run = self.instance_for_player(player)
@@ -184,7 +189,7 @@ class Instances:
         async with movement_delivery(session):
             await session.reply('rpc_enter_space_back', int(spaceno), int(code), {})
 
-    async def enter_space(self, session, spaceno):
+    async def enter_space(self, session, spaceno, *, expected_tid=None):
         """apply_enter_space for the four scenes. Also resumes after a disconnect."""
         world = self.world
         player = world.players.get(session.entity.guid)
@@ -202,7 +207,15 @@ class Instances:
                 if player.actor.body.spaceno != spaceno:
                     await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN)
                 return
+            if (player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0
+                    or spaceno in getattr(session, 'missing_maps', ())
+                    or (hasattr(world.visits, 'is_dungeon')
+                        and world.visits.is_dungeon(player.actor.body.spaceno))):
+                await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+                return
             code, tid, idx = self._entry_code(player, number)
+            if expected_tid is not None and tid != expected_tid:
+                return
             if code:
                 await self._refuse(session, spaceno, code)
                 return
@@ -219,6 +232,7 @@ class Instances:
                 player, spaceno, run.space_id, tuple(float(v) for v in info['entrance']),
                 float(info['orientation']), 'piaomiaolu_enter')
             run.owner, run.resend = player, run.started
+            run.epoch = getattr(getattr(player, "view", None), "epoch", None)
             self.runs[key] = run
         self.ensure_loop()
 
@@ -390,7 +404,7 @@ class Instances:
         if run.owner is not None and run.owner is not player:
             run.owner = None                      # a new login replaced the session
         inside = run.owner is player
-        if inside and player.actor.body.spaceno != run.scene:
+        if inside and self.instance_for_player(player) is not run:
             run.owner, inside = None, False       # left by some other road
             # A map that never arrived is returned home by visits: no penalty.
             if run.started and not run.finished:

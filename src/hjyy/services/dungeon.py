@@ -362,6 +362,8 @@ class DungeonManager:
                     return ERR_ENTER_SPACE_OF_SPACE_IN_BOSS_BATTLE, []
                 return ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, []
             src = target.actor.body.spaceno
+            if self.world.visits.is_dungeon(src) and not self.supported(src):
+                return ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, []
             if src not in self.world.tables.rows.get('scenes', {}) and not self.supported(src):
                 # Allow catalog story/maps via scene_info too.
                 if src not in self.world.tw.rows.get('scene_info', {}):

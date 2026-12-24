@@ -335,6 +335,20 @@ async def viewer_data(world, pid):
                                    set(online(world)), int(time.time()))
 
 
+def update_membership(state, values):
+    current = state[sync.ROOT]
+    if 'gid' in values and values['gid'] != current.get('gid'):
+        current['guild_sit'] = {'sit': []}
+        from .cycled_tasks import GUILD_LOOP, abandon_task
+        tid = str(GUILD_LOOP)
+        if tid in state.get('cycled_tasks_data', {}) and abandon_task(state, tid):
+            tasks = state['tasks_data']
+            tasks.pop(tid, None)
+            if tasks.get('current_task_id') == tid:
+                del tasks['current_task_id']
+    current.update(values)
+
+
 async def sync_locked(world, player, *, mutate=None, extra_commit=None, values=None):
     """Commit the mirror under the player lock, atomically with extra_commit."""
     if values is None:
@@ -352,9 +366,7 @@ async def sync_locked(world, player, *, mutate=None, extra_commit=None, values=N
 
     def apply(state):
         sync.initialize(state, world.tw)
-        state[sync.ROOT].update(values)
-        if changed_guild:
-            state[sync.ROOT]['guild_sit'] = {'sit': []}
+        update_membership(state, values)
         if mutate is not None:
             mutate(state)
         return b'guild'
@@ -364,6 +376,10 @@ async def sync_locked(world, player, *, mutate=None, extra_commit=None, values=N
         from .guild_sit import hall
         hall(world).seats.pop(document.entity_id, None)
     await world.app.db.delivered(receipt)
+    if (changed_guild and getattr(player, 'space_id', None)
+            and player.actor.body.spaceno == world.tw.get('guild_sit_config', 588)['map_id']
+            and present(world, player)):
+        await world.visits.change(player, world.visits.home, reason='guild_changed')
 
 
 async def refresh(world, player):

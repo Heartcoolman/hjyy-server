@@ -86,7 +86,7 @@ def _rate(value):
     return value if (type(value) in (int, float) and not isinstance(value, bool)) else 0
 
 
-def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
+def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
               random_float=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
     if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
@@ -107,7 +107,7 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False,
     if kind == 'monster' and _rate(victim.get('GP')) <= 0:
         ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
-                  level=attacker['level'], IS_PVE=1, FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
+                  level=attacker['level'], IS_PVE=int(not pvp), FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
                   DAMAGE_FINAL_RATIO=ratio,
                   MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])
 

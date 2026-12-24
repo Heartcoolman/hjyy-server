@@ -234,6 +234,9 @@ def settle(world, state, number, tid, idx, reward, fragments, now):
     """Apply one finished run. A full bag raises before anything changes."""
     if reward:
         mail.apply_reward(world, state, reward)
+    if 'day_play' in state:
+        from .day_play import credit
+        credit(state, world.tw, PLAY_INDEX, now)
     root = state[ROOT]
     prune(root, now)
     if number == BOSS_TASK:

@@ -65,6 +65,11 @@ def _eligible(actor, number, row):
     if (row.get('no') != number or not world_scene or scene != world_scene
             or not row.get('kill_special_monsters_no') or not row.get('special_monsters_no')):
         return False
+    if row.get('task_type') == 3:
+        # Only an owned school ring with actual placements and lifetimes.
+        return (not pu and actor.body.school in row.get('school_no', ())
+                and actor.body.level >= row.get('open_level', 1)
+                and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))
     if pu is not None and pu != scene or row.get('task_type') != 1:
         return False
     done = actor.properties.snapshot_root(FINISHED, View.OWNER)

@@ -115,8 +115,7 @@ class _World:
     def _validate_inventory(self, state, session):
         if self.refuse_commits:
             raise ValueError('injected commit failure')
-        service.validate(state)
-        chapter.validate_offer(service.story_view(state), self.tw)
+        chapter.validate_offer(state, self.tw)
 
 
 class Case(unittest.IsolatedAsyncioTestCase):

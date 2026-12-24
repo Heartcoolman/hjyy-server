@@ -127,6 +127,9 @@ class Server:
             await self._saver
         finally:
             if self.world is not None:
+                from .services import lunjian_battle
+                await lunjian_battle.close(self.world)
+                await self.world.piaomiaolu.shutdown()
                 await self.world.dungeons.shutdown()
             await self.db.close()
             self.logs.write('server', event='stopped', counters=dict(self.counters))

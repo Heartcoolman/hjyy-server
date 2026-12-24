@@ -86,7 +86,7 @@ class _Items:
             number = item['No']
             size, cap = self.limits(number)
             count, index = item.get('wrap_count'), item.get('index')
-            if (not positive(index) or index > capacity or index in slots
+            if (item.get('bind', 0) not in (0, 1) or not positive(index) or index > capacity or index in slots
                     or not positive(count) or count > size):
                 raise FieldError((self.bag,), 'invalid_stack')
             slots.add(index)
@@ -112,6 +112,8 @@ class _Items:
         if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
             raise FieldError((self.bag,), 'over_limit')
         for stack in sorted(existing, key=lambda item: item['index']):
+            if stack.get('bind'):
+                continue
             extra = min(size - stack['wrap_count'], amount)
             stack['wrap_count'] += extra
             amount -= extra

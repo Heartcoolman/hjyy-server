@@ -23,6 +23,13 @@ _GROUPS = {
     'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
     'player_setting_data': ('avatar/player_setting.PlayerSetting',),
     'team': ('other_avatar/team.TeamProp', 'avatar/team.TeamProp'),
+    'zongmen': ('avatar/zongmen.ZongMenProperty',),
+    'day_play': ('avatar/day_play.DayPlayProperty',),
+    'signin': ('avatar/signin.Signin',),
+    'guild': ('other_avatar/guild.GuildProperty', 'avatar/guild.GuildProperty'),
+    'piaomiaolu': ('avatar/piaomiaolu.PiaomiaoluProp',),
+    'rank': ('avatar/rank.Rank',),
+    'lunjian': ('avatar/lunjian.LunjianProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
 _LOCAL = {'wardrobe', 'world_chat_ready_ms'}

@@ -1,9 +1,7 @@
 """P4-F ordinary 华山论剑 on detached states and a disposable loopback world.
 
 Every number is a locked TW 63.1.1.79 row or a lunjian_consts value. The
-loopback cases reproduce the main controller's four hookups (catalog root,
-login initialize, arena visibility, offline hook) with test-local patches;
-no gameplay check is skipped. server-only draft.
+loopback cases exercise the installed catalog and runtime. server-only draft.
 """
 import asyncio
 from dataclasses import replace
@@ -16,9 +14,8 @@ from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.entities.avatar_members import imp_lunjian
-from hjyy.services import growth, lunjian as rules, lunjian_battle as arena, lunjian_match as queue
+from hjyy.services import lunjian as rules, lunjian_battle as arena, lunjian_match as queue
 from hjyy.services.console import Console
-from hjyy.services.runtime import World
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import item_entries
 from hjyy.services.tw_contracts import property_schema
@@ -183,36 +180,6 @@ class Requests(WorldCase):
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True, spaceno=HOME)
-        if ROOT in live.CATALOG.children:
-            return  # Exercise the installed hooks directly after the main merge.
-        # The main controller adds the root to CATALOG and calls initialize in
-        # World.prepare, scopes arena candidates and hooks World.leave.
-        grow = growth.initialize
-
-        def initialize_all(data, tw):
-            grow(data, tw)
-            restore(data, tw)
-
-        candidates, leave = World.candidates, World.leave
-
-        def scoped(world, scene_id=None, *, simulator=None, viewer=None):
-            if viewer is not None and (found := arena.candidates_for(world, viewer)) is not None:
-                return found
-            return candidates(world, scene_id, simulator=simulator, viewer=viewer)
-
-        async def offline(world, session):
-            player = world.players.get(session.entity.guid)
-            if player is not None and player.session is session:
-                arena.on_player_offline(world, player)
-            return await leave(world, session)
-
-        for target in (patch.object(live, 'CATALOG', EXTENDED),
-                       patch('hjyy.services.runtime.CATALOG', EXTENDED),
-                       patch.object(growth, 'initialize', initialize_all),
-                       patch.object(World, 'candidates', scoped),
-                       patch.object(World, 'leave', offline)):
-            target.start()
-            self.addCleanup(target.stop)
 
     async def start(self):
         await super().start()
@@ -307,6 +274,31 @@ class Requests(WorldCase):
 
     # -------------------------------------------------------------- cases
 
+    async def test_live_skill_report_reduces_only_arena_hp_once(self):
+        await self.start()
+        async with self.client() as a, self.client() as b:
+            await self.ready(a, 1)
+            await self.ready(b, 2)
+            battle, _ = await self.duel(a, b)
+            pa, victim = self.player(a), self.player(b)
+            side = battle.sides[victim.actor.guid]
+            before = side.hp
+            async with victim.lock:
+                await self.world.transform_locked(victim, pa.actor.body.position, a.yaw,
+                                                  source='arena_test')
+            target = b.entity.id
+            begin = [a.yaw, list(a.xyz), b'', 0, target, b'', 0, 1, 101, 1, [], b'', []]
+            replies = await self.request(a, 'combat_skill_begin', begin)
+            self.assertIn('rpc_combat_skill_begin_succ', dict(replies))
+            hit = [101, 10101, list(a.xyz), a.yaw, [[target]], target]
+            with patch('hjyy.services.formula.random.random', return_value=.5):
+                await self.request(a, 'combat_hit', 2, hit, {})
+            self.assertLess(side.hp, before)
+            after = side.hp
+            await self.request(a, 'combat_hit', 2, hit, {})
+            self.assertEqual(side.hp, after)
+            self.assertEqual(victim.actor.properties.snapshot_root('attr', View.OWNER)['HP'], before)
+
     async def test_full_duel_settles_once_returns_home_and_survives_relogin(self):
         await self.start()
         world = self.world
@@ -342,8 +334,8 @@ class Requests(WorldCase):
             self.assertEqual(tuple(ra[k] for k in fields), (1, True, 1, 0, 1000))
             self.assertEqual(tuple(rb[k] for k in fields), (1, False, 0, 1, 1000))
             if 'day_play' in a.properties:
-                for c in (a, b):
-                    state = self.player(c).actor.properties.snapshot_root('day_play', View.STORE)
+                for participant in (a, b):
+                    state = self.player(participant).actor.properties.snapshot_root('day_play', View.STORE)
                     self.assertEqual(state['play_times'][rules.PLAY_INDEX], 1)
             record = arena.state(world).records[battle.id]
             sides = (pa.session.entity.wire_id, pb.session.entity.wire_id)

@@ -8,7 +8,7 @@ import time
 from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, story_monsters
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
-from .combat import (Cast, avatar_death, dismount, finish, valid_party, visible,
+from .combat import (Cast, monster_manager, avatar_death, dismount, finish, valid_party, visible,
                      visible_dead_ally)
 from .combat_effect import combat_effect
 from .qinggong import cancel_flight_locked
@@ -274,6 +274,22 @@ async def report(world, player, args, now):
     if not targets:
         return
     if any(target.entity.kind != 'Monster' for target in targets):
+        from . import lunjian_battle as duel
+        if duel.battle_for(world, player) is not None and any(t is not player.actor for t in targets):
+            opponent = world.players.get(targets[0].guid)
+            if (len(targets) != 1 or opponent is None or opponent.actor is not targets[0]
+                    or cast.growth is None or not duel.can_damage(world, player, opponent)):
+                return 'invalid_duel_target'
+            # No await between validating the two arena sessions and recording damage.
+            source, victim = player.actor, opponent.actor
+            hit = calculate(world.tw, 'player', buffs.adjust(player_attrs(source), state.effects),
+                            buffs.adjust(player_attrs(victim), opponent.combat.effects),
+                            cast.row, cast.growth, point, pvp=True)
+            if hit.amount and duel.apply_damage(world, player, opponent, hit.amount) is None:
+                return 'invalid_duel_target'
+            attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
+            _packed(source, attack, [packet])
+            return
         return await _functional_hit(world, player, targets, cast, point, now)
     if cast.growth is None:
         return 'invalid_hit_point'
@@ -509,12 +525,13 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
-    if defeated and getattr(world, 'dungeons', None) is not None:
-        inst = world.dungeons.instance_for_player(player)
+    manager = monster_manager(world, player) if defeated else None
+    if manager is not None:
+        inst = manager.instance_for_player(player)
         if inst is not None:
             for actor in defeated:
                 if inst.monsters.get(actor.guid) is actor:
-                    world.dungeons.notify_monster_dead(inst, actor)
+                    manager.notify_monster_dead(inst, actor)
     if credited:
         await chapter.notify_kills_locked(world, player, credited)
 

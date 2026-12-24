@@ -4,8 +4,7 @@ Ids, costs, times and rewards are TW 63.1.1.79 rows. Two things are test fixture
 claims about the game: disciples 1001-1004 (real zongmen_card ids, but recruitment has no P4-A
 RPC, so they are written straight into storage) and the diamonds used for a paid rename.
 
-The loopback tests wire the three controller-owned points on their own temporary server instance
-only (see wire_like_controller). No module is patched.
+Loopback uses the shared catalog, migration and chapter validation.
 """
 import asyncio
 from dataclasses import replace
@@ -304,55 +303,11 @@ class ZongmenRules(unittest.TestCase):
 
 
 class ZongmenRequests(WorldCase):
-    # live.peer_creation accepts only the CATALOG object itself, so the instance-local extended
-    # schema cannot be shown to peers. The controller edits CATALOG and is not affected.
     share = False
 
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True)
-
-    async def wire_like_controller(self):
-        """What the controller adds in live.py, runtime.py, chapter.py and database.py."""
-        server, world, schema = self.server, self.world, extended()
-        await server.db.chat(lambda db: db.executescript(store.SCHEMA))
-        load = server.db.load_properties
-
-        def is_stage(item):
-            return tasks.is_stage_task(world.tw, item['No'])
-
-        def split(data):
-            entries = data.get('tasks_data', {})
-            return {tid: item for tid, item in entries.items()
-                    if tid != 'current_task_id' and is_stage(item)}
-
-        async def load_properties(entity, guid, _schema, version, defaults, *, post_restore=None,
-                                  migrations=None):
-            def restore(data):
-                roots = {key: data.pop(key) for key in ROOTS if key in data}
-                stage = split(data)
-                for tid in stage:
-                    del data['tasks_data'][tid]
-                post_restore(data)
-                data.update(roots)
-                data.setdefault('tasks_data', {}).update(stage)
-                initialize(data, world.tw)
-                validate_live(data, schema)
-
-            return await load(entity, guid, schema, version, defaults, post_restore=restore,
-                              migrations=migrations)
-
-        validate = world._validate_inventory
-
-        def validate_inventory(state, session):
-            stage = split(state)
-            for tid in stage:
-                tasks.validate_instance(state, world.tw, tid)
-            rest = {k: v for k, v in state.get('tasks_data', {}).items() if k not in stage}
-            validate({**state, 'tasks_data': rest}, session)
-
-        server.db.load_properties = load_properties
-        world._validate_inventory = validate_inventory
 
     async def until(self, client, name):
         """Apply this owner's property packets and collect RPCs up to `name`."""
@@ -425,7 +380,7 @@ class ZongmenRequests(WorldCase):
             self.assertIsInstance(method, Method)
             self.assertEqual(method.requires, 'catalog')
 
-    async def test_without_controller_wiring_nothing_is_committed(self):
+    async def test_forged_stage_mark_rolls_back(self):
         await self.start()
         async with self.client() as client:
             player = await self.enter(client, name=None)
@@ -436,16 +391,16 @@ class ZongmenRequests(WorldCase):
             def change(state):
                 zongmen.create(state, self.world.tw, NAME, hostnum=1, owner_name='踏青', now=NOW,
                                zid=zid, space_id=space_id, normal_items=self.world.normal_items)
+                state['tasks_data'][instance_of(state, 9300)][TASK_FIELD] = [1]
 
             async with player.lock:
                 with self.assertRaises(FieldError):
                     await zongmen.commit(self.world, player, change)
             self.assertEqual(player.actor.properties.revision, revision)
-            self.assertFalse(player.actor.properties.has_root(OBJ))
+            self.assertFalse(self.stored(player, OBJ))
 
     async def test_protocol_flow_concurrency_and_relogin(self):
         await self.start()
-        await self.wire_like_controller()
         world = self.world
         async with self.client() as client, self.client() as rival:
             player = await self.enter(client)

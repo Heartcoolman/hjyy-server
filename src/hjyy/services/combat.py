@@ -74,6 +74,13 @@ def mana_cost(growth, skill, attrs, effects):
     return max(0, math.ceil(cost))
 
 
+def monster_manager(world, player):
+    solo = getattr(world, 'piaomiaolu', None)
+    if solo is not None and solo.supported(player.actor.body.spaceno):
+        return solo
+    return getattr(world, 'dungeons', None)
+
+
 def visible(world, player, eid):
     """Both the current world and this exact AOI subscription must agree."""
     if type(eid) is not bytes or not eid:
@@ -81,13 +88,15 @@ def visible(world, player, eid):
     if eid == player.actor.entity.wire_id:
         return player.actor
     scene = player.actor.body.spaceno
-    dungeons = getattr(world, 'dungeons', None)
+    dungeons = monster_manager(world, player)
     inst = dungeons.instance_for_player(player) if dungeons is not None else None
     if inst is not None:
         # Strictly scoped to this team's private monster pool and instance members.
         current = dungeons.candidates_for(player) or {}
     else:
-        current = world.candidates(scene, simulator=player.session.is_simulator)
+        current = (world.candidates(scene, simulator=player.session.is_simulator, viewer=player)
+                   if hasattr(world, 'piaomiaolu') else
+                   world.candidates(scene, simulator=player.session.is_simulator))
         # A cue can arrive between the task's lifetime limit and the next tick.
         now = time.time()
         current.update({mob.guid: mob for mob in player.view.private_monsters.values()
@@ -107,7 +116,7 @@ def visible_dead_ally(world, player, eid):
     if type(eid) is not bytes or not eid or eid == player.actor.entity.wire_id:
         return
     scene = player.actor.body.spaceno
-    dungeons = getattr(world, 'dungeons', None)
+    dungeons = monster_manager(world, player)
     inst = dungeons.instance_for_player(player) if dungeons is not None else None
     if inst is not None:
         current = dungeons.candidates_for(player) or {}
@@ -142,6 +151,12 @@ def valid_party(player, actor, row):
         if actor is player.actor:
             # TARGET_SELF=4, TARGET_FRIEND=1. Type 4/6/7 include self skills.
             return 4 in party or 1 in party or row.get('type') in (4, 6, 7)
+        from . import lunjian_battle
+        world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
+        if world is not None and lunjian_battle.battle_for(world, player) is not None:
+            target = world.players.get(actor.guid)
+            return (target is not None and target.actor is actor and 0 in party
+                    and row.get('type') != 6 and lunjian_battle.can_damage(world, player, target))
         return 1 in party or 3 in party or row.get('type') == 6
     return False
 
@@ -649,7 +664,7 @@ class Combat:
             await battle_fields.tick(world, player, now)
         await tick_buff_hits(world, player, now)
         battle = False
-        dungeons = getattr(world, 'dungeons', None)
+        dungeons = monster_manager(world, player)
         inst = dungeons.instance_for_player(player) if dungeons is not None else None
         pool = (dungeons.private_monster_pool(inst) if inst is not None
                 else (*world.monsters.values(), *player.view.private_monsters.values()))

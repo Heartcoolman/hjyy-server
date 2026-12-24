@@ -1,6 +1,7 @@
 """Owner-only TW chapter events, position checks and atomic settlement."""
 from dataclasses import dataclass
 import math
+import time
 from uuid import uuid4
 
 from generated import common_pb2 as pb
@@ -10,6 +11,7 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
 from . import (adventure, chapter_rules as rules, island_story as island,
                story_engine, task_materials, task_receiver as side)
+from . import cycled_tasks, zongmen_tasks
 from .movement import MoveError, movement_delivery
 from .tables import TableError, position, positive
 
@@ -133,6 +135,10 @@ def transit_diagnostic(player, xyz, now):
 
 def instance_key(value):
     """Decode only the identifier shape used by the lab's own stored instances."""
+    if type(value) is bytes and len(value) <= 3 and value.isdigit():
+        key = value.decode('ascii')
+        if str(int(key)) == key and int(key) in (*cycled_tasks.SCHOOL_LOOPS.values(), cycled_tasks.GUILD_LOOP):
+            return key
     if type(value) is bytes and len(value) == 24 and value.isascii():
         key = value.decode('ascii')
         if INSTANCE_ID.fullmatch(key):
@@ -250,8 +256,48 @@ def _stage(tw, number):
     return row
 
 
+def start_cycle(state, tid, number):
+    # master_task._fetch_task and avatar/tasks.Task: one instance per loop,
+    # cycle_number tracks the current ring. Do not overwrite main tracking.
+    entry = state['cycled_tasks_data'][tid]
+    if tid in state[TASKS] or entry['ring_task_no'] != number:
+        raise FieldError((TASKS,), 'cycle_conflict')
+    state[TASKS][tid] = dict(ID=tid, No=number, state=DOING, cycle_number=entry['total_cnt'] + 1)
+
+
+def _story_view(data, tw):
+    from . import piaomiaolu
+    piaomiaolu.validate(data)
+    data = piaomiaolu.story_view(data)
+    tasks = data[TASKS]
+    cycles = data.get('cycled_tasks_data', {})
+    own = set()
+    for tid, item in instances(tasks):
+        number = item.get('No')
+        if zongmen_tasks.is_stage_task(tw, number):
+            zongmen_tasks.validate_instance(data, tw, tid)
+            own.add(tid)
+        elif tid in cycles:
+            entry = cycles[tid]
+            if (item.get('ID') != tid or str(entry['No']) != tid or entry['ring_task_no'] != number
+                    or item.get('cycle_number') != entry['total_cnt'] + 1
+                    or item.get('state') != DOING or tw.get('tasks', number).get('task_type') != 3):
+                raise FieldError((TASKS,), 'cycle_conflict')
+            own.add(tid)
+        elif not INSTANCE_ID.fullmatch(tid) or 'cycle_number' in item or 'kaizong_finish_game_play' in item:
+            raise FieldError((TASKS,), 'invalid_task_id')
+    if any(e['ring_task_no'] and key not in own for key, e in cycles.items()):
+        raise FieldError((TASKS,), 'cycle_missing')
+    if not own:
+        return data
+    return {**data, TASKS: {key: row for key, row in tasks.items()
+                            if key not in own and not (key == CURRENT and row in own)}}
+
+
 def validate_offer(data, tw):
     """Legacy prefix rules for prologue-74 / 15400..15410; graph rules once on generic main."""
+    if tw is not None and 'piaomiaolu' in data:
+        data = _story_view(data, tw)
     tasks, done = data[TASKS], data[FINISHED]
     adventure.validate(data, tw)
     if not tasks and not done:
@@ -456,6 +502,12 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
     await world.app.db.delivered(receipt)
 
 
+def _dedicated(tw, item):
+    from .piaomiaolu import TASK_NUMBERS
+    return ('cycle_number' in item or item['No'] in TASK_NUMBERS
+            or zongmen_tasks.is_stage_task(tw, item['No']))
+
+
 async def begin_locked(world, player, *, initial_load=False):
     """First successful load and resume of in-progress main story. No reward here."""
     scene = player.actor.body.spaceno
@@ -464,7 +516,8 @@ async def begin_locked(world, player, *, initial_load=False):
         return
     props = player.actor.properties
     tasks = props.snapshot_root(TASKS, View.OWNER)
-    main = [(tid, item) for tid, item in instances(tasks) if item['No'] not in INDEPENDENT]
+    main = [(tid, item) for tid, item in instances(tasks) if item['No'] not in INDEPENDENT
+            and not _dedicated(world.tw, item)]
     if props.snapshot_root('attr', View.OWNER)['HP'] <= 0:
         return
     base = props.snapshot_root('base', View.OWNER)
@@ -777,6 +830,11 @@ async def _teleport_locked(world, player, space, xyz=None, yaw=None, *, reason='
     if (player.pending or session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player
             or space in session.missing_maps or not positive(space) or space not in world.tw.rows['scene_info']):
         return False
+    # Team map numbers also carry ordinary story traps. A player must
+    # actually belong to the team's instance before that restriction applies.
+    if (world.visits.is_solo_or_duel(body.spaceno) or world.visits.is_solo_or_duel(space)
+            or world.dungeons is not None and world.dungeons.instance_for_player(player) is not None):
+        return False
     if space == body.spaceno:
         if position(xyz):
             use_yaw = body.yaw if yaw is None or abs(yaw) > math.tau else float(yaw)
@@ -1032,6 +1090,128 @@ def valid_answer_percent(percent):
     return type(percent) in (int, float) and 0 <= percent <= 1
 
 
+async def _cycle_request(world, player, name, tid, item):
+    """TaskService:501 and master_task:135. Never finish an unverified objective."""
+    session, body, tw = player.session, player.actor.body, world.tw
+    now = time.time()
+    props = player.actor.properties
+    if props.snapshot_root('attr', View.OWNER)['HP'] <= 0 or world.visits.is_dungeon(body.spaceno):
+        return 'state_error'
+    number = item['No'] if item else None
+    if not item and name != 'fetch_task':
+        return 'no_owner_task'
+    if tid == str(cycled_tasks.GUILD_LOOP) and name != 'abandon_task':
+        # 7004 also references time-limited and buff-specific pools.
+        # Do not clear the task or credit liveness before these are understood.
+        return 'unverified_guild_ring_reward'
+    if item and name == 'try_transfer_to_task_inst':
+        row = tw.get('tasks', number)
+        dest = row.get('task_npc_world') or row.get('event_npc_world') or row.get('target_space')
+        if (not dest or dest not in tw.rows['scene_info'] or world.visits.is_dungeon(dest)
+                or dest == tw.get('guild_sit_config', 588)['map_id']
+                or not player.travel or row.get('parallel_universes')):
+            return 'unsupported_cycle_destination'
+        if dest != body.spaceno:
+            await _teleport_locked(world, player, dest, reason='cycle_task')
+        return
+    if name == 'fetch_task' and not item:
+        def change(state):
+            task = cycled_tasks.fetch_task(state, tw, tid, now)
+            if not task:
+                raise cycled_tasks.Unsupported('stale_cycle')
+            start_cycle(state, tid, task)
+            return b'cycle_fetch'
+    elif name == 'abandon_task' and tw.get('loop_task', int(tid)).get('give_up'):
+        def change(state):
+            if not cycled_tasks.abandon_task(state, tid):
+                raise cycled_tasks.Unsupported('stale_cycle')
+            _remove_cycle(state, tid)
+            cycled_tasks.refresh_day(state, tw, now)
+            return b'cycle_abandon'
+    elif name == 'finish_task':
+        row = tw.get('tasks', number)
+        if not cycle_ready(tw, item, row, body):
+            return await _failure(session, name, tid, number, STATE_ERROR)
+        follow = row.get('post_task', ())
+        if follow and (len(follow) != 1 or not _cycle_follow(tw, row, follow[0])):
+            return 'unsupported_cycle_successor'
+
+        def change(state):
+            entry = state['cycled_tasks_data'][tid]
+            if not cycled_tasks._valid_entry(state, tw, tid, now):
+                raise cycled_tasks.Unsupported('stale_cycle')
+            if follow:
+                entry['ring_task_no'] = follow[0]
+                del state[TASKS][tid]
+                start_cycle(state, tid, follow[0])
+                return b'cycle_next'
+            closed = cycled_tasks.finish_task(state, tw, tid, number, now)
+            if closed is None:
+                raise cycled_tasks.Unsupported('stale_cycle')
+            _remove_cycle(state, tid)
+            return b'cycle_round' if closed else b'cycle_finish'
+    else:
+        return 'unsupported_cycle_request'
+    try:
+        receipt = await world.change_locked(player, uuid4().hex, change)
+    except cycled_tasks.Unsupported as exc:
+        return str(exc)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        if name == 'abandon_task':
+            await session.reply('abandon_task_back', True, OK, {'task_no': number}, False)
+        elif name == 'fetch_task':
+            await session.reply('fetch_task_back', True, OK)
+        else:
+            await session.reply('finish_task_back', True, OK, {'task_no': number}, tid)
+            if receipt.result == b'cycle_round':
+                await session.reply('cycled_task_round_finish', tid, number)
+    await world.app.db.delivered(receipt)
+
+
+def _remove_cycle(state, tid):
+    tasks = state[TASKS]
+    del tasks[tid]
+    if tasks.get(CURRENT) == tid:
+        del tasks[CURRENT]
+
+
+def _cycle_follow(tw, row, number):
+    child = tw.rows['tasks'].get(number, {})
+    return (child.get('task_type') == 3 and row['no'] in child.get('pre_task', ())
+            and child.get('school_no') == row.get('school_no'))
+
+
+def cycle_ready(tw, item, row, body):
+    """Only real school NPC positions, event positions and server kill counters count."""
+    if (row.get('task_type') != 3 or item.get('state') != DOING
+            or body.school not in row.get('school_no', ()) or body.level < row['open_level']):
+        return False
+    if any(row.get(key) for key in ('normal_stuffs_no', 'need_stuffs_no', 'talk_npc_no',
+                                    'receiver_id', 'reward_table_no', 'parallel_universes')):
+        return False
+    objectives = set(rules.requirements(tw, row))
+    if objectives - {rules.KILLS, rules.EVENT, rules.DESTINATION, rules.DIALOG}:
+        return False
+    scene, xyz = body.spaceno, body.position
+    if row.get('finish_npc_no'):
+        if scene != row.get('task_npc_world') or not any(
+                math.dist(xyz, point) <= rules.NPC_RADIUS
+                for point in story_engine.npc_points(tw, scene, row['finish_npc_no'])):
+            return False
+    elif not objectives:
+        return False
+    if rules.KILLS in objectives and any(
+            item.get(rules.KILLS, {}).get(no, 0) < amount for no, amount in rules.quotas(row).items()):
+        return False
+    if rules.DIALOG in objectives and not row.get('finish_npc_no'):
+        return False
+    if rules.EVENT in objectives and row.get('need_event_no') != row['event_npc_no']:
+        return False
+    return all(story_engine.in_range_generic(tw, row, key, scene, xyz)
+               for key in objectives & {rules.EVENT, rules.DESTINATION})
+
+
 async def request_locked(world, player, name, value, stuffs=None, *extra):
     """Validate ownership, current map, active objective and location before any write."""
     if player.pending:
@@ -1040,9 +1220,13 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     tid = instance_key(value)
     props = player.actor.properties
     item = props.snapshot_root(TASKS, View.OWNER).get(tid) if tid else None
+    if tid and len(tid) <= 3 and props.has_root('cycled_tasks_data'):
+        return await _cycle_request(world, player, name, tid, item)
     if not item:
         return 'no_owner_task'
     number = item['No']
+    if _dedicated(tw, item):
+        return 'dedicated_task_only'
     fetching = name == 'fetch_task'
 
     if name == 'try_transfer_to_task_inst':

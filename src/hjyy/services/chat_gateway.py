@@ -4,8 +4,9 @@ from hashlib import sha256
 import sqlite3
 from uuid import uuid4
 
+from hjyy.sync.schema import View
 from hjyy.sync.store import Conflict
-from . import chat_social
+from . import chat_social, guild_chat
 from .chat_contract import SEND_ERRORS, SEND_MESSAGE
 from .chat import TariffRejected, debit_world_chat, roster
 
@@ -91,7 +92,7 @@ async def _personal(session, peers, name, args):
         await _feedback(session, 'ok', to_pid=codec.wire(target), unread=remaining)
 
 
-async def _deliver(world, result, recipient):
+async def _deliver(world, result, recipient, guild_id=None):
     player = world.players.get(recipient.guid)
     if player is None or player.session.session_id != recipient.session_id:
         return
@@ -99,6 +100,13 @@ async def _deliver(world, result, recipient):
         async with asyncio.timeout(DELIVERY_TIMEOUT), player.lock:
             if world.players.get(recipient.guid) is not player:
                 return
+            if result.message.channel == guild_chat.CHANNEL:
+                sender = result.message.sender.pid
+                if not guild_id:
+                    return
+                allowed = await guild_chat.audience(world, sender, roster(world), guild_id)
+                if sender not in allowed or recipient.pid not in allowed:
+                    return
             data = world.chat.payload(roster(world), result, recipient, world.app.codec)
             if data is not None:
                 if world.chat.persistent and result.message.channel == 'personal':
@@ -161,8 +169,21 @@ async def handle(session, name, args):
                 offline = await chat_social.offline_profile(session.app, peers, args[0])
             except sqlite3.Error:
                 return await _feedback(session, 'storage_unavailable')
+        members = guild_id = None
+        request = args[0]
+        if (isinstance(request, dict)
+                and request.get('c', request.get('channel')) in ('guild', b'guild')
+                and session.app.config.catalog_items):
+            gid = owner.actor.properties.snapshot_root('guild', View.OWNER)['gid']
+            if gid:
+                guild_id = world.app.codec.parse(gid)
+                members = await guild_chat.audience(world, char.id, peers, guild_id)
+            peers = roster(world)
+            if peers.get(char.id) != sender:
+                return
         result = world.chat.submit(peers, session.session_id, args[0], world.app.codec,
-                                   request_id=key, defer_world=tariff is not None, offline=offline)
+                                   request_id=key, defer_world=tariff is not None, offline=offline,
+                                   guild_members=members)
         if result.status != 'ok':
             return await _reject_send(session, result.status, args[0])
         if world.chat.persistent and result.message.channel == 'personal':
@@ -194,7 +215,7 @@ async def handle(session, name, args):
                     recipients=len(result.recipients))
     # Release the sender lock before acquiring any recipient lock, including
     # the sender's own. Independent tasks keep a slow recipient out of the way.
-    await asyncio.gather(*(_deliver(world, result, p) for p in result.recipients))
+    await asyncio.gather(*(_deliver(world, result, p, guild_id) for p in result.recipients))
     if receipt is not None:
         # A failed completion marker must never cause a second broadcast or debit.
         try:

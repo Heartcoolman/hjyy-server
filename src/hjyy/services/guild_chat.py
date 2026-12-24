@@ -15,17 +15,17 @@ CHANNEL = 'guild'
 CHANNEL_ID = 5
 
 
-def same_guild(db, sender, recipients):
+def same_guild(db, sender, recipients, expected=None):
     """Raw character ids among ``recipients`` in the sender's guild, sender
     included. Empty when the sender has no guild. Run through ``db.chat``."""
     member = store.membership(db, sender)
-    if member is None:
+    if member is None or (expected is not None and member[0] != expected):
         return frozenset()
     members = set(store.member_ids(db, member[0]))
     return frozenset(pid for pid in recipients if pid in members)
 
 
-async def audience(world, sender, peers):
+async def audience(world, sender, peers, expected=None):
     """Filter the {raw id: peer} map used by Chat.submit."""
-    allowed = await world.app.db.chat(same_guild, sender, tuple(peers))
+    allowed = await world.app.db.chat(same_guild, sender, tuple(peers), expected)
     return {pid: peer for pid, peer in peers.items() if pid in allowed}

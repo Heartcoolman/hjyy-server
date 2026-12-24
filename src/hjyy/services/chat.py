@@ -79,7 +79,7 @@ def roster(world, *, include_loading=False):
                 or session.entity.wire_id != world.app.codec.wire(char.id)
                 or actor.entity.wire_id != session.entity.wire_id):
             continue
-        instance = world.visits.instances.get(body.spaceno)
+        instance = getattr(player, 'space_id', None) or world.visits.instances.get(body.spaceno)
         if instance is None:
             continue
         profile = Profile(char.id, char.nickname, char.level, char.school, char.body_type)
@@ -208,10 +208,10 @@ class Chat:
             return (instance is not None and instance == recipient.instance
                     and point is not None and axis is not None
                     and math.dist(axis, point) <= NEARBY_RADIUS)
-        return channel == 'world'
+        return channel in ('world', 'guild')
 
     def submit(self, peers, session_id, data, codec, *, request_id=None, defer_world=False,
-               offline=None):
+               offline=None, guild_members=None):
         """Accept only routing fields and text. No client metadata is copied."""
         if not isinstance(data, dict):
             return Result('invalid_request')
@@ -233,17 +233,22 @@ class Chat:
             except ValueError:
                 return Result('invalid_target')
         return self.send(peers, session_id, channel, data.get('msg'),
-                         target=target, request_id=request_id, defer_world=defer_world, offline=offline)
+                         target=target, request_id=request_id, defer_world=defer_world, offline=offline,
+                         guild_members=guild_members)
 
     def send(self, peers, session_id, channel, text, *, target=None, request_id=None,
-             defer_world=False, offline=None):
+             defer_world=False, offline=None, guild_members=None):
         try:
             sender = _sender(peers, session_id)
         except ValueError:
             return Result('not_online')
         pid = sender.pid
         self._known.update(peers)
-        if channel not in ('world', 'space', 'personal'):
+        if channel == 'guild':
+            if not guild_members or pid not in guild_members:
+                return Result('invalid_channel')
+            peers = {key: peer for key, peer in peers.items() if key in guild_members}
+        elif channel not in ('world', 'space', 'personal'):
             return Result('invalid_channel')
         if pid in self._muted:
             return Result('muted')

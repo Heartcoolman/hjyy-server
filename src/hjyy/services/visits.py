@@ -24,8 +24,15 @@ class Visits:
         return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
                 for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
 
+    def is_solo_or_duel(self, number):
+        if not self.world.app.config.catalog_items:
+            return False
+        from . import lunjian
+        return self.world.piaomiaolu.supported(number) or number in lunjian.arenas(self.world.tw)
+
     def is_dungeon(self, number):
-        return self.world.dungeons is not None and self.world.dungeons.supported(number)
+        return (self.is_solo_or_duel(number)
+                or self.world.dungeons is not None and self.world.dungeons.supported(number))
 
     def limits_for(self, number):
         """Reuse verified movement limits; never mutate the frozen Tables."""
@@ -176,6 +183,8 @@ class Visits:
         player.air.cancel(player, now)
         player.air = Airborne()  # A late-height guard only makes sense in its original scene.
         player.story_movie = None
+        # The scene number alone cannot distinguish two private copies.
+        player.space_id = world.app.codec.parse(space_id)
         replacement = Actor(actor.entity, actor.properties, body)
         replacement.stop_run(now, landing=True)
         player.view.owner.actor = replacement

@@ -19,6 +19,9 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, friends, task_collection
+from . import chapter, guild, guild_sit, lunjian, lunjian_battle, piaomiaolu_instance, zongmen
+from hjyy.sync.live import P4_MODULES
+from hjyy.sync import daily, lunjian as duel_props
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
 from .combat import Combat
@@ -60,6 +63,7 @@ class Player:
     story_movie: StoryMovie | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
     roof: Flight | None = None
+    space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
 
@@ -99,6 +103,9 @@ class World:
         self.visits = Visits(self)
         self.teams = Teams(self)
         self.dungeons = DungeonManager(self)
+        self.piaomiaolu = piaomiaolu_instance.Instances(self)
+        if app.config.catalog_items:
+            app.cycled_task_bridge = chapter.start_cycle
         self.chat = None
         self.friends_lock = asyncio.Lock()
         self._reload_lock = asyncio.Lock()
@@ -296,6 +303,9 @@ class World:
 
             schema = CATALOG if ordinary is not None else LIVE
 
+            membership = (await self.app.db.chat(guild.mirror, self.app.codec, char.id)
+                          if ordinary is not None and self.app.codec is not None else {})
+
             def restore(data):
                 if wardrobe is not None:
                     wardrobe.restore(data)
@@ -313,6 +323,13 @@ class World:
                         base['exp'] = tw.level_start(base['level'])
                     if 'jingmai_data' not in data:
                         data['jingmai_data'] = empty_plans()
+                    for module in P4_MODULES:
+                        if module is daily:
+                            daily.initialize(data, tw, now=time.time())
+                        else:
+                            module.initialize(data, tw)
+                    guild.update_membership(data, membership)
+                    duel_props.clear_stale_match(data)
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
@@ -450,6 +467,19 @@ class World:
 
     def candidates(self, scene_id=None, *, simulator=None, viewer=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
+        if self.app.config.catalog_items:
+            if self.piaomiaolu.supported(scene_id):
+                return (self.piaomiaolu.candidates_for(viewer) or {}) if viewer else {}
+            if scene_id in lunjian.arenas(self.tw):
+                return (lunjian_battle.candidates_for(self, viewer) or {}) if viewer else {}
+            if scene_id == self.tw.get('guild_sit_config', 588)['map_id']:
+                if viewer is None or not viewer.space_id:
+                    return {}
+                return {key: p.actor for key, p in self.players.items()
+                        if not p.pending and p.actor.body.spaceno == scene_id
+                        and p.space_id == viewer.space_id and self.app.config.share_avatars}
+            if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
+                return {}
         if self.dungeons is not None and self.dungeons.supported(scene_id):
             if viewer is not None:
                 scoped = self.dungeons.candidates_for(viewer)
@@ -486,7 +516,11 @@ class World:
     async def _watch(self, player):
         session = player.session
         try:
+            if self.app.config.catalog_items:
+                await guild.reconcile(self, player)
             while session.state == 'IN_GAME':
+                if self.app.config.catalog_items and guild_sit.hall(self).seats:
+                    await guild_sit.expire(self)
                 async with player.lock, asyncio.timeout(5):
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
@@ -495,6 +529,7 @@ class World:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
                         if self.app.config.catalog_items:
+                            await zongmen.tick_locked(self, player)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
@@ -514,9 +549,14 @@ class World:
             await session.conn.close()
 
     async def leave(self, session):
-        player = self.players.pop(session.entity.guid, None)
-        if player is None:
+        player = self.players.get(session.entity.guid)
+        if player is None or player.session is not session:
             return
+        del self.players[session.entity.guid]
+        if self.app.config.catalog_items:
+            self.piaomiaolu.on_player_offline(player)
+            lunjian_battle.on_player_offline(self, player)
+            guild_sit.hall(self).seats.pop(session.char.id, None)
         if self.dungeons is not None:
             self.dungeons.on_player_offline(player)
         if self.app.config.catalog_items:

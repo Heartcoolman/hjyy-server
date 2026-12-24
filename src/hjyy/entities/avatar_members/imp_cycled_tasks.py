@@ -43,6 +43,9 @@ async def start(session, name, args):
         day_play.gap(session, name, 'task_instance_not_integrated')
         return
     cycled_no, sequence_no = args
+    if cycled_no == cycled_tasks.GUILD_LOOP:
+        from hjyy.services import guild_tasks
+        return await guild_tasks.start(session, name, sequence_no, bridge)
 
     def operate(data, tw, now):
         code, task_no = cycled_tasks.start(data, tw, cycled_no, sequence_no, now)

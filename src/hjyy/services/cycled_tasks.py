@@ -28,7 +28,7 @@ Gaps
   An older snapshot without it cannot charge for a refresh.
 - The task instance itself belongs to the task system: the caller provides it
   (see imp_cycled_tasks) and reports completion through finish_task_locked().
-- The guild loop 5 (play 3) needs guild membership and is left to guild work.
+- Guild loop 5 (play 3) is dispatched through guild_tasks.start under the guild lock.
 """
 from hjyy.services import day_play
 from hjyy.services.day_play import RANDOM, Unsupported, game_day

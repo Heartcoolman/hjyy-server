@@ -30,6 +30,15 @@ async def task(session, name, args):
     player = world.players.get(guid)
     if player is None or player.session is not session:
         return
+    if name == 'try_transfer_to_task_inst' and world.piaomiaolu is not None:
+        from hjyy.services.piaomiaolu import SCENE_TASKS
+        tid = instance_key(args[0])
+        item = player.actor.properties.snapshot_root(TASKS, View.OWNER).get(tid)
+        if item:
+            for scene, number in SCENE_TASKS.items():
+                if item['No'] == number:
+                    await world.piaomiaolu.enter_space(session, scene, expected_tid=tid)
+                    return
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME':
             return

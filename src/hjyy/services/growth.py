@@ -226,6 +226,9 @@ def formula_inputs(state, tw):
     # sigmoid intercept of an uninitialized NAILI subsystem.
     inputs = dict(school=base['school'], school_level=level_key, school_rebirth=rebirth_key,
                   level=base['level'], ID1=1, F_NAILI_QG_Value=0, _HP_INPUT=attr['HP'])
+    if 'guild' in state:
+        from .guild_skills import gang_leaves
+        inputs.update(gang_leaves(state, tw))
     inputs.update(_skill_inputs(tw, base, state['skills']))
     for key, value in potential.bonuses(state).items():
         inputs['FREE_ADD_' + key] = value

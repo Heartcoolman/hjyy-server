@@ -96,7 +96,7 @@ class Teams:
         server = base['server_hostnum']
         info = {k: base[k] for k in ('nickname', 'level', 'school', 'body_type', 'old_school') if k in base}
         return dict(info, pid=pid, hostnum=server, server_hostnum=server, online=1, space_no=scene,
-                    space_id=self.world.app.codec.wire(self.world.visits.instances[scene]),
+                    space_id=self.world.app.codec.wire(getattr(p, 'space_id', None) or self.world.visits.instances[scene]),
                     XIUWEI=state.snapshot_root('attr', View.OWNER)['XIUWEI'])
 
     def send(self, pid, *events, refresh=False):

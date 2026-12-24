@@ -131,7 +131,8 @@ async def _gate(world, player, session, name):
         return core.NO_GUILD_DATA, None, None
     if core.base_of(player)['level'] < world.tw.get('play_index', SIT_INDEX)['open_level']:
         return PLAY_NOT_OPEN, None, None
-    if player.actor.body.spaceno != world.tw.get('guild_sit_config', SIT_INDEX)['map_id']:
+    if (player.actor.body.spaceno != world.tw.get('guild_sit_config', SIT_INDEX)['map_id']
+            or getattr(player, 'space_id', member[0]) != member[0]):
         return BAD_POSITION, None, None
     if dead(player):
         return DEAD, None, None
@@ -231,18 +232,18 @@ async def expire(world):
         for pid, (start, _) in list(state.seats.items()):
             player = players.get(pid)
             if player is None:
-                del state.seats[pid]
+                state.seats.pop(pid, None)
                 continue
             async with player.lock:
                 sit = sit_of(player)
                 if not core.present(world, player) or not sit:
-                    del state.seats[pid]
+                    state.seats.pop(pid, None)
                     continue
                 if (current and current[0] == start and player.actor.body.spaceno == scene
                         and not player.pending and not dead(player)):
                     continue
                 await _place(world, player, ())
-                del state.seats[pid]
+                state.seats.pop(pid, None)
                 async with movement_delivery(player.session):
                     await world.flush_owner(player)
                     if sit[1]:

@@ -7,6 +7,7 @@ from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from . import title as title_sync
+from . import daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Flag, Rule, View
@@ -208,8 +209,22 @@ def default_instance_data():
             'zhuli_transport_switch': True, 'kill_self_ts': 0}
 
 
+# avatar/tasks.Task.cycle_number is persistent and visible only to the owner.
+# CycledTask uses the decimal loop id, other task instances use the 24-digit key.
+P4_MODULES = (daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen)
+P4_ROOTS = {key: rule for module in P4_MODULES for key, rule in module.ROOTS.items()}
+_TASKS = LIVE.children['tasks_data']
+_TASK_ITEM = replace(_TASKS.item, children={
+    **_TASKS.item.children, **zongmen.TASK_FIELDS, 'cycle_number': Rule(int, PRIVATE | KEEP),
+})
 CATALOG = replace(LIVE, children={
     **LIVE.children,
+    **P4_ROOTS,
+    'base': replace(LIVE.children['base'], children={
+        **LIVE.children['base'].children, **guild.BASE_FIELDS}),
+    'tasks_data': replace(_TASKS, item=_TASK_ITEM,
+                          string_key=re.compile(r'(?:[0-9a-f]{24}|[1-9][0-9]{0,2})')),
+    'normal_stuffs_data': daily.bound_bag(LIVE.children['normal_stuffs_data']),
     **DUNGEON_ROOTS,
     **mobility.ROOTS,
     # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
@@ -372,7 +387,7 @@ def validate_live(data, schema=LIVE):
                 'secret_book', 'secret_book_stuffs_data',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN,
-                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS):
+                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS):
             raise FieldError((field,), 'missing_root')
     equip = data['equip_views']
     if 'has_views' in equip or 'dress_pos' in equip:
