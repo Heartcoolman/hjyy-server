@@ -39,7 +39,8 @@ class Flight:
         return (math.dist(origin, self.source) <= limits.burst
                 and abs(origin[1] - self.source[1]) <= self.radius
                 and xyz[1] >= self.source[1] - self.radius
-                and math.dist(first, self.source[::2]) <= self.radius
+                and (math.dist(first, self.source[::2]) <= self.radius
+                     or self.number == 50606 and math.dist(start, self.source[::2]) <= self.radius)
                 and math.dist(start, first) <= self.radius
                 and math.dist(first, end) <= math.dist(start, end))
 
@@ -159,11 +160,17 @@ async def local_move(session, name, args):
             point = world.tw.get('spaces.s74.navipoint', ROUTES[number])
             ground = world.tw.get('tasks', number)['target_position']
             source, dest = point['position'], point['qinggong_coordinate']
+            radius = world.tw.get('npc_navigate', 1)['find_npc_radius']
+            # TW phone: qfly can start directly at the just-completed deck
+            # objective. The animation still needs the full route and trap.
+            if number == 50605:
+                deck = world.tw.get('tasks', 50604)['target_position']
+                if math.dist(body.position, deck) <= radius:
+                    source = deck
             if (point['No'] != 2 or point['serial_id'] != ROUTES[number]
                     or dest[::2] != ground[::2] or math.dist(body.position, source) > player.travel.limits.burst):
                 _trace(player, number, 'outside_start')
                 return
-            radius = world.tw.get('npc_navigate', 1)['find_npc_radius']
             player.roof = Flight(*key, now, source, dest, ground, radius)
             _trace(player, number, 'start')
             return
