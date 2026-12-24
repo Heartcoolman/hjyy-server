@@ -151,12 +151,16 @@ class Monster:
             state.update(self.public())
 
     def notice(self, player, actor, now):
-        """Only explicit, loaded placements use the billboard's active monster mode."""
+        """Watch loaded placements and reviewed private waves for their owner only."""
         row = self.point.template
         if (not self.point.watch or not self.point.attack or self.retired or self.resolving
                 or self.died is not None or self.returning or self.hate or self.target
                 or row.get('aggro_type') != 0 or row.get('sight_range_use_fan')
                 or actor.guid not in player.view.members or not self._eligible(player)):
+            return
+        if self.point.task_id and not any(
+                key[0] == self.point.task_id and mob is actor
+                for key, mob in player.view.private_monsters.items()):
             return
         sight = row.get('sight_range')
         height = row.get('aggro_height_check')

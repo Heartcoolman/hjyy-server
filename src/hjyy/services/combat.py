@@ -672,7 +672,7 @@ class Combat:
             body = mob.body
             if body.point.scene != scene:
                 continue
-            if inst is None and not body.point.task_id:
+            if inst is None:
                 body.notice(player, mob, now)
             if not (body.hate or body.returning or body.effects or body.taunt_by is not None):
                 continue
