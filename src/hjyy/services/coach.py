@@ -25,6 +25,8 @@ from .dungeon import ERR_ENTER_SPACE_OF_INVALID_SPACENO, ERR_ENTER_SPACE_OF_SELF
 from .movement import MoveError, movement_delivery
 
 OPEN_WORLD = 0
+# state_navigating.py:1996 reads npc_info.get('radius', 1.5).
+RADIUS = 1.5
 SLACK = 3.0
 
 
@@ -55,7 +57,7 @@ def landing(tw, spaceno, position):
     for row in coaches(tw, spaceno):
         cx, _, cz = row['position']
         gap = math.hypot(x - cx, z - cz)
-        if gap <= row['radius'] + SLACK:
+        if gap <= row.get('radius', RADIUS) + SLACK:
             near.append((gap, row))
     if not near:
         # navigate_to_space may name the walk target instead of a coach; land at

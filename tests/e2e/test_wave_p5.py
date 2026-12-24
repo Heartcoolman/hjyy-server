@@ -54,6 +54,18 @@ class Coach(CoachHelpers):
             for got, want in zip(player.actor.body.position, target):
                 self.assertAlmostEqual(got, want, places=3)
 
+    async def test_coach_reaches_every_open_world_map_with_coaches(self):
+        await self.start()
+        from hjyy.services import coach
+        tw = self.world.tw
+        maps = [n for n in tw.rows['scene_info'] if coach.supported(tw, n)]
+        self.assertIn(230018, maps)
+        for number in maps:
+            # A walk target next to nothing, and the first coach itself.
+            for position in (None, [1.0, 2.0, 3.0], list(coach.coaches(tw, number)[0]['position'])):
+                xyz, yaw = coach.landing(tw, number, position)
+                self.assertEqual((len(xyz), isinstance(yaw, float)), (3, True), number)
+
     async def test_coach_refuses_the_current_map(self):
         await self.start()
         async with self.client() as client:
