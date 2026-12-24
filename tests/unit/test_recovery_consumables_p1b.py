@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from hjyy.entities.avatar_members import imp_quick_drug, imp_stacks
+from hjyy.entities.avatar_members import imp_player_setting, imp_quick_drug, imp_stacks
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.services import consumables, equipment, growth, item_settings, mail, recovery, stacks
 from hjyy.services.combat import Combat
@@ -375,6 +375,20 @@ class AutoUse(ConsumablesHarness):
 
 
 class QuickDrug(ConsumablesHarness):
+    async def test_android_drug_settings_refresh_each_slot_after_owner_sync(self):
+        state = self.make_state()
+        self.add(state, 315000, 1)
+        self.add(state, 316001, 1)
+        world, _, props, session = self.make_player(state)
+        events = []
+        session.reply.side_effect = lambda *args: events.append((world.flushed, *args))
+        for name, no in (('rpc_set_drug_blood', 315000), ('rpc_set_drug_magic', 316001)):
+            await imp_player_setting.set_items(session, name, (0, 0.5, [no]))
+        self.assertEqual(events, [(1, 'rpc_set_drug_blood_back', 0, 0),
+                                  (2, 'rpc_set_drug_magic_back', 0, 0)])
+        data = props.snapshot_root(item_settings.DATA, View.OWNER)
+        self.assertEqual((data['drug_blood_1'], data['drug_magic_1']), (315000, 316001))
+
     async def test_quick_drug_fills_defaults_and_clears_later_duplicate_slots(self):
         # Empty player_setting_data: both groups get all six defaults.
         state = self.make_state(1)

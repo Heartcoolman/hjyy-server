@@ -33,9 +33,13 @@ async def set_items(session, name, args):
             return name.encode('ascii')
 
         receipt = await world.change_locked(player, uuid4().hex, save)
-        # The _back callbacks require an undocumented action. Do not invent it.
         async with movement_delivery(session):
             await world.flush_owner(player)
+            # TW imp_player_setting.py:19,23 dispatch E_CHANGE_YAOPIN. DrugPanel
+            # (drug_panel.py:509) rereads the synced slots and ignores action.
+            # Use the same unused Int placeholder as rpc_set_quick_drug_back.
+            if name in ('rpc_set_drug_blood', 'rpc_set_drug_magic'):
+                await session.reply(name + '_back', 0, 0)
         await world.app.db.delivered(receipt)
 
 

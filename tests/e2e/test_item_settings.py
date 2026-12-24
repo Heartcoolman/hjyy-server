@@ -5,11 +5,16 @@ from generated import common_pb2 as pb
 from hjyy.services.item_settings import DATA
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.schema import View
-from tests.simulator.protocol import apply_area_updates
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
 class ItemSettings(WorldCase):
+    async def expect_drug_refresh(self, client, prefix):
+        msg = await client.expect(11, pb.AreaMessage)
+        self.assertEqual(msg.method.md5, f'rpc_set_{prefix}_back'.encode())
+        self.assertEqual(read_prop(msg.param), [0, 0])
+
     async def test_owner_only_four_groups_nested_change_and_relogin(self):
         self.config = replace(self.config, catalog_items=True)
         await self.start()
@@ -31,6 +36,8 @@ class ItemSettings(WorldCase):
                 self.assertEqual(fields[DATA][prefix + '_auto'], 1)
                 self.assertEqual(fields[DATA][prefix + '_rat'], 0.5)
                 self.assertIs(props.snapshot_root(DATA, View.STORE)[prefix + '_auto'], True)
+                if prefix.startswith('drug_'):
+                    await self.expect_drug_refresh(a, prefix)
             self.assertEqual(len(a.properties[DATA]), 24)
             inventory = props.snapshot_root(NORMAL_BAG, View.STORE)
             old = props.revision
@@ -50,6 +57,7 @@ class ItemSettings(WorldCase):
             apply_area_updates(a.properties, packet.props)
             saved = a.properties[DATA]
             self.assertAlmostEqual(saved['drug_magic_rat'], 0.7)
+            await self.expect_drug_refresh(a, 'drug_magic')
             self.assertEqual(props.snapshot_root(NORMAL_BAG, View.STORE), inventory)
             await b.time_sync()
         await self.wait_empty()
