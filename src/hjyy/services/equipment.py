@@ -108,6 +108,11 @@ def validate(state, tw):
             row = _template(tw, item.get('No'))
             _require('BASE_ATTR' in item, 'missing_attributes')
             expected = _entry(row, item['BASE_ATTR'])
+            # services/equip_repair wears both values down from the template durability.
+            durability, ceiling = item.get('durability'), item.get('durability_max')
+            _require(type(durability) is int and type(ceiling) is int
+                     and 0 <= durability <= ceiling <= row['durability'], 'invalid_durability')
+            expected.update(durability=durability, durability_max=ceiling)
             expected.update(equip_upgrade.saved_fields(item, tw, row))
             expected.update(equip_refine.saved_fields(item, tw, row))
             expected.update(equip_gems.saved_fields(item, tw, row, state))
