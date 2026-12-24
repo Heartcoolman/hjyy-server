@@ -435,6 +435,25 @@ class Prologue(ChapterCase):
                     self.assertEqual(self.tid(c, number), key)
             self.assertEqual(self.server.counters['rejected_moves'], 0)
 
+    async def test_qfly_sloped_roof_projects_only_valid_50606_landing(self):
+        from hjyy.services.story_navigation import Flight
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            tw = self.world.tw
+            nav = tw.get('spaces.s74.navipoint', 48)
+            end = nav['qinggong_coordinate']
+            origin = (123.89002990722656, -16.71955680847168, 149.7568817138672)
+            key = await self.flight_task(c, player, 50606, origin)
+            flight = Flight(key, 50606, player.view.epoch, 0., nav['position'], end, end,
+                            tw.get('npc_navigate', 1)['find_npc_radius'], anchor=origin,
+                            last=(87.23570251464844, -9.001019477844238, 82.4895248413086), passed=True)
+            limits = player.travel.limits
+            self.assertTrue(flight.starts_at(player.actor, (123.61343, -15.35478, 149.64624), limits))
+            self.assertTrue(flight.arrived(tw, (87.22742, -8.95870, 82.47396), limits, 9.555))
+            for bad in ((87.22, -10., 82.46), (88.32, end[1], 82.46)):
+                self.assertFalse(flight.arrived(tw, bad, limits, 9.555))
+
     async def test_qfly_stranded_rejoin_corrects_to_previous_roof_only(self):
         await self.start()
         async with self.client() as c:

@@ -36,11 +36,19 @@ class Flight:
         # Compare progress to the same float32 position the client received.
         wire = actor.transform().pos
         start, first, end = (wire.x, wire.z), xyz[::2], self.air_end[::2]
-        return (math.dist(origin, self.source) <= limits.burst
+        # 50606 may start on the roof slope, already along the route.
+        # Keep the takeoff inside the lateral corridor of navipoint 48.
+        near = math.dist(first, self.source[::2]) <= self.radius
+        if self.number == 50606:
+            a, b = self.source[::2]
+            dx, dz = end[0] - a, end[1] - b
+            sx, sz = start[0] - a, start[1] - b
+            near |= (math.hypot(sx, sz) <= self.radius
+                     or sx * dx + sz * dz > 0
+                     and abs(sx * dz - sz * dx) <= self.radius * math.hypot(dx, dz))
+        return (near and math.dist(origin, self.source) <= limits.burst
                 and abs(origin[1] - self.source[1]) <= self.radius
                 and xyz[1] >= self.source[1] - self.radius
-                and (math.dist(first, self.source[::2]) <= self.radius
-                     or self.number == 50606 and math.dist(start, self.source[::2]) <= self.radius)
                 and math.dist(start, first) <= self.radius
                 and math.dist(first, end) <= math.dist(start, end))
 
@@ -62,9 +70,16 @@ class Flight:
         bottom, top = sorted((self.air_end[1], self.ground[1]))
         y = min(top, max(bottom, pos[1]))
         row = tw.get('tasks', self.number)
+        trap_pos = pos
+        if self.number == 50606 and pos[1] < self.ground[1] and self.last is not None:
+            # TW Android may report terrain below trap 19. Both samples must
+            # reach its footprint, and the 3-D navigation tolerance still applies.
+            trap_pos = (pos[0], self.ground[1], pos[2])
+            if not chapter._inside(tw, row, (self.last[0], self.ground[1], self.last[2])):
+                return False
         return (self.passed and self.last is not None
                 and row['target_position'] == self.ground
-                and ('target_trap' not in row or chapter._inside(tw, row, pos))
+                and ('target_trap' not in row or chapter._inside(tw, row, trap_pos))
                 and math.dist(self.last[::2], self.ground[::2]) <= limits.burst
                 and math.dist(self.anchor, self.ground) <= (now - self.started) * limits.max_speed
                 and math.dist(pos, (self.ground[0], y, self.ground[2])) <= self.radius)
