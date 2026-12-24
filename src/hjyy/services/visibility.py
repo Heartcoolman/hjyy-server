@@ -10,6 +10,7 @@ from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.sync.delta import Audience
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import peer_creation, replacements
+from hjyy.sync.nested import child_writes
 from hjyy.sync.snapshot import creation_props
 from .actions import Activity, LOCAL_ACTION_EVENT
 from .chapter_rules import NPC_RADIUS
@@ -150,6 +151,7 @@ class Visibility:
         self.owner = Member(owner, subscription, owner.motion(time.monotonic()), owner.activity.seq)
         self.attribute_panel = None
         self.members = {}
+        self.reverse_aggro = {}
         # Story monsters never enter the global candidate set. Keeping them
         # on this subscription also covers immediate inventory/quest flushes.
         self.dialog_npc = None
@@ -174,6 +176,9 @@ class Visibility:
 
     async def depart(self, epoch):
         """Drop all map-local subscriptions, keeping the global owner cursor."""
+        if self.reverse_aggro:
+            await self.session.conn.send(*self._aggro_frame({}))
+            self.reverse_aggro.clear()
         if self.collection and self.collection.deadline is not None:
             await self.session.reply('rpc_hide_collect_bar')
         if self.members:
@@ -191,6 +196,13 @@ class Visibility:
         self.session.log('world', event=event, epoch=self.epoch, observer=self.owner.actor.guid,
                          target=actor.guid, kind=actor.entity.kind, placement=actor.placement,
                          template=actor.template, **details)
+
+    def _aggro_frame(self, current):
+        # avatar/__init__.py:569 OWN_CLIENT. World.__on_hater_event:695
+        # refreshes the billboard by data['key'], including on removal.
+        packet = pb.AoiProp(guid=self.owner.actor.guid)
+        packet.props.extend(child_writes('reverse_aggro_table', self.reverse_aggro, current))
+        return frame('update_aoi_props', packet)
 
     async def flush(self, candidates, scene):
         session = self.session
@@ -319,6 +331,15 @@ class Visibility:
                     frames.append(session.entity.rpc(name, data))
                     events.append(('attribute_panel', me, dict(rpc_name=name)))
 
+        # BillboardMonster._is_a_hater:277 checks membership, not the score.
+        # Derive this transient set for the owner after creating visible mobs.
+        aggro = {mob.entity.wire_id: True for mob in current.values()
+                 if mob.entity.kind == 'Monster' and mob.body.died is None
+                 and (me.guid in mob.body.hate or mob.body.target == me.entity.wire_id)}
+        if aggro != self.reverse_aggro:
+            frames.append(self._aggro_frame(aggro))
+            events.append(('reverse_aggro', me, dict(count=len(aggro))))
+
         # The receiving avatar owns sync_by_id. A newly created observer
         # already has the current snapshot and must not replay prior events.
         queued = []
@@ -351,6 +372,7 @@ class Visibility:
         # A failed or timed-out send closes just this viewer. Never replay a partly
         # written stream. A subsequent login gets a new generation and snapshot.
         await session.conn.send_batch(frames)
+        self.reverse_aggro = aggro
         for state, delivery in sent:
             state.sent(delivery)
         for member, motion in moved:

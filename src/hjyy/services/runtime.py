@@ -378,6 +378,9 @@ class World:
         # Opaque appearance is attached only to the verified owner's login.
         props.props.extend(assignments({'appearance': char.appearance}))
         if self.app.config.catalog_items:
+            # The owner's per-map ReverseAggroTable starts empty. Visibility
+            # sends only child insertions/removals for the current session.
+            props.props.extend(assignments({'reverse_aggro_table': {}}))
             # jingmai_data is initialized in restore only when absent; real
             # progress is part of the normal CATALOG owner snapshot.
             social = await self.chat.restore(self.app.db, char.id, self.app.codec)

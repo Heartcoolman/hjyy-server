@@ -36,9 +36,10 @@ class StoryTaskContext(unittest.TestCase):
         body = SimpleNamespace(spaceno=main['special_monsters_world'],
                                school=side['school_no'][0], level=side['open_level'])
         view = SimpleNamespace(private_monsters={}, expired_monsters=set())
-        player = SimpleNamespace(actor=SimpleNamespace(body=body, properties=props), view=view)
         guids = count(1)
         app = SimpleNamespace(entity=lambda kind, eid: Entity(kind, eid, next(guids)))
+        actor = SimpleNamespace(body=body, properties=props, entity=app.entity('Avatar', new_id()))
+        player = SimpleNamespace(actor=actor, view=view)
         story_monsters.reconcile(SimpleNamespace(tw=self.tw, app=app), player)
 
         mob = view.private_monsters[main_id, no]
