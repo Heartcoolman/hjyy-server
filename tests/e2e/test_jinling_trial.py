@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 
 from hjyy.services import coach
@@ -44,3 +45,43 @@ class JinlingTrial(ChapterCase):
                     await c.send(c.movement(*c.xyz, yaw=c.yaw, speed=0))
                     await self.request(c, 'loading_completed', {})
                     self.assertFalse(self.world.players[c.entity.guid].pending)
+
+    async def test_early_hand_in_waits_for_valid_ground_sample(self):
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            await self.request(c, 'loading_completed', {})
+            tid = self.tid(c, 6020)
+            await self.admin.execute('@tp task', guid=c.entity.guid)
+            await self.request(c)
+            await asyncio.sleep(.25)
+            await c.send(c.movement(-971.37744, -3.68362, 269.98685, yaw=-1.67, speed=0))
+            await self.request(c, 'finish_task_position', tid)
+            early = await self.request(c, 'finish_task', tid)
+            self.assertNotIn('finish_task_back', early)
+            self.assertEqual(self.tid(c, 6020), tid)
+            await asyncio.sleep(.25)
+            await c.send(c.movement(-972.84631, -3.68362, 269.83594, yaw=-1.67, speed=0))
+            replies = await self.request(c)
+            self.assertEqual(replies['finish_task_back'][:2], [1, 0])
+            self.tid(c, 2730)
+
+    async def test_early_hand_in_expires_without_movement(self):
+        await self.start()
+        async with self.client() as c:
+            player = await self.enter(c)
+            await self.request(c, 'loading_completed', {})
+            tid = self.tid(c, 6020)
+            await self.admin.execute('@tp task', guid=c.entity.guid)
+            await self.request(c)
+            await asyncio.sleep(.25)
+            await c.send(c.movement(-971.37744, -3.68362, 269.98685, yaw=-1.67, speed=0))
+            await self.request(c, 'finish_task_position', tid)
+            await self.request(c, 'finish_task', tid)
+            self.assertIsNotNone(player.task_arrival)
+            async with asyncio.timeout(3):
+                while player.task_arrival:
+                    await asyncio.sleep(.05)
+            replies = await self.request(c)
+            self.assertEqual(replies['finish_task_back'][:2], [0, 26])
+            self.assertEqual(self.tid(c, 6020), tid)

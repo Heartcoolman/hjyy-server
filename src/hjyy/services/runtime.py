@@ -61,6 +61,7 @@ class Player:
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
+    task_arrival: chapter.ArrivalRequest | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
     roof: Flight | None = None
     roof_retry: Flight | None = None
@@ -545,6 +546,8 @@ class World:
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)
+                    if player.task_arrival:
+                        await chapter.resolve_arrival_locked(self, player, now)
                     if player.arrival_deadline and now >= player.arrival_deadline:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:

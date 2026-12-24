@@ -158,6 +158,8 @@ async def move(session, msg):
                 if session.app.config.auto_chapter:
                     await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
+                if player.task_arrival:
+                    await chapter.resolve_arrival_locked(world, player, now, moved=True)
     if msg.pos.HasField('stamp'):
         session.last_move_stamp = msg.pos.stamp
     session.app.counters['moves'] += 1

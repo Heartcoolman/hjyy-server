@@ -1212,6 +1212,40 @@ def cycle_ready(tw, item, row, body):
                for key in objectives & {rules.EVENT, rules.DESTINATION})
 
 
+@dataclass(slots=True)
+class ArrivalRequest:
+    tid: str
+    epoch: int
+    deadline: float
+    finish: bool = False
+
+
+async def resolve_arrival_locked(world, player, now, *, moved=False):
+    """6020 can send both requests just before its last walking sample."""
+    wait = player.task_arrival
+    if not wait:
+        return
+    body = player.actor.body
+    if player.view.epoch != wait.epoch or player.pending or body.spaceno != 7:
+        player.task_arrival = None
+        return
+    if now >= wait.deadline:
+        player.task_arrival = None
+        if wait.finish:
+            await _failure(player.session, 'finish_task', wait.tid, 6020, rules.REQUIRED[rules.DESTINATION])
+        return
+    if not moved or player.air.active:
+        return
+    row = world.tw.get('tasks', 6020)
+    if not rules.in_range(world.tw, row, rules.DESTINATION, body.spaceno, body.position):
+        return
+    player.task_arrival = None
+    value = wait.tid.encode('ascii')
+    reason = await request_locked(world, player, 'finish_task_position', value)
+    if not reason and wait.finish:
+        await request_locked(world, player, 'finish_task', value)
+
+
 async def request_locked(world, player, name, value, stuffs=None, *extra):
     """Validate ownership, current map, active objective and location before any write."""
     if player.pending:
@@ -1320,6 +1354,13 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                 if allowed and body.spaceno not in allowed:
                     return await _failure(session, name, tid, number, rules.REQUIRED[rules.LETTER])
             elif not rules.in_range(tw, row, key, body.spaceno, body.position):
+                if (number == 6020 and key == rules.DESTINATION and body.spaceno == 7
+                        and player.travel and pending == (rules.DESTINATION,)
+                        and math.dist(body.position, row['target_position']) <= player.travel.limits.burst):
+                    if not player.task_arrival:
+                        player.task_arrival = ArrivalRequest(tid, player.view.epoch, time.monotonic() + .8)
+                        session.log('protocol', event='task_wait_for_position', template=number)
+                    return None
                 return await _failure(session, name, tid, number, rules.REQUIRED.get(key, 26))
         value_arg = 1 if key == rules.NORMAL_Q else (1 if key == rules.GAMEPLAY else None)
         await _mark(world, player, tid, number, key, value=value_arg)
@@ -1337,6 +1378,9 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     if not fetching and name != 'finish_task':
         return 'unsupported_request'
     if not fetching and pending:
+        if number == 6020 and player.task_arrival and player.task_arrival.tid == tid:
+            player.task_arrival.finish = True
+            return None
         if pending == (rules.CUTSCENE,):
             await session.reply('task_play_finish_animation', {'task_no': number})
             return None
