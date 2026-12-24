@@ -17,13 +17,23 @@ Client evidence:
 - lunjian keys 1, 1005, 1066 share every rule column. 1005 and 1066 are
   scene_info space_type 6 arenas; key 1 is configuration only. P4 uses
   lunjian_map[1] from 1 to 69; higher tiers require separate review.
-- lunjian_service.py:411 uses refresh_config[1] for the season offset.
-  No daily reset of has_reward/day_finish_num is shown there.
+- hexm/common/property_define/avatar/lunjian.py set_lunjian_score:80 and
+  get_level_by_score:102: Ea = 1 / (1 + 10 ** ((other - own) / 400)) from both
+  pre-match scores, K/K_lose = lunjian_level[own band], default 32; winner
+  min(3000, int(own + K * (1 - Ea))), loser max(0, int(own - K_lose * Ea)).
+- lunjian_main.py:222,260,315 read delta_score, is_score_level_up and
+  score_level; E_GET_FIRST_SCORE_LEVEL_REWARD carries data['reward_no'].
+- property_define/avatar/arena.py add_arena_score:55 with limit_sid 2: weekly
+  cap top_limit_wanfa[2].max, counters cleared Monday 05:00. lunjian[1].
+  week_limit is not that cap.
+- Inference: day_finish_num/has_reward restart on the refresh_config[1] 05:00
+  game day; win_1..win_10 are counted by the opponent's school.
 """
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from hjyy.sync.lunjian import ROOT
+from .day_play import game_day
 from .tables import TableError
 
 TW = ZoneInfo('Asia/Taipei')
@@ -41,6 +51,14 @@ E_REMOVE_MATCH = 1
 E_MATCH = 2
 E_ENTER_BATTLE = 3
 E_REWARD = 4
+E_GET_FIRST_SCORE_LEVEL_REWARD = 5
+
+# Literals of set_lunjian_score:80.
+SCORE_CAP = 3000
+DEFAULT_K = 32
+# top_limit_wanfa key of arena.lunjian_week_arena_score.
+WEEK_LIMIT_SID = 2
+SCHOOLS = range(1, 11)  # win_1..win_10
 
 CONFIG = 1
 PLAY_INDEX = 24
@@ -50,16 +68,20 @@ WIN, LOSE = 'win', 'lose'
 
 # Facts that this branch could not verify. Each is left undone rather than guessed.
 GAPS = {
-    'score_formula': 'lunjian_level K/K_lose have no server formula; score kept, delta pending',
     'result_display': 'LunjianResultUI opens from arena_do_event E_BATTLE_END (STATE_LUNJIAN), '
                       'outside P4-F RPCs; only result_params() is provided',
-    'arena_score': 'win_arena_score 10 / fail_arena_score 1 have no verified target field',
+    'season_settlement': 'season reset, season_reward, reward_mail and max_score/last_score '
+                         'are not settled',
+    'reward_experience': 'rewards 2021 exp_id 2014 has no archived curve; no duel experience',
+    'reward_full_bag': 'a full bag skips that duel reward but keeps the verdict; an unclaimed '
+                       'first-tier reward is retried after the next duel',
     'queue_timeout': 'no_map_time/random_match_num/check_interval unknown; queue ends on cancel',
-    'win_lose_reward': 'rewards 46371/46372 hold only level-limited extra_reward_list; not granted',
     'reward_extra': 'rewards 2014 extra_reward_list/reward_level_limit/buff_reward not applied',
     'reward_failure_code': 'no lunjian errcode for a full bag; nothing is sent or committed',
-    'daily_reset': 'no verified reset hour for day_finish_num/has_reward',
-    'disconnect_verdict': 'no verified forfeit rule; an abandoned battle ends without a result',
+    'daily_reset': 'the 05:00 reset of day_finish_num/has_reward is inference',
+    'win_rate_school': 'counting win_n by the opponent school is inference',
+    'week_display': 'lunjian_service.py:278 shows week_limit - arena.week_arena_score; not the cap',
+    'disconnect_verdict': 'not archived: SERVER_DRAFT_POLICY lunjian.disconnect, default void',
     'battle_timeout': 'no verified duel limit; scene_info duration closes the arena space',
     'arena_start_hp': 'no verified arena heal; battle HP starts from attr HP, never written back',
     'pvp_death_property': 'validate_live accepts only monster killers; PvP death stays in memory',
@@ -112,7 +134,7 @@ def score_level(tw, score):
 
 
 def k_row(tw, score):
-    """lunjian_level K/K_lose. Kept apart from the display tier and never turned into a formula."""
+    """lunjian_level (key, K, K_lose) for new_score. Not the lunjian_score_level display tier."""
     for key, row in sorted(tw.rows['lunjian_level'].items()):
         if row['min_score'] <= score <= row['max_score']:
             return key, row['K'], row['K_lose']
@@ -157,8 +179,76 @@ def event(number, errcode=ERR_OK, data=None):
     return dict(event=number, errcode=errcode, data=dict(data or {}))
 
 
+def new_score(tw, own, other, won):
+    """LunjianProp.set_lunjian_score:80. Both scores are the pre-match ones."""
+    expected = 1.0 / (1 + pow(10, (other - own) / 400.0))
+    band = k_row(tw, own)
+    k, k_lose = band[1:] if band else (DEFAULT_K, DEFAULT_K)
+    if won:
+        return min(SCORE_CAP, int(own + k * (1.0 - expected)))
+    return max(0, int(own - k_lose * expected))
+
+
+def settle_score(root, tw, opponent_score, won):
+    """score and the fields the main panel animates from."""
+    before = root['score']
+    after = new_score(tw, before, opponent_score, won)
+    tier = score_level(tw, after)
+    root['score'] = after
+    root['delta_score'] = after - before
+    root['is_score_level_up'] = tier > score_level(tw, before)
+    root['score_level'] = tier
+
+
+def record_school(root, school, won):
+    if school in SCHOOLS:
+        name = f'win_{school}'
+        info = root[name]
+        root[name] = {'total': info.get('total', 0) + 1, 'win': info.get('win', 0) + int(won)}
+
+
+def pending_first_rewards(tw, root):
+    """(tier, rewards id) for every reached tier whose first_reward was never granted."""
+    return [(tier, row['first_reward'])
+            for tier, row in sorted(tw.rows['lunjian_score_level'].items())
+            if 'first_reward' in row and row['score_min'] <= root['score']
+            and tier not in root['score_level_reward']]
+
+
+def refresh_day(root, tw, now):
+    """Start a new game day for the daily gift. Inference: refresh_config[1] 05:00."""
+    last = root['last_finish_time']
+    if last and game_day(tw, last) < game_day(tw, now):
+        root['day_finish_num'] = 0
+        root['has_reward'] = 0
+
+
+def next_week(now):
+    """DateTimeManager.get_next_week_time(0, 5, 0, 0): the next Monday 05:00."""
+    local = datetime.fromtimestamp(now, TW)
+    monday = (local - timedelta(days=local.weekday())).replace(
+        hour=5, minute=0, second=0, microsecond=0)
+    if monday <= local:
+        monday += timedelta(days=7)
+    return int(monday.timestamp())
+
+
+def add_arena_score(arena, tw, value, now):
+    """ArenaProp.add_arena_score(value, reason, limit_sid=2). Returns what was added."""
+    if now > arena['arena_score_refresh_time']:
+        arena['arena_score_refresh_time'] = next_week(now)
+        for name in ('week_arena_score', 'lunjian_week_arena_score',
+                     'fair_lunjian_week_arena_score', 'buy_week_arena_score'):
+            arena[name] = 0
+    limit = tw.get('top_limit_wanfa', WEEK_LIMIT_SID)['max']
+    value = max(0, min(value, limit - arena['lunjian_week_arena_score']))
+    arena['lunjian_week_arena_score'] += value
+    arena['arena_score'] += value
+    return value
+
+
 def settle_root(root, won, now):
-    """Verifiable counters only. score and every score-derived field stay untouched."""
+    """Match counters. settle_score() owns score and its derived fields."""
     root['day_finish_num'] += 1
     root['last_finish_time'] = int(now)
     root['is_win'] = bool(won)
@@ -176,15 +266,14 @@ def settle_root(root, won, now):
 def result_params(side_win, side_lose, *, tie=False):
     """LunjianResultUI.update_data input for the shared arena_do_event entry.
 
-    Each side is a mapping with pid, school, body_type, nickname, score,
-    arena_score and wei. Both pairs stay equal until a server rule for
-    lunjian_level K and win_arena_score/fail_arena_score is verified.
+    Each side is one settled battle record entry: pid, school, body_type,
+    nickname, wei and the begin/end pairs of score and arena_score.
     """
+    keys = ('pid', 'school', 'body_type', 'nickname', 'begin_score', 'end_score',
+            'begin_arena_score', 'end_arena_score', 'wei')
+
     def side(info):
-        score, arena = info['score'], info['arena_score']
-        return dict(pid=info['pid'], school=info['school'], body_type=info['body_type'],
-                    nickname=info['nickname'], begin_score=score, end_score=score,
-                    begin_arena_score=arena, end_arena_score=arena, wei=info['wei'])
+        return {key: info[key] for key in keys}
     return dict(tie=bool(tie), is_fair_lunjian_1v1=False, win=side(side_win), lose=side(side_lose))
 
 

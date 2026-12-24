@@ -10,7 +10,12 @@ only with a monster killer, so a PvP death cannot be persisted. The shared
 combat entry decides what the clients see (rules.GAPS['pvp_death_property']).
 
 Both character locks are acquired in GUID order for settlement, as in
-imp_combat. One transaction records both results under the same battle id.
+imp_combat. One transaction records both results, scores and rewards under the
+same battle id, each side computed from the other's pre-match score.
+
+A disconnect follows SERVER_DRAFT_POLICY lunjian.disconnect. 'void' records
+nothing. 'forfeit' makes the absent side of a started duel lose; its document
+is then the companion write and World.leave waits for the commit.
 The view epoch changes on every transfer, including a new copy of the same map.
 """
 import asyncio
@@ -21,9 +26,9 @@ from weakref import WeakKeyDictionary
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage.lunjian import save_opponent
 from hjyy.sync.live import validate_live
-from hjyy.sync.lunjian import ROOT
+from hjyy.sync.lunjian import ARENA, ROOT
 from hjyy.sync.schema import View
-from . import lunjian as rules
+from . import draft_policy, lunjian as rules
 from .movement import MoveError, movement_delivery
 
 ENTERING, FIGHTING, ENDED, SETTLED, ABANDONED, CLOSED = (
@@ -47,6 +52,7 @@ class Side:
     entered: bool = False
     epoch: int | None = None
     returned: bool = False
+    gone: bool = False  # forfeit policy only: disconnected, not required in the arena
 
 
 @dataclass(eq=False)
@@ -199,9 +205,30 @@ def on_player_offline(world, player):
     if entry is not None and entry.player is player:
         del current.queue[guid]
     battle = battle_for(world, player)
-    if battle is not None and battle.state in (ENTERING, FIGHTING):
-        abandon(world, battle, 'offline')
+    if battle is not None:
+        disconnected(world, battle, battle.sides[guid])
     current.ensure_loop()
+
+
+def disconnected(world, battle, side):
+    """One duelist dropped. A server shutdown is never a forfeit."""
+    if (battle.state in (FIGHTING, ENDED) and not any(s.gone for s in battle.sides.values())
+            and draft_policy.load()['lunjian']['disconnect'] == 'forfeit'
+            and not world.app._stopping.is_set()):
+        side.gone = True
+        if battle.state == FIGHTING:
+            battle.state = ENDED
+            battle.winner = battle.other(side.guid).guid
+            battle.reason = 'forfeit'
+    elif battle.state in (ENTERING, FIGHTING):
+        abandon(world, battle, 'offline')
+
+
+async def settle_disconnect(world, player):
+    """World.leave waits here so a forfeit commits before the character can return."""
+    battle = battle_for(world, player)
+    if battle is not None and battle.state == ENDED and battle.sides[player.actor.guid].gone:
+        await settle(world, battle)
 
 
 # ------------------------------------------------------------------ lifecycle
@@ -238,12 +265,12 @@ def open_battle(world, first, second):
     return battle
 
 
-async def _deliver(world, player, receipt, *rpc):
+async def _deliver(world, player, receipt, *replies):
     session = player.session
     async with movement_delivery(session):
         await world.flush_owner(player)
-        if rpc:
-            await session.reply(*rpc)
+        for reply in replies:
+            await session.reply(*reply)
     await session.app.db.delivered(receipt)
 
 
@@ -262,7 +289,8 @@ async def enter_locked(world, battle, side):
         return b'lunjian_enter'
 
     receipt = await world.change_locked(player, f'lunjian:enter:{battle.id}', mutate)
-    await _deliver(world, player, receipt, 'lunjian_do_event', rules.event(rules.E_ENTER_BATTLE))
+    await _deliver(world, player, receipt,
+                   ('lunjian_do_event', rules.event(rules.E_ENTER_BATTLE)))
     if battle.state != ENTERING or not _live(world, side) or side.pid in world.teams.by_member:
         raise MoveError('expired_duel')
     await world.visits.story_transfer(player, battle.arena, side.point, battle.yaw,
@@ -271,27 +299,52 @@ async def enter_locked(world, battle, side):
     side.entered = True
 
 
-def _outcome(data, tw, won, now):
-    rules.settle_root(data[ROOT], won, now)
+def _outcome(world, data, won, opponent, now):
+    """One side's whole result on its detached document. `opponent` is pre-match."""
+    from . import lunjian_match
+    tw = world.tw
+    root, arena = data[ROOT], data[ARENA]
+    rules.refresh_day(root, tw, now)
+    rules.settle_root(root, won, now)
+    report = dict(won=won, begin_score=root['score'], begin_arena_score=arena['arena_score'])
+    rules.settle_score(root, tw, opponent['score'], won)
+    rules.record_school(root, opponent['school'], won)
+    rules.add_arena_score(arena, tw, rules.config(tw)['win_arena_score' if won
+                                                      else 'fail_arena_score'], now)
+    report.update(end_score=root['score'], end_arena_score=arena['arena_score'])
     if 'day_play' in data:
-        # play_index[24] is credited only after server-observed death.
+        # play_index[24] is credited only after a server verdict.
         from .day_play import credit
         credit(data, tw, rules.PLAY_INDEX, now)
-    return b'lunjian:win' if won else b'lunjian:lose'
+    report['first_rewards'], report['gaps'] = lunjian_match.grant_duel_rewards(world, data, won)
+    return report
+
+
+def _standing(side):
+    """What the opponent's formula and school counter need, read before any write."""
+    props = side.player.actor.properties
+    return dict(score=props.snapshot_root(ROOT, View.OWNER)['score'],
+                school=props.snapshot_root('base', View.OWNER)['school'])
 
 
 async def _commit_pair(world, battle, first, second, now):
+    """`first` must be online. `second` is written inside the same transaction."""
     operation = f'lunjian:settle:{battle.id}'
     peer = second.player.actor.properties
     draft = peer.fork()
-    receipts = {}
-    tw = world.tw
+    receipts, reports = {}, {}
+    standing = {side.guid: _standing(side) for side in (first, second)}
+
+    def record(data, side, other):
+        won = side.guid == battle.winner
+        reports[side.guid] = _outcome(world, data, won, standing[other.guid], now)
+        return b'lunjian:win' if won else b'lunjian:lose'
 
     def mutate(data):
-        return _outcome(data, tw, first.guid == battle.winner, now)
+        return record(data, first, second)
 
     def opponent(data):
-        outcome = _outcome(data, tw, second.guid == battle.winner, now)
+        outcome = record(data, second, first)
         validate_live(data, draft.schema)
         world._validate_inventory(data, second.player.session)
         return outcome
@@ -303,7 +356,7 @@ async def _commit_pair(world, battle, first, second, now):
                                                       extra_commit=save)
     if second.guid in receipts:
         peer.publish(draft)
-    return receipts
+    return receipts, reports
 
 
 async def settle(world, battle):
@@ -314,12 +367,15 @@ async def settle(world, battle):
     async with first.player.lock, second.player.lock:
         if battle.state != ENDED:
             return battle.record
-        if any(not _in_arena(world, battle, s) or s.player.pending for s in (first, second)):
+        present = [side for side in (first, second) if not side.gone]
+        if any(not _in_arena(world, battle, s) or s.player.pending for s in present):
             abandon(world, battle, 'unavailable')
             return
         now = time.time()
+        # The online side owns the transaction; an absent one is the companion.
+        writers = sorted((first, second), key=lambda side: side.gone)
         # Finish both publications even when shutdown races the SQLite worker.
-        pending = asyncio.create_task(_commit_pair(world, battle, first, second, now))
+        pending = asyncio.create_task(_commit_pair(world, battle, *writers, now))
         cancelled = False
         try:
             while not pending.done():
@@ -327,11 +383,11 @@ async def settle(world, battle):
                     await asyncio.shield(pending)
                 except asyncio.CancelledError:
                     cancelled = True
-            receipts = pending.result()
+            receipts, reports = pending.result()
         except Exception as exc:
             # A bad completion or stale checkpoint must not strand either
             # duelist in ENDED or repeatedly attempt a failed transaction.
-            world.app.gaps.error(exc, first.player.session)
+            world.app.gaps.error(exc, writers[0].player.session)
             abandon(world, battle, 'settle_failed')
             if cancelled:
                 raise asyncio.CancelledError
@@ -339,17 +395,20 @@ async def settle(world, battle):
         winner = battle.sides[battle.winner]
         loser = battle.other(battle.winner)
         battle.record = dict(id=battle.id, arena=battle.arena, winner=winner.pid, loser=loser.pid,
-                             finished=int(now), reason=battle.reason,
-                             score_delta='pending_verification', sides={})
+                             finished=int(now), reason=battle.reason, score_delta={}, sides={})
         battle.state = SETTLED
         battle.return_at = time.monotonic() + rules.config(world.tw)['back_time']
         for side in (first, second):
             player = side.player
             base = player.actor.properties.snapshot_root('base', View.OWNER)
-            root = player.actor.properties.snapshot_root(ROOT, View.OWNER)
+            report = dict(reports[side.guid])
+            for reason in report.pop('gaps'):
+                world.app.gaps.record('lunjian', 'settle', reason, session=player.session)
+            report.pop('first_rewards')
             battle.record['sides'][side.pid] = dict(
-                pid=side.pid, school=base['school'], body_type=base['body_type'],
-                nickname=base['nickname'], score=root['score'], won=side is winner)
+                report, pid=side.pid, school=base['school'], body_type=base['body_type'],
+                nickname=base['nickname'], wei=side.source_wei)
+            battle.record['score_delta'][side.pid] = report['end_score'] - report['begin_score']
             player.session.log('protocol', event='lunjian_settle', battle=battle.id,
                                won=side is winner)
         state(world).records[battle.id] = battle.record
@@ -361,8 +420,12 @@ async def settle(world, battle):
             continue
         async with side.player.lock:
             if _live(world, side):
+                events = [('lunjian_do_event',
+                           rules.event(rules.E_GET_FIRST_SCORE_LEVEL_REWARD,
+                                       data={'reward_no': number}))
+                          for number in reports[side.guid]['first_rewards']]
                 try:
-                    await _deliver(world, side.player, receipts[side.guid])
+                    await _deliver(world, side.player, receipts[side.guid], *events)
                 except (OSError, ValueError) as exc:
                     world.app.gaps.error(exc, side.player.session)
     return battle.record
@@ -402,7 +465,10 @@ async def tick_battles(world, now):
     for battle in list(current.battles.values()):
         sides = list(battle.sides.values())
         if battle.state in (ENTERING, FIGHTING):
-            if any(not _live(world, s) for s in sides):
+            gone = [s for s in sides if not _live(world, s)]
+            if len(gone) == 1:
+                disconnected(world, battle, gone[0])
+            elif gone:
                 abandon(world, battle, 'offline')
             elif any(s.pid in world.teams.by_member for s in sides):
                 abandon(world, battle, 'team')

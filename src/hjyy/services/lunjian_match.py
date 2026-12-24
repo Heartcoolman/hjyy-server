@@ -12,6 +12,7 @@ seconds alone the player is asked rpc_lunjian_ask_to_add_wei ("與更高修為�
 ("與更高等級的玩家一同匹配"). Each confirmation only widens upward, and only
 after the matching question was sent.
 """
+from copy import deepcopy
 from dataclasses import dataclass
 from random import SystemRandom
 import time
@@ -19,7 +20,7 @@ from uuid import uuid4
 
 from hjyy.sync.lunjian import ROOT
 from hjyy.sync.schema import View
-from . import consumables, lunjian as rules, lunjian_battle as arena, mail
+from . import consumables, day_play, lunjian as rules, lunjian_battle as arena, mail
 from .movement import movement_delivery
 from .tables import TableError
 
@@ -136,6 +137,7 @@ def widen_locked(world, player, which):
 
 def _reward(tw, number, rng=None):
     """Keep bind_items ids until grant. rewards[2014] has one child, 55198.
+    The first-tier rows 46017-46029 have only fixed_stuff and gold.
 
     The common consumables helper normalizes bound numbers to tradable
     templates, so handle those pools separately. Only the unconditional
@@ -143,8 +145,8 @@ def _reward(tw, number, rng=None):
     """
     rng = rng or SystemRandom()
     row = tw.get('rewards', number)
-    pools = list(row['random_stuff_list'])
-    for group in row['sub_reward_list']:
+    pools = list(row.get('random_stuff_list', ()))
+    for group in row.get('sub_reward_list', ()):
         if len(group) != 1 or group[0][1] != 1:
             raise TableError('rewards', number, reason='unsupported_subreward')
         child = tw.get('rewards', group[0][0])
@@ -167,17 +169,72 @@ def _grant(world, data, payload, bound):
     if bound:
         if 'day_play' not in data:
             raise ValueError('Missing bound item support')
-        from .day_play import grant
-        grant(data, world.tw, bound, bound=True)
+        day_play.grant(data, world.tw, bound, bound=True)
+
+
+def match_reward(tw, number, level):
+    """rewards 46371/46372: extra_reward_list rows gated by reward_level_limit.
+
+    Returns ({item number: count}, child ids whose experience curve is not archived).
+    """
+    row = tw.get('rewards', number)
+    items, missing = {}, []
+    for (low, high), children in zip(row['reward_level_limit'], row['extra_reward_list'],
+                                     strict=True):
+        if low <= level <= high:
+            for child in children:
+                if 'exp_id' in tw.get('rewards', child):
+                    missing.append(child)
+                else:
+                    day_play.roll(tw, child, level, into=items)
+    return items, missing
+
+
+def _all_or_nothing(data, grant):
+    trial = deepcopy(data)
+    try:
+        grant(trial)
+    except (ValueError, TableError):
+        return False
+    data.update(trial)
+    return True
+
+
+def grant_duel_rewards(world, data, won):
+    """Inside the settlement transaction: the win/lose reward, then first-tier rewards.
+
+    Each reward is all or nothing. A full bag skips that reward only, so filling
+    the bag cannot void a verdict. Returns (first-tier rewards ids, gap reasons).
+    """
+    tw = world.tw
+    first, gaps = [], []
+    column = 'daily_suc_reward_no' if won else 'daily_lose_reward_no'
+    for number in rules.config(tw)[column]:
+        items, missing = match_reward(tw, number, data['base']['level'])
+        if missing:
+            gaps.append('reward_exp_unverified')
+        if not _all_or_nothing(data, lambda trial: day_play.grant(trial, tw, items, bound=True)):
+            gaps.append('match_reward_refused')
+    for tier, number in rules.pending_first_rewards(tw, data[ROOT]):
+        def grant(trial):
+            _grant(world, trial, *_reward(tw, number))
+            trial[ROOT]['score_level_reward'][tier] = 1
+        if _all_or_nothing(data, grant):
+            first.append(number)
+        else:
+            gaps.append('first_reward_refused')
+    return first, gaps
 
 
 async def reward_locked(world, player):
-    """lunjian[1].reward_no once per completed day_finish_num. Daily reset is a gap."""
+    """lunjian[1].reward_no once per game day after reward_num finished duels."""
     tw = world.tw
+    now = time.time()
     draft = player.actor.properties.snapshot(View.STORE)
     level = draft['base']['level']
     if level < rules.open_level(tw) or rules.level_map(tw, level) != 1:
         return
+    rules.refresh_day(draft[ROOT], tw, now)
     code = rules.reward_error(tw, draft[ROOT])
     if code != rules.ERR_OK:
         await _event(world, player, rules.E_REWARD, code)
@@ -192,6 +249,7 @@ async def reward_locked(world, player):
         return
 
     def mutate(data):
+        rules.refresh_day(data[ROOT], tw, now)
         _grant(world, data, payload, bound)
         data[ROOT]['has_reward'] = 1
         return b'lunjian_reward'

@@ -227,7 +227,7 @@ class ZongmenRules(unittest.TestCase):
         self.assertEqual(sorted(i['No'] for i in state['tasks_data'].values()), sorted(phase_two))
         self.refused(None, batch, [8], 1, reason='stale_stage')
 
-    def test_unprovable_tasks_and_the_gongfa_reward_never_pass(self):
+    def test_unprovable_tasks_never_pass_and_every_reward_parses(self):
         numbers = [n for p in tasks.phases(self.tw) for n in tasks.links(self.tw, p)]
         self.assertEqual(len(numbers), 133)
         rows = {n: self.tw.rows['tasks'][n] for n in numbers}
@@ -237,7 +237,7 @@ class ZongmenRules(unittest.TestCase):
         self.assertFalse(tasks.complete({'kaizong_icon': 1}, [1, 2, 4]))
         refused = {row['reward_hand'] for row in rows.values()
                    if tasks.parse_reward(self.tw, row['reward_hand']) is None}
-        self.assertEqual(refused, {50813})
+        self.assertEqual(refused, set())
         self.assertEqual(rows[9371]['reward_hand'], 50813)
 
     def test_first_rename_is_free_then_costs_diamonds(self):

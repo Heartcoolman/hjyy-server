@@ -11,8 +11,9 @@ zongmen_task_condition is empty, so nothing passes without a server fact.
 
 Only two facts are provable here: a building level (kaizong_build, kaizong_build_level: 103 tasks)
 and a disciple assigned to one of kaizong_work_id (5 tasks). The other 25 tasks need pagoda,
-skill, resource, recruitment or sparring systems and are never marked. A reward with a resource
-outside link_money_type (50813 grants gongfa token 1388 for task 9371) is refused.
+skill, resource, recruitment or sparring systems and are never marked. A gamescore number outside
+link_money_type is a gongfa token: zongmen_miji_mapping[token].prop_equip_no goes into the sect
+stock (50813 of task 9371 grants 1388 -> 3171002). An unmapped number refuses the whole reward.
 """
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError
@@ -115,13 +116,19 @@ def parse_reward(tw, number):
             return None
         entries[column] = [(key, low) for key, low, _ in values if low]
     money = misc(tw)['link_money_type']
-    if any(resource not in money for resource, _ in entries['gamescore']):
-        return None
-    return entries['gamescore'], entries['fixed_stuff']
+    mapping = tw.rows.get('zongmen_miji_mapping', {})
+    resources = []
+    for resource, count in entries['gamescore']:
+        if resource not in money:
+            if resource not in mapping:
+                return None
+            resource = mapping[resource]['prop_equip_no']
+        resources.append((resource, count))
+    return resources, entries['fixed_stuff']
 
 
 def grant(state, tw, number, normal_items):
-    """Resources go to the capped sect warehouse, items to the character's normal bag."""
+    """Resources and gongfa books go to the sect stock, items to the character's normal bag."""
     parsed = parse_reward(tw, number)
     if parsed is None:
         raise Refused(None, 'unverified_reward')
