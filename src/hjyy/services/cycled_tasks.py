@@ -20,10 +20,26 @@ Inference
 - Candidates are drawn uniformly without replacement; ring tasks absent from the
   tasks table are skipped. One liveness credit per finished ring. A previous day's
   active ring can be abandoned but cannot count toward a new day.
+- Each finished ring pays the chosen sequence's additional_reward_no once
+  (text_msg 113024: every ring gives merit and building experience).
+
+Extra ring reward
+- loop_task_sequence.additional_reward_no -> rewards 16001..16018: school_gongxun
+  80/72/64, school_building_exp 160/144/128, item 335001 x3..9; gongxun_type is
+  the sequence's schooltasktype, gongxun_source 1 = REWARD_SOURCE_SCHOOL_TASKS.
+  reward_pack.py passes both amounts with that type; loop_ratio is not applied.
+- They land in avatar school_play as property_define/avatar/school_play.py
+  add_feats (feats and gongxun) and add_build_exp write them, with the day and
+  week counters reset as refresh_day_play does.
 
 Gaps
 - The server's candidate weighting, refresh limit (loop_task.rerandom = 5),
-  random_task_base2, additional_reward_no and ring rewards are not implemented.
+  random_task_base2 and the main ring reward are not implemented.
+- The extra reward's exp_id/gold_id curves are not in the archive and its
+  buff_reward is not applied: no exp or money. The school building itself has
+  no server state.
+- school_play_data's daily bounds (gongxun 1000, building 4000 at every level)
+  are not in the locked tables and not checked; five rings give 400 and 800.
 - school_play_stuff (bin_table index101#62) supplies the refresh price.
   An older snapshot without it cannot charge for a refresh.
 - The task instance itself belongs to the task system: the caller provides it
@@ -31,9 +47,10 @@ Gaps
 - Guild loop 5 (play 3) is dispatched through guild_tasks.start under the guild lock.
 """
 from hjyy.services import day_play
-from hjyy.services.day_play import RANDOM, Unsupported, game_day
+from hjyy.services.day_play import RANDOM, Unsupported, game_day, week_of
 from hjyy.services.task_items import item_entries
-from hjyy.sync.daily import CYCLED, NORMAL_BAG
+from hjyy.sync.daily import CYCLED, NORMAL_BAG, SCHOOL_PLAY, supports_bound_items
+from hjyy.sync.live import FieldError
 
 # common/consts/cycled_task_consts.Cycled_Task_School_Map and Cycled_Task_BangPai
 SCHOOL_LOOPS = {1: 1, 2: 7, 3: 9, 4: 33, 5: 34, 6: 111, 7: 179, 8: 217, 9: 251, 10: 293}
@@ -183,14 +200,64 @@ def abandon_task(data, tid):
     return True
 
 
-def finish_task(data, tw, tid, task_no, now):
-    """A server-verified ring completion. True when it closed a round; None if stale."""
+def refresh_school_play(data, tw, now):
+    """school_play.py refresh_day_play: drop the day and week counters."""
+    state = data[SCHOOL_PLAY]
+    last, today = state['day_play_refresh_time'], game_day(tw, now)
+    last_day = game_day(tw, last) if last else None
+    if last_day is not None and last_day >= today:
+        return
+    for name in ('day_feats', 'day_feats_by_reason', 'day_build_exp', 'day_build_exp_by_reason'):
+        state[name] = {}
+    if last_day is None or week_of(last_day) != week_of(today):
+        state['week_feats'], state['week_build_exp'] = {}, {}
+    state['day_play_refresh_time'] = int(now)
+
+
+def _school_reward(data, tw, sequence_no, now, rng, bound):
+    """One ring's additional_reward_no. FieldError when the bag cannot take it."""
+    sequence = tw.get('loop_task_sequence', sequence_no)
+    number = sequence.get('additional_reward_no')
+    if number is None:
+        return
+    reward = tw.get('rewards', number)
+    kind, source = reward.get('gongxun_type'), reward.get('gongxun_source')
+    if kind != sequence.get('schooltasktype') or source != 1:
+        raise Unsupported('unexpected_school_reward')
+    items = {}
+    for item, low, high in reward.get('fixed_stuff', ()):
+        items[item] = items.get(item, 0) + rng.randint(low, high)
+    if items:
+        day_play.grant(data, tw, items, bound=bound)
+    refresh_school_play(data, tw, now)
+    state = data[SCHOOL_PLAY]
+    for column, maps, reasons in (
+            ('school_gongxun', ('feats', 'week_feats', 'day_feats'), 'day_feats_by_reason'),
+            ('school_building_exp', ('build_exp', 'week_build_exp', 'day_build_exp'),
+             'day_build_exp_by_reason')):
+        amount = reward.get(column, 0)
+        if not amount:
+            continue
+        for name in maps:
+            state[name][kind] = state[name].get(kind, 0) + amount
+        state[reasons][source] = state[reasons].get(source, 0) + amount
+        if column == 'school_gongxun':
+            state['gongxun'] += amount
+
+
+def finish_task(data, tw, tid, task_no, now, *, rng=RANDOM, bound=False):
+    """A server-verified ring completion. True when it closed a round; None if stale.
+
+    Also pays the ring's extra reward. A full bag raises FieldError: the caller
+    must discard the whole transaction.
+    """
     entry = _valid_entry(data, tw, tid, now)
     if not entry or not task_no or entry['ring_task_no'] != task_no:
         return None
     loop = tw.get('loop_task', entry['No'])
     if not day_play.credit(data, tw, loop['loop_task_relate_gameplay'], now):
         return None
+    _school_reward(data, tw, entry['random_result'], now, rng, bound)
     entry['ring_task_no'] = 0
     entry['total_cnt'] += 1
     finished = entry['total_cnt'] % loop['loop_num_in_each_round'] == 0
@@ -242,7 +309,8 @@ def refresh(data, tw, now, rng=RANDOM):
 async def finish_task_locked(session, player, tid, task_no, now):
     """For the task system, holding player.lock: record a ring and announce a round.
 
-    None for a stale or unknown ring, else whether it closed a round.
+    None for a stale or unknown ring or a full bag (nothing changes), else
+    whether it closed a round.
     """
     world = session.app.world
     if (world.players.get(player.actor.guid) is not player or player.session is not session
@@ -250,9 +318,15 @@ async def finish_task_locked(session, player, tid, task_no, now):
             or player.pending):
         return None
     tw, closed = world.tw, []
+    bound = supports_bound_items(player.actor.properties.schema)
 
     def operate(data):
-        finished = finish_task(data, tw, tid, task_no, now)
+        try:
+            finished = finish_task(data, tw, tid, task_no, now, bound=bound)
+        except FieldError as exc:
+            if exc.reason not in ('bag_full', 'over_limit'):
+                raise
+            return day_play.BAG_FULL
         closed.append(finished)
         return OK if finished is not None else STATE
 

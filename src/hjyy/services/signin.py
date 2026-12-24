@@ -22,13 +22,17 @@ Inference
   cleared by the server. Retroactive signing requires today to be signed, as the
   client only offers it then.
 
+SERVER_DRAFT_POLICY (config/draft_rewards.json)
+- The reset period of retroactive_count is not in the archive (signin[1] gives
+  retroactive_num 30 only). retroactive_reset 'month' clears it on a new calendar
+  month, 'never' keeps it.
+
 Gaps
-- The reset period of retroactive_count is unknown, so it is never reset: after
-  30 retroactive days a character gets no more.
 - login_day is counted by the original server; it is not incremented here.
 - signin_reward[114, 229, ...] names 500047 "禁交易" but carries the base
   number. Preserve the stated restriction via bind_items[10500047] only.
 """
+from hjyy.services import draft_policy
 from hjyy.services.day_play import (
     BAG_FULL, BIND_OFFSET, OK, Unsupported, grant, game_day, liveness, roll, week_of,
 )
@@ -53,6 +57,8 @@ def refresh(data, tw, now):
         return False
     if seen is not None and (seen.year, seen.month) != (today.year, today.month):
         state['signin_tag'] = {}
+        if draft_policy.load()['signin']['retroactive_reset'] == 'month':
+            state['retroactive_count'] = 0
     marked = state['week_refresh_time']
     if not marked or week_of(game_day(tw, marked)) != week_of(today):
         if marked:

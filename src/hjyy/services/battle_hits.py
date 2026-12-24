@@ -5,7 +5,7 @@ import math
 import random
 import time
 
-from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, story_monsters
+from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import (Cast, monster_manager, avatar_death, dismount, finish, valid_party, visible,
@@ -490,6 +490,10 @@ async def _strike(world, player, targets, cast, point, now):
     if reward == 'reward_capacity':
         player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
         return reward
+    drops = kill_rewards.prepare(world, player, defeated)
+    if drops is not None and drops.full:
+        player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
+        return 'reward_capacity'
     # buffs[3003_1].description grants 20% life steal on basic attacks.
     drain = 0
     if 3003 in effects and cast.row.get('auto_attack'):
@@ -511,6 +515,8 @@ async def _strike(world, player, targets, cast, point, now):
                 credited.append(number)
         if reward == 'grant':
             world.normal_items.grant(data, item, 1)
+        if drops is not None:
+            drops.apply(data)
 
     operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
@@ -542,6 +548,7 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
     await finish(world, player, receipt)
+    await kill_rewards.deliver(world, player, drops)
     manager = monster_manager(world, player) if defeated else None
     if manager is not None:
         inst = manager.instance_for_player(player)

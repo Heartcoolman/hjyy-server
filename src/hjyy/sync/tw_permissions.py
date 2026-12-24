@@ -32,6 +32,7 @@ _GROUPS = {
     'zongmen': ('avatar/zongmen.ZongMenProperty',),
     'day_play': ('avatar/day_play.DayPlayProperty',),
     'signin': ('avatar/signin.Signin',),
+    'school_play': ('avatar/school_play.SchoolPlayProp',),
     'online_gift_data': ('avatar/online_gift.OnlineGiftProp',),
     'mall_data': ('avatar/mall.MallProp',),
     'silver_bank_data': ('avatar/silver_bank.SilverBankProp',),

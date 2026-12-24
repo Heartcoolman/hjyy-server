@@ -17,6 +17,7 @@ from .schema import Rule
 CYCLED = 'cycled_tasks_data'
 DAY_PLAY = 'day_play'
 SIGNIN = 'signin'
+SCHOOL_PLAY = 'school_play'
 NORMAL_BAG = 'normal_stuffs_data'
 SYNC = PRIVATE | KEEP  # flag 10
 HIDDEN = SERVER | KEEP  # server bookkeeping, never projected
@@ -67,6 +68,14 @@ ROOTS = {
         'week_signin_tag': Rule(dict, SYNC, keys=(int,), item=Rule(bool, SYNC)),
         'login_has_reward': _ints(SYNC),
     }),
+    # avatar/school_play.py SchoolPlayProp. Flag 10, except the reset stamp (8).
+    SCHOOL_PLAY: Rule(dict, SYNC, children={
+        'gongxun': Rule(int, SYNC),
+        **{name: _ints(SYNC) for name in (
+            'feats', 'week_feats', 'day_feats', 'day_feats_by_reason',
+            'build_exp', 'week_build_exp', 'day_build_exp', 'day_build_exp_by_reason')},
+        'day_play_refresh_time': Rule(int, KEEP),
+    }),
 }
 
 _EMPTY = {
@@ -76,6 +85,9 @@ _EMPTY = {
     SIGNIN: dict(refresh_time=0, retroactive_count=0, last_retroactive_time=0, login_day=0,
                  week_has_reward=0, week_refresh_time=0, signin_tag={}, week_signin_tag={},
                  login_has_reward={}),
+    SCHOOL_PLAY: dict(gongxun=0, feats={}, week_feats={}, day_feats={}, day_feats_by_reason={},
+                      build_exp={}, week_build_exp={}, day_build_exp={},
+                      day_build_exp_by_reason={}, day_play_refresh_time=0),
 }
 
 
@@ -95,6 +107,7 @@ def initialize(data, tw, now=None):
         from hjyy.services import cycled_tasks, day_play, signin
         day_play.refresh(data, tw, now)
         signin.refresh(data, tw, now)
+        cycled_tasks.refresh_school_play(data, tw, now)
         cycled_tasks.refresh_day(data, tw, now)
 
 

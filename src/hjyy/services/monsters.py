@@ -152,6 +152,7 @@ class Monster:
     taunt_until: float = 0.0
     boss_state: object | None = None
     story_ally: Actor | None = None
+    drops: dict = field(default_factory=dict)   # kill_rewards rolls of this incarnation
 
     def public(self):
         # TW common_hp_bar.cal_hp:1221 uses Python 2 division before scaling.
@@ -258,8 +259,11 @@ class Monster:
             return False
         pos = player.actor.body.position
         row = self.point.template
+        # 172 rows, among them weather monsters 72001/72002, have no release_range.
+        # Inference: only the reservation leash applies to them.
+        release = row.get('release_range')
         return (distance(self.point.location.position, pos) <= row['reservation_range']
-                and distance(self.position, pos) <= row['release_range'])
+                and (release is None or distance(self.position, pos) <= release))
 
     def advance(self, world, viewer, actor, now):
         """At most the selected player's locked watcher can land an attack."""

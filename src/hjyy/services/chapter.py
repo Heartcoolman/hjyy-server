@@ -7,6 +7,7 @@ from uuid import uuid4
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
+from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
 from . import (adventure, chapter_rules as rules, island_story as island,
@@ -1145,7 +1146,8 @@ async def _cycle_request(world, player, name, tid, item):
                 del state[TASKS][tid]
                 start_cycle(state, tid, follow[0])
                 return b'cycle_next'
-            closed = cycled_tasks.finish_task(state, tw, tid, number, now)
+            closed = cycled_tasks.finish_task(state, tw, tid, number, now,
+                                              bound=supports_bound_items(props.schema))
             if closed is None:
                 raise cycled_tasks.Unsupported('stale_cycle')
             _remove_cycle(state, tid)
@@ -1156,6 +1158,12 @@ async def _cycle_request(world, player, name, tid, item):
         receipt = await world.change_locked(player, uuid4().hex, change)
     except cycled_tasks.Unsupported as exc:
         return str(exc)
+    except FieldError as exc:
+        # The ring's extra items do not fit: keep the ring running.
+        if name != 'finish_task' or exc.reason not in ('bag_full', 'over_limit'):
+            raise
+        await _failure(session, name, tid, number, 119)
+        return 'reward_capacity'
     async with movement_delivery(session):
         await world.flush_owner(player)
         if name == 'abandon_task':
