@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 
 from hjyy.entities.avatar_members import imp_combat
-from hjyy.services import skill_panel
+from hjyy.services import battle_fields, skill_panel
 from hjyy.services.combat import SCHOOL_RES_MAX
 from hjyy.services.tw_data import TwData
 from tests.unit.test_school_skills_p1a import _World, _character, _cast_args
@@ -84,3 +84,26 @@ class PrologueSkills(unittest.IsolatedAsyncioTestCase):
         entry = p.logs[-1][1]
         self.assertEqual((entry['skill'], entry['requested_skill']), (401, 420))
         self.assertNotIn('target', entry)
+
+    async def test_wudang_leaving_422_allows_next_skill_but_keeps_own_cooldown(self):
+        # Phone trace in 15238: end + stop_local_move at ~1.34s, before
+        # the 1.9s common_cd. Both normal attack and 421 followed this exit.
+        for skill, elapsed in ((401, 1.42), (421, 1.53)):
+            with self.subTest(skill=skill):
+                p = self.player()
+                state = p.combat
+                self.assertIsNone(await self.cast(p, 422))
+                self.assertIsNone(state.start_cd([422], 100.05))
+                self.assertEqual(state.end(p, [422, 0, 1], 101.3), 'unmatched_skill_end')
+                self.assertEqual(state.common_end, 101.9)
+                self.assertIsNone(state.end(p, [422, 0, 2], 101.34))
+                self.assertEqual(state.deadlines[422], 116.05)
+                self.assertEqual(await state.begin(self.world, p, _cast_args(422, 2), 101.4), 'cooldown')
+                now = 100 + elapsed
+                self.assertIsNone(await state.begin(self.world, p, _cast_args(skill, 3), now))
+                if skill == 421:
+                    self.assertIsNone(state.start_cd([421], now))
+                    field = [b'', 421001, 1, b'', b'', b'', b'', b'', b'', b'',
+                             b'create_1', 0.0, list(p.actor.body.position), 421, b'']
+                    self.assertIsNone(battle_fields.create(self.world, p, field, now + .03))
+                    self.assertEqual(state.fields[0].row['no'], 421001)

@@ -410,6 +410,11 @@ class Combat:
         if (not cast or data[0] not in (cast.main, cast.row['id']) or data[2] != cast.tid + 1
                 or cast.epoch != player.view.epoch):
             return 'unmatched_skill_end'
+        # TW StateSkill.leave:197-210 clears the common timer after clear()
+        # without a successor (skill_helper.py:297 sends 0). Individual
+        # skill deadlines and in-state switches are independent of this exit.
+        if data[1] == 0 and self.common_id == cast.main:
+            self.common_end, self.common_id = 0, None
         # SkillBase.clear:236 only reports cooldown when leaving the main skill.
         if not self.combo or data[1] not in (0, cast.main, self.combo):
             self.stop(player, now)
