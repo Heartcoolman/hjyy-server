@@ -13,13 +13,14 @@ seconds alone the player is asked rpc_lunjian_ask_to_add_wei ("與更高修為�
 after the matching question was sent.
 """
 from dataclasses import dataclass
+from random import SystemRandom
 import time
 from uuid import uuid4
 
 from hjyy.sync.lunjian import ROOT
 from hjyy.sync.schema import View
 from . import consumables, lunjian as rules, lunjian_battle as arena, mail
-from .movement import MoveError, movement_delivery
+from .movement import movement_delivery
 from .tables import TableError
 
 
@@ -35,6 +36,7 @@ class Entry:
     wider_map: bool = False
     asked_wei: bool = False
     asked_map: bool = False
+    epoch: int | None = None
 
 
 def _live(world, player):
@@ -77,6 +79,11 @@ async def match_locked(world, player, now=None):
         world.app.gaps.record('lunjian', 'lunjian_match', 'below_open_level',
                               session=player.session)
         return
+    if (rules.level_map(tw, base['level']) != 1 or player.combat.dead
+            or player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
+        world.app.gaps.record('lunjian', 'lunjian_match', 'unsupported_or_dead',
+                              session=player.session)
+        return
     if guid in current.queue or arena.battle_for(world, player) is not None:
         await _event(world, player, rules.E_MATCH, rules.ERR_IN_MAP)
         return
@@ -87,8 +94,10 @@ async def match_locked(world, player, now=None):
     tier = rules.level_map(tw, base['level'])
     attr = player.actor.properties.snapshot_root('attr', View.OWNER)
     receipt = await _flags_locked(world, player, True, now)
+    if not _live(world, player):
+        return
     current.queue[guid] = Entry(guid, player.session.entity.wire_id, player, tier,
-                                attr.get('XIUWEI', 0), time.monotonic())
+                                attr['XIUWEI'], time.monotonic(), epoch=player.view.epoch)
     current.ensure_loop()
     await _event(world, player, rules.E_MATCH, receipt=receipt)
 
@@ -100,7 +109,12 @@ async def remove_locked(world, player, reason=None):
         await _event(world, player, rules.E_REMOVE_MATCH, rules.ERR_NOT_IN_MAP)
         return
     del current.queue[player.actor.guid]
-    receipt = await _flags_locked(world, player, False, 0)
+    try:
+        receipt = await _flags_locked(world, player, False, 0)
+    except (ValueError, OSError):
+        if _live(world, player):
+            current.queue[player.actor.guid] = entry
+        raise
     await _event(world, player, rules.E_REMOVE_MATCH,
                  data={'reason': reason} if reason else None, receipt=receipt)
 
@@ -110,9 +124,9 @@ def widen_locked(world, player, which):
     entry = arena.state(world).queue.get(player.actor.guid)
     if entry is None or entry.player is not player:
         return False
-    if which == 'wei' and entry.asked_wei:
+    if which == 'wei' and entry.asked_wei and not entry.wider_wei:
         entry.wider_wei = True
-    elif which == 'map' and entry.asked_map:
+    elif which == 'map' and entry.asked_map and not entry.wider_map:
         entry.wider_map = True
     else:
         return False
@@ -120,25 +134,65 @@ def widen_locked(world, player, which):
     return True
 
 
+def _reward(tw, number, rng=None):
+    """Keep bind_items ids until grant. rewards[2014] has one child, 55198.
+
+    The common consumables helper normalizes bound numbers to tradable
+    templates, so handle those pools separately. Only the unconditional
+    single child and ordinary item/token columns are supported here.
+    """
+    rng = rng or SystemRandom()
+    row = tw.get('rewards', number)
+    pools = list(row['random_stuff_list'])
+    for group in row['sub_reward_list']:
+        if len(group) != 1 or group[0][1] != 1:
+            raise TableError('rewards', number, reason='unsupported_subreward')
+        child = tw.get('rewards', group[0][0])
+        pools.extend(child['random_stuff_list'])
+    regular, bound = [], {}
+    for pool in pools:
+        if any(n in tw.rows['bind_items'] for n, _, _ in pool):
+            n, count, _ = rng.choices(pool, weights=[w for _, _, w in pool])[0]
+            if n:
+                tw.get('bind_items', n)
+                bound[n] = bound.get(n, 0) + count
+        else:
+            regular.append(pool)
+    simple = dict(row, random_stuff_list=regular, sub_reward_list=())
+    return consumables.roll_reward(tw, simple, 1), bound
+
+
+def _grant(world, data, payload, bound):
+    mail.apply_reward(world, data, payload)
+    if bound:
+        if 'day_play' not in data:
+            raise ValueError('Missing bound item support')
+        from .day_play import grant
+        grant(data, world.tw, bound, bound=True)
+
+
 async def reward_locked(world, player):
     """lunjian[1].reward_no once per completed day_finish_num. Daily reset is a gap."""
     tw = world.tw
     draft = player.actor.properties.snapshot(View.STORE)
+    level = draft['base']['level']
+    if level < rules.open_level(tw) or rules.level_map(tw, level) != 1:
+        return
     code = rules.reward_error(tw, draft[ROOT])
     if code != rules.ERR_OK:
         await _event(world, player, rules.E_REWARD, code)
         return
     number = rules.config(tw)['reward_no']
-    payload = consumables.roll_reward(tw, tw.get('rewards', number), 1)
     try:
-        mail.apply_reward(world, draft, payload)
+        payload, bound = _reward(tw, number)
+        _grant(world, draft, payload, bound)
     except (ValueError, TableError):
         # FieldError and MailError are ValueErrors. No lunjian code for a full bag.
         world.app.gaps.record('lunjian', 'lunjian_reward', 'reward_refused', session=player.session)
         return
 
     def mutate(data):
-        mail.apply_reward(world, data, payload)
+        _grant(world, data, payload, bound)
         data[ROOT]['has_reward'] = 1
         return b'lunjian_reward'
 
@@ -162,11 +216,24 @@ def _compatible(tw, a, b):
     return True
 
 
+def _eligible(world, player, epoch):
+    if (not _live(world, player) or player.pending or player.combat.dead
+            or player.view.epoch != epoch or _in_team(world, player)
+            or not rules.is_main_world(world.tw, player.actor.body.spaceno)
+            or not rules.in_challenge_time(world.tw, time.time())):
+        return False
+    props = player.actor.properties
+    level = props.snapshot_root('base', View.OWNER)['level']
+    return (level >= rules.open_level(world.tw) and rules.level_map(world.tw, level) == 1
+            and props.snapshot_root('attr', View.OWNER)['HP'] > 0)
+
+
 def _ready(world, entry):
     player = entry.player
-    return (_live(world, player) and not player.pending and not _in_team(world, player)
-            and rules.is_main_world(world.tw, player.actor.body.spaceno)
-            and arena.battle_for(world, player) is None)
+    if not _eligible(world, player, entry.epoch) or arena.battle_for(world, player) is not None:
+        return False
+    entry.xiuwei = player.actor.properties.snapshot_root('attr', View.OWNER)['XIUWEI']
+    return True
 
 
 def claim(world):
@@ -179,28 +246,35 @@ def claim(world):
         for second in waiting[i + 1:]:
             if (second.guid != first.guid and _ready(world, second)
                     and _compatible(world.tw, first, second)):
+                battle = arena.open_battle(world, first, second)
                 del current.queue[first.guid]
                 del current.queue[second.guid]
-                return arena.open_battle(world, first, second)
+                return battle
     return None
 
 
-async def _cancel_team(world, entry):
+async def _cancel_invalid(world, entry):
     player = entry.player
     async with player.lock:
         current = arena.state(world)
-        if (current.queue.get(entry.guid) is entry and _live(world, player)
-                and _in_team(world, player)):
-            await remove_locked(world, player, 'team')
+        if current.queue.get(entry.guid) is not entry:
+            return
+        if not _live(world, player):
+            del current.queue[entry.guid]
+        elif not _ready(world, entry):
+            await remove_locked(world, player, 'team' if _in_team(world, player) else None)
 
 
-async def _ask(world, entry, name):
+async def _ask(world, entry, name, flag):
     player = entry.player
     async with player.lock:
         if arena.state(world).queue.get(entry.guid) is not entry or not _live(world, player):
             return
+        if getattr(entry, flag):
+            return
         async with movement_delivery(player.session):
             await player.session.reply(name)
+            setattr(entry, flag, True)
 
 
 async def _release(world, battle, side):
@@ -220,11 +294,14 @@ async def _enter(world, battle):
             async with player.lock:
                 if battle.state != arena.ENTERING:
                     break
-                if not _live(world, player) or player.pending:
+                if (not _eligible(world, player, side.source_epoch)
+                        or arena.battle_for(world, player) is not battle
+                        or player.actor.properties.snapshot_root('attr', View.OWNER)['XIUWEI']
+                        != side.source_wei):
                     arena.abandon(world, battle, 'unavailable')
                     break
                 await arena.enter_locked(world, battle, side)
-        except (MoveError, ValueError, ConnectionError, TimeoutError) as exc:
+        except Exception as exc:
             world.app.gaps.error(exc, player.session)
             arena.abandon(world, battle, 'enter_failed')
             break
@@ -232,7 +309,10 @@ async def _enter(world, battle):
         for side in battle.sides.values():
             if not side.entered:
                 side.returned = True
-                await _release(world, battle, side)
+                try:
+                    await _release(world, battle, side)
+                except (ValueError, OSError) as exc:
+                    world.app.gaps.error(exc, side.player.session)
 
 
 async def tick(world, now=None):
@@ -240,16 +320,14 @@ async def tick(world, now=None):
     current = arena.state(world)
     row = rules.config(world.tw)
     for entry in list(current.queue.values()):
-        if _in_team(world, entry.player):
-            await _cancel_team(world, entry)
+        if not _ready(world, entry):
+            await _cancel_invalid(world, entry)
     while (battle := claim(world)) is not None:
         await _enter(world, battle)
     for entry in list(current.queue.values()):
         waited = now - entry.joined
         if not entry.asked_wei and waited >= row['xiuwei_wait_time_server']:
-            entry.asked_wei = True
-            await _ask(world, entry, 'rpc_lunjian_ask_to_add_wei')
+            await _ask(world, entry, 'rpc_lunjian_ask_to_add_wei', 'asked_wei')
         if not entry.asked_map and waited >= row['map_time_next_level']:
-            entry.asked_map = True
-            await _ask(world, entry, 'rpc_lunjian_ask_to_add_map')
+            await _ask(world, entry, 'rpc_lunjian_ask_to_add_map', 'asked_map')
     await arena.tick_battles(world, now)

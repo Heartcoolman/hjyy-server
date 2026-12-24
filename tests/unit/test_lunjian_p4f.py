@@ -9,6 +9,7 @@ import asyncio
 from dataclasses import replace
 from datetime import datetime
 import math
+from random import Random
 import time
 import unittest
 from unittest.mock import patch
@@ -23,7 +24,7 @@ from hjyy.services.task_items import item_entries
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.sync import live
-from hjyy.sync.lunjian import FIELDS, LUNJIAN, ROOT, ROOTS, blank, initialize
+from hjyy.sync.lunjian import FIELDS, LUNJIAN, ROOT, ROOTS, blank, initialize, restore
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
 from tests.e2e.world_case import WorldCase
@@ -69,6 +70,8 @@ class Rules(unittest.TestCase):
     def test_initialize_backfills_and_clears_a_stale_queue(self):
         data = {ROOT: {'score': 1200, 'is_in_map': 1, 'match_time': 77}}
         initialize(data, self.tw)
+        self.assertEqual((data[ROOT]['is_in_map'], data[ROOT]['match_time']), (1, 77))
+        restore(data, self.tw)
         self.assertEqual(set(data[ROOT]), set(blank()))
         self.assertEqual((data[ROOT]['score'], data[ROOT]['is_in_map'], data[ROOT]['match_time']),
                          (1200, 0, 0))
@@ -152,6 +155,21 @@ class Rules(unittest.TestCase):
         self.assertEqual({m.requires for m in imp_lunjian.ROUTES.values()}, {'catalog'})
         self.assertFalse(set(S2C) & set(imp_lunjian.ROUTES))
 
+    def test_bound_reward_pool_preserves_the_signed_item_number(self):
+        tw = self.tw
+        number = rules.config(tw)['reward_no']
+        pool = tw.get('rewards', number)['random_stuff_list'][-1]
+        signed = {n for n, _, _ in pool if n}
+        real = {tw.get('bind_items', n)['related_real_stuff_id'] for n in signed}
+        self.assertEqual(len(real), 6)
+        seen = set()
+        rng = Random(0)
+        for _ in range(500):
+            payload, bound = queue._reward(tw, number, rng)
+            self.assertTrue(real.isdisjoint(n for n, _ in payload['stuffs']))
+            seen.update(bound)
+        self.assertEqual(seen, signed)
+
     def test_missing_arena_rows_fail_closed(self):
         class Broken:
             rows = {'lunjian': {1: {}}, 'scene_info': {}}
@@ -165,13 +183,15 @@ class Requests(WorldCase):
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True, spaceno=HOME)
+        if ROOT in live.CATALOG.children:
+            return  # Exercise the installed hooks directly after the main merge.
         # The main controller adds the root to CATALOG and calls initialize in
         # World.prepare, scopes arena candidates and hooks World.leave.
         grow = growth.initialize
 
         def initialize_all(data, tw):
             grow(data, tw)
-            initialize(data, tw)
+            restore(data, tw)
 
         candidates, leave = World.candidates, World.leave
 
@@ -312,13 +332,19 @@ class Requests(WorldCase):
             self.assertEqual(pb.actor.properties.snapshot_root('attr', View.OWNER), start)
             self.assertTrue(arena.apply_damage(world, pa, pb, 10**9)['dead'])
             self.assertIsNone(arena.apply_damage(world, pb, pa, 10))  # verdict is final
-            await self.wait(lambda: battle.state == arena.SETTLED)
+            results = await asyncio.gather(arena.settle(world, battle), arena.settle(world, battle))
+            self.assertEqual(battle.state, arena.SETTLED)
+            self.assertIs(results[0], results[1])
             await self.drain(a)
             await self.drain(b)
             ra, rb = a.properties[ROOT], b.properties[ROOT]
             fields = ('day_finish_num', 'is_win', 'continuous_win', 'continuous_lose', 'score')
             self.assertEqual(tuple(ra[k] for k in fields), (1, True, 1, 0, 1000))
             self.assertEqual(tuple(rb[k] for k in fields), (1, False, 0, 1, 1000))
+            if 'day_play' in a.properties:
+                for c in (a, b):
+                    state = self.player(c).actor.properties.snapshot_root('day_play', View.STORE)
+                    self.assertEqual(state['play_times'][rules.PLAY_INDEX], 1)
             record = arena.state(world).records[battle.id]
             sides = (pa.session.entity.wire_id, pb.session.entity.wire_id)
             self.assertEqual((record['winner'], record['loser']), sides)
@@ -345,11 +371,18 @@ class Requests(WorldCase):
             # Rewards: reward_num completions, then once.
             self.assertEqual(self.events(await self.request(c, 'lunjian_reward')), [(4, 4, {})])
             gold = a.properties['base'].get('gold', 0)
-            calls = await self.request(a, 'lunjian_reward')
+            # Force the real bound pool to pay on the merged inventory schema.
+            integrated = 'day_play' in a.properties
+            with patch.object(queue, 'SystemRandom', return_value=Random(1 if integrated else 0)):
+                calls = await self.request(a, 'lunjian_reward')
             self.assertEqual(self.events(calls), [(4, 1, {'reward_no': 2014})])
             await self.drain(a)
             stacks = item_entries(a.properties['normal_stuffs_data'])
             bag = {item['No']: item['wc'] for _, item in stacks}
+            if integrated:
+                state = pa.actor.properties.snapshot_root('normal_stuffs_data', View.STORE)
+                self.assertTrue(any(item.get('bind') == 1 and item['No'] == 321043
+                                    for _, item in item_entries(state)))
             for number, count, _ in world.tw.get('rewards', 2014)['fixed_stuff']:
                 self.assertGreaterEqual(bag.get(number, 0), count, number)
             earned = a.properties['base'].get('gold', 0) - gold
@@ -475,28 +508,70 @@ class Requests(WorldCase):
             self.assertEqual(self.ljroot(a)['day_finish_num'], 0)
             self.assertIn(('lunjian', 'battle', 'abandoned_offline'), world.app.gaps.counts)
 
-    async def test_a_failed_settlement_rolls_back_that_side_only(self):
+    async def test_a_failed_second_write_rolls_back_both_results(self):
         await self.start()
         world = self.world
         async with self.client() as a, self.client() as b:
             await self.ready(a, 1)
             await self.ready(b, 2)
             battle, _ = await self.duel(a, b)
-            loser = self.player(b)
-            real = rules.settle_root
+            real = arena.save_opponent
 
-            def flaky(root, won, now):
-                real(root, won, now)
-                if not won:
-                    raise ValueError('injected')
-                return root
+            def flaky(*args):
+                real(*args)
+                raise ValueError('injected after companion write')
 
-            with patch.object(rules, 'settle_root', flaky):
-                arena.apply_damage(world, self.player(a), loser, 10**9)
-                await self.wait(lambda: battle.state == arena.SETTLED)
-            self.assertEqual(self.ljroot(a)['day_finish_num'], 1)
-            self.assertEqual(self.ljroot(b), dict(blank(), is_in_map=0))
-            self.assertIsNone(battle.record['sides'][loser.session.entity.wire_id])
+            with patch.object(arena, 'save_opponent', flaky):
+                arena.apply_damage(world, self.player(a), self.player(b), 10**9)
+                await self.wait(lambda: battle.state == arena.ABANDONED)
+            self.assertEqual(battle.reason, 'settle_failed')
+            self.assertNotIn(battle.id, arena.state(world).records)
+            for client in (a, b):
+                self.assertEqual(self.ljroot(client), blank())
+                entity = self.player(client).actor.properties.entity_id
+                receipt = await world.app.db._run(world.app.db.checkpoints.receipt,
+                                                   entity, 'lunjian:settle:' + battle.id)
+                self.assertIsNone(receipt)
+        await self.wait_empty()
+        async with self.client() as a, self.client() as b:
+            await self.enter(a, 1)
+            await self.enter(b, 2)
+            for client in (a, b):
+                self.assertEqual(self.ljroot(client), blank())
+
+    async def test_reentering_same_scene_does_not_rejoin_a_duel(self):
+        await self.start()
+        world = self.world
+        async with self.client() as a, self.client() as b:
+            await self.ready(a, 1)
+            await self.ready(b, 2)
+            battle, _ = await self.duel(a, b)
+            pa, pb = self.player(a), self.player(b)
+            async with pb.lock:
+                await world.visits.story_transfer(pb, battle.arena, pb.actor.body.position,
+                                                  pb.actor.body.yaw, 'other_instance')
+            await self.until(b, 'on_teleport_in')
+            self.assertNotEqual(a.space_id, b.space_id)
+            await self.land(b)
+            self.assertEqual(arena.candidates_for(world, pa), {})
+            self.assertEqual(arena.candidates_for(world, pb), {})
+            self.assertIsNone(arena.apply_damage(world, pa, pb, 1))
+            await self.wait(lambda: battle.state == arena.ABANDONED)
+            self.assertIsNone(battle.record)
+
+    async def test_scene_duration_closes_without_a_verdict(self):
+        await self.start()
+        world = self.world
+        async with self.client() as a, self.client() as b:
+            await self.ready(a, 1)
+            await self.ready(b, 2)
+            battle, _ = await self.duel(a, b)
+            duration = world.tw.get('scene_info', battle.arena)['duration']
+            battle.created -= duration
+            await self.wait(lambda: battle.state == arena.ABANDONED)
+            self.assertEqual(battle.reason, 'scene_expired')
+            self.assertIsNone(battle.record)
+            self.assertFalse(arena.can_damage(world, self.player(a), self.player(b)))
 
 
 if __name__ == '__main__':

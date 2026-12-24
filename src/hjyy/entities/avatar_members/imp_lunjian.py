@@ -21,8 +21,8 @@ def _player(session):
 
 
 def _ready(world, player, session):
-    return (world.players.get(session.entity.guid) is player and session.state == 'IN_GAME'
-            and not player.pending)
+    return (world.players.get(session.entity.guid) is player and player.session is session
+            and session.state == 'IN_GAME' and not player.pending)
 
 
 async def _match(world, player, session, args):

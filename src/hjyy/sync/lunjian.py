@@ -3,8 +3,8 @@
 hexm/common/property_define/avatar/lunjian.py LunjianProp: every one of the
 35 fields is OWN_CLIENT|PERSISTENT (flag_mask 10) and the avatar root
 `lunjian` is flag_mask 10 too. other_avatar/lunjian.py adds score_level (12)
-and is_in_lunjian (4108) for nearby players. tw_permissions._GROUPS has no
-lunjian entry, so those two observer fields stay unexposed here. See GAPS in
+and is_in_lunjian (4108) for nearby players. These two extra fields
+stay unexposed here. See GAPS in
 services/lunjian.py. CustomMapType/CustomListType element shapes are never
 written by this module and are declared conservatively as int maps/lists.
 """
@@ -49,7 +49,7 @@ def blank():
 
 
 def initialize(data, tw):
-    """Backfill the root on login. A matching flag never survives a restart.
+    """Add missing fields only. Use restore() for a fresh login.
 
     lunjian[*].init_score is the same 1000 as the property default; refuse
     to start against a table generation that says otherwise.
@@ -61,8 +61,16 @@ def initialize(data, tw):
     root = data.setdefault(ROOT, blank())
     for name, value in blank().items():
         root.setdefault(name, value)
-    # The queue and arenas live in memory only. A saved is_in_map=1 means the
-    # server stopped mid-match; the client would otherwise show a stuck queue.
+    return data
+
+
+def clear_stale_match(data):
+    """The queue and arenas live in memory only. No old session may resume them."""
+    root = data[ROOT]
     root['is_in_map'] = 0
     root['match_time'] = 0
     return data
+
+
+def restore(data, tw):
+    return clear_stale_match(initialize(data, tw))

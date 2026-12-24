@@ -15,7 +15,10 @@ Client evidence:
 - play_index[24] (华山论剑) open_level = require_level = 19. The hidden
   gameplay_opening_rule[25] button level 46 is deliberately not the gate.
 - lunjian keys 1, 1005, 1066 share every rule column. 1005 and 1066 are
-  scene_info space_type 6 arenas; key 1 is configuration only.
+  scene_info space_type 6 arenas; key 1 is configuration only. P4 uses
+  lunjian_map[1] from 1 to 69; higher tiers require separate review.
+- lunjian_service.py:411 uses refresh_config[1] for the season offset.
+  No daily reset of has_reward/day_finish_num is shown there.
 """
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -60,7 +63,7 @@ GAPS = {
     'battle_timeout': 'no verified duel limit; scene_info duration closes the arena space',
     'arena_start_hp': 'no verified arena heal; battle HP starts from attr HP, never written back',
     'pvp_death_property': 'validate_live accepts only monster killers; PvP death stays in memory',
-    'observer_fields': 'other_avatar score_level/is_in_lunjian need a tw_permissions group',
+    'observer_fields': 'other_avatar score_level/is_in_lunjian are not projected',
     'hangup_penalty': 'a_times/b_times/down_rate semantics unknown; idle seconds are only logged',
     'below_open_level': 'no client errcode for level < 19; the request is dropped and recorded',
     'bucket_semantics': 'xiuwei_range band and map tier widening follow the dialog text only',
