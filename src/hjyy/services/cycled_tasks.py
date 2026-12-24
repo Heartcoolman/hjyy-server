@@ -18,14 +18,14 @@ Client contract (direct evidence)
 
 Inference
 - Candidates are drawn uniformly without replacement; ring tasks absent from the
-  tasks table are skipped. One liveness credit per finished ring. The day change
-  waits for a running ring to end.
+  tasks table are skipped. One liveness credit per finished ring. A previous day's
+  active ring can be abandoned but cannot count toward a new day.
 
 Gaps
 - The server's candidate weighting, refresh limit (loop_task.rerandom = 5),
   random_task_base2, additional_reward_no and ring rewards are not implemented.
-- school_play_stuff (bin_table index101#62) is not in the exported tables, so a
-  refresh is refused until it is.
+- school_play_stuff (bin_table index101#62) supplies the refresh price.
+  An older snapshot without it cannot charge for a refresh.
 - The task instance itself belongs to the task system: the caller provides it
   (see imp_cycled_tasks) and reports completion through finish_task_locked().
 - The guild loop 5 (play 3) needs guild membership and is left to guild work.
@@ -47,18 +47,34 @@ def _ordinal(tw, now):
 
 
 def _sequences(tw, loop_no):
-    """Sequence rows of one school loop, from loop_task.index ranges."""
-    numbers = (number for group in tw.get('loop_task', loop_no)['index']
+    """master_task.py:92 reads schooltasktype for the displayed candidates.
+
+    Each school has 18 indexed rows, with difficulty 1/2/3 and no loop
+    bounds. sequence_no is 1 for all 180. Numeric sequence_no matches
+    outside index (e.g. rows 1..3) belong to other configurations.
+    """
+    loop = tw.get('loop_task', loop_no)
+    if loop['task_sequence_no'] != loop_no:
+        raise Unsupported('unexpected_school_loop')
+    numbers = (number for group in loop['index']
                for start, end in group for number in range(start, end + 1))
-    return [number for number in numbers if number in tw.rows['loop_task_sequence']]
+    result = []
+    for number in numbers:
+        row = tw.get('loop_task_sequence', number)
+        if not row.get('schooltasktype') or row.get('difficulty') not in (1, 2, 3):
+            raise Unsupported('unexpected_school_sequence')
+        result.append(number)
+    return result
 
 
 def _draw(tw, loop_no, rng):
     return rng.sample(_sequences(tw, loop_no), tw.get('loop_task', loop_no)['task_num1'])
 
 
-def _ring_task(tw, sequence_no, rng):
+def _ring_task(tw, sequence_no, rng, *, ring=1):
     row = tw.get('loop_task_sequence', sequence_no)
+    if ring < row.get('start_loop', 1) or ring > row.get('finish_loop', ring):
+        raise Unsupported('sequence_outside_ring')
     pool = [(task, weight) for task, weight in zip(row['random_task_base'], row['appear_ratio'],
                                                    strict=True) if task in tw.rows['tasks']]
     if not pool:
@@ -91,6 +107,29 @@ def refresh_day(data, tw, now, rng=RANDOM):
     return entry
 
 
+def _valid_entry(data, tw, tid, now):
+    entry = data[CYCLED].get(tid)
+    loop_no = SCHOOL_LOOPS.get(data['base']['school'])
+    if (not entry or not loop_no or entry['No'] != loop_no or tid != str(loop_no)
+            or entry['ID'] != tid or entry['game_day'] != _ordinal(tw, now)
+            or entry['total_cnt'] >= _limit(tw, loop_no) or not _level_ok(data, tw, loop_no)
+            or entry['random_result'] not in entry['random_list']
+            or entry['random_result'] not in _sequences(tw, loop_no)):
+        return None
+    return entry
+
+
+def _choose(data, tw, entry, sequence_no, rng):
+    loop = tw.get('loop_task', entry['No'])
+    ring = entry['total_cnt'] % loop['loop_num_in_each_round'] + 1
+    task_no = _ring_task(tw, sequence_no, rng, ring=ring)
+    row = tw.get('tasks', task_no)
+    if (row.get('task_type') != 3 or data['base']['school'] not in row['school_no']
+            or data['base']['level'] < row['open_level']):
+        raise Unsupported('invalid_school_task')
+    return task_no
+
+
 def _running(data, tid):
     entry = data[CYCLED].get(tid)
     return entry if entry and entry['ring_task_no'] else None
@@ -105,26 +144,26 @@ def start(data, tw, cycled_no, sequence_no, now, rng=RANDOM):
     if not _level_ok(data, tw, cycled_no):
         return OPEN_LEVEL, 0
     entry = refresh_day(data, tw, now, rng)
-    if entry['ring_task_no'] or entry['total_cnt'] >= _limit(tw, cycled_no):
+    if (entry['ring_task_no'] or entry['total_cnt'] >= _limit(tw, cycled_no)
+            or entry['game_day'] != _ordinal(tw, now)
+            or entry['random_result'] != -1):
         return STATE, 0
-    if sequence_no not in entry['random_list']:
+    if (sequence_no not in entry['random_list']
+            or sequence_no not in _sequences(tw, cycled_no)):
         return NOT_EXIST, 0
-    task_no = _ring_task(tw, sequence_no, rng)
+    task_no = _choose(data, tw, entry, sequence_no, rng)
     entry.update(random_result=sequence_no, ring_task_no=task_no, last_play_timestamp=int(now))
     return OK, task_no
 
 
 def fetch_task(data, tw, tid, now, rng=RANDOM):
     """The next ring of the chosen candidate, or the running one. None if neither."""
-    entry = data[CYCLED].get(tid)
+    entry = _valid_entry(data, tw, tid, now)
     if not entry:
         return None
     if entry['ring_task_no']:
         return entry['ring_task_no']
-    if (entry['random_result'] < 0 or entry['total_cnt'] >= _limit(tw, entry['No'])
-            or entry['game_day'] != _ordinal(tw, now)):
-        return None
-    entry['ring_task_no'] = _ring_task(tw, entry['random_result'], rng)
+    entry['ring_task_no'] = _choose(data, tw, entry, entry['random_result'], rng)
     entry['last_play_timestamp'] = int(now)
     return entry['ring_task_no']
 
@@ -146,13 +185,14 @@ def abandon_task(data, tid):
 
 def finish_task(data, tw, tid, task_no, now):
     """A server-verified ring completion. True when it closed a round; None if stale."""
-    entry = _running(data, tid)
-    if not entry or entry['ring_task_no'] != task_no:
+    entry = _valid_entry(data, tw, tid, now)
+    if not entry or not task_no or entry['ring_task_no'] != task_no:
+        return None
+    loop = tw.get('loop_task', entry['No'])
+    if not day_play.credit(data, tw, loop['loop_task_relate_gameplay'], now):
         return None
     entry['ring_task_no'] = 0
     entry['total_cnt'] += 1
-    loop = tw.get('loop_task', entry['No'])
-    day_play.credit(data, tw, loop['loop_task_relate_gameplay'], now)
     finished = entry['total_cnt'] % loop['loop_num_in_each_round'] == 0
     if finished and entry['total_cnt'] < _limit(tw, entry['No']):
         entry['round'] += 1
@@ -185,10 +225,10 @@ def refresh(data, tw, now, rng=RANDOM):
     if not _level_ok(data, tw, loop_no):
         return OPEN_LEVEL
     entry = refresh_day(data, tw, now, rng)
-    if entry['ring_task_no']:
-        return IN_PROGRESS
     if entry['total_cnt'] >= _limit(tw, loop_no):
         return STATE
+    if entry['ring_task_no'] or entry['random_result'] != -1:
+        return IN_PROGRESS
     cost = tw.rows.get('school_play_stuff', {}).get(data['base']['school'])
     if not cost:
         raise Unsupported('school_play_stuff_not_exported')
@@ -204,7 +244,12 @@ async def finish_task_locked(session, player, tid, task_no, now):
 
     None for a stale or unknown ring, else whether it closed a round.
     """
-    tw, closed = session.app.world.tw, []
+    world = session.app.world
+    if (world.players.get(player.actor.guid) is not player or player.session is not session
+            or session.state != 'IN_GAME' or session.entity.guid != player.actor.guid
+            or player.pending):
+        return None
+    tw, closed = world.tw, []
 
     def operate(data):
         finished = finish_task(data, tw, tid, task_no, now)

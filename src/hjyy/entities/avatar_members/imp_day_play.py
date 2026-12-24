@@ -12,10 +12,10 @@ from hjyy.sync.daily import DAY_PLAY, supports_bound_items
 
 
 async def _call(session, name, operate, reply):
-    tw, now = session.app.world.tw, time.time()
     async with day_play.owner(session, DAY_PLAY, name) as player:
         if player is None:
             return
+        tw, now = session.app.world.tw, time.time()
         bound = supports_bound_items(player.actor.properties.schema)
         await day_play.transact(session, player, name,
                                 lambda data: day_play.refresh(data, tw, now),
@@ -47,7 +47,7 @@ async def receive_reward(session, name, args):
 
 
 async def switch_gameplay(session, name, args):
-    if len(args) != 2 or type(args[1]) not in (bool, int):
+    if len(args) != 2 or type(args[1]) not in (bool, int) or args[1] not in (0, 1):
         day_play.gap(session, name, 'invalid_argument')
         return
     if _numbers(session, name, args[:1], 1):

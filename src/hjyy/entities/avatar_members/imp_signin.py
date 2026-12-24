@@ -9,14 +9,21 @@ import time
 from hjyy.entities.avatar_members.registry import Method
 from hjyy.services import day_play, signin
 from hjyy.sync.daily import SIGNIN, supports_bound_items
+from hjyy.sync.schema import View
 
 
 async def _call(session, name, event, operate):
-    tw, now = session.app.world.tw, time.time()
     async with day_play.owner(session, SIGNIN, name) as player:
         if player is None:
             return
+        tw, now = session.app.world.tw, time.time()
         bound = supports_bound_items(player.actor.properties.schema)
+        # play_index[193] is the sign-in entry, open at level 1.
+        entry = tw.get('play_index', 193)
+        if player.actor.properties.snapshot_root('base', View.OWNER)['level'] < max(
+                entry['open_level'], entry['require_level']):
+            day_play.gap(session, name, 'signin_level')
+            return
 
         def prepare(data):
             day_play.refresh(data, tw, now)

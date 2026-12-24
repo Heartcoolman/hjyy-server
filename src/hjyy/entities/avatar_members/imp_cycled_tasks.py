@@ -16,10 +16,10 @@ from hjyy.sync.daily import CYCLED
 
 
 async def _call(session, name, reply, operate):
-    tw, now = session.app.world.tw, time.time()
     async with day_play.owner(session, CYCLED, name) as player:
         if player is None:
             return
+        tw, now = session.app.world.tw, time.time()
 
         def prepare(data):
             day_play.refresh(data, tw, now)

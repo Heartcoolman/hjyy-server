@@ -23,10 +23,12 @@ Gaps
 - The reset period of retroactive_count is unknown, so it is never reset: after
   30 retroactive days a character gets no more.
 - login_day is counted by the original server; it is not incremented here.
-- signin_reward names 500047 "禁交易" but carries the unbound number; the
-  number is followed.
+- signin_reward[114, 229, ...] names 500047 "禁交易" but carries the base
+  number. Preserve the stated restriction via bind_items[10500047] only.
 """
-from hjyy.services.day_play import BAG_FULL, OK, grant, game_day, liveness, roll, week_of
+from hjyy.services.day_play import (
+    BAG_FULL, BIND_OFFSET, OK, Unsupported, grant, game_day, liveness, roll, week_of,
+)
 from hjyy.sync.daily import SIGNIN
 from hjyy.sync.live import FieldError
 
@@ -69,7 +71,14 @@ def max_week_days(tags):
 
 def _day_reward(data, tw, date, bound):
     row = tw.get('signin_reward', date.month * 100 + date.day)
-    grant(data, tw, {row['reward_no']: row['reward_num']}, bound=bound)
+    number = row['reward_no']
+    if '禁交易' in row['reward_name']:
+        key = number if number >= BIND_OFFSET else number + BIND_OFFSET
+        binding = tw.rows['bind_items'].get(key)
+        if not binding or binding['related_real_stuff_id'] != number % BIND_OFFSET:
+            raise Unsupported('missing_signin_bind_item')
+        number = key
+    grant(data, tw, {number: row['reward_num']}, bound=bound)
 
 
 def _rewards(data, tw, reward_ids, bound):

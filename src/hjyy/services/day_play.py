@@ -65,7 +65,15 @@ def week_of(day):
     return tuple(day.isocalendar())[:2]
 
 
-def split_bound(number):
+def split_bound(number, tw=None):
+    """bind_items takes priority. Weekly 61601 and box 2013 also use the
+    client offset encoding without corresponding bind_items entries.
+    """
+    binding = tw.rows['bind_items'].get(number) if tw is not None else None
+    if binding:
+        if binding['nontradable_stuff_id'] != number:
+            raise Unsupported('invalid_bind_item')
+        return binding['related_real_stuff_id'], 1
     return (number - BIND_OFFSET, 1) if number >= BIND_OFFSET else (number, 0)
 
 
@@ -114,7 +122,9 @@ def grant(data, tw, items, *, bound):
     """
     wanted = {}
     for number, count in items.items():
-        real, bind = split_bound(number)
+        real, bind = split_bound(number, tw)
+        if type(count) is not int or count <= 0:
+            raise Unsupported('invalid_grant_count')
         if bind and not bound:
             raise Unsupported('bound_item_without_bind_field')
         wanted[real, bind] = wanted.get((real, bind), 0) + count
@@ -183,7 +193,7 @@ def refresh(data, tw, now):
                 state['expired_rewards'][number] = state['expired_rewards'].get(number, 0) + count
     state['rewards'] = {}
     state['reward_details'] = {}
-    if total and last_day is not None:
+    if last_day is not None:
         history = {ts: value for ts, value in state['history_liveness'].items()
                    if (last_day - game_day(tw, ts)).days < 7}
         history[last] = total
@@ -198,19 +208,26 @@ def liveness(data):
 def credit(data, tw, play_no, now, rng=RANDOM):
     """One completion reported by a server gameplay event. Never call from an RPC.
 
-    Returns False when the character is below the play's level.
+    Returns False for ineligible characters and stale events.
     """
     row = tw.get('play_index', play_no)
     level = data['base']['level']
     if level < max(row.get('open_level', 1), row.get('require_level', 1)):
         return False
-    refresh(data, tw, now)
+    if level > row.get('max_in_level', level) or (
+            row.get('school') and data['base']['school'] not in row['school']):
+        return False
     state = data[DAY_PLAY]
+    if state['refresh_time'] and game_day(tw, now) < game_day(tw, state['refresh_time']):
+        return False
+    refresh(data, tw, now)
     times = state['play_times'].get(play_no, 0)
     current = state['play_liveness'].get(play_no, 0)
     daily_max = row.get('daily_max', 0)
+    weekly_max = row.get('weekly_max', 0)
+    weekly = state['play_times_weekly'].get(play_no, 0)
     gain = 0
-    if not daily_max or times < daily_max:
+    if (not daily_max or times < daily_max) and (not weekly_max or weekly < weekly_max):
         gain = max(0, min(row.get('active_reward', 0), row.get('active_point', 0) - current))
     for key in ('play_times', 'play_times_weekly', 'total_play_times'):
         state[key][play_no] = state[key].get(play_no, 0) + 1
@@ -261,13 +278,16 @@ def add_gameplay_times(tw, play_no):
 async def owner(session, root, name):
     """Yield the locked in-game player, or None. Fails closed until `root` is integrated."""
     world = session.app.world
-    guid = session.entity.guid
+    entity = session.entity
+    guid = entity.guid
     player = world.players.get(guid)
     if player is None or player.session is not session:
         yield None
         return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.entity is not entity or player.actor.guid != guid
+                or session.state != 'IN_GAME' or player.pending):
             yield None
         elif root not in player.actor.properties.schema.children:
             gap(session, name, 'daily_roots_not_integrated')
@@ -304,6 +324,9 @@ async def transact(session, player, name, prepare, operate, replies):
 
     receipt = await world.change_locked(player, uuid4().hex, apply)
     code, output = result
+    if (world.players.get(player.actor.guid) is not player or player.session is not session
+            or session.state != 'IN_GAME' or session.entity.guid != player.actor.guid):
+        return code
     async with movement_delivery(session):
         await world.flush_owner(player)
         if code is not None:

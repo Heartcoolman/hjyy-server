@@ -1,12 +1,10 @@
 """P4-B daily loops: liveness, sign-in and school tasks. server-only draft.
 
-Rows are the locked TW 63.1.1.79 tables. school_play_stuff is not exported yet;
-its ten identical rows are copied from hexm/client/data/school_play_stuff.py
-(bin_table index101#62, sha256 324c8baf0777c2723f51c591fbd932479ddebbeaeda6ee305200b40202ff5343).
+Rows are the locked TW 63.1.1.79 tables. Older snapshots lack school_play_stuff.
 
 Harness runs the real member handlers, RPC codec, property schema and SQLite
 checkpoints, with the integrated schema composed by daily.with_bound_items().
-Loopback runs the unmodified server, where the branch must stay closed.
+Loopback checks the catalog as installed, including the pre-merge server.
 """
 import asyncio
 from copy import deepcopy
@@ -37,9 +35,13 @@ from tests.e2e.world_case import WorldCase
 
 TW = TwData.load()
 SCHOOL_ITEM = 335001
-TW_FULL = TwData(rows={**TW.rows, 'school_play_stuff': {
-    school: {'school_id': school, 'school_item': (SCHOOL_ITEM, 10),
-             'contribution_item': (SCHOOL_ITEM, 30)} for school in range(1, 11)}})
+TW_WITHOUT_COST = TwData(rows={k: TW.rows[k] for k in (
+    'loop_task', 'loop_task_sequence', 'play_index', 'refresh_config')})
+BAG_RULE = CATALOG.children[NORMAL_BAG]
+UNBOUND = replace(BAG_RULE, item=replace(BAG_RULE.item, children={
+    k: v for k, v in BAG_RULE.item.children.items() if k != 'bind'}))
+PRE_DAILY = replace(CATALOG, children={
+    **{k: v for k, v in CATALOG.children.items() if k not in daily.ROOTS}, NORMAL_BAG: UNBOUND})
 SCHEMA = daily.with_bound_items(CATALOG)
 RPCS = RpcCatalog.load(EXPORT)
 GUID, ENTITY = 424242, b'p4b-daily-01'
@@ -109,7 +111,21 @@ class Contract(unittest.TestCase):
             play = TW.get('play_index', SCHOOL_PLAYS[school])
             self.assertEqual((play['require_level'], play['daily_max'], play['active_point'],
                               play['active_reward']), (19, 20, 30, 1))
-            self.assertEqual(len(cycled_tasks._sequences(TW, loop)), 18)
+            candidates = cycled_tasks._sequences(TW, loop)
+            self.assertEqual(len(candidates), 18)
+            records = [TW.get('loop_task_sequence', n) for n in candidates]
+            self.assertEqual(sorted(r['difficulty'] for r in records), [1]*6 + [2]*6 + [3]*6)
+            for candidate in records:
+                self.assertNotIn('start_loop', candidate)
+                self.assertNotIn('finish_loop', candidate)
+                self.assertEqual(len(candidate['random_task_base']), len(candidate['appear_ratio']))
+                for task_no in candidate['random_task_base']:
+                    if task_no in (2073, 14390):
+                        self.assertNotIn(task_no, TW.rows['tasks'])
+                        continue
+                    task = TW.get('tasks', task_no)
+                    self.assertEqual((task['task_type'], task['school_no'], task['open_level']),
+                                     (3, (school,), 19))
         self.assertEqual({key: (row['level_min'], row['props_id'])
                           for key, row in TW.rows['day_play_reward'].items()},
                          {1: (20, (2009,)), 2: (40, (2010,)), 3: (60, (2011,)),
@@ -120,7 +136,10 @@ class Contract(unittest.TestCase):
         config = TW.get('signin', 1)
         self.assertEqual((config['active'], config['retroactive_num']), (100, 30))
         self.assertEqual(len(TW.rows['signin_reward']), 366)
-        self.assertNotIn('school_play_stuff', TW.rows)
+        if 'school_play_stuff' in TW.rows:
+            for school in SCHOOL_PLAYS:
+                self.assertEqual(TW.get('school_play_stuff', school)['school_item'],
+                                 (SCHOOL_ITEM, 10))
 
 
 class Schema(unittest.TestCase):
@@ -143,11 +162,12 @@ class Schema(unittest.TestCase):
         self.assertFalse(set(daily.ROOTS) & set(SCHEMA.project(state, View.OBSERVER)))
         self.assertTrue(daily.supports_bound_items(SCHEMA))
 
-    def test_composing_does_not_touch_the_live_catalog(self):
-        self.assertFalse(set(daily.ROOTS) & set(CATALOG.children))
-        self.assertFalse(daily.supports_bound_items(CATALOG))
+    def test_composing_does_not_touch_the_input_catalog(self):
+        daily.with_bound_items(PRE_DAILY)
+        self.assertFalse(set(daily.ROOTS) & set(PRE_DAILY.children))
+        self.assertFalse(daily.supports_bound_items(PRE_DAILY))
         with self.assertRaises(ValueError):
-            CATALOG.children[NORMAL_BAG].validate({'a' * 24: dict(No=1, bind=1)})
+            UNBOUND.validate({'a' * 24: dict(No=304001, bind=1)})
 
     def test_initialize_adds_without_replacing(self):
         state = character()
@@ -177,9 +197,9 @@ class Liveness(unittest.TestCase):
         self.assertEqual(low['day_play']['play_times'], {})
 
     def test_five_boxes_claim_once_and_keep_on_a_full_bag(self):
-        state = character()
-        for play_no in (2, 16, 17, 18, 19):
-            self.play(state, play_no, 20)
+        state = character(level=61)
+        for play_no, times in ((17, 20), (3, 5), (15, 5), (24, 10)):
+            self.play(state, play_no, times)
         self.assertEqual(state['day_play']['rewards'], {key: 1 for key in range(1, 6)})
         SCHEMA.validate(state)
         for level_id in (0, 6, 100):
@@ -198,6 +218,18 @@ class Liveness(unittest.TestCase):
             self.assertEqual(count(state, real), amount)
         self.assertEqual(day_play.receive_reward(state, TW, 5, bound=True), day_play.NOT_REWARD)
         self.assertEqual(state['day_play']['rewards'][5], 0)
+
+    def test_school_weekly_limits_and_stale_events(self):
+        state = character(level=61)
+        self.assertFalse(day_play.credit(state, TW, 2, self.NOW))
+        self.play(state, 15, 5)
+        self.play(state, 15, 1, at(2026, 3, 3))
+        self.assertEqual(day_play.liveness(state), 0)
+        self.assertFalse(day_play.credit(state, TW, 24, self.NOW))
+        self.play(state, 15, 1, at(2026, 3, 9))
+        self.assertEqual(day_play.liveness(state), 6)
+        state['base']['level'] = 109
+        self.assertFalse(day_play.credit(state, TW, 15, at(2026, 3, 9)))
 
     def test_day_starts_at_five_and_the_week_on_monday(self):
         state = character()
@@ -260,7 +292,7 @@ class SignIn(unittest.TestCase):
         row = TW.get('signin_reward', 229)
         self.assertEqual(self.sign(state, at(2028, 2, 29)), signin.OK)
         self.assertEqual(state['signin']['signin_tag'], {'29': signin.SIGNED})
-        self.assertEqual(count(state, row['reward_no']), row['reward_num'])
+        self.assertEqual(stacks(state, row['reward_no']), [(1, row['reward_num'])])
         self.assertEqual(self.sign(state, at(2028, 3, 1, 5, 0)), signin.OK)
         self.assertEqual(state['signin']['signin_tag'], {'1': signin.SIGNED})
 
@@ -277,6 +309,16 @@ class SignIn(unittest.TestCase):
         self.assertEqual(self.sign(state, at(2026, 1, 4)), signin.OK)
         self.assertEqual(stacks(state, 304001), [(0, 1), (1, row['reward_num'])])
         self.assertEqual(count(state, 10304001), 0)
+
+    def test_every_nontradable_signup_row_is_bound(self):
+        for row in TW.rows['signin_reward'].values():
+            if '禁交易' not in row['reward_name']:
+                continue
+            state = character()
+            now = at(2028, row['month'], row['day'])
+            self.assertEqual(self.sign(state, now), signin.OK)
+            number, _ = day_play.split_bound(row['reward_no'], TW)
+            self.assertEqual(stacks(state, number), [(1, row['reward_num'])])
 
     def test_full_bag_marks_nothing(self):
         state = character()
@@ -369,6 +411,21 @@ class SchoolLoop(unittest.TestCase):
             SCHEMA.validate(state)
         self.assertIsNone(cycled_tasks.refresh_day(character(school=0), TW, self.NOW))
 
+    def test_school_change_and_mid_round_reselection_cannot_grant_credit(self):
+        state, tid, task = self.started()
+        state['base']['school'] = 1
+        self.assertIsNone(cycled_tasks.fetch_task(state, TW, tid, self.NOW))
+        self.assertIsNone(cycled_tasks.finish_task(state, TW, tid, task, self.NOW))
+        state['base']['school'] = 3
+        self.assertIsNone(cycled_tasks.finish_task(state, TW, tid, task, at(2026, 3, 3)))
+        self.assertEqual(day_play.liveness(state), 0)
+        self.assertFalse(cycled_tasks.finish_task(state, TW, tid, task, self.NOW))
+        choice = state['cycled_tasks_data'][tid]['random_list'][1]
+        self.assertEqual(cycled_tasks.start(state, TW, 9, choice, self.NOW),
+                         (cycled_tasks.STATE, 0))
+        self.assertEqual(cycled_tasks.refresh(state, TW, self.NOW), cycled_tasks.IN_PROGRESS)
+        self.assertEqual(day_play.liveness(state), 1)
+
     def test_start_rejects_without_changing_the_choice(self):
         state = character()
         entry = cycled_tasks.refresh_day(state, TW, self.NOW)
@@ -418,23 +475,25 @@ class SchoolLoop(unittest.TestCase):
     def test_refresh_costs_the_school_item_bound_first(self):
         state = character()
         with self.assertRaisesRegex(Unsupported, 'school_play_stuff'):
-            cycled_tasks.refresh(state, TW, self.NOW)
+            cycled_tasks.refresh(state, TW_WITHOUT_COST, self.NOW)
+        if 'school_play_stuff' not in TW.rows:
+            return
         put(state, SCHOOL_ITEM, 9)
         before = deepcopy(state[NORMAL_BAG])
-        self.assertEqual(cycled_tasks.refresh(state, TW_FULL, self.NOW),
+        self.assertEqual(cycled_tasks.refresh(state, TW, self.NOW),
                          cycled_tasks.SIMPLE_STUFF)
         self.assertEqual(state[NORMAL_BAG], before)
         put(state, SCHOOL_ITEM, 4, bind=1, slot=2)
-        self.assertEqual(cycled_tasks.refresh(state, TW_FULL, self.NOW), cycled_tasks.OK)
+        self.assertEqual(cycled_tasks.refresh(state, TW, self.NOW), cycled_tasks.OK)
         self.assertEqual(stacks(state, SCHOOL_ITEM), [(0, 3)])
         running, _, _ = self.started()
-        self.assertEqual(cycled_tasks.refresh(running, TW_FULL, self.NOW),
+        self.assertEqual(cycled_tasks.refresh(running, TW, self.NOW),
                          cycled_tasks.IN_PROGRESS)
 
 
 class Harness:
     """One disposable character behind the real handlers and SQLite checkpoints."""
-    def __init__(self, path, *, tw=TW_FULL, schema=SCHEMA, state=None):
+    def __init__(self, path, *, tw=TW, schema=SCHEMA, state=None):
         self.path, self.tw, self.schema = path, tw, schema
         self.defaults = state or character()
         self.registry = Registry(catalog=RPCS)
@@ -515,6 +574,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         today = game_day(TW, time.time())
         row = TW.get('signin_reward', today.month * 100 + today.day)
         number, bind = day_play.split_bound(row['reward_no'])
+        if '禁交易' in row['reward_name']:
+            bind = 1
         self.assertEqual(await self.event(game, 'signin_signin'), (1, 0))
         saved = game.state()
         self.assertEqual(stacks(saved, number), [(bind, row['reward_num'])])
@@ -569,6 +630,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.state()['day_play']['play_switch'], {17: 1})
         for name, args in (('rpc_dayplay_add_gameplay_times', ('17',)),
                            ('rpc_dayplay_receive_reward', (-1,)),
+                           ('rpc_dayplay_switch_gameplay', (17, 2)),
                            ('signin_login_reward', ('50',)),
                            ('start_to_play_cycled_task', ('9', 139))):
             self.assertEqual(await game.call(name, *args), [], name)
@@ -632,11 +694,13 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.state()['day_play']['play_liveness'], {17: 5})
 
     async def test_candidate_refresh_fails_closed_then_charges_once(self):
-        game = self.harness(tw=TW)
+        game = self.harness(tw=TW_WITHOUT_COST)
         self.assertEqual(await game.call('cycled_task_refresh'), [])
         self.assertEqual(game.gaps[-1],
                          ('cycled_task_refresh', 'school_play_stuff_not_exported'))
-        game.tw = TW_FULL
+        if 'school_play_stuff' not in TW.rows:
+            return
+        game.tw = TW
         self.assertEqual(await game.call('cycled_task_refresh'),
                          [('cycled_task_refresh_back', [False, cycled_tasks.SIMPLE_STUFF])])
         await game.server_event('give', lambda state: put(state, SCHOOL_ITEM, 15))
@@ -647,13 +711,23 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_route_stays_closed_on_the_unintegrated_schema(self):
         state = dict(base=dict(level=19, school=3), normal_stuffs_data={'capacity': 40})
-        game = self.harness(schema=CATALOG, state=state)
+        game = self.harness(schema=PRE_DAILY, state=state)
         game.app.cycled_task_bridge = lambda *args: self.fail('must not be reached')
         for name, args in C2S.items():
             self.assertEqual(await game.call(name, *args), [], name)
             self.assertEqual(game.gaps[-1], (name, 'daily_roots_not_integrated'))
         # base.school is filled from the character row, so it is not in the store view.
-        self.assertEqual(game.state(), CATALOG.project(state, View.STORE))
+        self.assertEqual(game.state(), PRE_DAILY.project(state, View.STORE))
+
+    async def test_replaced_session_waiting_for_character_lock_cannot_claim(self):
+        game = self.harness()
+        before = game.state()
+        async with game.player.lock:
+            queued = asyncio.create_task(game.call('signin_signin'))
+            await asyncio.sleep(0)
+            game.player.session = SimpleNamespace(state='IN_GAME')
+        self.assertEqual(await queued, [])
+        self.assertEqual(game.state(), before)
 
     async def test_offline_or_pending_sessions_change_nothing(self):
         game = self.harness()
@@ -668,7 +742,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
 
     async def test_bound_reward_without_the_bag_field_is_not_paid(self):
         schema = replace(SCHEMA, children={**SCHEMA.children,
-                                           NORMAL_BAG: CATALOG.children[NORMAL_BAG]})
+                                           NORMAL_BAG: UNBOUND})
         game = self.harness(schema=schema)
 
         def reached(state):
@@ -689,7 +763,7 @@ class Loopback(WorldCase):
         super().setUp()
         self.config = replace(self.config, catalog_items=True)
 
-    async def test_the_unmodified_server_records_the_gap_and_keeps_running(self):
+    async def test_daily_protocol_obeys_the_installed_catalog(self):
         await self.start()
         async with self.client() as client:
             player = await self.enter(client)
@@ -703,6 +777,12 @@ class Loopback(WorldCase):
                     index, msg = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
                     if index == 11:
                         replies.append(msg.method.md5.decode())
+            if daily.SIGNIN in CATALOG.children:
+                self.assertIn('signin_do_event', replies)
+                self.assertIn('rpc_dayplay_add_gameplay_times_back', replies)
+                self.assertEqual(player.actor.properties.snapshot(View.STORE)
+                                 [daily.DAY_PLAY]['play_liveness'], {})
+                return
             self.assertFalse(set(replies) & set(S2C))
             stored = player.actor.properties.snapshot(View.STORE)
             self.assertEqual(stored[NORMAL_BAG], bag)
