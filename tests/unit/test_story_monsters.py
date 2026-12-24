@@ -12,6 +12,7 @@ from hjyy.services import chapter_rules as rules, story_monsters
 from hjyy.services.battle_hits import _targets
 from hjyy.services.battle_range import collision_radius, facing
 from hjyy.services.combat import Cast, _visible_target, visible
+from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION
@@ -200,6 +201,17 @@ class StoryMonsters(unittest.TestCase):
                     self.assertFalse(body.advance(self.world, player, mob, 102))
                     self.assertFalse(body.advance(self.world, player, mob, 103))
                     self.assertTrue(body.advance(self.world, player, mob, 104))
+                    events = list(mob.stream.since(0, own=False))
+                    self.assertEqual([(e.number, e.data) for e in events], [
+                        (sync_event('ChangePos'), dict(pos=list(body.position), yaw=body.yaw))])
+                    body.advance(self.world, player, mob, 105)
+                    self.assertEqual(mob.stream.cursor, events[0].serial)
+                    player.combat.dead = True
+                    body.advance(self.world, player, mob, 110)
+                    player.combat.dead = False
+                    self.assertEqual(body.position, body.point.location.position)
+                    self.assertEqual([e.data for e in mob.stream.since(events[0].serial, own=False)],
+                                     [dict(pos=list(body.position), yaw=body.point.location.yaw)])
                     self.assertNotIn('run_move_speed', self.tw.get('monsters', no))
 
     def test_visibility_lifetime_task_completion_and_relogin(self):

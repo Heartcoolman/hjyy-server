@@ -11,6 +11,7 @@ from hjyy.sync.schema import Rule
 from . import battle_effects as buffs
 from .battle_math import monster_attrs, within
 from .tables import TableError, positive, position
+from .tw_contracts import sync_event
 from .visibility import Actor, Stationary, distance
 
 
@@ -141,6 +142,7 @@ class Monster:
     retired: bool = False
     returning: bool = False
     resolving: bool = False
+    moved: bool = False
     last_step: float = 0
     next_attack: float = 0
     sequence: int = 0
@@ -228,11 +230,19 @@ class Monster:
                 return False
             self.yaw = math.atan2(a - x, c - z)
             scale = self.point.template['run_move_speed'] * elapsed / span
+            if scale > 0 and self.point.task_id and self.point.watch:
+                self.moved = True
             if scale < 1:
                 self.position = tuple(v + (t - v) * scale for v, t in zip(self.position, destination))
                 return False
         self.position = destination
         return True
+
+    def _finish_motion(self, actor):
+        # Reconcile the Android physics position once, before the next ServerSkill.
+        if self.moved:
+            actor.sync(sync_event('ChangePos'), dict(pos=list(self.position), yaw=float(self.yaw)))
+            self.moved = False
 
     def _eligible(self, player):
         if (not player or player.pending or player.combat.dead
@@ -261,6 +271,7 @@ class Monster:
             if self._move(self.point.location.position, elapsed):
                 self.returning = False
                 self.yaw = self.point.location.yaw
+                self._finish_motion(actor)
                 self.attrs['HP'] = self.attrs['HP_MAX']
                 self.effects.clear()
                 if self.boss_state is not None:
@@ -277,6 +288,7 @@ class Monster:
             return False
         if distance(self.position, destination):
             self.yaw = math.atan2(destination[0] - self.position[0], destination[2] - self.position[2])
+        self._finish_motion(actor)
         return (leader is viewer and actor.guid in viewer.view.members
                 and now >= self.next_attack and not buffs.has(self.effects, 'fb_skill')
                 and not buffs.has(leader.combat.effects, 'pt_attack'))
