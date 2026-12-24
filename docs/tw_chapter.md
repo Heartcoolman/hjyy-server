@@ -34,3 +34,6 @@
 - 沧海 `tasks[15410].post_task` 指向 15411，后者的 `pre_task` 指回 15410。两项都在场景 23，交付人物都是 15229。本服保留 15410 交付后和重登落地时的空任务栏，收到下一次有效地面位置后自动接取 15411。玩家走一步即可触发，原服的接取时机未确认。
 - `tasks[15417].finish_space_no` 与 `tasks[15418].parallel_universes` 都是 15111。沿用 `PlayerAvatar:295,300` 的传送消息，按 `scene_info` 只读解析场景。加载提示不能确认到达。本服等待首个通过位置和朝向校验的移动包，再同步已提交的交付与后继任务。加载失败回到原地图后也要确认落地，断线则沿用登录恢复，均不重复发奖。
 - 台服 `normal_answer_panel.py:284` 和 `normal_answer_panel_new.py:405` 的 `close_answer` 都计算 `float(self._right) / self._sum`。`task_service.py:1607` 原样转发，故 `finish_task_normal_question` 接受 0 到 1 的比例，含两端。`avatar/tasks.py:87` 默认值为 −1，`task_checker.py:212` 只把负值判为未答。归档里的主线没有同时配置 `ques_bank_no` 和 `ques_num` 的任务，未为此开放其他任务类型。
+
+### 玄沙舵手机飞跃复现
+台服 TaskNavigate:172–181 取路线，StateNavigating.__fly_anim:1389 从实际位置起跳。手机 50605 可从刚交付的 tasks[50604].target_position 附近直飞 22 号点目标。50606 在 48 号点水平半径内起飞，首个空中采样距导航点 1.85 米，距已验地面却只有 0.82 米。本服在这两段分别接受有任务依据的起点和已在圈内的起跳位置。保留首帧位移、方向、时间、走廊、终点与触发区检查。未改游戏存档或任务进度。

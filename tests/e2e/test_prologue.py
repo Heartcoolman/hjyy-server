@@ -383,6 +383,26 @@ class Prologue(ChapterCase):
             self.assertEqual(self.server.counters['rejected_moves'], 0)
 
     async def test_qfly_android_first_samples_spend_distance_from_the_last_ground(self):
+        await self.check_first_samples((
+            (50605, .116, (113.5449447631836, -24.699748992919922, 159.91175842285156),
+             (113.73734283447266, -24.10896873474121, 159.50790405273438)),
+            (50606, .116, (123.78001403808594, -15.716853141784668, 151.4299774169922),
+             (123.51183319091797, -13.413199424743652, 150.7186279296875)),
+            (50608, .119, (48.3253059387207, -27.14374542236328, 79.68611907958984),
+             (48.80563735961914, -24.898189544677734, 80.23971557617188)),
+        ))
+
+    async def test_qfly_phone_deck_and_rooftop_origins(self):
+        await self.check_first_samples((
+            # TW phone, Wudang. Starts at 50604's objective; the next
+            # jump begins in range but its first sample is past the edge.
+            (50605, .023, (116.17303466796875, -24.861974716186523, 163.73861694335938),
+             (116.2873764038086, -24.62803840637207, 163.55360412597656)),
+            (50606, .135, (123.59538269042969, -15.690470695495605, 150.3996124267578),
+             (123.20660400390625, -14.47346305847168, 149.67347717285156)),
+        ))
+
+    async def check_first_samples(self, samples):
         import math
         from types import SimpleNamespace
         from hjyy.entities import player_avatar
@@ -391,14 +411,7 @@ class Prologue(ChapterCase):
         await self.start()
         async with self.client() as c:
             player = await self.enter(c)
-            # Last accepted position and first airborne packet, TW Android 沧海.
-            for number, delay, origin, first in (
-                    (50605, .116, (113.5449447631836, -24.699748992919922, 159.91175842285156),
-                     (113.73734283447266, -24.10896873474121, 159.50790405273438)),
-                    (50606, .116, (123.78001403808594, -15.716853141784668, 151.4299774169922),
-                     (123.51183319091797, -13.413199424743652, 150.7186279296875)),
-                    (50608, .119, (48.3253059387207, -27.14374542236328, 79.68611907958984),
-                     (48.80563735961914, -24.898189544677734, 80.23971557617188))):
+            for number, delay, origin, first in samples:
                 key = await self.flight_task(c, player, number, origin)
                 travel, limits = player.travel, player.travel.limits
                 now = travel.updated + limits.burst / limits.max_speed
