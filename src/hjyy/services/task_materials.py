@@ -217,6 +217,15 @@ def _draft(state):
     return {**state, **{k: deepcopy(state[k]) for k in _BAGS if k in state}}
 
 
+def take(state, tw, targets, stuffs):
+    """Debit exactly the submitted stacks. False leaves state untouched."""
+    draft = _draft(state)
+    if not _consume(draft, tw, targets, stuffs):
+        return False
+    state.update({k: draft[k] for k in _BAGS if k in draft})
+    return True
+
+
 def hand_in(state, tw, tid, stuffs, *, scene, npc_no):
     """The caller supplies a visible nearby NPC and scene, never client assertions."""
     error, targets = _inspect(state, tw, tid, submitting=True)

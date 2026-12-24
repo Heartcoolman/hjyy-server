@@ -36,7 +36,8 @@ class Database:
             self.db.row_factory = sqlite3.Row
             self.db.execute('PRAGMA foreign_keys=ON')
             for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql',
-                              '004_friends.sql', '005_friend_groups.sql', '006_wave_p4.sql'):
+                              '004_friends.sql', '005_friend_groups.sql', '006_wave_p4.sql',
+                              '007_guild_assets.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

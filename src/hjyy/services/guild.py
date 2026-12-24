@@ -279,7 +279,7 @@ def mirror(db, codec, pid):
             'guild_join_time': joined_at, 'guild_quit_time': departed}
 
 
-def guild_base(codec, record, members, online_ids):
+def guild_base(codec, record, members, online_ids, found=0):
     """The ``base`` map of _make_new_guild_raw_data."""
     by_pid = {m['pid']: m for m in members}
     leader, founder = by_pid.get(record['leader']), by_pid.get(record['founder'])
@@ -294,7 +294,7 @@ def guild_base(codec, record, members, online_ids):
         'leader_name': leader['nickname'] if leader else '',
         'formal_mem_num': len(members) - apprentices, 'appret_mem_num': apprentices,
         'online_num': sum(m['pid'] in online_ids for m in members),
-        'activeness': 0, 'found': 0, 'build': 0, 'hire_guest_num': 0, 'title_id': 0,
+        'activeness': 0, 'found': found, 'build': 0, 'hire_guest_num': 0, 'title_id': 0,
         'vs_gid': '', 'low_maintain': 0, 'low_activeness': 0, 'low_freeze_days': 0,
         'next_assault_time': 0, 'self_assault_time': 0, 'cur_assault_end_time': 0,
         'gid_medal_bg': '2', 'last_gid_medal_bg': '2', 'gid_medal_color_level': 1,
@@ -326,10 +326,14 @@ def syn_data(db, codec, tw, pid, online_ids, now):
             'school': r['school'], 'level': r['level'], 'number_id': ''}
             for r in store.applications(db, gid)}
     wire_gid = codec.wire(gid)
+    # get_found, guild_get_token_by_type(1254) and get_guild_xiulian_score.
+    found, prosperity, score = store.assets(db, gid)
     return {'__cc_gid__': wire_gid, '__cc_guild__': {
-        'gid': wire_gid, 'base': guild_base(codec, record, members, online_ids),
+        'gid': wire_gid, 'base': guild_base(codec, record, members, online_ids, found),
         'mem': mem, 'mem_data': {}, 'ts': now, 'player_req_info': requests,
-        'auto_accept_flag': False, 'yanwu_level': 1, 'event': {}, 'misc': {},
+        'auto_accept_flag': False, 'yanwu_level': 1, 'event': {},
+        'misc': {'xiulian_score': score} if score else {},
+        'guild_token': {1254: prosperity} if prosperity else {},
         'baoku': {}, 'bonus': {}}}
 
 
@@ -466,7 +470,8 @@ async def guild_list(session, name, args):
         result = {}
         for record in store.guilds(db, world.app.config.server_id,
                                    None if force_id == ALL_FORCES else force_id):
-            data = guild_base(codec, record, store.members(db, record['gid']), online_ids)
+            data = guild_base(codec, record, store.members(db, record['gid']), online_ids,
+                              store.assets(db, record['gid'])[0])
             wire = codec.wire(record['gid'])
             result[wire] = {'gid': wire, 'base': {k: data[k] for k in LIST_FIELDS[reason]
                                                   if k in data}}

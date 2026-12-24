@@ -28,7 +28,8 @@ Gaps
   An older snapshot without it cannot charge for a refresh.
 - The task instance itself belongs to the task system: the caller provides it
   (see imp_cycled_tasks) and reports completion through finish_task_locked().
-- Guild loop 5 (play 3) is dispatched through guild_tasks.start under the guild lock.
+- Guild loop 5 (play 3) is dispatched through guild_tasks.start under the guild lock
+  and shares finish_task/abandon_task; its rewards are in guild_tasks.
 """
 from hjyy.services import day_play
 from hjyy.services.day_play import RANDOM, Unsupported, game_day
@@ -109,12 +110,14 @@ def refresh_day(data, tw, now, rng=RANDOM):
 
 def _valid_entry(data, tw, tid, now):
     entry = data[CYCLED].get(tid)
-    loop_no = SCHOOL_LOOPS.get(data['base']['school'])
+    # The guild loop has no school and no drawn candidate.
+    guild = bool(entry) and entry['No'] == GUILD_LOOP
+    loop_no = GUILD_LOOP if guild else SCHOOL_LOOPS.get(data['base']['school'])
     if (not entry or not loop_no or entry['No'] != loop_no or tid != str(loop_no)
             or entry['ID'] != tid or entry['game_day'] != _ordinal(tw, now)
             or entry['total_cnt'] >= _limit(tw, loop_no) or not _level_ok(data, tw, loop_no)
-            or entry['random_result'] not in entry['random_list']
-            or entry['random_result'] not in _sequences(tw, loop_no)):
+            or not guild and (entry['random_result'] not in entry['random_list']
+                              or entry['random_result'] not in _sequences(tw, loop_no))):
         return None
     return entry
 
@@ -163,6 +166,8 @@ def fetch_task(data, tw, tid, now, rng=RANDOM):
         return None
     if entry['ring_task_no']:
         return entry['ring_task_no']
+    if entry['No'] == GUILD_LOOP:
+        return None  # The next guild ring is taken at the NPC again.
     entry['ring_task_no'] = _choose(data, tw, entry, entry['random_result'], rng)
     entry['last_play_timestamp'] = int(now)
     return entry['ring_task_no']

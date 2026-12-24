@@ -39,6 +39,8 @@ CYCLED_ITEM = Rule(dict, SYNC, children={
     # Local only: ring task chosen for the running ring, and its game day.
     'ring_task_no': Rule(int, HIDDEN),
     'game_day': Rule(int, HIDDEN),
+    # Guild chain step to resume after an abandon, so a paid step is not paid again.
+    'chain_task': Rule(int, HIDDEN),
 })
 
 ROOTS = {
