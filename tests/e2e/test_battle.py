@@ -1,5 +1,6 @@
 """TW packets over a temporary local session, including persistent death and revival."""
 import asyncio
+import time
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -169,7 +170,18 @@ class Battle(WorldCase):
             self.assertIn(30321, player.combat.effects)
             await self.rpc(a, 'revive_inplace')
             await self.rpc(a, 'revive_nearest_place')
-            await a.time_sync()
+            # A combat tick can publish aggro changes between revival and the
+            # time echo. Only property updates can precede it, no second revive.
+            sent = time.time()
+            await a.call('time_sync', sent)
+            pending, _, echo = await self.event(a, 'client_sync')
+            for kind, msg in pending:
+                self.assertEqual(kind, 10)
+                self.assertIn(msg.guid, (a.entity.guid, created.guid))
+            self.assertEqual(echo[0], 900001)
+            self.assertEqual((echo[1]['s'], echo[1]['tz']), (sent, -28800))
+            self.assertGreater(echo[1]['t'], 0)
+            self.assertEqual(player.actor.properties.snapshot(View.STORE)['attr']['HP'], attr['HP'])
             self.assertFalse(player.combat.dead)
             # A real follow-up cast removes protection; allow the monster's
             # configured cooldown, independent of the client's hit timestamp.
