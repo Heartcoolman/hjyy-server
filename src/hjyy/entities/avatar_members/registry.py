@@ -36,6 +36,10 @@ def _indirect_calls():
 INDIRECT_CALLS = _indirect_calls()
 # The base protocol also knows outbound and account method names. Only the
 # initial avatar bindings may use those reserved indices, in their own module.
+_CATALOG_ONLY = {
+    'rpc_sa_logger_fps': ((3, ()),),
+    'call_other_clients': ((0, ('rpc_name', 'args', 'kwargs')),),
+}
 _RESERVED = {
     'imp_session': {'avatar_heart_bit': ('base', 1), 'time_sync': ('base', 1)},
     'imp_movement': {'loading_completed': ('base', 1), 'space_force_enter_space': ('base', 0),
@@ -134,7 +138,9 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
         for name, method in routes.items():
             index = rpc_index.calculate_rpc_index(name)
             known = rpc_index.lookup(index)
-            if known and (known != name or name not in _RESERVED.get(owner, {})):
+            catalog_only = (owner == 'imp_local_queries' and method.requires == 'catalog'
+                            and method.wire_signatures == _CATALOG_ONLY.get(name))
+            if known and (known != name or not catalog_only and name not in _RESERVED.get(owner, {})):
                 raise ValueError('Reserved protocol method')
             if not known and method.requires == 'base':
                 raise ValueError('New avatar methods require a world')
