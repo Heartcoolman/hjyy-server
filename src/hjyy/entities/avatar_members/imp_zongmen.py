@@ -90,7 +90,7 @@ async def _create(session, world, player, args):
 
 async def _rename(session, world, player, args):
     name = _text(args[0])
-    if type(args[1]) not in (bool, int):
+    if type(args[1]) not in (bool, int) or args[1] not in (0, 1):
         raise Refused(None, 'invalid_request')
     zongmen.check_name(name)
     server, character = session.app.config.server_id, session.char.id
@@ -199,7 +199,8 @@ async def request(session, name, args):
     if player is None or player.session is not session:
         return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME' or player.pending):
             return
         back = None
         try:

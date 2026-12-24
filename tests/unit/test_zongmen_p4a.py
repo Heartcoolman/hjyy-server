@@ -214,6 +214,8 @@ class ZongmenRules(unittest.TestCase):
         self.refused(209832, claim, first, reason='unknown_task')
         self.refused(None, batch, [8], 2, reason='stale_stage')
         self.refused(None, batch, [1], 1, reason='invalid_request')
+        for forged in ([8.0], [8, 8], [1, 8]):
+            self.refused(None, batch, forged, 1, reason='invalid_request')
         result = batch([8], 1)
         self.assertEqual(result['claimed'], [9300, 9302, 9303, 9304, 9305, 9306])
         self.assertEqual(state[ROOT]['zongmen_finish_task'],

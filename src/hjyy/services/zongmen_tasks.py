@@ -170,7 +170,8 @@ def claim(state, tw, tid, normal_items):
 
 def claim_batch(state, tw, task_types, stage, normal_items):
     sect(state)
-    if (type(task_types) not in (list, tuple) or STAGE_TYPE not in task_types
+    if (type(task_types) not in (list, tuple) or len(task_types) != 1
+            or type(task_types[0]) is not int or task_types[0] != STAGE_TYPE
             or type(stage) is not int):
         raise Refused(None, 'invalid_request')
     phase = current_phase(tw, state[ROOT]['zongmen_finish_task'])
@@ -205,5 +206,7 @@ def validate_instance(data, tw, tid):
         raise FieldError((TASKS,), 'invalid_zongmen_task')
     row = tw.rows['tasks'][number]
     allowed = {CONDITION_NO[key] for key in _conditions(row) if key in CONDITION_NO}
-    if not set(item.get(TASK_FIELD, ())) <= allowed:
+    marks = item.get(TASK_FIELD, ())
+    if (len(set(marks)) != len(marks) or not set(marks) <= allowed
+            or 'kaizong_build' in row and not set(marks) <= _met(data[OBJ], row)):
         raise FieldError((TASKS,), 'invalid_zongmen_task')
