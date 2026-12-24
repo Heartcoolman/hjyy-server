@@ -11,7 +11,7 @@ Field sources (server-only draft):
                                              STORE, so avatars is their saved copy.
                                              A committed base.school takes priority
                                              if a later schema stores it.
-A character without a checkpoint has never committed: avatars.level, XIUWEI 0.
+Exclude characters with no committed current score, even if a peak exists.
 base.max_xiuwei (the historical peak) is never read.
 """
 import json
@@ -31,16 +31,19 @@ def committed(db, server_id):
     """Return active characters of server_id in creation order, as plain dicts."""
     rows = db.execute('''
         SELECT a.rowid AS ord, a.id, a.nickname, a.school, a.level, s.document
-        FROM avatars a LEFT JOIN sync_state s ON s.entity = a.id
+        FROM avatars a JOIN sync_state s ON s.entity = a.id
         WHERE a.server_id = ? AND a.remove_ts = 0
         ORDER BY a.rowid''', (server_id,)).fetchall()
     result = []
     for ord_, pid, nickname, school, level, document in rows:
         saved = _unpack(json.loads(document)) if document is not None else {}
+        score = _field(saved, 'attr', 'XIUWEI', None)
+        if score is None or score < 0:
+            continue
         result.append(dict(
             pid=pid, order=ord_, nickname=nickname,
             school=_field(saved, 'base', 'school', school),
             level=_field(saved, 'base', 'level', level),
-            xiuwei=_field(saved, 'attr', 'XIUWEI', 0),
+            xiuwei=score,
             forbid=_field(saved, 'rank', 'forbid_rank', 0)))
     return result

@@ -26,7 +26,7 @@ Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
 
 Server policy, not archive rules: equal scores keep avatars.rowid (creation)
 order so pages are repeatable. That order settles no reward. Gaps kept
-exactly: guilds do not exist locally, so user.guild is omitted (the client
+exactly: private guild data is omitted (the client
 shows 暫無). The meaning of rank_get_server_max_level is not in the archive;
 this draft reports the highest committed level on this server.
 """
@@ -72,7 +72,7 @@ def boards(tw):
         row = tw.get('rank_name_to_config', name)
         if (row.get('rank_name') != name or row.get('real_tag') != 'xiuwei'
                 or row.get('offset') != offset or row.get('hostnum_type') != 0
-                or not positive(row.get('num')) or row.get('data_type') or row.get('no_my_data')):
+                or row.get('num') != group['num'] or row.get('data_type') or row.get('no_my_data')):
             raise TableError('rank_name_to_config', reason='xiuwei_contract')
         school = None
         if offset:
@@ -159,4 +159,4 @@ def rank_index(tw, rows, pid, name, key, *, host, wire, parse, level_cap=None):
 
 def max_level(tw, rows, pid, *, level_cap=None):
     _requester(tw, rows, pid, level_cap)
-    return MAX_LEVEL, dict(level=max([1, *(cap_level(r['level'], level_cap) for r in rows)]))
+    return MAX_LEVEL, dict(level=max([1, *(cap_level(r['level'], level_cap) for r in rows if not r['forbid'])]))

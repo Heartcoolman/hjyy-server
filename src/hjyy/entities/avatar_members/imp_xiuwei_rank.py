@@ -61,6 +61,9 @@ async def request(session, name, args):
             options['parse'] = app.codec.parse
         # One SELECT on the SQLite worker: every committed character, online or not.
         rows = await app.db.chat(store.committed, app.config.server_id)
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME' or player.pending):
+            return
         try:
             reply = build(world.tw, rows, session.char.id, *values, **options)
         except rank.Rejected as exc:

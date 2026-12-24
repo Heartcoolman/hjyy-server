@@ -147,6 +147,7 @@ class Tables(unittest.TestCase):
         with self.assertRaises(rank.Rejected) as caught:
             rank.rank_index(self.tw, rows, pid(1), 'wei_total', b'bad', **common)
         self.assertEqual(caught.exception.reason, 'invalid_key')
+        rows.append(row(9, 1, level=69, forbid=1))
         self.assertEqual(rank.max_level(self.tw, rows, pid(1)), (rank.MAX_LEVEL, dict(level=60)))
         self.assertEqual(rank.max_level(self.tw, rows, pid(1), level_cap=50)[1], dict(level=50))
 
@@ -221,7 +222,7 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         await self.db.chat(fill)
         rows = await self.db.chat(store.committed, HOST)
         self.assertEqual([(r['pid'], r['school'], r['level'], r['xiuwei'], r['forbid']) for r in rows],
-                         [(pid(1), 1, 50, 4000, 1), (pid(2), 4, 46, 3000, 0), (pid(5), 2, 45, 0, 0)])
+                         [(pid(1), 1, 50, 4000, 1), (pid(2), 4, 46, 3000, 0)])
         self.assertEqual(rows[0]['nickname'], 'p1')
 
         def wrote(db):
