@@ -93,9 +93,12 @@ async def join(session, name, args):
     if type(wanted) not in (list, tuple) or not 0 < len(wanted) <= core.MAX_PLAYER_REQUESTS:
         core.gap(session, name, 'invalid_request')
         return await core.refuse(world, player, method, core.PARA)
-    gids = list(dict.fromkeys(g for g in (core.parse_id(world, v) for v in wanted)
-                              if g is not None))
+    gids = list(dict.fromkeys(core.parse_id(world, v) for v in wanted))
+    if None in gids:
+        return await core.refuse(world, player, method, core.PARA)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid, hostnum, now = session.char.id, world.app.config.server_id, int(time.time())
 
         def apply_to(db, tw):
@@ -121,7 +124,7 @@ async def join(session, name, args):
                 raise core.GuildError(code)
 
         try:
-            await world.app.db.chat(store.atomic, apply_to, world.tw)
+            await core.transact(world, player, apply_to, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code)
         await core.refresh(world, player)
@@ -139,6 +142,8 @@ async def reply_request(session, name, args):
         return await core.refuse(world, player, method, core.PARA)
     wire = world.app.codec.wire(target)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid, now = session.char.id, int(time.time())
 
         def decide(db, tw):
@@ -152,7 +157,7 @@ async def reply_request(session, name, args):
             return gid
 
         try:
-            gid = await world.app.db.chat(store.atomic, decide, world.tw)
+            gid = await core.transact(world, player, decide, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code, {'pid': wire})
         await core.refresh(world, player)
@@ -177,6 +182,8 @@ async def invite_member(session, name, args):
         core.gap(session, name, 'invalid_request')
         return await core.refuse(world, player, method, core.PARA)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid, now = session.char.id, int(time.time())
 
         def record_invite(db, tw):
@@ -193,7 +200,7 @@ async def invite_member(session, name, args):
             store.add_invite(db, gid, target, pid, now)
 
         try:
-            await world.app.db.chat(store.atomic, record_invite, world.tw)
+            await core.transact(world, player, record_invite, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code)
         core.gap(session, name, 'invite_coming_delivery_not_assigned')
@@ -205,17 +212,20 @@ async def response_invite_join(session, name, args):
     if started is None:
         return
     world, player, method = started
-    # The second value is not proven to be the inviter. Authority is the stored invite.
-    gid = core.parse_id(world, args[0])
-    if gid is None or core.parse_id(world, args[1]) is None:
+    # team/team_confirm.py MessageData.on_ok forwards info.gid and info.pid.
+    # An older prompt cannot accept a different officer's invitation.
+    gid, sender = (core.parse_id(world, value) for value in args)
+    if gid is None or sender is None:
         core.gap(session, name, 'invalid_request')
         return await core.refuse(world, player, method, core.PARA)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid, now = session.char.id, int(time.time())
 
         def accept(db, tw):
             inviter = store.take_invite(db, gid, pid)
-            if inviter is None:
+            if inviter is None or inviter != sender:
                 raise core.GuildError(core.REQUEST_HANDLED)
             member = store.membership(db, inviter)
             if member is None or member[0] != gid \
@@ -224,7 +234,7 @@ async def response_invite_join(session, name, args):
             _admit(db, tw, gid, pid, now)
 
         try:
-            await world.app.db.chat(store.atomic, accept, world.tw)
+            await core.transact(world, player, accept, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code)
         await core.refresh(world, player)
@@ -246,6 +256,8 @@ async def kick(session, name, args):
         return await core.refuse(world, player, method, core.PARA)
     wire = world.app.codec.wire(target)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid, now = session.char.id, int(time.time())
 
         def remove(db, tw):
@@ -262,7 +274,7 @@ async def kick(session, name, args):
             return gid
 
         try:
-            gid = await world.app.db.chat(store.atomic, remove, world.tw)
+            gid = await core.transact(world, player, remove, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code, {'pid': wire})
         await core.refresh(world, player)
@@ -285,6 +297,8 @@ async def assign_title(session, name, args):
         core.gap(session, name, 'invalid_request')
         return await core.refuse(world, player, method, core.PARA)
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         pid = session.char.id
         if target == pid:
             return await core.refuse(world, player, method, core.TITLE_SELF)
@@ -316,7 +330,7 @@ async def assign_title(session, name, args):
             store.set_title(db, target, title)
 
         try:
-            await world.app.db.chat(store.atomic, promote, world.tw)
+            await core.transact(world, player, promote, world.tw)
         except core.GuildError as error:
             return await core.refuse(world, player, method, error.code)
         await core.refresh(world, player)

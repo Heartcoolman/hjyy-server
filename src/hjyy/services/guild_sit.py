@@ -123,10 +123,10 @@ async def _gate(world, player, session, name):
     if not core.ready(player):
         core.gap(session, name, 'schema_not_integrated')
         return core.PARA, None, None
+    member = await world.app.db.chat(store.membership, session.char.id)
     current = window(world.tw, hall(world).clock())
     if current is None:
         return PLAY_NOT_OPEN, None, None
-    member = await world.app.db.chat(store.membership, session.char.id)
     if member is None:
         return core.NO_GUILD_DATA, None, None
     if core.base_of(player)['level'] < world.tw.get('play_index', SIT_INDEX)['open_level']:
@@ -151,29 +151,27 @@ async def get_pos(session, name, args):
         return
     method, seat = name + '_back', 0
     async with core.guild_lock(world):
-        code, current, member = await _gate(world, player, session, name)
-        if code == core.OK:
-            (start, _), (gid, title) = current, member
-            members = await world.app.db.chat(store.member_ids, gid)
-            players = core.online(world)
-            taken = set()
-            for pid in members:
-                if pid != session.char.id and pid in players:
-                    held = _held(world, players[pid], start, gid)
-                    if held:
-                        taken.add(held[0])
-            async with player.lock:
-                if not core.present(world, player):
-                    return
+        async with player.lock:
+            if core.actor(session)[1] is not player:
+                return
+            code, current, member = await _gate(world, player, session, name)
+            if code == core.OK:
+                (start, _), (gid, title) = current, member
                 held = _held(world, player, start, gid)
                 if held and held[1]:
                     code = ALREADY_SITTING
                 elif held:
                     seat = held[0]
                 else:
+                    members = await world.app.db.chat(store.member_ids, gid)
+                    players = core.online(world)
+                    taken = {other[0] for pid in members if pid in players
+                             and (other := _held(world, players[pid], start, gid))}
                     number = free_seat(world.tw, title, taken)
                     if number is None:
                         code = SEAT_TAKEN
+                    elif window(world.tw, hall(world).clock()) != current:
+                        code = PLAY_NOT_OPEN
                     else:
                         seat = number
                         await _place(world, player, (seat, 0))
@@ -187,11 +185,11 @@ async def on(session, name, args):
         return
     method, seat = name + '_back', 0
     async with core.guild_lock(world):
-        code, current, member = await _gate(world, player, session, name)
-        if code == core.OK:
-            async with player.lock:
-                if not core.present(world, player):
-                    return
+        async with player.lock:
+            if core.actor(session)[1] is not player:
+                return
+            code, current, member = await _gate(world, player, session, name)
+            if code == core.OK:
                 held = _held(world, player, current[0], member[0])
                 if not held:
                     code = BAD_POSITION
@@ -224,20 +222,27 @@ async def off(session, name, args):
 async def expire(world):
     """Main control's periodic hook: end seats whose window has closed."""
     state = hall(world)
+    if not state.seats:
+        return
     async with core.guild_lock(world):
         current = window(world.tw, state.clock())
+        players = core.online(world)
+        scene = world.tw.get('guild_sit_config', SIT_INDEX)['map_id']
         for pid, (start, _) in list(state.seats.items()):
-            if current is not None and current[0] == start:
-                continue
-            del state.seats[pid]
-            player = core.online(world).get(pid)
+            player = players.get(pid)
             if player is None:
+                del state.seats[pid]
                 continue
             async with player.lock:
                 sit = sit_of(player)
                 if not core.present(world, player) or not sit:
+                    del state.seats[pid]
+                    continue
+                if (current and current[0] == start and player.actor.body.spaceno == scene
+                        and not player.pending and not dead(player)):
                     continue
                 await _place(world, player, ())
+                del state.seats[pid]
                 async with movement_delivery(player.session):
                     await world.flush_owner(player)
                     if sit[1]:

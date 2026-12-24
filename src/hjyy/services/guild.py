@@ -5,10 +5,12 @@ Tables (63.1.1.79):
   (get_create_guild_level). The hidden group record 52 (level 27) is not a gate.
 * guild_base[1]: start_level 1 is the new guild's level, zongzhi_length 50,
   apprentice_level_max 5, establish_cost 1000000.
-* guild_level[L], guild_op_permission[title], guild_force_info[1..3].
+* guild_level[L], guild_op_permission[title]. GuildForceFloat._refresh_list_view
+  (guild_force_float.py:255) selects forces_info.guild_choose_pos == 1, also
+  used by guild_creation_popup._refresh_force_ui. guild_force_info[1..3]
+  is a separate table and none of those keys are creation options.
 * force_const_config[1] (HD/bin_table/index165#190): force_new_coefficient and
-  force_guild_difference_value 6. This table is NOT in any loaded supplement.
-  Until it is, create refuses with a recorded gap.
+  force_guild_difference_value 6. Refuse creation if either table is absent.
 
 Client:
 * guild_creation_popup: name <= 6 chars, all U+4E00..U+9FA5; slogan required;
@@ -24,7 +26,7 @@ Client:
   down (inference).
 
 Gaps kept: force_const_config.guild_quit_cooldown = 60 has no unit or client
-reader and is not enforced; disband time window (109348) unknown; no
+reader and is not enforced; 109348 concerns ongoing guild activities; no
 kick/disband freeze or building-score freeze proven; event log not written.
 """
 import asyncio
@@ -118,7 +120,8 @@ def guild_lock(world):
 
 def present(world, player):
     return (world.players.get(player.actor.guid) is player
-            and player.session.state == 'IN_GAME')
+            and player.session.state == 'IN_GAME' and player.session.char is not None
+            and player.actor.properties.entity_id == player.session.char.id)
 
 
 def actor(session):
@@ -132,8 +135,19 @@ def actor(session):
 
 def online(world):
     """{raw character id: player}."""
-    return {p.session.char.id: p for p in world.players.values()
-            if p.session.state == 'IN_GAME' and p.session.char is not None}
+    return {p.session.char.id: p for p in world.players.values() if present(world, p)}
+
+
+async def transact(world, player, operation, *args):
+    """The caller holds the guild lock. Recheck the actor after both waits.
+
+    Only shared tables change here. Keep the initiating session reserved until
+    SQLite finishes and release its lock before refreshing any other member.
+    """
+    async with player.lock:
+        if not present(world, player) or player.pending:
+            raise GuildError(NEED_REFRESH)
+        return await world.app.db.chat(store.atomic, operation, *args)
 
 
 def ready(player):
@@ -229,10 +243,15 @@ def force_config(tw):
     return tw.rows.get('force_const_config', {}).get(1)
 
 
+def force_ids(tw):
+    return tuple(sorted(key for key, row in tw.rows.get('forces_info', {}).items()
+                        if row.get('guild_choose_pos') == 1))
+
+
 def counts_for(db, tw, hostnum):
-    """One entry per guild_force_info row. Listing empty forces is an inference."""
+    """Include empty selectable forces for the client's min/max comparisons."""
     found = store.force_counts(db, hostnum)
-    return {force: found.get(force, 0) for force in sorted(tw.rows['guild_force_info'])}
+    return {force: found.get(force, 0) for force in force_ids(tw)}
 
 
 def valid_name(name):
@@ -327,14 +346,23 @@ async def sync_locked(world, player, *, mutate=None, extra_commit=None, values=N
             and all(current.get(k) == v for k, v in values.items()):
         return
 
+    # guild_sit is transient and belongs to one membership only. A kick
+    # followed by a new admission in the same window must release the old seat.
+    changed_guild = 'gid' in values and current.get('gid') != values['gid']
+
     def apply(state):
         sync.initialize(state, world.tw)
         state[sync.ROOT].update(values)
+        if changed_guild:
+            state[sync.ROOT]['guild_sit'] = {'sit': []}
         if mutate is not None:
             mutate(state)
         return b'guild'
 
     receipt = await world.change_locked(player, uuid4().hex, apply, extra_commit=extra_commit)
+    if changed_guild:
+        from .guild_sit import hall
+        hall(world).seats.pop(document.entity_id, None)
     await world.app.db.delivered(receipt)
 
 
@@ -349,13 +377,17 @@ async def refresh(world, player):
     return True
 
 
+async def _send_locked(world, player, method, code, info):
+    if not present(world, player):
+        return
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+        await player.session.reply(method, code, method, info)
+
+
 async def send(world, player, method, code, info):
     async with player.lock:
-        if not present(world, player):
-            return
-        async with movement_delivery(player.session):
-            await world.flush_owner(player)
-            await player.session.reply(method, code, method, info)
+        await _send_locked(world, player, method, code, info)
 
 
 async def reconcile(world, player):
@@ -388,6 +420,9 @@ async def force_count(session, name, args):
     if not ready(player):
         gap(session, name, 'schema_not_integrated')
         return await refuse(world, player, name + '_back', PARA)
+    if not force_ids(world.tw):
+        gap(session, name, 'missing_table forces_info')
+        return await refuse(world, player, name + '_back', PARA)
     counts = await world.app.db.chat(counts_for, world.tw, world.app.config.server_id)
     await send(world, player, name + '_back', OK, {'force_count': counts})
 
@@ -399,12 +434,12 @@ async def guild_list(session, name, args):
     reason, force_id = args
     method = name + '_back'
     # The client reads info['__para__'] even on an error reply.
-    info = {'__para__': {'reason': reason, 'force_id': force_id}}
+    info = {'__para__': {k: v for k, v in zip(('reason', 'force_id'), args) if type(v) is int}}
     if not ready(player):
         gap(session, name, 'schema_not_integrated')
         return await send(world, player, method, PARA, info)
     if type(reason) is not int or type(force_id) is not int or reason not in LIST_FIELDS \
-            or force_id != ALL_FORCES and force_id not in world.tw.rows['guild_force_info']:
+            or force_id != ALL_FORCES and force_id not in force_ids(world.tw):
         gap(session, name, 'invalid_request')
         return await send(world, player, method, PARA, info)
 
@@ -430,6 +465,8 @@ async def create(session, name, args):
     method = name + '_back'
     title, intro, force_id, gold_num = text(args[0]), text(args[1]), args[2], args[3]
     async with guild_lock(world):
+        if actor(session)[1] is not player:
+            return
         if not ready(player):
             gap(session, name, 'schema_not_integrated')
             return await refuse(world, player, method, PARA)
@@ -441,7 +478,10 @@ async def create(session, name, args):
             return await refuse(world, player, method, INVALID_NAME)
         if not intro or not intro.strip() or len(intro) > tw.get('guild_base', 1)['zongzhi_length']:
             return await refuse(world, player, method, INVALID_INTRO)
-        if type(force_id) is not int or force_id not in tw.rows['guild_force_info']:
+        if not force_ids(tw):
+            gap(session, name, 'missing_table forces_info')
+            return await refuse(world, player, method, PARA)
+        if type(force_id) is not int or force_id not in force_ids(tw):
             return await refuse(world, player, method, FORCE_NOT_IN_TABLE)
         if base_of(player)['level'] < tw.get('gameplay_opening_rule', 3)['level']:
             return await refuse(world, player, method, CREATOR_LEVEL_LOW)
@@ -454,6 +494,8 @@ async def create(session, name, args):
             if store.name_taken(db, hostnum, title):
                 raise GuildError(NAME_TAKEN)
             counts = counts_for(db, tw, hostnum)
+            if sum(counts.values()) >= tw.get('guild_base', 1)['max_guild_count']:
+                raise GuildError(PARA)
             if force_full(force_id, counts, config):
                 raise GuildError(FORCE_NUM_LIMIT)
             return (create_cost(tw, config, force_id, counts), store.next_seq(db, hostnum),
@@ -483,12 +525,14 @@ async def create(session, name, args):
             state['base']['gold'] = gold - cost
 
         def insert(db, entity, saved):
+            if entity != pid or check(db) != (cost, seq, quit_time):
+                raise GuildError(NEED_REFRESH)
             store.insert_guild(db, record)
             store.add_member(db, gid, pid, LEADER, now)
             store.clear_requests(db, pid)
 
         async with player.lock:
-            if not present(world, player):
+            if actor(session)[1] is not player:
                 return
             if base_of(player).get('gold', 0) < cost:
                 code = GOLD_NOT_ENOUGH
@@ -512,6 +556,8 @@ async def quit_guild(session, name, args):
         return
     method = name + '_back'
     async with guild_lock(world):
+        if actor(session)[1] is not player:
+            return
         if not ready(player):
             gap(session, name, 'schema_not_integrated')
             return await refuse(world, player, method, PARA)
@@ -527,25 +573,30 @@ async def quit_guild(session, name, args):
         values = {k: v for k, v in sync.blank().items() if k in MIRRORED}
         values.update(guild_quit_time=now,
                       req_info={world.app.codec.wire(g): t for g, t in requests.items()})
-        freeze = None
-        if has_base_field(player, 'guild_dkp') and has_base_field(player, 'freeze_guild_dkp'):
-            def freeze(state):
-                base = state['base']
-                frozen = base.get('guild_dkp', 0) // 2
-                if frozen > 0:
-                    base['guild_dkp'] -= frozen
-                    base['freeze_guild_dkp'] = base.get('freeze_guild_dkp', 0) + frozen
-        else:
+        if not all(has_base_field(player, k) for k in ('guild_dkp', 'freeze_guild_dkp')):
             gap(session, name, 'freeze_guild_dkp_not_integrated')
+            return await refuse(world, player, method, PARA)
+
+        def freeze(state):
+            base = state['base']
+            frozen = base.get('guild_dkp', 0) // 2
+            if frozen > 0:
+                base['guild_dkp'] -= frozen
+                base['freeze_guild_dkp'] = base.get('freeze_guild_dkp', 0) + frozen
 
         def leave(db, entity, saved):
+            if entity != pid or store.membership(db, pid) != member:
+                raise GuildError(NEED_REFRESH)
             store.remove_member(db, pid)
             store.departed(db, pid, now)
 
         async with player.lock:
-            if not present(world, player):
+            if actor(session)[1] is not player:
                 return
-            await sync_locked(world, player, mutate=freeze, extra_commit=leave, values=values)
+            try:
+                await sync_locked(world, player, mutate=freeze, extra_commit=leave, values=values)
+            except GuildError as error:
+                return await _send_locked(world, player, method, error.code, {})
         await send(world, player, method, OK, {'__cc_guild__': {}})
         others = await world.app.db.chat(store.member_ids, gid)
         await broadcast(world, others, 'rpc_notify_guild_quit_back',
@@ -558,6 +609,8 @@ async def disband(session, name, args):
         return
     method = name + '_back'
     async with guild_lock(world):
+        if actor(session)[1] is not player:
+            return
         if not ready(player):
             gap(session, name, 'schema_not_integrated')
             return await refuse(world, player, method, PARA)
@@ -574,7 +627,7 @@ async def disband(session, name, args):
             return pids
 
         try:
-            pids = await world.app.db.chat(store.atomic, remove)
+            pids = await transact(world, player, remove)
         except GuildError as error:
             return await refuse(world, player, method, error.code)
         await refresh(world, player)

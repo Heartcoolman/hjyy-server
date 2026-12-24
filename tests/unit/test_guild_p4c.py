@@ -12,8 +12,9 @@ Evidence for the values asserted here:
 * gameplay_opening_rule[3].level and play_index[588].open_level are 10.
 * guild_base[1]: start_level 1, establish_cost 1000000, apprentice_level_max 5.
 * guild_level[1] caps members; guild_op_permission caps and ranks titles.
-* force_const_config row 1 is archive HD/bin_table/index165#190. It is missing
-  from the loaded supplements, so it is injected here as a marked fixture.
+* force_const_config[1] (HD/bin_table/index165#190) and forces_info filtered
+  by guild_choose_pos == 1 (guild_force_float.py:255). Only for branch-local
+  tests before the main supplement is present, use the verified field subset.
 * guild_skill_cost[1] is 2000 coin, 200 contribution, 0 building score.
 * play_index[588] runs 19:15 for ten minutes; guild_sit_config[588] uses map
   10001 and guild_sit_position has 300 seats, 24 of them manager seats.
@@ -22,7 +23,6 @@ import asyncio
 from collections import ChainMap
 from dataclasses import replace
 from datetime import datetime
-from itertools import product
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -55,6 +55,7 @@ HOST = 1
 FORCE_CONST = {
     'force_new_coefficient': ((1, 1.3), (2, 1.2), (3, 1.1), (-1, 0.7), (-2, 0.8), (-3, 0.9)),
     'force_guild_difference_value': 6, 'guild_quit_cooldown': 60}
+FORCES = (4, 5, 6, 7, 13, 14, 15, 16, 17, 18, 19, 20)
 COST = 1_000_000
 SIT_TIME = datetime(2026, 1, 5, 19, 20, tzinfo=guild_sit.TW).timestamp()
 ROUTES = {**imp_guild.ROUTES, **imp_guild_sit.ROUTES}
@@ -121,7 +122,12 @@ class GuildCase(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         cls.real = TwData.load()
-        cls.tw = TwData(ChainMap({'force_const_config': {1: FORCE_CONST}}, cls.real.rows))
+        fixtures = {}
+        if 'force_const_config' not in cls.real.rows:
+            fixtures['force_const_config'] = {1: FORCE_CONST}
+        if 'forces_info' not in cls.real.rows:
+            fixtures['forces_info'] = {i: {'guild_choose_pos': 1} for i in FORCES}
+        cls.tw = TwData(ChainMap(fixtures, cls.real.rows)) if fixtures else cls.real
 
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -211,7 +217,7 @@ class GuildCase(unittest.IsolatedAsyncioTestCase):
     async def query(self, sql, *args):
         return await self.db.chat(lambda db: [tuple(r) for r in db.execute(sql, args)])
 
-    async def found(self, player, name='青雲', force_id=1):
+    async def found(self, player, name='青雲', force_id=4):
         code, info = await self.answer(player, 'rpc_guild_create_guild', name=name,
                                        intro='同道相助', force_id=force_id, gold_num=COST)
         self.assertEqual(code, 0)
@@ -263,24 +269,30 @@ class Contract(GuildCase):
         names = [guild_skills.prop_name(self.real, key) for key in sorted(rows)]
         self.assertEqual(tuple(names), sync.OLD_ATTRS + sync.NEW_ATTRS)
 
-    def test_create_cost_with_the_tw_coefficients_is_always_the_establish_cost(self):
-        # Every one of three listed forces matches one positive and one negative
-        # rank, which the client resolves to ratio 1.
-        for counts in product(range(4), repeat=3):
-            table = dict(zip((1, 2, 3), counts))
-            for force in table:
-                self.assertEqual(guild.create_cost(self.tw, FORCE_CONST, force, table), COST)
-        self.assertTrue(guild.force_full(1, {1: 6, 2: 0, 3: 0}, FORCE_CONST))
-        self.assertFalse(guild.force_full(1, {1: 5, 2: 0, 3: 0}, FORCE_CONST))
+    def test_force_selector_price_and_population_caps_use_archive_rows(self):
+        self.assertEqual(guild.force_ids(self.tw), FORCES)
+        self.assertFalse(set(FORCES) & self.tw.rows['guild_force_info'].keys())
+        config = guild.force_config(self.tw)
+        counts = dict.fromkeys(FORCES, 0)
+        self.assertEqual(guild.create_cost(self.tw, config, 4, counts), COST)
+        counts[4] = 1
+        self.assertEqual(guild.create_cost(self.tw, config, 4, counts), 1_300_000)
+        self.assertEqual(guild.create_cost(self.tw, config, 5, counts), COST)
+        counts[4] = 5
+        self.assertFalse(guild.force_full(4, counts, config))
+        counts[4] = 6
+        self.assertTrue(guild.force_full(4, counts, config))
+        counts = dict.fromkeys(FORCES, 1)
+        counts[4] = 0
+        self.assertEqual(guild.create_cost(self.tw, config, 4, counts), 700_000)
 
 
 class Creation(GuildCase):
     async def test_missing_force_table_refuses_and_records_the_gap(self):
-        self.assertNotIn(1, self.real.rows.get('force_const_config', {}))
-        self.world.tw = self.real
+        self.world.tw = TwData(ChainMap({'force_const_config': {}}, self.tw.rows))
         player = await self.player(gold=COST)
         code, _ = await self.answer(player, 'rpc_guild_create_guild', name='青雲',
-                                    intro='同道相助', force_id=1, gold_num=COST)
+                                    intro='同道相助', force_id=4, gold_num=COST)
         self.assertEqual(code, guild.PARA)
         self.assertIn(('guild', 'rpc_guild_create_guild', 'missing_table force_const_config'),
                       self.world.app.gaps.records)
@@ -291,7 +303,7 @@ class Creation(GuildCase):
         low = await self.player(level=9, gold=COST)
         poor = await self.player(gold=COST - 1)
         rich = await self.player(gold=COST)
-        good = dict(name='青雲', intro='同道相助', force_id=1, gold_num=COST)
+        good = dict(name='青雲', intro='同道相助', force_id=4, gold_num=COST)
         for player, change, code in (
                 (low, {}, guild.CREATOR_LEVEL_LOW), (poor, {}, guild.GOLD_NOT_ENOUGH),
                 (rich, {'gold_num': COST - 1}, guild.NEED_REFRESH),
@@ -299,7 +311,7 @@ class Creation(GuildCase):
                 (rich, {'name': '一二三四五六七'}, guild.INVALID_NAME),
                 (rich, {'intro': '  '}, guild.INVALID_INTRO),
                 (rich, {'intro': '長' * 51}, guild.INVALID_INTRO),
-                (rich, {'force_id': 4}, guild.FORCE_NOT_IN_TABLE)):
+                (rich, {'force_id': 1}, guild.FORCE_NOT_IN_TABLE)):
             got, _ = await self.answer(player, 'rpc_guild_create_guild', **{**good, **change})
             self.assertEqual(got, code, change)
         self.assertEqual(await self.query('SELECT * FROM guilds'), [])
@@ -315,16 +327,16 @@ class Creation(GuildCase):
         root = self.root(player)
         self.assertEqual((root['gid'], root['name'], root['gid_title'], root['gid_force'],
                           root['seq'], root['leader_id'], root['gid_mem_list']),
-                         (gid, '青雲', 1, 1, 1, self.wire(player), [self.wire(player)]))
+                         (gid, '青雲', 1, 4, 1, self.wire(player), [self.wire(player)]))
         info = player.session.sent[-1][1][2]
         self.assertEqual(info['__cc_guild__']['base']['level'], 1)
         self.assertEqual(info['__cc_guild__']['mem'][self.wire(player).decode()]['title'], 1)
         code, _ = await self.answer(player, 'rpc_guild_create_guild', name='白雲',
-                                    intro='再建', force_id=1, gold_num=COST)
+                                    intro='再建', force_id=4, gold_num=COST)
         self.assertEqual(code, guild.ALREADY_IN_GUILD)
         other = await self.player(gold=COST)
         code, _ = await self.answer(other, 'rpc_guild_create_guild', name='青雲',
-                                    intro='同名', force_id=2, gold_num=COST)
+                                    intro='同名', force_id=5, gold_num=COST)
         self.assertEqual((code, self.base(other)['gold']), (guild.NAME_TAKEN, COST))
 
     async def test_failed_membership_insert_rolls_back_gold_guild_and_properties(self):
@@ -334,7 +346,7 @@ class Creation(GuildCase):
             "BEGIN SELECT RAISE(ABORT, 'forced'); END"))
         revision = player.actor.properties.revision
         code, _ = await self.answer(player, 'rpc_guild_create_guild', name='青雲',
-                                    intro='同道相助', force_id=1, gold_num=COST)
+                                    intro='同道相助', force_id=4, gold_num=COST)
         self.assertEqual(code, guild.NEED_REFRESH)
         self.assertIsInstance(self.world.app.gaps.errors[0], sqlite3.IntegrityError)
         self.assertEqual(await self.query('SELECT * FROM guilds'), [])
@@ -346,7 +358,7 @@ class Creation(GuildCase):
 
     async def test_two_creations_of_one_name_leave_one_guild_and_one_debit(self):
         first, second = await self.player(gold=COST), await self.player(gold=COST)
-        request = dict(name='青雲', intro='同道相助', force_id=1, gold_num=COST)
+        request = dict(name='青雲', intro='同道相助', force_id=4, gold_num=COST)
         replies = await asyncio.gather(
             self.answer(first, 'rpc_guild_create_guild', **request),
             self.answer(second, 'rpc_guild_create_guild', **request))
@@ -354,10 +366,21 @@ class Creation(GuildCase):
         self.assertEqual(sorted([self.base(first)['gold'], self.base(second)['gold']]), [0, COST])
         self.assertEqual(len(await self.query('SELECT * FROM guilds')), 1)
 
+    async def test_force_count_changes_require_a_new_quote_before_debit(self):
+        first = await self.player(gold=COST)
+        second = await self.player(gold=1_300_000)
+        await self.found(first)
+        request = dict(name='白雲', intro='同道相助', force_id=4)
+        code, _ = await self.answer(second, 'rpc_guild_create_guild', **request, gold_num=COST)
+        self.assertEqual((code, self.base(second)['gold']), (guild.NEED_REFRESH, 1_300_000))
+        code, _ = await self.answer(second, 'rpc_guild_create_guild', **request,
+                                    gold_num=1_300_000)
+        self.assertEqual((code, self.base(second)['gold']), (0, 0))
+
     async def test_one_guild_per_character_is_a_database_constraint(self):
         first, second = await self.player(gold=COST), await self.player(gold=COST)
         await self.found(first)
-        other = await self.found(second, '白雲', 2)
+        other = await self.found(second, '白雲', 5)
         gid = self.world.app.codec.parse(other)
         with self.assertRaises(sqlite3.IntegrityError):
             await self.db.chat(store.atomic, store.add_member, gid,
@@ -367,16 +390,17 @@ class Creation(GuildCase):
     async def test_list_and_force_count(self):
         first, second = await self.player(gold=COST), await self.player(gold=COST)
         a = await self.found(first)
-        b = await self.found(second, '白雲', 2)
+        b = await self.found(second, '白雲', 5)
         code, info = await self.answer(first, 'rpc_guild_get_force_count')
-        self.assertEqual((code, info['force_count']), (0, {1: 1, 2: 1, 3: 0}))
+        self.assertEqual((code, info['force_count']),
+                         (0, {n: int(n in (4, 5)) for n in FORCES}))
         code, info = await self.answer(first, 'rpc_guild_get_guild_list', 3, -1)
         self.assertEqual((code, info['__para__']), (0, {'reason': 3, 'force_id': -1}))
         self.assertEqual(set(info['guild_list']), {a.decode(), b.decode()})
         row = info['guild_list'][b.decode()]
         self.assertEqual((row['gid'], row['base']['name'], row['base']['leader_id']),
                          (b, '白雲'.encode(), self.wire(second)))
-        code, info = await self.answer(first, 'rpc_guild_get_guild_list', 2, 2)
+        code, info = await self.answer(first, 'rpc_guild_get_guild_list', 2, 5)
         self.assertEqual(set(info['guild_list']), {b.decode()})
         code, info = await self.answer(first, 'rpc_guild_get_guild_list', 9, -1)
         self.assertEqual((code, info['__para__']['reason']), (guild.PARA, 9))
@@ -387,6 +411,26 @@ class Membership(GuildCase):
         await super().asyncSetUp()
         self.leader = await self.player(gold=COST)
         self.gid = await self.found(self.leader)
+
+    async def test_waiting_kick_from_replaced_session_does_not_mutate_membership(self):
+        member = await self.player()
+        await self.admit(self.leader, self.gid, member)
+        async with guild.guild_lock(self.world):
+            request = asyncio.create_task(self.call(
+                self.leader, 'rpc_guild_kick', kick_pid=self.wire(member)))
+            await asyncio.sleep(0)
+            self.offline(self.leader)
+            self.leader = await self.relogin(self.leader)
+        self.assertEqual(await request, [])
+        entry = await self.db.chat(store.membership, member.session.char.id)
+        self.assertEqual(self.world.app.codec.wire(entry[0]), self.gid)
+
+    async def test_malformed_batch_and_list_parameters_are_not_applied_or_reflected(self):
+        member = await self.player()
+        code, _ = await self.answer(member, 'rpc_guild_join', guild_id_list=[self.gid, {}])
+        self.assertEqual((code, self.root(member)['req_info']), (guild.PARA, {}))
+        code, info = await self.answer(member, 'rpc_guild_get_guild_list', [], {})
+        self.assertEqual((code, info['__para__']), (guild.PARA, {}))
 
     async def test_apply_approve_reject_and_permissions(self):
         low = await self.player(level=9)
@@ -473,6 +517,10 @@ class Membership(GuildCase):
         self.assertEqual(code, 0)
         self.assertIn(('guild', 'rpc_guild_invite_member', 'invite_coming_delivery_not_assigned'),
                       self.world.app.gaps.records)
+        code, _ = await self.answer(guest, 'rpc_guild_response_invite_join',
+                                    self.gid, self.wire(member))
+        self.assertEqual(code, guild.REQUEST_HANDLED)
+        self.assertEqual(self.root(guest)['gid'], b'')
         code, info = await self.answer(guest, 'rpc_guild_response_invite_join',
                                        self.gid, self.wire(self.leader))
         self.assertEqual((code, info['__cc_gid__']), (0, self.gid))
@@ -677,7 +725,8 @@ class Skills(GuildCase):
         self.assertEqual(leaves['GANG_HP_MAX'], 3 * percent / 100)
         self.assertEqual(leaves['GANG_HP_MAX'], state['guild']['guild_attr_add']['HP_MAX'])
         inputs = growth.formula_inputs(state, self.real)
-        plain = formula.evaluate(self.real, 'player', ('HP_MAX',), inputs)['HP_MAX']
+        plain = formula.evaluate(self.real, 'player', ('HP_MAX',),
+                                 dict(inputs, **empty))['HP_MAX']
         boosted = formula.evaluate(self.real, 'player', ('HP_MAX',),
                                    dict(inputs, **leaves))['HP_MAX']
         self.assertGreater(boosted, plain)
@@ -706,11 +755,10 @@ class Skills(GuildCase):
         self.assertEqual(self.root(rich)['guild_skill_level'], {skill: 1})
         self.assertEqual(self.base(self.member), base)
 
-    async def test_task_is_refused_until_the_cycle_system_exists(self):
+    async def test_force_task_requires_the_daily_round(self):
         code, _ = await self.answer(self.member, 'rpc_guild_take_task')
         self.assertEqual(code, 110058)
-        self.assertIn(('guild', 'rpc_guild_take_task',
-                       'cycled_task_system_and_forces_info_missing'), self.world.app.gaps.records)
+        self.assertEqual(self.notices(self.member, 'rpc_guild_get_task_reward_back'), [])
         outsider = await self.player()
         self.assertEqual((await self.answer(outsider, 'rpc_guild_take_task'))[0],
                          guild.NO_GUILD_DATA)
@@ -791,6 +839,18 @@ class Meditation(GuildCase):
                          (0, guild_sit.BAD_POSITION))
         self.assertEqual(await self.seat(self.one, 'rpc_guild_sit_get_pos'), first)
 
+    async def test_kick_and_leaving_the_scene_release_seats(self):
+        first = await self.seat(self.one, 'rpc_guild_sit_get_pos')
+        await self.seat(self.one, 'rpc_guild_sit_on')
+        await self.answer(self.leader, 'rpc_guild_kick', kick_pid=self.wire(self.one))
+        self.assertEqual(self.sit(self.one), [])
+        self.assertNotIn(self.one.session.char.id, guild_sit.hall(self.world).seats)
+        self.assertEqual(await self.seat(self.two, 'rpc_guild_sit_get_pos'), first)
+        self.two.actor.body.spaceno = 74
+        await guild_sit.expire(self.world)
+        self.assertEqual(self.sit(self.two), [])
+        self.assertEqual(guild_sit.hall(self.world).seats, {})
+
     async def test_expiry_ends_only_seated_members_and_relogin_drops_the_seat(self):
         await self.seat(self.one, 'rpc_guild_sit_get_pos')
         await self.seat(self.one, 'rpc_guild_sit_on')
@@ -811,8 +871,8 @@ class Meditation(GuildCase):
         self.assertEqual(self.sit(again), [])
 
 
-class UnintegratedServer(WorldCase):
-    """Real dispatch before main control merges the guild schema and SCHEMA."""
+class GuildDispatch(WorldCase):
+    """Same real dispatch on the branch and after the shared schema migration."""
 
     def setUp(self):
         super().setUp()
@@ -836,24 +896,33 @@ class UnintegratedServer(WorldCase):
         await client.send(game_frame(9, message))
         return await self.until(client, name + '_back')
 
-    async def test_dispatch_refuses_cleanly_without_the_schema_or_tables(self):
+    async def test_dispatch_checks_catalog_and_rejects_an_unqualified_founder(self):
         server = await self.start()
         async with asyncio.timeout(60), self.client() as client:
-            await self.enter(client)
-            code, _, _ = await self.request(server, client, 'rpc_guild_get_force_count')
-            self.assertEqual(code, guild.PARA)
+            player = await self.enter(client)
+            enabled = guild.ready(player)
+            has_forces = bool(guild.force_ids(server.world.tw))
+            code, back, info = await self.request(server, client, 'rpc_guild_get_force_count')
+            self.assertEqual(back, b'rpc_guild_get_force_count_back')
+            self.assertEqual(code, guild.OK if enabled and has_forces else guild.PARA)
+            if code == guild.OK:
+                self.assertEqual(info['force_count'], dict.fromkeys(FORCES, 0))
             code, _, info = await self.request(
                 server, client, 'rpc_guild_get_guild_list', 3, -1)
-            self.assertEqual((code, info['__para__']), (guild.PARA, {'reason': 3, 'force_id': -1}))
+            self.assertEqual(code, guild.OK if enabled else guild.PARA)
+            self.assertEqual(info['__para__'], {'reason': 3, 'force_id': -1})
             code, _, _ = await self.request(
                 server, client, 'rpc_guild_create_guild', name='青雲', intro='同道相助',
-                force_id=1, gold_num=COST)
-            self.assertEqual(code, guild.PARA)
-            self.assertEqual(await self.request(server, client, 'rpc_guild_sit_get_pos'),
-                             [0, guild.PARA])
-            tables = await server.db.chat(lambda db: db.execute(
-                "SELECT name FROM sqlite_master WHERE name LIKE 'guild%'").fetchall())
-            self.assertEqual(tables, [])
+                force_id=4, gold_num=COST)
+            expected = (guild.CREATOR_LEVEL_LOW if enabled and has_forces
+                        and guild.force_config(server.world.tw) else guild.PARA)
+            self.assertEqual(code, expected)
+            seat, code = await self.request(server, client, 'rpc_guild_sit_get_pos')
+            self.assertEqual(seat, 0)
+            self.assertIn(code, (guild_sit.PLAY_NOT_OPEN, guild.NO_GUILD_DATA)
+                          if enabled else (guild.PARA,))
+            if enabled:
+                self.assertIsNone(await server.db.chat(store.membership, player.session.char.id))
 
 
 if __name__ == '__main__':

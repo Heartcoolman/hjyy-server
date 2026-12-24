@@ -66,10 +66,10 @@ def atomic(db, operation, *args):
     db.execute('BEGIN IMMEDIATE')
     try:
         result = operation(db, *args)
+        db.commit()
     except BaseException:
         db.rollback()
         raise
-    db.commit()
     return result
 
 
@@ -136,6 +136,7 @@ def add_member(db, gid, pid, title, now):
 
 
 def remove_member(db, pid):
+    db.execute('DELETE FROM guild_invites WHERE inviter=?', (pid,))
     db.execute('DELETE FROM guild_members WHERE pid=?', (pid,))
 
 

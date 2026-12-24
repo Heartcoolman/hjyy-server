@@ -181,13 +181,15 @@ async def learn(session, name, args):
         return
     method, skill_id = name + '_back', args[0]
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         code = await _member(world, player, session, name)
         if code == core.OK and (type(skill_id) is not int
                                 or skill_id not in world.tw.rows['guild_skill_data']):
             code = core.PARA
         if code == core.OK:
             async with player.lock:
-                if not core.present(world, player):
+                if core.actor(session)[1] is not player:
                     return
                 code, cost = upgrade_code(world.tw, root_of(player),
                                           core.base_of(player), skill_id)
@@ -200,7 +202,16 @@ async def learn(session, name, args):
                             if amount:
                                 state['base'][field] -= amount
 
-                    await core.sync_locked(world, player, mutate=upgrade)
+                    def require_membership(db, entity, saved):
+                        member = store.membership(db, entity)
+                        if not member or world.app.codec.wire(member[0]) != saved['guild']['gid']:
+                            raise core.GuildError(core.NO_GUILD_DATA)
+
+                    try:
+                        await core.sync_locked(world, player, mutate=upgrade,
+                                               extra_commit=require_membership)
+                    except core.GuildError as error:
+                        code = error.code
         await core.send(world, player, method, code, {})
 
 
@@ -211,6 +222,8 @@ async def init_all_skills(session, name, args):
         return
     method = name + '_back'
     async with core.guild_lock(world):
+        if core.actor(session)[1] is not player:
+            return
         code = await _member(world, player, session, name)
         if code == core.OK:
             code = reset_code(world.tw, root_of(player),
