@@ -380,9 +380,8 @@ class World:
         peer = Entity('Avatar', avatar.wire_id, avatar.guid)
         actor = Actor(peer, state, char)
         view = Visibility(session, epoch, actor, owner)
-        props = creation_props(state, delivery, position=actor.transform())
-        # Opaque appearance is attached only to the verified owner's login.
-        props.props.extend(assignments({'appearance': char.appearance}))
+        props = creation_props(state, delivery, position=actor.transform(),
+                               appearance=char.appearance)
         if self.app.config.catalog_items:
             # The owner's per-map ReverseAggroTable starts empty. Visibility
             # sends only child insertions/removals for the current session.
