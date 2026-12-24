@@ -19,6 +19,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
+from . import gifts
 from . import chapter, guild, guild_sit, lunjian, lunjian_battle, piaomiaolu_instance, zongmen
 from hjyy.sync.live import P4_MODULES
 from hjyy.sync import daily, lunjian as duel_props
@@ -61,6 +62,7 @@ class Player:
     combat: Combat = field(default_factory=Combat)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
+    task_arrival: chapter.ArrivalRequest | None = None
     pending_finish: tuple[Receipt, str, int] | None = None
     roof: Flight | None = None
     roof_retry: Flight | None = None
@@ -306,6 +308,10 @@ class World:
         actions = self.tables.rows.get('actions', {}).get(char.spaceno) if self.limits else None
         data = defaults(char, avatar.guid, self.app.config.server_id,
                         stamina=actions['stamina'] if actions else None)
+        if self.app.config.jinling_trial:
+            # Checkpoints replace persistent defaults, including completed tasks.
+            from . import jinling_trial
+            jinling_trial.initialize(data, self.tw)
         try:
             wardrobe = (self.wardrobe if session.is_simulator
                         and not self.app.config.exported_world else None)
@@ -358,6 +364,7 @@ class World:
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
                     now = time.time()
+                    gifts.login(data, now)
                     qinggong.initialize(data, tw, now)
                     mounts.initialize(data, tw, char.spaceno, int(now))
                     if self.app.config.auto_chapter:
@@ -381,9 +388,8 @@ class World:
         peer = Entity('Avatar', avatar.wire_id, avatar.guid)
         actor = Actor(peer, state, char)
         view = Visibility(session, epoch, actor, owner)
-        props = creation_props(state, delivery, position=actor.transform())
-        # Opaque appearance is attached only to the verified owner's login.
-        props.props.extend(assignments({'appearance': char.appearance}))
+        props = creation_props(state, delivery, position=actor.transform(),
+                               appearance=char.appearance)
         if self.app.config.catalog_items:
             # The owner's per-map ReverseAggroTable starts empty. Visibility
             # sends only child insertions/removals for the current session.
@@ -548,6 +554,8 @@ class World:
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
                     player.actor.activity.tick(now)
+                    if player.task_arrival:
+                        await chapter.resolve_arrival_locked(self, player, now)
                     if player.arrival_deadline and now >= player.arrival_deadline:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
@@ -596,7 +604,8 @@ class World:
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
             if self.app.config.catalog_items:
-                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw))
+                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
+                           gifts.logout_change(player, ended))
                 if any(changes):
                     def save(state):
                         return b'+'.join(change(state) for change in changes if change is not None)

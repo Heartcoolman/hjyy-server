@@ -1,7 +1,7 @@
 from generated import common_pb2 as pb
 from hjyy.entities import account, player_avatar
 from hjyy.protocol import rpc_router
-from hjyy.protocol.methods import GAME_SERVICE, parse
+from hjyy.protocol.methods import GAME_SERVICE, GATE_CLIENT, GATE_SERVICE, parse
 from hjyy.protocol.prop_codec import LIST, decode_args, encode_args
 from hjyy.protocol.rpc_index import lookup
 from hjyy.transport.framing import PASSTHROUGH, unpack_inner
@@ -27,6 +27,15 @@ async def dispatch(session, method, payload):
     if method != PASSTHROUGH:
         if method in (0, 1, 2):
             raise ValueError('Repeated handshake')
+        if (method == GATE_SERVICE['traceroute'] and session.state == 'IN_GAME'
+                and session.app.config.catalog_items):
+            # IGateClient[15] is an in-band timing echo, not a network probe.
+            trace = parse(pb.TraceRoute, payload)
+            if trace.HasField('sclient'):
+                echo = pb.TraceRoute(sclient=trace.sclient)
+                await session.conn.send(GATE_CLIENT['traceroute'], echo.SerializeToString())
+                session.log('protocol', event='timing_echo')
+            return
         session.unknown('gate', method, len(payload))
         return
     idx, body = unpack_inner(payload, session.app.config.max_frame)
@@ -73,7 +82,7 @@ async def dispatch(session, method, payload):
     # SkillService:486 and SelectTargetService:301,313 use avatar.rpc_helper
     # without a callback. NetCallHelper:12,15,33-38 still appends its
     # initial or reset marker. Never discard unrelated keyword arguments.
-    if (name in ('combat_skill_start_cd', 'combat_change_target')
+    if (name in ('combat_skill_start_cd', 'combat_change_target', 'weather_get_all_spaces_data')
             and type(kwargs.get('callback_id')) is int
             and kwargs['callback_id'] in (1, -1)):
         del kwargs['callback_id']

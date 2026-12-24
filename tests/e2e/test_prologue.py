@@ -1,4 +1,6 @@
 """TW prologue: fresh character, movement, correct ownership, replay and rollback."""
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 from generated import common_pb2 as pb
 from hjyy.app import Server
@@ -96,6 +98,10 @@ class Prologue(ChapterCase):
             await self.wait_empty()
 
     async def test_disconnect_during_and_after_reward_then_recover_once(self):
+        # Isolate settlement revisions from unrelated online-gift seconds.
+        now = time.time()
+        self.enterContext(patch('hjyy.services.runtime.time',
+                                SimpleNamespace(time=lambda: now, monotonic=time.monotonic)))
         async with Server(self.config) as server:
             self.attach(server)
             async with self.client() as a:
@@ -324,9 +330,6 @@ class Prologue(ChapterCase):
         return self.tid(c, number)
 
     async def test_qfly_three_verified_routes_only_publish_the_ground_endpoint(self):
-        import time
-        from types import SimpleNamespace
-        from unittest.mock import patch
         from hjyy.entities import player_avatar
         from hjyy.services import story_navigation
 

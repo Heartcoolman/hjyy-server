@@ -430,6 +430,8 @@ class Combat:
             tw = getattr(world, 'tw', None)
             self._on_end_replacement(cast, now, tw)
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
+        if cast.row['id'] == 400 and getattr(player, 'travel', None):
+            player.travel.roll = None
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
         self.cast = None
@@ -647,6 +649,8 @@ class Combat:
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
                          yaw=facing(actor, locked, row))
+        if roll and getattr(player, 'travel', None):
+            player.travel.begin_roll(tw, player, time.monotonic())
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])

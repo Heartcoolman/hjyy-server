@@ -170,14 +170,25 @@ class Battle(WorldCase):
             self.assertIn(30321, player.combat.effects)
             await self.rpc(a, 'revive_inplace')
             await self.rpc(a, 'revive_nearest_place')
-            # A combat tick can publish aggro changes between revival and the
-            # time echo. Only property updates can precede it, no second revive.
+            # Leaving battle can also refresh JP recovery. Require the owner
+            # update before its empty notification. No second revive is valid.
             sent = time.time()
             await a.call('time_sync', sent)
             pending, _, echo = await self.event(a, 'client_sync')
+            jump_update = False
             for kind, msg in pending:
+                if kind == 11:
+                    self.assertTrue(jump_update)
+                    self.assertEqual(msg.id, a.entity.id)
+                    self.assertEqual(msg.method.md5, b'rpc_client_jump_on_syn_info')
+                    self.assertEqual(msg.method.index, self.server.rpc_catalog.get('rpc_client_jump_on_syn_info').index)
+                    self.assertEqual(read_prop(msg.param), [])
+                    jump_update = False
+                    continue
                 self.assertEqual(kind, 10)
                 self.assertIn(msg.guid, (a.entity.guid, created.guid))
+                if msg.guid == a.entity.guid:
+                    jump_update |= any(prop.path and prop.path[0].svalue == b'jump' for prop in msg.props)
             self.assertEqual(echo[0], 900001)
             self.assertEqual((echo[1]['s'], echo[1]['tz']), (sent, -28800))
             self.assertGreater(echo[1]['t'], 0)

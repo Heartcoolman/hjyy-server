@@ -30,6 +30,7 @@ class Config:
     chat_tariff: bool = False
     catalog_items: bool = False
     auto_chapter: bool = False
+    jinling_trial: bool = False
     level_cap: int | None = None
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
@@ -40,6 +41,9 @@ class Config:
                                              self.travel_checks, self.chat_tariff, self.catalog_items,
                                              self.auto_chapter)):
             raise ValueError('Invalid framework switches')
+        if type(self.jinling_trial) is not bool or self.jinling_trial and (
+                self.spaceno != 7 or not self.auto_chapter or not self.runtime.name.startswith('catalog-fresh-')):
+            raise ValueError('Jinling trial requires an isolated catalog realm')
         if self.auto_chapter and not self.catalog_items:
             raise ValueError('Automatic chapters require a TW catalog')
         if self.level_cap is not None and (type(self.level_cap) is not int or self.level_cap <= 0):

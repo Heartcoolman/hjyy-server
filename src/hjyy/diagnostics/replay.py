@@ -69,6 +69,10 @@ def check(state, batch, payload, *, prior=()):
     names = {change.path[0] for change in batch.delta}
     before = {k: old for k in names if (old := state.previous_root(batch, k)) is not None}
     current = {k: state.snapshot_root(k, batch.audience.view) for k in names}
+    # Owner creation always projects the character preview into appearance.
+    # Compare just its persistent children, including the first makeup slot.
+    if batch.audience.view is View.OWNER and 'appearance' in names:
+        before.setdefault('appearance', {})
     actual = _mapping(assignments(project(before)), True)
     expected = _mapping(assignments(project(current)), True)
     counts = Counter(batches=len(packets))

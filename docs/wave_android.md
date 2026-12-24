@@ -8,6 +8,7 @@
 3. db1d56c 根据 npc_talk.py 第 1147 行给战斗人物下发 chat.avail_chat_options。pm-interact-c 缺按钮，pm-choice-c 与 pm-check-b 显示「前去打探」。见 option-before.log、option-after.log。
 4. 30696c7 按已接任务限定入场人物的可见性和对话。pm-task-idle-b 在 9008 目标点无人，临时验证 pm-task-present-b 与 pm-7103-b。见 guide-before.log、guide-fixed.log。
 ## verified
+- [金陵独立试玩服](jinling_trial.md)的武当新号从 11 级「打探消息」开始，世界地图经车夫往返江南，返程自动交付并重登保留二章。另实测[武当成年男角色翻滚](tw_mobility.md)三次，其他门派、地图及手机新号未验。
 - 创角、选门派进图。school2-a/b、create-a/b、guide-a/b、hs-create-c、hs-in-c。少林序章对话、找药、救人、击杀，推进到 15256，见 guild-a、corpse-a、rank-before-a、rescue2-a、title-use-a。
 - 技能快捷栏换位、保存及药品使用。attr-hp-c、slot-saved-c、drug-use-b，原库协议有 skill_slot_confirm、rpc_skill_manager。
 - 云梦 320 法阵命中和 324 治疗，见 heal-tag-b、heal-tag2-b。野狼损失 59 血，仇恨从 143 升到 478，差额 276 与有效治疗 368 × 0.75 相符。未验证多人换目标。

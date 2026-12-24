@@ -82,6 +82,8 @@ async def move(session, msg):
                 char = player.actor.body
             xyz, yaw = read_move(session.entity, char, msg)
             if player and not player.pending and player.combat.forbid_move:
+                if player.travel:
+                    player.travel.roll = None
                 # Compare the same float32 representation the client received.
                 wire = player.actor.transform().pos
                 if xyz not in (char.position, (wire.x, wire.y, wire.z)) or info.speed:
@@ -100,7 +102,8 @@ async def move(session, msg):
                     player.roof = None
                 player.travel.check(char.position, xyz, yaw, info.speed, now,
                                     arrival_yaw=char.yaw if player.pending else None,
-                                    speed_limit=player.air.speed_limit, vertical_return=vertical_return)
+                                    speed_limit=player.air.speed_limit, vertical_return=vertical_return,
+                                    player=player)
         except MoveError as exc:
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None
@@ -155,6 +158,8 @@ async def move(session, msg):
                 if session.app.config.auto_chapter:
                     await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
+                if player.task_arrival:
+                    await chapter.resolve_arrival_locked(world, player, now, moved=True)
     if msg.pos.HasField('stamp'):
         session.last_move_stamp = msg.pos.stamp
     session.app.counters['moves'] += 1

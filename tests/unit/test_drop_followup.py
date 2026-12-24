@@ -51,6 +51,23 @@ class DropFollowupTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(c.start_cd([start], 101))
         self.assertEqual(c.deadlines[start], 100.9)
 
+    async def test_wudang_landing_animation_accepts_only_one_empty_hit(self):
+        w, p, start, land = self.setup_drop(4)
+        c = p.combat
+        self.assertIsNone(await c.begin(w, p, _cast_args(start), 100))
+        self.assertIsNone(await c.begin(w, p, _cast_args(land, 2), 100.6))
+        data = [land, b'4102_1_210101', list(p.actor.body.position), 0.0, [], b'']
+        before = (p.revision, len(p.synced))
+        for wrong in (b'4102_1_110101', b'2101_1_210101', b'101_1_10101'):
+            self.assertEqual(await battle_hits.report(w, p, [3, [land, wrong, *data[2:]], {}], 100.62),
+                             'invalid_hit_point')
+        self.assertEqual(await battle_hits.report(w, p, [3, [*data[:4], [[b'mob']], b''], {}], 100.62),
+                         'missing_drop_hit_definition')
+        self.assertIsNone(await battle_hits.report(w, p, [3, data, {}], 100.63))
+        self.assertEqual(c.cast.points, {210101})
+        self.assertEqual(await battle_hits.report(w, p, [3, data, {}], 100.64), 'invalid_hit_point')
+        self.assertEqual((p.revision, len(p.synced)), before)
+
     async def test_wudang_cannot_skip_start_or_cross_scene(self):
         for case in ('no_start', 'expired', 'scene', 'ended_scene', 'cooldown', 'interrupted'):
             with self.subTest(case=case):

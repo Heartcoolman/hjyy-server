@@ -157,13 +157,15 @@ async def _change(world, player, code, *, force_fall=False):
     if not allowed(old, code):
         return _reject(player, actions.JUMP, 'invalid_transition')
     end = not code or bool(code & LAND)
-    if not old and (air.active or not player.travel or player.pending):
+    tick = time.monotonic()
+    relaunch = bool(not old and code & START and air.can_relaunch(player, tick))
+    if not old and ((air.active and not relaunch) or not player.travel or player.pending):
         return _reject(player, actions.JUMP, 'unsettled_landing')
     if not end and (mounts.blocked(player)
                     or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
         return _reject(player, actions.JUMP, 'state_forbidden')
     school, attrs, jump, battle = _context(player)
-    now, tick = time.time(), time.monotonic()
+    now = time.time()
     jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
     required = cost(tw, school, attrs, code)
     if jump['JP'] < required:
@@ -179,7 +181,14 @@ async def _change(world, player, code, *, force_fall=False):
         # The lock spans validation, the SQLite commit and this transition.
         # Never expose a new airborne body before its charge has committed.
         if not old:
-            air.begin(player, tick)
+            player.travel.roll = None
+            air.begin(player, tick, relaunch=relaunch)
+        # A 0 directly after 403 may precede the drop skill. Any other
+        # transition disarms that motion, including stage 4 and gliding.
+        if code:
+            wudang = school == 4 and player.actor.body.body_type == 1
+            air.set_fast_jump(tick, second=wudang and code == (FAST | JUMP | START | 2),
+                              active=wudang and code == (FAST | JUMP | START | 3))
         # StateJump._change_state:149 plays fly_stand_1003. Its final descent
         # can precede both FALL and LAND cues (:504,520). Arm only after payment.
         if code == (STAND | JUMP | START | 3):
@@ -188,7 +197,7 @@ async def _change(world, player, code, *, force_fall=False):
         air.speed_limit = speed_limit
         air.glide_until = 0.0
         if end:
-            if air.land(player, tick, stationary=True):
+            if air.land(player, tick, stationary=True, land_cue=bool(code & LAND)):
                 actions.settled(player)
             return
         if code == GLIDE and jump['JP_resume_speed'] < 0:
@@ -235,7 +244,13 @@ async def handle_locked(world, player, name, args):
             return _reject(player, name, 'not_enough_jp')
         jump['JP'] -= required
         _set_speed(world.tw, school, attrs, jump, 0, battle, now)
-        await _publish(world, player, jump)
+
+        def confirm_roll():
+            roll = player.travel.roll if player.travel else None
+            if roll and player.combat.cast is roll.cast:
+                roll.paid = True
+
+        await _publish(world, player, jump, after_commit=confirm_roll)
 
 
 async def tick_locked(world, player, tick, *, interrupted=False, reset_water=False):

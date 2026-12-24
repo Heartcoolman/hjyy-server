@@ -10,6 +10,11 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'appearance': ('avatar/appearance.AppearanceData',),
+    'numerical_plan': ('avatar/numerical_plan.NumericalPlan',),
+    'anqi_data': ('other_avatar/anqi.AnqiProp',),
+    'interactcom': ('other_avatar/interactcom.Interactcom',),
+    'damage_stat_data': ('avatar/damage_stat.DamageStat',),
     'chamber_data': ('avatar/chamber.ChamberProp',),
     'gameplay_opening': ('avatar/gameplay_opening.GameplayOpening',),
     'combat': ('other_avatar/combat.CombatProp', 'avatar/combat.CombatProp'),
@@ -27,6 +32,10 @@ _GROUPS = {
     'zongmen': ('avatar/zongmen.ZongMenProperty',),
     'day_play': ('avatar/day_play.DayPlayProperty',),
     'signin': ('avatar/signin.Signin',),
+    'online_gift_data': ('avatar/online_gift.OnlineGiftProp',),
+    'mall_data': ('avatar/mall.MallProp',),
+    'silver_bank_data': ('avatar/silver_bank.SilverBankProp',),
+    'hongbao': ('avatar/hongbao.HongBaoProp',),
     'guild': ('other_avatar/guild.GuildProperty', 'avatar/guild.GuildProperty'),
     'piaomiaolu': ('avatar/piaomiaolu.PiaomiaoluProp',),
     'rank': ('avatar/rank.Rank',),
@@ -35,7 +44,7 @@ _GROUPS = {
     'lunjian': ('avatar/lunjian.LunjianProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
-_LOCAL = {'wardrobe', 'world_chat_ready_ms'}
+_LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
 
 @cache
@@ -71,7 +80,7 @@ def verify_permissions(schema):
     peer = doc['root_entities']['other_avatar']['properties']
     for key, rule in schema.children.items():
         if key in _LOCAL:
-            if rule.allows(View.OBSERVER) or key == 'world_chat_ready_ms' and rule.allows(View.OWNER):
+            if rule.allows(View.OBSERVER) or key in ('world_chat_ready_ms', 'trial_charge_ts') and rule.allows(View.OWNER):
                 raise TableError(key, reason='local_field')
             continue
         if not rule.allows(View.OWNER):
