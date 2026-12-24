@@ -170,6 +170,28 @@ class SceneCatalog:
         return tuple(self.point(scene, key) for key in sorted(rows)
                      if npc is None or rows[key].get('npc_no') == npc)
 
+    def _scene_rows(self, scene, kind):
+        """Every row of one spaces.s{scene} table in serial order, IDs and poses checked."""
+        self._get('scene_info', scene, 'space_no')
+        table = f'spaces.s{scene}.{kind}'
+        if table not in self.tw.rows:
+            raise TableError(table)
+        rows = self.tw.rows[table]
+        for serial, row in rows.items():
+            _identity(table, serial, row, 'serial_id')
+            if not position(row.get('position')):
+                raise TableError(table, serial, 'position', 'invalid_coordinates')
+        return tuple(rows[key] for key in sorted(rows))
+
+    def traps(self, scene):
+        return self._scene_rows(scene, 'trap')
+
+    def monsters(self, scene):
+        return self._scene_rows(scene, 'monster')
+
+    def reservations(self, scene):
+        return self._scene_rows(scene, 'reservation')
+
     def placement(self, scene, serial):
         """Create a detached, inactive lab row. The caller owns map and AOI checks."""
         point = self.point(scene, serial)
