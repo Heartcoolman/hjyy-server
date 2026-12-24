@@ -14,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / 'runtime/HJYY-Dev'
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.app import Server
 from hjyy.config import Config
@@ -143,6 +144,9 @@ async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_c
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, done.set)
     async with Server(cfg, local_pair(keys)) as app:
+        if catalog_resume:
+            from scripts.banquet_trial import attach
+            attach(app.world, cfg)
         label = ('台服数据核对' if catalog else 'M1g 连续游玩' if tour else
                  'M1d 定位' if travel else 'M1c 双人' if pair else 'M1')
         print('HJYY-Dev', label, '已启动，监听 127.0.0.1 端口', app.port, flush=True)

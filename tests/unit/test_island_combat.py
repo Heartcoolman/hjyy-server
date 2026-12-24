@@ -382,3 +382,42 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(player.combat.end(player, end, now))
                 self.assertFalse(player.combat.combo)
                 self.assertIn(601, player.combat.deadlines)
+
+    async def test_banquet_trial_leaves_last_hit_to_owner(self):
+        from scripts.banquet_trial import Banquet
+        owner, tid = self.owner(50607)
+        boss = owner.view.private_monsters[tid, 81022]
+        ally = boss.body.story_ally
+        await self.flush(owner)
+        now = time.time()
+        owner.view.scene_loaded = True
+        boss.body.target = owner.actor.entity.wire_id
+
+        def step(offset):
+            story_monsters.tick(self.world, owner, now + offset)
+
+        step(0)
+        step(1)
+        self.assertEqual(ally.stream.cursor, 0)
+        self.assertEqual(boss.body.attrs['HP'], 600000)
+        self.world.banquet_trial = Banquet(100000)
+        boss.body.target = b''
+        step(2)
+        self.assertEqual(ally.stream.cursor, 0)
+        boss.body.target = owner.actor.entity.wire_id
+        for i in range(30, 600):
+            step(i / 10)
+            if i % 10 == 0:
+                await self.flush(owner)
+        self.assertEqual(boss.body.attrs['HP'], 1)
+        self.assertIsNone(boss.body.died)
+        self.assertTrue(story_monsters.can_credit(owner, boss, now + 60))
+        cast = [e.data for e in ally.stream.events if e.number == sync_event('ServerSkill')]
+        self.assertEqual([d[1] for d in cast[:5]], list(range(203004, 203009)))
+        self.assertTrue(all(d[3] == [boss.entity.wire_id] for d in cast))
+        self.assertEqual(len(cast), sum(e.number == 9 for e in ally.stream.events))
+        self.assertEqual(owner.actor.properties.snapshot(View.OWNER)[chapter.TASKS][tid]['state'], chapter.DOING)
+        other, key = self.owner(15248)
+        await self.flush(other)
+        story_monsters.tick(self.world, other, now + 60)
+        self.assertIsNone(other.view.private_monsters[key, 81023].body.story_ally)

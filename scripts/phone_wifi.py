@@ -60,6 +60,9 @@ async def run(host, phone, resume):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     # Never forward to a pre-existing game server or an arbitrary user-supplied port.
     async with Server(replace(cfg, port=0), local_pair(keys)) as app:
+        if resume:
+            from scripts.banquet_trial import attach
+            attach(app.world, cfg)
         async def accept(reader, writer):
             await bridge(reader, writer, peer, app.port)
         async with await asyncio.start_server(accept, host, PORT) as listener:

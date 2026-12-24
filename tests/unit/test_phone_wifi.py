@@ -48,3 +48,36 @@ class PhoneWifi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(convert(raw.encode()), convert(raw).encode())
         self.assertEqual(convert(b'\xff'), b'\xff')
         self.assertIsNone(convert(None))
+
+    def test_banquet_debug_marker_only_matches_its_new_copy(self):
+        from pathlib import Path
+        import sqlite3
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import banquet_trial as trial
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            source = base / 'source.sqlite3'
+            with sqlite3.connect(source) as db:
+                db.execute('CREATE TABLE checkpoint (revision INTEGER)')
+                db.execute('INSERT INTO checkpoint VALUES (465)')
+            db.close()
+            before = source.read_bytes()
+            original = SimpleNamespace(runtime=base, database=source)
+            run = base / 'separate'
+            run.mkdir()
+            copy = SimpleNamespace(runtime=run, database=run / 'data' / 'hjyy.sqlite3')
+            world = SimpleNamespace()
+            trial.attach(world, original)
+            self.assertFalse(hasattr(world, 'banquet_trial'))
+            with patch('scripts.serve_lab.lab_config', return_value=(copy, None)):
+                self.assertEqual(trial.create(source, 100000), run.name)
+            self.assertFalse(source.samefile(copy.database))
+            with patch("builtins.print"):
+                trial.attach(world, copy)
+            self.assertEqual(world.banquet_trial.power, 100000)
+            (base / trial.MARKER).write_bytes((run / trial.MARKER).read_bytes())
+            with self.assertRaises(ValueError):
+                trial.attach(SimpleNamespace(), original)
+            self.assertEqual(source.read_bytes(), before)

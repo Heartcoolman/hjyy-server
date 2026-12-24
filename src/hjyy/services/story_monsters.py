@@ -237,3 +237,5 @@ def tick(world, player, now):
             # These task rows give a lifetime but no ordinary respawn delay.
             del view.private_monsters[key]
             view.expired_monsters.add(key)
+        elif body.story_ally is not None and (trial := getattr(world, 'banquet_trial', None)):
+            trial(world.tw, player, mob, now)

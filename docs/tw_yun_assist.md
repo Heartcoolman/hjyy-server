@@ -10,3 +10,11 @@
 - 回归用例见 tests/unit/test_island_combat.py，修复前后分别见 yun-before.log、yun-after.log（33 项），percent-before.log、percent-after.log（52 项）。
 - 手机服离线更新后与备份逐项比对相同，见 yun-save-check.log。未改血量、奖励或任务。实体手机待复测，云永望攻击、剧情阶段与通关均未验证。
 - 首轮 yun-final.log 沧海交付缺少任务完成字段，组队投票等待超时。单独复测见 percent-island.log、percent-vote.log。[全量重跑](../runtime/HJYY-Dev/checks/phone-play/yun-checked.log) 1200 项通过。yun-board-results.log 仅分离四处插在测试名和结果之间的缺表警告。
+
+## 寿宴调试副本
+- 台服 resources.tar 的 14988 个 graph 中，model[14659].base_graph 指向 Char/graph/monster/xinshou_yunyongwang_skill.graph。它和另一份同名文件含 203004–203008、203010，其他动作文件没有这些技能状态。见 yun-graph-proof.log。
+- skill、skill_all 与 hit_points 确认 203004–203007 普攻、203008 裂地斩，距离 4 / 5、公共冷却 2 秒、命中区域与伤害占比按行读取。203010 没有技能行，排除。model.run_move_speed 为 5。见 yun-skills.log、yun-models.log。
+- battle_npc/sync_skill.py:11 复用 common/sync_server_skill.py:29，battle_npc.py:79 接收 rpc_sync。按 ServerSkill 14 发送序号、技能、朝向、目标列表、空列表、0、位置。ChangePos 0 校正位置，BehitPacked 9 按 hit_server.py:652 发送实际扣血。见 yun-sync.log。
+- 10982 张表共 2071699 行未找到云永望的基础攻击力和出招顺序。按用户授权，只有从备份新建并单独标记的调试库允许按指定力度轮流试招，保留最后一点血给玩家正常击杀。正式数据、原角色、后续海船战斗均不套用，不能据此验收台服战斗规则。
+- HD 的 py2cpp_split.skill_cues 中 203004–203008 与 14659 均有配对，104 号事件指向各自 01 命中点。按对应 ts 延迟结算，duration 与公共冷却取较大值，调试时由服务端判定命中。原数据为 wait_client=True，尚未验证原服仲裁。
+- 见 yun-cues.json。七片共 62344 行，cue_consts.py:39 中 104 为 CUE_SKILL_HIT。调试库由 PYTHONPATH=src python3 -B -m scripts.banquet_trial --backup <备份> --power 100000 新建，调试标记绑定库名、设备及文件编号。按技能编号升序循环，基础值乘技能威力和命中比例，剩 1 点即停。只在这份副本的寿宴遭遇中启用。
