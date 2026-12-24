@@ -22,3 +22,4 @@
 - 点击任务播放过场，结束后再点任务。客户端发起交付 50607、15258，[出现扬帆起锚](../runtime/HJYY-Dev/checks/phone-play/banquet-handover.png)。见 [事件顺序](../runtime/HJYY-Dev/checks/phone-play/banquet-pass.jsonl)、banquet-results.log、banquet-scene.png。这次过场从启动到结束约 41 秒，不能只依据脚本的 9.1 秒标记推断播放时间。
 - 手机 Wi-Fi 另开一份从版本 465 开始的独立试玩库，未复用模拟器通关存档。见 banquet-isolation.log、banquet-wifi.log。原服已停，副本进度不回写。调试副本仅用于继续试玩，台服助战伤害、顺序和海船教学战仍未验证。
 - 24 项定向测试见 banquet-unit.log。[全量 1202 项通过](../runtime/HJYY-Dev/checks/phone-play/banquet-full.log)。看板副本只分离测试名与结果之间的缺表警告。
+- 手机 Wi-Fi 寿宴副本实测，云永望八次共造成 598902 伤害，玩家完成击杀和过场，交付 50607、15258、50608、15246、15247。见 [手机记录](../runtime/HJYY-Dev/checks/phone-play/phone-banquet-play.jsonl)。海船第二场 81023 保留 60 万血，未加助战或调试伤害。
