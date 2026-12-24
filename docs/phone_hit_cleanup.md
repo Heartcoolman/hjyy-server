@@ -1,6 +1,6 @@
 # 手机金陵落地与交互清理，台服安卓 63.1.1.79
 
-当前为 server-only draft。手机原始现象见 runtime/HJYY-Dev/checks/phone-play/repair/before-*.jsonl。
+无目标千斤坠已在离线安卓验证，其余清理动作保留 server-only draft。手机原始现象见 runtime/HJYY-Dev/checks/phone-play/repair/before-*.jsonl。
 
 - 同一证据目录上级的 phone-4102-cues.json 核对了 MHexData 的七片 skill_cues 共 62344 行。school_show[4].model_id_2 的 1003 和 1009 均在落地 4102 发出 104（CUE_SKILL_HIT），data 是 210101。skill[4102_1].hitpoint 列的是另一个号 110101。
 - combo_base.py:136–139 传动画值，skill_item.py:116–121、hit_consts.py:6–13 按当前段和固定等级 1 拼键。skill_helper.py:565–573 本地找不到数据时回退 101_1_10101，:654、:677–687 仍传原键。由此预计为 4102_1_210101，日志没有保存原键。empty_selection 只描述第六项，第五项才是受击列表。

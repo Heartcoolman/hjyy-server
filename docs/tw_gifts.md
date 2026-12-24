@@ -1,4 +1,4 @@
-# 台服 63.1.1.79 礼包及登录查询（server-only draft）
+# 台服 63.1.1.79 礼包及登录查询（部分离线安卓 verified）
 
 手机原始请求见 phone-play/repair/before-*.jsonl。声明和调用数取自 rpc_catalog_full.json。
 两张二进制表通过原导出器全量读取，mall_items_gift 在 index171#54，online_gifts 在 index45#10。
@@ -22,3 +22,5 @@
   festival_service:532–563、festival_bag_show_tip_handler:348–360 按 refresh_config 检查日界。
   仅更新 avatar/hongbao.py 的 hongbao_refresh_time 与每日收发计数，无独立回调。界面另查 mentor.hongbao_refresh_time，
   当前 MentorProp 未找到该字段，不补造。拍卖、发抢红包未开放。
+- 离线安卓独立副本 verified。daily-gifts.png、daily-first.png 和 bag-check.png 可见一次领取初中高三种免费江湖礼，刷新间隔为 1、3、7 天，背包各一个。wardrobe.png 为钱庄，steps-play/protocol.jsonl 记录钱庄与侠缘账户查询。未验证开箱或实际存取。
+- 10 分钟在线礼包 verified。三次复制同一安卓副本继续登录，自然累计 10 分钟。online-ready.png、online-received.png、online-bag.png 以及 plans-play/protocol.jsonl 记录按钮可领、回执和背包材料 ×10。后续档次待实测。
