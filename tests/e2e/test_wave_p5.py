@@ -13,7 +13,7 @@ YUNMENG_COACH = (287.1901, -115.23729705810547, 125.5141)
 YUNMENG_YAW = 0.2327
 
 
-class Coach(WorldCase):
+class CoachHelpers(WorldCase):
     share = False
     request, ready = wave_p4.WaveP4.request, wave_p4.WaveP4.ready
 
@@ -39,6 +39,8 @@ class Coach(WorldCase):
             cntl['position'] = position
         return await self.request(client, 'apply_enter_space', spaceno, b'', cntl)
 
+
+class Coach(CoachHelpers):
     async def test_coach_moves_between_open_world_maps(self):
         await self.start()
         async with self.client() as client:
@@ -102,3 +104,35 @@ class RankSwitch(WorldCase):
 
     async def test_no_hotfix_without_the_local_rank_routes(self):
         self.assertEqual(await self.hotfixes(), [])
+
+
+class Entrances(CoachHelpers):
+    def visible(self, player):
+        rows = self.world.candidates(player.actor.body.spaceno, viewer=player)
+        return {actor.template for actor in rows.values()}
+
+    async def test_lesson_teacher_and_dungeon_keepers_stand_on_their_points(self):
+        await self.start()
+        async with self.client() as client:
+            player = await self.to_jiangnan(client)
+            self.assertLessEqual({406006, 406007}, self.visible(player))
+            await self.travel(client, 8, self.coach_point())
+            await self.arrived(client)
+            self.assertIn(2034, self.visible(player))
+            self.assertNotIn(406007, self.visible(player))
+        from hjyy.services import entrance_npcs
+        for scene, serial, npc, function, param in entrance_npcs.POINTS:
+            point, row = entrance_npcs.verify(self.world.scenes, scene, serial, npc, function, param)
+            self.assertEqual((point['scene'], point['serial'], row['button_1_function']),
+                             (scene, serial, function))
+
+
+class EntranceRefusal(WorldCase):
+    share = False
+
+    async def test_changed_button_is_not_placed(self):
+        await self.start()
+        from hjyy.services import entrance_npcs
+        from hjyy.services.tables import TableError
+        with self.assertRaises(TableError):
+            entrance_npcs.verify(self.world.scenes, 8, 2, 2034, 300, 9)

@@ -18,7 +18,7 @@ from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
-from . import adventure, friends, task_collection
+from . import adventure, entrance_npcs, friends, task_collection
 from . import chapter, guild, guild_sit, lunjian, lunjian_battle, piaomiaolu_instance, zongmen
 from hjyy.sync.live import P4_MODULES
 from hjyy.sync import daily, lunjian as duel_props
@@ -97,6 +97,7 @@ class World:
         self.app = app
         self.players = {}
         self.npcs = {}
+        self.entrance_npcs = {}
         self.monsters = {}
         self.reward_encounters = {}
         self._automatic = set()
@@ -234,7 +235,12 @@ class World:
         if config.catalog_items and piaomiaolu_instance.ENTRANCE_SCENE in tables.rows['scenes']:
             scholar = (self.piaomiaolu_npc if self.tables and tw.rows.entries == self.tw.rows.entries
                        else piaomiaolu_instance.entrance_actor(self.app, scenes))
+        entrances = {}
+        if config.catalog_items:
+            entrances = (self.entrance_npcs if self.tables and tw.rows.entries == self.tw.rows.entries
+                         else entrance_npcs.actors(self.app, scenes))
         self.task_receiver, self.adventure_npc, self.piaomiaolu_npc = receiver, npc, scholar
+        self.entrance_npcs = entrances
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
@@ -505,6 +511,7 @@ class World:
             result[self.adventure_npc.guid] = self.adventure_npc
         if scene_id == piaomiaolu_instance.ENTRANCE_SCENE and self.piaomiaolu_npc:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
+        result.update(self.entrance_npcs.get(scene_id, {}))
         if self.app.config.catalog_items and viewer is not None:
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
             if guide is not None:
