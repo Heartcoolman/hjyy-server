@@ -74,7 +74,7 @@ def owner_fields(fields):
     return outfit_fields(result)
 
 
-def creation_props(state: Properties, batch: Delivery, *, position=None) -> pb.AoiProp:
+def creation_props(state: Properties, batch: Delivery, *, position=None, appearance=None) -> pb.AoiProp:
     """Encode one still-pending initial snapshot, with no operation/recipient inference."""
     state.check_pending(batch)
     if batch.snapshot is None:
@@ -89,6 +89,10 @@ def creation_props(state: Properties, batch: Delivery, *, position=None) -> pb.A
         fields = owner_fields(fields)
     else:
         fields = outfit_fields(fields)
+    if appearance is not None:
+        if batch.audience.view is not View.OWNER:
+            raise ValueError('Creation appearance is private')
+        fields['appearance'] = {**appearance, **fields.get('appearance', {})}
     result.props.extend(assignments(fields))
     return result
 
@@ -113,6 +117,4 @@ def owner_login_props(state, batch, char, position):
     if (state.schema is not LOGIN or batch.audience.view is not View.OWNER
             or state.entity_id != char.id):
         raise ValueError('Account bootstrap is private to its character')
-    props = creation_props(state, batch, position=position)
-    props.props.extend(assignments({'appearance': char.appearance}))
-    return props
+    return creation_props(state, batch, position=position, appearance=char.appearance)
