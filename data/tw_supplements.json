@@ -3759,6 +3759,37 @@
         "sha256": "bf22eae1a4dee08cbaea81b574ef7978c1eb11bdc7693418f8ec85b8ff002b4a",
         "file_sha256": "7fd8af450d479fdf048e7f46858aa72f9b74e3b5edc80ee7789880651b42d49d"
       }
+    },
+    "tw-typed-p4-forces": {
+      "force_const_config": {
+        "source_ref": "HD/bin_table/index165#190",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 85,
+        "bytes": 6454,
+        "sha256": "74e069447a338d2ab6a9dc5457f7df8b12e9e6eeab23dd15ed5ef27b6c05b044",
+        "file_sha256": "c671c073f860f9e08892c3fa60844ffa76e51e37fa35bd158f47ef02a36760ec"
+      },
+      "forces_info": {
+        "source_ref": "HD/bin_table/index15#170",
+        "key_type": "int",
+        "row_count": 20,
+        "col_count": 78,
+        "bytes": 42822,
+        "sha256": "01fdb713a2969c76989b7b492f0afd87b94ed4cf9dc8615d6dfeb693c73f2377",
+        "file_sha256": "be40ae26f149e61c5d404df8f6c6df3b291b4b4828fd97cb98c808c3909aabaf"
+      }
+    },
+    "tw-typed-p4-school": {
+      "school_play_stuff": {
+        "source_ref": "HD/bin_table/index101#62",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 3,
+        "bytes": 1609,
+        "sha256": "324c8baf0777c2723f51c591fbd932479ddebbeaeda6ee305200b40202ff5343",
+        "file_sha256": "be12a9152c0a01b2f1672fbae688c4a3b45e574238c04d8c0a52d77445998d45"
+      }
     }
   }
 }

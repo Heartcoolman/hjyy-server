@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=50, tables=405, rows=187946,
-                                      bytes=63023477, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=52, tables=408, rows=187977,
+                                      bytes=63074362, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 405)
+        self.assertEqual(len(rows), 73 + 408)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 500)
+        self.assertEqual(len(rows), 503)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -149,6 +149,17 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(rows['equip_repair'][1]['durability_need_special'], 50)
         self.assertIn(18017, rows['boss_stage_change_tips_info'])
         self.assertEqual(len(rows['title']), 2224)
+
+    def test_p4_force_selection_and_school_refresh(self):
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
+        self.assertEqual(rows['force_const_config'][1]['force_guild_difference_value'], 6)
+        self.assertEqual(sorted(k for k, row in rows['forces_info'].items()
+                                if row.get('guild_choose_pos') == 1),
+                         [4, 5, 6, 7, *range(13, 21)])
+        for school in range(1, 11):
+            item, count = rows['school_play_stuff'][school]['school_item']
+            self.assertIn(item, rows['stuff_items'])
+            self.assertGreater(count, 0)
 
     def test_p4_opening_and_ranking_keys(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
