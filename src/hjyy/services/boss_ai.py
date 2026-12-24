@@ -12,6 +12,7 @@ import math
 from .battle_range import in_area
 from .combat import finish
 from .movement import MoveError, movement_delivery
+from .tables import positive
 from .tw_contracts import sync_event
 
 
@@ -281,11 +282,14 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims):
         row = tw.get('magic_fields', f'{number}_1')
         if row.get('cs_no') and not row.get('use_skill_num'):
             # Draft: a creator gives each nearby member at most one copy.
+            count = row.get('cs_num')
+            if not positive(count):
+                continue
             reach = row.get('radius')
             near = [p for p in sorted(victims, key=lambda p: p is not aggro)
                     if not reach or math.dist(p.actor.body.position, body.position) <= reach]
             for wave in skill.get('magic_start_times') or (0.0,):
-                for child, player in zip(row['cs_no'][:row['cs_num']], near):
+                for child, player in zip(row['cs_no'][:count], near):
                     _add_field(tw, state, skill_id, tw.get('magic_fields', f'{child}_1'),
                                now + wave, mob, player.session.entity.wire_id)
         elif row.get('movement') == 6:
@@ -315,7 +319,7 @@ def _members(world, inst):
         if pid in inst.departed:
             continue
         player = world.dungeons._online_player(inst, pid)
-        if (player is not None and not player.pending
+        if (player is not None and player.session.state == 'IN_GAME' and not player.pending
                 and player.actor.body.spaceno == inst.spaceno):
             result.append(player)
     return result
@@ -350,7 +354,9 @@ async def resolve(world, inst, mob, now, holder=None):
             else:
                 try:
                     async with player.lock:
-                        if (world.players.get(player.actor.guid) is player
+                        if (state.epoch == epoch and body.died is None
+                                and player.actor.body.spaceno == inst.spaceno
+                                and world.players.get(player.actor.guid) is player
                                 and not player.combat.dead):
                             await monster_hit(world, player, mob, skill, hit.point, now,
                                               index=index)

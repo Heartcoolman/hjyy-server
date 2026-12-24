@@ -157,8 +157,9 @@ async def enter_interactive(world, player, serial):
 async def leave_interactive(world, player, serial):
     """Withdraw this player's open prompt for serial. Caller holds player.lock."""
     memory = memory_for(player.session)
-    for trap_id, (_, number) in list(memory.prompts.items()):
-        if number == serial:
+    scope = _scope(world, player)
+    for trap_id, (prompt_scope, number) in list(memory.prompts.items()):
+        if prompt_scope == scope and number == serial:
             del memory.prompts[trap_id]
             await player.session.reply('rpc_leave_interactive_trap', trap_id, str(serial))
             return True

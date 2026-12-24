@@ -228,6 +228,18 @@ class InteractiveTraps(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent[-1], (LEAVE, trap_id, '5'))
         self.assertIsNone(await self.press(trap_id))
 
+    async def test_leave_only_withdraws_same_serial_in_current_scene(self):
+        previous = await self.enter()
+        body = self.player.actor.body
+        body.spaceno = 2041
+        body.position = self.tw.get('spaces.s2041.trap', 5)['position']
+        self.assertFalse(await world_traps.leave_interactive(self.world, self.player, 5))
+        current = await self.enter()
+        self.assertTrue(await world_traps.leave_interactive(self.world, self.player, 5))
+        self.assertEqual(self.sent, [(PROMPT, previous, '5'), (PROMPT, current, '5'),
+                                     (LEAVE, current, '5')])
+        self.assertIn(previous, self.player.session.trap_memory.prompts)
+
     def test_registry_accepts_the_client_signature(self):
         snapshot = Registry(load_rpc_names(rpc_tool.INSTALLED),
                             catalog=RpcCatalog.load(rpc_tool.EXPORT)).current

@@ -250,6 +250,30 @@ class BossFight(unittest.IsolatedAsyncioTestCase):
         await arena.tick(0.1)
         self.assertGreater(arena.lost(ally), 0)
 
+    async def test_ally_hit_expires_while_acquiring_lock(self):
+        for change in ('death', 'reset', 'leave'):
+            with self.subTest(change=change):
+                arena = _Arena(18017, (0, 5), (1, 5))
+                ally = arena.players[1]
+                async with ally.lock:
+                    await arena.cast(300402)  # defer the ally's hit
+                acquire = ally.lock.acquire
+
+                async def acquire_after_change():
+                    if change == 'death':
+                        arena.body.died = arena.now
+                    elif change == 'reset':
+                        boss_ai.reset(arena.body)
+                    else:
+                        ally.actor.body.spaceno = 2041
+                    return await acquire()
+
+                with patch.object(ally.lock, 'acquire', side_effect=acquire_after_change) as lock:
+                    await arena.tick(0.1)
+                lock.assert_awaited_once()
+                self.assertEqual(arena.lost(ally), 0)
+                self.assertFalse(arena.body.boss_state.pending_hits)
+
     async def test_three_rings_land_in_cue_order_and_can_be_left(self):
         # 307205: 7 m, 15 m, 60 m.
         arena = _Arena(18028, (0, 10))
