@@ -18,3 +18,7 @@
 - 10982 张表共 2071699 行未找到云永望的基础攻击力和出招顺序。按用户授权，只有从备份新建并单独标记的调试库允许按指定力度轮流试招，保留最后一点血给玩家正常击杀。正式数据、原角色、后续海船战斗均不套用，不能据此验收台服战斗规则。
 - HD 的 py2cpp_split.skill_cues 中 203004–203008 与 14659 均有配对，104 号事件指向各自 01 命中点。按对应 ts 延迟结算，duration 与公共冷却取较大值，调试时由服务端判定命中。原数据为 wait_client=True，尚未验证原服仲裁。
 - 见 yun-cues.json。七片共 62344 行，cue_consts.py:39 中 104 为 CUE_SKILL_HIT。调试库由 PYTHONPATH=src python3 -B -m scripts.banquet_trial --backup <备份> --power 100000 新建，调试标记绑定库名、设备及文件编号。按技能编号升序循环，基础值乘技能威力和命中比例，剩 1 点即停。只在这份副本的寿宴遭遇中启用。
+- 台服安卓独立调试副本从存档版本 465 进场。云永望按真实动作时间出手八次，共扣 599999，首招后 18.42 秒[剩 1 点血](../runtime/HJYY-Dev/checks/phone-play/banquet-1hp.png)，玩家走近用 401 [击杀一次，主线 1/1](../runtime/HJYY-Dev/checks/phone-play/banquet-finish.png)。
+- 点击任务播放过场，结束后再点任务。客户端发起交付 50607、15258，[出现扬帆起锚](../runtime/HJYY-Dev/checks/phone-play/banquet-handover.png)。见 [事件顺序](../runtime/HJYY-Dev/checks/phone-play/banquet-pass.jsonl)、banquet-results.log、banquet-scene.png。这次过场从启动到结束约 41 秒，不能只依据脚本的 9.1 秒标记推断播放时间。
+- 手机 Wi-Fi 另开一份从版本 465 开始的独立试玩库，未复用模拟器通关存档。见 banquet-isolation.log、banquet-wifi.log。原服已停，副本进度不回写。调试副本仅用于继续试玩，台服助战伤害、顺序和海船教学战仍未验证。
+- 24 项定向测试见 banquet-unit.log。[全量 1202 项通过](../runtime/HJYY-Dev/checks/phone-play/banquet-full.log)。看板副本只分离测试名与结果之间的缺表警告。
