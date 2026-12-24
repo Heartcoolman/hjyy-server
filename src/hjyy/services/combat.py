@@ -458,6 +458,13 @@ class Combat:
             return 'disabled_cast'
         # A packet may arrive just before the next service tick.
         self._expire_cast(player, now)
+        # SkillBase._change_combo reads start, not main_skill, for the
+        # landing half of a drop. Bind it only to a live panel combo.
+        landing = row.get('mode') == 'drop' and row.get('start') != no
+        if landing:
+            main = row.get('start')
+            if not positive(main) or self.pending_cd != main or self.combo != no:
+                return 'unavailable_skill'
         first = _row(tw, school, main)
         roll = row.get('mode') == 'roll'
         locked = None
@@ -486,6 +493,9 @@ class Combat:
             if not panel or no not in (main, replacements.get(main), self.combo, replaced):
                 return 'unavailable_skill'
             slot_name = panel.get('skill_slot', '')
+            if landing and (slot_name != 'qianjinzhui' or first.get('mode') != 'drop'
+                            or first.get('combo') != no):
+                return 'unavailable_skill'
             if not (slot_name in ('attack', 'big_skill_1', 'fly_skill_1', 'qianjinzhui', 'attack_new')
                     or slot_name.startswith('skill_')):
                 return 'unsupported_skill'
