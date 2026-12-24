@@ -163,6 +163,40 @@ class StoryMonsters(unittest.TestCase):
                 self.assertEqual(wire['task_data']['task_id'], self.tid)
                 self.assertEqual(wire['attr']['HP'], wire['attr']['HP_MAX'])
 
+    def test_deck_mobs_notice_chase_and_strike_before_first_hit(self):
+        for task in (15238, 15256, 15244):
+            player, mobs = self.wave(task)
+            player.pending = False
+            player.combat = SimpleNamespace(dead=False, effects={})
+            player.actor.guid = 100
+            self.world.players = {player.actor.guid: player}
+            for no, mob in mobs.items():
+                with self.subTest(task=task, monster=no):
+                    body = mob.body
+                    x, y, z = body.position
+                    sight = body.point.template['sight_range']
+                    player.actor.body.position = (x + sight + 1, y, z)
+                    body.notice(player, mob, 100)
+                    self.assertFalse(body.hate)
+                    player.actor.body.position = (x + sight, y, z)
+                    member = player.view.members.pop(mob.guid)
+                    body.notice(player, mob, 100)
+                    self.assertFalse(body.hate)
+                    player.view.members[mob.guid] = member
+                    player.view.private_monsters.pop((self.tid, no))
+                    body.notice(player, mob, 100)
+                    self.assertFalse(body.hate)
+                    player.view.private_monsters[self.tid, no] = mob
+                    body.notice(player, mob, 100)
+                    self.assertEqual(body.hate, {player.actor.guid: 0})
+                    self.assertFalse(body.advance(self.world, player, mob, 101))
+                    self.assertEqual(body.target, player.actor.entity.wire_id)
+                    self.assertAlmostEqual(body.position[0] - x, 5)
+                    self.assertFalse(body.advance(self.world, player, mob, 102))
+                    self.assertFalse(body.advance(self.world, player, mob, 103))
+                    self.assertTrue(body.advance(self.world, player, mob, 104))
+                    self.assertNotIn('run_move_speed', self.tw.get('monsters', no))
+
     def test_visibility_lifetime_task_completion_and_relogin(self):
         owner, peer = self.player(), self.player()
         for player in (owner, peer):

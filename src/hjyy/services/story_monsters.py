@@ -1,4 +1,5 @@
 """TW main-story special monsters. One private view per task instance."""
+from dataclasses import replace
 import math
 import time
 
@@ -175,6 +176,14 @@ def reconcile(world, player):
             continue
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
         point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
+        if (scene == 74 and row['no'] in (15238, 15256, 15244)
+                and point.template.get('ai_SM') in ('haichuan_monster_melee_circle_fsm',
+                                                    'xinhaichuan_elite_monster_fsm')):
+            # ServerNonAvatarAgent.get_speed_with_move_mode:887 and
+            # change_speed_with_move_mode:908. Don't edit the shared TW row.
+            model = world.tw.get('model', world.tw.get('monsters_show', no)['model_id'])
+            speed = point.template.get('run_move_speed') or model.get('run_move_speed') or 5
+            point = replace(point, template=dict(point.template, run_move_speed=speed), watch=True)
         mob = point.create(world.app)
         mob.body.expires = now + duration
         current[key] = mob
