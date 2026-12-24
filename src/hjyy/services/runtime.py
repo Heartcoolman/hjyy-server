@@ -300,6 +300,10 @@ class World:
         actions = self.tables.rows.get('actions', {}).get(char.spaceno) if self.limits else None
         data = defaults(char, avatar.guid, self.app.config.server_id,
                         stamina=actions['stamina'] if actions else None)
+        if self.app.config.jinling_trial:
+            # Checkpoints replace persistent defaults, including completed tasks.
+            from . import jinling_trial
+            jinling_trial.initialize(data, self.tw)
         try:
             wardrobe = (self.wardrobe if session.is_simulator
                         and not self.app.config.exported_world else None)

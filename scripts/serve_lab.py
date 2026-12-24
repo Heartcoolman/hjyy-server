@@ -125,6 +125,9 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
         seed(source, cfg.database)
     if catalog_copy or catalog_fresh:
         (cfg.runtime / '.lab-session').write_text(cfg.runtime.name)
+    if catalog_resume:
+        from scripts.jinling_trial import configure
+        cfg = configure(cfg)
     return cfg, keys
 
 

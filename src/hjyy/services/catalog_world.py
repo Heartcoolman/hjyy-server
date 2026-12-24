@@ -18,6 +18,8 @@ def catalog_world(catalog, home, *, policy_path=POLICY, auto_chapter=False):
         raise TableError('diagnostics', reason='unknown_policy')
     enter, leave, burst = (lab[k] for k in ('visibility_enter', 'visibility_leave', 'burst_distance'))
     visits = lab['visit_scenes']
+    if auto_chapter and home == 7 and isinstance(visits, list) and visits.count(home) == 1:
+        visits.remove(home)  # In the Jinling trial the usual day trip is the home map.
     if (not all(type(v) in (int, float) and math.isfinite(v) and v > 0
                 for v in (enter, leave, burst)) or enter >= leave
             or type(visits) is not list or not all(map(positive, visits))
