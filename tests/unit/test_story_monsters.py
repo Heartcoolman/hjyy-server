@@ -1,15 +1,20 @@
 """Only the prologue's task owner can see or interact with a task spawn."""
+import asyncio
 from itertools import count
 from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock, Mock
 
+from hjyy.entities.avatar_members import imp_tasks
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import story_monsters
+from hjyy.services import chapter_rules as rules, story_monsters
 from hjyy.services.battle_hits import _targets
 from hjyy.services.battle_range import collision_radius, facing
 from hjyy.services.combat import Cast, _visible_target, visible
 from hjyy.services.tw_data import TwData
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import CATALOG, LIVE_VERSION
 from hjyy.sync.schema import View
 
 
@@ -62,6 +67,55 @@ class StoryMonsters(unittest.TestCase):
             with self.subTest(position=position):
                 body.position = position
                 self.assertEqual(_visible_target(self.world, owner, target.entity.wire_id, attack), allowed)
+
+    def test_15238_camera_end_only_persists_owner_flag_once(self):
+        name = 'rpc_task_finish_show_monster'
+        self.assertIn(name, imp_tasks.ROUTES)
+        method = imp_tasks.ROUTES[name]
+        self.assertEqual((method.arity, method.requires), ((1,), 'catalog'))
+        player, mobs = self.wave(15238)
+        entity = self.world.app.entity('Avatar', new_id())
+        props = Properties(entity.guid, CATALOG, LIVE_VERSION, {'tasks_data': {self.tid: self.task}})
+        player.actor.properties = props
+        player.pending, player.lock = False, asyncio.Lock()
+        session, app = player.session, self.world.app
+        session.app, session.entity, session.state, session.log = app, entity, 'IN_GAME', Mock()
+        app.world, app.gaps, app.db = self.world, Mock(), AsyncMock()
+        self.world.players = {entity.guid: player}
+        self.world.flush_owner = AsyncMock()
+
+        async def commit(owner, operation, apply):
+            self.assertTrue(owner.lock.locked())
+            with props.edit() as draft:
+                return apply(draft)
+
+        self.world.change_locked = commit
+        tid = self.tid.encode()
+
+        async def exercise():
+            await method.handler(session, name, (new_id().hex().encode(),))
+            player.actor.body.spaceno = 5
+            await method.handler(session, name, (tid,))
+            player.actor.body.spaceno = 74
+            members, player.view.members = player.view.members, {}
+            await method.handler(session, name, (tid,))
+            self.assertEqual(props.revision, 0)
+            player.view.members = members
+            await method.handler(session, name, (tid,))
+            await method.handler(session, name, (tid,))
+
+        asyncio.run(exercise())
+        self.assertEqual(props.revision, 1)
+        app.db.delivered.assert_awaited_once()
+        self.world.flush_owner.assert_awaited_once()
+        self.assertNotIn('tasks_data', props.snapshot(View.OBSERVER))
+        for view in (View.OWNER, View.STORE):
+            item = props.snapshot_root('tasks_data', view)[self.tid]
+            self.assertEqual(item, dict(self.task, finish_monster_show=True))
+        row = self.tw.get('tasks', 15238)
+        rules.validate(self.tw, item, row)
+        self.assertEqual(list(rules.missing(self.tw, row, item)), [rules.KILLS])
+        self.assertEqual(set(mobs), set(row['kill_special_monsters_no']))
 
     def test_15256_multi_hit_geometry_at_android_navigation_stop(self):
         owner, mobs = self.wave(15256)
