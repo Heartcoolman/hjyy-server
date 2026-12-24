@@ -630,16 +630,16 @@ class DungeonCoop(OfflineTest):
         keys = [row['idempotency_key'] for row in mail_after_retry]
         self.assertEqual(keys.count(f'dungeon:{inst.space_id.hex()}:{char_hex}:clear'), 1)
 
-        # Exit and enter a fresh 2040 instance: Boss 1 reward count becomes 1, still below daily limit 2.
-        # Verify weekly boss 2041 limit = 1 -> second kill sends rpc_instance_boss_reward_full.
-        # Verify apply_back_to_fuben_space re-enters the still-live instance before exiting.
+        # Wait for this client's actual teleport before acknowledging the new
+        # position. The server changes spaceno before the client sees the move.
         tp_before = len(leader.teleports)
         await leader.call('apply_exit_from_team_dungeon')
-        await leader.wait_for(lambda: lp.actor.body.spaceno != 2040, desc='exit 2040')
+        await leader.wait_for(lambda: len(leader.teleports) > tp_before and leader.teleports[-1][0] != 2040,
+                              desc='exit 2040')
         await leader.confirm_arrival()
         tp_before = len(leader.teleports)
         await leader.call('apply_enter_space', 2041, b'', {})
-        await leader.wait_for(lambda: len(leader.teleports) > tp_before or leader.has_rpc('rpc_enter_space_back'),
+        await leader.wait_for(lambda: len(leader.teleports) > tp_before and leader.teleports[-1][0] == 2041,
                               desc='enter 2041')
         await leader.confirm_arrival()
         inst2 = self.mgr.instance_for_player(lp)
