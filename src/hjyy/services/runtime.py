@@ -20,7 +20,8 @@ from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
 from . import gifts
-from . import chapter, guild, guild_sit, lunjian, lunjian_battle, piaomiaolu_instance, zongmen
+from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
+               zongmen)
 from hjyy.sync.live import P4_MODULES
 from hjyy.sync import daily, lunjian as duel_props
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
@@ -346,6 +347,7 @@ class World:
                         else:
                             module.initialize(data, tw)
                     guild.update_membership(data, membership)
+                    guild_sit.refresh_day(data, tw, time.time())
                     duel_props.clear_stale_match(data)
                     lunjian.refresh_day(data[duel_props.ROOT], tw, time.time())
                     growth.initialize(data, tw)
@@ -673,6 +675,7 @@ class World:
                 growth.recalculate(state, self.tw)
                 recovery.cancel_on_death(state, self.tw)
                 task_receiver.refresh(state, self.tw)
+                guild_tasks.refresh_materials(state)
             validate_live(state, player.actor.properties.schema)
             self._validate_inventory(state, player.session)
             return result

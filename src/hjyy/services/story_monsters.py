@@ -8,6 +8,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.schema import View
 from .battle_math import monster_attrs
+from . import cycled_tasks
 from .chapter import DOING, FINISHED, TASKS, instances
 from .monsters import MonsterPoint, Stationary, _attack
 from .tables import TableError, position, positive
@@ -63,7 +64,7 @@ def _placements(row, number):
     return _entries(row, number)
 
 
-def _eligible(actor, number, row):
+def _eligible(actor, number, row, tid=None):
     scene = actor.body.spaceno
     world_scene = row.get('special_monsters_world')
     pu = row.get('parallel_universes')
@@ -71,8 +72,9 @@ def _eligible(actor, number, row):
             or not row.get('kill_special_monsters_no') or not row.get('special_monsters_no')):
         return False
     if row.get('task_type') == 3:
-        # Only an owned school ring with actual placements and lifetimes.
-        return (not pu and actor.body.school in row.get('school_no', ())
+        # Only an owned school or guild ring with actual placements and lifetimes.
+        return (not pu and (tid == str(cycled_tasks.GUILD_LOOP)
+                            or actor.body.school in row.get('school_no', ()))
                 and actor.body.level >= row.get('open_level', 1)
                 and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))
     if pu is not None and pu != scene or row.get('task_type') != 1:
@@ -180,7 +182,7 @@ def reconcile(world, player):
         if task['state'] != DOING or task.get('ID') != tid:
             continue
         row = world.tw.get('tasks', task['No'])
-        if not _eligible(actor, task['No'], row):
+        if not _eligible(actor, task['No'], row, tid):
             continue
         progress = task.get('kill_special_monsters_num', {})
         quotas = quotas_of(row)

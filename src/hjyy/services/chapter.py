@@ -11,7 +11,7 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
 from . import (adventure, chapter_rules as rules, island_story as island,
                story_engine, task_materials, task_receiver as side)
-from . import cycled_tasks, zongmen_tasks
+from . import cycled_tasks, guild_tasks, zongmen_tasks
 from .movement import MoveError, movement_delivery
 from .tables import TableError, position, positive
 
@@ -419,9 +419,11 @@ def material_updates(props, delivery):
     before = props.previous_root(delivery, TASKS) or {}
     for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
         key = 'normal_stuffs_num'
-        if (tid in before and item['No'] == side.NUMBER and item['state'] == DOING
-                and not item.get(side.HANDED) and before[tid].get(key) != item.get(key)):
-            yield tid, {'task_no': side.NUMBER}, MODIFY, [key]
+        if (tid in before and before[tid].get('No') == item['No']
+                and (item['No'] == side.NUMBER or tid == str(cycled_tasks.GUILD_LOOP))
+                and item['state'] == DOING and not item.get(side.HANDED)
+                and before[tid].get(key) != item.get(key)):
+            yield tid, {'task_no': item['No']}, MODIFY, [key]
 
 
 def completed_updates(props, delivery, remaining):
@@ -1090,7 +1092,7 @@ def valid_answer_percent(percent):
     return type(percent) in (int, float) and 0 <= percent <= 1
 
 
-async def _cycle_request(world, player, name, tid, item):
+async def _cycle_request(world, player, name, tid, item, stuffs=None):
     """TaskService:501 and master_task:135. Never finish an unverified objective."""
     session, body, tw = player.session, player.actor.body, world.tw
     now = time.time()
@@ -1100,10 +1102,10 @@ async def _cycle_request(world, player, name, tid, item):
     number = item['No'] if item else None
     if not item and name != 'fetch_task':
         return 'no_owner_task'
-    if tid == str(cycled_tasks.GUILD_LOOP) and name != 'abandon_task':
-        # 7004 also references time-limited and buff-specific pools.
-        # Do not clear the task or credit liveness before these are understood.
-        return 'unverified_guild_ring_reward'
+    guild_ring = tid == str(cycled_tasks.GUILD_LOOP)
+    extra_commit = None
+    if guild_ring and name in guild_tasks.OBJECTIVES:
+        return await guild_tasks.objective(world, player, name, tid, item, stuffs)
     if item and name == 'try_transfer_to_task_inst':
         row = tw.get('tasks', number)
         dest = row.get('task_npc_world') or row.get('event_npc_world') or row.get('target_space')
@@ -1130,30 +1132,53 @@ async def _cycle_request(world, player, name, tid, item):
             return b'cycle_abandon'
     elif name == 'finish_task':
         row = tw.get('tasks', number)
-        if not cycle_ready(tw, item, row, body):
+        ready = guild_tasks.ring_ready if guild_ring else cycle_ready
+        if not ready(tw, item, row, body):
             return await _failure(session, name, tid, number, STATE_ERROR)
         follow = row.get('post_task', ())
         if follow and (len(follow) != 1 or not _cycle_follow(tw, row, follow[0])):
             return 'unsupported_cycle_successor'
+        pay = None
+        if guild_ring:
+            try:
+                reward = await guild_tasks.ring_reward(world, player, row)
+                if reward is None:
+                    await _failure(session, name, tid, number, STATE_ERROR)
+                    return 'not_in_guild'
+                pay, extra_commit = reward
+                pay(props.snapshot(View.STORE))  # A full bag refuses before any write.
+            except FieldError:
+                await _failure(session, name, tid, number, task_materials.REWARD)
+                return 'reward_capacity'
+            except (cycled_tasks.Unsupported, TableError) as exc:
+                return str(exc)
 
         def change(state):
             entry = state['cycled_tasks_data'][tid]
             if not cycled_tasks._valid_entry(state, tw, tid, now):
                 raise cycled_tasks.Unsupported('stale_cycle')
+            if pay:
+                pay(state)
             if follow:
                 entry['ring_task_no'] = follow[0]
                 del state[TASKS][tid]
                 start_cycle(state, tid, follow[0])
+                if guild_ring:
+                    entry['chain_task'] = follow[0]
+                    guild_tasks.prepare_ring(state, tw, tid, session.char.id)
                 return b'cycle_next'
             closed = cycled_tasks.finish_task(state, tw, tid, number, now)
             if closed is None:
                 raise cycled_tasks.Unsupported('stale_cycle')
+            if guild_ring:
+                entry['chain_task'] = 0
             _remove_cycle(state, tid)
             return b'cycle_round' if closed else b'cycle_finish'
     else:
         return 'unsupported_cycle_request'
     try:
-        receipt = await world.change_locked(player, uuid4().hex, change)
+        receipt = await world.change_locked(player, uuid4().hex, change,
+                                            extra_commit=extra_commit)
     except cycled_tasks.Unsupported as exc:
         return str(exc)
     async with movement_delivery(session):
@@ -1255,7 +1280,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     props = player.actor.properties
     item = props.snapshot_root(TASKS, View.OWNER).get(tid) if tid else None
     if tid and len(tid) <= 3 and props.has_root('cycled_tasks_data'):
-        return await _cycle_request(world, player, name, tid, item)
+        return await _cycle_request(world, player, name, tid, item, stuffs)
     if not item:
         return 'no_owner_task'
     number = item['No']

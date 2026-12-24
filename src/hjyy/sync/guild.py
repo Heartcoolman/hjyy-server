@@ -16,6 +16,12 @@ tables in ``hjyy.storage.guild``; the database is authoritative.
 
 ``base`` currencies (player_base.py, OWN_CLIENT|PERSISTENT, default 0) are
 listed in BASE_FIELDS for main control to merge into the live ``base`` rule.
+black_coin is money_consts MONEY2ATTR_NAME[TYPE_BLACK_COIN].
+
+guild_sit_rewards is {rewards id: times paid today}; guild_practice_handler
+reads int(key) and multiplies each rewards row by the count. update_time is
+PERSISTENT only; avatar/guild.py update_richang_property clears the counts when
+its game day changes. TASK_FIELDS: avatar/tasks.Task.has_talk_with_other_npc.
 """
 from .avatar import KEEP, PRIVATE
 from .schema import Rule
@@ -32,7 +38,8 @@ NEW_ATTRS = ('ATK_MIN_P_M', 'ATK_MAX_P_M', 'PRO_ATK_A', 'PRO_ATK_B', 'PRO_ATK_C'
              'PRO_ATK_D', 'PRO_ATK_E')
 
 BASE_FIELDS = {name: Rule(int, _OWNER) for name in (
-    'guild_dkp', 'guild_building_score', 'freeze_guild_dkp')}
+    'guild_dkp', 'guild_building_score', 'freeze_guild_dkp', 'black_coin')}
+TASK_FIELDS = {'has_talk_with_other_npc': Rule(bool, _OWNER)}
 
 
 def _int():
@@ -63,6 +70,8 @@ GUILD = Rule(dict, _OWNER, children={
         **{name: Rule(int, _OWNER) for name in NEW_ATTRS}}),
     'guild_sit': Rule(dict, PRIVATE, children={
         'sit': Rule(list, PRIVATE, item=Rule(int, PRIVATE))}),
+    'guild_sit_rewards': Rule(dict, _OWNER, keys=(str,), item=_int()),
+    'update_time': Rule(int, KEEP),
 })
 
 ROOTS = {ROOT: GUILD}
@@ -73,7 +82,8 @@ def blank():
             'gid_title': -1, 'gid_mem_list': [], 'leader_id': b'', 'req_info': {},
             'guild_join_time': 0, 'guild_quit_time': 0, 'enable_invite': True,
             'guild_skill_level': {}, 'guild_skill_init_skills_time': 0,
-            'guild_attr_add': {}, 'guild_sit': {'sit': []}}
+            'guild_attr_add': {}, 'guild_sit': {'sit': []}, 'guild_sit_rewards': {},
+            'update_time': 0}
 
 
 def initialize(data, tw):

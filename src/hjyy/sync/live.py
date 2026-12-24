@@ -217,7 +217,8 @@ P4_MODULES = (daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
 P4_ROOTS = {key: rule for module in P4_MODULES for key, rule in module.ROOTS.items()}
 _TASKS = LIVE.children['tasks_data']
 _TASK_ITEM = replace(_TASKS.item, children={
-    **_TASKS.item.children, **zongmen.TASK_FIELDS, 'cycle_number': Rule(int, PRIVATE | KEEP),
+    **_TASKS.item.children, **zongmen.TASK_FIELDS, **guild.TASK_FIELDS,
+    'cycle_number': Rule(int, PRIVATE | KEEP),
 })
 CATALOG = replace(LIVE, children={
     **LIVE.children,

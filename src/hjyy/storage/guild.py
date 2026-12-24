@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS guild_departures (
     pid BLOB PRIMARY KEY CHECK(length(pid) = 12),
     quit_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS guild_assets (
+    gid BLOB PRIMARY KEY REFERENCES guilds(gid) ON DELETE CASCADE,
+    found INTEGER NOT NULL DEFAULT 0 CHECK(found >= 0),
+    prosperity INTEGER NOT NULL DEFAULT 0 CHECK(prosperity >= 0),
+    xiulian_score INTEGER NOT NULL DEFAULT 0 CHECK(xiulian_score >= 0)
+);
 '''
 
 GUILD_COLUMNS = ('gid', 'hostnum', 'seq', 'name', 'intro', 'gid_force', 'level',
@@ -112,8 +118,25 @@ def insert_guild(db, record):
 
 
 def delete_guild(db, gid):
-    for table in ('guild_members', 'guild_applications', 'guild_invites', 'guilds'):
+    for table in ('guild_members', 'guild_applications', 'guild_invites', 'guild_assets',
+                  'guilds'):
         db.execute(f'DELETE FROM {table} WHERE gid=?', (gid,))
+
+
+def assets(db, gid):
+    """(found 帮派资金, prosperity 繁荣度, xiulian_score 修炼值)."""
+    row = db.execute('SELECT found,prosperity,xiulian_score FROM guild_assets WHERE gid=?',
+                     (gid,)).fetchone()
+    return (0, 0, 0) if row is None else (row[0], row[1], row[2])
+
+
+def add_assets(db, gid, found, prosperity, score, limit):
+    """add_found: a treasury above the limit gains nothing, else it stops at it."""
+    old = assets(db, gid)
+    db.execute('INSERT OR REPLACE INTO guild_assets(gid,found,prosperity,xiulian_score) '
+               'VALUES(?,?,?,?)',
+               (gid, old[0] if old[0] > limit else min(limit, old[0] + found),
+                old[1] + prosperity, old[2] + score))
 
 
 def force_counts(db, hostnum):
