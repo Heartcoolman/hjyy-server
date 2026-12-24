@@ -1,4 +1,7 @@
-"""TW 63.1.1.79 sign-in RPCs. server-only draft.
+"""TW 63.1.1.79 sign-in RPCs.
+
+Android verified: signin_signin (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Evidence: rpc.tsv C2S signin_signin(), signin_retroactive(), signin_week_reward(),
 signin_login_reward(day); sign_service.py:142 reads signin_do_event(data) with

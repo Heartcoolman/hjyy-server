@@ -1,4 +1,7 @@
-"""Private one player scenes for 江湖缥缈录 (TW 63.1.1.79, server-only draft).
+"""Private one player scenes for 江湖缥缈录 (TW 63.1.1.79).
+
+Android verified: scholar dialogue and entry into 7103 (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Evidence, TW archive only:
 - scene_info 7001/7002/7102/7103: space_type 20, duration 600, no team needed, entrance

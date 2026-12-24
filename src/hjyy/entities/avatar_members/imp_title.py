@@ -1,4 +1,7 @@
-"""TW title requests (TagService, imp_title.py). server-only draft."""
+"""TW title requests (TagService, imp_title.py).
+
+Android verified: equip, unequip and title_add_equip_buff (docs/wave_android.md).
+Other paths remain server-only draft."""
 import time
 from uuid import uuid4
 

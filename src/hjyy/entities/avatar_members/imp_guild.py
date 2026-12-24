@@ -1,4 +1,7 @@
-"""帮派 membership, skill and task routes. server-only draft.
+"""帮派 membership, skill and task routes.
+
+Android verified: force counts and guild list (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Signatures follow guild_service.py:415, which forwards positional and keyword
 arguments unchanged. Every *_back reply is (e_c, back_rpc, info) with back_rpc

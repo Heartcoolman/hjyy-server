@@ -1,4 +1,7 @@
-"""江湖缥缈录 C2S handlers (TW 63.1.1.79, server-only draft).
+"""江湖缥缈录 C2S handlers (TW 63.1.1.79).
+
+Android verified: get_ins and add_ins for stage 100 (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Client evidence: service/piaomiaolu/piaomiaolu_service.py, all server calls with
 positional arguments only; only piaomiaolu_add_ins has one (ins_idx, :33).

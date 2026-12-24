@@ -1,6 +1,9 @@
-"""江湖缥缈录 chapter 1, solo challenge (TW 63.1.1.79, server-only draft).
+"""江湖缥缈录 chapter 1, solo challenge (TW 63.1.1.79).
 
-Nothing here has been run on a TW client. Evidence, TW archive 63.1.1.79 only:
+Android verified: list and acceptance of task 9008 (docs/wave_android.md).
+Other paths remain server-only draft.
+
+Evidence from the TW archive 63.1.1.79:
 
 Client (hexm/client, hexm/common)
 - service/piaomiaolu/piaomiaolu_service.py: C2S piaomiaolu_get_ins(),

@@ -1,4 +1,7 @@
-"""TW 63.1.1.79 daily sign-in, retroactive sign-in and weekly rewards. server-only draft.
+"""TW 63.1.1.79 daily sign-in, retroactive sign-in and weekly rewards.
+
+Android verified: daily sign-in (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Client contract (direct evidence)
 - client/service/signin/sign_service.py: :75 signin_signin(), :81

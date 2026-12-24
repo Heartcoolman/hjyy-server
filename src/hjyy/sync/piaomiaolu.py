@@ -1,4 +1,7 @@
-"""Owner property root for 江湖缥缈录 (TW 63.1.1.79, server-only draft).
+"""Owner property root for 江湖缥缈录 (TW 63.1.1.79).
+
+Android verified: list and first task pointer (docs/wave_android.md).
+Other paths remain server-only draft.
 
 ``hexm/common/property_define/avatar/piaomiaolu.py`` PiaomiaoluProp: the root and
 all eleven fields are OWN_CLIENT|PERSISTENT (mask 10) with these defaults. The

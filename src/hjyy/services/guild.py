@@ -1,4 +1,7 @@
-"""TW guild core: force count, list, create, leave and disband. server-only draft.
+"""TW guild core: force count, list, create, leave and disband.
+
+Android verified: force counts and guild list (docs/wave_android.md).
+Other paths remain server-only draft.
 
 Tables (63.1.1.79):
 * gameplay_opening_rule[3].level = 10 gates create and join
