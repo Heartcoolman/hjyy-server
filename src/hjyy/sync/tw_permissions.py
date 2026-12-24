@@ -42,7 +42,7 @@ _GROUPS = {
     'lunjian': ('avatar/lunjian.LunjianProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
-_LOCAL = {'wardrobe', 'world_chat_ready_ms'}
+_LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
 
 @cache
@@ -78,7 +78,7 @@ def verify_permissions(schema):
     peer = doc['root_entities']['other_avatar']['properties']
     for key, rule in schema.children.items():
         if key in _LOCAL:
-            if rule.allows(View.OBSERVER) or key == 'world_chat_ready_ms' and rule.allows(View.OWNER):
+            if rule.allows(View.OBSERVER) or key in ('world_chat_ready_ms', 'trial_charge_ts') and rule.allows(View.OWNER):
                 raise TableError(key, reason='local_field')
             continue
         if not rule.allows(View.OWNER):

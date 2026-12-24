@@ -223,6 +223,7 @@ CATALOG = replace(LIVE, children={
     **LIVE.children,
     **P4_ROOTS,
     **gifts.ROOTS,
+    'trial_charge_ts': Rule(int, SERVER | KEEP),
     'base': replace(LIVE.children['base'], children={
         **LIVE.children['base'].children, **guild.BASE_FIELDS}),
     'tasks_data': replace(_TASKS, item=_TASK_ITEM,
@@ -392,6 +393,7 @@ def validate_live(data, schema=LIVE):
     for field in schema.children:
         if field not in data and field not in (
                 'npcshop_data', 'chamber_data', 'jump', 'wardrobe', 'task_stuffs_data', 'world_chat_ready_ms',
+                'trial_charge_ts',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team', 'title',
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
                 'secret_book', 'secret_book_stuffs_data', 'move_data',

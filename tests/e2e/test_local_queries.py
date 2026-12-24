@@ -33,6 +33,7 @@ class LocalQueries(WorldCase):
                 ('rpc_yigui_fetch_friend_event', (), 'rpc_yigui_fetch_friend_event_back', [0, []]),
                 ('radio_attention_fetch_rooms', (), 'radio_attention_fetch_rooms_back', [0, []]),
                 ('radio_get_room_info', (), 'radio_rpc_event', [110280, dict(event=20, data={})]),
+                ('rpc_get_privateparam', (b'h42hmt.60yuanbao',), 'rpc_charge', [b'privateparam', 259180, {}]),
                 ('rpc_get_privateparam', (b'',), 'rpc_charge', [b'privateparam', 259180, {}]),
                 ('world_event_query_curr_stage_progress', (), 'rpc_world_event_query_curr_stage_progress', [0, {}]),
                 ('big_home_get_lottery_status', (), 'home2022_do_event', [2038, 0, dict(estate_id=b'')]),

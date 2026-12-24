@@ -66,8 +66,8 @@ async def local(session, name, args):
     elif name == 'radio_get_room_info':
         await session.reply('radio_rpc_event', 110280, dict(event=20, data={}))
     elif name == 'rpc_get_privateparam':
-        # Never request an order or return a payment token.
-        await session.reply('rpc_charge', 'privateparam', 259180, {})
+        from hjyy.services.trial_charge import purchase
+        await purchase(session, args[0])
     elif name == 'rpc_yigui_fetch_friend_event':
         await session.reply('rpc_yigui_fetch_friend_event_back', 0, [])
     elif name == 'mentor_pull_recruitment':

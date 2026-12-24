@@ -14,6 +14,36 @@ class JinlingTrial(ChapterCase):
         self.config = replace(self.config, spaceno=7, runtime=self.root / 'catalog-fresh-1234abcd',
                               jinling_trial=True, auto_chapter=True, catalog_items=True)
 
+    async def test_local_yuanbao_packs_sync_once_and_persist(self):
+        from unittest.mock import patch
+        await self.start()
+        async with self.client() as c:
+            await self.enter(c)
+            old = c.properties['base'].get('diamond', 0)
+            amount = old
+            for i, (pack, bonus) in enumerate(((60, 4), (300, 26), (900, 80), (1780, 168),
+                                              (2980, 288), (5980, 588))):
+                pid = f'h42hmt.{pack}yuanbao'.encode()
+                with patch('hjyy.services.trial_charge.clock', return_value=1000 + i * 4):
+                    info = await self.request(c, 'rpc_get_privateparam', pid)
+                    self.assertEqual(info['rpc_charge'], [b'charge', 0, {'product_id': pid}])
+                    amount += pack + bonus
+                    self.assertEqual(c.properties['base']['diamond'], amount)
+                    again = await self.request(c, 'rpc_get_privateparam', pid)
+                    self.assertNotEqual(again['rpc_charge'][1], 0)
+                    self.assertEqual(c.properties['base']['diamond'], amount)
+            self.assertNotIn('trial_charge_ts', c.properties)
+        await self.wait_empty()
+        async with self.client() as c:
+            await self.enter(c)
+            with patch('hjyy.services.trial_charge.clock', return_value=1021):
+                info = await self.request(c, 'rpc_get_privateparam', b'h42hmt.5980yuanbao')
+                self.assertNotEqual(info['rpc_charge'][1], 0)
+            for pid in (b'h42hmt.yueka', b'h42hmt.60yuanbao_gift', b'h42hmt.600000yuanbao', b'\xff', 60):
+                info = await self.request(c, 'rpc_get_privateparam', pid)
+                self.assertEqual(info['rpc_charge'], [b'privateparam', 259180, {}])
+            self.assertEqual(c.properties['base']['diamond'], amount)
+
     async def test_create_first_goal_and_resume(self):
         await self.start()
         async with self.client() as c:
