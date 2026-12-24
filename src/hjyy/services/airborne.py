@@ -67,6 +67,7 @@ class Airborne:
     _stable: bool = False
     _guard_until: float = 0.0
     _standing_arc: _StandingArc | None = None
+    _drop_return: bool = False
 
     @property
     def active(self):
@@ -87,11 +88,20 @@ class Airborne:
         pos = self._flight.position
         self._standing_arc = _StandingArc(pos, pos[1], pos[1], now)
 
+    def confirm_drop(self):
+        # Only a validated landing combo within this flight may arm the return.
+        self._drop_return = self.active and self._lifted and self._ended
+
     def check(self, player, xyz, now):
         """Reject stale heights and bound any return to the saved ground."""
         if (not self.active and not player.pending and now < self._guard_until
                 and not _near_ground(player.actor.body.position, xyz)):
             raise MoveError('stale_airborne_position')
+        if (self._drop_return and self.on_land and not player.pending and now < self.deadline
+                and player.actor.body is self._flight and xyz[::2] == self._flight.position[::2]
+                and abs(xyz[1] - self._ground.position[1]) <= STABLE_HEIGHT
+                and xyz[1] < self._flight.position[1]):
+            return player.travel.limits.burst
         arc = self._standing_arc
         if (arc and self._lifted and not player.pending and now < self.deadline
                 and player.actor.body is self._flight and xyz[::2] == arc.start[::2]
@@ -126,6 +136,7 @@ class Airborne:
             self._last_y = None
             self._stable = False
             return False
+        self._drop_return = False
         self._stable = self._last_y is not None and abs(pos[1] - self._last_y) <= STABLE_HEIGHT
         self._last_y = pos[1]
         return self._settle(player, now)
@@ -147,6 +158,7 @@ class Airborne:
         player.actor.body = self._ground
         self._ground = self._flight = None
         self._standing_arc = None
+        self._drop_return = False
         self.deadline = 0.0
         self.on_land = True
         self.speed_limit = None

@@ -24,6 +24,32 @@ class AirborneTests(unittest.IsolatedAsyncioTestCase):
         self.actor.body.position, self.actor.body.yaw = (x, y, 1.), 1.75
         return self.air.observe(self.player, when)
 
+    def test_drop_final_sample_after_ground_notice_is_vertical_and_single_use(self):
+        # Reproduce the observed 67.525 -> 62.647 m descent relative to takeoff.
+        air, p = self.air, self.player
+        air.begin(p, 1)
+        air.on_land = False
+        self.sample(1.3, 3., 2. + 4.878)
+        air.land(p, 1.4)
+        ground = self.home.position
+        self.assertEqual(air.check(p, ground, 1.5), 0.)
+        air.confirm_drop()
+        self.assertEqual(air.check(p, ground, 1.5), 0.)
+        air.on_land = True
+        for pos in ((3.1, 2., 1.), (3., 1.7, 1.), (3., 3., 1.)):
+            self.assertEqual(air.check(p, pos, 1.5), 0.)
+        self.assertEqual(air.check(p, ground, air.deadline), 0.)
+        extra = air.check(p, ground, 1.5)
+        old = self.actor.body.position
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            p.travel.check(old, ground, 0., 0., 1.5)
+        p.travel.check(old, ground, 0., 0., 1.5, vertical_return=extra)
+        self.assertEqual(p.travel.remaining, 0.)
+        self.assertFalse(self.sample(1.5, 3., 2.))
+        self.assertEqual(air.check(p, (3., 1.99, 1.), 1.55), 0.)
+        self.assertTrue(self.sample(1.6, 3., 2.))
+        self.assertIs(self.actor.body, self.home)
+
     def test_vertical_return_stays_ground_bound_and_cannot_fund_horizontal_motion(self):
         travel = self.player.travel
 

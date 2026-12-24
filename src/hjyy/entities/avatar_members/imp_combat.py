@@ -115,6 +115,8 @@ async def combat(session, name, args):
             elif reason:
                 await session.reply('rpc_combat_skill_begin_error', {})
             else:
+                if state.cast.row.get('mode') == 'drop' and state.cast.main != args[0][8]:
+                    player.air.confirm_drop()
                 session.log('protocol', event='skill_begin', skill=args[0][8], effects=sorted(state.effects))
         if reason:
             _rejected_cue(session, state, name, args, reason)
