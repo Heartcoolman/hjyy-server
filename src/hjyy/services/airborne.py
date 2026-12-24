@@ -28,14 +28,22 @@ class _FastThird:
     start: float
     origin: tuple
     yaw: float
+    ended: float | None = None
 
-    def covers(self, travel, old, xyz, now, available, burst):
-        # Peak +Z only. Keep the existing packet burst, slope and lateral checks.
+    def covers(self, travel, old, xyz, now, available):
+        # Use the ordinary burst duration only along this animation's +Z axis.
+        if self.ended is not None:
+            # A delayed last sample must predate the first plunge update.
+            if travel.updated >= self.ended or xyz[1] < old[1] or now - self.ended > 0.686829:
+                return False
+            now = self.ended
         if not 0 <= now - self.start <= 2.467 or not 0 <= xyz[1] - self.origin[1] <= 10.185002:
             return False
         dx, dy, dz = (b - a for a, b in zip(old, xyz))
         sx, sz = math.sin(self.yaw), math.cos(self.yaw)
-        budget = min(burst, travel.remaining + 50.545479 * max(0, now - travel.updated))
+        peak = 50.545479
+        budget = min(peak * travel.limits.burst / travel.limits.max_speed,
+                     travel.remaining + peak * max(0, now - travel.updated))
         return (dx * sx + dz * sz > 0 and math.hypot(dx, dz) <= budget
                 and math.hypot(dx * sz - dz * sx, dy) <= available
                 and math.dist(self.origin[::2], xyz[::2]) <= 57.552002)
@@ -130,13 +138,17 @@ class Airborne:
         self._fast_third = (_FastThird(now, self._flight.position, self._flight.yaw)
                             if active else None)
 
-    def covers_motion(self, player, xyz, now, available, burst):
+    def covers_motion(self, player, xyz, now, available):
         if (not self.active or not self._lifted or player.pending or now >= self.deadline
                 or player.actor.body is not self._flight or self._flight.school != 4):
             return False
         old, ground = self._flight.position, self._ground.position
-        if (self._fast_third and not self._ended and not self.on_land
-                and self._fast_third.covers(player.travel, old, xyz, now, available, burst)):
+        cast = getattr(player.combat, 'cast', None)
+        plunging = (self._ended and self._fast_third and not self.on_land
+                    and cast and cast.epoch == player.view.epoch
+                    and cast.main == 4101 and cast.row['id'] == 4101)
+        if (self._fast_third and not self.on_land and (not self._ended or plunging)
+                and self._fast_third.covers(player.travel, old, xyz, now, available)):
             return True
         # Do not spend descent distance on horizontal travel. A delayed
         # confirmation may include the entire remaining height in one packet.
@@ -144,11 +156,7 @@ class Airborne:
             return False
         if self._drop_return and self.on_land:
             return _near_ground(ground, xyz)
-        cast = getattr(player.combat, 'cast', None)
-        return bool(self._ended and self._fast_third and not self.on_land
-                    and cast and cast.epoch == player.view.epoch
-                    and cast.main == 4101 and cast.row['id'] == 4101
-                    and xyz[1] >= ground[1])
+        return bool(plunging and xyz[1] >= ground[1])
 
     def confirm_drop(self):
         # Only a validated landing combo within this flight may arm the return.
@@ -179,6 +187,8 @@ class Airborne:
             # A complete action with no displacement never promotes a new pose.
             self._restore(player, now)
             return True
+        if self._fast_third and not self._ended:
+            self._fast_third.ended = now
         self._ended = True
         self._land_cue = land_cue
         return self._settle(player, now)

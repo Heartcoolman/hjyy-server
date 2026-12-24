@@ -157,7 +157,7 @@ class Travel:
             returning = (old[::2] == xyz[::2] and xyz[1] < old[1]
                          and distance <= available + min(vertical_return, self.limits.burst))
             rolling = roll and roll.covers(old, xyz, yaw, now, elapsed, burst, available)
-            airborne = player and player.air.covers_motion(player, xyz, now, available, burst)
+            airborne = player and player.air.covers_motion(player, xyz, now, available)
             if arrival_yaw is not None or not (returning or rolling or airborne):
                 raise MoveError('distance_limit')
         if roll and old[::2] != xyz[::2]:
