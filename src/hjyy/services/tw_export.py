@@ -66,6 +66,7 @@ P4_SCHOOL = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-school'
 P4_RANK = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-rank'
 P4_LUNJIAN = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-lunjian'
 P5_TRANSPORT = ROOT / 'runtime/HJYY-Dev/tw-typed-p5-transport'
+P5_XINGDANG = ROOT / 'runtime/HJYY-Dev/tw-typed-p5-xingdang'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -95,9 +96,9 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P3_BOSS: 5, P3_STORY_WORLD: 44, P3_EQUIP_OPS: 2, P3_TITLE: 4,
                P4_ZONGMEN: 45, P4_DAILY: 20, P4_BINDINGS: 1, P4_GUILD: 44, P4_FORCES: 2, P4_SCHOOL: 1,
                P4_PIAOMIAOLU: 26, P4_RANK: 5, P4_LUNJIAN: 17,
-               P5_TRANSPORT: 47}
+               P5_TRANSPORT: 47, P5_XINGDANG: 7}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
-                  P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT}
+                  P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',)}

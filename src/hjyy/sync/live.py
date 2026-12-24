@@ -7,7 +7,7 @@ from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from . import title as title_sync
-from . import daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen
+from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Flag, Rule, View
@@ -211,7 +211,7 @@ def default_instance_data():
 
 # avatar/tasks.Task.cycle_number is persistent and visible only to the owner.
 # CycledTask uses the decimal loop id, other task instances use the 24-digit key.
-P4_MODULES = (daily, guild, lunjian, piaomiaolu, xiuwei_rank, zongmen)
+P4_MODULES = (daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
 P4_ROOTS = {key: rule for module in P4_MODULES for key, rule in module.ROOTS.items()}
 _TASKS = LIVE.children['tasks_data']
 _TASK_ITEM = replace(_TASKS.item, children={

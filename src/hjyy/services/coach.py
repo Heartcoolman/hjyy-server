@@ -12,8 +12,8 @@ Client evidence:
   is_actived, is_loaded. scene_info.space_type 0 is an open-world map.
 
 Server policy, not archive rules: only travel between open-world maps that both
-have coach rows; a requested position must lie within radius + SLACK of an active
-destination coach. A request without a position lands on scene_info.entrance.
+have coach rows; a position within radius + SLACK of an active destination coach
+is used as given, anything else (or none) lands on scene_info.entrance.
 The server does not require the character to be standing at the origin coach, and
 no fee, cooldown or teammate follow is modelled.
 """
@@ -58,7 +58,9 @@ def landing(tw, spaceno, position):
         if gap <= row['radius'] + SLACK:
             near.append((gap, row))
     if not near:
-        return None
+        # navigate_to_space may name the walk target instead of a coach; land at
+        # the map entrance and let the client keep walking from there.
+        return landing(tw, spaceno, None)
     row = min(near, key=lambda pair: pair[0])[1]
     # Keep the client's point (it stands on the terrain); face the coach.
     cx, _, cz = row['position']

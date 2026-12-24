@@ -4215,6 +4215,71 @@
         "sha256": "d99317b8149b20ec55e0ff79cf59191cc23e27fdaba66ef954d72f4b10cb60f8",
         "file_sha256": "5dfb5d22ccb1202e7ed60fd59e36b7a87b763e37a4cbd6a80902f8a67ad991c2"
       }
+    },
+    "tw-typed-p5-xingdang": {
+      "fuyuan_divine_npc": {
+        "source_ref": "HD/bin_table/index192#46",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 3,
+        "bytes": 467,
+        "sha256": "a18be2ea9802d94ae91e8c91516503050b76d24e5f2f44fa2a5a270dcac36a5b",
+        "file_sha256": "363978ac1f4a45b45ccd681934c202cebb2f20ad0943ecf100d6fbef2cfc4e61"
+      },
+      "fuyuan_divine_price": {
+        "source_ref": "HD/bin_table/index180#8",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 3,
+        "bytes": 929,
+        "sha256": "8c2d021e33fb7742cae4e06dec54bd04d9d1f99ba77291c3b8301ff78b9721a0",
+        "file_sha256": "9b1f0ccc1f98690ab56d19822e8ad65b2246d536d2ed0c578517960426e7b031"
+      },
+      "fuyuan_divine_settings": {
+        "source_ref": "HD/bin_table/index207#54",
+        "key_type": "int",
+        "row_count": 100,
+        "col_count": 15,
+        "bytes": 49213,
+        "sha256": "e7ea3f15db47210f16716079f46d86662c6743b2e25722f8e93d48d9c6630ec4",
+        "file_sha256": "95f40e64a741bd21dbc71d788d08f0d28b06da9bbf692d2133a67b23f52a5e91"
+      },
+      "fuyuan_draw_param": {
+        "source_ref": "HD/bin_table/index161#148",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 10,
+        "bytes": 1233,
+        "sha256": "1fb65e32b2df03a273e98e8b3e17353ea6134ed3f8e15a8214cc4e136c257d21",
+        "file_sha256": "c35aae5014c76c49c0b49f7cfdbd3c590e642ee294bd8187d97ec6323ca88308"
+      },
+      "new_identity_select": {
+        "source_ref": "HD/bin_table/index178#22",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 19,
+        "bytes": 3520,
+        "sha256": "408d06d5317964b2a5d4c12a9c6d24da496e03e016a823cb0e0cd723dccb4af5",
+        "file_sha256": "f0d1af65e42658b1b02851d82d0413b4281f0922050ba86e1ffa1a1bdce1c89e"
+      },
+      "identity_new_choose": {
+        "source_ref": "HD/bin_table/index218#76",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 11,
+        "bytes": 2192,
+        "sha256": "ad93fb3f02733808e3e2ea124d699d802377fb38ccaa228941f918c67696d098",
+        "file_sha256": "b26c9db67a8cddf20df45ad3d6a29c06ccc79e3b57983de20f80de54fa764283"
+      },
+      "spaces.s230018.npc": {
+        "source_ref": "HD/bin_table/index161#6",
+        "key_type": "int",
+        "row_count": 55,
+        "col_count": 6,
+        "bytes": 10449,
+        "sha256": "6f72dd99aed42f9c864de3432868699f190c68ecc18c430f12c1d7138f973913",
+        "file_sha256": "99bc30de6c8494b2c4e20745732dd0d3d26643a6b1ab85a2977888e8b722494b"
+      }
     }
   }
 }

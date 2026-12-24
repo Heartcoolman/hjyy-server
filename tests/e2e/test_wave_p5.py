@@ -1,5 +1,6 @@
 """Wave P5 handlers on temporary, local-only sessions."""
 import math
+import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -53,24 +54,21 @@ class Coach(CoachHelpers):
             for got, want in zip(player.actor.body.position, target):
                 self.assertAlmostEqual(got, want, places=3)
 
-    async def test_coach_refuses_points_away_from_a_coach_and_unknown_maps(self):
+    async def test_coach_refuses_the_current_map(self):
         await self.start()
         async with self.client() as client:
             player = await self.to_jiangnan(client)
-            far = [YUNMENG_COACH[0] + 60, YUNMENG_COACH[1], YUNMENG_COACH[2]]
-            replies = await self.travel(client, 8, far)
-            self.assertEqual(replies['rpc_enter_space_back'], [8, 10400, {}])
-            self.assertEqual(player.actor.body.spaceno, 5)
             # The same map is not a trip.
             replies = await self.travel(client, 5)
             self.assertEqual(replies['rpc_enter_space_back'], [5, 10400, {}])
             self.assertEqual(player.actor.body.spaceno, 5)
 
-    async def test_coach_without_position_lands_on_the_entrance(self):
+    async def test_coach_away_from_a_coach_lands_on_the_entrance(self):
         await self.start()
         async with self.client() as client:
             player = await self.to_jiangnan(client)
-            await self.travel(client, 8)
+            far = [YUNMENG_COACH[0] + 60, YUNMENG_COACH[1], YUNMENG_COACH[2]]
+            await self.travel(client, 8, far)
             entrance = self.world.tw.get('scene_info', 8)['entrance']
             self.assertEqual(player.actor.body.spaceno, 8)
             for got, want in zip(player.actor.body.position, entrance):
@@ -121,10 +119,9 @@ class Entrances(CoachHelpers):
             self.assertIn(2034, self.visible(player))
             self.assertNotIn(406007, self.visible(player))
         from hjyy.services import entrance_npcs
-        for scene, serial, npc, function, param in entrance_npcs.POINTS:
-            point, row = entrance_npcs.verify(self.world.scenes, scene, serial, npc, function, param)
-            self.assertEqual((point['scene'], point['serial'], row['button_1_function']),
-                             (scene, serial, function))
+        for scene, serial, npc, kind, param in entrance_npcs.POINTS:
+            point, row = entrance_npcs.verify(self.world.scenes, scene, serial, npc, kind, param)
+            self.assertEqual((point['scene'], point['serial'], row[kind[0]]), (scene, serial, kind[1]))
 
 
 class EntranceRefusal(WorldCase):
@@ -135,4 +132,119 @@ class EntranceRefusal(WorldCase):
         from hjyy.services import entrance_npcs
         from hjyy.services.tables import TableError
         with self.assertRaises(TableError):
-            entrance_npcs.verify(self.world.scenes, 8, 2, 2034, 300, 9)
+            entrance_npcs.verify(self.world.scenes, 8, 2, 2034, entrance_npcs.LESSON, (9,))
+
+
+class Xingdang(CoachHelpers):
+    async def stand_at(self, client, player, xyz):
+        client.xyz = tuple(map(float, xyz))
+        async with player.lock:
+            await self.world.transform_locked(player, client.xyz, 0.0, source='marker')
+        await self.request(client)
+
+    async def money(self, client, player, currency, amount):
+        await Console(self.world, test_balances=True).execute(
+            f'@fixture {currency} {amount}', guid=player.actor.guid)
+        await self.request(client)
+
+    def view(self, player, root):
+        return player.actor.properties.snapshot_root(root, View.OWNER)
+
+    async def test_daily_divination_draws_once_per_teller_and_pays_on_accept(self):
+        await self.start()
+        async with self.client() as client:
+            player = await self.to_jiangnan(client)
+            replies = await self.request(client, 'fuyuan_divine', 18010, 0)
+            self.assertEqual(replies['rpc_fuyuan_divine'], [115006, []])  # not at the teller
+            row = self.world.tw.get('fuyuan_draw_param', 1)
+            where = row['position'][list(row['npc_id']).index(18010)]
+            await self.stand_at(client, player, where)
+            replies = await self.request(client, 'fuyuan_divine', 18010, 0)
+            self.assertEqual(replies['rpc_fuyuan_divine'], [22, []])  # no 铜钱
+            await self.money(client, player, 'gold', 30000)
+            gold = self.view(player, 'base')['gold']
+            replies = await self.request(client, 'fuyuan_divine', 18010, 0)
+            code, [number] = replies['rpc_fuyuan_divine']
+            self.assertEqual(code, 0)
+            self.assertEqual(self.view(player, 'base')['gold'], gold - 10000)
+            self.assertEqual(self.view(player, 'fuyuan_data')['last_divine'], number)
+            self.assertEqual(self.view(player, 'fuyuan_data')['npcs'], {18010: 1})
+            replies = await self.request(client, 'fuyuan_divine', 18010, 0)
+            self.assertEqual(replies['rpc_fuyuan_divine'], [115007, []])
+            exp = self.view(player, 'base').get('exp', 0)
+            replies = await self.request(client, 'fuyuan_divine_accept')
+            self.assertEqual(replies['rpc_fuyuan_divine_accept'], [0, [number]])
+            self.assertEqual(self.view(player, 'fuyuan_data')['today_divine'], number)
+            self.assertGreater(self.view(player, 'base')['exp'], exp)
+            self.assertEqual(self.view(player, 'day_play')['play_liveness'][65], 5)
+            replies = await self.request(client, 'fuyuan_divine_accept')
+            self.assertEqual(replies['rpc_fuyuan_divine_accept'], [115009, []])
+
+    async def test_identity_choice_switch_costs_and_weekly_cooldown(self):
+        await self.start()
+        async with self.client() as client:
+            player = await self.to_jiangnan(client)
+            replies = await self.request(client, 'new_identity_confirm_identity', 2, 0)
+            self.assertEqual(replies['new_identity_do_event'][0], dict(error=0, event=1, data={}))
+            state = self.view(player, 'identity')
+            self.assertEqual((state['new_identity'], state['history_new_identity'],
+                              state['version_two_switch_times'], state['new_identity_change_cd'],
+                              state['new_identity_jingli']), (2, [2], 1, 0, 700))
+            replies = await self.request(client, 'identity_get_all_count')
+            [event] = replies['identity_do_event']
+            self.assertEqual((event['event'], event['errcode']), (8, 1))
+            self.assertEqual(event['data']['count_info'], {1: 0, 2: 1, 3: 0, 4: 0})
+            # A never-tried 行当 costs 2000 银两.
+            replies = await self.request(client, 'new_identity_confirm_identity', 3, 0)
+            self.assertEqual(replies['new_identity_do_event'][0]['error'], 152206)
+            replies = await self.request(client, 'new_identity_confirm_identity', 3, 1)
+            self.assertEqual(replies['new_identity_do_event'][0]['error'], 152207)
+            await self.money(client, player, 'silver', 2500)
+            silver = self.view(player, 'base')['silver']
+            replies = await self.request(client, 'new_identity_confirm_identity', 3, 1)
+            self.assertEqual(replies['new_identity_do_event'][0]['error'], 0)
+            self.assertEqual(self.view(player, 'base')['silver'], silver - 2000)
+            self.assertGreater(self.view(player, 'identity')['new_identity_change_cd'], 0)
+            replies = await self.request(client, 'new_identity_confirm_identity', 2, 2)
+            self.assertEqual(replies['new_identity_do_event'][0]['error'], 152205)
+
+
+class XingdangRules(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from hjyy.services.tw_data import TwData
+        cls.tw = TwData.load()
+
+    def test_return_to_a_tried_identity_needs_the_document_and_cooldown_ends_monday(self):
+        from hjyy.services import new_identity
+        from hjyy.sync.xingdang import initialize
+        data = dict(base=dict(level=30, silver=0), normal_stuffs_data={'capacity': 40})
+        initialize(data, self.tw, now=1_798_000_000)
+        state = data['identity']
+        state.update(new_identity=3, history_new_identity=[2, 3], version_two_switch_times=2)
+        self.assertEqual(new_identity.switch_type(state, 2), 2)
+        self.assertEqual(new_identity.confirm(data, self.tw, 2, 2, 1_798_000_000), 152208)
+        monday = new_identity.next_week(self.tw, 1_798_000_000)
+        self.assertGreater(monday, 1_798_000_000)
+        self.assertLessEqual(monday - 1_798_000_000, 7 * 86400)
+        state['new_identity_change_cd'] = monday
+        new_identity.expire(state, monday - 1)
+        self.assertEqual(state['new_identity_change_cd'], monday)
+        new_identity.expire(state, monday)
+        self.assertEqual(state['new_identity_change_cd'], 0)
+        data['base']['level'] = 29
+        self.assertEqual(new_identity.confirm(data, self.tw, 1, 1, monday), 136173)
+
+    def test_draw_pool_respects_level_weekday_and_type_weights(self):
+        from hjyy.services import fuyuan
+        rows = self.tw.rows['fuyuan_divine_settings']
+        for level, weekday, kind in ((30, 1, 0), (69, 7, 3), (64, 3, 1)):
+            pool = fuyuan.candidates(self.tw, level, weekday, kind)
+            self.assertTrue(pool)
+            for number, weight in pool:
+                row = rows[number]
+                self.assertTrue(row['level'][0] <= level <= row['level'][1])
+                self.assertIn(weekday, row.get('day', (weekday,)))
+                self.assertGreater(weight, 0)
+        self.assertEqual(fuyuan.price(self.tw, 0, 0), 10000)
+        self.assertEqual(fuyuan.price(self.tw, 1, 99), 200000)
