@@ -137,6 +137,7 @@ class Monster:
     sequence: int = 0
     taunt_by: int | None = None
     taunt_until: float = 0.0
+    boss_state: object | None = None
 
     def public(self):
         return dict(attr={k: self.attrs[k] for k in ('HP', 'HP_MAX')},
@@ -219,6 +220,8 @@ class Monster:
                 self.yaw = self.point.location.yaw
                 self.attrs['HP'] = self.attrs['HP_MAX']
                 self.effects.clear()
+                if self.boss_state is not None:
+                    self.boss_state.reset()
                 self.publish(actor)
             return False
         if not self.target or not self.point.attack or leader is None:

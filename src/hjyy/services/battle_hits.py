@@ -5,7 +5,7 @@ import math
 import random
 import time
 
-from . import battle_effects as buffs, battle_rewards, chapter, story_monsters
+from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, story_monsters
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import (Cast, avatar_death, dismount, finish, valid_party, visible,
@@ -500,7 +500,10 @@ async def monster_strike(world, player, mob, now):
     body = mob.body
     body.resolving = True
     try:
-        await _monster_strike(world, player, mob, now)
+        if boss_ai.instance_of(world, player, mob) is not None:
+            await boss_ai.boss_strike(world, player, mob, now)
+        else:
+            await _monster_strike(world, player, mob, now)
     finally:
         body.resolving = False
 
@@ -517,24 +520,49 @@ def _invincible(effects):
     return False
 
 
+def _extra_skill_dmg(effects, skill_id):
+    """Buffs such as 10016 raise damage taken from the skills they name."""
+    return sum(rate for effect in effects.values()
+               for number, rate in effect.row.get('extra_skill_dmg') or ()
+               if number == skill_id)
+
+
 async def _monster_strike(world, player, mob, now):
-    actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
+    body = mob.body
     skill, point, _, delay = body.point.attack
+
+    def announce():
+        body.next_attack, body.sequence = now + delay, body.sequence + 1
+        # combat_net_info.SyncSkillBeginInfo: no client arbiter owns a server hit.
+        mob.sync(sync_event('ServerSkill'), [body.sequence, skill['id'], body.yaw,
+                                             [player.actor.entity.wire_id], [], 0,
+                                             list(body.position)])
+
+    await monster_hit(world, player, mob, skill, point, now, announce=announce)
+
+
+async def monster_hit(world, player, mob, skill, point, now, *, index=0, announce=None):
+    """Resolve one server-owned monster cue on a locked, living player."""
+    actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
+    damaging = bool(point.get('damage_pct'))
     attacker = buffs.adjust(body.attrs, body.effects)
     attrs = buffs.adjust(player_attrs(actor), state.effects, player_tw=tw)
     scene = actor.body.spaceno
     effects = buffs.active(state.effects, now, scene, battle=True, death=False)
     invincible = _invincible(effects)
-    if invincible:
+    if invincible or not damaging:
         hit = Hit(0, False, False, False)
     else:
         hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point,
                         boss=body.point.template.get('base_type') == 'BOSS')
+        bonus = _extra_skill_dmg(effects, skill['id'])
+        if bonus:
+            hit = Hit(int(hit.amount * (1 + bonus)), hit.critical, hit.blocked, hit.heal)
     buffs.init_shields(effects, attrs, state.shields, state.gp_shields, state.spent_gp)
     remaining, _broken = buffs.absorb_damage(effects, state.shields, hit.amount, tw,
                                              now, scene, battle=True)
     gp_after = None
-    if not invincible:
+    if not invincible and damaging:
         raw_gp = _rate(skill.get('SKILL_GP_DAMAGE')) or _rate(point.get('SKILL_GP_DAMAGE'))
         if raw_gp:
             reduce = buffs.modifier(effects, 'REDUCE_GP_DAMAGE')
@@ -579,7 +607,7 @@ async def _monster_strike(world, player, mob, now):
         await cancel_flight_locked(world, player)
         await dismount(world, player)
     else:
-        _apply(tw, effects, point, 2, 0, now, scene, True)
+        _apply(tw, effects, point, 2, index, now, scene, True)
 
     def hurt(data):
         data['attr']['HP'] = hp
@@ -592,12 +620,11 @@ async def _monster_strike(world, player, mob, now):
 
     receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
                                  target=None if hp else b'', manual=None if hp else False, edit=hurt)
-    body.next_attack, body.sequence = now + delay, body.sequence + 1
-    # combat_net_info.SyncSkillBeginInfo: no client arbiter owns a server hit.
-    mob.sync(sync_event('ServerSkill'), [body.sequence, skill['id'], body.yaw,
-                                         [actor.entity.wire_id], [], 0, list(body.position)])
+    if announce:
+        announce()
     attack, behit = _attack(mob, point), _behit(actor, hit, skill)
-    _packed(mob, attack, [behit])
+    if damaging:
+        _packed(mob, attack, [behit])
     if not hp:
         state.dead = True
         state.fields.clear()

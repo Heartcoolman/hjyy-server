@@ -33,6 +33,7 @@ from hjyy.sync.live import FieldError, default_instance_data
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, mail
 from .battle_math import monster_attrs
+from . import boss_ai
 from .monsters import MonsterPoint, Stationary, _attack
 from .movement import MoveError, movement_delivery
 from .tw_contracts import sync_event
@@ -165,7 +166,8 @@ def dungeon_point(tw, scene_no, serial, number, level):
     proto = tw.get('proto_monsters', tpl['prototype_id'])
     innate = tuple(tw.get('buffs', f'{n}_1') for n in tpl.get('birth_buff', ()))
     return MonsterPoint(scene_no, serial, number, Stationary(xyz, yaw), tpl,
-                        monster_attrs(tw, tpl), innate, _attack(tw, proto),
+                        monster_attrs(tw, tpl), innate,
+                        boss_ai.engage_attack(tw, number) or _attack(tw, proto),
                         proto.get('death_remain_time', 8), None)
 
 
@@ -1000,6 +1002,7 @@ class DungeonManager:
         number = actor.template
         if inst.destroyed or number not in inst.boss_numbers or number in inst.settled_bosses:
             return
+        boss_ai.reset(actor.body)
         inst.settled_bosses.add(number)
         inst.killed_bosses.append(number)
         inst.boss_in_combat = False
@@ -1348,6 +1351,8 @@ class DungeonManager:
                 inst.member_online[pid] = self._online_player(inst, pid) is not None
 
             await self._track_boss_and_wipe(inst, present)
+            if not inst.wipe_in_progress:
+                await boss_ai.tick(self.world, inst, now_wall)
 
             # Finish countdown cleanup.
             if inst.finish_at is not None and now_mono >= inst.finish_at and not inst.active_rolls:
@@ -1421,6 +1426,13 @@ class DungeonManager:
             alive_bosses.append(actor)
             if actor.body.hate or actor.body.target:
                 in_combat = True
+            stage = boss_ai.stage_announcement(self.world.tw, actor)
+            if stage:
+                for pid in present:
+                    player = self._online_player(inst, pid)
+                    if player is not None:
+                        await self._send_rpc(player, 'rpc_boss_stage_changed',
+                                             (no, False, stage))
         inst.boss_in_combat = bool(in_combat and alive_bosses)
 
         if inst.wipe_in_progress or not present or not alive_bosses:
@@ -1446,6 +1458,7 @@ class DungeonManager:
                 body.yaw = body.point.location.yaw
                 body.effects.clear()
                 body.next_attack = 0
+                boss_ai.reset(body)
                 body.publish(actor)
             inst.boss_in_combat = False
 
@@ -1561,6 +1574,8 @@ class DungeonManager:
                             await p.session.reply('rpc_one_team_dungeon_destroy')
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
                 continue
+        for actor in inst.boss_actors.values():
+            boss_ai.reset(actor.body)
         inst.monsters.clear()
         inst.by_serial.clear()
         inst.boss_actors.clear()
