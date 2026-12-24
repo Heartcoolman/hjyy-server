@@ -237,7 +237,11 @@ class Contract(GuildCase):
     def test_routes_are_the_assigned_client_methods_and_load_against_the_catalog(self):
         catalog = RpcCatalog.load(EXPORT)
         loaded = Registry(catalog=catalog).current.by_name
-        self.assertEqual({n for n in loaded if n.startswith('rpc_guild')}, set(ROUTES))
+        # The offline-work query belongs to the guild home, not membership.
+        home = 'rpc_guild_home_world_stop_offline_work'
+        self.assertEqual({n for n in loaded if n.startswith('rpc_guild')}, set(ROUTES) | {home})
+        self.assertEqual(loaded[home].requires, 'catalog')
+        self.assertEqual(loaded[home].wire_signatures, ((0, ()),))
         self.assertEqual(len(ROUTES), 17)
         for name, method in ROUTES.items():
             self.assertEqual(method.requires, 'catalog', name)
