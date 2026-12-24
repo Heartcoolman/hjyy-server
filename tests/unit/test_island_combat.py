@@ -245,6 +245,19 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mob.body.resolving)
         self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
 
+    async def test_deck_watchers_are_visible_through_their_sight_range(self):
+        player, tid = self.owner(15238)
+        # Phone position 284. All four within sight, only two in the local AOI.
+        player.actor.body.position = (387.8319396972656, 62.682987213134766, 388.541015625)
+        await self.flush(player)
+        self.assertEqual({m.actor.template for m in player.view.members.values()},
+                         {81013, 81014, 81015, 81016})
+        mob = player.view.private_monsters[tid, 81013]
+        x, y, z = mob.body.position
+        player.actor.body.position = (x + mob.body.point.template['sight_range'] + 1, y, z)
+        await self.flush(player)
+        self.assertNotIn(mob.guid, player.view.members)
+
     async def test_deck_billboard_private_owner_on_creation_only(self):
         player, tid = self.owner(15238)
         mob = player.view.private_monsters[tid, 81013]

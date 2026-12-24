@@ -230,6 +230,10 @@ class Visibility:
                 # incarnation now, then send a fresh creation on a later tick.
                 continue
             radius = scene['leave'] if guid in self.members else scene['enter']
+            # A private watcher must be visible before it can notice its owner.
+            # The local scene's entry radius can be smaller than TW sight_range.
+            if actor.entity.kind == 'Monster' and actor.body.point.task_id and actor.body.point.watch:
+                radius = max(radius, actor.body.point.template['sight_range'])
             if separation(actor) <= radius:
                 current[guid] = actor
             elif guid in self.members and actor.entity.kind == 'Avatar':
