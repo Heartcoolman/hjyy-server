@@ -235,3 +235,27 @@ class JinlingAir(unittest.IsolatedAsyncioTestCase):
             self.move(44.396, (-970.442, -5.2, 271.617))
         self.assertFalse(self.move(44.396, floor))
         self.assertTrue(self.move(44.428, floor))
+
+    async def test_jinling_stair_after_confirmed_drop_requires_stable_ground(self):
+        self.home.position = (-988.004, -2.733, 375.831)
+        await self.jump(11.1, 305)
+        await self.ground(0)
+        self.move(11.4, (-988.004, -1., 375.831))
+        await self.jump(11.7, 306)
+        self.move(12.2, (-988.004, 2.85, 375.831))
+        await self.jump(12.3, 307)
+        self.move(12.6, (-987.96, 6.3, 375.68))
+        self.move(12.8, (-987.96, 9., 375.68))
+        await self.jump(12.9, 0)
+        self.move(13.4, (-987.96, 7.4, 375.68))
+        await self.ground(1)
+        floor = (-987.96, -3.032, 375.926)
+        with self.assertRaises(MoveError):
+            self.move(14.405, floor)
+        self.p.air.confirm_drop()
+        for y in (-2.4, -3.29):
+            with self.assertRaises(MoveError):
+                self.move(14.405, (-987.96, y, 375.926))
+        self.assertFalse(self.move(14.405, floor))
+        self.assertTrue(self.move(14.445, floor))
+        self.assertEqual(self.home.position, floor)
