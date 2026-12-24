@@ -121,12 +121,50 @@ class Instances:
         self.world, self.auto = world, auto
         self.clock = time.time
         self.runs = {}
+        self._guides = {}
+        self._guide_tables = None
         self._task = None
         self._closed = False
 
     # ------------------------------------------------------------ combat/AOI hooks
     def supported(self, spaceno):
         return spaceno in rules_of.SCENE_TASKS
+
+    def task_entrance(self, player, scene):
+        # TW task_manager.py:653 resolves the instance through task_entrance_npc_no.
+        # npc_func.py button function 6 uses button_1_params. These are task
+        # positions, not permanent space placements and have no placement serial.
+        props = player.actor.properties
+        if player.actor.body.spaceno != scene or not props.has_root(ROOT):
+            return None
+        root = props.snapshot_root(ROOT, View.OWNER)
+        stage = root['task_ins'] - rules_of.BOSS * 100
+        if root['task_boss_id']:
+            number = rules_of.BOSS_TASK
+        elif root['task_ins_id'] and 0 <= stage < len(rules_of.STAGE_TASKS):
+            number = rules_of.STAGE_TASKS[stage]
+        else:
+            return None
+        tw = self.world.tw
+        task = tw.get('tasks', number)
+        if task['task_npc_world'] != scene or self._entry_code(player, number)[0]:
+            return None
+        if tw is not self._guide_tables:
+            self._guides.clear()
+            self._guide_tables = tw
+        if number not in self._guides:
+            no = task['task_entrance_npc_no']
+            npc = tw.get('npcs', no)
+            if (npc.get('is_battle_type') or no in tw.rows['local_npc_with_task']
+                    or npc.get('button_1_function') != 6
+                    or npc.get('button_1_params') != (npc['instance_id'],)):
+                raise TableError('npcs', no, reason='unverified_task_entrance')
+            entity = self.world.app.entity('Npc', new_id())
+            data = {'No': no, 'base': {'GraphParameters': {}}}
+            self._guides[number] = Actor(
+                entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                Stationary(task['task_npc_pos'], task['task_npc_yaw']), template=no)
+        return self._guides[number]
 
     def instance_for_player(self, player):
         number = rules_of.SCENE_TASKS.get(player.actor.body.spaceno)

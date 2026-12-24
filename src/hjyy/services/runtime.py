@@ -499,6 +499,10 @@ class World:
             result[self.adventure_npc.guid] = self.adventure_npc
         if scene_id == piaomiaolu_instance.ENTRANCE_SCENE and self.piaomiaolu_npc:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
+        if self.app.config.catalog_items and viewer is not None:
+            guide = self.piaomiaolu.task_entrance(viewer, scene_id)
+            if guide is not None:
+                result[guide.guid] = guide
         result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
                        if scene == scene_id and not actor.body.retired})
         if self.app.config.share_avatars:

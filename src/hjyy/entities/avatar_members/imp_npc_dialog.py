@@ -43,7 +43,7 @@ async def dialog(session, name, args):
             session.app.gaps.record('npc_dialog', name, 'invalid_shape', session=session)
             return
         view, body = player.view, player.actor.body
-        current = world.candidates(body.spaceno, simulator=session.is_simulator)
+        current = world.candidates(body.spaceno, simulator=session.is_simulator, viewer=player)
         actor = next((member.actor for member in view.members.values()
                       if member.actor.entity.kind in ('Npc', 'BattleNpc')
                       and member.actor.entity.wire_id == row['npc_id']), None)

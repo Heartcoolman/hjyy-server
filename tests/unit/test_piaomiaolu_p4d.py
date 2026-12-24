@@ -39,6 +39,7 @@ from hjyy.services.tw_data import TwData
 from hjyy.storage.database import Database
 from hjyy.storage.models import Character
 from hjyy.sync import piaomiaolu as sync
+from hjyy.sync.engine import Properties
 from hjyy.sync.live import (CATALOG, LIVE_VERSION, MIGRATIONS, default_instance_data, defaults,
                             validate_live)
 from hjyy.sync.schema import View
@@ -86,8 +87,10 @@ class Entrance(unittest.IsolatedAsyncioTestCase):
                                       state='IN_GAME', is_simulator=False, log=lambda *a, **kw: None)
             view = SimpleNamespace(members={npc.guid: SimpleNamespace(actor=npc)}, dialog_npc=None)
             body = SimpleNamespace(spaceno=5, position=npc.body.position)
+            props = Properties(session.entity.guid, SCHEMA, LIVE_VERSION, {ROOT: sync.defaults()})
             world.players[session.entity.guid] = SimpleNamespace(
-                session=session, view=view, actor=SimpleNamespace(body=body), lock=asyncio.Lock(),
+                session=session, view=view, actor=SimpleNamespace(body=body, properties=props),
+                lock=asyncio.Lock(),
                 pending=False, air=SimpleNamespace(active=False), combat=SimpleNamespace(dead=False))
             args = [dict(npc_id=npc.entity.wire_id, npc_no=npc.template)]
             await dialog(session, 'chat_with_npc_begin', args)
@@ -342,6 +345,22 @@ class Contract(unittest.TestCase):
 
 
 class Requests(Case):
+    async def test_only_the_task_owner_sees_the_instance_guide(self):
+        owner = await self.character()
+        other = await self.character(number=2)
+        owner.actor.body.spaceno = other.actor.body.spaceno = 5
+        await self.event(owner, 'piaomiaolu_add_ins', 100)
+        guide = self.manager.task_entrance(owner, 5)
+        self.assertEqual((guide.entity.kind, guide.template), ('Npc', 409007))
+        self.assertEqual(guide.body.position, TW.get('tasks', 9008)['task_npc_pos'])
+        self.assertEqual(guide.properties.snapshot(View.OBSERVER)['No'], 409007)
+        self.assertIs(self.manager.task_entrance(owner, 5), guide)
+        self.assertIsNone(self.manager.task_entrance(other, 5))
+        self.assertIsNone(self.manager.task_entrance(owner, 7))
+        tid = self.read(owner)['task_ins_id']
+        await self.edit(owner, lambda state: service.fail_task(state, 9008, tid))
+        self.assertIsNone(self.manager.task_entrance(owner, 5))
+
     async def test_level_60_is_refused_and_61_accepts_with_properties_first(self):
         low = await self.character(level=60)
         self.assertEqual(await self.event(low, 'piaomiaolu_add_ins', 100),
