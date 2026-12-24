@@ -14,6 +14,7 @@ CUTSCENE = 'finish_animation'
 LETTER = 'finish_open_letter'
 DIALOG = 'finish_dialog'
 KILLS = 'kill_special_monsters_num'
+MONSTER_SHOW = 'finish_monster_show'
 NORMAL = 'normal_monsters_num'
 DEBATE = 'finish_debate'
 FOLLOW = 'finish_follow_npc'
@@ -158,8 +159,19 @@ def missing(tw, row, item):
             yield key
 
 
+def has_monster_camera(row):
+    # TW tasks[15238] -> monster_camera[1]. No other TW task sets monsters_scene.
+    return bool(row.get('monsters_scene') and row.get('special_monsters_world')
+                and row.get('special_monsters_no'))
+
+
 def validate(tw, item, row):
     fields = set(item) - {'No', 'ID', 'state', AFTER_TASKS} - DERIVED_MAPS
+    # Camera playback is optional. It cannot count towards the kill objective.
+    if MONSTER_SHOW in fields:
+        if item[MONSTER_SHOW] is not True or item['state'] != 3 or not has_monster_camera(row):
+            raise FieldError(('tasks_data',), 'invalid_monster_camera')
+        fields.remove(MONSTER_SHOW)
     if NORMAL_HAND in fields:
         # finish_hand_normal_stuffs accompanies a completed normal hand-in.
         if item[NORMAL_HAND] is not True or item.get(HAND_IN) is not True or not row.get('normal_stuffs_no'):

@@ -1,11 +1,44 @@
 """Owner-only TW task requests and tracking."""
 from uuid import uuid4
 
-from hjyy.services.chapter_rules import REQUESTS
+from hjyy.services.chapter_rules import MONSTER_SHOW, REQUESTS, has_monster_camera
+from hjyy.services.movement import movement_delivery
 from hjyy.services.task_receiver import HAND_IN
-from hjyy.services.chapter import CURRENT, TASKS, instance_key, request_locked, tracking_change
+from hjyy.services.chapter import CURRENT, DOING, TASKS, instance_key, request_locked, tracking_change
 from hjyy.sync.schema import View
 from .registry import Method
+
+CAMERA_END = 'rpc_task_finish_show_monster'
+
+
+async def _camera_end(world, player, tasks, value):
+    # monster_camera.py:175-178 sends task_d.ID on exit. The helper checks
+    # every doing task, not just the tracked one (monster_camera_helper.py:53-73).
+    tid = instance_key(value)
+    item = tasks.get(tid)
+    if not item or item.get('ID') != tid or item.get('state') != DOING:
+        return 'no_owner_task'
+    row = world.tw.get('tasks', item['No'])
+    if not has_monster_camera(row) or row['special_monsters_world'] != player.actor.body.spaceno:
+        return 'invalid_monster_camera'
+    if item.get(MONSTER_SHOW):
+        return
+    view = player.view
+    if not any(key[0] == tid and view.members.get(mob.guid) and view.members[mob.guid].actor is mob
+               and any(mob.template in wave for wave in row['special_monsters_no'])
+               for key, mob in view.private_monsters.items()):
+        return 'no_visible_task_monster'
+
+    def save(state):
+        state[TASKS][tid][MONSTER_SHOW] = True
+        return b'monster_camera'
+
+    receipt = await world.change_locked(player, uuid4().hex, save)
+    # The client already set the flag locally. No task-completion RPC is declared.
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+    await world.app.db.delivered(receipt)
+    player.session.log('protocol', event='monster_camera_end', template=item['No'])
 
 
 def _shape(value, tasks):
@@ -53,6 +86,11 @@ async def task(session, name, args):
             return
         props = player.actor.properties
         tasks = props.snapshot_root(TASKS, View.OWNER)
+        if name == CAMERA_END:
+            reason = await _camera_end(world, player, tasks, args[0])
+            if reason:
+                session.app.gaps.record('task', name, reason, session=session)
+            return
         result, key = tracking_change(tasks, args[0])
         if type(args[0]) is list and len(args[0]) == 2:
             session.log('protocol', event='task_selection_shape',
@@ -82,6 +120,6 @@ EXTRA_ARITY = {
     'abandon_task': (1,),
 }
 ROUTES = {name: Method(task, EXTRA_ARITY.get(name, (1,)), 'catalog')
-          for name in ('rpc_change_current_task', 'fetch_task', 'finish_task', *REQUESTS,
+          for name in ('rpc_change_current_task', CAMERA_END, 'fetch_task', 'finish_task', *REQUESTS,
                        'try_transfer_to_task_inst', 'abandon_task')}
 ROUTES[HAND_IN] = Method(task, (2,), 'catalog')
