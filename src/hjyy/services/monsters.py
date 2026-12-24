@@ -23,7 +23,7 @@ MONSTER = Rule(dict, PUBLIC, children={
     'base': Rule(dict, PUBLIC, children={
         'level': Rule(int, PUBLIC), 'VPlayer': Rule(bytes, PUBLIC),
     }),
-    'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(int, PUBLIC)}),
+    'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(float, PUBLIC)}),
     'combat': Rule(dict, PUBLIC, children={
         'in_battle': Rule(bool, PUBLIC), 'max_aggro_entity_id': Rule(bytes, PUBLIC),
         'max_aggro_entity_name': Rule(str, PUBLIC),
@@ -154,7 +154,9 @@ class Monster:
     story_ally: Actor | None = None
 
     def public(self):
-        return dict(attr={k: self.attrs[k] for k in ('HP', 'HP_MAX')},
+        # TW common_hp_bar.cal_hp:1221 uses Python 2 division before scaling.
+        # Keep the denominator floating point on the wire, not in combat state.
+        return dict(attr=dict(HP=self.attrs['HP'], HP_MAX=float(self.attrs['HP_MAX'])),
                     combat=dict(in_battle=bool(self.target), max_aggro_entity_id=self.target,
                                 max_aggro_entity_name=self.target_name if self.target else ''),
                     buffs_data=buffs.fields(self.effects, self.point.innate))

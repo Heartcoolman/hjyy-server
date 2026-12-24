@@ -245,6 +245,26 @@ class IslandCombat(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(mob.body.resolving)
         self.assertIs(visible(self.world, player, mob.entity.wire_id), mob)
 
+    async def test_monster_hp_bar_uses_float_denominator_on_android(self):
+        owner, tid = self.owner(50607)
+        boss = owner.view.private_monsters[tid, 81022]
+        await self.flush(owner)
+        frames = owner.session.conn.send_batch.await_args.args[0]
+        created = (pb.AreaCreateEntityMsg.FromString(payload) for method, payload in frames
+                   if method == GATE_CLIENT['area_create_entity'])
+        entity = next(msg for msg in created if msg.id == boss.entity.wire_id)
+        attr = next(p for p in entity.props.props if p.name.svalue == b'attr')
+        fields = {p.name.svalue: p.value for p in attr.dict.item}
+        self.assertTrue(fields[b'HP_MAX'].HasField('dvalue'))
+        self.assertEqual(fields[b'HP_MAX'].dvalue, 600000.0)
+        self.assertEqual(fields[b'HP'].ivalue, 600000)
+        self.assertIs(type(boss.body.attrs['HP_MAX']), int)
+        boss.body.attrs['HP'] = 599958
+        boss.body.publish(boss)
+        values = boss.properties.snapshot(View.OBSERVER)['attr']
+        self.assertIs(type(values['HP_MAX']), float)
+        self.assertEqual(int(values['HP'] / values['HP_MAX'] * 1000) / 10, 99.9)
+
     async def test_banquet_ally_is_private_and_expires_with_the_encounter(self):
         owner, tid = self.owner(50607)
         boss = owner.view.private_monsters[tid, 81022]
