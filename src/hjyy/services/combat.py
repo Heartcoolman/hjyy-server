@@ -489,7 +489,8 @@ class Combat:
             if not (slot_name in ('attack', 'big_skill_1', 'fly_skill_1', 'qianjinzhui', 'attack_new')
                     or slot_name.startswith('skill_')):
                 return 'unsupported_skill'
-            if actor.body.level < max(panel['level'], first.get('learn_level', 0)):
+            below_level = actor.body.level < max(panel['level'], first.get('learn_level', 0))
+            if below_level and not skill_panel.prologue_cast(tw, actor, panel):
                 return 'locked_skill'
             if target:
                 if (row.get('target_type') or 0) == 3:
@@ -541,7 +542,10 @@ class Combat:
                 return 'unlearned_skill'
             slot_index = skills['slot'].index(main)
             panel_row = tw.rows['skill_panel'].get((school, slot_index))
-            if panel_row is None or actor.body.level < panel_row['level']:
+            # A locked slot displays its default skill, never a saved swap.
+            if panel_row is None or (below_level and panel_row != panel):
+                return 'locked_skill'
+            if not below_level and actor.body.level < panel_row['level']:
                 return 'locked_skill'
             growth = tw.rows.get('skill_dmg', {}).get(f'{main}_{learned}')
             attrs = player_attrs(actor)

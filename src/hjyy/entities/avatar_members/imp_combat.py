@@ -39,7 +39,7 @@ def _participants(world, player, name, args):
 
 def _rejected_cue(session, state, name, args, reason):
     """Diagnose cue timing and optional targets without storing payloads or entity IDs."""
-    if name not in ('combat_hit', 'combat_magic_field', 'rpc_combat_skill_end',
+    if name not in ('combat_skill_begin', 'combat_hit', 'combat_magic_field', 'rpc_combat_skill_end',
                     'combat_skill_start_cd', 'combat_change_target'):
         return
     cast = state.cast
@@ -50,6 +50,8 @@ def _rejected_cue(session, state, name, args, reason):
     if type(data) is list:
         details['arity'] = len(data)
         details['types'] = [type(v).__name__ for v in data[:15]]
+        if name == 'combat_skill_begin' and len(data) == 13 and type(data[8]) is int:
+            details['requested_skill'] = data[8]
         if name == 'rpc_combat_skill_end' and len(data) == 3 and cast:
             details.update(same_skill=data[0] in (cast.main, cast.row['id']),
                            same_sequence=data[2] == cast.tid + 1)

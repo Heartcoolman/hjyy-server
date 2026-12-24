@@ -1,4 +1,6 @@
 """TW skill hotbar order and owner-only notices, independent from learned levels."""
+from hjyy.sync.schema import View
+
 from .tables import positive
 
 # function_unlock_service.py:20 and common/errcode.py.
@@ -13,6 +15,20 @@ def rows(tw, school):
 
 def native(tw, school, no):
     return next((row for _, row in rows(tw, school) if row['default_skill'] == no), None)
+
+
+def prologue_cast(tw, actor, panel):
+    """Only the school-specific tutorial buttons bypass the normal level check."""
+    entry = tw.rows['xinshou_info'].get(actor.body.school)
+    if not entry or actor.body.spaceno not in entry['space_no']:
+        return False
+    slot = panel['skill_slot']
+    button = 'Button_skill_ko' if slot == 'big_skill_1' else 'Button_' + slot
+    if button not in entry['unlock_button_list'] or not actor.properties.has_root('tasks_finish_map'):
+        return False
+    finished = actor.properties.snapshot_root('tasks_finish_map', View.OWNER)
+    return (finished.get(entry['unlock_task_no']) is True
+            and not finished.get(entry['lock_task_no']))
 
 
 def slot_error(tw, base, current, requested, *, restoring=False):
