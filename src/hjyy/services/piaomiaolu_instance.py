@@ -61,7 +61,10 @@ def entrance_actor(app, scenes):
             or npc.get('button_1_function') != 14 or npc.get('button_1_params') != (61,)):
         raise TableError('spaces.s5.npc', 17, reason='unverified_piaomiaolu_entrance')
     entity = app.entity('BattleNpc', new_id())
-    props = {'No': point['npc'], 'serial_id': point['serial']}
+    # TW npc_talk.py:1147 only lists positive avail_chat_options for BattleNpc.
+    # npcs[9007] button 1 -> npc_func.py:533 (14); the UI checks the level.
+    props = {'No': point['npc'], 'serial_id': point['serial'],
+             'chat': {'avail_chat_options': {1: 1}}}
     return Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, props),
                  Stationary(point['position'], point['yaw']), point['serial'], point['npc'])
 

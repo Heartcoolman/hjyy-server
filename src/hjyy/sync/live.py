@@ -289,6 +289,10 @@ CATALOG = replace(LIVE, children={
     'team': teams.TEAM,
 })
 NPC = Rule(dict, PUBLIC, children={
+    # TW property_define/battle_npc/chat.py:12, ALL_CLIENTS CustomMapType.
+    'chat': Rule(dict, PUBLIC, children={
+        'avail_chat_options': Rule(dict, PUBLIC, item=Rule(int, PUBLIC), keys=(int,)),
+    }),
     'No': Rule(int, PUBLIC), 'serial_id': Rule(int, PUBLIC),
     'base': Rule(dict, PUBLIC, children={'GraphParameters': Rule(dict, PUBLIC)}),
 })

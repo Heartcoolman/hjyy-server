@@ -76,7 +76,10 @@ class Entrance(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(actors), 1)
             npc = actors[0]
             self.assertEqual(npc.entity.kind, 'BattleNpc')
-            self.assertEqual(npc.properties.snapshot(View.OBSERVER), {'No': 9007, 'serial_id': 17})
+            visible = npc.properties.snapshot(View.OBSERVER)
+            self.assertEqual((visible['No'], visible['serial_id']), (9007, 17))
+            # TW npc_talk.py:1147 ignores absent or non-positive options.
+            self.assertEqual(visible['chat']['avail_chat_options'], {1: 1})
             self.assertEqual(npc.body.position, TW.get('spaces.s5.npc', 17)['position'])
             self.assertNotIn(npc.guid, world.candidates(74))
             session = SimpleNamespace(app=app, entity=app.entity('Avatar', new_id()),
