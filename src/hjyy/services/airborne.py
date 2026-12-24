@@ -42,8 +42,11 @@ class _FastThird:
         dx, dy, dz = (b - a for a, b in zip(old, xyz))
         sx, sz = math.sin(self.yaw), math.cos(self.yaw)
         peak = 50.545479
-        budget = min(peak * travel.limits.burst / travel.limits.max_speed,
-                     travel.remaining + peak * max(0, now - travel.updated))
+        # A render pause may merge several packets. Do not bank spare
+        # credit past the burst window, or borrow time from before takeoff.
+        elapsed = max(0, now - max(self.start, travel.updated))
+        window = travel.limits.burst / travel.limits.max_speed
+        budget = peak * elapsed + min(travel.remaining, peak * max(0, window - elapsed))
         return (dx * sx + dz * sz > 0 and math.hypot(dx, dz) <= budget
                 and math.hypot(dx * sz - dz * sx, dy) <= available
                 and math.dist(self.origin[::2], xyz[::2]) <= 57.552002)

@@ -96,7 +96,7 @@ class JinlingAir(unittest.IsolatedAsyncioTestCase):
         await self.fast()
         p = self.p
         with self.assertRaises(MoveError):
-            self.move(54.804, (-981., 19.4, 277.))
+            self.move(54.804, (-981., 19.4, 270.))
         self.move(54.804, (-981., 19.4, 293.01312 - 8.207013))
         await self.jump(55.02, 0)
         late = (-981., 20., 278.6)
@@ -107,6 +107,15 @@ class JinlingAir(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(MoveError):
             self.move(55.29, (-981., 20.2, 272.4))
         self.move(55.29, (-981., 8., 278.6))
+
+    async def test_fast_forward_after_android_render_pause(self):
+        await self.fast()
+        # Android sent 19.388m after 617ms instead of five separate updates.
+        with self.assertRaises(MoveError):
+            self.move(54.985, (-981., 19.81, 258.))
+        self.move(54.985, (-981., 19.81, 293.01312 - 19.387864))
+        with self.assertRaises(MoveError):
+            self.move(54.985, (-981., 19.81, 267.))
 
     async def test_drop_requires_live_skill_and_only_spends_confirmed_height(self):
         await self.fast()

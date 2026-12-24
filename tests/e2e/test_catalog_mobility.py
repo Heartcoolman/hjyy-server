@@ -255,7 +255,9 @@ class CatalogMobility(WorldCase):
             self.assertEqual(await self.unlock(a, 206043, 39), -1)
             await a.call(DRESS, 39, 1)
             selection = (await self.update(a))['mounts_data']
-            start = time.time()
+            # Exercise the quarter-second ride within one gift accounting
+            # second. Crossing the second boundary requires a logout write.
+            start = props.snapshot_root('online_gift_data', View.OWNER)['ts_last_cal']
             clock = SimpleNamespace(time=lambda: start, monotonic=time.monotonic)
             with patch.object(qinggong, 'time', clock):
                 if recovering:
