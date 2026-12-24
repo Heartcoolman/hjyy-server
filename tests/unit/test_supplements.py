@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=43, tables=247, rows=166378,
-                                      bytes=58991814, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=50, tables=405, rows=187946,
+                                      bytes=63023477, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 247)
+        self.assertEqual(len(rows), 73 + 405)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 342)
+        self.assertEqual(len(rows), 500)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -150,11 +150,68 @@ class SupplementTests(unittest.TestCase):
         self.assertIn(18017, rows['boss_stage_change_tips_info'])
         self.assertEqual(len(rows['title']), 2224)
 
+    def test_p4_opening_and_ranking_keys(self):
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
+        for no, level in ((3, 10), (15, 61), (24, 19), (588, 10)):
+            self.assertEqual(rows['play_index'][no]['require_level'], level)
+        for no, level in ((3, 10), (25, 46), (32, 45), (52, 27), (146, 64)):
+            self.assertEqual(rows['gameplay_opening_rule'][no]['level'], level)
+        board = rows['rank_data'][7]
+        self.assertEqual((board['real_tag'], board['num']), ('xiuwei', 100))
+        for key in board['real_sub_tag']:
+            self.assertEqual(rows['rank_name_to_config'][key]['rank_no'], 7)
+        self.assertEqual(rows['lunjian_map'][1]['max_level'], 69)
+        self.assertEqual(rows['lunjian'][1]['init_score'], 1000)
+        self.assertEqual(rows['guild_skill_cost'][1]['banggong'], 200)
+        self.assertEqual(rows['guild_skill_data'][20]['skill_tb_spend'], 7)
+
+    def test_p4_daily_rewards_and_zongmen_task_references(self):
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
+        self.assertEqual(rows.entries['bind_items'].source, 'pyc_static:tagged')
+        dates = rows['signin_reward']
+        self.assertEqual(len(dates), 366)
+        for key, reward in dates.items():
+            self.assertEqual(key, reward['month'] * 100 + reward['day'])
+            item = reward['reward_no']
+            binding = rows['bind_items'].get(item)
+            self.assertIn(binding['related_real_stuff_id'] if binding else item, rows['stuff_items'])
+        for row in rows['signin_week'].values():
+            self.assertIn(row['props_id'], rows['rewards'])
+        self.assertEqual([r['level_min'] for r in rows['day_play_reward'].values()],
+                         [20, 40, 60, 80, 100])
+        for row in rows['day_play_reward'].values():
+            for reward in row['props_id']:
+                self.assertIn(reward, rows['rewards'])
+        phases = rows['zongmen_task_no_to_phase']
+        self.assertEqual(len(phases), 133)
+        for phase, row in rows['zongmen_tasks_phase'].items():
+            self.assertIn(row['finish_reward'], rows['rewards'])
+            for task in row['link_task_no']:
+                self.assertEqual(phases[task]['phase'], phase)
+                self.assertEqual(rows['tasks'][task]['task_type'], 8)
+
+    def test_p4_piaomiaolu_stages_follow_entrance_npc(self):
+        rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
+        chapter = rows['piaomiaolu_boss'][1]
+        tasks = (*chapter['stage_list'], chapter['boss_instance_no'])
+        self.assertEqual(tasks, (9008, 9006, 9001, 9002))
+        for task, expected in zip(tasks, (7103, 7102, 7002, 7001), strict=True):
+            npc = rows['tasks'][task]['task_entrance_npc_no']
+            scene = rows['npcs'][npc]['instance_id']
+            self.assertEqual(scene, expected)
+            self.assertEqual(rows['scene_info'][scene]['is_team_needed'], 0)
+            for kind in ('event', 'quest', 'monster', 'navipoint'):
+                self.assertTrue(rows[f'spaces.s{scene}.{kind}'])
+            for mob in rows[f'spaces.s{scene}.monster'].values():
+                self.assertIn(mob['monster_no'], rows['monsters'])
+        self.assertEqual(rows['spaces.s7001.monster'][1]['monster_no'], 8006)
+
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
         doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
         for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69,
-                       tw_export.P3_BOSS, tw_export.P3_STORY_WORLD, tw_export.P3_EQUIP_OPS):
+                       tw_export.P3_BOSS, tw_export.P3_STORY_WORLD, tw_export.P3_EQUIP_OPS,
+                       tw_export.P4_DAILY, tw_export.P4_PIAOMIAOLU, tw_export.P4_LUNJIAN):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):

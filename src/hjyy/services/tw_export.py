@@ -56,6 +56,13 @@ P3_BOSS = ROOT / 'runtime/HJYY-Dev/tw-typed-p3-boss'
 P3_STORY_WORLD = ROOT / 'runtime/HJYY-Dev/tw-typed-p3-story-world'
 P3_EQUIP_OPS = ROOT / 'runtime/HJYY-Dev/tw-typed-p3-equip-ops'
 P3_TITLE = ROOT / 'runtime/HJYY-Dev/tw-typed-p3-title'
+P4_ZONGMEN = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-zongmen'
+P4_DAILY = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-daily'
+P4_BINDINGS = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-bindings'
+P4_GUILD = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-guild'
+P4_PIAOMIAOLU = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-piaomiaolu'
+P4_RANK = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-rank'
+P4_LUNJIAN = ROOT / 'runtime/HJYY-Dev/tw-typed-p4-lunjian'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -82,10 +89,14 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                SECRET_BOOK: 11, SECRET_BOOK_EXP: 1,
                JINGMAI: 7, STORY_DEBATE: 2, STORY_SPACES: 45,
                EQUIP_GROWTH: 7, MAIL: 3, DUNGEON_69: 15,
-               P3_BOSS: 5, P3_STORY_WORLD: 44, P3_EQUIP_OPS: 2, P3_TITLE: 4}
-INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS}
+               P3_BOSS: 5, P3_STORY_WORLD: 44, P3_EQUIP_OPS: 2, P3_TITLE: 4,
+               P4_ZONGMEN: 45, P4_DAILY: 20, P4_BINDINGS: 1, P4_GUILD: 44,
+               P4_PIAOMIAOLU: 26, P4_RANK: 5, P4_LUNJIAN: 17}
+INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
+                  P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
-               STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',)}
+               STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
+               P4_BINDINGS: ('int',)}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
                   (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
