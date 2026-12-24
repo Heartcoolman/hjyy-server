@@ -26,3 +26,4 @@
 - net/entities/battle_npc.py:26,41,54 根据 No 创建战斗 NPC。property_define/npc/__init__.py:28,30 公开 No 和 serial_id。与其他任务生成实体一样用默认序号 0，限本人任务视野，绝不作为敌方击杀目标。手机 50607 日志未见此实体。
 - common/property_define/battle_npc/skills.py:16,31 按 No 查 npcs_fight，再取技能列表或原型。台服二进制表和字节码同名查找均未命中，npcs_fight_template 也无此编号。只补可验证的出场和移除，未推定攻击、仇恨分担或阶段扣血规则。
 - 安卓实测首击后生命 599958/600000，旁边却显示 0.0%。client/gui/controller/common/common_hp_bar.py:1221 的 cal_hp 先执行 hp / max_hp 再乘 1000，Python 2 对整数截断。common_prop/attr_base.py:14–15 的 HP_MAX、HP 均公开。只把怪物对外的 HP_MAX 编为双精度值，服务器计算仍用整数。
+- [云永望出场与百分比修复前后对照](tw_yun_assist.md)。已在安卓独立副本验证两项显示，仍缺助战输出与寿宴通关依据。
