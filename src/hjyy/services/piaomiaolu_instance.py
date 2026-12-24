@@ -28,6 +28,8 @@ from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.protocol.prop_codec import encode
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.piaomiaolu import ROOT
 from hjyy.sync.schema import View
 from . import mail, piaomiaolu as rules_of
@@ -35,11 +37,33 @@ from .dungeon import (ERR_ENTER_SPACE_OF_INVALID_SPACENO, ERR_ENTER_SPACE_OF_SEL
                       ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, dungeon_point)
 from .movement import MoveError, movement_delivery
 from .tables import TableError
+from .visibility import Actor, Stationary
 
 LOOP_INTERVAL = 0.2
 RETRY_DELAY = 5.0
 START, OVER, CUTSCENE, DIALOG, WAIT_KILL, RELEASE = 1, 2, 9, 10, 23, 24
 _NETWORK = (ConnectionError, OSError, TimeoutError, MoveError)
+ENTRANCE_SCENE = 5
+
+
+def entrance_actor(app, scenes):
+    """TW play_index[15] leads to 小小书生. The client supplies the 前去打探 button."""
+    tw = scenes.tw
+    point = scenes.point(ENTRANCE_SCENE, 17)
+    spawn = tw.get('spaces.s5.npc', 17)
+    npc = tw.get('npcs', 9007)
+    # This loaded point has a respawn policy, not a time-limited appearance.
+    # Never relax SceneCatalog.placement for unrelated timed or local actors.
+    if (tw.get('play_index', rules_of.PLAY_INDEX)['npc_id'] != 9007 or point['npc'] != 9007
+            or point['blocked'] != ('is_loaded', 'timed_spawn', 'battle_type')
+            or spawn.get('rebirth_type') != 1 or any(k in spawn for k in ('load_time', 'destroy_time', 'lifelong_time'))
+            or npc.get('is_battle_type') != 1 or 9007 in tw.rows['local_npc_with_task']
+            or npc.get('button_1_function') != 14 or npc.get('button_1_params') != (61,)):
+        raise TableError('spaces.s5.npc', 17, reason='unverified_piaomiaolu_entrance')
+    entity = app.entity('BattleNpc', new_id())
+    props = {'No': point['npc'], 'serial_id': point['serial']}
+    return Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, props),
+                 Stationary(point['position'], point['yaw']), point['serial'], point['npc'])
 
 
 @dataclass(slots=True, eq=False)

@@ -229,7 +229,11 @@ class World:
                         else task_receiver.actor(self.app, scenes))
             npc = (self.adventure_npc if self.tables and tw.rows.entries == self.tw.rows.entries
                    else adventure.actor(self.app, scenes))
-        self.task_receiver, self.adventure_npc = receiver, npc
+        scholar = None
+        if config.catalog_items and piaomiaolu_instance.ENTRANCE_SCENE in tables.rows['scenes']:
+            scholar = (self.piaomiaolu_npc if self.tables and tw.rows.entries == self.tw.rows.entries
+                       else piaomiaolu_instance.entrance_actor(self.app, scenes))
+        self.task_receiver, self.adventure_npc, self.piaomiaolu_npc = receiver, npc, scholar
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
         self.chat = chat
         self.chat.limits = candidate.chat_limits
@@ -493,6 +497,8 @@ class World:
             result[self.task_receiver.guid] = self.task_receiver
         if scene_id == adventure.SCENE and self.adventure_npc:
             result[self.adventure_npc.guid] = self.adventure_npc
+        if scene_id == piaomiaolu_instance.ENTRANCE_SCENE and self.piaomiaolu_npc:
+            result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
         result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
                        if scene == scene_id and not actor.body.retired})
         if self.app.config.share_avatars:

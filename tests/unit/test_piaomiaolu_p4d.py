@@ -18,8 +18,11 @@ from types import SimpleNamespace
 import unittest
 
 from generated import common_pb2 as pb
+from hjyy.app import Server
+from hjyy.config import Config
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
+from hjyy.entities.avatar_members.imp_npc_dialog import dialog
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.entities.base import Entity
 from hjyy.protocol import rpc_index
@@ -61,6 +64,33 @@ def local(year, month, day, hour):
 
 
 MONDAY = local(2026, 3, 2, 12)      # a Monday noon; the week reset is 05:00
+
+
+class Entrance(unittest.IsolatedAsyncioTestCase):
+    async def test_jiangnan_scholar_is_visible_and_accepts_dialog(self):
+        with tempfile.TemporaryDirectory() as root:
+            app = Server(replace(Config.for_test(Path(root)), framework=True, spaceno=74,
+                                 catalog_items=True, auto_chapter=True))
+            app.world = world = await asyncio.to_thread(World, app)
+            actors = [a for a in world.candidates(5).values() if a.template == 9007]
+            self.assertEqual(len(actors), 1)
+            npc = actors[0]
+            self.assertEqual(npc.entity.kind, 'BattleNpc')
+            self.assertEqual(npc.properties.snapshot(View.OBSERVER), {'No': 9007, 'serial_id': 17})
+            self.assertEqual(npc.body.position, TW.get('spaces.s5.npc', 17)['position'])
+            self.assertNotIn(npc.guid, world.candidates(74))
+            session = SimpleNamespace(app=app, entity=app.entity('Avatar', new_id()),
+                                      state='IN_GAME', is_simulator=False, log=lambda *a, **kw: None)
+            view = SimpleNamespace(members={npc.guid: SimpleNamespace(actor=npc)}, dialog_npc=None)
+            body = SimpleNamespace(spaceno=5, position=npc.body.position)
+            world.players[session.entity.guid] = SimpleNamespace(
+                session=session, view=view, actor=SimpleNamespace(body=body), lock=asyncio.Lock(),
+                pending=False, air=SimpleNamespace(active=False), combat=SimpleNamespace(dead=False))
+            args = [dict(npc_id=npc.entity.wire_id, npc_no=npc.template)]
+            await dialog(session, 'chat_with_npc_begin', args)
+            self.assertIs(view.dialog_npc, npc)
+            await dialog(session, 'chat_with_npc_end', args)
+            self.assertIsNone(view.dialog_npc)
 
 
 class _Visits:
