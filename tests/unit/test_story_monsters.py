@@ -214,6 +214,36 @@ class StoryMonsters(unittest.TestCase):
                                      [dict(pos=list(body.position), yaw=body.point.location.yaw)])
                     self.assertNotIn('run_move_speed', self.tw.get('monsters', no))
 
+    def test_jindao_notices_before_hit_and_follows_owner_outside_melee(self):
+        for task, no in ((50607, 81022), (15248, 81023)):
+            with self.subTest(task=task):
+                player, mobs = self.wave(task)
+                mob = mobs[no]
+                body = mob.body
+                player.pending = False
+                player.combat = SimpleNamespace(dead=False, effects={})
+                player.actor.guid = 100
+                self.world.players = {player.actor.guid: player}
+                x, y, z = body.position
+                player.actor.body.position = (x + 15, y, z)
+                player.view.scene_loaded = False
+                body.notice(player, mob, 99)
+                self.assertFalse(body.hate)
+                player.view.scene_loaded = True
+                body.notice(player, mob, 100)
+                self.assertIn(player.actor.guid, body.hate)
+                self.assertFalse(body.advance(self.world, player, mob, 101))
+                self.assertEqual(body.target, player.actor.entity.wire_id)
+                self.assertAlmostEqual(body.position[0], x + 5)
+                self.assertFalse(body.advance(self.world, player, mob, 102))
+                self.assertTrue(body.advance(self.world, player, mob, 103))
+                self.assertEqual(body.point.attack[0]['id'], 300401)
+                self.assertEqual(body.attrs['HP_MAX'], 600000)
+                player.actor.body.position = (x + 26, y, z)
+                self.assertFalse(body.advance(self.world, player, mob, 106))
+                self.assertFalse(body.hate)
+                self.assertEqual(body.position, (x, y, z))
+
     def test_visibility_lifetime_task_completion_and_relogin(self):
         owner, peer = self.player(), self.player()
         for player in (owner, peer):

@@ -176,9 +176,14 @@ def reconcile(world, player):
             continue
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
         point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
-        if (scene == 74 and row['no'] in (15238, 15256, 15244)
-                and point.template.get('ai_SM') in ('haichuan_monster_melee_circle_fsm',
-                                                    'xinhaichuan_elite_monster_fsm')):
+        ai = point.template.get('ai_SM')
+        deck = (row['no'] in (15238, 15256, 15244)
+                and ai in ('haichuan_monster_melee_circle_fsm', 'xinhaichuan_elite_monster_fsm'))
+        jindao = (row['no'], no, ai) in (
+            (50607, 81022, 'xinhaichuan_boss_fsm'),
+            (15248, 81023, 'monster_jiaoxuewuweiyang_fsm'),
+        )
+        if scene == 74 and (deck or jindao):
             # ServerNonAvatarAgent.get_speed_with_move_mode:887 and
             # change_speed_with_move_mode:908. Don't edit the shared TW row.
             model = world.tw.get('model', world.tw.get('monsters_show', no)['model_id'])
