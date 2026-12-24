@@ -186,9 +186,9 @@ async def _change(world, player, code, *, force_fall=False):
         # A 0 directly after 403 may precede the drop skill. Any other
         # transition disarms that motion, including stage 4 and gliding.
         if code:
-            fast_third = (code == (FAST | JUMP | START | 3) and school == 4
-                          and player.actor.body.body_type == 1)
-            air.set_fast_third(tick, active=fast_third)
+            wudang = school == 4 and player.actor.body.body_type == 1
+            air.set_fast_jump(tick, second=wudang and code == (FAST | JUMP | START | 2),
+                              active=wudang and code == (FAST | JUMP | START | 3))
         # StateJump._change_state:149 plays fly_stand_1003. Its final descent
         # can precede both FALL and LAND cues (:504,520). Arm only after payment.
         if code == (STAND | JUMP | START | 3):

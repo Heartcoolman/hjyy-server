@@ -103,7 +103,18 @@ class LocalQueries(WorldCase):
             for kind in ('Run', 'RunStop'):
                 await sync(b'client_sync', kind)
                 self.assertEqual(actor.stream.events[-1].number, sync_event(kind))
+            await self.request(c, 'gesture_sync', b'relax_long_action', dict(mode=b'relax_long_action', seed=3))
+            self.assertEqual(actor.stream.events[-1].number, sync_event('Gesture'))
+            self.assertFalse(actor.stream.events[-1].owner)
+            await self.request(c, 'gesture_sync', b'relax_long_action_end', {})
+            self.assertEqual(actor.stream.events[-1].number, sync_event('GestureEnd'))
+            await self.request(c, 'call_other_clients', rpc_name=b'client_sync', args=[],
+                               kwargs=dict(event=sync_event('Gesture'), data=[dict(
+                                   mode=b'special_idle', seed=1, ris_graph=b'', ris_anim=b'')]))
+            self.assertEqual(actor.stream.events[-1].data, dict(mode=b'special_idle', seed=1))
             cursor = actor.stream.cursor
+            await self.request(c, 'gesture_sync', b'other', dict(mode=b'other', seed=3))
+            await self.request(c, 'gesture_sync', b'relax_long_action', dict(mode=b'other', seed=3))
             await sync(b'client_sync', 'Die')
             await sync(b'other', 'Run')
             self.assertEqual(cursor, actor.stream.cursor)

@@ -108,6 +108,28 @@ class JinlingAir(unittest.IsolatedAsyncioTestCase):
             self.move(55.29, (-981., 20.2, 272.4))
         self.move(55.29, (-981., 8., 278.6))
 
+    async def test_second_jump_vertical_peak_and_queued_final_poses(self):
+        await self.jump(1., 401)
+        await self.ground(0)
+        self.move(1.2, (-981., 1.216, 327.))
+        await self.jump(1.4, 402)
+        self.move(1.794, (-981., 7.754, 325.1))
+        with self.assertRaises(MoveError):
+            self.move(1.913, (-981., 10.578, 317.))
+        self.move(1.913, (-981., 10.578, 323.09))
+
+    async def test_delayed_last_samples_share_one_precast_distance(self):
+        await self.fast()
+        p = self.p
+        self.move(54.469, (-981.008, 18.4819, 293.01312 - 5.748724))
+        await self.jump(54.608, 0)
+        await p.combat.begin(self.world, p, _cast_args(4101), 54.86)
+        self.move(54.863, (-981., 19.05, 282.94))
+        self.move(54.8631, (-981., 19.13, 282.32))
+        with self.assertRaises(MoveError):
+            self.move(54.8632, (-981., 19.4, 278.))
+        self.move(54.99, (-981., 9., 282.32))
+
     async def test_fast_forward_after_android_render_pause(self):
         await self.fast()
         # Android sent 19.388m after 617ms instead of five separate updates.

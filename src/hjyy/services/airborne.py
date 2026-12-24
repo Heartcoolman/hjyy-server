@@ -29,14 +29,24 @@ class _FastThird:
     origin: tuple
     yaw: float
     ended: float | None = None
+    last_pose: tuple | None = None
+    last_update: float = 0.
+    credit: float = 0.
+    descending: bool = False
 
     def covers(self, travel, old, xyz, now, available):
         # Use the ordinary burst duration only along this animation's +Z axis.
+        updated, remaining = travel.updated, travel.remaining
         if self.ended is not None:
-            # A delayed last sample must predate the first plunge update.
-            if travel.updated >= self.ended or xyz[1] < old[1] or now - self.ended > 0.686829:
+            # Packets buffered during cast processing share one frozen budget.
+            if self.descending or xyz[1] < old[1] or now - self.ended > 0.686829:
                 return False
-            now = self.ended
+            sx, sz = math.sin(self.yaw), math.cos(self.yaw)
+            if (xyz[0] - old[0]) * sx + (xyz[2] - old[2]) * sz <= 0:
+                return False
+            now, old = self.ended, self.last_pose
+            updated, remaining = self.last_update, self.credit
+            available = min(travel.limits.burst, remaining + max(0, now - updated) * travel.limits.max_speed)
         if not 0 <= now - self.start <= 2.467 or not 0 <= xyz[1] - self.origin[1] <= 10.185002:
             return False
         dx, dy, dz = (b - a for a, b in zip(old, xyz))
@@ -44,9 +54,9 @@ class _FastThird:
         peak = 50.545479
         # A render pause may merge several packets. Do not bank spare
         # credit past the burst window, or borrow time from before takeoff.
-        elapsed = max(0, now - max(self.start, travel.updated))
+        elapsed = max(0, now - max(self.start, updated))
         window = travel.limits.burst / travel.limits.max_speed
-        budget = peak * elapsed + min(travel.remaining, peak * max(0, window - elapsed))
+        budget = peak * elapsed + min(remaining, peak * max(0, window - elapsed))
         return (dx * sx + dz * sz > 0 and math.hypot(dx, dz) <= budget
                 and math.hypot(dx * sz - dz * sx, dy) <= available
                 and math.dist(self.origin[::2], xyz[::2]) <= 57.552002)
@@ -99,6 +109,7 @@ class Airborne:
     _standing_arc: _StandingArc | None = None
     _drop_return: bool = False
     _fast_third: _FastThird | None = None
+    _second: tuple | None = None
     _land_cue: bool = False
     _off_ground: bool = False
     _peak: float = 0.0
@@ -137,7 +148,8 @@ class Airborne:
         pos = self._flight.position
         self._standing_arc = _StandingArc(pos, pos[1], pos[1], now)
 
-    def set_fast_third(self, now, *, active):
+    def set_fast_jump(self, now, *, second, active):
+        self._second = (now, self._flight.position[1]) if second else None
         self._fast_third = (_FastThird(now, self._flight.position, self._flight.yaw)
                             if active else None)
 
@@ -146,6 +158,13 @@ class Airborne:
                 or player.actor.body is not self._flight or self._flight.school != 4):
             return False
         old, ground = self._flight.position, self._ground.position
+        if self._second and not self._ended and not self.on_land:
+            # Model 1003 jumpcrash02: max +Y change 2.25m / 33ms.
+            start, y = self._second
+            dt = max(0, now - max(start, player.travel.updated))
+            if (0.266 <= now - start <= 0.633 and 0 < xyz[1] - old[1] <= dt * 2.25 / .033
+                    and xyz[1] - y <= 10.81 and math.dist(old[::2], xyz[::2]) <= available):
+                return True
         cast = getattr(player.combat, 'cast', None)
         plunging = (self._ended and self._fast_third and not self.on_land
                     and cast and cast.epoch == player.view.epoch
@@ -191,7 +210,9 @@ class Airborne:
             self._restore(player, now)
             return True
         if self._fast_third and not self._ended:
-            self._fast_third.ended = now
+            third = self._fast_third
+            third.ended, third.last_pose = now, self._flight.position
+            third.last_update, third.credit = player.travel.updated, player.travel.remaining
         self._ended = True
         self._land_cue = land_cue
         return self._settle(player, now)
@@ -212,6 +233,8 @@ class Airborne:
         if not self.active or player.actor.body is not self._flight:
             return False
         pos = self._flight.position
+        if self._ended and self._fast_third and pos[1] < self._peak:
+            self._fast_third.descending = True
         self._peak = max(self._peak, pos[1])
         self._off_ground |= not self.on_land
         if self._standing_arc:
@@ -246,7 +269,7 @@ class Airborne:
         player.actor.body = self._ground
         self._ground = self._flight = None
         self._standing_arc = None
-        self._fast_third = None
+        self._second = self._fast_third = None
         self._drop_return = False
         self.deadline = 0.0
         self.on_land = True

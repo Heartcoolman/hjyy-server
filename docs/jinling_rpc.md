@@ -11,3 +11,4 @@
 - imp_cc:80/168/182、imp_video:42。独立服不接入直播和论坛，推荐与关注列表为空。radio_consts.EVENT_GET_RADIO_INFO=20，ERR_RADIO_NOT_OPEN=110280。ChargeService:288/323/395 通过 rpc_charge 的 privateparam 事件返回 ERR_CHARGE_BAN_PAY=259180。仅金陵独立试玩服按 [本地元宝直购](jinling_charge.md) 处理六档，均不触发支付。
 - 另在安卓重登选角页实收 face_info_fetch_avatar_data(bytes)。FaceService:527/533、Account:160、face_local_entity:30、face_mixin:175 通过 _id 和 face_data 读取本服本人创角时的 face_info 原始字节。无有效面容时客户端跳过空字典。只查角色列表，不选角或写入登录时间。
 - 实机副本「打探消息」交付后新请求 message_board_get_msg(bytes)。message_board_service:39/50/126 和 message_board_main:235/241 以 fenzhi_task 加任务号查询。message_board_consts.EVENT_GET_MSG=2，E_OK=0。独立库无留言，按 message_key 原键返回空 msg_data 列表。其他留言板未开放。
+- 另在金陵挂机实收 gesture_sync(bytes,dict)。IdlePlay:497/513/606 只同步 Gesture 30 的 special_idle 和 relax_long_action 起止，限定模式与整数种子，拒绝客户端指定动画资源。

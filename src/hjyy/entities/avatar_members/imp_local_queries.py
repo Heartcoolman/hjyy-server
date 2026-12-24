@@ -127,17 +127,46 @@ async def sync(session, name, args):
     """Never dispatch a client-provided method name, entity id or transform."""
     from hjyy.services.tw_contracts import sync_event
 
+    if name == 'gesture_sync':
+        mode, data = args
+        if type(data) is not dict:
+            return
+        if mode == b'relax_long_action_end' and not data:
+            return await _publish(session, sync_event('GestureEnd'), {})
+        if mode == b'relax_long_action' and data.get('mode') == mode:
+            return await _gesture(session, data, mode)
+        return
+
     target, positional, fields = args
     if (target != b'client_sync' or positional != [] or type(fields) is not dict
             or set(fields) != {'event', 'data'} or type(fields['event']) is not int
-            or type(fields['data']) is not list or len(fields['data']) != 1
-            or type(fields['data'][0]) is not dict):
+            or type(fields['data']) is not list):
         session.log('protocol', event='observer_sync_rejected', reason='envelope')
         return
     event = fields['event']
+    if event == sync_event('GestureEnd') and fields['data'] in ([], [None], [{}]):
+        return await _publish(session, event, {})
+    if len(fields['data']) != 1 or type(fields['data'][0]) is not dict:
+        return
+    if event == sync_event('Gesture'):
+        return await _gesture(session, fields['data'][0], b'special_idle')
     if event not in (sync_event('ChangePos'), sync_event('Run'), sync_event('RunStop')):
         session.log('protocol', event='observer_sync_rejected', reason='unsupported_event', sync=event)
         return
+    await _publish(session, event, {})
+
+
+async def _gesture(session, data, mode):
+    from hjyy.services.tw_contracts import sync_event
+    seed = data.get('seed')
+    if (data.get('mode') == mode and type(seed) is int and 0 <= seed < 2**31
+            and not data.keys() - {'mode', 'seed', 'ris_graph', 'ris_anim'}
+            and not data.get('ris_graph') and not data.get('ris_anim')):
+        await _publish(session, sync_event('Gesture'), dict(mode=mode, seed=seed))
+
+
+async def _publish(session, event, payload):
+    from hjyy.services.tw_contracts import sync_event
     world = session.app.world
     player = world.players.get(session.entity.guid)
     if player is None or player.session is not session:
@@ -147,10 +176,10 @@ async def sync(session, name, args):
                 or session.state != 'IN_GAME' or player.combat.dead):
             return
         actor = player.actor
-        payload = {}
         if event == sync_event('ChangePos'):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         actor.sync(event, payload, owner=False)
 
 
 ROUTES['call_other_clients'] = Method(sync, (0,), 'catalog', ('rpc_name', 'args', 'kwargs'))
+ROUTES['gesture_sync'] = Method(sync, (2,), 'catalog')
