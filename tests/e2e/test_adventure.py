@@ -99,6 +99,15 @@ class Adventure(WorldCase):
         self.assertEqual(await self.reply(c, 'finish_task_back'), [1, 0, {'task_no': no}, tid])
         nxt = self.current(c)
         await self.notice(c, nxt, no + 1, 7970002)
+        if no + 1 == 5311:
+            # This dog is only 5.47 away from 林客. The next world tick
+            # publishes it even if the player has not moved yet.
+            change = await c.expect(9, pb.AoiGuid)
+            self.last_dog = await c.expect(12, pb.AreaCreateEntityMsg)
+            self.assertEqual(list(change.enter), [self.last_dog.guid])
+            self.assertEqual(self.last_dog.name, b'CollectedEntity')
+            fields = read_area_fields(self.last_dog.props.props)
+            self.assertEqual(fields['No'], adventure.COLLECTIONS[5311])
         await c.time_sync()
         return nxt
 
@@ -296,7 +305,12 @@ class Adventure(WorldCase):
             player, tid = await self.open(c)
             for number in range(5292, 5313):
                 if number in adventure.COLLECTIONS:
-                    node = await self.approach(c, 'task', b'CollectedEntity')
+                    if number == 5311:
+                        node = self.last_dog
+                        await self.admin.execute('@tp task', guid=c.entity.guid)
+                        await c.correction()
+                    else:
+                        node = await self.approach(c, 'task', b'CollectedEntity')
                     await self.begin(c, node, adventure.COLLECTIONS[number])
                     async with player.lock:
                         # The separate reconnect test runs the actual three seconds.
