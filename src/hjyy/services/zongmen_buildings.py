@@ -4,12 +4,14 @@ Tables (TW 63.1.1.79): zongmen_building_main['<build>_<level>'] (str key) with p
 ((resource, count),), back_pro_consume, pro_limit ((build, level),), pro_time (seconds),
 max_resource_add, link_work, link_work_num, total_work_people; zongmen_building_misc[1]
 levelup_max=3, link_money_type=(3031,3028,3029,3030,3027); zongmen_work_strength_modify keys;
-zongmen_work_content_conf; zongmen_card (disciple_no is the card id).
+zongmen_work_content_conf; zongmen_card (disciple_no is the card id);
+zongmen_miji_mapping[token].prop_equip_no (gongfa books held in the same stock).
 
 Client evidence:
 - common/zongmen_components/imp_zongmen_building.py: levels default to 0 except buildings 1 and 4;
   cangku {'stock', 'stock_limit'}; stock_limit sums max_resource_add of built buildings;
-  add_resource_by_type caps at the limit, dec_resource_by_type fails when short.
+  add_resource_by_type caps link_money_type only, dec_resource_by_type fails when short.
+- zongmen_gongfa_book_select_float.py:222 lists cangku.stock entries by gongfa item number.
 - zongmen_building_main UI: L -> L+1 reads row '<b>_<L+1>'; countdown is
   start_up_time + pro_time - now; cancel refunds back_pro_consume[idx][1], else the full cost
   (REBACK_RATE=1.0), under the resource id of pro_consume[idx].
@@ -96,8 +98,9 @@ def stock_limits(tw, obj):
 
 def add_resource(tw, obj, resource, count):
     held = obj['stock'].get(resource, 0)
-    room = max(stock_limits(tw, obj).get(resource, 0) - held, 0)
-    obj['stock'][resource] = held + min(count, room)
+    if resource in misc(tw)['link_money_type']:
+        count = min(count, max(stock_limits(tw, obj).get(resource, 0) - held, 0))
+    obj['stock'][resource] = held + count
 
 
 def _mirror(state, obj):
@@ -231,6 +234,7 @@ def buildings_info(tw, obj):
         result[f'buildings_{no}'] = entry
     limits = stock_limits(tw, obj)
     stock = {resource: obj['stock'].get(resource, 0) for resource in misc(tw)['link_money_type']}
+    stock.update((key, held) for key, held in obj['stock'].items() if key not in stock and held)
     result.update(timer_keys={}, cangku={'stock': stock, 'stock_limit': limits}, PD=[4],
                   is_reload=1)
     return result

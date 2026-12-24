@@ -41,7 +41,8 @@ _GROUPS = {
     'rank': ('avatar/rank.Rank',),
     'identity': ('other_avatar/identity.IdentityProp', 'avatar/identity.IdentityProp'),
     'fuyuan_data': ('avatar/fuyuan.FuyuanProp',),
-    'lunjian': ('avatar/lunjian.LunjianProp',),
+    'lunjian': ('other_avatar/lunjian.LunjianProp', 'avatar/lunjian.LunjianProp'),
+    'arena': ('avatar/arena.ArenaProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
 _LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}

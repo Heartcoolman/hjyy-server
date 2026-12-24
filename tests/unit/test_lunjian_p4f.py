@@ -105,7 +105,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(rules.in_challenge_time(tw, tw_time(*day, 0, 1)))
         self.assertFalse(rules.in_challenge_time(tw, tw_time(*day, 23, 59)))
 
-    def test_settlement_counts_only_and_keeps_the_score(self):
+    def test_match_counters_and_result_params(self):
         root = blank()
         rules.settle_root(root, True, 50)
         rules.settle_root(root, True, 60)
@@ -115,12 +115,12 @@ class Rules(unittest.TestCase):
         rules.settle_root(root, False, 70)
         self.assertEqual((root['continuous_win'], root['continuous_lose'], root['is_win']),
                          (0, 1, False))
-        info = dict(pid=b'a' * 12, school=3, body_type=0, nickname='甲', score=1000,
-                    arena_score=7, wei=2)
-        result = rules.result_params(info, dict(info, pid=b'b' * 12))
+        info = dict(pid=b'a' * 12, school=3, body_type=0, nickname='甲', begin_score=1000,
+                    end_score=1012, begin_arena_score=0, end_arena_score=10, wei=2, won=True)
+        result = rules.result_params(info, dict(info, pid=b'b' * 12, end_score=994))
         self.assertEqual((result['win']['begin_score'], result['win']['end_score'],
-                          result['lose']['end_arena_score'], result['tie']), (1000, 1000, 7, False))
-        self.assertIn('score_formula', rules.GAPS)
+                          result['lose']['end_score'], result['tie']), (1000, 1012, 994, False))
+        self.assertNotIn('won', result['win'])
 
     def test_reward_errors(self):
         root = blank()
@@ -331,8 +331,8 @@ class Requests(WorldCase):
             await self.drain(b)
             ra, rb = a.properties[ROOT], b.properties[ROOT]
             fields = ('day_finish_num', 'is_win', 'continuous_win', 'continuous_lose', 'score')
-            self.assertEqual(tuple(ra[k] for k in fields), (1, True, 1, 0, 1000))
-            self.assertEqual(tuple(rb[k] for k in fields), (1, False, 0, 1, 1000))
+            self.assertEqual(tuple(ra[k] for k in fields), (1, True, 1, 0, 1012))
+            self.assertEqual(tuple(rb[k] for k in fields), (1, False, 0, 1, 994))
             if 'day_play' in a.properties:
                 for participant in (a, b):
                     state = self.player(participant).actor.properties.snapshot_root('day_play', View.STORE)
@@ -340,7 +340,7 @@ class Requests(WorldCase):
             record = arena.state(world).records[battle.id]
             sides = (pa.session.entity.wire_id, pb.session.entity.wire_id)
             self.assertEqual((record['winner'], record['loser']), sides)
-            self.assertEqual(record['score_delta'], 'pending_verification')
+            self.assertEqual(record['score_delta'], {sides[0]: 12, sides[1]: -6})
             # A second settle, even a direct one with the same durable key, counts nothing.
             revision = pa.actor.properties.revision
             self.assertIs(await arena.settle(world, battle), record)

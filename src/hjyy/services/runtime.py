@@ -347,6 +347,7 @@ class World:
                             module.initialize(data, tw)
                     guild.update_membership(data, membership)
                     duel_props.clear_stale_match(data)
+                    lunjian.refresh_day(data[duel_props.ROOT], tw, time.time())
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
@@ -612,6 +613,8 @@ class World:
 
                     receipt = await self._commit_locked(player, uuid4().hex, save)
                     await self.app.db.delivered(receipt)
+        if self.app.config.catalog_items:
+            await lunjian_battle.settle_disconnect(self, player)
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)

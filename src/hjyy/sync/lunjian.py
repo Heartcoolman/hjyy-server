@@ -2,11 +2,16 @@
 
 hexm/common/property_define/avatar/lunjian.py LunjianProp: every one of the
 35 fields is OWN_CLIENT|PERSISTENT (flag_mask 10) and the avatar root
-`lunjian` is flag_mask 10 too. other_avatar/lunjian.py adds score_level (12)
-and is_in_lunjian (4108) for nearby players. These two extra fields
-stay unexposed here. See GAPS in
-services/lunjian.py. CustomMapType/CustomListType element shapes are never
-written by this module and are declared conservatively as int maps/lists.
+`lunjian` is flag_mask 10 too. That class derives from other_avatar/lunjian.py,
+which adds score_level (12) and is_in_lunjian (4108). lunjian_main.py:260,315
+read the owner's own lunjian.score_level, so it is sent to the owner only;
+nearby players still receive neither field. See GAPS in services/lunjian.py.
+
+win_1..win_10 are {'total', 'win'} maps (lunjian_service.py:226 get_win_rate).
+The other CustomMapType/CustomListType shapes are declared as int maps/lists.
+
+avatar/arena.py ArenaProp (root `arena`, flag_mask 10): only the fields that
+add_arena_score:55 writes are declared.
 """
 from copy import deepcopy
 
@@ -14,6 +19,7 @@ from .avatar import KEEP, PRIVATE
 from .schema import Rule
 
 ROOT = 'lunjian'
+ARENA = 'arena'
 _OWNER = PRIVATE | KEEP
 _INT_MAP = Rule(dict, _OWNER, keys=(int,), item=Rule(int, _OWNER))
 
@@ -30,6 +36,11 @@ FIELDS = (
     ('is_score_level_up', bool, False), ('continuous_win', int, 0), ('continuous_lose', int, 0),
     ('lock', bool, False), ('fail_protect_times', int, 0),
 )
+# From the base class other_avatar/lunjian.py LunjianProp.
+INHERITED = (('score_level', int, 1),)
+ARENA_FIELDS = ('arena_score', 'week_arena_score', 'lunjian_week_arena_score',
+                'fair_lunjian_week_arena_score', 'buy_week_arena_score', 'arena_score_refresh_time')
+_WIN = Rule(dict, _OWNER, children={key: Rule(int, _OWNER) for key in ('total', 'win')})
 
 
 def _rule(kind):
@@ -40,12 +51,15 @@ def _rule(kind):
     return Rule(kind, _OWNER)
 
 
-LUNJIAN = Rule(dict, _OWNER, children={name: _rule(kind) for name, kind, _ in FIELDS})
-ROOTS = {ROOT: LUNJIAN}
+LUNJIAN = Rule(dict, _OWNER, children={
+    name: _WIN if name.startswith('win_') else _rule(kind)
+    for name, kind, _ in (*FIELDS, *INHERITED)})
+ARENA_RULE = Rule(dict, _OWNER, children={name: Rule(int, _OWNER) for name in ARENA_FIELDS})
+ROOTS = {ROOT: LUNJIAN, ARENA: ARENA_RULE}
 
 
 def blank():
-    return {name: deepcopy(default) for name, _, default in FIELDS}
+    return {name: deepcopy(default) for name, _, default in (*FIELDS, *INHERITED)}
 
 
 def initialize(data, tw):
@@ -61,6 +75,9 @@ def initialize(data, tw):
     root = data.setdefault(ROOT, blank())
     for name, value in blank().items():
         root.setdefault(name, value)
+    arena = data.setdefault(ARENA, {})
+    for name in ARENA_FIELDS:
+        arena.setdefault(name, 0)
     return data
 
 
