@@ -83,7 +83,12 @@ class SimulatedClient(Loopback):
 
     async def check_version(self):
         await self.call('check_version', '63.1.1.79', '0', 1001)
-        require(await self._receive_rpc('rpc_hotfix', 1) == [[]], 'expected a single empty list')
+        [contents] = await self._receive_rpc('rpc_hotfix', 1)
+        # The simulator only records hotfix items; it never executes them.
+        require(isinstance(contents, list) and all(
+            isinstance(item, dict) and type(item.get('version')) is int
+            and isinstance(item.get('content'), (bytes, str)) for item in contents), 'bad hotfix list')
+        self.hotfixes = contents
         self._transition('hotfix', 'login')
 
     async def authenticate(self, uid, *, rejected=False):

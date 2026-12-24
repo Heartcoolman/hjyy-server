@@ -5,6 +5,7 @@ from hjyy.entities import player_avatar
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.services.character import build_character, listing, normalize_nickname
+from hjyy.services import client_hotfix
 from hjyy.services.local_auth import local_uid
 from hjyy.storage.database import DuplicateName
 
@@ -42,7 +43,7 @@ async def handle(session, name, args):
         if not all(isinstance(v, bytes) for v in args[:2]) or type(args[2]) is not int:
             raise ValueError('Invalid version request')
         session.version = tuple(args)
-        await session.reply('rpc_hotfix', [])
+        await session.reply('rpc_hotfix', client_hotfix.entries(config))
         session.transition('WAIT_LOGIN')
     elif name == 'sdk_login':
         uid = local_uid(*args, config)

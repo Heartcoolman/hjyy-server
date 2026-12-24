@@ -1,6 +1,7 @@
 """Wave P5 handlers on temporary, local-only sessions."""
 import math
 from dataclasses import replace
+from unittest.mock import patch
 
 from hjyy.services.console import Console
 from hjyy.sync.schema import View
@@ -73,3 +74,31 @@ class Coach(WorldCase):
             for got, want in zip(player.actor.body.position, entrance):
                 self.assertAlmostEqual(got, want, places=3)
             self.assertEqual(player.actor.properties.snapshot_root('base', View.OWNER)['level'], 64)
+
+
+class RankSwitch(WorldCase):
+    share = False
+
+    async def hotfixes(self):
+        await self.start()
+        async with self.client() as client:
+            await client.login(self.config.users[0])
+            return client.hotfixes
+
+    async def test_login_hotfix_moves_rank_boards_onto_this_server(self):
+        self.config = replace(self.config, catalog_items=True)
+        [item] = await self.hotfixes()
+        content = item['content'].decode() if isinstance(item['content'], bytes) else item['content']
+        self.assertEqual(item['version'], 1)
+        # Run the pushed text against a stand-in of config/client.py.
+        import sys, types
+        config, client = types.ModuleType('config'), types.ModuleType('config.client')
+        config.client = client
+        client.ENABLE_RANK_UWSGI_WHOLE = client.ENABLE_RANK_UWSGI = True
+        with patch.dict(sys.modules, {'config': config, 'config.client': client}):
+            exec(compile(content, 'hotfix', 'exec'), {})
+        self.assertIs(client.ENABLE_RANK_UWSGI_WHOLE, False)
+        self.assertIs(client.ENABLE_RANK_UWSGI, False)
+
+    async def test_no_hotfix_without_the_local_rank_routes(self):
+        self.assertEqual(await self.hotfixes(), [])
