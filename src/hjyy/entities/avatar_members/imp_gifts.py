@@ -2,11 +2,12 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import day_play, gifts
+from hjyy.services import day_play, gifts, silver_bank
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.gifts import BANK, MALL, ONLINE, RED
+from hjyy.sync import mall
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -59,7 +60,10 @@ async def refresh(session, name, args):
         current = player.actor.properties.snapshot_root(root, View.OWNER)
         if root == MALL:
             expired = [key for key, end in current['ts_gift_fetch'].items() if now >= end]
-            if not expired:
+            # MallService.get_next_refresh_time reads daily limits here and
+            # weekly/monthly boundaries on MallPropNew, independent of free gifts.
+            due = any(current.get('shop_data', {}).get(key, 0) <= now for key in mall.STAMPS)
+            if not expired and not due:
                 return
         elif (day_play.game_day(world.tw, current['hongbao_refresh_time'])
               >= day_play.game_day(world.tw, now)):
@@ -67,6 +71,7 @@ async def refresh(session, name, args):
 
         def apply(state):
             if root == MALL:
+                mall.refresh(state, world.tw, now)
                 for key in expired:
                     del state[MALL]['ts_gift_fetch'][key]
             else:
@@ -85,6 +90,7 @@ async def query(session, name, args):
         if player is None:
             return
         props = player.actor.properties
+        receipt = None
         if name == 'get_auction_bid_with_flag':
             flag, = args
             team = props.snapshot_root('team', View.OWNER)['team_id'] if props.has_root('team') else b''
@@ -92,7 +98,7 @@ async def query(session, name, args):
                     team and flag == b'fuben_' + team):
                 day_play.gap(session, name, 'unsupported_auction_flag')
                 return
-            # There is no listing operation on this offline server.
+            # These flags are separate from player consignments (auction_sale_*).
             reply = 'auction_rpc_event', 0, {'event': 3, 'data': {'flag': flag, 'auctions': []}}
         elif name == 'hongbao_get_current_visible':
             reply = 'hongbao_do_event', {'event': 5, 'errcode': 0, 'data': {}}
@@ -100,17 +106,28 @@ async def query(session, name, args):
             day_play.gap(session, name, 'stock_market_unavailable')
             reply = 'stock_trade_do_event', 2, gifts.FORBIDDEN, {}
         else:
+            # SilverBankProp keeps separate clocks for personal and joint balances.
+            world = session.app.world
+            now = int(time.time())
+            today = day_play.game_day(world.tw, now)
             bank = props.snapshot_root(BANK, View.OWNER)
+
+            def refresh_bank(state):
+                silver_bank.begin(state, world.tw, now)
+                return name.encode('ascii')
+
+            if any(not bank.get(key) or day_play.game_day(world.tw, bank[key]) < today
+                   for key in ('ts_day_refresh', 'ts_day_refresh_jy')):
+                receipt = await world.change_locked(player, uuid4().hex, refresh_bank)
             if name == 'silver_bank_refresh':
-                code = gifts.FORBIDDEN if bank['principal'] or bank['interest'] else 0
-                reply = 'rpc_silver_bank', 'refresh', code, {}
+                reply = 'rpc_silver_bank', 'refresh', 0, {}
             else:
-                active = bank['open_jieyuan_fund'] or bank['principal_jy'] or bank['interest_jy']
-                code = gifts.FORBIDDEN if active else 0
-                reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': code, 'data': {}}
+                reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': 0, 'data': {}}
         async with movement_delivery(session):
             await session.app.world.flush_owner(player)
             await session.reply(*reply)
+        if receipt is not None:
+            await session.app.db.delivered(receipt)
 
 
 ROUTES = {

@@ -21,7 +21,7 @@ from unittest import mock
 from generated import common_pb2 as pb
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_auction, imp_gifts, imp_trade
-from hjyy.entities.avatar_members.registry import Registry
+from hjyy.entities.avatar_members.registry import Registry, reviewed_indirect
 from hjyy.entities.base import Entity
 from hjyy.protocol import rpc_index
 from hjyy.protocol.entity_id import IdCodec, new_id
@@ -313,6 +313,15 @@ class Contract(TradeCase):
                     'find_nos_info', 'get_favors', 'set_favor', 'draw_money')
         self.assertEqual(dynamic, {f'{module}_{suffix}' for module in ('peddler', 'market')
                                    for suffix in suffixes})
+
+    def test_dynamic_calls_require_exact_owner_gate_and_paging_keys(self):
+        name = 'peddler_find_by_no'
+        route = ROUTES[name]
+        self.assertTrue(reviewed_indirect('imp_trade', name, route))
+        self.assertFalse(reviewed_indirect('imp_gifts', name, route))
+        for change in (dict(requires='world'), dict(arity=(1, 2, 3, 4, 5)),
+                       dict(alternatives=((1, ('limit', 'skip', 'sort')),))):
+            self.assertFalse(reviewed_indirect('imp_trade', name, replace(route, **change)))
 
     def test_prices_tax_and_fee_follow_the_tables(self):
         prices = trade.peddler_prices(self.tw, STUFF)
@@ -630,6 +639,8 @@ class Market(TradeCase):
 
     async def test_publicity_then_sale_for_black_coin_into_the_bank(self):
         seller, buyer = await self.player(), await self.player(black_coin=10000)
+        await self.edit(seller, lambda s: s['silver_bank_data'].update(
+            principal=1000000, ts_day_refresh=self.now - 86400))
         sale_id = await self.list_stuff(seller, 5, 1000, BLACK_GOODS, 'market')
         self.assertEqual((await self.ok(buyer, 'market_find_by_no', BLACK_GOODS))['total'], 0)
         data = await self.ok(buyer, 'market_find_publicity_by_no', BLACK_GOODS,
@@ -652,7 +663,10 @@ class Market(TradeCase):
                          (2, self.tw.rows['tran_emails'][2]['sender']))
         data = await self.ok(seller, 'market_draw_money', sale_id)
         self.assertEqual((data['money'], data['money_type']), (4600, 21))
-        self.assertEqual(self.state(seller)['silver_bank_data']['principal'], 4600)
+        bank = self.state(seller)['silver_bank_data']
+        self.assertEqual(bank['principal'], 1000000 + 4600)
+        self.assertEqual(bank['interest'], 82)
+        self.assertEqual(bank['ts_day_refresh'], self.now)
 
     async def test_black_coin_goods_pay_black_coin(self):
         seller, buyer = await self.player(), await self.player(black_coin=10 ** 7)

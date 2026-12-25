@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
-from hjyy.entities.avatar_members.registry import INDIRECT_CALLS, Registry
+from hjyy.entities.avatar_members.registry import INDIRECT_CALLS, Registry, reviewed_indirect
+from hjyy.sync.trade import SALE_SIGNATURES
 from hjyy.protocol import rpc_index, rpc_router
 from scripts.build_rpc_catalog import _indices
 
@@ -25,8 +26,8 @@ def summarize(catalog, samples, expected, *, wrapped=()):
     candidates = [dict(hint, records=samples[i]) for i in missing
                   if (hint := catalog.callback_candidate(i)) is not None]
     # Independent of callback_candidate, which is always an unverified hint.
-    verified = {rpc_index.calculate_rpc_index(name): name for _, name in INDIRECT_CALLS
-                if name in wrapped}
+    reviewed = {name for _, name in INDIRECT_CALLS} | SALE_SIGNATURES.keys()
+    verified = {rpc_index.calculate_rpc_index(name): name for name in reviewed if name in wrapped}
     indirect = [dict(index=i, name=verified[i], records=samples[i])
                 for i in missing if i in verified]
     remaining = [i for i in missing if i not in verified]
@@ -67,13 +68,12 @@ def registrations(catalog, names):
     if set(members.by_name).intersection(rpc_router._INBOUND):
         raise ValueError('Overlapping server routes')
     inbound = rpc_router._INBOUND | dict(members.by_name)
-    indirect = {name: arity for (module, name), arity in INDIRECT_CALLS.items()
-                if name in members.modules.get(module, {})}
+    indirect = {name for module, routes in members.modules.items() for name, route in routes.items()
+                if reviewed_indirect(module, name, route)}
     missing, directions, differences, wrapped = [], [], {}, []
     for name, route in sorted(inbound.items()):
         row = catalog.get(name)
-        if (row is None and name in indirect and route.signatures == {indirect[name]}
-                and route.requires == 'catalog'):
+        if row is None and name in indirect:
             wrapped.append(name)
         elif row is None:
             missing.append(name)

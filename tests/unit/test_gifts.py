@@ -64,6 +64,32 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count(game.state(), 302003), 10)
         self.assertNotIn('online_gift_data', game.state(View.OBSERVER))
 
+    async def test_refresh_limits_and_funded_accounts_across_five_without_relogin(self):
+        game = self.start()
+
+        def setup(state):
+            state['base']['silver'] = 5000
+            state['silver_bank_data'].update(principal=1000000, principal_jy=2000000,
+                                             open_jieyuan_fund=True)
+
+        await game.server_event('fund', setup)
+        self.assertEqual((await self.call(game, 'mall_buy', 0, 241, 1))[0][1][1], 0)
+        await self.call(game, 'silver_bank_refresh')
+        boundary = int(at(2026, 12, 25, 5)) - self.now
+        await self.call(game, 'mall_try_refresh', elapsed=boundary - 1)
+        self.assertEqual(game.state()['mall_data']['buy_count_normal'], {241: 1})
+        await self.call(game, 'mall_try_refresh', elapsed=boundary)
+        self.assertEqual(game.state()['mall_data']['buy_count_normal'], {})
+        for _ in range(2):
+            self.assertEqual(await self.call(game, 'jieyuan_fund_refresh', elapsed=boundary),
+                             [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
+                                                         'errcode': 0, 'data': {}}])])
+            self.assertEqual(await self.call(game, 'silver_bank_refresh', elapsed=boundary),
+                             [('rpc_silver_bank', [b'refresh', 0, {}])])
+            bank = game.state()['silver_bank_data']
+            self.assertEqual((bank['interest'], bank['interest_jy']), (82, 164))
+            game.relog()
+
     async def test_missing_source_and_invalid_requests_cannot_grant_a_box(self):
         from hjyy.services.tw_data import TwData
         game = self.start()

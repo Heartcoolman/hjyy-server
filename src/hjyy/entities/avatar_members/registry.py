@@ -13,6 +13,7 @@ from hjyy.config import ROOT as PROJECT
 from hjyy.protocol import rpc_index
 from hjyy.services.chat_contract import INDIRECT
 from hjyy.services.item_settings import CALLS as SETTINGS, SIGNATURE as SETTING_SIGNATURE
+from hjyy.sync.trade import SALE_SIGNATURES
 
 ROOT = Path(__file__).resolve().parent
 _MODULE = re.compile(r'imp_[a-z][a-z0-9_]{0,47}')
@@ -34,6 +35,21 @@ def _indirect_calls():
 
 
 INDIRECT_CALLS = _indirect_calls()
+
+
+def reviewed_indirect(owner, name, method):
+    """Validate a client-composed RPC only in the module that owns it."""
+    if method.requires != 'catalog':
+        return False
+    if owner == 'imp_trade' and name in SALE_SIGNATURES:
+        # SaleServiceBase.find_by_no sends these three named arguments in this order.
+        expected = {(n, ('skip', 'limit', 'sort') if kw else ())
+                    for n, kw in SALE_SIGNATURES[name]}
+        return set(method.wire_signatures) == expected
+    indirect = INDIRECT_CALLS.get((owner, name))
+    return indirect is not None and method.signatures == {indirect}
+
+
 # The base protocol also knows outbound and account method names. Only the
 # initial avatar bindings may use those reserved indices, in their own module.
 _CATALOG_ONLY = {
@@ -148,9 +164,8 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
                 raise ValueError('Ambiguous avatar method')
             if catalog is not None:
                 evidence = catalog.get(index)
-                indirect = INDIRECT_CALLS.get((owner, name))
-                if evidence is None and indirect:
-                    valid = method.signatures == {indirect} and method.requires == 'catalog'
+                if evidence is None:
+                    valid = reviewed_indirect(owner, name, method)
                 else:
                     valid = (evidence is not None and evidence.name == name
                              and 'C2S' in evidence.directions

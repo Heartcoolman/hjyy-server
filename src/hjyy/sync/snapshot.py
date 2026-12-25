@@ -4,7 +4,7 @@ from hjyy.protocol.area_props import assignments
 from .avatar import LOGIN, SCHEMA_VERSION
 from .delta import Delivery
 from .engine import Properties
-from . import equipment
+from . import equipment, zongmen_draw
 from .schema import View
 
 
@@ -66,7 +66,7 @@ def owner_fields(fields):
     if tasks and 'current_task_id' in tasks:
         result['tasks_data'] = dict(tasks, current_task_id=['', tasks['current_task_id']])
     for name in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data',
-                 'toy_stuffs_data', 'secret_book_stuffs_data', 'jingmai_stuffs_data'):
+                 'toy_stuffs_data', 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
             result[name] = _bag_fields(bag)

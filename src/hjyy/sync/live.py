@@ -8,7 +8,7 @@ from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
 from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
 from . import personal_plans, phone_cleanup
 from . import title as title_sync
-from . import gifts
+from . import gifts, trade, welfare, zongmen_draw
 from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
@@ -214,6 +214,9 @@ def default_instance_data():
 # avatar/tasks.Task.cycle_number is persistent and visible only to the owner.
 # CycledTask uses the decimal loop id, other task instances use the 24-digit key.
 P4_MODULES = (daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
+P6_MODULES = (trade, welfare, zongmen_draw)
+P6_ROOTS = {key: rule for module in P6_MODULES for key, rule in module.ROOTS.items()}
+P6_ROOTS.update(trade.OPTIONAL_ROOTS)
 P4_ROOTS = {key: rule for module in P4_MODULES for key, rule in module.ROOTS.items()}
 _TASKS = LIVE.children['tasks_data']
 _TASK_ITEM = replace(_TASKS.item, children={
@@ -223,10 +226,11 @@ _TASK_ITEM = replace(_TASKS.item, children={
 CATALOG = replace(LIVE, children={
     **LIVE.children,
     **P4_ROOTS,
+    **P6_ROOTS,
     **gifts.ROOTS,
     'trial_charge_ts': Rule(int, SERVER | KEEP),
     'base': replace(LIVE.children['base'], children={
-        **LIVE.children['base'].children, **guild.BASE_FIELDS}),
+        **LIVE.children['base'].children, **guild.BASE_FIELDS, **welfare.BASE_FIELDS}),
     'tasks_data': replace(_TASKS, item=_TASK_ITEM,
                           string_key=re.compile(r'(?:[0-9a-f]{24}|[1-9][0-9]{0,2})')),
     'normal_stuffs_data': daily.bound_bag(LIVE.children['normal_stuffs_data']),
@@ -400,7 +404,7 @@ def validate_live(data, schema=LIVE):
                 'secret_book', 'secret_book_stuffs_data', 'move_data',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
-                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS):
+                recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):
@@ -438,7 +442,7 @@ def validate_live(data, schema=LIVE):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
         raise FieldError(('base', 'level'), 'range')
-    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'exp'):
+    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'black_coin', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
     potential_fields = (
@@ -452,7 +456,7 @@ def validate_live(data, schema=LIVE):
     if 'jingmai_data' in data:
         _validate_jingmai(data['jingmai_data'])
     for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data', 'toy_stuffs_data',
-                 'secret_book_stuffs_data', 'jingmai_stuffs_data'):
+                 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG):
         bag = data.get(root, {})
         for key, entry in bag.items():
             if key == 'capacity':

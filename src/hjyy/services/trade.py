@@ -35,8 +35,9 @@ from hjyy.sync.daily import NORMAL_BAG, supports_bound_items
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN
 from hjyy.sync.gifts import BANK
 from hjyy.sync.live import FieldError
+from hjyy.sync.schema import View
 from hjyy.sync.trade import SALE_ID
-from . import day_play, mail
+from . import day_play, mail, silver_bank
 from .chat import TariffRejected
 from .movement import movement_delivery
 from .tables import TableError
@@ -340,6 +341,8 @@ async def deliver(session, player, receipts, messages):
 
 
 def apply_parcel(state, tw, payload, bound):
+    if TYPE_BANK_SILVER in payload.get('money', {}):
+        silver_bank.begin(state, tw, clock())
     for money_type, amount in payload.get('money', {}).items():
         credit(state, money_type, amount)
     if payload.get('items'):
@@ -451,6 +454,9 @@ async def refresh(world, player, kind):
     if not has_roots(player, kind.root):
         return None
     root = await world.app.db.chat(projection, kind, owner_of(player))
+    props = player.actor.properties
+    if props.has_root(kind.root) and props.snapshot_root(kind.root, View.OWNER) == root:
+        return None
 
     def apply(state):
         state[kind.root] = root
@@ -725,6 +731,9 @@ class Call:
             raise Refused(ERR_NO_EARNING)
 
         def pay(state):
+            if money_type == TYPE_BANK_SILVER:
+                # Settle the previous day's principal before crediting today's proceeds.
+                silver_bank.begin(state, self.tw, clock())
             credit(state, money_type, amount)
 
         def clear(db, entity, _saved):

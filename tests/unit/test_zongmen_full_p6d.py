@@ -2,7 +2,7 @@
 
 Rule tests use the locked TW tables, including the three disciple supplements.
 
-The branch loopback adds the recruitment roots to the catalog until shared wiring lands.
+Loopback uses the production catalog and owner bag projection.
 """
 import copy
 from dataclasses import replace
@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from hjyy.entities.avatar_members import imp_zongmen, imp_zongmen_draw
-from hjyy.services import (runtime, zongmen, zongmen_buildings as buildings,
+from hjyy.services import (zongmen, zongmen_buildings as buildings,
                            zongmen_cultivate as cultivate, zongmen_draw as draw,
                            zongmen_tasks as tasks)
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -37,10 +37,6 @@ EGG, TOKEN, LIMIT_EGG = 3171046, 3171064, 3171053
 
 TW = TwData.load()
 ITEMS = NormalItems.load(TW)
-
-
-def extended():
-    return replace(live.CATALOG, children={**live.CATALOG.children, **ROOTS})
 
 
 class Case(unittest.TestCase):
@@ -95,7 +91,8 @@ class Contracts(Case):
             self.assertTrue(method.signatures.issubset(entry.sampled_arities), name)
 
     def test_new_roots_pass_the_tw_permission_flags(self):
-        verify_permissions(extended())
+        verify_permissions(live.CATALOG)
+        self.assertTrue(ROOTS.items() <= live.CATALOG.children.items())
 
     def test_p4a_disciple_records_stay_valid_next_to_full_ones(self):
         rule = SECT_ROOTS[OBJ].children['disciples']
@@ -445,14 +442,9 @@ class Requests(WorldCase):
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True)
-        catalog = extended()
-        # runtime is imported at the top: a first import under the patch would keep the patched value.
-        for module, name, value in ((live, 'CATALOG', catalog), (runtime, 'CATALOG', catalog),
-                                    (live, 'P4_ROOTS', {**live.P4_ROOTS, **ROOTS}),
-                                    (draw, '_RNG', random.Random(3))):
-            patcher = mock.patch.object(module, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        random_source = mock.patch.object(draw, '_RNG', random.Random(3))
+        random_source.start()
+        self.addCleanup(random_source.stop)
 
     async def request(self, client, name, *args):
         """Send one RPC and return the calls received up to the time_sync marker."""
@@ -499,7 +491,10 @@ class Requests(WorldCase):
             self.assertEqual(after[ROOT]['zongmen_building'], owner[ROOT]['zongmen_building'])
             self.assertEqual(calls[imp_zongmen_draw.DRAW_EVENT],
                              [draw.ERR_OK, draw.EVENT_FLAG, {'flag_id': 1}])
-            self.assertEqual(draw.held({BAG: client.properties[BAG]}, EGG), 10)
+            bag = client.properties[BAG]
+            self.assertEqual(bag['count'], len(list(item_entries(bag))))
+            self.assertEqual(sum(item['wc'] for _, item in item_entries(bag) if item['No'] == EGG), 10)
+            self.assertIn(0, {item['index'] for _, item in item_entries(bag)})
             calls = dict(await self.request(client, 'rpc_zongmen_place_flag', EGG, 1,
                                             [1.0, 2.0], True, 1))
             self.assertEqual(calls[imp_zongmen_draw.DRAW_EVENT][0], draw.ERR_NOT_FREE)

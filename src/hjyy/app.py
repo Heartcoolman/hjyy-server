@@ -108,6 +108,13 @@ class Server:
                 await asyncio.wait_for(self._stopping.wait(), self.config.save_interval)
             except TimeoutError:
                 await self.db.save_positions(self.space.updates())
+                if self.config.catalog_items:
+                    from hjyy.services import auction
+                    try:
+                        await auction.tick(self)
+                    except Exception as exc:
+                        # Keep the durable outbox/parcels for the next timer or login.
+                        self.gaps.error(exc)
 
     def snapshot(self):
         active = self.space.occupants

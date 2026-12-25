@@ -19,7 +19,8 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
-from . import gifts
+from . import gifts, silver_bank, trade, welfare
+from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
 from hjyy.sync.live import P4_MODULES
@@ -324,6 +325,8 @@ class World:
 
             membership = (await self.app.db.chat(guild.mirror, self.app.codec, char.id)
                           if ordinary is not None and self.app.codec is not None else {})
+            stalls = ({kind.root: await self.app.db.chat(trade.projection, kind, char.id)
+                       for kind in (trade.PEDDLER, trade.MARKET)} if ordinary is not None else {})
 
             def restore(data):
                 if wardrobe is not None:
@@ -369,6 +372,13 @@ class World:
 
                     now = time.time()
                     gifts.login(data, now)
+                    mall_props.initialize(data, now, tw)
+                    welfare_props.initialize(data, tw, now)
+                    welfare.tick_login_fund(data, tw, now)
+                    silver_bank.begin(data, tw, now)
+                    trade_props.initialize(data, tw)
+                    data.update(stalls)
+                    zongmen_draw.initialize(data, tw)
                     qinggong.initialize(data, tw, now)
                     mounts.initialize(data, tw, char.spaceno, int(now))
                     if self.app.config.auto_chapter:
@@ -551,6 +561,17 @@ class World:
         try:
             if self.app.config.catalog_items:
                 await guild.reconcile(self, player)
+                # Escrow credits and stall projections use this character's lock.
+                # Other players and mail are handled only after releasing it.
+                async with player.lock:
+                    if self.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
+                        return
+                    receipts = [await trade.claim(self, player)]
+                    for kind in (trade.PEDDLER, trade.MARKET):
+                        receipts.append(await trade.refresh(self, player, kind))
+                    if any(receipts):
+                        await trade.deliver(session, player, [r for r in receipts if r], [])
+                await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
                 if self.app.config.catalog_items and guild_sit.hall(self).seats:
                     await guild_sit.expire(self)
@@ -687,7 +708,7 @@ class World:
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked,
                                                               extra_commit=extra_commit)
-            except (TariffRejected, OutfitError, SettlementInterrupted):
+            except (TariffRejected, OutfitError, SettlementInterrupted, zongmen.Refused):
                 raise
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)
