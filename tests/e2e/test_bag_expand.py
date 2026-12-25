@@ -12,6 +12,7 @@ from .world_case import WorldCase
 
 EQUIP = 'equip_stuffs_data'
 DIAMOND = 'diamond_stuffs_data'
+FAST_USE = 1921597561
 
 
 class BagExpand(WorldCase):
@@ -20,14 +21,21 @@ class BagExpand(WorldCase):
         self.config = replace(self.config, catalog_items=True)
 
     async def delta(self, client):
-        packet = await client.expect(10, pb.AoiProp)
-        return apply_area_updates(client.properties, packet.props)
+        while True:
+            kind, packet = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                return apply_area_updates(client.properties, packet.props)
+            self.assertEqual(packet.method.index, FAST_USE)
 
     async def reply(self, client, err):
-        packet = await client.expect(11, pb.AreaMessage)
-        self.assertEqual((packet.method.md5, packet.guid),
-                         (b'rpc_stuff_operation_back', client.entity.guid))
-        self.assertEqual(read_prop(packet.param), [7, err, {}])
+        while True:
+            packet = await client.expect(11, pb.AreaMessage)
+            if packet.method.index == FAST_USE:
+                continue
+            self.assertEqual((packet.method.md5, packet.guid),
+                             (b'rpc_stuff_operation_back', client.entity.guid))
+            self.assertEqual(read_prop(packet.param), [7, err, {}])
+            return
 
     async def commit(self, client, operation, mutate):
         receipt = await self.world.change(client.entity.guid, operation, mutate)

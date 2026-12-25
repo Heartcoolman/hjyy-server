@@ -25,7 +25,11 @@ class CatalogMobility(WorldCase):
         self.config = replace(self.config, catalog_items=True)
 
     async def update(self, viewer, source=None):
-        packet = await viewer.expect(10, pb.AoiProp)
+        while True:
+            kind, packet = await viewer.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                break
+            self.assertEqual(packet.method.index, 1921597561)
         self.assertEqual(packet.guid, (source or viewer).entity.guid)
         state = viewer.peer if source else viewer.properties
         fields = apply_area_updates(state, packet.props)
@@ -38,9 +42,14 @@ class CatalogMobility(WorldCase):
         return fields
 
     async def rpc(self, viewer, name, *args):
-        packet = await viewer.expect(11, pb.AreaMessage)
+        want = self.server.rpc_catalog.get(name).index
+        while True:
+            packet = await viewer.expect(11, pb.AreaMessage)
+            if packet.method.index == 1921597561 and want != 1921597561:
+                continue
+            break
         self.assertEqual((packet.id, packet.guid), (viewer.entity.id, viewer.entity.guid))
-        self.assertEqual(packet.method.index, self.server.rpc_catalog.get(name).index)
+        self.assertEqual(packet.method.index, want)
         self.assertEqual(read_prop(packet.param) or [], list(args))
 
     async def event(self, viewer, source, number, data):
@@ -402,6 +411,7 @@ class CatalogMobility(WorldCase):
             b.peer = await self.appears(b, a)
             use = self.server.rpc_catalog.get('rpc_use_stuff').index
             key = await self.item(a, 206001)
+            self.assertEqual((await a.expect(11, pb.AreaMessage)).method.index, 1921597561)
             await b.call(use, key)
             await b.time_sync()
             await a.call(DRESS, 1, 1)

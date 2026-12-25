@@ -70,14 +70,16 @@ class OutfitTests(unittest.TestCase):
         self.assertEqual(sum(len(row) == 4 for row in suites), 6)
         self.assertEqual(self.catalog.suit(217, base=self.huashan), (481, 482))
         self.assertEqual(self.catalog.suit(217, base=self.yunmeng), (483, 484))
-        self.reject('unverified_preview', self.huashan, {481, 482}, {}, [481, 482])
+        self.assertEqual(self.catalog.plan(self.huashan, {481, 482}, {}, [481, 482]),
+                         {481: {'index': 6}, 482: {'index': 7}})
         self.assertEqual(self.catalog.plan({'school': 2, 'body_type': 1}, {4}, {}, [4]),
                          {4: {'index': 4}})
         self.reject('ineligible', {'school': 2, 'body_type': 1}, {177}, {}, [177])
         self.reject('unverified_item', self.huashan, {317}, {}, [317])
         for number in (1593, 1632):
             self.assertIn(number, self.tw.rows['cloth3_color'])
-            self.reject('unverified_preview', self.huashan, {number}, {}, [number])
+            self.assertEqual(self.catalog.plan(self.huashan, {number}, {}, [number]),
+                             {number: {'index': 7}})
 
     def test_every_suit_and_body_pair_classified_or_round_tripped(self):
         outcomes, counts = Counter(), Counter()
@@ -103,12 +105,12 @@ class OutfitTests(unittest.TestCase):
                     self.assertEqual(set(result), owned)
                     self.catalog.validate(base, owned, result)
                     self.assertFalse(self.catalog.plan(base, owned, result, asked, take_off=True))
-        self.assertEqual(outcomes, {'passed': 220, 'ineligible': 3642,
-                                    'unverified_preview': 7868, 'unverified_item': 216})
-        self.assertEqual(Counter(suites.values()), {2: 53, 1: 2})
-        self.assertEqual((len(views), len(items)), (108, 120))
+        self.assertEqual(outcomes, {'passed': 7886, 'ineligible': 3642,
+                                    'unverified_item': 418})
+        self.assertEqual(Counter(suites.values()), {2: 488, 1: 12})
+        self.assertEqual((len(views), len(items)), (1000, 1475))
         self.assertEqual([counts[pair] for pair in ((1, 1), (1, 0), (3, 0), (3, 2))],
-                         [18, 18, 14, 14])
+                         [363, 363, 358, 358])
 
     def test_direct_items_do_not_grant_the_opposite_gender_or_confer_ownership(self):
         male, female = self.catalog.info(175), self.catalog.info(181)

@@ -14,7 +14,11 @@ from .world_case import WorldCase
 
 class CatalogOutfits(WorldCase):
     async def update(self, viewer):
-        packet = await viewer.expect(10, pb.AoiProp)
+        while True:
+            kind, packet = await viewer.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                break
+            self.assertEqual(packet.method.index, 1921597561)
         if packet.guid == viewer.entity.guid:
             return apply_area_updates(viewer.properties, packet.props)
         fields = {}
@@ -24,8 +28,13 @@ class CatalogOutfits(WorldCase):
         return fields
 
     async def event(self, client, event, **data):
-        packet = await client.expect(11, pb.AreaMessage)
-        self.assertEqual(packet.method.index, self.server.rpc_catalog.get('equips_do_event').index)
+        want = self.server.rpc_catalog.get('equips_do_event').index
+        while True:
+            packet = await client.expect(11, pb.AreaMessage)
+            if packet.method.index == 1921597561:
+                continue
+            break
+        self.assertEqual(packet.method.index, want)
         self.assertEqual(read_prop(packet.param), [dict(event=event, errcode=0, data=data)])
 
     async def test_visible_school_weapons_replace_one_slot_and_survive_rejoin(self):
@@ -90,6 +99,7 @@ class CatalogOutfits(WorldCase):
                 guid = owner.actor.guid
                 await self.admin.execute('@add 201043 1', guid=guid)
                 (_, item), = item_entries((await self.update(a))[NORMAL_BAG])
+                self.assertEqual((await a.expect(11, pb.AreaMessage)).method.index, 1921597561)
                 before = owner.actor.properties.revision
                 await b.call(use, item['ID'])
                 await a.call(wear, [175], 0)

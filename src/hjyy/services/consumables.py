@@ -184,15 +184,55 @@ def _owner_item(props, key):
     return key, item
 
 
+def _related_boxes(tw, row):
+    box_ids = row.get('related_box_num')
+    if (not isinstance(box_ids, (tuple, list)) or not box_ids
+            or any(type(bid) is not int or bid <= 0 for bid in box_ids)):
+        return None, None
+    raw_weights = row.get('related_box_weight')
+    if raw_weights is None:
+        weights = (1,) * len(box_ids)
+    elif (isinstance(raw_weights, (tuple, list)) and len(raw_weights) == len(box_ids)
+          and all(type(w) is int and w >= 0 for w in raw_weights) and sum(raw_weights) > 0):
+        weights = raw_weights
+    else:
+        return None, None
+    rewards = []
+    for bid in box_ids:
+        reward = tw.rows['rewards'].get(bid)
+        if not isinstance(reward, Mapping) or reward.get('id') != bid or reward.get('choose_reward_id'):
+            return None, None
+        rewards.append(reward)
+    return rewards, weights
+
+
+def _roll_related(tw, rewards, weights, count):
+    total = sum(weights)
+    stuffs, tokens = {}, {}
+    for _ in range(count):
+        if len(rewards) == 1:
+            reward = rewards[0]
+        else:
+            pick = _randint(1, total)
+            reward = rewards[-1]
+            for candidate, weight in zip(rewards, weights):
+                pick -= weight
+                if pick <= 0:
+                    reward = candidate
+                    break
+        _roll_once(tw, reward, stuffs, tokens)
+    return _payload(stuffs, tokens)
+
+
 async def use_box_locked(world, player, key, count=1):
-    """Open an ordinary box/money bag. Return False when the item is not a box."""
+    """Open an ordinary box/money bag (item_box or related_box_num). Return False if neither."""
     props, session = player.actor.properties, player.session
     key, item = _owner_item(props, key)
     if not isinstance(item, Mapping):
         return False
     item_no = item.get('No')
     row, reward = _box_row(world.tw, item_no)
-    if row is None or not row.get('item_box'):
+    if row is None or (not row.get('item_box') and not row.get('related_box_num')):
         return False
     draft = props.snapshot(View.STORE)
     bag = draft.get(NORMAL_BAG)
@@ -204,14 +244,26 @@ async def use_box_locked(world, player, key, count=1):
     if type(count) is not int or count <= 0 or count > entry.get('wrap_count', 0):
         await _reply_error(session, BAD_COUNT, item_no)
         return True
-    if reward is None or reward.get('choose_reward_id'):
-        await _reply_error(session, BAD_ITEM, item_no)
-        return True
-    try:
-        payload = roll_reward(world.tw, reward, count)
-    except (TypeError, ValueError):
-        await _reply_error(session, BAD_ITEM, item_no)
-        return True
+    use_related = not row.get('item_box')
+    if use_related:
+        rewards, weights = _related_boxes(world.tw, row)
+        if rewards is None:
+            await _reply_error(session, BAD_ITEM, item_no)
+            return True
+        try:
+            payload = _roll_related(world.tw, rewards, weights, count)
+        except (TypeError, ValueError):
+            await _reply_error(session, BAD_ITEM, item_no)
+            return True
+    else:
+        if reward is None or reward.get('choose_reward_id'):
+            await _reply_error(session, BAD_ITEM, item_no)
+            return True
+        try:
+            payload = roll_reward(world.tw, reward, count)
+        except (TypeError, ValueError):
+            await _reply_error(session, BAD_ITEM, item_no)
+            return True
     try:
         _deduct(draft, key, item_no, count)
         apply_reward(world, draft, payload)

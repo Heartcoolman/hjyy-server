@@ -314,6 +314,10 @@ CATALOG = replace(LIVE, children={
         'saved_run_mode': Rule(int, PRIVATE | KEEP | Flag.SOUL_NEED),
     }),
     'attr': growth.PUBLIC_ATTRS,
+    # avatar/misc.py:25 init_clear_up_bag is OWN_CLIENT (flag_mask 2), online-only.
+    'misc': Rule(dict, PRIVATE, children={
+        'init_clear_up_bag': Rule(bool, PRIVATE),
+    }),
     'guides': guides.GUIDES,
     'adventure': adventure.ADVENTURE,
     'team': teams.TEAM,
@@ -419,7 +423,7 @@ def validate_live(data, schema=LIVE):
                 'trial_charge_ts',
                 'combat', 'buffs_data', 'skills', 'guides', 'adventure', 'gameplay_opening', 'team', 'title',
                 'diamond_stuffs_data', 'toy_stuffs_data', 'story_collect', 'tianjimilu',
-                'secret_book', 'secret_book_stuffs_data', 'move_data',
+                'secret_book', 'secret_book_stuffs_data', 'move_data', 'misc',
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS,

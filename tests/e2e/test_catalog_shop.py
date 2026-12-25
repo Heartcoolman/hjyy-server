@@ -43,9 +43,14 @@ class Trade(WorldCase):
         buy, sell = [self.server.rpc_catalog.get(k).index for k in ('npcshop_buy', 'rpc_sell_stuff')]
 
         async def reply(c, name, *args):
-            msg = await c.expect(11, pb.AreaMessage)
-            self.assertEqual(msg.method.index, self.server.rpc_catalog.get(name).index)
-            self.assertEqual(read_prop(msg.param), list(args))
+            want = self.server.rpc_catalog.get(name).index
+            while True:
+                msg = await c.expect(11, pb.AreaMessage)
+                if msg.method.index == 1921597561 and want != 1921597561:
+                    continue
+                self.assertEqual(msg.method.index, want)
+                self.assertEqual(read_prop(msg.param), list(args))
+                return
 
         async with self.client() as a, self.client() as b:
             owner, _ = await self.pair(a, b)

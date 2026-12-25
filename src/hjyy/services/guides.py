@@ -29,6 +29,7 @@ _IDS = IdCodec('base64')
 # GuiderManager.TASK_STATE_TO_STATE and avatar/tasks.py Task.STATE_*.
 _TASK_STATES = {2: 2, 3: 3, 4: 4, 5: 4, 8: 4}
 START, STEP, FINISH = 'guide_start', 'guide_process_step', 'guide_finish'
+FINISH_ALL = 'rpc_guide_finish_all_guide'
 CAMERA, JOYSTICK = 72, 1
 
 
@@ -225,3 +226,32 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
     progress.active = None
     del progress.expected[no]
     return True
+
+
+def finish_all(state, tw, progress, now):
+    """Mark all structurally valid guider_section rows finished (guider_choose.py:49)."""
+    bag = state.setdefault('guides', empty_bag())
+    by_no = {v['No']: v for v in _records(bag)}
+    changed = False
+    stamp = float(now)
+    for no in sorted(tw.rows['guider_section']):
+        try:
+            _section(tw, no)
+        except GuideError:
+            continue
+        item = by_no.get(no)
+        if item is not None:
+            if not item['is_finished']:
+                item.update(is_finished=True, finish_time=max(item['begin_time'], stamp))
+                changed = True
+            continue
+        if bag['count'] >= bag['capacity']:
+            break
+        _begin(state, no, stamp)
+        newest = next(v for v in _records(bag) if v['No'] == no)
+        newest.update(is_finished=True, finish_time=stamp)
+        by_no[no] = newest
+        changed = True
+    progress.expected.clear()
+    progress.active = None
+    return changed

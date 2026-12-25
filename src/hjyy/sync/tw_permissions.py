@@ -28,6 +28,7 @@ _GROUPS = {
     'jump': ('other_avatar/jump.JumpAttr', 'avatar/jump.JumpAttr'),
     'move_data': ('other_avatar/move.MoveProp', 'avatar/move.MoveProp'),
     'player_setting_data': ('avatar/player_setting.PlayerSetting',),
+    'misc': ('avatar/misc.Misc',),
     'team': ('other_avatar/team.TeamProp', 'avatar/team.TeamProp'),
     'zongmen': ('avatar/zongmen.ZongMenProperty',),
     'auction': ('avatar/auction.AuctionProp',),

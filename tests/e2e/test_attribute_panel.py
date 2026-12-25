@@ -12,6 +12,7 @@ from .world_case import WorldCase
 
 ATTR, CORE = 1833539714, 1852643127
 ATTR_BACK, CHARACTER_EVENT, INCREASE = 1962627273, 805559192, 74780259
+FAST_USE = 1921597561
 
 
 class AttributePanel(WorldCase):
@@ -20,15 +21,21 @@ class AttributePanel(WorldCase):
         self.config = replace(self.config, catalog_items=True)
 
     async def update(self, client):
-        packet = await client.expect(10, pb.AoiProp)
-        self.assertEqual(packet.guid, client.entity.guid)
-        return apply_area_updates(client.properties, packet.props)
+        while True:
+            kind, packet = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                self.assertEqual(packet.guid, client.entity.guid)
+                return apply_area_updates(client.properties, packet.props)
+            self.assertEqual(packet.method.index, FAST_USE)
 
     async def reply(self, client, index):
-        msg = await client.expect(11, pb.AreaMessage)
-        self.assertEqual((msg.id, msg.guid, msg.method.index),
-                         (client.entity.id, client.entity.guid, index))
-        return read_prop(msg.param)
+        while True:
+            msg = await client.expect(11, pb.AreaMessage)
+            if msg.method.index == FAST_USE and index != FAST_USE:
+                continue
+            self.assertEqual((msg.id, msg.guid, msg.method.index),
+                             (client.entity.id, client.entity.guid, index))
+            return read_prop(msg.param)
 
     async def refresh(self, client, old, new):
         values, = await self.reply(client, ATTR_BACK)

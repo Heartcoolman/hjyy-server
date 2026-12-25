@@ -12,6 +12,15 @@ from hjyy.sync.schema import View
 from .imp_growth import use_ultimate_locked
 from .registry import Method
 
+# common/consts/stuff_consts.py: ACTION_USE_STUFF=1 and error codes.
+_USE_ERRORS = {
+    'already_unlocked': 112077,  # E_ERROR_FASHION_HAS_UNLOCK
+    'ineligible': 105079,        # E_ERROR_SCHOOL_LIMIT
+    'not_owned': 105096,         # E_ERROR_ID
+    'invalid_level': 109053,     # E_ERROR_CANNOT_USE_LEVEL_LIMIT
+}
+_DEFAULT_USE_ERROR = 105097      # E_ERROR_ITEM
+
 
 def _apply(outfits, state, name, args, now):
     # common/consts/equip_consts.py: E_UNLOCK_EQUIP_VIEW, E_REFRESH_EQUIP_YIGUI,
@@ -80,6 +89,11 @@ async def apply_outfit(session, name, args):
             event = _apply(world.outfits, state, name, args, int(time.time()))
         except OutfitError as exc:
             session.app.gaps.record('outfit', name, exc.reason, session=session)
+            if name == 'rpc_use_stuff':
+                item_no = state[NORMAL_BAG].get(key, {}).get('No')
+                err = _USE_ERRORS.get(exc.reason, _DEFAULT_USE_ERROR)
+                extra = {'No': item_no} if type(item_no) is int else {}
+                await session.reply('rpc_stuff_operation_back', 1, err, extra)
             return
 
         def save(draft):

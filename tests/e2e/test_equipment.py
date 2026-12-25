@@ -10,7 +10,11 @@ from .world_case import WorldCase
 
 class Equipment(WorldCase):
     async def update(self, client):
-        return apply_area_updates(client.properties, (await client.expect(10, pb.AoiProp)).props)
+        while True:
+            kind, packet = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                return apply_area_updates(client.properties, packet.props)
+            self.assertEqual(packet.method.index, 1921597561)
 
     async def test_equip_rejoin_remove(self):
         self.config = replace(self.config, catalog_items=True)

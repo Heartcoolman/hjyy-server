@@ -18,13 +18,21 @@ class Settlement(WorldCase):
         self.config = replace(self.config, catalog_items=True)
 
     async def delta(self, client):
-        msg = await client.expect(10, pb.AoiProp)
-        return apply_area_updates(client.properties, msg.props)
+        while True:
+            kind, msg = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                return apply_area_updates(client.properties, msg.props)
+            self.assertEqual(msg.method.index, 1921597561)
 
     async def reply(self, client, name, *expected):
-        msg = await client.expect(11, pb.AreaMessage)
-        self.assertEqual(msg.method.index, self.server.rpc_catalog.get(name).index)
-        self.assertEqual(read_prop(msg.param), list(expected))
+        want = self.server.rpc_catalog.get(name).index
+        while True:
+            msg = await client.expect(11, pb.AreaMessage)
+            if msg.method.index == 1921597561 and want != 1921597561:
+                continue
+            self.assertEqual(msg.method.index, want)
+            self.assertEqual(read_prop(msg.param), list(expected))
+            return
 
     async def pay(self, a, player, amount):
         self.admin.test_balances = True
