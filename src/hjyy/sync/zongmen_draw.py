@@ -14,6 +14,7 @@ Client evidence, hexm/common/property_define/avatar:
 
 `limit_reward_got` is a server receipt, not a client field.
 """
+from dataclasses import replace
 import re
 
 from .avatar import ITEM, KEEP, PRIVATE, SERVER
@@ -64,5 +65,29 @@ ROOTS = {
     CARDS: _map(CARD),
     SKILLS: _map(_record('No', 'level')),
     BAG: Rule(dict, _OWNER, keys=(int, str, bytes), string_key=_INSTANCE,
-              children={'capacity': _int()}, item=ITEM),
+              children={'capacity': _int()}, item=replace(ITEM, children={**ITEM.children, 'bind': _int()})),
 }
+
+
+def initialize(data, tw):
+    """Fill absent recruitment fields; preserve legacy cards, disciples and receipts."""
+    from .zongmen import OBJ, ROOT, disciple_levels
+    from hjyy.services.zongmen_draw import relocate
+
+    data.setdefault(CARDS, {})
+    data.setdefault(SKILLS, {})
+    draw = data.setdefault(DRAW, {})
+    for name in ('free_draw_ts', 'season_to_part_id_to_card',
+                 'season_to_part_id_to_card_for_limit', 'season_to_not_get_count',
+                 'accumulative_reward', 'limit_kachi_id_to_data', 'limit_reward_got'):
+        draw.setdefault(name, {})
+    for name, value in (('is_first_draw', 1), ('accumulative_draw_count', 0),
+                        ('season_phase_num', 1)):
+        draw.setdefault(name, value)
+    obj = data.get(OBJ, {})
+    for record in obj.get('disciples', {}).values():
+        for name, value in (('exp', 0), ('star', 0), ('potential', {}), ('skills', {})):
+            record.setdefault(name, value)
+    data.setdefault(ROOT, {})['zongmen_disciple'] = disciple_levels(obj)
+    data.setdefault(BAG, {}).setdefault('capacity', tw.rows['stuff_config'][32]['initial_num'])
+    relocate(data, tw, True)

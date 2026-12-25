@@ -61,7 +61,13 @@ ERR_NOT_ENOUGH_COUNT_NORMAL = 150429
 ERR_FREE_NOT_IN_NOW_SEASON = 150456
 ERR_STUFF_NOT_IN_NOW_SEASON = 150457
 
-SERVER_DRAFT_POLICY = {'flag_wait_seconds': 0}
+SERVER_DRAFT_POLICY = {
+    'flag_wait_seconds': 0,
+    'card_selection': 'rarity_then_school_then_card_weight',
+    'first_card': 'rolled_school',
+    'pity_reset': 'rare_before_threshold',
+    'pity_counts_as_draw': False,
+}
 BOARD, LIMIT_BOARD = 'season_to_part_id_to_card', 'season_to_part_id_to_card_for_limit'
 _RNG = random.SystemRandom()
 
@@ -74,7 +80,11 @@ def is_sect_item(tw, number):
 
 
 def relocate(state, tw, enabled):
-    """Move sect stuff out of the ordinary bag once the schema declares its own tab."""
+    """Migrate sect items without merging distinct metadata or losing overflow items.
+
+    stuff_config[32] gives the tab's 50 initial slots. Existing capacity is preserved;
+    a full tab leaves the remainder in the ordinary bag, where consume still finds it.
+    """
     if not enabled:
         return
     bag = state.get(NORMAL_BAG, {})
@@ -82,21 +92,29 @@ def relocate(state, tw, enabled):
     if not moving:
         return
     target = state.setdefault(BAG, {})
+    capacity = target.setdefault('capacity', tw.rows['stuff_config'][32]['initial_num'])
     used = {item.get('index', 0) for _, item in item_entries(target)}
-    index = 1
+    identity = lambda item: {k: v for k, v in item.items()
+                             if k not in ('index', 'wrap_count', 'ts_got')}
     for iid, item in moving:
-        del bag[iid]
+        # Do not overwrite a legacy target instance with the same identifier.
+        if iid in target:
+            continue
         size, count = tw.rows['stuff_items'][item['No']].get('wraplimit', 1), item['wrap_count']
         for _, stack in item_entries(target):
-            if stack['No'] == item['No'] and count and stack['wrap_count'] < size:
+            if identity(stack) == identity(item) and count and stack['wrap_count'] < size:
                 extra = min(size - stack['wrap_count'], count)
                 stack['wrap_count'] += extra
                 count -= extra
-        if count:
-            while index in used:
-                index += 1
+        index = next((i for i in range(1, capacity + 1) if i not in used), None)
+        if count and index is not None:
             used.add(index)
             target[iid] = {**item, 'wrap_count': count, 'index': index}
+            count = 0
+        if count:
+            item['wrap_count'] = count
+        else:
+            del bag[iid]
 
 
 def held(state, number):
