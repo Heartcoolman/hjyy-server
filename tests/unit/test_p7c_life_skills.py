@@ -29,7 +29,9 @@ from hjyy.sync.tw_permissions import verify_permissions
 TW = TwData.load()
 RPCS = RpcCatalog.load(EXPORT)
 SCHEMA = daily.with_bound_items(replace(CATALOG, children={**CATALOG.children, **p7_life_craft.ROOTS}))
-PRE_SCHEMA = daily.with_bound_items(CATALOG)
+PRE_SCHEMA = daily.with_bound_items(replace(
+    CATALOG, children={key: value for key, value in CATALOG.children.items()
+                       if key not in p7_life_craft.ROOTS}))
 GUID, ENTITY = 424244, b'p7c-life-001'
 TOOL = '348003'  # 破旧的鱼竿, life_equip_data.collect_type == 1
 TOOL_NO = 348003

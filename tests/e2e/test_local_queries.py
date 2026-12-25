@@ -22,7 +22,9 @@ class LocalQueries(WorldCase):
             player = await self.enter(c)
             revision = player.actor.properties.revision
             for name, args, reply, expected in (
-                ('life_attr_fetch_attrs', (), 'life_attr_fetch_attrs_back', [{}]),
+                ('life_attr_fetch_attrs', (), 'life_attr_fetch_attrs_back',
+                 [dict(temp_orig=0, temp_extra=0, temp_suffer=0, temp_is_lock=0,
+                       hum_extra=0, hum_suffer=0, hum_is_lock=0)]),
                 ('force_get_hof_data', (), 'rpc_force_get_hof_back', [{}]),
                 ('rank_get_shilizhan_season_data', (), 'rank_rpc_get_shilizhan_season_data', [{}]),
                 ('rpc_get_next_guild_competition_info', (b'',), 'rpc_get_next_guild_competition_info_back', [{}]),

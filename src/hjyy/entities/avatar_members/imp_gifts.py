@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import day_play, gifts, silver_bank
+from hjyy.services import day_play, gifts, silver_bank, xingdang_specials
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.sync.daily import supports_bound_items
@@ -103,8 +103,14 @@ async def query(session, name, args):
         elif name == 'hongbao_get_current_visible':
             reply = 'hongbao_do_event', {'event': 5, 'errcode': 0, 'data': {}}
         elif name == 'rpc_trader_stock_pull_info':
-            day_play.gap(session, name, 'stock_market_unavailable')
-            reply = 'stock_trade_do_event', 2, gifts.FORBIDDEN, {}
+            updates, stock_replies = xingdang_specials.build_stock_pull_info(
+                props.snapshot_root('identity', View.STORE) if props.has_root('identity') else {},
+                session.app.world.tw, int(time.time()))
+            if updates:
+                receipt = await session.app.world.change_locked(
+                    player, uuid4().hex,
+                    lambda state: (state['identity'].update(updates) or name.encode('ascii')))
+            reply = None
         else:
             # SilverBankProp keeps separate clocks for personal and joint balances.
             world = session.app.world
@@ -125,7 +131,11 @@ async def query(session, name, args):
                 reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': 0, 'data': {}}
         async with movement_delivery(session):
             await session.app.world.flush_owner(player)
-            await session.reply(*reply)
+            if name == 'rpc_trader_stock_pull_info':
+                for stock_reply in stock_replies:
+                    await session.reply(*stock_reply)
+            elif reply is not None:
+                await session.reply(*reply)
         if receipt is not None:
             await session.app.db.delivered(receipt)
 

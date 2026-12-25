@@ -4,7 +4,7 @@ from contextlib import nullcontext
 
 from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
-from hjyy.services import actions, chapter, story_navigation, trades
+from hjyy.services import actions, chapter, story_navigation, trades, world_traps
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -158,6 +158,7 @@ async def move(session, msg):
                 if session.app.config.auto_chapter:
                     await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
+                await world_traps.step_traps_locked(world, player)
                 if player.task_arrival:
                     await chapter.resolve_arrival_locked(world, player, now, moved=True)
     if msg.pos.HasField('stamp'):

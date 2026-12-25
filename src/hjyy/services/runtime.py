@@ -12,6 +12,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import (CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, default_instance_data,
+                            P7_ROOTS,
                            defaults, validate_live)
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
@@ -24,6 +25,7 @@ from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfa
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
 from hjyy.sync.live import P4_MODULES
+from hjyy.sync import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
 from hjyy.sync import daily, lunjian as duel_props
 from . import equipment, growth, guides, item_settings, mounts, qinggong, recovery, task_receiver
 from .airborne import Airborne
@@ -350,6 +352,8 @@ class World:
                             daily.initialize(data, tw, now=time.time())
                         else:
                             module.initialize(data, tw)
+                    for module in (p7_pve, p7_xingdang, p7_life_craft, p7_fenxi):
+                        module.initialize(data, tw)
                     guild.update_membership(data, membership)
                     guild_sit.refresh_day(data, tw, time.time())
                     duel_props.clear_stale_match(data)

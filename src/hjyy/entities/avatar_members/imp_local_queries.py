@@ -4,6 +4,8 @@ The standalone realm has no regional competitions, land auctions, external
 feeds or active world events. Empty collections describe that realm only.
 """
 from .registry import Method
+from hjyy.services import life_skills
+from hjyy.sync.schema import View
 
 NOT_OPEN = 109097  # common/errcode.ERR_PLAY_NOT_OPEN
 # Each factory creates a private reply. No external services, rankings, rewards
@@ -26,6 +28,15 @@ READS = {
 
 
 async def read(session, name, args):
+    if name == 'life_attr_fetch_attrs':
+        world = session.app.world
+        player = world.players.get(session.entity.guid) if world else None
+        if player is None or player.session is not session:
+            return
+        await session.reply('life_attr_fetch_attrs_back',
+                            life_skills.fetch_life_attrs(
+                                player.actor.properties.snapshot_root('life_attr_data', View.OWNER)))
+        return
     reply, empty = READS[name]
     await session.reply(reply, empty())
 

@@ -153,6 +153,6 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
                          [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
                                                       'errcode': 0, 'data': {}}])])
         self.assertEqual(await game.call('rpc_trader_stock_pull_info'),
-                         [('stock_trade_do_event', [2, 6, {}])])
+                         [('stock_trade_do_event', [2, 0, {}])])
         self.assertEqual(await self.call(game, 'hongbao_refresh_ts'), [])
         self.assertEqual(game.state()['hongbao']['hongbao_refresh_time'], self.now)

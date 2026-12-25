@@ -514,16 +514,10 @@ class Bounty(Play):
 
 
 class NotIntegrated(Play):
-    async def test_live_schema_records_the_missing_roots(self):
-        game = self.harness(character(identity=3, integrated=False), schema=LIVE)
-        before = game.state()
-        for name, args, reason in (
-                ('assassination_get_tasks_by_page', ([1], 0, 1), 'daily_roots_not_integrated'),
-                ('rpc_xuanshang_get_total_num_by_play_index', (), 'daily_roots_not_integrated'),
-                ('rpc_trader_stock_notify_tip', (), 'xingdang_roots_not_integrated')):
-            self.assertEqual(await game.call(name, *args), [])
-            self.assertEqual(game.gaps[-1], (name, reason))
-        self.assertEqual(game.state(), before)
+    async def test_live_schema_has_p7_roots(self):
+        from hjyy.sync.live import CATALOG
+        self.assertTrue(set(p7.ROOTS) <= set(CATALOG.children))
+        self.assertTrue(set(p7.IDENTITY_FIELDS) <= set(CATALOG.children['identity'].children))
 
 
 if __name__ == '__main__':

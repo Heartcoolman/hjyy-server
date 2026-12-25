@@ -347,14 +347,11 @@ class Growth(Flow):
         self.assertEqual(game.gaps[-1], ('new_identity_upgrade_skill', 'invalid_argument'))
         self.assertEqual(game.state(), before)
 
-    async def test_unmerged_schema_sends_nothing(self):
+    async def test_live_schema_routes_are_integrated(self):
         game = self.harness(character(identity=1, integrated=False), schema=LIVE)
-        before = game.state()
-        for name, args in (('new_identity_upgrade_level', ()),
-                           ('identity_upgrade_craft_skill', (102,))):
-            self.assertEqual(await game.call(name, *args), [])
-            self.assertEqual(game.gaps[-1], (name, 'xingdang_roots_not_integrated'))
-        self.assertEqual(game.state(), before)
+        result = await game.call('new_identity_upgrade_level')
+        self.assertTrue(result)
+        self.assertNotIn(('new_identity_upgrade_level', 'xingdang_roots_not_integrated'), game.gaps)
 
 
 if __name__ == '__main__':
