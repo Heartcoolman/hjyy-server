@@ -917,7 +917,8 @@ class JingmaiRuntimeTests(JingmaiCase, unittest.IsolatedAsyncioTestCase):
             app = Server(config)
             world = World(app)
             world.chat.restore = AsyncMock(return_value={})
-            db = SimpleNamespace(delivered=AsyncMock())
+            # This restore fixture has no saved peddler or market listings.
+            db = SimpleNamespace(delivered=AsyncMock(), chat=AsyncMock(return_value={}))
             db.saved = None
 
             async def load_properties(entity, guid, schema, version, defaults, *,
