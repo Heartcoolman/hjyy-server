@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=57, tables=469, rows=195918,
-                                      bytes=63950590, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=61, tables=552, rows=216456,
+                                      bytes=75117042, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 469)
+        self.assertEqual(len(rows), 73 + 552)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 564)
+        self.assertEqual(len(rows), 647)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -217,12 +217,31 @@ class SupplementTests(unittest.TestCase):
                 self.assertIn(mob['monster_no'], rows['monsters'])
         self.assertEqual(rows['spaces.s7001.monster'][1]['monster_no'], 8006)
 
+    def test_p6_binary_groups_and_key_types(self):
+        rows = tw_export.ExportRows(extra=(
+            tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION,
+            tw_export.P6_WELFARE_GROW, tw_export.P6_ZONGMEN,
+        ))
+        for folder in (tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW):
+            self.assertIn(folder, tw_export.INT_KEY_GROUPS)
+            for name in self.lock[folder.name]:
+                entry = rows.entries[name]
+                self.assertEqual((entry.source, entry.key_type), ('bin_table', 'int'))
+        self.assertNotIn(tw_export.P6_ZONGMEN, tw_export.INT_KEY_GROUPS)
+        self.assertEqual(len(rows['mall_items_normal']), 154)
+        self.assertEqual(len(rows['peddler_items']), 4093)
+        self.assertEqual(len(rows['market_items']), 1559)
+        self.assertEqual(len(rows['level_gift_conf']), 13)
+        self.assertEqual(len(rows['beginner_treasury_task']), 47)
+        self.assertEqual(len(rows['disciples']), 6803)
+
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
         doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
         for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69,
                        tw_export.P3_BOSS, tw_export.P3_STORY_WORLD, tw_export.P3_EQUIP_OPS,
-                       tw_export.P4_DAILY, tw_export.P4_PIAOMIAOLU, tw_export.P4_LUNJIAN):
+                       tw_export.P4_DAILY, tw_export.P4_PIAOMIAOLU, tw_export.P4_LUNJIAN,
+                       tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):

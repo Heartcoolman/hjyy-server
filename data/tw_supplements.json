@@ -4349,6 +4349,761 @@
         "sha256": "3458ac2d22d18cf08a400fc38f191713ce364a134ed02645cf4ab75432e4670b",
         "file_sha256": "145aa81ce67ef9ef2a2cd7f63eae203fafedb511832c0246819a034552d77a1d"
       }
+    },
+    "tw-typed-p6-mall": {
+      "mall_items_normal": {
+        "source_ref": "HD/bin_table/index94#50",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 28,
+        "bytes": 34325,
+        "sha256": "a30d78f74905f88516591683313bd2652b525e85598fdaf4d53aff40c447263c",
+        "file_sha256": "5d24b7ece8e8430a7e82e3da95e93272899987f6d799c617d1e3ab5578e20319"
+      },
+      "mall_items_material": {
+        "source_ref": "HD/bin_table/index187#34",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 17,
+        "bytes": 5973,
+        "sha256": "6abce71e3cfbcc56f643b5826572722b11d09daf298b4aa059daafe4f828f9a4",
+        "file_sha256": "438a9151f44170eb5853e2d0b702de973438ed32d4129b503656c91ffa140d8e"
+      },
+      "mall_items_discount": {
+        "source_ref": "HD/bin_table/index144#36",
+        "key_type": "int",
+        "row_count": 35,
+        "col_count": 15,
+        "bytes": 7927,
+        "sha256": "97c43ea8a1301a13e7ae4bba096d24f31a562475704c62bcf6a97133e8893aba",
+        "file_sha256": "11a9ea295c264888244b423a6bee937bc0e68246ba78fb5e8e5fdb63ec30ec0e"
+      },
+      "mall_items_view": {
+        "source_ref": "HD/bin_table/index223#200",
+        "key_type": "int",
+        "row_count": 90,
+        "col_count": 14,
+        "bytes": 16868,
+        "sha256": "bce918a84288a20ba5ae8293fb6bd65074572285f92e6ec7279c6f315be2f26f",
+        "file_sha256": "4ae2ebedf05d06390eb2ce5e515f426d59d6af8800bc803cfad1b9128dd2dc2f"
+      },
+      "mall_items_horse": {
+        "source_ref": "HD/bin_table/index35#116",
+        "key_type": "int",
+        "row_count": 17,
+        "col_count": 10,
+        "bytes": 3230,
+        "sha256": "9549b9ebfd7ca3a10c30bfaa18eb56bd164d6ac65771cf80e369490f999c88d5",
+        "file_sha256": "f357acfd4e3cc957b034f61658042d536af26fc6c0b580c5dee55cec5cacb90d"
+      },
+      "mall_items_makeup": {
+        "source_ref": "HD/bin_table/index73#134",
+        "key_type": "int",
+        "row_count": 227,
+        "col_count": 14,
+        "bytes": 35672,
+        "sha256": "acaf5cfa75ffcdad9af7906bcec2c4e8307d73aa506bc69926b4ae7e1d6e7f9f",
+        "file_sha256": "caf21d1fe5fb4bfc6af70848aaadec7d7a919d115e0e223cbae1217fadaa739d"
+      },
+      "mall_items_super_value": {
+        "source_ref": "HD/bin_table/index124#42",
+        "key_type": "int",
+        "row_count": 21,
+        "col_count": 22,
+        "bytes": 8358,
+        "sha256": "9f20d28d5b35d8316a261ba93a7932bcd9e49289e01d1a0aaa37d29003b5b0a3",
+        "file_sha256": "dc89432cacf3ddd0e5383532d5b85990886b7ab98097e5b052900179c445c656"
+      },
+      "mall_stuff_types": {
+        "source_ref": "HD/bin_table/index97#126",
+        "key_type": "int",
+        "row_count": 23,
+        "col_count": 2,
+        "bytes": 1898,
+        "sha256": "2222eabff28ae1844e6535f75dd03ced2c44c682d8c182bc4944a4db6ffb328d",
+        "file_sha256": "7057f15d93c13c137881923cb76d9e4349fd97c1b68dcf62d21740e4ecf82825"
+      },
+      "mall_tab_show_table": {
+        "source_ref": "HD/bin_table/index59#138",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 4,
+        "bytes": 727,
+        "sha256": "ea49d51ab1392a0888476a029eeec8aec4f08ac870fa64edb5343adff550803b",
+        "file_sha256": "189398405514f2c1b42edcd8499f3072ac04d33fc741d1334127ae5243f39111"
+      }
+    },
+    "tw-typed-p6-trade-auction": {
+      "peddler_items": {
+        "source_ref": "HD/bin_table/index179#24",
+        "key_type": "int",
+        "row_count": 4093,
+        "col_count": 31,
+        "bytes": 1047716,
+        "sha256": "36fd0ce3e65843a0450aa13751010e8a52564941e25d1a1c4d7514f675081207",
+        "file_sha256": "0115cd080e4f675dcd6ca8ec6dc874bca6286efa84e971d359761a1c046cf89a"
+      },
+      "peddler_sell_price_mode": {
+        "source_ref": "HD/bin_table/index97#4",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 3,
+        "bytes": 1219,
+        "sha256": "c986ba6411dddb5cadab00f9eae3912b5b460f690f8a4d079b68b3415c20d88d",
+        "file_sha256": "57f9fd01309fc131b327fd18da197aa5c126f84c26e92ecfaa4a58e8825a93e2"
+      },
+      "peddler_setting": {
+        "source_ref": "HD/bin_table/index98#22",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 18,
+        "bytes": 885,
+        "sha256": "2ad1bf24c2520ff752c97455dcae281b1c0edd4feef10356209b65e63e9c97a7",
+        "file_sha256": "1f5cd4810309660e02c7b334f260ed49833dff08ef6fe8c258ea305f78d4ee2d"
+      },
+      "peddler_type_to_nos": {
+        "source_ref": "HD/bin_table/index150#16",
+        "key_type": "int",
+        "row_count": 176,
+        "col_count": 2,
+        "bytes": 43753,
+        "sha256": "cc7ca74309f53526347d5a0dcbee5609237e8242f751fcc3a78b70ea9ac60e0c",
+        "file_sha256": "019890d978ede8509ab07b90abaeb6a94d0e4dc15d92cc6fc49580dee8e53a53"
+      },
+      "peddler_types": {
+        "source_ref": "HD/bin_table/index90#24",
+        "key_type": "int",
+        "row_count": 22,
+        "col_count": 4,
+        "bytes": 3805,
+        "sha256": "6094039e8692ec2fd7760b877597803a79e5e7e8b1bcfcb3b2f758ab776f3a7a",
+        "file_sha256": "0c9bd08821628cb92dac1b66b3133758555323ff79b5bf4168acf50846856901"
+      },
+      "peddler_types_name": {
+        "source_ref": "HD/bin_table/index196#102",
+        "key_type": "int",
+        "row_count": 200,
+        "col_count": 7,
+        "bytes": 26903,
+        "sha256": "306610bd74b0a18b9c0870fdc9b3accc0f881d18dc5c77a44314df3f2084b98d",
+        "file_sha256": "4e3e38ba01237ab560c3f36c0e6bdbab365815ed3b79efdaf489b728ee39c916"
+      },
+      "market_items": {
+        "source_ref": "HD/bin_table/index228#72",
+        "key_type": "int",
+        "row_count": 1559,
+        "col_count": 13,
+        "bytes": 282042,
+        "sha256": "e266b3f1fc315ef4f4b1b6d9f21939dd5cd41018863e7c9a89a1695565e01b2c",
+        "file_sha256": "669fe7e02fd6a8de8c7c6e4eeb022d273c92bf76d642c344386b0db487a04281"
+      },
+      "market_parent_types": {
+        "source_ref": "HD/bin_table/index197#98",
+        "key_type": "int",
+        "row_count": 13,
+        "col_count": 4,
+        "bytes": 2026,
+        "sha256": "944cfa75f893f6bb4f0f30384ecd7167976e14008583d018c4e421ca6b0160ba",
+        "file_sha256": "61d2c029c89862cc6c114b6dec8d78dcccf98a8a4cfa07e668a0fe249816faab"
+      },
+      "market_setting": {
+        "source_ref": "HD/bin_table/index27#114",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 16,
+        "bytes": 825,
+        "sha256": "4d364891c740e306c6b189ee880e4dff3c27441402e7d28faaac4056460f853e",
+        "file_sha256": "8542da733d84fa18c81d2b9089f6f6d9da6ad5724218cac6693550ccd8add0af"
+      },
+      "market_type_to_nos": {
+        "source_ref": "HD/bin_table/index180#44",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 2,
+        "bytes": 15446,
+        "sha256": "0b6190f85162f0bfc60704172a25d02b15138cc76caf062cc8f229e806eaabd3",
+        "file_sha256": "e5e1aad813def0cea8be7e29e7e6752d61db3725f41bf9010a38451f798b0dfe"
+      },
+      "market_types_name": {
+        "source_ref": "HD/bin_table/index203#88",
+        "key_type": "int",
+        "row_count": 60,
+        "col_count": 6,
+        "bytes": 7672,
+        "sha256": "9cb572970fb831baf2d893ba0540f523401a7d4912e6e3fd5ef83f2a11581783",
+        "file_sha256": "2aad7df45be595b623e4aeaa67a90dd6f268f9771976d16f48634455a06a0efc"
+      },
+      "market_xilian_search": {
+        "source_ref": "HD/bin_table/index19#136",
+        "key_type": "int",
+        "row_count": 26,
+        "col_count": 3,
+        "bytes": 2899,
+        "sha256": "db819a4ae20457bde92360319a5efb49a7a951a315a54785f430edfb6575144b",
+        "file_sha256": "0e38162b7f7449302a392e1694feb12d28ae604b6460e7ae6012d2e49f12f124"
+      },
+      "auction_sale_class": {
+        "source_ref": "HD/bin_table/index192#178",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 2,
+        "bytes": 822,
+        "sha256": "01801fcbc0df68bf3d4184f14e52129935e53be29718e476186983b1f816ce37",
+        "file_sha256": "e2cf0f247f50d6e40cb284af88db42b8bec04a22d7ebe449b76285dd10d5d013"
+      },
+      "auction_sale_items": {
+        "source_ref": "HD/bin_table/index137#50",
+        "key_type": "int",
+        "row_count": 27,
+        "col_count": 28,
+        "bytes": 14204,
+        "sha256": "daa7959e08f23098828e0ce8436031113eaec9917b8e6407924df303cd231ce4",
+        "file_sha256": "94be5f657e9235192611d4ada0ab70f19a56baf7aa4225c243e3ff0734d086be"
+      },
+      "auction_sale_setting": {
+        "source_ref": "HD/bin_table/index203#100",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 25,
+        "bytes": 10084,
+        "sha256": "f30855970a8757f2e74cf555673aa84f81d91c34c9881af09dfe07b5dc37c78d",
+        "file_sha256": "698099a3d32bb07b04e4ab8a48a54211de05cc1bb090c09356d591eed2364a4e"
+      },
+      "guild_auction": {
+        "source_ref": "HD/bin_table/index97#52",
+        "key_type": "int",
+        "row_count": 553,
+        "col_count": 66,
+        "bytes": 225276,
+        "sha256": "97cc400f9fdc5a0a64375b9530b0b3f711e9e542db2b26e533ed3c5ce35d2901",
+        "file_sha256": "6bbbde3ee2e9baac30b570f584bcfc4c004184bb6a49c2228cd7c9e03cd20fbc"
+      },
+      "guild_auction_category": {
+        "source_ref": "HD/bin_table/index121#132",
+        "key_type": "int",
+        "row_count": 3,
+        "col_count": 9,
+        "bytes": 839,
+        "sha256": "d39fa9341280f46f883e19fdb41d80c86403bf37850145ac3f9bbfc148bbe01b",
+        "file_sha256": "3c53ebd95afbdd2606f95d709a16df744393f6abb6075bfa20856265e75dce6f"
+      },
+      "guild_auction_param": {
+        "source_ref": "HD/bin_table/index152#22",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 6,
+        "bytes": 497,
+        "sha256": "c8ec509ea55aab7f06b6c7ff5c681f7c94fbcfb2b4b26b5b8ce89dcabd70dc1d",
+        "file_sha256": "f6120c932fa1cf53998913ca571f51f7d1fdac2c9f3402b446aa5339aa37c03e"
+      },
+      "sys_auction_gold_box": {
+        "source_ref": "HD/bin_table/index34#6",
+        "key_type": "int",
+        "row_count": 11,
+        "col_count": 4,
+        "bytes": 1123,
+        "sha256": "2d39771d2662ce5f605e829caae6d0c6f4703c5ab1ce948b0b19eaf153f7d019",
+        "file_sha256": "8945477af1f0554c78a227baaa22e7f3cbf826b5ed69d8a5c66a778aa34a65fa"
+      },
+      "sys_auction_gold_box_reward": {
+        "source_ref": "HD/bin_table/index157#0",
+        "key_type": "int",
+        "row_count": 102,
+        "col_count": 4,
+        "bytes": 10680,
+        "sha256": "58200c81d7249f5e3dbec5506fe0c2c9b169106556f17ff69ed125bba8872977",
+        "file_sha256": "86e77f08f7e6cdf72f8eefe8ea61ca9d3c1ae56126417e30c4fbec95c68a807a"
+      },
+      "sys_auction_param": {
+        "source_ref": "HD/bin_table/index197#0",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 12,
+        "bytes": 965,
+        "sha256": "437cb8c1ed7e15e071c99be3ac16af690b7184986b126c3e18fdc7c3c5261173",
+        "file_sha256": "dde7fe65cf1916c2996ab694d3e897c7db2c111d1dad607daa2a814f1cbb0f62"
+      },
+      "sys_auction_time": {
+        "source_ref": "HD/bin_table/index124#44",
+        "key_type": "int",
+        "row_count": 16,
+        "col_count": 7,
+        "bytes": 6306,
+        "sha256": "7250158887f8dc002d6f3a0c704d14adbe5e8e1834f5281c808f4d99f87d5a37",
+        "file_sha256": "ede22e1299801cfdcbd0c3dd37bb39dde3ea0adc07f60f768cc5b39ec781950e"
+      }
+    },
+    "tw-typed-p6-welfare-grow": {
+      "level_gift_conf": {
+        "source_ref": "HD/bin_table/index164#38",
+        "key_type": "int",
+        "row_count": 13,
+        "col_count": 5,
+        "bytes": 2053,
+        "sha256": "713ed5b164fc524e819ba7e49a41b7b38e23243f547cacedbaa69085205b5caf",
+        "file_sha256": "4029a28b54d7dab3398ec0b8779cf5318ef4c3bc65bc228f8da51cf69b14ba10"
+      },
+      "welfare_gifts": {
+        "source_ref": "HD/bin_table/index95#140",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 7,
+        "bytes": 1437,
+        "sha256": "f187cf9f500e8f9fe5be930cc7f3d600d3eb2dcb7e2793339c781b028504fcab",
+        "file_sha256": "91020787b7fd6de84cc46b8181bcf697be9a02968a0bff9cd9a2497c059a5d17"
+      },
+      "resident_benefit_detail": {
+        "source_ref": "HD/bin_table/index196#104",
+        "key_type": "int",
+        "row_count": 55,
+        "col_count": 4,
+        "bytes": 6701,
+        "sha256": "54d3b6a088f906f84946ce2ba628a4f7136ec51d3f84db3ffbe6a981ca330771",
+        "file_sha256": "611c6fd0ea86559ac678cc9c2a015c19cd0ff39b66a291cf78a5ae0c39775e6c"
+      },
+      "resident_benefit_show": {
+        "source_ref": "HD/bin_table/index21#20",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 10,
+        "bytes": 2796,
+        "sha256": "0c818574201d648e495a8875551a66f2558837a7b6166336b1aa940e4fce4949",
+        "file_sha256": "825d14967eca4c350a519e50caa787977a9692e6107b289981a2bdd42106fd98"
+      },
+      "fund": {
+        "source_ref": "HD/bin_table/index38#112",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 12,
+        "bytes": 755,
+        "sha256": "3493e4cc88afc7a7cc9036910f90badc79d5943541047631e35dbeef10c4232c",
+        "file_sha256": "381592e8c63b7670a2f25112ced8d0dfb9d46eeee0bd4bb10001087b3b24ddf4"
+      },
+      "fund_condition": {
+        "source_ref": "HD/bin_table/index126#128",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 6,
+        "bytes": 517,
+        "sha256": "6970b54f4ae88b3740127e984a04b15f91e4306ba31d71af4dffe81018e42484",
+        "file_sha256": "9b57be6e1cf31c55e884a1aa3e8d0ae34b9f2e8c0be597c7d07955472df7bc12"
+      },
+      "fund_desc": {
+        "source_ref": "HD/bin_table/index30#198",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 5,
+        "bytes": 900,
+        "sha256": "5b9f4919c62fcbbc62e4d88fc57efb560f8a44f18d66a964cafab21dca8788b1",
+        "file_sha256": "e67449ad0b0f338b2e99ebfb6c72d50e054b8ff8f559957da726bf577f8c91de"
+      },
+      "fund_email": {
+        "source_ref": "HD/bin_table/index131#100",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 7,
+        "bytes": 4862,
+        "sha256": "49781e219e71d6364c341829d082f9de6a9a03ce6744559eb0f45efff3feca2d",
+        "file_sha256": "b1808a24289ba648fa00075c88939e541f05ed2e825680d86ead1ce87a3c0c57"
+      },
+      "fund_return": {
+        "source_ref": "HD/bin_table/index231#60",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 10,
+        "bytes": 2114,
+        "sha256": "c747c4854512bb572b1fd9f11b894fcb3668a6162d6099c309cac2dbe693dbc5",
+        "file_sha256": "f733b3a731d0bc5ed30ed6950adf1940bc4a9905e7fbe6ce0e03cead28e38237"
+      },
+      "login_fund": {
+        "source_ref": "HD/bin_table/index178#78",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 15,
+        "bytes": 1939,
+        "sha256": "28fd07725e0a77f9069d77eada5260f71f219870996316fd46e73efa5d515874",
+        "file_sha256": "27d36316ad81878e8efa6d3ff5bdb41db7ee94101df003377049dd6edb2242a4"
+      },
+      "login_fund_return": {
+        "source_ref": "HD/bin_table/index75#20",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 3,
+        "bytes": 965,
+        "sha256": "3689c190a697f17cbfe3b32834cff3796aadc43cdf9c3d8e9407bd66df4e4542",
+        "file_sha256": "779b5277c1683fb56d12e0d24ce1f0947a10f607b620a2389edcc9976d29ddb6"
+      },
+      "silver_bank_setting": {
+        "source_ref": "HD/bin_table/index182#156",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 3,
+        "bytes": 361,
+        "sha256": "3a84fdbff8e253be6fc202e92c166459f0c6afed06df0008a9b228cf34cb3e0b",
+        "file_sha256": "c1486c02144ae5151c7d1c651cbe6cb26ceafd1fcf93d74b6c856b18b641a5dc"
+      },
+      "jieyuan_fund": {
+        "source_ref": "HD/bin_table/index164#30",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 14,
+        "bytes": 692,
+        "sha256": "7c97ddb2fbfbcc5912d626bb22f95767b3219f3503712dd6c9ed660bbfdaea49",
+        "file_sha256": "f1bee57ee272c60e6419284b11d53d445ca8c188badd56a7c3e0ccbf906f7017"
+      },
+      "growup_items": {
+        "source_ref": "HD/bin_table/index183#228",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 19,
+        "bytes": 11260,
+        "sha256": "7df760699a6ba9f24c3323b5ed2d539756195e6531247d8729a4b77757b30ae5",
+        "file_sha256": "318bb64577f7bc24b84e2108a5aad9ddf13ab12f0e61a86f04b59922b425ecd9"
+      },
+      "growup_quick_exchange_switch": {
+        "source_ref": "HD/bin_table/index37#60",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 3,
+        "bytes": 441,
+        "sha256": "3e24d1aadeb93d1a17b34fec6ae822cb12dc2d2e2e5459241a3f56073dac2661",
+        "file_sha256": "bc46953ac072738223814154d1925d31cea43ed2650148198ae2c1ec16877d22"
+      },
+      "growup_rank_progress": {
+        "source_ref": "HD/bin_table/index59#18",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 3,
+        "bytes": 837,
+        "sha256": "5cdf753646ec18e00952148627176f7034a8739369fa469382b6bae7777c71f8",
+        "file_sha256": "f03070a628594aaf9ae5aa966caf5d6b8c853fe7e622d556a6e096bc52d6959c"
+      },
+      "growup_rank_stage": {
+        "source_ref": "HD/bin_table/index210#76",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 5,
+        "bytes": 1082,
+        "sha256": "624e45704705534f5be4241d068b83d49f080f257960654b55c40b4c8eb9e447",
+        "file_sha256": "635696c9fe182ec6fa5348b04c849b48c75da55c49f48f203a3d12e8f1e873cb"
+      },
+      "growup_types": {
+        "source_ref": "HD/bin_table/index128#30",
+        "key_type": "int",
+        "row_count": 20,
+        "col_count": 7,
+        "bytes": 5262,
+        "sha256": "acc8a47434d9d21dbf1ded82d5f6c403b4944627f62b5d5df02ee0366bf8ecad",
+        "file_sha256": "dbe4cd108b7a65069c5422c115d9a4ef8258d0655c32c65e332565c66e927c33"
+      },
+      "beginner_treasury_classify": {
+        "source_ref": "HD/bin_table/index213#18",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 4,
+        "bytes": 1065,
+        "sha256": "5e1027859948cebec87cf8ec600c12607121482ee15a85d41150108fec6390c9",
+        "file_sha256": "c68fcd03ead736fa620de6191867fa74a7dd3706b8ef9c17e47c7414efada8af"
+      },
+      "beginner_treasury_classify_info": {
+        "source_ref": "HD/bin_table/index87#70",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 2,
+        "bytes": 823,
+        "sha256": "b2f48917c9011083b8c2b26563d76660496cef64e9d846a47e455633c8dcb733",
+        "file_sha256": "204afaf8a59395ebc2b39120ecb6eef688c265c9c0c27c591bbeff34a58a58dc"
+      },
+      "beginner_treasury_common": {
+        "source_ref": "HD/bin_table/index51#24",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 4,
+        "bytes": 439,
+        "sha256": "41d2ef4e17c3e1b500b533e69e5ea8a1b9de2d5259643b381edb88e2bf56fcd9",
+        "file_sha256": "2a7b3ee7e94ebc4b63c959e55627c2658fc2769f8d38f2e038e318a40fbc0e15"
+      },
+      "beginner_treasury_group": {
+        "source_ref": "HD/bin_table/index203#102",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 2,
+        "bytes": 493,
+        "sha256": "5c38ba4bab1e5ebe029474975e1948864e8d59dd8f53a548e0f582607715f466",
+        "file_sha256": "e8e2161060f7d2f7907fa6ec69a3c75c74c733ddafaaa0e243d6ee0c7d9d1ca5"
+      },
+      "beginner_treasury_reward": {
+        "source_ref": "HD/bin_table/index73#116",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 3,
+        "bytes": 810,
+        "sha256": "ae8d545e2c94de0005ead4f417d76278fd96eb868427064d28c47271eeea52b5",
+        "file_sha256": "c40d1a62bafffa2425b1b78f27364571e1d0cca9036d127ce75110a47863f1da"
+      },
+      "beginner_treasury_system": {
+        "source_ref": "HD/bin_table/index16#38",
+        "key_type": "int",
+        "row_count": 30,
+        "col_count": 3,
+        "bytes": 8015,
+        "sha256": "313068d065aee0c30bbbbdedf042f9488f562d9f65008138685199c5a5ef8d7b",
+        "file_sha256": "dfb99879b5d0ed39ef4f0a1375c460e756178e119505540707f6de1f58bc1e48"
+      },
+      "beginner_treasury_task": {
+        "source_ref": "HD/bin_table/index216#18",
+        "key_type": "int",
+        "row_count": 47,
+        "col_count": 16,
+        "bytes": 14696,
+        "sha256": "dfdc746482da60f110d88fb1b819ae02cc5997c80bd318e0f1231573362045a9",
+        "file_sha256": "eefd34355ecf7aa9fa0a5444f633cd36a72b5934d330da71d4e711eb9fbab90c"
+      },
+      "beginner_treasury_task_index": {
+        "source_ref": "HD/bin_table/index97#74",
+        "key_type": "int",
+        "row_count": 84,
+        "col_count": 2,
+        "bytes": 5552,
+        "sha256": "4b2a2ad50374e97428ba1bbc97e2c89a6a3eab9c612ab7a75158d61f029f2c16",
+        "file_sha256": "645d06e873c17003475c523c551ebddedd7a8c64c846c4a44764a35e4f74f0c4"
+      }
+    },
+    "tw-typed-p6-zongmen": {
+      "zongmen_draw_card": {
+        "source_ref": "HD/bin_table/index57#34",
+        "key_type": "str",
+        "row_count": 31,
+        "col_count": 2,
+        "bytes": 4312,
+        "sha256": "bee9b8ec09fe65508d935bbf4978adfa91a37a3b2e35c37f4f691561ac14a610",
+        "file_sha256": "1d54c6a85b6586fd659aea315da6128acbebd3fb990a6d57272a361e2b1d268d"
+      },
+      "zongmen_draw_card_accumulative_reward": {
+        "source_ref": "HD/bin_table/index152#58",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 7,
+        "bytes": 2932,
+        "sha256": "3efd6451c3e947d7a2c408a8a4301bca3c2f431e83468c41de8e3033f3c05352",
+        "file_sha256": "0e1e210b35e005da68edc66fae2b456a06080728f3b4b4e81fba6edaf50dcb54"
+      },
+      "zongmen_draw_card_part": {
+        "source_ref": "HD/bin_table/index34#128",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 7,
+        "bytes": 1211,
+        "sha256": "3baac7cee6cbd9fd1d4736660f09d6c366cc2744471a86a9c137a3d729e9a6f8",
+        "file_sha256": "705bde50af3ba5b1fe0ebd022fcfdbda86a1e58a7f41d22d4fd08477c07a3577"
+      },
+      "zongmen_draw_card_season": {
+        "source_ref": "HD/bin_table/index19#64",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 8,
+        "bytes": 1668,
+        "sha256": "2f301a3e84a35f8cbe2511706eb519fdb6cc918e07796f5a823d52c86e1c6791",
+        "file_sha256": "01d2331566a189ae13a434f06d9d94835e5843b3350c066ea105b13a6c36401b"
+      },
+      "zongmen_draw_card_shengxing_stuff": {
+        "source_ref": "HD/bin_table/index34#132",
+        "key_type": "str",
+        "row_count": 42,
+        "col_count": 7,
+        "bytes": 7354,
+        "sha256": "9fe77487e858bec2164fa5ef99b34e8474b71a9cbb2f0f08d87aa946da868efd",
+        "file_sha256": "ad0010c58fb04d3ee6112593a8686f4357eca456d7184c95992e486db5e426ce"
+      },
+      "zongmen_draw_card_stuff": {
+        "source_ref": "HD/bin_table/index223#32",
+        "key_type": "int",
+        "row_count": 7,
+        "col_count": 9,
+        "bytes": 2230,
+        "sha256": "ad71e79e71b1dc0ed36498871e538a7366277fbda6b7ba69f313106ed9673282",
+        "file_sha256": "0f3b0cca9b1faa425b8462f48723008d581f93210531af5ef288c684e7463c81"
+      },
+      "zongmen_draw_card_stuff_to_id": {
+        "source_ref": "HD/bin_table/index219#0",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 2,
+        "bytes": 636,
+        "sha256": "52aa092b0e0462f0f1508e9416712877c6edd46c3d0f09409594a1282063e5c0",
+        "file_sha256": "0272fd64c06206bbcccb0f9aa5635e37698f1cb2a77ddf580fa603e6f73997a4"
+      },
+      "zongmen_draw_card_time": {
+        "source_ref": "HD/bin_table/index19#252",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 3,
+        "bytes": 744,
+        "sha256": "5d65761a06de092dd357b5bc63a9fce88b8a66526ee63ee4ecf6de433dc13190",
+        "file_sha256": "d58ba2af91088183a9dc8452852bdebcba25b73e5cafc919e0dc644ea1392eea"
+      },
+      "zongmen_draw_card_upstar": {
+        "source_ref": "HD/bin_table/index80#50",
+        "key_type": "str",
+        "row_count": 948,
+        "col_count": 20,
+        "bytes": 570628,
+        "sha256": "b469255997a7e85a9aa348393afecc4a373f3c9ea5a4e5514c6fefbbedbaee40",
+        "file_sha256": "4151a8b46141c2ebc6d5a6e0617c0617c5bdc8c68688eee6ce84edb2230684a7"
+      },
+      "zongmen_draw_limit_card": {
+        "source_ref": "HD/bin_table/index123#4",
+        "key_type": "str",
+        "row_count": 6,
+        "col_count": 2,
+        "bytes": 1009,
+        "sha256": "520c86709c856667cfb0759b63cb4981f4fd501dde1a3772a1574b187b130582",
+        "file_sha256": "782b9bf5c4a73e99ad17c4435c5f9412cb448f0733cdb055c97a6a6a66c8b713"
+      },
+      "zongmen_draw_limit_card_data": {
+        "source_ref": "HD/bin_table/index172#86",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 11,
+        "bytes": 1648,
+        "sha256": "28ac3ab8484d7665a8cac7876744643a099ddf7a07bb0d90ec0d076dd475f8d3",
+        "file_sha256": "1cd60e5775b914d9917b298991de166d941f79da8606a5298541913f2bc337fc"
+      },
+      "zongmen_draw_limit_card_index": {
+        "source_ref": "HD/bin_table/index137#26",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 2,
+        "bytes": 574,
+        "sha256": "0d47a14871656573f74e31501003b60ded0174cc279993651512a6e8c816daf0",
+        "file_sha256": "42428e37d6afaec49ff351fe968a340476ee93dc03eec46612b10dd470ac803e"
+      },
+      "disciples": {
+        "source_ref": "HD/bin_table/index75#16",
+        "key_type": "int",
+        "row_count": 6803,
+        "col_count": 68,
+        "bytes": 5141722,
+        "sha256": "0b4d1770751dd37b37ac679645860c9e87382265d90f407bc928d57de59fa502",
+        "file_sha256": "f808ee5bfc692acaee2966734aa6398180d76b13d1862756aff4795766825251"
+      },
+      "disciple_upgrade_exp": {
+        "source_ref": "HD/bin_table/index140#0",
+        "key_type": "int",
+        "row_count": 50,
+        "col_count": 4,
+        "bytes": 5447,
+        "sha256": "0f38f7a9b0979387427cb974c181e4496c54aafb4c19b074ad5ad8a85af9f691",
+        "file_sha256": "490722e6a55bddddca87298282707da7dbec8e1063b5cc07629ff951a2b85c28"
+      },
+      "disciple_xingji_attrs": {
+        "source_ref": "HD/bin_table/index98#54",
+        "key_type": "str",
+        "row_count": 948,
+        "col_count": 21,
+        "bytes": 419101,
+        "sha256": "b4d3875829c4c97838fa6dbd98848aaf0522e4b57ae48aaceb9c4b37b704e077",
+        "file_sha256": "28055404728508a0fba7735572a2f09e80aae190863a0fd8641dfe81b187fc1c"
+      },
+      "disciple_xingji_passive_pool_to_id": {
+        "source_ref": "HD/bin_table/index23#46",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 2,
+        "bytes": 607,
+        "sha256": "63d99bea669add01e1467e5590482ffc5b0f270614127684158bea5aeab0fdb0",
+        "file_sha256": "7b838e573c3ce4071f32536834afea37d28ee2b3d4f4183349f6ff44d14e7dd7"
+      },
+      "disciple_xingji_passive_skills": {
+        "source_ref": "HD/bin_table/index207#58",
+        "key_type": "int",
+        "row_count": 12,
+        "col_count": 6,
+        "bytes": 2241,
+        "sha256": "7edb9752e1732f262e8e1925b50b58b0320bb3e4b82788ff70ecc6a361f9c982",
+        "file_sha256": "ca581e54051b5198e8bcfc30b82a233df67f9a5fa874b6133638e45b43c51a10"
+      },
+      "disciple_skill_cues": {
+        "source_ref": "HD/bin_table/index219#188",
+        "key_type": "str",
+        "row_count": 1783,
+        "col_count": 47,
+        "bytes": 1551619,
+        "sha256": "11c7c80ebea85ab3b89d3340cab9a015cd630a17859aed88f2712e4b99800767",
+        "file_sha256": "c9b931a215e5f68dfbb6ac8419026f176bc06d967a3ae2f41e6a4524f9bea02a"
+      },
+      "disciple_skill_misc": {
+        "source_ref": "HD/bin_table/index137#10",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 5,
+        "bytes": 651,
+        "sha256": "464fec00dad05c0fa6cde3b41789fa1cff8d94b488e435ff235327cea7e5ec21",
+        "file_sha256": "b3ef7639acb2fecaa5cd322d187b731fad452dd6d53022e8a67c48769932a1bf"
+      },
+      "disciple_skill_upgrade": {
+        "source_ref": "HD/bin_table/index161#116",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 3,
+        "bytes": 1249,
+        "sha256": "9603394bf0caf49b5b0e8fc0e870e1daa1bac741d56162e4af098108d2cf91e7",
+        "file_sha256": "e47d957ef20670f4ee9401395ee544838537f4857d8eded8b0ec33f1036d9d3d"
+      },
+      "disciple_skill_weight": {
+        "source_ref": "HD/bin_table/index133#30",
+        "key_type": "int",
+        "row_count": 7,
+        "col_count": 10,
+        "bytes": 2909,
+        "sha256": "25c2147c129b28e3a514bce1eac771e955b031286fc5322439ab9faf36207981",
+        "file_sha256": "8c5062cb89f26d14e021a3ca2b738ccb0dedca93bcc66c6652e73eb3416c34fb"
+      },
+      "zongmen_card_passive": {
+        "source_ref": "HD/bin_table/index159#22",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 3,
+        "bytes": 1156,
+        "sha256": "6e7b62b9eb9ec8e068a9005ba6e5047a6eb3227c7ab6d5d997a6a3d28d5f2fcb",
+        "file_sha256": "9ec20dd4e5bd76c12a218aa0c619db65ede98b63bbc9d3405a04aa219fffa88b"
+      },
+      "zongmen_collect_numeric_factor": {
+        "source_ref": "HD/bin_table/index136#32",
+        "key_type": "int",
+        "row_count": 160,
+        "col_count": 2,
+        "bytes": 12879,
+        "sha256": "ef18ca36cb266cf308dfa618060c58b6a5a74fce1d74e28767e34123186d2bef",
+        "file_sha256": "a9be7bde0b241c33bdcb093d61f7269a96a681922f4514dbedf3e0c4e3a61a7c"
+      },
+      "zongmen_initiative_skills": {
+        "source_ref": "HD/bin_table/index167#80",
+        "key_type": "str",
+        "row_count": 1783,
+        "col_count": 46,
+        "bytes": 1532085,
+        "sha256": "da10db64c22aef3923ae4ad3ecc62e4c75f75688414c1359b7e7535e5b570a9c",
+        "file_sha256": "24bb570832cd539105e66b5c8a271a6a5fcde0c1a143c9ba60deb5ae253cbde2"
+      },
+      "zongmen_skills_rarity_select": {
+        "source_ref": "HD/bin_table/index117#0",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 3,
+        "bytes": 1059,
+        "sha256": "bfc515591dd3d7c24a48d3bd2fd4411ea5bfce549890cb7998e8a8e49c9a1261",
+        "file_sha256": "3e100a748b2345248c41a8a1340142a56292267f98a59de0e42e2a91e1a29279"
+      },
+      "zongmen_skills_type_select": {
+        "source_ref": "HD/bin_table/index204#124",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 3,
+        "bytes": 949,
+        "sha256": "4505481fab2cb9f1fecc22bf01a38d7d771c103045dfb11af9a2f900a3f5a4cb",
+        "file_sha256": "aa72ad2e9a60b053a5b2606c77574944735c4a91c08c483f9d62a5cfee6d1f0c"
+      }
     }
   }
 }
