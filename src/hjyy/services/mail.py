@@ -22,6 +22,7 @@ import json
 import sqlite3
 import time
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from hjyy.storage import emails as store
 from hjyy.sync.schema import View
@@ -62,8 +63,13 @@ DEFAULT_SENDER = '系统管理员'
 DEFAULT_SENDER_NPC = 8007
 TOKEN_FIELDS = {0: 'diamond', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
 INT64_MAX = (1 << 63) - 1
+# Rows written straight into character_emails (offline GM, external tools) never pass
+# send_mail_detail, so each loaded inbox is re-read for new rows on this interval.
+INBOX_WATCH_SECONDS = 5.0
 
 _ITEM_CACHE = {}
+_PUSHED = WeakKeyDictionary()  # session -> eids already pushed by either path
+_WATCHERS = set()  # strong references until each watcher task ends
 
 
 class MailError(ValueError):
@@ -317,6 +323,73 @@ async def _safe_reply(session, rpc, *args):
         return False
 
 
+async def _push_mail(app, session, char_hex, row, etype):
+    """Caller holds player.lock. Announce one stored mail once per session.
+
+    imp_email.py:22 appends the mail to the client cache; :41 sets the badge number.
+    """
+    pushed = _PUSHED.setdefault(session, set())
+    if row['eid'] in pushed:
+        return True
+    unread = await _store_call(app, store.count_unread, char_hex, etype, int(time.time()))
+    em = serialize_email(row, character_id=char_hex)
+    if not await _safe_reply(session, 'rpc_email_receive_email', ERR_OK, em):
+        return False
+    pushed.add(row['eid'])
+    return await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, etype, unread)
+
+
+def _high_water(db, char_hex):
+    # Mail is only soft-deleted, so rowids keep growing.
+    return db.execute('SELECT COALESCE(MAX(rowid), 0) FROM character_emails WHERE character_id=?',
+                      (char_hex,)).fetchone()[0]
+
+
+def _rows_after(db, char_hex, mark):
+    rows = db.execute('''SELECT rowid AS seq, * FROM character_emails
+        WHERE character_id=? AND rowid>? ORDER BY rowid LIMIT ?''',
+        (char_hex, mark, PULL_EMAIL_NUM_LIMIT)).fetchall()
+    return [dict(row) for row in rows]
+
+
+async def _watch_inbox(world, player, char_hex, mark):
+    app, session = world.app, player.session
+    while True:
+        await asyncio.sleep(INBOX_WATCH_SECONDS)
+        try:
+            async with player.lock:
+                if (world.players.get(player.actor.guid) is not player
+                        or player.session is not session):
+                    return
+                # Loading screens come back to IN_GAME. Keep the mark and retry.
+                if session.state != 'IN_GAME':
+                    continue
+                for row in await _store_call(app, _rows_after, char_hex, mark):
+                    # Advance first: one unreadable external row must not block later mail.
+                    mark = row['seq']
+                    now = int(time.time())
+                    if (row['deleted'] or row['etype'] not in INBOX_ETYPES
+                            or 0 < row['expire_at'] <= now):
+                        continue
+                    if not await _push_mail(app, session, char_hex, row, row['etype']):
+                        return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            app.counters['mail_watch_failed'] += 1
+            session.log('errors', event='mail_watch_failed', reason=type(exc).__name__)
+
+
+def _start_watcher(world, player, char_hex, mark):
+    watcher = asyncio.create_task(_watch_inbox(world, player, char_hex, mark),
+                                  name=f'world-mail-watch-{player.actor.guid}')
+    _WATCHERS.add(watcher)
+    watcher.add_done_callback(_WATCHERS.discard)
+    # Runtime cancels player.task on logout. The watcher ends with it.
+    if (owner := getattr(player, 'task', None)) is not None:
+        owner.add_done_callback(lambda _: watcher.cancel())
+
+
 def _resolve_expire_ts(expire_days, created):
     if expire_days is None:
         return created + EMAIL_DEFAULT_EXPIRE_TS
@@ -396,11 +469,7 @@ async def send_mail_detail(app, character_id, *, etype=SYS_EMAIL, title, content
             async with player.lock:
                 if (getattr(app.world, 'players', {}).get(player.actor.guid) is player
                         and session.state == 'IN_GAME'):
-                    now_ts = int(time.time())
-                    unread = await _store_call(app, store.count_unread, char_hex, etype, now_ts)
-                    em = serialize_email(row, character_id=char_hex)
-                    if await _safe_reply(session, 'rpc_email_receive_email', ERR_OK, em):
-                        await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, etype, unread)
+                    await _push_mail(app, session, char_hex, row, etype)
     return {
         'eid': row['eid'], 'created': created_flag, 'character_id': char_hex,
         'etype': int(row['etype']), 'expire_at': int(row['expire_at']),
@@ -642,12 +711,15 @@ async def on_login(world, player):
             if (world.players.get(player.actor.guid) is not player
                     or session.state != 'IN_GAME'):
                 return
+            # Mark before counting: a row landing in between is announced twice, never lost.
+            mark = await _store_call(app, _high_water, char_hex)
             counts = await _store_call(app, store.unread_counts, char_hex, now, INBOX_ETYPES)
             for et in INBOX_ETYPES:
                 count = counts.get(et, 0)
                 if count > 0:
                     if not await _safe_reply(session, 'rpc_email_unread_num_changed', ERR_OK, et, count):
                         return
+        _start_watcher(world, player, char_hex, mark)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
