@@ -23,8 +23,8 @@ pull_stub_data are a server draft: the client reads only end_season_ts.
 
 disciples_info follows imp_zongmen_disciple set_disciple_info. Slot entries are
 [zongmen_skill id, level] (SkillPanel.update looks the id up in zongmen_skill) and the extra
-'skill_info' key is {zongmen_skill id: sect level}. disciple_attrs and disciple_prop_misc are not
-locked yet; without them the fields they feed are left out.
+'skill_info' key is {zongmen_skill id: sect level}. disciple_attrs and disciple_prop_misc come
+from the same TW archive.
 
 Unknown and left fixed: sect seq numbering (0) and birth slot allocation (lowest birth conf id).
 """
@@ -220,11 +220,11 @@ def new_ids():
 
 
 async def commit(world, player, change, *, extra_commit=None):
-    """Run `change(state)` under the held character lock.
+    """Run once inside the checkpoint's detached edit, including transient properties.
 
-    It is tried on a detached copy first, so an ordinary refusal never reaches the checkpoint.
+    A refusal rolls the edit back. Replaying a preflight here would draw a second
+    random result, and a STORE snapshot alone omits the live building and disciple maps.
     """
-    change(player.actor.properties.snapshot(View.STORE))
     result = {}
 
     def apply(state):

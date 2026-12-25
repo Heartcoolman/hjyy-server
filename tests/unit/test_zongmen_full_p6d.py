@@ -1,10 +1,8 @@
 """P6-D sect recruitment, collection and disciple cultivation. server-only draft.
 
-Rule tests run on plain character documents with the locked tables. disciple_prop_misc and
-disciple_attrs are not locked yet: PROP_MISC and ATTRS_1001 are copies of the exported TW
-HD/bin_table rows and are injected only into a test copy of the tables.
+Rule tests use the locked TW tables, including the three disciple supplements.
 
-The controller has not declared the new roots, so the loopback test patches them into the catalog.
+The branch loopback adds the recruitment roots to the catalog until shared wiring lands.
 """
 import copy
 from dataclasses import replace
@@ -21,7 +19,7 @@ from hjyy.services import (runtime, zongmen, zongmen_buildings as buildings,
                            zongmen_tasks as tasks)
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
-from hjyy.sync import live
+from hjyy.sync import live, zongmen_draw as draw_props
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
 from hjyy.sync.zongmen import OBJ, ROOT, ROOTS as SECT_ROOTS
@@ -36,10 +34,6 @@ def at(*moment):
 
 NOW = 1_800_000_000
 EGG, TOKEN, LIMIT_EGG = 3171046, 3171064, 3171053
-PROP_MISC = dict(ATTR_POINT=((10, 10), (20, 20), (30, 30), (40, 40), (50, 50)),
-                 skill_level=(10, 20, 30), skill_max=10, open_star=(3, 4, 5), skill_num=2,
-                 base_motion=100, point_max=500, skill_return=(0.8, 1))
-ATTRS_1001 = dict(skill=56, skill_1=201, POWER=150, MORALE=100, HP_MAX=5000)
 
 TW = TwData.load()
 ITEMS = NormalItems.load(TW)
@@ -109,6 +103,32 @@ class Contracts(Case):
         rule.validate({1001: {'level': 10, 'exp': 0, 'star': 1, 'passive_id': 1,
                               'potential': {'STR': 1},
                               'skills': {2: {'skill_id': 1, 'level': 1}}}})
+
+
+    def test_legacy_sect_bag_preserves_bind_overflow_and_receipts(self):
+        state = self.founded()
+        state[OBJ]['disciples'][1001] = {'level': 10}
+        state[DRAW] = {'limit_reward_got': {3: 1}, 'is_first_draw': 0}
+        state[BAG] = {'capacity': 1, 'a' * 24: dict(No=EGG, wrap_count=1, index=1, bind=1)}
+        total = draw.held(state, EGG)
+        for _ in range(2):
+            draw_props.initialize(state, TW)
+        self.assertEqual(draw.held(state, EGG), total)
+        self.assertEqual(state[BAG]['a' * 24]['wrap_count'], 1)
+        self.assertEqual(len(state[BAG]), 2)
+        self.assertEqual(state[DRAW]['limit_reward_got'], {3: 1})
+        self.assertEqual(state[DRAW]['is_first_draw'], 0)
+        self.assertEqual(state[ROOT]['zongmen_disciple'], {1001: {'level': 10}})
+        self.assertEqual(state[OBJ]['disciples'][1001]['potential'], {})
+        state[BAG]['capacity'] = TW.get('stuff_config', 32)['initial_num']
+        draw_props.initialize(state, TW)
+        self.assertEqual(draw.held(state, EGG), total)
+        self.assertEqual(state[BAG]['a' * 24]['wrap_count'], 1)
+        self.assertFalse(any(item['No'] == EGG for _, item in item_entries(state[NORMAL_BAG])))
+        stable = copy.deepcopy(state)
+        draw_props.initialize(state, TW)
+        self.assertEqual(state, stable)
+        ROOTS[BAG].validate(state[BAG])
 
 
 class Season(Case):
@@ -260,10 +280,7 @@ class Recruitment(Case):
 
 
 class Cultivation(Case):
-    def cultivator(self, *cards, level=10, tables=False):
-        if tables:
-            self.tw = SimpleNamespace(rows={**TW.rows, 'disciple_prop_misc': {1: PROP_MISC},
-                                            'disciple_attrs': {1001: ATTRS_1001}})
+    def cultivator(self, *cards, level=10):
         state = self.founded()
         for card in cards:
             draw.obtain(state, self.tw, card, level)
@@ -332,12 +349,16 @@ class Cultivation(Case):
         self.assertEqual((len(result['card_list']), draw.held(state, 510028)), (2, 0))
         self.assertLessEqual(set(result['card_list']), set(state[ROOT]['zongmen_disciple']))
 
-    def test_potential_needs_the_unlocked_table_and_stays_within_points(self):
+    def test_potential_uses_locked_tables_and_stays_within_points(self):
         state = self.cultivator(1001)
         allocate = lambda attrs: cultivate.allocate_potential(state, self.tw, 1001, attrs)
-        self.refused(None, allocate, {'STR': 1}, reason='table_not_locked')
-        state = self.cultivator(1001, tables=True)
         self.refused(cultivate.ERR_HAS_NO_CARD, cultivate.reset_potential, state, self.tw, 1002)
+        for table in ('disciple_prop_misc', 'disciple_transfer_rule'):
+            partial = SimpleNamespace(rows={k: v for k, v in TW.rows.items() if k != table})
+            self.refused(None, cultivate.allocate_potential, state, partial, 1001,
+                         {'STR': 1}, reason='table_not_locked', state=state)
+        self.refused(draw.ERR_PARAMS, allocate, {b'\xff': 1}, reason='invalid_potential', state=state)
+        self.refused(None, allocate, {'STR': 1, b'STR': 2}, reason='invalid_potential', state=state)
         allocate({'STR': 6})
         self.refused(cultivate.ERR_POTENTIAL_POINT_EXCEED, allocate, {'END': 5}, state=state)
         self.refused(None, allocate, {'ABC': 1}, reason='invalid_potential')
@@ -387,7 +408,7 @@ class Cultivation(Case):
         self.assertNotIn('passive_id', record)
 
     def test_disciple_skill_slots_training_degrade_and_decompose(self):
-        state = self.cultivator(1001, 1010, tables=True)
+        state = self.cultivator(1001, 1010)
         disciples = state[OBJ]['disciples']
         state[SKILLS] = {1: {'No': 1, 'level': 0}}
         equip = lambda card, slot: cultivate.equip_skill(state, self.tw, card, 1, slot)
@@ -468,8 +489,14 @@ class Requests(WorldCase):
                 await self.world.change_locked(player, 'fixture-level', level)
             await self.request(client, 'rpc_zongmen_create_zongmen', '大梦宗')
 
-            calls = dict(await self.request(client, 'rpc_zongmen_place_flag', EGG, 1,
-                                            [1.0, 2.0], True, 1))
+            owner = player.actor.properties.snapshot(View.OWNER)
+            with mock.patch.object(draw, 'place', wraps=draw.place) as place:
+                calls = dict(await self.request(client, 'rpc_zongmen_place_flag', EGG, 1,
+                                                [1.0, 2.0], True, 1))
+                place.assert_called_once()
+            after = player.actor.properties.snapshot(View.OWNER)
+            self.assertEqual(after['base']['nickname'], owner['base']['nickname'])
+            self.assertEqual(after[ROOT]['zongmen_building'], owner[ROOT]['zongmen_building'])
             self.assertEqual(calls[imp_zongmen_draw.DRAW_EVENT],
                              [draw.ERR_OK, draw.EVENT_FLAG, {'flag_id': 1}])
             self.assertEqual(draw.held({BAG: client.properties[BAG]}, EGG), 10)

@@ -7,7 +7,7 @@ select_item), zongmen_card_misc[1] (revert_state_num, revert_item_num), disciple
 (skill_hole), disciple_xingji_attrs['<card>_<node>_0'] (new_trough, passive_skill),
 zongmen_draw_card_shengxing_stuff['<card_level>_<node>_0'].need_item, disciple_skill_upgrade,
 zongmen_building_main['3_<level>'].skill_level, stuff_items box columns. disciple_prop_misc and
-disciple_transfer_rule are not locked yet: potential points need the former and are refused.
+disciple_transfer_rule provide the potential budget and allowed attributes.
 
 Client evidence:
 - zongmen_card.py / zongmen_skill.py give the card, star_info and sect skill mutations.
@@ -74,8 +74,8 @@ ERR_R_STAR_LEADER = 150685
 
 LEADER = 99999
 TRAIN_HALL = 3
+SERVER_DRAFT_POLICY = {'reset_refund': False, 'passive_on_star_up': True}
 INNATE_SLOTS = 2
-POTENTIAL_ATTRS = ('STR', 'END', 'VQI')
 
 
 def _open(state):
@@ -288,15 +288,19 @@ def allocate_potential(state, tw, card_no, attrs):
     """`attrs` are increments {attr: points} from the panel."""
     record = _disciple(state, card_no)
     misc = _prop_misc(tw)
-    if misc is None:
+    allowed = tw.rows.get('disciple_transfer_rule')
+    if misc is None or not allowed:
         raise Refused(None, 'table_not_locked')
-    allowed = tw.rows.get('disciple_transfer_rule') or POTENTIAL_ATTRS
     if type(attrs) is not dict:
         raise Refused(None, 'invalid_potential')
     added = {}
     for key, value in attrs.items():
-        name = key.decode() if type(key) is bytes else key
-        if name not in allowed or type(value) is not int or value < 0:
+        try:
+            name = key.decode('utf-8') if type(key) is bytes else key
+        except UnicodeDecodeError:
+            raise Refused(draw.ERR_PARAMS, 'invalid_potential') from None
+        if (type(name) is not str or name not in allowed or name in added
+                or type(value) is not int or value < 0):
             raise Refused(None, 'invalid_potential')
         added[name] = value
     plan = dict(record.get('potential', {}))
@@ -320,7 +324,7 @@ def _xingji(tw, card_no, node):
 
 def level_up_star(state, tw, card_no, target, is_high):
     record = _disciple(state, card_no)
-    if is_high != 0:
+    if type(is_high) not in (int, bool) or is_high != 0:
         raise Refused(ERR_STAR_NOT_OPEN, 'high_star')
     star = record.get('star', 0)
     node = _xingji(tw, card_no, star + 1)
@@ -429,7 +433,7 @@ def disciple_skill_upgrade(state, tw, card_no, slot, current):
     if entry is None:
         raise Refused(ERR_HAS_NO_SLOT, 'empty_slot')
     level = entry['level']
-    if current != level:
+    if type(current) is not int or current != level:
         raise Refused(None, 'stale_level')
     rows = tw.rows['disciple_skill_upgrade']
     maximum = (_prop_misc(tw) or {}).get('skill_max', max(rows))
