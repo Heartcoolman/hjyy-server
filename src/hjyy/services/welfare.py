@@ -7,7 +7,9 @@ TW evidence:
   fund_return (9 tiers 40..120: money_1_back, money_2_back_min).
 - login_fund[1] (money_3_direct=880, money_3_time 2019) and login_fund_return
   (9 day tiers 1..21: money_3_back).
-- welfare_gifts (4 display rows: name, intro_str, goto, pic, start_time).
+- welfare_newperson_fund_util.get_reward:53 sends stage + 1. _set_init_data:171
+  reads welfare_newperson_help_config.stage_by_level and welfare_newperson_data_config.
+  welfare_gifts (4 promotional banners) is not the reward source.
 
 SERVER_DRAFT_POLICY:
 - The offline server has no payment channel. fund_unlock_fund unlocks/buys
@@ -20,15 +22,12 @@ SERVER_DRAFT_POLICY:
   the server does not track reputation.
 - Level fund 1 pays fund_return.money_1_back. Level fund 2 pays the archived
   minimum money_2_back_min; the extra rebate needs condition tracking.
-- The login fund starts at login_fund_day=1 on purchase and advances by one
-  game day at each Taipei 05:00 boundary (login_fund_day_time is the stamp).
-- welfare_gifts has no reward column on the TW server; the client-only
-  welfare_newperson_data_config table holds the stage rewards. The claim is
-  recorded once and the handler reports a reviewed gap instead of inventing
-  a reward.
+- The login fund starts at day 1. Count at most one visit per game day.
+- No local server opening date. Use the first eligible offset (behind_days)
+  from the TW help table and allow the archived 2018 event locally.
 """
 from hjyy.sync.live import FieldError
-from hjyy.sync.welfare import BENEFIT, FUND, LEVEL_GIFT
+from hjyy.sync.welfare import BENEFIT, FUND, LEVEL_GIFT, fund_state
 from . import day_play
 from .tables import TableError
 
@@ -50,12 +49,6 @@ EVENT_GET_LEVEL_REWARD, EVENT_FINISH_LEVEL_REWARD, EVENT_CHARGE_SUCC = 1, 2, 3
 EVENT_UNLOCK_FUND, EVENT_LOGIN_DAY_ADD, EVENT_GET_LOGIN_REWARD = 4, 5, 6
 FUND_1, FUND_2 = 1, 2
 
-_FUND_EMPTY = dict(fund_type=0, funds={}, buy_time=0, finish_time={},
-                   reset_fund=False, login_fund=False, login_fund_day=0,
-                   login_fund_day_time=0, login_fund_reward={},
-                   login_fund_money=0, level_rewards={}, login_rewards={})
-
-
 def _base(data):
     return data.setdefault('base', {})
 
@@ -68,7 +61,7 @@ def _gift_state(data):
 
 def _gift_got(gifts, free, idx):
     entry = gifts.get(idx)
-    if isinstance(entry, dict) and entry.get('got'):
+    if isinstance(entry, dict) and entry.get('got') == 1:
         return True
     return bool(free.get(idx))
 
@@ -96,14 +89,6 @@ def level_gift_claim(data, tw, idx, *, bound, rng=day_play.RANDOM):
     return OK
 
 
-def _fund_state(data):
-    fund = data.setdefault(FUND, {})
-    for key, value in _FUND_EMPTY.items():
-        if key not in fund:
-            fund[key] = type(value)()
-    return fund
-
-
 def _deduct_yuanbao(base, amount):
     """Deduct free_diamond first, then diamond; no partial charge when short."""
     free, diamond = base.get('free_diamond', 0), base.get('diamond', 0)
@@ -116,7 +101,7 @@ def _deduct_yuanbao(base, amount):
 
 
 def tick_login_fund(data, tw, now):
-    """SERVER_DRAFT_POLICY: advance login_fund_day one game day per 05:00 boundary."""
+    """SERVER_DRAFT_POLICY: advance login_fund_day once per observed game day."""
     fund = data.get(FUND)
     if not fund or not fund.get('login_fund'):
         return False
@@ -128,7 +113,7 @@ def tick_login_fund(data, tw, now):
     last = day_play.game_day(tw, stamp)
     if today <= last:
         return False
-    fund['login_fund_day'] = fund.get('login_fund_day', 0) + (today - last).days
+    fund['login_fund_day'] = fund.get('login_fund_day', 0) + 1
     fund['login_fund_day_time'] = int(now)
     return True
 
@@ -137,15 +122,14 @@ def fund_unlock(data, tw, now):
     """Unlock or buy funds with yuanbao. Returns (code, fund_consts event)."""
     now = int(now)
     base = _base(data)
-    fund = _fund_state(data)
+    fund = fund_state(data)
     if fund['fund_type'] == 0:
         cost = tw.get('fund', 1)['money_1_direct']
         if type(cost) is not int or cost <= 0:
             raise TableError('fund', 1, reason='invalid_price')
         if not _deduct_yuanbao(base, cost):
             return ERR_LACK_YUANBAO, EVENT_UNLOCK_FUND
-        fund.update(fund_type=FUND_1, buy_time=now, funds={}, finish_time={},
-                    level_rewards={}, reset_fund=False, login_fund=False)
+        fund.update(fund_type=FUND_1, buy_time=now)
         return OK, EVENT_CHARGE_SUCC
     if not fund['reset_fund']:
         fund['reset_fund'] = True
@@ -156,8 +140,7 @@ def fund_unlock(data, tw, now):
             raise TableError('login_fund', 1, reason='invalid_price')
         if not _deduct_yuanbao(base, cost):
             return ERR_LACK_YUANBAO, EVENT_UNLOCK_FUND
-        fund.update(login_fund=True, login_fund_day=1, login_fund_day_time=now,
-                    login_fund_reward={}, login_rewards={})
+        fund.update(login_fund=True, login_fund_day=1, login_fund_day_time=now)
         return OK, EVENT_CHARGE_SUCC
     return ERR_FUND_LOGIN_BUY_LIMIT, EVENT_UNLOCK_FUND
 
@@ -174,7 +157,7 @@ def fund_level_reward(data, tw, fund_type, level):
     row = tw.rows['fund_return'].get(level)
     if row is None:
         return INVALID, 0
-    fund = _fund_state(data)
+    fund = fund_state(data)
     if fund['fund_type'] != fund_type:
         return ERR_FUND_NO_BUY, 0
     base = _base(data)
@@ -192,7 +175,7 @@ def fund_level_reward(data, tw, fund_type, level):
 def fund_level_reward_multi(data, tw, fund_type):
     if fund_type not in (FUND_1, FUND_2):
         return INVALID, 0
-    fund = _fund_state(data)
+    fund = fund_state(data)
     if fund['fund_type'] != fund_type:
         return ERR_FUND_NO_BUY, 0
     base = _base(data)
@@ -214,7 +197,7 @@ def fund_login_reward(data, tw, login_day):
     row = tw.rows['login_fund_return'].get(login_day)
     if row is None:
         return INVALID, 0
-    fund = _fund_state(data)
+    fund = fund_state(data)
     if not fund['login_fund']:
         return ERR_FUND_NO_BUY, 0
     if fund['login_fund_day'] < login_day:
@@ -229,18 +212,34 @@ def fund_login_reward(data, tw, login_day):
     return OK, money
 
 
-def welfare_reward(data, tw, idx):
-    """Record a welfare_gifts claim once. Returns (code, gap reason or None).
-
-    The TW server welfare_gifts table only has display columns, so a successful
-    claim returns the reviewed gap `welfare_gifts_no_reward_column` for the
-    handler to report; no items are invented.
-    """
-    table = tw.rows.get('welfare_gifts')
-    if not table or idx not in table:
-        return INVALID, None
-    rewards = _base(data).setdefault('welfare_reward', {})
-    if rewards.get(idx):
-        return ALREADY, None
-    rewards[idx] = 1
-    return OK, 'welfare_gifts_no_reward_column'
+def welfare_reward(data, tw, idx, *, bound, offset_days=None):
+    """Grant all stacks before marking a stage. Only server-sourced offsets are allowed."""
+    config = tw.get('welfare_newperson_help_config', 1)
+    levels = config['stage_by_level']
+    if type(idx) is not int or not 1 <= idx <= len(levels):
+        return INVALID
+    base = _base(data)
+    if idx in base.get('welfare_reward', {}):
+        return ALREADY
+    if base.get('level', 0) < levels[idx - 1]:
+        return ERROR_LEVEL_GIFT_LEVEL_NOT_ENOUGH
+    minimum = config['behind_days']
+    if offset_days is None:
+        offset_days = minimum  # SERVER_DRAFT_POLICY
+    if offset_days < minimum:
+        return INVALID
+    table = tw.rows['welfare_newperson_data_config']
+    day = max((key for key in table if key <= offset_days), default=None)
+    if day is None:
+        return INVALID
+    items = {}
+    for number, amount in table[day][f'stage_{idx}_reward']:
+        items[number] = items.get(number, 0) + amount
+    if not items:
+        raise TableError('welfare_newperson_data_config', day, reason='missing_reward')
+    try:
+        day_play.grant(data, tw, items, bound=bound)
+    except FieldError:
+        return BAG_FULL
+    base.setdefault('welfare_reward', {})[idx] = 1
+    return OK

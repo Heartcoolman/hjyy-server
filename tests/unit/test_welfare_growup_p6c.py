@@ -47,7 +47,19 @@ def compose(schema):
 
 
 SCHEMA = daily.with_bound_items(compose(CATALOG))
-PRE_SCHEMA = daily.with_bound_items(CATALOG)
+
+
+def without_welfare(schema):
+    children = dict(schema.children)
+    for name in sync_welfare.ROOTS:
+        children.pop(name, None)
+    for name, extra in (('base', sync_welfare.BASE_FIELDS), (BANK, sync_welfare.BANK_EXTRA_FIELDS)):
+        rule = children[name]
+        children[name] = replace(rule, children={k: v for k, v in rule.children.items() if k not in extra})
+    return replace(schema, children=children)
+
+
+PRE_SCHEMA = without_welfare(SCHEMA)
 
 C2S = {
     'get_level_gift_bag': (40,),
@@ -85,7 +97,7 @@ def character(school=1, level=60, silver=0, diamond=0, free_diamond=0):
                            free_diamond=free_diamond),
                  normal_stuffs_data={'capacity': 40})
     daily.initialize(state, TW)
-    sync_welfare.initialize(state, TW)
+    sync_welfare.initialize(state, TW, NOW)
     return state
 
 
@@ -140,19 +152,23 @@ class Contract(unittest.TestCase):
         self.assertTrue(daily.supports_bound_items(SCHEMA))
         for root in sync_welfare.ROOTS:
             self.assertIn(root, SCHEMA.children)
-        # compose() must not mutate the shared live catalog.
-        self.assertNotIn('welfare_reward', CATALOG.children['base'].children)
-        self.assertNotIn('day_exchanged', CATALOG.children[BANK].children)
+        self.assertNotIn('welfare_reward', PRE_SCHEMA.children['base'].children)
+        self.assertNotIn('day_exchanged', PRE_SCHEMA.children[BANK].children)
         state = character(level=60)
         silver_bank.begin(state, TW, NOW)
         owner = SCHEMA.project(state, View.OWNER)
-        self.assertEqual(sorted(owner[BANK]), ['day_exchanged', 'interest', 'interest_jy',
+        self.assertEqual(sorted(owner[BANK]), ['day_exchanged', 'day_exchanged_jy', 'interest', 'interest_jy',
                                                'open_jieyuan_fund', 'principal', 'principal_jy',
-                                               'ts_day_refresh'])
+                                               'ts_day_refresh', 'ts_day_refresh_jy'])
         self.assertNotIn('drawwith_lock', owner[BANK])
         self.assertIn('welfare_reward', owner['base'])
         self.assertIn(40, owner['benefit_data']['level_gift_data'])
         self.assertNotIn('beginner_treasury', owner)
+        self.assertIn('beginner_treasury_reward', owner)
+        self.assertNotIn('level_rewards', owner['fund'])
+        self.assertNotIn('login_rewards', owner['fund'])
+        self.assertNotIn('received', owner['green_hand'])
+        self.assertFalse(set(sync_welfare.ROOTS).intersection(SCHEMA.project(state, View.OBSERVER)))
         stored = SCHEMA.project(state, View.STORE)
         self.assertIn('beginner_treasury', stored)
         self.assertIn('drawwith_lock', stored[BANK])
@@ -169,7 +185,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(TW.get('login_fund', 1)['money_3_direct'], 880)
         self.assertEqual(len(TW.rows['beginner_treasury_task']), 47)
         self.assertEqual(sorted(TW.rows['beginner_treasury_reward']), [1, 2, 3, 4, 5])
-        self.assertEqual(beginner_treasury.GREEN_HAND_REWARDS, frozenset(range(105043, 105052)))
+        self.assertEqual({tab['reward_id'] for tab in TW.rows['guider_activity_tab'].values()},
+                         set(range(105043, 105052)))
 
 
 class ServiceTests(unittest.TestCase):
@@ -196,7 +213,9 @@ class ServiceTests(unittest.TestCase):
                          welfare.ERROR_LEVEL_GIFT_ALREADY_GET)
         self.assertEqual(state, paid)
 
-        full = character(level=40)
+        full = character(level=45)
+        sync_welfare.initialize(full, TW, NEXT_DAY)
+        full['green_hand']['task_stage'][2]['stage_status'] = beginner_treasury.FINISHED
         fill(full)
         before = deepcopy(full)
         self.assertEqual(welfare.level_gift_claim(full, TW, 40, bound=True), day_play.BAG_FULL)
@@ -265,7 +284,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(silver_bank.jieyuan_set_open(state, TW, 1), 0)
         self.assertTrue(bank['open_jieyuan_fund'])
         self.assertEqual(silver_bank.jieyuan_deposit(state, TW, 1_000_000, NOW), 0)
-        self.assertEqual((bank['principal_jy'], bank['day_exchanged'], state['base']['silver']),
+        self.assertEqual((bank['principal_jy'], bank['day_exchanged_jy'], state['base']['silver']),
                          (1_000_000, 1_000_000, 4_000_000))
         self.assertTrue(silver_bank.refresh_day(TW, bank, NEXT_DAY))
         self.assertEqual(bank['interest_jy'], daily_interest(1_000_000))
@@ -282,14 +301,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(silver_bank.jieyuan_try_withdraw(state, TW, 0, NEXT_DAY),
                          silver_bank.ERR_JIEYUAN_FUND_MONEY_ERR)
         self.assertEqual(silver_bank.jieyuan_try_withdraw(state, TW, 500_000, NEXT_DAY), 0)
-        self.assertEqual((bank['principal_jy'], bank['day_exchanged'], state['base']['silver']),
+        self.assertEqual((bank['principal_jy'], bank['day_exchanged_jy'], state['base']['silver']),
                          (500_000, 500_000, 4_500_000 + daily_interest(1_000_000)))
         self.assertEqual(silver_bank.jieyuan_try_withdraw(state, TW, 600_000, NEXT_DAY),
                          silver_bank.ERR_JIEYUAN_FUND_FUND_NOT_ENOUGH)
-        bank['day_exchanged'] = TW.get('jieyuan_fund', 1)['day_limit']
+        bank['day_exchanged_jy'] = TW.get('jieyuan_fund', 1)['day_limit']
         self.assertEqual(silver_bank.jieyuan_try_withdraw(state, TW, 1, NEXT_DAY),
                          silver_bank.ERR_JIEYUAN_FUND_WITHDRAW_LIMIT)
-        bank['day_exchanged'] = 0
+        bank['day_exchanged_jy'] = 0
         self.assertEqual(silver_bank.jieyuan_set_open(state, TW, 0), 0)
         self.assertEqual(silver_bank.jieyuan_try_withdraw(state, TW, 1, NEXT_DAY),
                          silver_bank.ERR_JIEYUAN_FUND_NOT_OPENED)
@@ -371,15 +390,98 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(welfare.fund_level_reward_multi(aggressive, TW, 2),
                          (welfare.ERR_FUND_HAS_GET, 0))
 
-    def test_welfare_reward_records_once_and_reports_the_missing_column(self):
-        state = character(level=60)
-        self.assertEqual(welfare.welfare_reward(state, TW, 1),
-                         (0, 'welfare_gifts_no_reward_column'))
-        self.assertEqual(state['base']['welfare_reward'], {1: 1})
-        self.assertEqual(welfare.welfare_reward(state, TW, 1), (welfare.ALREADY, None))
-        self.assertEqual(welfare.welfare_reward(state, TW, 5), (welfare.INVALID, None))
-        self.assertEqual(welfare.welfare_reward(state, TW, 0), (welfare.INVALID, None))
-        self.assertEqual(state['base']['welfare_reward'], {1: 1})
+    def test_level_welfare_all_five_stages_age_gate_and_full_bag(self):
+        config = TW.get('welfare_newperson_help_config', 1)
+        for stage, level in enumerate(config['stage_by_level'], 1):
+            state = character(level=level - 1)
+            claim = welfare.welfare_reward
+            self.assertEqual(claim(state, TW, stage, bound=True),
+                             welfare.ERROR_LEVEL_GIFT_LEVEL_NOT_ENOUGH)
+            state['base']['level'] = level
+            self.assertEqual(claim(state, TW, stage, bound=True, offset_days=6), welfare.INVALID)
+            self.assertEqual(claim(state, TW, stage, bound=True), 0)
+            for number, amount in TW.get('welfare_newperson_data_config', 7)[f'stage_{stage}_reward']:
+                self.assertEqual(count(state, number), amount)
+            self.assertEqual(claim(state, TW, stage, bound=True), welfare.ALREADY)
+        self.assertEqual(claim(state, TW, 6, bound=True), welfare.INVALID)
+        full = character(level=70)
+        fill(full)
+        before = deepcopy(full)
+        self.assertEqual(claim(full, TW, 1, bound=True), day_play.BAG_FULL)
+        self.assertEqual(full, before)
+
+    def test_old_gift_and_fund_markers_cannot_be_replayed(self):
+        state = character(level=80)
+        state['level_gift']['level_free_gifts'][40] = 1
+        state['fund'].update(fund_type=1, level_rewards={50: 1}, login_fund=True,
+                             login_rewards={1: 1}, login_fund_day=1, login_fund_day_time=int(NOW))
+        sync_welfare.initialize(state, TW, NOW)
+        self.assertEqual(state['benefit_data']['level_gift_data'][40]['got'], 1)
+        owner = SCHEMA.project(state, View.OWNER)['fund']
+        self.assertEqual((owner['funds'], owner['login_fund_reward']), ({50: 1}, {1: 1}))
+        self.assertEqual(welfare.fund_level_reward(state, TW, 1, 50), (welfare.ERR_FUND_HAS_GET, 0))
+        self.assertEqual(welfare.fund_login_reward(state, TW, 1),
+                         (welfare.ERR_FUND_LOGIN_REWARD_LIMIT, 0))
+        self.assertTrue(welfare.tick_login_fund(state, TW, THREE_DAYS))
+        self.assertEqual(state['fund']['login_fund_day'], 2)
+        self.assertEqual(state['base']['diamond'], 0)
+
+    def test_legacy_shared_bank_clock_splits_before_first_refresh(self):
+        data = {BANK: dict(principal=1_000_000, principal_jy=2_000_000,
+                           ts_day_refresh=int(NOW), day_exchanged=100)}
+        sync_welfare.initialize(data, TW, NEXT_DAY)
+        bank = data[BANK]
+        self.assertEqual(bank['ts_day_refresh_jy'], int(NOW))
+        self.assertEqual(bank['day_exchanged_jy'], 0)
+        bank['ts_day_refresh_jy'] = int(NEXT_DAY)
+        bank['day_exchanged_jy'] = 50
+        for _ in range(2):
+            sync_welfare.initialize(data, TW, NEXT_DAY)
+            silver_bank.begin(data, TW, NEXT_DAY)
+        self.assertEqual((bank['interest'], bank['interest_jy']), (daily_interest(1_000_000), 0))
+        self.assertEqual((bank['day_exchanged'], bank['day_exchanged_jy']), (0, 50))
+
+    def test_bank_legacy_accounts_cross_five_independently_once(self):
+        before = int(datetime(2026, 3, 2, 4, 59, 59, tzinfo=day_play.TZ).timestamp())
+        data = {'base': {'silver': 0}, BANK: dict(principal=1_000_000, interest=5,
+                principal_jy=2_000_000, interest_jy=7, open_jieyuan_fund=True)}
+        bank = silver_bank.begin(data, TW, before)
+        bank['day_exchanged'] = TW.get('silver_bank_setting', 1)['day_limit']
+        self.assertEqual(silver_bank.jieyuan_try_withdraw(data, TW, 1, before), 0)
+        self.assertEqual(silver_bank.withdraw(data, TW, 1, before), silver_bank.ERR_SILVER_BANK_WITHDRAW_LIMIT)
+        silver_bank.begin(data, TW, before + 1)
+        silver_bank.begin(data, TW, before + 1)
+        self.assertEqual((bank['interest'], bank['interest_jy']),
+                         (5 + daily_interest(1_000_000), 7 + daily_interest(1_999_999)))
+        self.assertEqual((bank['day_exchanged'], bank['day_exchanged_jy']), (0, 0))
+
+    def test_treasury_legacy_claims_survive_stale_projection(self):
+        state = character(school=2, level=40)
+        state['beginner_treasury'].update(rewarded={2: 1}, token_rewarded={1: 1}, integral=10)
+        state['beginner_treasury_reward'].update(id_to_reward={2: 0, 8: 1},
+                                                token_reward={1: 0}, total_token=10,
+                                                current_token=4)
+        state['green_hand']['login_count'] = 5
+        sync_welfare.initialize(state, TW, NOW)
+        sync_welfare.initialize(state, TW, NOW)
+        self.assertEqual(state['login_reward']['login_days'], 5)
+        self.assertEqual(state['beginner_treasury']['rewarded'], {2: 1, 8: 1})
+        self.assertEqual(state['beginner_treasury_reward']['id_to_reward'], {2: 1, 8: 1})
+        self.assertEqual(state['beginner_treasury_reward']['current_token'], 4)
+        self.assertEqual(beginner_treasury.get_token_reward(state, TW, 1, bound=True),
+                         (beginner_treasury.ERR_HAS_GET_TOKEN_REWARD, {}))
+        self.assertEqual(beginner_treasury.get_reward(state, TW, 2, bound=True),
+                         (beginner_treasury.ERR_HAS_GET, {}))
+
+    def test_old_fetch_completion_marker_is_not_reward_evidence(self):
+        state = character(school=2, level=40)
+        state['beginner_treasury']['tasks'][2] = 2
+        before = deepcopy(state)
+        self.assertEqual(beginner_treasury.get_reward(state, TW, 2, bound=True),
+                         (beginner_treasury.ERR_NOT_FINISH_TASK, {}))
+        self.assertEqual(beginner_treasury.get_all_reward(state, TW, bound=True),
+                         (beginner_treasury.ERR_HAS_ALL_GET, {}))
+        self.assertEqual(state, before)
 
     def test_beginner_treasury_fetch_claim_all_and_token_tiers(self):
         early = character(school=1, level=3)
@@ -411,6 +513,11 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(beginner_treasury.get_reward(state, TW, 12, bound=True),
                          (beginner_treasury.ERR_NOT_FINISH_TASK, {}))
         self.assertEqual(beginner_treasury.get_reward(state, TW, 2, bound=True),
+                         (beginner_treasury.ERR_NOT_FINISH_TASK, {}))
+        self.assertEqual(beginner_treasury.get_all_reward(state, TW, bound=True),
+                         (beginner_treasury.ERR_HAS_ALL_GET, {}))
+        state['tasks_finish_map'] = {8065: True, 16004: True}
+        self.assertEqual(beginner_treasury.get_reward(state, TW, 2, bound=True),
                          (0, {'idx': 2, 'gain': 5}))
         self.assertEqual(state['beginner_treasury']['integral'], 5)
         self.assertEqual(state['beginner_treasury']['rewarded'], {2: 1})
@@ -433,6 +540,8 @@ class ServiceTests(unittest.TestCase):
                          (0, {'idx': 2, 'task_no': 8061}))
         self.assertEqual(beginner_treasury.fetch_task(grouped, TW, 12),
                          (0, {'idx': 12, 'task_no': 8052}))
+        grouped['tasks_finish_map'] = {8065: True}
+        grouped['adventure'] = {'finished': {345: int(NOW)}}
         self.assertEqual(beginner_treasury.get_reward(grouped, TW, 2, bound=True),
                          (0, {'idx': 2, 'gain': 5}))
         self.assertEqual(beginner_treasury.get_all_reward(grouped, TW, bound=True),
@@ -475,10 +584,36 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(beginner_treasury.get_token_reward(full, TW, 1, bound=True),
                          (day_play.BAG_FULL, {}))
         self.assertEqual(full, before)
+        owner = SCHEMA.project(state, View.OWNER)['beginner_treasury_reward']
+        self.assertEqual(owner['total_token'], 10)
+        self.assertEqual(owner['current_token'], 10)
+        self.assertEqual(owner['token_reward'], {1: 1})
+        self.assertEqual(owner['id_to_reward'], {2: 1, 8: 1})
         SCHEMA.validate(state)
+
+    def test_green_hand_task_gates_and_progress(self):
+        state = character(level=40)
+        claim = beginner_treasury.green_hand_receive
+        self.assertEqual(claim(state, TW, 1, 3, 105055, bound=True)[0], 4)
+        self.assertEqual(claim(state, TW, 2, 3, 105055, bound=True)[0], 2)
+        self.assertEqual(claim(state, TW, 1, 3, 105056, bound=True)[0], 2)
+        self.assertEqual(claim(state, TW, 1, 0, 105043, bound=True)[0], 3)
+        state['identity'] = {'new_identity': 1}
+        self.assertEqual(claim(state, TW, 1, 3, 105055, bound=True)[0], 0)
+        self.assertEqual(claim(state, TW, 1, 3, 105055, bound=True)[0], 4)
+        self.assertEqual(stacks(state, 304001), [(1, 3)])
+        self.assertEqual(state['green_hand']['task_stage'][1]['task'][3]['status'], 3)
+        state['base']['level'] = 45
+        self.assertEqual(claim(state, TW, 2, 0, 105044, bound=True)[0], 3)
+        sync_welfare.initialize(state, TW, THREE_DAYS)
+        sync_welfare.initialize(state, TW, THREE_DAYS + 60)
+        self.assertEqual(state['login_reward']['login_days'], 2)
+        self.assertIn(2, state['green_hand']['task_stage'])
 
     def test_green_hand_receive_once_unknown_ids_and_rollback(self):
         state = character(level=40)
+        for item in state['green_hand']['task_stage'][1]['task'].values():
+            item['status'] = beginner_treasury.FINISHED
         self.assertEqual(beginner_treasury.green_hand_receive(state, TW, 1, 0, 105043, bound=True),
                          (0, {'stage_no': 1, 'task_no': 0, 'reward_no': 105043}))
         expected = day_play.roll(TW, 105043, 40)
@@ -492,7 +627,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(beginner_treasury.green_hand_receive(state, TW, 1, 0, 105237, bound=True),
                          (beginner_treasury.GREEN_HAND_NOT_EXIST, {}))
         self.assertEqual(state, before)
-        full = character(level=40)
+        full = character(level=45)
+        sync_welfare.initialize(full, TW, NEXT_DAY)
+        full['green_hand']['task_stage'][2]['stage_status'] = beginner_treasury.FINISHED
         fill(full)
         before = deepcopy(full)
         self.assertEqual(beginner_treasury.green_hand_receive(full, TW, 2, 0, 105044, bound=True),
@@ -759,20 +896,22 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                               'data': {}}])])
         end = game.state()
         self.assertEqual(end[BANK]['principal_jy'], 999_900)
-        self.assertEqual(end[BANK]['day_exchanged'], 100)
+        self.assertEqual(end[BANK]['day_exchanged_jy'], 100)
+        self.assertEqual(end[BANK]['day_exchanged'], 0)
         self.assertEqual(end['base']['silver'], silver + 82 + 100)
         game.relog()
         self.assertEqual(game.state(), end)
 
     async def test_base_welfare_reward_and_premerge_fail_closed(self):
-        game = self.harness(character(level=60))
+        game = self.harness(character(level=70))
         self.assertEqual(await game.call('base_get_welfare_reward', 1),
                          [('base_get_welfare_reward_back', [0, {}])])
-        self.assertIn(('base_get_welfare_reward', 'welfare_gifts_no_reward_column'), game.gaps)
+        self.assertFalse(game.gaps)
+        self.assertEqual(count(game.state(), 310001), 2)
         self.assertEqual(game.state()['base']['welfare_reward'], {1: 1})
         self.assertEqual(await game.call('base_get_welfare_reward', 1),
                          [('base_get_welfare_reward_back', [welfare.ALREADY, {}])])
-        self.assertEqual(await game.call('base_get_welfare_reward', 5),
+        self.assertEqual(await game.call('base_get_welfare_reward', 6),
                          [('base_get_welfare_reward_back', [welfare.INVALID, {}])])
 
         pre_state = dict(base=dict(level=60, school=1, silver=1000, diamond=0, free_diamond=0),
@@ -802,6 +941,9 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await game.call('rpc_beginner_treasury_fetch_task', 8),
                          [('rpc_beginner_treasury_do_event',
                            [4, 0, {'idx': 8, 'task_no': 16004}])])
+        self.assertEqual(await game.call('rpc_beginner_treasury_get_reward', 2),
+                         [('rpc_beginner_treasury_do_event', [1, 157248, {}])])
+        await game.server_event('complete', lambda data: data.update(tasks_finish_map={8065: True, 16004: True}))
         self.assertEqual(await game.call('rpc_beginner_treasury_get_reward', 2),
                          [('rpc_beginner_treasury_do_event', [1, 0, {'idx': 2, 'gain': 5}])])
         self.assertEqual(await game.call('rpc_beginner_treasury_get_reward', 2),
@@ -844,7 +986,9 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(full.state(), before)
 
     async def test_green_hand_rpc_receive_duplicate_unknown_and_rollback(self):
-        game = self.harness(character(level=40))
+        state = character(level=40)
+        state['green_hand']['task_stage'][1]['stage_status'] = beginner_treasury.FINISHED
+        game = self.harness(state)
         self.assertEqual(await game.call('rpc_green_hand_reward_receive_by_no', 1, 0, 105043),
                          [('do_green_hand_event', [b'e_green_hand_reward',
                                                    {'stage_no': 1, 'task_no': 0,
@@ -860,11 +1004,13 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await game.call('rpc_green_hand_reward_receive_by_no', 1, 0, 105237),
                          [('do_green_hand_event', [b'e_green_hand_reward',
                                                    {'errcode': beginner_treasury.GREEN_HAND_NOT_EXIST}])])
-        self.assertIn(('rpc_green_hand_reward_receive_by_no', 'green_hand_unreviewed_reward'),
-                      game.gaps)
+        self.assertFalse(game.gaps)
         self.assertEqual(game.state(), before)
 
-        full = self.harness(character(level=40))
+        state = character(level=45)
+        sync_welfare.initialize(state, TW, NEXT_DAY)
+        state['green_hand']['task_stage'][2]['stage_status'] = beginner_treasury.FINISHED
+        full = self.harness(state)
         await full.server_event('fill', lambda state: fill(state))
         before = full.state()
         self.assertEqual(await full.call('rpc_green_hand_reward_receive_by_no', 2, 0, 105044),
