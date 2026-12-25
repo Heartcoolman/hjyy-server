@@ -519,6 +519,10 @@ class World:
             # Checkpoints replace persistent defaults, including completed tasks.
             from . import jinling_trial
             jinling_trial.initialize(data, self.tw)
+            if self.app.config.skip_intro_rewards:
+                data['base']['level'] = 1
+                data['base']['exp'] = 0
+                jinling_trial.grant_history_rewards(data, self)
         try:
             wardrobe = (self.wardrobe if session.is_simulator
                         and not self.app.config.exported_world else None)

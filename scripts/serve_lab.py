@@ -65,6 +65,14 @@ async def interact(console, done):
         done.set()
 
 
+def _with_jinling_skip(cfg):
+    from hjyy.services.tw_data import TwData
+    scene = TwData.load().rows['scene_info'][7]
+    return replace(cfg, spaceno=7, spawn=tuple(float(v) for v in scene['entrance']),
+                   yaw=float(scene.get('orientation', 0.0)),
+                   jinling_trial=True, skip_intro_rewards=True)
+
+
 def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False,
                catalog_fresh=False, catalog_resume=None):
     if sum((catalog_copy, catalog_fresh, catalog_resume is not None)) > 1:
@@ -128,6 +136,10 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
     if catalog_resume:
         from scripts.jinling_trial import configure
         cfg = configure(cfg)
+    if catalog_fresh or (catalog_resume is not None and catalog_resume.startswith('catalog-fresh-')
+                         and not (cfg.runtime / '.banquet-trial.json').exists()
+                         and not (cfg.runtime / '.jinling-trial.json').exists()):
+        cfg = _with_jinling_skip(cfg)
     return cfg, keys
 
 

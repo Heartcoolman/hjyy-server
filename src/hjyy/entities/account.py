@@ -85,8 +85,12 @@ async def handle(session, name, args):
             options = {'models': app.world.tables.schools} if app.world else {}
             char, creation = build_character(args[0], config, **options)
             if config.jinling_trial:
-                from hjyy.services.jinling_trial import LEVEL
-                char.level = LEVEL
+                if config.skip_intro_rewards:
+                    from hjyy.services.jinling_trial import starting_level
+                    char.level = starting_level(app.world.tw, char.school, config.level_cap)
+                else:
+                    from hjyy.services.jinling_trial import LEVEL
+                    char.level = LEVEL
             await app.db.create(session.account_id, config.server_id, char, creation)
         except DuplicateName:
             return await session.reply('login_fail', 're_nickname', 2, '{}')

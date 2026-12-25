@@ -31,6 +31,7 @@ class Config:
     catalog_items: bool = False
     auto_chapter: bool = False
     jinling_trial: bool = False
+    skip_intro_rewards: bool = False
     level_cap: int | None = None
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
@@ -44,6 +45,8 @@ class Config:
         if type(self.jinling_trial) is not bool or self.jinling_trial and (
                 self.spaceno != 7 or not self.auto_chapter or not self.runtime.name.startswith('catalog-fresh-')):
             raise ValueError('Jinling trial requires an isolated catalog realm')
+        if type(self.skip_intro_rewards) is not bool or (self.skip_intro_rewards and not self.jinling_trial):
+            raise ValueError('skip_intro_rewards requires jinling_trial')
         if self.auto_chapter and not self.catalog_items:
             raise ValueError('Automatic chapters require a TW catalog')
         if self.level_cap is not None and (type(self.level_cap) is not int or self.level_cap <= 0):
