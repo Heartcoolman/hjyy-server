@@ -13,8 +13,9 @@ Client evidence (TW 63.1.1.79 bytecode):
   rpc_instance_press_interactive_trap(trap_id) before closing itself.
 
 Server-only draft. Inclusive boundaries and |dy| <= height follow
-chapter._inside and are pending Android. No server event arms a trap yet and
-nothing calls enter_interactive from movement. Nothing here grants a reward.
+chapter._inside and are pending Android. No server event arms a trap yet.
+step_traps_locked drives prompts from a confirmed position, but the movement
+owner does not call it yet. Nothing here grants a reward.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -111,6 +112,8 @@ class TrapMemory:
     """Per-connection state. A scope is (scene, dungeon space or view epoch)."""
     prompts: dict = field(default_factory=dict)    # trap_id -> (scope, serial)
     triggered: set = field(default_factory=set)    # {(scope, serial)}
+    scope: tuple | None = None                     # where `active` was seen
+    active: frozenset = frozenset()                # serials the player stands in
 
 
 def memory_for(session):
@@ -190,6 +193,38 @@ async def press_interactive(world, player, trap_id):
     memory.triggered.add(key)
     await player.session.reply('rpc_leave_interactive_trap', trap_id, str(serial))
     return serial
+
+
+async def step_traps_locked(world, player, *, armed=()):
+    """Fire the traps entered and left since the last confirmed position.
+
+    Caller holds player.lock. TRIGGER rows that interactive_row accepts are
+    prompted and withdrawn on the way out. TELEPORT_TO_POINT rows are not
+    applied here: their (scene, xyz) targets are returned, once per entry, for
+    the movement owner. A new scene, dungeon or view starts with nothing active.
+    """
+    if not _ready(player):
+        return ()
+    scope = _scope(world, player)
+    memory = memory_for(player.session)
+    if memory.scope != scope:
+        memory.scope, memory.active = scope, frozenset()
+        # The client dropped these panels with the old world.
+        memory.prompts = {key: value for key, value in memory.prompts.items()
+                          if value[0] == scope}
+    change = evaluate_traps(world.tw, scope[0], player.actor.body.position,
+                            active_traps=memory.active, armed=armed)
+    memory.active = change.inside
+    for serial in sorted(change.left):
+        if await leave_interactive(world, player, serial):
+            LOG.debug('Withdrew interactive trap %s: player left', serial)
+    targets = []
+    for serial in sorted(change.entered):
+        if interactive_row(world.tw, scope[0], serial) is not None:
+            await enter_interactive(world, player, serial)
+        elif (target := teleport_target(world.tw, scope[0], serial)) is not None:
+            targets.append(target)
+    return tuple(targets)
 
 
 def _templates(row):

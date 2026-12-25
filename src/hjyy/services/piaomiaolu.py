@@ -21,7 +21,12 @@ Client (hexm/client, hexm/common)
   fragment >= chip_req{chip+1} and chip < 6, then calls piaomiaolu_challenge_boss.
   The boss result counts as a win only when chip == 0.
 - E_SHAO_DANG shows the success tip whatever errcode says, so a refused sweep must
-  stay unanswered.
+  stay unanswered. gui/handler/piaomiaolu_handler then only calls refresh_right_info
+  and shake_saodang_box; it reads no data.
+- piaomiaolu_main refresh_right_info / _on_saodang_clicked: the sweep button needs
+  piaomiaolu.all_boss_finished (else tip 209755) and base.level below level[1]=109,
+  shows piaomiaolu_config.saodang_reward, and counts len(ins_finish_today) against
+  times_week (else tip 209757).
 
 Tables
 - piaomiaolu_boss[1]: stage_list (9008, 9006, 9001), boss_instance_no 9002,
@@ -46,14 +51,17 @@ Choices the archive does not settle (gaps):
   equals the six chip_req).
 - No client consumer of piaomiaolu_config.times_day: no daily limit is applied.
 - The week starts Monday 05:00 (inference).
-- exp_id curves and buff_reward of the award rows are not paid. Sweeping is not
-  implemented.
+- exp_id curves, extra_reward_list and buff_reward of the award rows are not paid.
+- "All bosses" means every chapter served here (chapter 1's boss is beaten); the
+  table's later chapters are not implemented. A sweep takes one of the weekly five
+  under a key below 100, which no stage uses. 209758/209759 have no known trigger.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
 import random
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.storage import emails
 from hjyy.sync.live import FieldError
 from hjyy.sync.piaomiaolu import ROOT
 from hjyy.sync.schema import View
@@ -71,6 +79,8 @@ E_CHALLENGE_BOSS, E_INS_RESULT, E_BOSS_RESULT, E_SHAO_DANG = 5, 6, 7, 8
 ERR_OK, ERR_ERROR_IDX, ERR_NUM_LIMIT, ERR_INS_UNABLE = 1, 2, 3, 5
 ERR_CHIP_OVER, ERR_CHIP_NUM_LIMIT, ERR_BOSS_OVER, ERR_LEVEL_LIMIT = 6, 7, 8, 10
 ERR_INS_IS_DURING, ERR_HAS_CHALLENGE_BOSS, ERR_TASK_LEVEL_LIMIT = 11, 12, 14
+ERR_NOT_FINISH_ALL, ERR_SHAO_DANG_LEVEL, ERR_SHAO_DANG_TIMES = 209755, 209756, 209757
+ERR_ALL_FINISH, ERR_BEN_ZHOU_HAS_GET = 209758, 209759
 
 BOSS = 1  # Only the first chapter is implemented.
 # (task, scene) in play order, the boss run last. load_rules() checks the tables agree.
@@ -93,6 +103,7 @@ class Rules:
     boss_reward: int
     fragments: tuple
     chips: tuple
+    sweep_reward: int
 
 
 def load_rules(tw):
@@ -117,7 +128,8 @@ def load_rules(tw):
         first_rewards=tuple(boss['first_award']), repeat_rewards=tuple(boss['daily_award']),
         boss_reward=tw.get('tasks', BOSS_TASK)['reward_table_no'],
         fragments=(boss['easy_reward'], boss['mid_reward'], boss['dif_reward']),
-        chips=tuple(boss[f'chip_req{i}'] for i in range(1, 7)))
+        chips=tuple(boss[f'chip_req{i}'] for i in range(1, 7)),
+        sweep_reward=config['saodang_reward'])
 
 
 # Pure state rules. `root` is the piaomiaolu property, `state` the detached character.
@@ -176,6 +188,19 @@ def challenge_error(rules, root, level):
         return ERR_LEVEL_LIMIT
     if root['chip'] < len(rules.chips):
         return ERR_CHIP_NUM_LIMIT
+    return ERR_OK
+
+
+def sweep_error(rules, root, level, now):
+    if not rules.open_level <= level <= rules.max_level:
+        return ERR_SHAO_DANG_LEVEL
+    if root['boss_idx'] <= BOSS:
+        return ERR_NOT_FINISH_ALL
+    if root['task_ins'] or root['task_boss_id']:
+        return ERR_INS_IS_DURING
+    done = set(root['ins_finish_today']) - set(stale_clears(root, now))
+    if len(done) >= rules.runs_per_week:
+        return ERR_SHAO_DANG_TIMES
     return ERR_OK
 
 
@@ -262,6 +287,7 @@ def settle(world, state, number, tid, idx, reward, fragments, now):
     if number == BOSS_TASK:
         root['boss_idx'], root['chip'] = BOSS + 1, 0
         root['max_ins_avail'] = max(root['max_ins_avail'], (BOSS + 1) * 100)
+        root['all_boss_finished'] = True
     else:
         root['ins_finish_before'].setdefault(idx, now)
         root['ins_finish_today'][idx] = now
@@ -338,9 +364,14 @@ def _owner(player, name):
 
 
 async def _get_ins(world, player, rules, now):
-    if stale_clears(_owner(player, ROOT), now):
+    root = _owner(player, ROOT)
+    # A character who beat the boss before the flag was written still gets it.
+    flag = root['boss_idx'] > BOSS and not root.get('all_boss_finished')
+    if flag or stale_clears(root, now):
         def mutate(state):
             prune(state[ROOT], now)
+            if flag:
+                state[ROOT]['all_boss_finished'] = True
             return b'week'
         await commit(world, player, f'piaomiaolu:week:{new_id().hex()}', mutate)
     await send_event(player.session, E_GET_INS)
@@ -385,11 +416,74 @@ async def _challenge_boss(world, player, rules, now):
     await send_event(player.session, E_CHALLENGE_BOSS, code)
 
 
+def post_mail(db, fields):
+    """Queue a mail inside the character commit. emails.insert_email would commit."""
+    db.execute(f'INSERT INTO character_emails ({", ".join(fields)}, is_read, is_claimed, deleted) '
+               f'VALUES ({", ".join("?" * len(fields))}, 0, 0, 0)', tuple(fields.values()))
+
+
+async def announce_mail(world, session, fields):
+    """Tell the online owner about a mail post_mail committed. Caller holds their lock."""
+    owner = fields['character_id']
+    row = await world.app.db.chat(emails.get_email, owner, fields['eid'])
+    unread = await world.app.db.chat(emails.count_unread, owner, mail.SYS_EMAIL,
+                                     fields['created_at'])
+    await session.reply('rpc_email_receive_email', mail.ERR_OK,
+                        mail.serialize_email(row, character_id=owner))
+    await session.reply('rpc_email_unread_num_changed', mail.ERR_OK, mail.SYS_EMAIL, unread)
+
+
+async def _sao_dang(world, player, rules, now):
+    session = player.session
+    level = _owner(player, 'base')['level']
+    code = sweep_error(rules, _owner(player, ROOT), level, now)
+    if code != ERR_OK:
+        # The client would show success for any E_SHAO_DANG, so send nothing.
+        session.app.gaps.record('piaomiaolu', 'piaomiaolu_sao_dang', f'sweep_refused_{code}',
+                                session=session)
+        return
+    reward = roll(world.tw, rules.sweep_reward, level)
+    operation = f'piaomiaolu:sweep:{new_id().hex()}'
+    overflow = []
+
+    def mutate(state):
+        try:
+            mail.apply_reward(world, state, reward)
+        except FieldError as exc:
+            if exc.reason not in ('bag_full', 'over_limit'):
+                raise
+            overflow.append(mail.prepare_record(
+                world.tw, session.char.id, title='縹緲錄掃蕩獎勵',
+                content='行囊已滿，本次掃蕩獎勵改由郵件發放。', reward=reward,
+                source='piaomiaolu', idempotency_key=operation))
+        if 'day_play' in state:
+            from .day_play import credit
+            credit(state, world.tw, PLAY_INDEX, now)
+        root = state[ROOT]
+        prune(root, now)
+        key = next(n for n in range(1, rules.runs_per_week + 1) if n not in root['ins_finish_today'])
+        root['ins_finish_today'][key] = now
+        root['all_boss_finished'] = True
+        return operation.encode()
+
+    def extra(db, entity, saved):
+        for fields in overflow:
+            post_mail(db, fields)
+
+    receipt = await world.change_locked(player, operation, mutate, extra_commit=extra)
+    await world.app.db.delivered(receipt)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        for fields in overflow:
+            await announce_mail(world, session, fields)
+    await send_event(session, E_SHAO_DANG)
+
+
 _HANDLERS = {'piaomiaolu_get_ins': _get_ins, 'piaomiaolu_add_ins': _add_ins,
              'piaomiaolu_exchange_chip': _exchange_chip,
-             'piaomiaolu_challenge_boss': _challenge_boss}
-_REFUSED = {'piaomiaolu_sao_dang': 'sweep_unimplemented',
-            'rpc_piaomiaolu_send_a_key_message': 'team_broadcast_unimplemented'}
+             'piaomiaolu_challenge_boss': _challenge_boss,
+             'piaomiaolu_sao_dang': _sao_dang}
+_REFUSED = {'rpc_piaomiaolu_send_a_key_message': 'team_broadcast_unimplemented'}
 
 
 async def request(session, name, args):
