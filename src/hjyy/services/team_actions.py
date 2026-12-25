@@ -3,7 +3,7 @@ import time
 
 from hjyy.sync.schema import View
 from . import team_contract as tc
-from .movement import movement_delivery
+from .movement import MoveError, movement_delivery
 from .team_contract import Denied, Event, integer, local, operation
 from .teams import event, public
 
@@ -33,6 +33,7 @@ class Requests:
         self.host = directory.world.app.config.server_id
         self.pid = pid
         self.now = directory.clock()
+        self.removed = []  # members this request took out of a team
 
     def group(self, *, leader=False):
         team = self.book.by_member.get(self.pid)
@@ -226,6 +227,7 @@ class Requests:
         if self.book.active(self.pid).combat.in_battle:
             raise Denied(tc.LEAVE_IN_BATTLE)
         self.book.leave(team, self.pid, Event.LEAVE)
+        self.removed.append(self.pid)
 
     def team_kick(self, pid):
         team = self.group(leader=True)
@@ -234,6 +236,7 @@ class Requests:
         if pid == self.pid:
             raise Denied(tc.SELF_ERROR)
         self.book.leave(team, pid, Event.KICK)
+        self.removed.append(pid)
 
     def team_change_capacity(self, capacity):
         team = self.group(leader=True)
@@ -294,21 +297,40 @@ class Requests:
 ACTIONS = {name: getattr(Requests, name) for name in tc.CALLS}
 
 
+async def _leave_dungeon(world, pid):
+    """A player outside the team cannot stay in its instance: there is no way back out."""
+    link = world.teams.connections.get(pid)
+    if world.dungeons is None or link is None:  # offline: scenes are not persisted
+        return
+    try:
+        await world.dungeons.eject(link.player)
+    except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
+        # The kicked member's broken link must not fail the leader's request.
+        link.player.session.log('protocol', event='dungeon_team_exit_failed')
+
+
 async def handle(session, name, args):
     world, pid = session.app.world, session.entity.wire_id
     directory = world.teams
     player = directory.active(pid)
     if not player or player.session is not session:
         return
-    async with player.lock:
-        if directory.active(pid) is not player:
-            return
-        request = Requests(directory, pid)
-        if name != 'team_deal_invite':
-            directory.expire(request.now)
-        try:
-            ACTIONS[name](request, *args)
-        except Denied as exc:
-            directory.send(pid, event(tc.CALLS[name][1], exc.error))
-        async with movement_delivery(session):
-            await directory.deliver_locked(player)
+    request = None
+    try:
+        async with player.lock:
+            if directory.active(pid) is not player:
+                return
+            request = Requests(directory, pid)
+            if name != 'team_deal_invite':
+                directory.expire(request.now)
+            try:
+                ACTIONS[name](request, *args)
+            except Denied as exc:
+                directory.send(pid, event(tc.CALLS[name][1], exc.error))
+            async with movement_delivery(session):
+                await directory.deliver_locked(player)
+    finally:
+        # The actor's lock is released: never hold two player locks at once.
+        # The roster already changed, so run even if delivery to the actor failed.
+        for removed in request.removed if request else ():
+            await _leave_dungeon(world, removed)
