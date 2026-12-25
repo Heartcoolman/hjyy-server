@@ -81,6 +81,8 @@ async def apply_outfit(session, name, args):
                 return
             if await miwen.use_locked(world, player, key):
                 return
+            if await consumables.use_playtest_item_locked(world, player, key):
+                return
             if await title.use_item_locked(world, player, key):
                 return
             if await consumables.use_box_locked(world, player, key, 1):
