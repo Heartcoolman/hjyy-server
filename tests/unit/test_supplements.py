@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=61, tables=552, rows=216456,
-                                      bytes=75117042, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=63, tables=560, rows=216841,
+                                      bytes=75290328, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 552)
+        self.assertEqual(len(rows), 73 + 560)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 647)
+        self.assertEqual(len(rows), 655)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -221,8 +221,10 @@ class SupplementTests(unittest.TestCase):
         rows = tw_export.ExportRows(extra=(
             tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION,
             tw_export.P6_WELFARE_GROW, tw_export.P6_ZONGMEN,
+            tw_export.P6_WELFARE_CLAIMS, tw_export.P6_DISCIPLE,
         ))
-        for folder in (tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW):
+        for folder in (tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW,
+                       tw_export.P6_WELFARE_CLAIMS):
             self.assertIn(folder, tw_export.INT_KEY_GROUPS)
             for name in self.lock[folder.name]:
                 entry = rows.entries[name]
@@ -234,6 +236,10 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(len(rows['level_gift_conf']), 13)
         self.assertEqual(len(rows['beginner_treasury_task']), 47)
         self.assertEqual(len(rows['disciples']), 6803)
+        self.assertEqual(rows.entries['disciple_transfer_rule'].key_type, 'str')
+        self.assertEqual(len(rows['disciple_attrs']), 101)
+        self.assertEqual(len(rows['guider_activity_task_data']), 62)
+        self.assertEqual(rows['welfare_newperson_help_config'][1]['behind_days'], 7)
 
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
@@ -241,7 +247,8 @@ class SupplementTests(unittest.TestCase):
         for folder in (tw_export.EQUIP_GROWTH, tw_export.MAIL, tw_export.DUNGEON_69,
                        tw_export.P3_BOSS, tw_export.P3_STORY_WORLD, tw_export.P3_EQUIP_OPS,
                        tw_export.P4_DAILY, tw_export.P4_PIAOMIAOLU, tw_export.P4_LUNJIAN,
-                       tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW):
+                       tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW,
+                       tw_export.P6_WELFARE_CLAIMS):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):

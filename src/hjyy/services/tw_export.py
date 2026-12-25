@@ -74,6 +74,8 @@ P6_MALL = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-mall'
 P6_TRADE_AUCTION = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-trade-auction'
 P6_WELFARE_GROW = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-welfare-grow'
 P6_ZONGMEN = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-zongmen'
+P6_WELFARE_CLAIMS = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-welfare-claims'
+P6_DISCIPLE = ROOT / 'runtime/HJYY-Dev/tw-typed-p6-disciple'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -104,10 +106,11 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P4_ZONGMEN: 45, P4_DAILY: 20, P4_BINDINGS: 1, P4_GUILD: 44, P4_FORCES: 2, P4_SCHOOL: 1,
                P4_PIAOMIAOLU: 26, P4_RANK: 5, P4_LUNJIAN: 17,
                P5_TRANSPORT: 47, P5_XINGDANG: 7, GIFTS: 2, CHARGE: 2, P5_REWARDS: 3,
-               P6_MALL: 9, P6_TRADE_AUCTION: 22, P6_WELFARE_GROW: 26, P6_ZONGMEN: 26}
+               P6_MALL: 9, P6_TRADE_AUCTION: 22, P6_WELFARE_GROW: 26, P6_ZONGMEN: 26,
+               P6_WELFARE_CLAIMS: 5, P6_DISCIPLE: 3}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
-                  GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW}
+                  GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',)}
