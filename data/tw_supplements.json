@@ -5104,6 +5104,82 @@
         "sha256": "4505481fab2cb9f1fecc22bf01a38d7d771c103045dfb11af9a2f900a3f5a4cb",
         "file_sha256": "aa72ad2e9a60b053a5b2606c77574944735c4a91c08c483f9d62a5cfee6d1f0c"
       }
+    },
+    "tw-typed-p6-welfare-claims": {
+      "welfare_newperson_data_config": {
+        "source_ref": "HD/bin_table/index161#88",
+        "key_type": "int",
+        "row_count": 145,
+        "col_count": 6,
+        "bytes": 89082,
+        "sha256": "a9714a15785e32e3145edb75eec7db3b218e57fb0fe99f0d7b21fecbcfd5d615",
+        "file_sha256": "dbb2cb7806cc5eeeca8f4385a3dfe376f2caac82495d34ce8d65e2b2515656b5"
+      },
+      "welfare_newperson_help_config": {
+        "source_ref": "HD/bin_table/index57#88",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 4,
+        "bytes": 531,
+        "sha256": "59dae7d0fbcab337153cb56cfbd2021924902b882b768209a320572068f18d91",
+        "file_sha256": "2e75557ed49a5d8e22f63a67a60dfc5d5812809c393b5502e71c68368b8eebe2"
+      },
+      "guider_activity_tab": {
+        "source_ref": "HD/bin_table/index123#82",
+        "key_type": "int",
+        "row_count": 9,
+        "col_count": 10,
+        "bytes": 2600,
+        "sha256": "67d6058352a1130cd7539881b0ee3abdbc46b53bc841de7e4b952ac8abdaf2bf",
+        "file_sha256": "44ee8082ef643fbaa33fa9aa3b307a4cbf18801b61521cd0b878531bc8b8e8b5"
+      },
+      "guider_activity_task_data": {
+        "source_ref": "HD/bin_table/index94#74",
+        "key_type": "int",
+        "row_count": 62,
+        "col_count": 11,
+        "bytes": 16638,
+        "sha256": "bcca04a778df815aaed52fb2c94bbe4385e1a25635348708ad9e3ef72f5deaf6",
+        "file_sha256": "3810412fa3c47d1ff9b036fde0b9a3f1ef6bfe626e3cdc9ce928951a63804953"
+      },
+      "guider_activity_task_complete": {
+        "source_ref": "HD/bin_table/index15#132",
+        "key_type": "int",
+        "row_count": 63,
+        "col_count": 43,
+        "bytes": 5439,
+        "sha256": "b2b4333b0e68b58127d57a28e1eef3d1a749354362ca6601586c0f5d50a4dc9f",
+        "file_sha256": "2d7ddec876520dde5d069c8ac3eaec637cc9f49cfd48613f7b7ea1d73aeaa369"
+      }
+    },
+    "tw-typed-p6-disciple": {
+      "disciple_attrs": {
+        "source_ref": "HD/bin_table/index41#24",
+        "key_type": "int",
+        "row_count": 101,
+        "col_count": 36,
+        "bytes": 56621,
+        "sha256": "3c9e0c20c17b8d081a36988c8ef3b434e22a5da80c43c881e5edde5686f39588",
+        "file_sha256": "000f43b50378bec76ec415b5b6ac68e4582d2833589c63b9a7d18183bf83ec57"
+      },
+      "disciple_prop_misc": {
+        "source_ref": "HD/bin_table/index14#62",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 30,
+        "bytes": 1799,
+        "sha256": "3a05bd19b20151d5b4004fda40d2a675137e41e66f8a47b2a71603118d8fe32c",
+        "file_sha256": "fa8ec4f85532a5be967d21411b849054827635704b27fead7cf430ccc79ba041"
+      },
+      "disciple_transfer_rule": {
+        "source_ref": "HD/bin_table/index161#180",
+        "key_type": "str",
+        "row_count": 3,
+        "col_count": 6,
+        "bytes": 576,
+        "sha256": "a935bf850e920b9cab428bc885dfde278572d6c6f5e6a11f7352729dcbb7d625",
+        "file_sha256": "243408fc0330ef499b1c7fc08f3a2fea71facc9bdc1bf76fed64ce337c9364f3"
+      }
     }
   }
 }
