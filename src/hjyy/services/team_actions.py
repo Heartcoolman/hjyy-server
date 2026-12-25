@@ -303,7 +303,7 @@ async def _leave_dungeon(world, pid):
     if world.dungeons is None or link is None:  # offline: scenes are not persisted
         return
     try:
-        await world.dungeons.eject(link.player)
+        await world.dungeons.exit_player(link.player.session, reason='dungeon_team_exit')
     except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
         # The kicked member's broken link must not fail the leader's request.
         link.player.session.log('protocol', event='dungeon_team_exit_failed')

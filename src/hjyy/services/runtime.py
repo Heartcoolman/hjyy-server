@@ -13,8 +13,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import (CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, default_instance_data,
-                            P7_ROOTS,
-                           defaults, validate_live)
+                           defaults, restore_r2, validate_live)
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
@@ -272,6 +271,8 @@ class Player:
     space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
+    mail_watch_task: asyncio.Task | None = field(default=None, repr=False)
+    announced_mail: set = field(default_factory=set, repr=False)
     pending_fast_use: list = field(default_factory=list, repr=False)
     pending_reward_toasts: list = field(default_factory=list, repr=False)
     pending_got_new: list = field(default_factory=list, repr=False)
@@ -567,6 +568,7 @@ class World:
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
+                        restore_r2(data)
                         # MoveProp listeners need an incremental run_mode change on the first tap.
                         data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())
@@ -615,16 +617,14 @@ class World:
         peer = Entity('Avatar', avatar.wire_id, avatar.guid)
         actor = Actor(peer, state, char)
         view = Visibility(session, epoch, actor, owner)
+        social = (await self.chat.restore(self.app.db, char.id, self.app.codec)
+                  if self.app.config.catalog_items else None)
         props = creation_props(state, delivery, position=actor.transform(),
-                               appearance=char.appearance)
+                               appearance=char.appearance, social=social)
         if self.app.config.catalog_items:
             # The owner's per-map ReverseAggroTable starts empty. Visibility
             # sends only child insertions/removals for the current session.
             props.props.extend(assignments({'reverse_aggro_table': {}}))
-            # jingmai_data is initialized in restore only when absent; real
-            # progress is part of the normal CATALOG owner snapshot.
-            social = await self.chat.restore(self.app.db, char.id, self.app.codec)
-            props.props.extend(assignments(social))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         player = Player(session, view, travel)
         if self.app.config.catalog_items:
@@ -860,6 +860,9 @@ class World:
         if player.mail_login_task is not None:
             player.mail_login_task.cancel()
             await asyncio.gather(player.mail_login_task, return_exceptions=True)
+        if player.mail_watch_task is not None:
+            player.mail_watch_task.cancel()
+            await asyncio.gather(player.mail_watch_task, return_exceptions=True)
         player.view.release()
         if self.app.config.catalog_items:
             await friends.offline(self, player)

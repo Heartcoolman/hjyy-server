@@ -106,6 +106,9 @@ async def task(session, name, args):
                 return b'track'
 
             receipt = await world.change_locked(player, uuid4().hex, select)
+            # TaskService.set_doing_task_id observes current_task_id, not a reply RPC.
+            async with movement_delivery(session):
+                await world.flush_owner(player)
             await session.app.db.delivered(receipt)
         session.log('protocol', event='task_selection', result=result,
                     template=tasks[key]['No'], revision=props.revision)

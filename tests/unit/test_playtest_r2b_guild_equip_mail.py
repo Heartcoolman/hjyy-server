@@ -21,7 +21,7 @@ from tests.simulator.protocol import rpc_frame
 # Module imports: their TestCase classes must not be collected a second time here.
 from tests.unit import test_guild_p4c as guild_cases, test_mail_system as mail_cases
 
-C2S = ('rpc_guild_pull_stub_data', 'equip_rebuild', 'equip_rebuild_confirm', 'rpc_cs_equip')
+C2S = ('rpc_guild_pull_stub_data', 'equip_rebuild', 'rpc_cs_equip')
 for _name in (*C2S, 'rpc_cs_equip_back', 'rpc_equip_studio'):
     mail_cases.NAME_BY_INDEX[calculate_rpc_index(_name)] = _name
 
@@ -33,7 +33,7 @@ REBUILD_STUFF, PROTECTOR, REBUILD_GOLD = (310002, 8), (359001, 1), 10000
 
 
 class Routes(unittest.TestCase):
-    def test_four_routes_match_the_client_call_sites(self):
+    def test_three_routes_match_the_client_call_sites(self):
         catalog = rpc_tool.RpcCatalog.load(rpc_tool.EXPORT / 'rpc_catalog_full.json',
                                            compat=rpc_tool.EXPORT / 'rpc_names_compat.json')
         # Registry rejects duplicate names and signatures without a client call site.
@@ -44,6 +44,15 @@ class Routes(unittest.TestCase):
 
 
 class GuildPull(guild_cases.GuildCase):
+    def test_pull_keyword_names_and_order(self):
+        method = routes.ROUTES[routes.PULL]
+        self.assertEqual(method.match_keywords(0, dict(reason=b'panel', bank_type_list=[],
+                                                       pull_pinfo=True)), routes.PULL_KEYS)
+        for count, fields in ((0, ['reason']), (0, ['pull_pinfo', 'bank_type_list']),
+                              (0, [*routes.PULL_KEYS, 'extra']), (1, routes.PULL_KEYS[:2])):
+            with self.assertRaises(ValueError):
+                method.match_keywords(count, dict.fromkeys(fields))
+
     async def pull(self, player, **kwargs):
         name = routes.PULL
         method = routes.ROUTES[name]
@@ -230,9 +239,9 @@ class EquipmentWire(mail_cases._MailLoopback):
         await self.edit_state(player, 'r2b-prepare', prepare)
         key = granted['key'].encode()
 
-        await self.rpc(c, 'equip_rebuild_confirm', key)
+        await self.rpc(c, 'equip_rebuild', b'missing', 0)
         args = await self.wait_rpc(c, 'rpc_equip_studio')
-        self.assertEqual(args[:2], [b'rebuild_confirm', equip_rebuild.REBUILD_NO_ATTRS])
+        self.assertEqual(args[:2], [b'rebuild', equip_rebuild.NO_EQUIP])
         await self.rpc(c, 'rpc_cs_equip', key)
         self.assertEqual(await self.wait_rpc(c, 'rpc_cs_equip_back'), [equip_growth.SUCCEED, 0, key])
         async with player.lock:
@@ -292,13 +301,22 @@ class OnlineMail(mail_cases._MailLoopback):
         await write(offline, 'someone-else')
         await write(raw_id, 'external-1')
         await self.assert_announced_once(c, 'external-1', 1)
-        watchers = [w for w in mail._WATCHERS if not w.done()]
-        self.assertEqual(len(watchers), 1)
+        watcher = player.mail_watch_task
+        self.assertFalse(watcher.done())
 
+        # Hold polling until the manual pull has populated the client cache.
+        with patch.object(mail, '_rows_after', return_value=[]):
+            await write(raw_id, 'external-pulled')
+            await c.send(rpc_frame(c.entity, calculate_rpc_index('rpc_email_pull_emails'), 3, 0, 10))
+            reply = await self.wait_rpc(c, 'rpc_email_pull_emails_back')
+            self.assertIn('external-pulled', {mail_cases.text(em['eid']) for em in reply[1]})
+        await asyncio.sleep(0.15)
+        await self.settle(c)
+        self.assertEqual(self.drain_named(c, 'rpc_email_receive_email'), [])
         await self._cancel_task(c._mail_reader)
         await c.__aexit__(None, None, None)
         async with asyncio.timeout(5):
-            while not watchers[0].done():
+            while not watcher.done():
                 await asyncio.sleep(0.01)
 
 

@@ -123,6 +123,22 @@ class PlaytestR2A(OfflineTest):
         self.assertIsNone(self.mgr.finish_enter_action(
             session, first.entity.wire_id, list(pose[0]), 0.0))
 
+    async def test_team_reports_share_one_marker_without_changing_combat(self):
+        (leader, lp, _), members = await self.make_team(0, [1])
+        await self.enter_2040(leader, members)
+        member, mp = members[0]
+        inst = self.mgr.instance_for_player(lp)
+        actor = inst.by_serial[3]
+        before = (inst.stage_index, inst.boss_in_combat, actor.body.attrs['HP'])
+        for peer in (leader, member):
+            await peer.call('report_enter_action_end', actor.entity.wire_id,
+                            list(actor.body.position), actor.body.yaw)
+            await peer.call('rpc_team_add_is_team_has_add')
+            await peer.wait_rpc('rpc_team_add_is_team_has_add_back')
+        self.assertEqual(inst.entered, {3})
+        self.assertIs(self.mgr.instance_for_player(mp), inst)
+        self.assertEqual((inst.stage_index, inst.boss_in_combat, actor.body.attrs['HP']), before)
+
     async def test_live_queries_answer_the_client_shapes(self):
         peer, _ = await self.new_peer(0)
         for name, (reply, expected) in REPLIES.items():

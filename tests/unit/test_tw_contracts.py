@@ -9,6 +9,14 @@ from hjyy.services.tw_export import EXTRA, M2DE, ExportRows, SUPPLEMENTS, files
 
 
 class ResearchTests(unittest.TestCase):
+    def test_r2_roots_have_client_and_storage_permissions(self):
+        from hjyy.sync.live import CATALOG, R2_ROOTS
+        from hjyy.sync.tw_permissions import property_schema, verify_permissions
+        verify_permissions(CATALOG)
+        roots = property_schema()['root_entities']['avatar']['properties']
+        for key in R2_ROOTS:
+            self.assertEqual(set(roots[key]['flags']), {'OWN_CLIENT', 'PERSISTENT'}, key)
+
     def test_default_core_preserved_and_supplements_coexist(self):
         primary = ExportRows()
         self.assertEqual(len(primary), 73)

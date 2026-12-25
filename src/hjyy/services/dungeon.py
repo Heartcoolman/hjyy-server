@@ -739,27 +739,14 @@ class DungeonManager:
         player = world.players.get(session.entity.guid)
         if player is None or player.session is not session or session.state != 'IN_GAME':
             return
-        inst = self.instance_for_player(player) or self.instance_for_pid(session.entity.wire_id)
         async with player.lock:
-            if inst is None:
-                return
-            await self._leave_instance_locked(player, inst)
-        self._schedule_maintenance(inst)
-
-    async def eject(self, player):
-        """Move a player removed from their team out of any instance they stand in.
-
-        The caller holds no player lock. Unlike exit_player this never teleports
-        a player who is not inside an instance.
-        """
-        async with player.lock:
-            if (self.world.players.get(player.actor.guid) is not player
-                    or player.session.state != 'IN_GAME'):
+            if (world.players.get(session.entity.guid) is not player or player.session is not session
+                    or session.state != 'IN_GAME'):
                 return
             inst = self.instance_for_player(player)
             if inst is None:
                 return
-            await self._leave_instance_locked(player, inst, reason='dungeon_team_exit')
+            await self._leave_instance_locked(player, inst, reason=reason)
         self._schedule_maintenance(inst)
 
     # ------------------------------------------------------- monster entrance

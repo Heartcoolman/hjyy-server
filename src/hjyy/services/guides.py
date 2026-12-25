@@ -234,7 +234,7 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
         skip = step > expected
         # Forced or resumed tasks can skip over steps whose begin was already
         # reported. Unreported gaps are still refused.
-        if skip and not (no in progress.resumed
+        if skip and not (no in progress.resumed and not begun
                          or begun and all(s in begun for s in range(expected, step))):
             raise GuideError('invalid_step')
         if start:

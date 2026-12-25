@@ -19,6 +19,7 @@ from hjyy.services.tw_export import EXPORT
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION
 from hjyy.sync.schema import View
+from tests.unit import test_mail_system as mail_cases
 
 NOW = int(datetime(2026, 3, 2, 12, tzinfo=day_play.TZ).timestamp())
 RPCS = RpcCatalog.load(EXPORT)
@@ -212,7 +213,7 @@ class ItemPlans(unittest.TestCase):
         self.assertEqual(emotion.replies, (
             ('emotion_do_event',
              {'errcode': 1, 'event': 2, 'data': {'emotion_id': 748}}),))
-        self.assertEqual(emotion.gaps, ('emotion_root_not_integrated',))
+        self.assertEqual(emotion.gaps, ())
         chat = consumables.plan_playtest_item(
             state, self.tw, self.tw.rows['stuff_items'][3105167], NOW)
         self.assertEqual(chat.errcode, stacks.OK)
@@ -220,15 +221,45 @@ class ItemPlans(unittest.TestCase):
             ('chat_do_event',
              {'event': 10, 'errcode': 0,
               'data': {'stuff_no': 3105167, 'pre_time': -1}}),))
-        self.assertEqual(chat.gaps, ('chat_roots_not_integrated',))
+        self.assertEqual(chat.gaps, ())
         book = consumables.plan_playtest_item(
             state, self.tw, self.tw.rows['stuff_items'][830400], NOW)
         self.assertEqual(book.errcode, stacks.OK)
         self.assertEqual(book.replies, (('rpc_use_book_back', 830400),))
         self.assertEqual(book.gaps,
-                         ('book_roots_not_integrated', 'book_first_reward_unavailable'))
+                         ('book_first_reward_unavailable',))
         self.assertIsNone(consumables.plan_playtest_item(
             state, self.tw, self.tw.rows['stuff_items'][337001], NOW))
+
+
+class ItemPersistence(mail_cases._MailLoopback):
+    async def test_unlocks_and_unread_counts_share_a_single_snapshot_after_logout(self):
+        c, player, _ = await self.login(0)
+        keys = {}
+
+        def stock(state):
+            state['base'].update(level=50, exp=self.tw.level_start(50))
+            for no in (3390764, 371097, 3105167, 830400):
+                self.world.normal_items.grant(state, no, 1)
+                keys[no] = next(k for k, item in item_entries(state[NORMAL_BAG]) if item['No'] == no)
+            return b'r2-items'
+
+        await self.edit_state(player, 'r2-items', stock)
+        for no, key in keys.items():
+            await c.call(calculate_rpc_index('rpc_use_stuff'), key.encode())
+            await self.settle(c)
+            self.assertNotIn(key, c.properties[NORMAL_BAG], no)
+        await c.call(calculate_rpc_index('logout_manually'))
+        async with asyncio.timeout(5):
+            await c._mail_reader
+        again, _, _ = await self.login(0)
+        for client in (c, again):
+            self.assertIn('32061', client.properties['title']['title'])
+            self.assertEqual(client.properties['emotion']['unlock_emotions'][748], 1)
+            self.assertEqual(client.properties['chat']['custom_show_expire_ts']['touxiang'][137], -1)
+            self.assertIn('personal_unread', client.properties['chat'])
+            self.assertEqual(client.properties['book_stuffs_got'][830400], 1)
+            self.assertEqual(client.properties['book_reward_got'], {})
 
 
 class ItemRoutes(Harness):
@@ -257,12 +288,10 @@ class ItemRoutes(Harness):
                 ('rpc_stuff_operation_back', stacks.USE, stacks.OK, {'No': 830400}),
             ]),
         }
-        gaps = {
-            'title': [],
-            'emotion': [('playtest_r2c', 'rpc_use_stuff', 'emotion_root_not_integrated')],
-            'chat_custom': [('playtest_r2c', 'rpc_use_stuff', 'chat_roots_not_integrated')],
-            'book': [('playtest_r2c', 'rpc_use_stuff', 'book_roots_not_integrated'),
-                     ('playtest_r2c', 'rpc_use_stuff', 'book_first_reward_unavailable')],
+        updates = {
+            'emotion': {'emotion': {'unlock_emotions': {748: 1}}},
+            'chat_custom': {'chat': {'custom_show_expire_ts': {'touxiang': {137: -1}}}},
+            'book': {'book_stuffs_got': {830400: 1}},
         }
         for no, (kind, replies) in expected.items():
             with self.subTest(no=no):
@@ -278,7 +307,9 @@ class ItemRoutes(Harness):
                 self.assertEqual(world.receipts[0][1],
                                  f'use_playtest_{kind}'.encode())
                 self.assertEqual(world.app.db.delivered.await_count, 1)
-                self.assertEqual(world.gaps.records, gaps[kind])
+                self.assertEqual(world.gaps.records, [
+                    ('playtest_r2c', 'rpc_use_stuff', 'book_first_reward_unavailable')
+                ] if kind == 'book' else [])
                 world.outfits.unlock.assert_not_called()
                 world.outfits.restore_live.assert_not_called()
                 if kind == 'title':
@@ -286,9 +317,29 @@ class ItemRoutes(Harness):
                                      {'32061': {}})
                 else:
                     del before[NORMAL_BAG][key]
+                    before.update(updates[kind])
                     self.assertEqual(props.snapshot(View.STORE), before)
                 if kind == 'book':
                     self.assertEqual(self.count(props, 507093), 0)
+
+    async def test_duplicate_unlock_after_restore_keeps_item(self):
+        for no in (3390764, 371097, 3105167, 830400):
+            with self.subTest(no=no):
+                state = self.make_state(50)
+                key = self.add(state, no)
+                world, player, props, session = self.make_player(state)
+                await self.apply(world, player, session, key)
+                state = self.make_state(50)
+                stored = props.snapshot(View.STORE)
+                for root in ('title', 'emotion', 'chat', 'book_stuffs_got'):
+                    if root in stored:
+                        state[root] = stored[root]
+                key = self.add(state, no)
+                world, player, props, session = self.make_player(state)
+                await self.apply(world, player, session, key)
+                self.assertEqual(self.count(props, no), 1)
+                self.assertEqual(session.reply.await_args.args[2], stacks.BAD_ITEM)
+                self.assertEqual(world.receipts, [])
 
     async def test_refused_title_keeps_stack_and_only_sends_operation_back(self):
         state = self.make_state(50)
@@ -367,9 +418,9 @@ class SmallGift(Harness):
         self.assertEqual(self.count(props, 507093), 1)
         self.assertEqual(world.flushed, 1)
         self.assertEqual(world.app.db.delivered.await_count, 1)
-        self.assertEqual(world.gaps.records, [
-            ('playtest_r2c', 'rpc_small_gift_get_free_gift',
-             'activity_info_root_not_integrated')])
+        self.assertEqual(world.gaps.records, [])
+        saved = props.snapshot_root('activity_info', View.STORE)
+        self.assertEqual(saved['small_gift'][10086]['free_gift_ts'], NOW)
         session.reply.reset_mock()
         await self.call(session)
         self.assertEqual(session.reply.await_args_list[-1].args, (
@@ -418,7 +469,7 @@ class SmallGift(Harness):
         self.assertEqual(world.app.db.delivered.await_count, 1)
 
 
-class AojianReward(unittest.IsolatedAsyncioTestCase):
+class AojianReward(Harness):
     def session(self):
         self.gaps = GapRecorder()
         return SimpleNamespace(app=SimpleNamespace(gaps=self.gaps), reply=AsyncMock())
@@ -426,15 +477,15 @@ class AojianReward(unittest.IsolatedAsyncioTestCase):
     async def test_valid_choices_reply_event_15_sorted(self):
         for chosen in ([0, 2, 5], [5, 2, 0]):
             with self.subTest(chosen=chosen):
-                session = self.session()
+                world, _, props, session = self.make_player(self.make_state(50))
                 wire = decode_args(encode_args((chosen,)))[0]
                 await imp_playtest_r2c.aojian_select_reward(
                     session, 'aojian_select_reward', wire)
                 self.assertEqual(session.reply.await_args_list[-1].args, (
                     'do_aojian_event', 15, 0, {'chosen_list': sorted(chosen)}))
-                self.assertEqual(self.gaps.records, [
-                    ('playtest_r2c', 'aojian_select_reward',
-                     'pvp_level_root_not_integrated')])
+                self.assertEqual(world.gaps.records, [])
+                self.assertEqual(props.snapshot_root('pvp_level', View.STORE),
+                                 {'battle_pass_zixuan_reward': sorted(chosen)})
 
     async def test_invalid_choices_reply_err_data_and_do_not_raise(self):
         cases = ((), ([0, 1],), ([0, 1, 2, 3],), ([0, 0, 1],), ([0, 1, 8],),

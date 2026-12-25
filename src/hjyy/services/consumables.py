@@ -365,7 +365,7 @@ CHAT_OK, CHAT_UNLOCK_EVENT = 0, 10
 
 @dataclass(frozen=True, slots=True)
 class PlaytestPlan:
-    """Pure result of using one playtest item: replies plus Merger gap reasons."""
+    """Pure result of using one playtest item: replies and unresolved reward conditions."""
     kind: str
     errcode: int
     replies: tuple = ()
@@ -384,11 +384,11 @@ def playtest_kind(row):
     kind, subtype = row.get('type'), row.get('subtype')
     if kind == ORDINARY_TYPE and subtype == TITLE_SUBTYPE:
         return 'title'
-    if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE:
+    if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE and row.get('no') == 371097:
         return 'emotion'
-    if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE:
+    if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE and row.get('no') == 3105167:
         return 'chat_custom'
-    if kind == BOOK_TYPE and subtype == BOOK_SUBTYPE:
+    if kind == BOOK_TYPE and subtype == BOOK_SUBTYPE and row.get('no') == 830400:
         return 'book'
     return None
 
@@ -431,69 +431,63 @@ def plan_title_item(state, tw, row, now=None):
 
 
 def plan_emotion_item(state, row):
-    """Unlock emotion action 748; the emotion root is not in sync/live.py yet.
-
-    imp_emotion.emotion_do_event requires errcode == ERR_OK(1) and event
-    E_UNLOCK_EMOTION(2) with data.emotion_id. Merger must add the emotion
-    unlock field (data source action_infos, absent from TwData).
-    """
+    """ActionPanel checks action_no membership in emotion.unlock_emotions."""
     if not _level_ok(state, row):
         return _refused('emotion', 'level_too_low')
     action_no = row.get('action_no')
     if type(action_no) is not int or action_no <= 0:
         return _refused('emotion', 'missing_action_no')
+    unlocked = state.setdefault('emotion', {}).setdefault('unlock_emotions', {})
+    if action_no in unlocked:
+        return _refused('emotion', 'already_owned')
+    unlocked[action_no] = 1
     return PlaytestPlan(
         kind='emotion', errcode=OK,
         replies=(('emotion_do_event',
                   {'errcode': EMOTION_OK, 'event': EMOTION_UNLOCK_EVENT,
                    'data': {'emotion_id': action_no}}),),
-        gaps=('emotion_root_not_integrated',),
     )
 
 
 def plan_chat_custom_item(state, row):
-    """Unlock chat custom frame 3105167; no avatar chat root exists yet.
-
-    chat_service.chat_do_event event 10 E_REQUEST_UNLOCK_CUSTOM_SHOW passes
-    data {'stuff_no', 'pre_time'} to chat_custom_service; -1 is the permanent
-    xianshi value (chat_custom_stuffs 3105167 -> custom_no 137).
-    """
+    """ChatCustomService._get_custom_item_state reads [HEAD_BG_KEY][custom_no]."""
     if not _level_ok(state, row):
         return _refused('chat_custom', 'level_too_low')
+    # chat_custom_stuffs[3105167] -> chat_custom_touxiang[137], xianshi=-1.
     number = row.get('no')
-    if type(number) is not int or number <= 0:
-        return _refused('chat_custom', 'missing_stuff_no')
-    text = ''.join(str(row.get(key) or '')
-                   for key in ('name', 'describe_str', 'describe_str_short'))
-    pre_time = -1 if '永久' in text else 0
+    if number != 3105167:
+        return _refused('chat_custom', 'unknown_frame')
+    expiry = state.setdefault('chat', {}).setdefault('custom_show_expire_ts', {})
+    frames = expiry.setdefault('touxiang', {})
+    if frames.get(137) == -1:
+        return _refused('chat_custom', 'already_owned')
+    frames[137] = pre_time = -1
     return PlaytestPlan(
         kind='chat_custom', errcode=OK,
         replies=(('chat_do_event',
                   {'event': CHAT_UNLOCK_EVENT, 'errcode': CHAT_OK,
                    'data': {'stuff_no': number, 'pre_time': pre_time}}),),
-        gaps=('chat_roots_not_integrated',),
     )
 
 
 def plan_book_item(state, row):
-    """Open book_content 830400 through imp_book_stuff.rpc_use_book_back.
-
-    Book roots (book_stuffs_got/book_reward_got) are absent from sync/live.py
-    and books/reward_money are absent from TwData, so the one-time
-    first_rewards 58002 cannot be tracked or safely granted here.
-    """
+    """BookService checks book_stuffs_got.get(No) before opening the book."""
     if not _level_ok(state, row):
         return _refused('book', 'level_too_low')
     content = row.get('book_content')
     if type(content) is not int or content <= 0:
         return _refused('book', 'missing_book_content')
-    gaps = ['book_roots_not_integrated']
-    if row.get('first_rewards') is not None:
-        gaps.append('book_first_reward_unavailable')
+    owned = state.setdefault('book_stuffs_got', {})
+    if owned.get(row['no']):
+        return _refused('book', 'already_owned')
+    owned[row['no']] = 1
+    # rewards[58002] references reward_money[58004, level]. Never mark an
+    # unissued reward as claimed when the amount cannot be resolved.
+    gaps = ('book_first_reward_unavailable',) if row.get('first_rewards') else ()
     return PlaytestPlan(
         kind='book', errcode=OK,
         replies=(('rpc_use_book_back', content),),
-        gaps=tuple(gaps),
+        gaps=gaps,
     )
 
 
@@ -551,8 +545,9 @@ async def use_playtest_item_locked(world, player, key):
         return True
 
     def apply(state):
-        if plan.kind == 'title':
-            state[title_service.ROOT] = draft[title_service.ROOT]
+        root = {'title': title_service.ROOT, 'emotion': 'emotion',
+                'chat_custom': 'chat', 'book': 'book_stuffs_got'}[plan.kind]
+        state[root] = draft[root]
         _deduct(state, key, number, 1)
         return f'use_playtest_{plan.kind}'.encode('ascii')
 

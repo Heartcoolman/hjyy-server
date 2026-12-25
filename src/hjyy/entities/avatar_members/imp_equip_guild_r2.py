@@ -60,8 +60,6 @@ async def operate_equip(session, name, args):
         if name == 'equip_rebuild':
             err = equip_rebuild.preview(draft, world.tw, *args,
                                         rng=random.Random(random.getrandbits(64)))
-        elif name == 'equip_rebuild_confirm':
-            err = equip_rebuild.confirm(draft, world.tw, *args)
         else:
             err = equip_rebuild.chuanshi(draft, world.tw, *args)
         receipt = None
@@ -89,6 +87,5 @@ ROUTES = {
     PULL: Method(pull_stub_data, (0,), 'catalog', PULL_KEYS,
                  alternatives=((0, PULL_KEYS[:2]),)),
     'equip_rebuild': Method(operate_equip, (2,), 'catalog'),
-    'equip_rebuild_confirm': Method(operate_equip, (1,), 'catalog'),
     'rpc_cs_equip': Method(operate_equip, (1,), 'catalog'),
 }

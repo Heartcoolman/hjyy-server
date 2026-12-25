@@ -3,6 +3,7 @@ from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.storage import chat as store
+from hjyy.sync.schema import View
 from .chat import Profile, wall_ms
 from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
 
@@ -10,6 +11,12 @@ from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
 async def refresh(session):
     app = session.app
     fields = await app.world.chat.restore(app.db, session.char.id, app.codec)
+    player = app.world.players.get(session.entity.guid)
+    if player is None or player.session is not session:
+        return
+    props = player.actor.properties
+    if props.has_root('chat'):
+        fields['chat'].update(props.snapshot_root('chat', View.OWNER))
     packet = pb.AoiProp(guid=session.entity.guid, props=assignments(fields))
     await session.conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())
 

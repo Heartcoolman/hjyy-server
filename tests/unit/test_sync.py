@@ -9,6 +9,21 @@ from hjyy.sync.schema import Flag, Rule, View
 
 
 class Rules(unittest.TestCase):
+    def test_old_catalog_backfills_only_missing_r2_fields_and_keeps_unlocks_private(self):
+        from hjyy.sync.live import CATALOG, R2_ROOTS, restore_r2
+        data = {}
+        restore_r2(data)
+        self.assertEqual(set(data), set(R2_ROOTS))
+        self.assertEqual(data['book_reward_got'], {})
+        data['emotion']['unlock_emotions'][748] = 1
+        data['chat']['custom_show_expire_ts']['touxiang'] = {137: -1}
+        data['book_stuffs_got'][830400] = 1
+        stored = CATALOG.project(data, View.STORE)
+        restore_r2(stored)
+        self.assertEqual(stored, data)
+        self.assertEqual(CATALOG.project(stored, View.OWNER), data)
+        self.assertEqual(CATALOG.project(stored, View.OBSERVER), {})
+
     def test_no_elevation_and_independent_persistence(self):
         flags = Flag.ALL_CLIENTS | Flag.PERSISTENT
         root = Rule(dict, flags, children={

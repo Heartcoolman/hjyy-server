@@ -239,7 +239,8 @@ class Contract(GuildCase):
         loaded = Registry(catalog=catalog).current.by_name
         # The offline-work query belongs to the guild home, not membership.
         home = 'rpc_guild_home_world_stop_offline_work'
-        self.assertEqual({n for n in loaded if n.startswith('rpc_guild')}, set(ROUTES) | {home})
+        self.assertEqual({n for n in loaded if n.startswith('rpc_guild')},
+                         set(ROUTES) | {home, 'rpc_guild_pull_stub_data'})
         self.assertEqual(loaded[home].requires, 'catalog')
         self.assertEqual(loaded[home].wire_signatures, ((0, ()),))
         self.assertEqual(len(ROUTES), 17)

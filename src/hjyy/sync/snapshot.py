@@ -74,7 +74,7 @@ def owner_fields(fields):
     return outfit_fields(result)
 
 
-def creation_props(state: Properties, batch: Delivery, *, position=None, appearance=None) -> pb.AoiProp:
+def creation_props(state: Properties, batch: Delivery, *, position=None, appearance=None, social=None) -> pb.AoiProp:
     """Encode one still-pending initial snapshot, with no operation/recipient inference."""
     state.check_pending(batch)
     if batch.snapshot is None:
@@ -93,6 +93,14 @@ def creation_props(state: Properties, batch: Delivery, *, position=None, appeara
         if batch.audience.view is not View.OWNER:
             raise ValueError('Creation appearance is private')
         fields['appearance'] = {**appearance, **fields.get('appearance', {})}
+    if social:
+        if batch.audience.view is not View.OWNER:
+            raise ValueError('Social fields are private')
+        # The chat store owns unread counts, the checkpoint owns custom frames.
+        if 'chat' in social:
+            fields['chat'] = {**fields.get('chat', {}), **social['chat']}
+        if 'friends' in social:
+            fields['friends'] = social['friends']
     result.props.extend(assignments(fields))
     return result
 

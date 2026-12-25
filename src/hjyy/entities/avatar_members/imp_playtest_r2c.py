@@ -22,18 +22,14 @@ Client contract (direct evidence):
   aojian_main_config has zixuan_reward_num=3 and eight zixuan_reward_stuffs.
 - Forces queries (`services/forces_panel.py`): imp_forces.py:18/28/67.
 
-Gaps kept for the Merger: activity_info.small_gift.free_gift_ts (daily claim
-state lives in a process-local ledger here), pvp_level.battle_pass_zixuan_reward,
-and the missing tables small_gift_conf/action_infos/chat_custom_stuffs/
-chat_custom_touxiang/books/book_types/reward_money/aojian_main_config/
-init_force_region plus base.server_level.
+ChargeService.get_small_gift_buy_num reads activity_info.small_gift[10086]
+['free_gift_ts']. AojianService reads pvp_level.battle_pass_zixuan_reward.
 """
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 import time
 from uuid import uuid4
-from weakref import WeakKeyDictionary
 
 from hjyy.services import day_play, forces_panel
 from hjyy.services.movement import movement_delivery
@@ -69,10 +65,6 @@ AOJIAN_ERR_DATA = 166078
 AOJIAN_CHOSEN_COUNT = 3
 AOJIAN_OPTION_COUNT = 8
 
-_SMALL_GIFT_CLAIMS = WeakKeyDictionary()
-_FALLBACK_CLAIMS = {}
-
-
 def _gap(session, name, reason):
     app = getattr(session, 'app', None)
     gaps = getattr(app, 'gaps', None)
@@ -99,17 +91,6 @@ async def _owned_player(session):
             yield None
         else:
             yield player
-
-
-def _claim_ledger(world):
-    try:
-        ledger = _SMALL_GIFT_CLAIMS.get(world)
-        if ledger is None:
-            ledger = {}
-            _SMALL_GIFT_CLAIMS[world] = ledger
-        return ledger
-    except TypeError:
-        return _FALLBACK_CLAIMS.setdefault(id(world), {})
 
 
 def _small_gift_conf(tw):
@@ -210,9 +191,9 @@ async def rpc_small_gift_get_free_gift(session, name, args):
         props = player.actor.properties
         now = int(time.time())
         state = props.snapshot(View.STORE)
-        ledger = _claim_ledger(world)
-        guid = player.actor.guid
-        code = small_gift_status(tw, state, now, ledger.get(guid))
+        pools = state.get('activity_info', {}).get('small_gift', {})
+        last = pools.get(SMALL_GIFT_POOL_ID, {}).get('free_gift_ts')
+        code = small_gift_status(tw, state, now, _game_day(tw, last) if last else None)
         reward = small_gift_reward(tw)
         if code == day_play.OK and reward is None:
             code = ERR_SMALL_GIFT_NO_FREE_REWARD
@@ -228,6 +209,8 @@ async def rpc_small_gift_get_free_gift(session, name, args):
 
         def apply(live):
             day_play.grant(live, tw, {reward: 1}, bound=bound)
+            pools = live.setdefault('activity_info', {}).setdefault('small_gift', {})
+            pools.setdefault(SMALL_GIFT_POOL_ID, {})['free_gift_ts'] = now
             return b'use_small_gift_free'
 
         try:
@@ -247,13 +230,11 @@ async def rpc_small_gift_get_free_gift(session, name, args):
             _gap(session, name, 'small_gift_table_missing')
             await _small_gift_reply(session, ERR_SMALL_GIFT_NO_FREE_REWARD)
             return
-        ledger[guid] = _game_day(tw, now)
         async with movement_delivery(session):
             await world.flush_owner(player)
             await session.reply('small_gift_do_event',
                                 _small_gift_payload(day_play.OK, {'goods_id': 0}))
         await world.app.db.delivered(receipt)
-        _gap(session, name, 'activity_info_root_not_integrated')
 
 
 def aojian_chosen(args):
@@ -279,9 +260,21 @@ async def aojian_select_reward(session, name, args):
         await session.reply('do_aojian_event', AOJIAN_EVENT_SELECT_REWARD,
                             AOJIAN_ERR_DATA, {})
         return
-    await session.reply('do_aojian_event', AOJIAN_EVENT_SELECT_REWARD, AOJIAN_ERR_OK,
-                        {'chosen_list': chosen})
-    _gap(session, name, 'pvp_level_root_not_integrated')
+    async with _owned_player(session) as player:
+        if player is None:
+            return
+        world = session.app.world
+
+        def apply(live):
+            live.setdefault('pvp_level', {})['battle_pass_zixuan_reward'] = chosen
+            return b'aojian_select_reward'
+
+        receipt = await world.change_locked(player, uuid4().hex, apply)
+        async with movement_delivery(session):
+            await world.flush_owner(player)
+            await session.reply('do_aojian_event', AOJIAN_EVENT_SELECT_REWARD, AOJIAN_ERR_OK,
+                                {'chosen_list': chosen})
+        await world.app.db.delivered(receipt)
 
 
 def _session_tw(session):

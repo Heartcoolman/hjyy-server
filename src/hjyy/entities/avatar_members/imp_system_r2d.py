@@ -3,9 +3,8 @@
 Client evidence:
 - hexm/client/net/net.py:326 Net.logout_by_client calls avatar.rpc_helper.clean()
   then avatar.server.logout_manually(). The call has no reply declaration and
-  the client leaves the socket to the server. Closing the connection lets
-  Session.run see EOF and Session.cleanup() run world.leave() (logout_change
-  commits, task cancel, friends offline) and save_positions().
+  the client leaves the socket to the server. Ending the read loop lets
+  Session.cleanup() run world.leave() and save_positions() before closing.
 - hexm/client/service/gmsdk/gmsdk_service.py:215 _need_refresh_token sends
   rpc_get_kefu_sprite_token(tag). Its reply is rpc_kefu_sprite_event(Dict data)
   (imp_kefu_sprite.py:14). kefu_sprite_consts.EVENT_KEFU_SPRITE_TOKEN is 1;
@@ -39,9 +38,9 @@ async def logout_manually(session, name, args):
     if session.state != 'IN_GAME' or _player(session) is None:
         return
     session.log('protocol', event='manual_logout')
-    # The handler runs in Session.run's task: returning to the read loop after
-    # closing yields EOFError, then Session.cleanup() persists and leaves.
-    await session.conn.close()
+    # Server._serve handles EOF as a clean exit. Never dispatch buffered frames
+    # after logout or expose EOF to a reconnect before the save completes.
+    raise EOFError
 
 
 async def kefu(session, name, args):

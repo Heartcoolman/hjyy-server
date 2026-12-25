@@ -143,6 +143,12 @@ class GuideConvergence(unittest.TestCase):
         self.assertEqual((self.progress.begun, self.progress.resumed), ({}, set()))
         self.assertEqual(self.state['guides']['count'], 1)
 
+    def test_reconnect_only_relaxes_the_first_begin(self):
+        self.assertTrue(self.apply(guides.START, 16))
+        self.progress = self.progress.for_epoch(1)
+        self.assertFalse(self.apply(guides.STEP, 16, 31, 1))
+        self.reject('invalid_step', guides.STEP, 16, 33, 1)
+
     def test_forward_skip_over_unreported_step_is_refused(self):
         self.assertTrue(self.apply(guides.START, 16))
         self.reject('invalid_step', guides.STEP, 16, 32, 1)
@@ -281,6 +287,8 @@ class SystemRankGuideServer(WorldCase):
             saved = a.xyz
             await a.call(calculate_rpc_index('logout_manually'))
             await self.expect_eof(a)
+            self.assertNotIn(player.session.char.id, self.server.space.occupants)
+            self.assertNotIn(guid, self.server.world.players)
             await self.wait_left(guid)
             await self.wait_empty()
         sessions = self.log_lines('sessions.jsonl')

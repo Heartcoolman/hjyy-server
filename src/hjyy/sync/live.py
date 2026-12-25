@@ -237,7 +237,38 @@ _TASK_ITEM = replace(_TASKS.item, children={
     **_TASKS.item.children, **zongmen.TASK_FIELDS, **guild.TASK_FIELDS,
     'cycle_number': Rule(int, PRIVATE | KEEP),
 })
+# TW avatar/__init__.py:480-481,659,1009,1176,1311. These collections are
+# private to the owner. Book reward claims are distinct from acquired books.
+_UNLOCKS = Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP))
+R2_ROOTS = {
+    'emotion': Rule(dict, PRIVATE | KEEP, children={'unlock_emotions': _UNLOCKS}),
+    'chat': Rule(dict, PRIVATE | KEEP, children={
+        'custom_show_expire_ts': Rule(dict, PRIVATE | KEEP, children={'touxiang': _UNLOCKS}),
+    }),
+    'book_stuffs_got': _UNLOCKS,
+    'book_reward_got': _UNLOCKS,
+    # ChargeService.get_small_gift_buy_num reads small_gift[10086].free_gift_ts.
+    'activity_info': Rule(dict, PRIVATE | KEEP, children={
+        'small_gift': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(dict, PRIVATE | KEEP,
+                           children={'free_gift_ts': Rule(int, PRIVATE | KEEP)})),
+    }),
+    'pvp_level': Rule(dict, PRIVATE | KEEP, children={
+        'battle_pass_zixuan_reward': Rule(list, PRIVATE | KEEP, item=Rule(int, PRIVATE | KEEP)),
+    }),
+}
+
+
+def restore_r2(data):
+    for key in R2_ROOTS:
+        data.setdefault(key, {})
+    data['emotion'].setdefault('unlock_emotions', {})
+    data['chat'].setdefault('custom_show_expire_ts', {})
+    data['activity_info'].setdefault('small_gift', {})
+    data['pvp_level'].setdefault('battle_pass_zixuan_reward', [])
+
+
 CATALOG = replace(LIVE, children={
+    **R2_ROOTS,
     **LIVE.children,
     **P4_ROOTS,
     **P6_ROOTS,
@@ -427,7 +458,7 @@ def validate_live(data, schema=LIVE):
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS,
-                *P7_ROOTS):
+                *P7_ROOTS, *R2_ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):
