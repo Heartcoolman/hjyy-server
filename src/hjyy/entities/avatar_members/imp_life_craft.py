@@ -1,0 +1,252 @@
+"""TW 63.1.1.79 P7-C routes: life skills, 市井百业 (identity work) and 作坊打造. server-only draft.
+
+Registers exactly 21 C2S RPCs from the TW catalog. Never re-registers:
+- life_attr_fetch_attrs (imp_local_queries.py READ stub);
+- rpc_life_equip_unequip / rpc_life_equip_close_umbrella (imp_phone_cleanup.py).
+
+Every handler fails closed until all six p7_life_craft roots are part of the
+avatar schema (gap `life_craft_roots_not_integrated`), and runs through
+day_play.transact: only a successful operation commits its trial state, so a
+failed request leaves state untouched (except the prepare-time root defaults).
+
+C2S -> S2C:
+  interact_com_learn_skill(3) -> interact_com_learn_skill_back(e_c, data)
+  rpc_interactcom_collect(2) -> rpc_interactcom_collect_back(e_c)
+  rpc_interactcom_collect_accelerate(2) -> rpc_interactcom_collect_accelerate_back(e_c, data)
+  rpc_ahead_finish_collect(1) -> rpc_interactcom_finish_collect_back(e_c)
+  rpc_interactcom_occupy_use(1) -> rpc_interactcom_occupy_use_back(e_c)
+  rpc_interactcom_release_use(1) (no reply)
+  rpc_interactcom_get_build_interactcom_info(1) -> rpc_interactcom_get_build_interactcom_info_back(e_c, data)
+  life_attr_hum_modify_water_level(1) (no reply)
+  rpc_life_equips_equip_stuff(2) -> rpc_life_equips_equip_stuff_back(e_c)
+  rpc_life_equips_open_suit_fangan(0) -> rpc_life_equips_open_suit_fangan_back(e_c)
+  rpc_life_equip_active_suit_fangan(2) (no reply)
+  rpc_life_equip_clear_destroy_record(0) (no reply)
+  rpc_life_equip_equip(1) (no reply)
+  rpc_life_equip_open_umbrella(0) (no reply)
+  rpc_identity_work_talent_upgrade(1) -> identity_work_do_event(err, event, data)
+  rpc_identity_work_talent_inlay(2) -> identity_work_do_event(err, event, data)
+  rpc_identity_work_talent_inlay_off(1) -> identity_work_do_event(err, event, data)
+  rpc_identity_work_talent_authenticate(1) -> identity_work_do_event(err, event, data)
+  rpc_identity_work_talent_skill_activate(1) -> identity_work_do_event(err, event, data)
+  rpc_identity_work_clean_read_point(1) -> identity_work_do_event(err, event, data)
+  rpc_forge_equip(4) -> rpc_forge_equip_back(action, errcode, e_No, e_ID)
+
+Argument counts are defended here as well as by the catalog: a call with the
+wrong number of arguments answers the route's failure code instead of raising.
+"""
+from hjyy.services import day_play, equip_forge, equipment, identity_work, life_skills
+from hjyy.services.task_items import NORMAL_BAG
+from hjyy.sync import p7_life_craft
+from hjyy.sync.equipment import BAG as EQUIP_BAG
+from .registry import Method
+
+OK = day_play.OK
+
+# name -> (sync root checked by day_play.owner, sampled catalog arity)
+ROUTE_INFO = {
+    'interact_com_learn_skill': (p7_life_craft.INTERACTCOM_SKILL, 3),
+    'rpc_interactcom_collect': (p7_life_craft.INTERACTCOM_SKILL, 2),
+    'rpc_interactcom_collect_accelerate': (p7_life_craft.INTERACTCOM_SKILL, 2),
+    'rpc_ahead_finish_collect': (p7_life_craft.INTERACTCOM_SKILL, 1),
+    'rpc_interactcom_occupy_use': (p7_life_craft.INTERACTCOM_SKILL, 1),
+    'rpc_interactcom_release_use': (p7_life_craft.INTERACTCOM_SKILL, 1),
+    'rpc_interactcom_get_build_interactcom_info': (p7_life_craft.INTERACTCOM_SKILL, 1),
+    'life_attr_hum_modify_water_level': (p7_life_craft.LIFE_ATTR, 1),
+    'rpc_life_equips_equip_stuff': (p7_life_craft.LIFE_EQUIPS, 2),
+    'rpc_life_equips_open_suit_fangan': (p7_life_craft.LIFE_EQUIPS, 0),
+    'rpc_life_equip_active_suit_fangan': (p7_life_craft.LIFE_EQUIPS, 2),
+    'rpc_life_equip_clear_destroy_record': (p7_life_craft.LIFE_EQUIPS, 0),
+    'rpc_life_equip_equip': ('anqi_data', 1),
+    'rpc_life_equip_open_umbrella': ('anqi_data', 0),
+    'rpc_identity_work_talent_upgrade': (p7_life_craft.IDENTITY_WORK, 1),
+    'rpc_identity_work_talent_inlay': (p7_life_craft.IDENTITY_WORK, 2),
+    'rpc_identity_work_talent_inlay_off': (p7_life_craft.IDENTITY_WORK, 1),
+    'rpc_identity_work_talent_authenticate': (p7_life_craft.IDENTITY_WORK, 1),
+    'rpc_identity_work_talent_skill_activate': (p7_life_craft.IDENTITY_WORK, 1),
+    'rpc_identity_work_clean_read_point': (p7_life_craft.IDENTITY_WORK, 1),
+    'rpc_forge_equip': (EQUIP_BAG, 4),
+}
+
+ROUTE_NAMES = tuple(ROUTE_INFO)
+C2S = {name: arity for name, (_, arity) in ROUTE_INFO.items()}
+
+NO_REPLY = frozenset({
+    'rpc_interactcom_release_use',
+    'life_attr_hum_modify_water_level',
+    'rpc_life_equip_active_suit_fangan',
+    'rpc_life_equip_clear_destroy_record',
+    'rpc_life_equip_equip',
+    'rpc_life_equip_open_umbrella',
+})
+
+_EQUIP_BAG_ROUTES = frozenset({'rpc_forge_equip', 'rpc_life_equips_equip_stuff'})
+_NORMAL_BAG_ROUTES = frozenset({
+    'rpc_ahead_finish_collect',
+    'rpc_identity_work_talent_upgrade',
+    'rpc_identity_work_talent_skill_activate',
+    'rpc_forge_equip',
+})
+
+_IDENTITY = {
+    'rpc_identity_work_talent_upgrade': (identity_work.upgrade_talent, identity_work.ERR_NOT_STUFF),
+    'rpc_identity_work_talent_inlay': (identity_work.inlay_stuff, identity_work.ERR_NOT_HAS_STUFF),
+    'rpc_identity_work_talent_inlay_off': (identity_work.inlay_off, identity_work.ERR_NOT_STUFF),
+    'rpc_identity_work_talent_authenticate': (identity_work.authenticate,
+                                              identity_work.ERR_NOT_A_AUTHENTICATE_STUFF),
+    'rpc_identity_work_talent_skill_activate': (identity_work.activate_talent_skill,
+                                                identity_work.ERR_NOT_STUFF),
+    'rpc_identity_work_clean_read_point': (identity_work.clean_read_point,
+                                           identity_work.ERR_NOT_STUFF),
+}
+
+
+def _stuff_initial(tw, number, fallback):
+    table = tw.rows.get('stuff_config')
+    row = table.get(number) if hasattr(table, 'get') else None
+    if hasattr(row, 'get') and type(row.get('initial_num')) is int and row['initial_num'] > 0:
+        return row['initial_num']
+    return fallback
+
+
+async def operate(session, name, args):
+    root = ROUTE_INFO[name][0]
+    async with day_play.owner(session, root, name) as player:
+        if player is None:
+            return
+        schema = player.actor.properties.schema
+        if any(entry not in schema.children for entry in p7_life_craft.ROOTS):
+            day_play.gap(session, name, 'life_craft_roots_not_integrated')
+            return
+        tw = session.app.world.tw
+        box = {}
+
+        def before(state):
+            p7_life_craft.initialize(state, tw)
+            if name in _EQUIP_BAG_ROUTES:
+                equipment.initialize(state, tw)
+                bag = state.get(EQUIP_BAG)
+                if type(bag) is not dict:
+                    bag = state[EQUIP_BAG] = {}
+                if 'capacity' not in bag:
+                    bag['capacity'] = _stuff_initial(tw, 1, 30)
+            if name in _NORMAL_BAG_ROUTES:
+                bag = state.get(NORMAL_BAG)
+                if type(bag) is not dict:
+                    bag = state[NORMAL_BAG] = {}
+                if 'capacity' not in bag:
+                    bag['capacity'] = _stuff_initial(tw, 2, 40)
+
+        def run(trial):
+            args_list = list(args) if isinstance(args, (list, tuple)) else []
+            count = len(args_list)
+            if name == 'interact_com_learn_skill':
+                if count != 3:
+                    box['data'] = {'data': [0, 0]}
+                    return life_skills.LEARN_SKILL_FAIL
+                code, box['data'] = life_skills.learn_skill(trial, tw, *args_list)
+                return code
+            if name == 'rpc_interactcom_collect':
+                if count != 2:
+                    return life_skills.COLLECT_DATA_INVALID
+                return life_skills.start_collect(trial, tw, *args_list)
+            if name == 'rpc_interactcom_collect_accelerate':
+                if count != 2:
+                    box['data'] = {'collect_id': 0, 'accelerate_level': 0}
+                    return life_skills.ACCELERATE_WRONG_TARGET
+                code, box['data'] = life_skills.accelerate_collect(trial, tw, *args_list)
+                return code
+            if name == 'rpc_ahead_finish_collect':
+                if count != 1:
+                    return life_skills.COLLECT_DATA_INVALID
+                code, box['data'] = life_skills.finish_collect(trial, tw, *args_list)
+                return code
+            if name == 'rpc_interactcom_occupy_use':
+                if count != 1:
+                    return life_skills.COLLECT_DATA_INVALID
+                return life_skills.occupy_use(trial, tw, *args_list)
+            if name == 'rpc_interactcom_release_use':
+                if count != 1:
+                    return life_skills.COLLECT_DATA_INVALID
+                return life_skills.release_use(trial, tw, *args_list)
+            if name == 'rpc_interactcom_get_build_interactcom_info':
+                if count != 1:
+                    box['data'] = {'data': {}}
+                    return life_skills.INTER_COM_CAN_NOT_USE
+                code, box['data'] = life_skills.build_interactcom_info(trial, tw, *args_list)
+                return code
+            if name == 'life_attr_hum_modify_water_level':
+                if count != 1:
+                    return life_skills.INTER_COM_CAN_NOT_USE
+                return life_skills.modify_water_level(trial, tw, *args_list)
+            if name == 'rpc_life_equips_equip_stuff':
+                if count != 2:
+                    return life_skills.NO_EQUIP
+                return life_skills.equip_stuff(trial, tw, *args_list)
+            if name == 'rpc_life_equips_open_suit_fangan':
+                return life_skills.open_suit_fangan(trial, tw)
+            if name == 'rpc_life_equip_active_suit_fangan':
+                if count != 2:
+                    return life_skills.FANGAN_NO_EXISTS
+                return life_skills.active_suit_fangan(trial, tw, *args_list)
+            if name == 'rpc_life_equip_clear_destroy_record':
+                return life_skills.clear_destroy_record(trial, tw)
+            if name == 'rpc_life_equip_equip':
+                if count != 1:
+                    return life_skills.INTER_COM_CAN_NOT_USE
+                return life_skills.equip_life_weapon(trial, tw, *args_list)
+            if name == 'rpc_life_equip_open_umbrella':
+                return life_skills.open_umbrella(trial, tw)
+            if name in _IDENTITY:
+                function, bad_arity = _IDENTITY[name]
+                if count != ROUTE_INFO[name][1]:
+                    box['event'], box['data'] = 0, {}
+                    return bad_arity
+                err, event, data = function(trial, tw, *args_list)
+                box['event'], box['data'] = event, data
+                return err
+            if name == 'rpc_forge_equip':
+                if count != 4:
+                    e_no = args_list[0] if count and type(args_list[0]) is int else 0
+                    box.update(action=equip_forge.FAILD, errcode=equip_forge.NO_EQUIP,
+                               e_no=e_no, e_id='')
+                    return equip_forge.NO_EQUIP
+                action, errcode, e_no, e_id = equip_forge.forge(trial, tw, *args_list)
+                box.update(action=action, errcode=errcode, e_no=e_no, e_id=e_id)
+                return OK if errcode == equip_forge.SUCCEED else errcode
+            raise KeyError(name)
+
+        def replies(code, state):
+            if name == 'interact_com_learn_skill':
+                return [('interact_com_learn_skill_back', code,
+                         box.get('data') or {'data': [0, 0]})]
+            if name == 'rpc_interactcom_collect':
+                return [('rpc_interactcom_collect_back', code)]
+            if name == 'rpc_interactcom_collect_accelerate':
+                return [('rpc_interactcom_collect_accelerate_back', code,
+                         box.get('data') or {'collect_id': 0, 'accelerate_level': 0})]
+            if name == 'rpc_ahead_finish_collect':
+                return [('rpc_interactcom_finish_collect_back', code)]
+            if name == 'rpc_interactcom_occupy_use':
+                return [('rpc_interactcom_occupy_use_back', code)]
+            if name == 'rpc_interactcom_get_build_interactcom_info':
+                return [('rpc_interactcom_get_build_interactcom_info_back', code,
+                         box.get('data') or {'data': {}})]
+            if name == 'rpc_life_equips_equip_stuff':
+                return [('rpc_life_equips_equip_stuff_back', code)]
+            if name == 'rpc_life_equips_open_suit_fangan':
+                return [('rpc_life_equips_open_suit_fangan_back', code)]
+            if name in _IDENTITY:
+                if code == OK:
+                    return [('identity_work_do_event', code, box.get('event', 0),
+                             box.get('data', {}))]
+                return [('identity_work_do_event', code, 0, {})]
+            if name == 'rpc_forge_equip':
+                return [('rpc_forge_equip_back', box['action'], box['errcode'],
+                         box['e_no'], box['e_id'])]
+            return []
+
+        await day_play.transact(session, player, name, before, run, replies)
+
+
+ROUTES = {name: Method(operate, (arity,), 'catalog') for name, (_, arity) in ROUTE_INFO.items()}
