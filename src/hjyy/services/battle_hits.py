@@ -5,7 +5,9 @@ import math
 import random
 import time
 
+from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
+from . import equip_repair, equipment
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import (Cast, monster_manager, avatar_death, dismount, finish, valid_party, visible,
@@ -462,6 +464,14 @@ class Strike:
     packet: list
 
 
+def _wearable(player):
+    """Whether combat wear has anything to act on, so bare hits add no write."""
+    props = player.actor.properties
+    return (props.has_root(equipment.WORN)
+            and any(item.get('durability', 0) > 0
+                    for item in props.snapshot_root(equipment.WORN, View.OWNER).values()))
+
+
 async def _strike(world, player, targets, cast, point, now):
     state, source, tw = player.combat, player.actor, world.tw
     scene = source.body.spaceno
@@ -505,8 +515,11 @@ async def _strike(world, player, targets, cast, point, now):
     candidates = [(m.template, m.body.point.task_id, m.body.point.scene)
                   for m in defeated if story_monsters.can_credit(player, m, now)]
     credited = []
+    wear = bool(strikes) and _wearable(player)    # a swing that hits nothing wears nothing
 
     def award(data):
+        if wear:
+            equip_repair.apply_combat_wear(data, tw)
         if drain:
             data['attr']['HP'] += drain
         # Record only actual progress. Chapter rewards come at hand-in.
@@ -520,7 +533,8 @@ async def _strike(world, player, targets, cast, point, now):
 
     operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
-                                 edit=award if drain or defeated else None, operation=operation)
+                                 edit=award if drain or defeated or wear else None,
+                                 operation=operation)
     if reward:
         player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
     attack = _attack(source, point, cast.yaw)
@@ -672,8 +686,11 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         await dismount(world, player)
     else:
         _apply(tw, effects, point, 2, index, now, scene, True)
+    wear = damaging and not invincible and _wearable(player)
 
     def hurt(data):
+        if wear:
+            equip_repair.apply_combat_wear(data, tw, died=not hp)
         data['attr']['HP'] = hp
         if gp_after is not None:
             data['attr']['GP'] = gp_after
