@@ -43,6 +43,33 @@ class Sweep(combat.Arena):
         await piaomiaolu.request(player.session, SWEEP, ())
         return [call.args for call in player.session.reply.await_args_list[start:]]
 
+    async def rewarded_sweep(self, player, paid):
+        before_base = self.state(player)['base']
+        before_items = self.items(player)
+        replies = await self.sweep(player)
+        self.assertEqual([name for name, _ in replies],
+                         ['rpc_reward_recieve', 'piaomiaolu_do_event'])
+        reward = replies[0][1]['reward']
+        self.assertEqual([*reward], ['tokens', 'stuffs', 'special_stuffs', *(
+            ['exp'] if 'exp' in reward else [])])
+        self.assertEqual(reward['tokens'],
+                         [[2, paid['silver'][0]], [3, paid['gold'][0]]])
+        after_items = self.items(player)
+        expected_stuffs = [
+            [number, after_items.get(number, 0) - before_items.get(number, 0)]
+            for number in sorted(set(before_items) | set(after_items))
+            if after_items.get(number, 0) > before_items.get(number, 0)]
+        self.assertEqual(reward['stuffs'], expected_stuffs)
+        self.assertEqual(reward['special_stuffs'], [])
+        after_base = self.state(player)['base']
+        exp_delta = after_base.get('exp', 0) - before_base.get('exp', 0)
+        if exp_delta > 0:
+            self.assertEqual(reward.get('exp'), exp_delta)
+        else:
+            self.assertNotIn('exp', reward)
+        self.assertEqual(replies[1], SWEPT)
+        return replies
+
     def refusal(self):
         args = self.app.gaps.record.call_args.args
         self.assertEqual(args[:2], ('piaomiaolu', SWEEP))
@@ -57,7 +84,7 @@ class Sweep(combat.Arena):
         paid = TW.get('rewards', TW.get('piaomiaolu_config', 15)['saodang_reward'])
         for used in range(1, 6):
             before, held = self.state(player)['base'], self.items(player).get(310001, 0)
-            self.assertEqual(await self.sweep(player), [SWEPT])
+            await self.rewarded_sweep(player, paid)
             base = self.state(player)['base']
             for money in ('gold', 'silver'):
                 self.assertEqual(base.get(money, 0) - before.get(money, 0), paid[money][0])
@@ -73,7 +100,7 @@ class Sweep(combat.Arena):
         self.assertEqual(self.state(player), before)
 
         self.now += 7 * 86400
-        self.assertEqual(await self.sweep(player), [SWEPT])
+        await self.rewarded_sweep(player, paid)
         self.assertEqual(list(self.state(player)['piaomiaolu']['ins_finish_today']), [1])
 
     async def test_refusals_stay_silent_and_change_nothing(self):
@@ -101,8 +128,10 @@ class Sweep(combat.Arena):
                 bag[f'{index:024x}'] = dict(No=201043, wrap_count=1, index=index)
 
         await self.edit(player, stuff)
-        # Clear fast-use notices queued by the synthetic bag-fill setup before asserting sweep replies.
+        # Clear runtime reward/fast-use notices queued by the synthetic bag-fill setup.
         player.pending_fast_use.clear()
+        player.pending_reward_toasts.clear()
+        player.pending_got_new.clear()
         before = self.state(player)['base']
         sent = await self.sweep(player)
         self.assertEqual([args[0] for args in sent],

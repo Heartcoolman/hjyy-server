@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 
 from generated import common_pb2 as pb
-from .protocol import INDEX, game_frame, read_area_fields, read_prop, require, rpc_frame
+from .protocol import INDEX, NOTICE_METHODS, game_frame, read_area_fields, read_prop, require, rpc_frame
 from .transport import Loopback
 
 
@@ -30,6 +30,80 @@ class SimulatedClient(Loopback):
         self.entity = None
         self.stamp = 0
         self.calls = []
+        self.notices = []
+        self.filter_notices = True
+
+    def _absorb_notice(self, msg):
+        name = NOTICE_METHODS.get(msg.method.index)
+        if name is None:
+            return False
+        require(msg.method.md5 == name, f'notice md5 mismatch {msg.method.md5!r}')
+        require(msg.type == pb.AreaMessage.MT_GAME_CLIENT, 'notice direction')
+        if self.entity is not None:
+            require(msg.id == self.entity.id, 'wrong notice recipient')
+            require(not msg.guid or msg.guid == self.entity.guid, 'wrong notice entity')
+        args = read_prop(msg.param)
+        require(isinstance(args, list), 'bad notice payload')
+        if name == b'rpc_reward_recieve':
+            require(len(args) == 1 and isinstance(args[0], dict), 'bad reward payload')
+            reward = args[0].get('reward')
+            require(isinstance(reward, dict), 'missing reward')
+            require(set(reward) <= {'exp', 'tokens', 'stuffs', 'special_stuffs'},
+                    'unknown reward field')
+            for key in ('tokens', 'stuffs', 'special_stuffs'):
+                pairs = reward.get(key)
+                require(isinstance(pairs, list), f'missing {key}')
+                for pair in pairs:
+                    require(isinstance(pair, list) and len(pair) == 2, f'bad {key} pair')
+            for token_no, count in reward['tokens']:
+                require(type(token_no) is int and type(count) is int and count > 0,
+                        'bad token pair')
+            for item_no, count in reward['stuffs']:
+                require(type(item_no) is int and type(count) is int and count > 0,
+                        'bad stuff pair')
+            for equip_id, info in reward['special_stuffs']:
+                require(isinstance(equip_id, (bytes, str)) and len(equip_id) == 24,
+                        'bad equip id')
+                require(isinstance(info, dict) and type(info.get('No')) is int
+                        and info['No'] > 0, 'bad special stuff')
+                require(type(info.get('wc', 1)) is int and info.get('wc', 1) > 0,
+                        'bad special count')
+            if 'exp' in reward:
+                require(type(reward['exp']) is int and reward['exp'] > 0, 'bad exp')
+            self.notices.append(('rpc_reward_recieve', args[0]))
+        elif name == b'rpc_stuff_got_new':
+            require(len(args) == 2, 'bad got_new signature')
+            err, data = args
+            require(type(err) is int and err == 0, 'bad got_new err')
+            require(isinstance(data, dict), 'bad got_new data')
+            require(type(data.get('No')) is int and data['No'] > 0, 'bad got_new No')
+            ids = data.get('id_list')
+            require(isinstance(ids, list) and ids, 'bad got_new ids')
+            for equip_id in ids:
+                require(isinstance(equip_id, (bytes, str)), 'bad equip id type')
+                raw = equip_id.encode() if isinstance(equip_id, str) else equip_id
+                require(len(raw) == 24, 'bad equip id length')
+                try:
+                    text = raw.decode('ascii')
+                except UnicodeDecodeError:
+                    raise AssertionError('bad equip id') from None
+                require(all(c in '0123456789abcdef' for c in text), 'bad equip id')
+            self.notices.append(('rpc_stuff_got_new', args))
+        return True
+
+    async def receive(self, allowed):
+        while True:
+            if self.filter_notices and 11 not in allowed:
+                method, msg = await Loopback.receive(self, {**allowed, 11: pb.AreaMessage})
+                if method == 11 and self._absorb_notice(msg):
+                    continue
+                require(method in allowed,
+                        f'expected IGateClient{list(allowed)}, received [{method}]')
+                return method, msg
+            method, msg = await Loopback.receive(self, allowed)
+            if self.filter_notices and method == 11 and self._absorb_notice(msg):
+                continue
+            return method, msg
 
     def _transition(self, before, after):
         require(self.state == before, f'{self.state} -> {after}, expected {before}')

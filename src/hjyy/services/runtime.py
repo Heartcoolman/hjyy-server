@@ -1,5 +1,6 @@
 """Local world runtime. One event-loop owner per character, a snapshot per viewer."""
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from itertools import count
 from uuid import uuid4
@@ -53,6 +54,161 @@ from .visits import Visits
 from .wardrobe import Wardrobe
 
 
+# common/consts/money_consts.py TYPE_* and avatar/base player properties.
+# Only wallets that exist in the CATALOG base schema are mapped; 4/5/9/10/21/43
+# have no matching base property in this server (bank principal is a separate root).
+BASE_CURRENCY_TOKENS = (
+    ('diamond', 0),               # TYPE_DIAMOND 元宝
+    ('black_coin', 1),            # TYPE_BLACK_COIN 银票
+    ('silver', 2),                # TYPE_SILVER 银两
+    ('gold', 3),                  # TYPE_GOLD 铜钱
+    ('guild_dkp', 7),             # TYPE_TOKEN_GUILD_DKP 帮派贡献
+    ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
+    ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
+    ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
+    ('free_diamond', 2000),       # TYPE_BIND_DIMOND 绑定元宝
+)
+
+
+def _new_equips(tw, prev_equip, curr_equip, prev_worn=(), *, include_life=True):
+    """Return (instance_id, equip_no) for fresh equipment bag instances.
+
+    Equipping moves an existing key from the bag to equips_data; unequipping puts
+    that same key back into equip_stuffs_data. Running the same prev_worn filter
+    as fast_use_events keeps both operations from looking like new rewards.
+    """
+    if not isinstance(curr_equip, Mapping):
+        return []
+    previous = prev_equip if isinstance(prev_equip, Mapping) else {}
+    worn = set(prev_worn) if prev_worn else set()
+    table = tw.rows.get('equips', {}) if tw is not None else {}
+    result = []
+    for key, entry in curr_equip.items():
+        if key in ('capacity', 'count') or key in previous or key in worn:
+            continue
+        if not isinstance(entry, Mapping):
+            continue
+        item_no = entry.get('No')
+        if type(item_no) is not int or item_no <= 0:
+            continue
+        row = table.get(item_no)
+        if row is None or not (isinstance(row, Mapping) or hasattr(row, 'get')):
+            continue
+        if not include_life and row.get('is_life'):
+            continue
+        result.append((key, item_no))
+    return result
+
+
+def _normal_totals(bag):
+    """Sum wrap_count per item No; sort/split/move never changes the totals."""
+    totals = {}
+    if not isinstance(bag, Mapping):
+        return totals
+    for key, entry in bag.items():
+        if key in ('capacity', 'count') or not isinstance(entry, Mapping):
+            continue
+        item_no = entry.get('No')
+        wrap_count = entry.get('wrap_count', 0)
+        if (type(item_no) is not int or item_no <= 0
+                or type(wrap_count) is not int or wrap_count <= 0):
+            continue
+        totals[item_no] = totals.get(item_no, 0) + wrap_count
+    return totals
+
+
+def _base_int(base, field):
+    value = base.get(field, 0) if isinstance(base, Mapping) else 0
+    return value if type(value) is int else 0
+
+
+def _equip_bag(state):
+    for key in ('equip_stuffs_data', 'equips_data'):
+        if key in state:
+            bag = state.get(key)
+            return bag if isinstance(bag, Mapping) else {}
+    return {}
+
+
+def _reward_token_allowed(tw, token_no):
+    rows = getattr(tw, 'rows', None)
+    if rows is None or not hasattr(rows, 'get'):
+        return True
+    table = rows.get('wealth_token_definition')
+    if table is None:
+        return True
+    row = table.get(token_no)
+    if row is None:
+        return False
+    # GuiRewardHandler.handle_rewards:56 and show_other_tip:382 skip invalid_tip.
+    return not (row.get('invalid_tip') if hasattr(row, 'get') else False)
+
+
+def reward_toast_payload(tw, prev_state, curr_state, prev_worn=()):
+    """Build TW rpc_reward_recieve(data) for positive runtime resource deltas.
+
+    Client contract (TW 63.1.1.79):
+    - imp_reward.py -> GuiRewardHandler.handle_rewards(event, data) with default
+      _nt=0 (PERFORM_TIP): show_other_tip pops currency/exp tips immediately and
+      show_stuff_fly_to_bag -> show_stuff_tips pops item tips.
+    - RewardPack.unserialize expects tokens/stuffs/special_stuffs as bivectors
+      (lists of [key, value]); show_stuff_tips reads reward.get('stuffs') without
+      a default, so tokens/stuffs/special_stuffs are always present as lists.
+    - Only positive deltas are emitted: fees, consumption, sort/move and exp
+      wrap-to-zero stay silent. Equipment new to the bag (not in prev_equip or
+      prev_worn) is written to special_stuffs as [equip_id, {'No', 'wc': 1}].
+    - fast_use stays exclusively on rpc_stuff_fast_use to avoid dual popups.
+    """
+    prev_state = prev_state if isinstance(prev_state, Mapping) else {}
+    curr_state = curr_state if isinstance(curr_state, Mapping) else {}
+    prev_base = prev_state.get('base') or {}
+    curr_base = curr_state.get('base') or {}
+    tokens = []
+    for field, token_no in BASE_CURRENCY_TOKENS:
+        delta = _base_int(curr_base, field) - _base_int(prev_base, field)
+        if delta > 0 and _reward_token_allowed(tw, token_no):
+            tokens.append([token_no, delta])
+
+    prev_totals = _normal_totals(prev_state.get(NORMAL_BAG) or {})
+    curr_totals = _normal_totals(curr_state.get(NORMAL_BAG) or {})
+    stuffs = []
+    for item_no in sorted(set(prev_totals) | set(curr_totals)):
+        delta = curr_totals.get(item_no, 0) - prev_totals.get(item_no, 0)
+        if delta > 0:
+            stuffs.append([item_no, delta])
+
+    special_stuffs = [
+        [key, {'No': item_no, 'wc': 1}]
+        for key, item_no in _new_equips(
+            tw, _equip_bag(prev_state), _equip_bag(curr_state), prev_worn)
+    ]
+
+    exp_delta = _base_int(curr_base, 'exp') - _base_int(prev_base, 'exp')
+    if not (tokens or stuffs or special_stuffs or exp_delta > 0):
+        return None
+    reward = {'tokens': tokens, 'stuffs': stuffs, 'special_stuffs': special_stuffs}
+    if exp_delta > 0:
+        reward['exp'] = exp_delta
+    return {'reward': reward}
+
+
+def new_equip_got_events(tw, prev_equip, curr_equip, prev_worn=()):
+    """Build (equip_no, [instance_id, ...]) groups for rpc_stuff_got_new.
+
+    Client contract: imp_stuffs.py rpc_stuff_got_new -> StuffService.rpc_stuff_got_new
+    writes every ID into _new_equip_cache only when the table type is
+    Equip_Stuff_Type. Unequipped gear (prev_worn) is not a new acquisition.
+    """
+    events, positions = [], {}
+    for key, item_no in _new_equips(tw, prev_equip, curr_equip, prev_worn):
+        position = positions.get(item_no)
+        if position is None:
+            position = positions[item_no] = len(events)
+            events.append((item_no, []))
+        events[position][1].append(key)
+    return events
+
+
 def fast_use_events(tw, prev_normal, curr_normal, prev_equip, curr_equip, prev_worn=()):
     """Build TW rpc_stuff_fast_use(fast_type, data) notices for runtime bag additions.
 
@@ -65,21 +221,16 @@ def fast_use_events(tw, prev_normal, curr_normal, prev_equip, curr_equip, prev_w
       fashion (type=2, subtype in 1/2/3/4/21, unlock_mode in 1/2), avoiding popups
       for crafting materials.
     """
-    events = []
-    equips_table = tw.rows.get('equips', {})
-    for key, entry in curr_equip.items():
-        if key == 'capacity' or key in prev_equip or key in prev_worn or not isinstance(entry, dict):
-            continue
-        item_no = entry.get('No')
-        if type(item_no) is not int or item_no <= 0:
-            continue
-        row = equips_table.get(item_no)
-        if row is None or not (isinstance(row, dict) or hasattr(row, 'get')) or row.get('is_life'):
-            continue
-        events.append((2, {'ID': key, 'No': item_no, 'count': 1}))
+    events = [(2, {'ID': key, 'No': item_no, 'count': 1})
+              for key, item_no in _new_equips(
+                  tw, prev_equip, curr_equip, prev_worn, include_life=False)]
+    if not isinstance(curr_normal, Mapping):
+        curr_normal = {}
+    if not isinstance(prev_normal, Mapping):
+        prev_normal = {}
     stuff_table = tw.rows.get('stuff_items', {})
     for key, entry in curr_normal.items():
-        if key == 'capacity' or not isinstance(entry, dict):
+        if key == 'capacity' or not isinstance(entry, Mapping):
             continue
         item_no = entry.get('No')
         new_wc = entry.get('wrap_count', 0)
@@ -87,12 +238,12 @@ def fast_use_events(tw, prev_normal, curr_normal, prev_equip, curr_equip, prev_w
             continue
         old_entry = prev_normal.get(key)
         old_wc = (old_entry.get('wrap_count', 0)
-                  if isinstance(old_entry, dict) and old_entry.get('No') == item_no else 0)
+                  if isinstance(old_entry, Mapping) and old_entry.get('No') == item_no else 0)
         delta = new_wc - old_wc
         if delta <= 0:
             continue
         row = stuff_table.get(item_no)
-        if not (isinstance(row, dict) or hasattr(row, 'get')):
+        if not (isinstance(row, Mapping) or hasattr(row, 'get')):
             continue
         fashion = (row.get('type') == 2 and row.get('subtype') in (1, 2, 3, 4, 21)
                    and row.get('unlock_mode') in (1, 2))
@@ -122,6 +273,8 @@ class Player:
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
     pending_fast_use: list = field(default_factory=list, repr=False)
+    pending_reward_toasts: list = field(default_factory=list, repr=False)
+    pending_got_new: list = field(default_factory=list, repr=False)
 
     @property
     def actor(self):
@@ -613,13 +766,28 @@ class World:
         await player.view.flush(candidates, scene)
         # PickStuffHandler._show_one_stuff calls get_stuff_by_ID(ID), so emit only after flush.
         pending_fast_use = getattr(player, 'pending_fast_use', None)
-        if (pending_fast_use and not player.pending and not getattr(player, 'pending_finish', None)
+        pending_reward_toasts = getattr(player, 'pending_reward_toasts', None)
+        pending_got_new = getattr(player, 'pending_got_new', None)
+        if ((pending_fast_use or pending_reward_toasts or pending_got_new)
+                and not player.pending and not getattr(player, 'pending_finish', None)
                 and self.players.get(player.actor.guid) is player
                 and player.session.state == 'IN_GAME'):
-            events = pending_fast_use[:]
-            pending_fast_use.clear()
-            for fast_type, payload in events:
-                await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
+            if pending_reward_toasts:
+                toasts = pending_reward_toasts[:]
+                pending_reward_toasts.clear()
+                for payload in toasts:
+                    await player.session.reply('rpc_reward_recieve', payload)
+            if pending_got_new:
+                got_new = pending_got_new[:]
+                pending_got_new.clear()
+                for equip_no, ids in got_new:
+                    await player.session.reply('rpc_stuff_got_new', 0,
+                                               {'No': equip_no, 'id_list': ids})
+            if pending_fast_use:
+                events = pending_fast_use[:]
+                pending_fast_use.clear()
+                for fast_type, payload in events:
+                    await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
     async def _watch(self, player):
         session = player.session
@@ -773,6 +941,8 @@ class World:
                           and self.players.get(guid) is player
                           and player.session.state == 'IN_GAME'
                           and not getattr(player, 'pending_finish', None))
+        prev_base = (state.snapshot_root('base', View.OWNER)
+                     if track_fast_use and state.has_root('base') else None)
         prev_normal = (state.snapshot_root(NORMAL_BAG, View.OWNER)
                        if track_fast_use and state.has_root(NORMAL_BAG) else None)
         prev_equip = (state.snapshot_root(equipment.BAG, View.OWNER)
@@ -795,8 +965,19 @@ class World:
             if self.app.config.catalog_items and player.actor.body.level > previous:
                 growth.levelup(player.actor)
             if track_fast_use and self.players.get(guid) is player and player.session.state == 'IN_GAME':
+                curr_base = state.snapshot_root('base', View.OWNER) if state.has_root('base') else {}
                 curr_normal = state.snapshot_root(NORMAL_BAG, View.OWNER) if state.has_root(NORMAL_BAG) else {}
                 curr_equip = state.snapshot_root(equipment.BAG, View.OWNER) if state.has_root(equipment.BAG) else {}
+                prev_state = {'base': prev_base or {}, NORMAL_BAG: prev_normal or {},
+                              'equip_stuffs_data': prev_equip or {}}
+                curr_state = {'base': curr_base, NORMAL_BAG: curr_normal,
+                              'equip_stuffs_data': curr_equip}
+                toast = reward_toast_payload(self.tw, prev_state, curr_state, prev_worn or {})
+                if toast is not None:
+                    player.pending_reward_toasts.append(toast)
+                got_new = new_equip_got_events(self.tw, prev_equip or {}, curr_equip, prev_worn or {})
+                if got_new:
+                    player.pending_got_new.extend(got_new)
                 player.pending_fast_use.extend(
                     fast_use_events(self.tw, prev_normal or {}, curr_normal,
                                     prev_equip or {}, curr_equip, prev_worn or {}))

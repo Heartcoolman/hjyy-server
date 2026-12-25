@@ -361,11 +361,11 @@ async def _commit_pair(world, battle, first, second, now):
 
 async def settle(world, battle):
     """Publish the pair only after the joint transaction succeeds."""
-    if battle.state != ENDED:
+    if battle.state != ENDED or battle.record is not None:
         return battle.record
     first, second = sorted(battle.sides.values(), key=lambda side: side.guid)
     async with first.player.lock, second.player.lock:
-        if battle.state != ENDED:
+        if battle.state != ENDED or battle.record is not None:
             return battle.record
         present = [side for side in (first, second) if not side.gone]
         if any(not _in_arena(world, battle, s) or s.player.pending for s in present):
@@ -396,7 +396,6 @@ async def settle(world, battle):
         loser = battle.other(battle.winner)
         battle.record = dict(id=battle.id, arena=battle.arena, winner=winner.pid, loser=loser.pid,
                              finished=int(now), reason=battle.reason, score_delta={}, sides={})
-        battle.state = SETTLED
         battle.return_at = time.monotonic() + rules.config(world.tw)['back_time']
         for side in (first, second):
             player = side.player
@@ -413,21 +412,27 @@ async def settle(world, battle):
                                won=side is winner)
         state(world).records[battle.id] = battle.record
     if cancelled:
+        battle.state = SETTLED
         raise asyncio.CancelledError
-    # Writes to one connection must never block another character lock.
-    for side in (first, second):
-        if side.guid not in receipts:
-            continue
-        async with side.player.lock:
-            if _live(world, side):
-                events = [('lunjian_do_event',
-                           rules.event(rules.E_GET_FIRST_SCORE_LEVEL_REWARD,
-                                       data={'reward_no': number}))
-                          for number in reports[side.guid]['first_rewards']]
-                try:
-                    await _deliver(world, side.player, receipts[side.guid], *events)
-                except (OSError, ValueError) as exc:
-                    world.app.gaps.error(exc, side.player.session)
+    # Writes to one connection must never block another character lock. Keep the
+    # battle ENDED until both sides have received their rewards, so tests and
+    # callers waiting for SETTLED observe every settlement frame.
+    try:
+        for side in (first, second):
+            if side.guid not in receipts:
+                continue
+            async with side.player.lock:
+                if _live(world, side):
+                    events = [('lunjian_do_event',
+                               rules.event(rules.E_GET_FIRST_SCORE_LEVEL_REWARD,
+                                           data={'reward_no': number}))
+                              for number in reports[side.guid]['first_rewards']]
+                    try:
+                        await _deliver(world, side.player, receipts[side.guid], *events)
+                    except (OSError, ValueError) as exc:
+                        world.app.gaps.error(exc, side.player.session)
+    finally:
+        battle.state = SETTLED
     return battle.record
 
 

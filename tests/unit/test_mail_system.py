@@ -513,6 +513,7 @@ class MailLifecycleLiveTests(_MailLoopback):
         session = player.session
         flush, reply, delivery = self.world.flush_owner, session.reply, mail.movement_delivery
         events = []
+        rewards = []
 
         @asynccontextmanager
         async def track_delivery(owner):
@@ -528,6 +529,8 @@ class MailLifecycleLiveTests(_MailLoopback):
 
         async def track_reply(name, *args):
             events.append(name)
+            if name == 'rpc_reward_recieve':
+                rewards.append(args[0])
             await reply(name, *args)
 
         for multi in (False, True):
@@ -536,6 +539,7 @@ class MailLifecycleLiveTests(_MailLoopback):
                                             reward={'tokens': [(3, 50)]})
                        for _ in range(2 if multi else 1)]
                 events.clear()
+                rewards.clear()
                 with (patch.object(mail, 'movement_delivery', track_delivery),
                       patch.object(self.world, 'flush_owner', track_flush),
                       patch.object(session, 'reply', track_reply)):
@@ -543,7 +547,10 @@ class MailLifecycleLiveTests(_MailLoopback):
                         await mail.handle_claim_multi(session, 'rpc_email_receive_multi_emails_reward', [3, ids])
                     else:
                         await mail.handle_claim_one(session, 'rpc_email_receive_email_reward', [3, ids[0]])
-                self.assertEqual(events, ['begin', 'flush'] + [
+                self.assertEqual(rewards, [{'reward': {
+                    'tokens': [[3, 50]], 'stuffs': [], 'special_stuffs': []}}] * len(ids))
+                self.assertEqual(events, ['begin'] + ['rpc_reward_recieve'] * len(ids)
+                                 + ['flush'] + [
                     'rpc_email_receive_email_reward_back', 'rpc_email_set_emails_read_back'
                 ] * len(ids) + ['rpc_email_unread_num_changed', 'end'])
 

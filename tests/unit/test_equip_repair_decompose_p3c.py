@@ -290,18 +290,24 @@ class Routes(unittest.TestCase):
 
 
 class Loopback(WorldCase):
+    NOTICES = {rpc_index.calculate_rpc_index(name) for name in
+               ('rpc_stuff_fast_use', 'rpc_reward_recieve', 'rpc_stuff_got_new')}
+
     async def update(self, client):
-        fast_use = rpc_index.calculate_rpc_index('rpc_stuff_fast_use')
         while True:
             kind, msg = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
             if kind == 10:
                 return apply_area_updates(client.properties, msg.props)
-            self.assertEqual(msg.method.index, fast_use)
+            self.assertIn(msg.method.index, self.NOTICES)
 
     async def reply(self, client, name):
-        message = await client.expect(11, pb.AreaMessage)
-        self.assertEqual(message.method.index, rpc_index.calculate_rpc_index(name))
-        return read_prop(message.param)
+        want = rpc_index.calculate_rpc_index(name)
+        while True:
+            message = await client.expect(11, pb.AreaMessage)
+            if message.method.index in self.NOTICES and message.method.index != want:
+                continue
+            self.assertEqual(message.method.index, want)
+            return read_prop(message.param)
 
     async def test_repair_restores_xiuwei_and_decompose_replies(self):
         self.config = replace(self.config, catalog_items=True)

@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.config import Config
 from tests.simulator.client import SimulatedClient
@@ -31,6 +32,10 @@ class OfflineTest(unittest.IsolatedAsyncioTestCase):
     async def expect_closed(self, client):
         async with asyncio.timeout(3):
             try:
-                self.assertEqual(await client.reader.read(1), b'')
-            except ConnectionResetError:
+                while True:
+                    _, msg = await client.receive({11: pb.AreaMessage})
+                    self.fail(f'unexpected server reply before close: {msg.method.index}')
+            except EOFError:
+                pass
+            except (ConnectionResetError, asyncio.IncompleteReadError):
                 pass

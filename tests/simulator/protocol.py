@@ -46,6 +46,14 @@ INDEX = {
     'time_sync': 960865105,
 }
 
+# Fixed TW 63.1.1.79 catalog indices for runtime reward/new-equipment notices.
+REWARD_RECIEVE = 65319839
+STUFF_GOT_NEW = 256547594
+NOTICE_METHODS = {
+    REWARD_RECIEVE: b'rpc_reward_recieve',
+    STUFF_GOT_NEW: b'rpc_stuff_got_new',
+}
+
 
 def require(condition, message):
     if not condition:

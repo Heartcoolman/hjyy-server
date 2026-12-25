@@ -27,7 +27,7 @@ async def arrange(session, name, args):
                    if isinstance(item, dict) else None)
             if row is not None and recovery.supports(world.tw, row):
                 await recovery.use_locked(world, player, key, args[1], multi=True)
-            elif row is not None and row.get('item_box'):
+            elif row is not None and (row.get('item_box') or row.get('related_box_num')):
                 await consumables.use_box_locked(world, player, key, args[1])
             else:
                 # Preserve the existing recovery replies for unknown or other items.
