@@ -81,6 +81,12 @@ P7_XINGDANG = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-xingdang'
 P7_LIFE_CRAFT = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-life-craft'
 P7_FENXI = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-fenxi'
 MONEY_EXCHANGE = ROOT / 'runtime/HJYY-Dev/tw-typed-money-exchange'
+P8_MINGGE = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-mingge'
+P8_XINGZHEN = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-xingzhen'
+P8_ACHIEVE_BOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-achieve-book'
+P8_SOCIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-social'
+DUNGEON_FLOW = ROOT / 'runtime/HJYY-Dev/tw-typed-dungeon-flow'
+R3_MISC = ROOT / 'runtime/HJYY-Dev/tw-typed-r3-misc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -114,11 +120,14 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P6_MALL: 9, P6_TRADE_AUCTION: 22, P6_WELFARE_GROW: 26, P6_ZONGMEN: 26,
                P6_WELFARE_CLAIMS: 5, P6_DISCIPLE: 3,
                P7_PVE: 14, P7_XINGDANG: 76, P7_LIFE_CRAFT: 33, P7_FENXI: 4,
-               MONEY_EXCHANGE: 1}
+               MONEY_EXCHANGE: 1,
+               P8_MINGGE: 6, P8_XINGZHEN: 42, P8_ACHIEVE_BOOK: 22, P8_SOCIAL: 37,
+               DUNGEON_FLOW: 16, R3_MISC: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
-                  P7_PVE, P7_FENXI, MONEY_EXCHANGE}
+                  P7_PVE, P7_FENXI, MONEY_EXCHANGE,
+                  P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',)}
