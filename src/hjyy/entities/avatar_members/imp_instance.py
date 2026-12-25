@@ -41,6 +41,9 @@ async def handle(session, name, args):
         if not await world.piaomiaolu.exit_player(session):
             player = world.players.get(session.entity.guid)
             if player and player.session is session:
+                if manager.instance_for_player(player) is not None:
+                    await manager.exit_player(session)
+                    return
                 async with player.lock:
                     if (world.players.get(session.entity.guid) is player and not player.pending
                             and player.actor.body.spaceno in (

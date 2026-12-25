@@ -25,6 +25,7 @@ All `flush_owner` calls run inside `async with movement_delivery(session):`.
 import asyncio
 from dataclasses import dataclass, field
 import random
+import math
 import time
 from uuid import uuid4
 
@@ -232,6 +233,7 @@ class DungeonInstance:
     active_rolls: dict = field(default_factory=dict)    # vote_id(bytes) -> RollSession
     stage_index: int = 0
     boss_in_combat: bool = False
+    entered: set = field(default_factory=set)  # serials whose client entrance has finished
     wipe_in_progress: bool = False
     empty_since: float | None = None
     finish_at: float | None = None
@@ -743,6 +745,48 @@ class DungeonManager:
                 return
             await self._leave_instance_locked(player, inst)
         self._schedule_maintenance(inst)
+
+    async def eject(self, player):
+        """Move a player removed from their team out of any instance they stand in.
+
+        The caller holds no player lock. Unlike exit_player this never teleports
+        a player who is not inside an instance.
+        """
+        async with player.lock:
+            if (self.world.players.get(player.actor.guid) is not player
+                    or player.session.state != 'IN_GAME'):
+                return
+            inst = self.instance_for_player(player)
+            if inst is None:
+                return
+            await self._leave_instance_locked(player, inst, reason='dungeon_team_exit')
+        self._schedule_maintenance(inst)
+
+    # ------------------------------------------------------- monster entrance
+    def finish_enter_action(self, session, entity_id, position, yaw):
+        """Record C2S report_enter_action_end(entity_id, pos, yaw); return the serial.
+
+        TW Monster._enter_action_end sends it once per monster with an entrance
+        skill and waits for no reply. The server already holds that monster at
+        its row position, where the entrance ends, so the client pose is checked
+        but never adopted.
+        """
+        player = self.world.players.get(session.entity.guid)
+        if player is None or player.session is not session:
+            return None
+        inst = self.instance_for_player(player)
+        if (inst is None or type(entity_id) is not bytes or type(position) not in (list, tuple)
+                or len(position) != 3
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in (*position, yaw))):
+            return None
+        for serial, actor in inst.by_serial.items():
+            if actor.entity.wire_id == entity_id:
+                if (serial in inst.entered or actor.body.died is not None
+                        or not actor.body.point.template.get('enter_action')):
+                    return None
+                inst.entered.add(serial)
+                return serial
+        return None
 
     async def _leave_instance_locked(self, player, inst, *, reason='dungeon_exit'):
         """Caller holds player.lock."""
