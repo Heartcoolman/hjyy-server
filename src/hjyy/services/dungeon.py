@@ -35,6 +35,7 @@ from hjyy.sync.schema import View
 from . import battle_effects as buffs, mail
 from .battle_math import monster_attrs
 from . import boss_ai
+from . import dungeon_flow
 from .monsters import MonsterPoint, Stationary, _attack
 from .movement import MoveError, movement_delivery
 from .tw_contracts import sync_event
@@ -238,6 +239,7 @@ class DungeonInstance:
     empty_since: float | None = None
     finish_at: float | None = None
     destroyed: bool = False
+    flow: object | None = None
 
 
 class DungeonManager:
@@ -622,6 +624,10 @@ class DungeonManager:
 
     # -------------------------------------------------------- instance build
     def _build_monsters(self, inst):
+        flow = getattr(inst, 'flow', None)
+        if flow is not None:
+            flow.preload_initial(self.world, inst)
+            return
         tw, app, scene_no = self.world.tw, self.world.app, inst.spaceno
         lo, hi = tw.get('scene_info', scene_no)['monster_level_min_max']
         level = clamp_monster_level(inst.avg_level, (lo, hi))
@@ -690,6 +696,9 @@ class DungeonManager:
             inst.members[pid] = (p.actor.body.spaceno, tuple(p.actor.body.position), float(p.actor.body.yaw))
             inst.member_guids[pid] = p.actor.guid
             inst.member_online[pid] = True
+        inst.flow = dungeon_flow.DungeonFlow.for_instance(self.world, inst)
+        if inst.flow is not None:
+            inst.flow.start(self.world, inst, time.monotonic())
         self._build_monsters(inst)
         self.instances[wire_space_id] = inst
         if inst.team_id is not None:
@@ -732,6 +741,9 @@ class DungeonManager:
         await self._mutate_locked(player, f'dungeon:enter:{inst.space_id.hex()}:{uuid4().hex}', prep)
         await self.world.visits.dungeon_transfer(
             player, inst.spaceno, inst.space_id, inst.entrance, inst.orientation, 'dungeon_enter')
+        flow = getattr(inst, 'flow', None)
+        if flow is not None:
+            await flow.send_snapshot_locked(self.world, inst, player)
         # NOTE: never call visits.landed here; client position packet confirms arrival.
 
     async def exit_player(self, session, *, reason='dungeon_exit'):
@@ -792,6 +804,15 @@ class DungeonManager:
                 state['roll_votes'] = {}
                 return b'dungeon_leave'
             await self._mutate_locked(player, f'dungeon:leave:{uuid4().hex}', clear)
+        if inst is not None:
+            flow = getattr(inst, 'flow', None)
+            if flow is not None:
+                await flow.clear_for_player_locked(self.world, inst, player)
+            try:
+                from hjyy.entities.avatar_members import imp_bot_leader
+                await imp_bot_leader.stop_for_player_locked(self.world, player)
+            except Exception:
+                pass
         if player.actor.body.spaceno != target_scene:
             # Clear arrival guard only via a fresh transfer (sets new arrival_deadline).
             await world.visits.story_transfer(player, target_scene, target_xyz, target_yaw, reason)
@@ -842,7 +863,33 @@ class DungeonManager:
 
     async def on_relogin(self, player):
         """Restore instance membership visibility after reconnect if still in members."""
-        pass
+        if player is None or getattr(player.session, 'state', None) != 'IN_GAME':
+            return
+        pid = player.session.entity.wire_id
+        inst = self.instance_for_player_scene(player)
+        if inst is None or inst.destroyed:
+            inst = self.instance_for_pid(pid)
+        if inst is None or inst.destroyed:
+            return
+        if pid not in inst.members or pid in inst.departed:
+            return
+
+        async def restore():
+            inst.member_guids[pid] = player.actor.guid
+            inst.member_online[pid] = True
+            if (player.actor.body.spaceno == inst.spaceno
+                    and not getattr(player, 'pending', False)):
+                inst.members_in_space.add(pid)
+            flow = getattr(inst, 'flow', None)
+            if flow is not None:
+                await flow.send_snapshot_locked(self.world, inst, player)
+
+        lock = getattr(player, 'lock', None)
+        if lock is None or lock.locked():
+            await restore()
+        else:
+            async with lock:
+                await restore()
 
     # -------------------------------------------------------------- roll RPC
     async def roll_vote(self, session, vote_id, vote_type):
@@ -1021,6 +1068,9 @@ class DungeonManager:
         """Called by combat when a private monster's HP hits zero. Non-blocking."""
         if inst is None or inst.destroyed or actor.body.died is None:
             return
+        flow = getattr(inst, 'flow', None)
+        if flow is not None:
+            flow.record_kill(self.world, inst, actor)
         if actor.template not in inst.boss_numbers:
             return
         self._schedule_coro(self._settle_boss_death(inst, actor))
@@ -1029,12 +1079,21 @@ class DungeonManager:
         """Explicit synchronous-awaited boss settlement (also used by tests/tools)."""
         if actor.body.died is None:
             actor.body.died = time.time()
+        flow = getattr(inst, 'flow', None)
+        if flow is not None:
+            flow.record_kill(self.world, inst, actor)
         await self._settle_boss_death(inst, actor)
+        if flow is not None:
+            await self._advance_flow(inst)
 
     async def _settle_boss_death(self, inst, actor):
         number = actor.template
         if inst.destroyed or number not in inst.boss_numbers or number in inst.settled_bosses:
             return
+        flow = getattr(inst, 'flow', None)
+        if flow is not None:
+            flow.record_kill(self.world, inst, actor)
+            flow.on_boss_settled(inst, actor)
         boss_ai.reset(actor.body)
         inst.settled_bosses.add(number)
         inst.killed_bosses.append(number)
@@ -1215,6 +1274,30 @@ class DungeonManager:
         except Exception:
             pass
 
+    async def on_flow_over(self, inst):
+        """Flow DAG reached its OVER event; enter the existing clear flow once."""
+        if inst is None or inst.destroyed:
+            return
+        if inst.finish_at is None:
+            await self._finish_dungeon(inst)
+
+    async def _advance_flow(self, inst, now_mono=None, now_wall=None):
+        flow = getattr(inst, 'flow', None)
+        if flow is None or inst.destroyed:
+            return
+        now_mono = time.monotonic() if now_mono is None else now_mono
+        now_wall = time.time() if now_wall is None else now_wall
+        present = self._present_members(inst)
+        await flow.tick(inst, self, now_mono, now_wall, present)
+        await self._refresh_bot_leaders(inst)
+
+    async def _refresh_bot_leaders(self, inst):
+        try:
+            from hjyy.entities.avatar_members import imp_bot_leader
+            await imp_bot_leader.refresh(self, inst)
+        except Exception:
+            pass
+
     async def _finish_dungeon(self, inst):
         guide = self.world.tw.get('instance_guide', inst.spaceno)
         countdown = guide.get('reward_finish_count_down') or 120
@@ -1386,6 +1469,10 @@ class DungeonManager:
             await self._track_boss_and_wipe(inst, present)
             if not inst.wipe_in_progress:
                 await boss_ai.tick(self.world, inst, now_wall)
+            flow = getattr(inst, 'flow', None)
+            if flow is not None:
+                await flow.tick(inst, self, now_mono, now_wall, present)
+                await self._refresh_bot_leaders(inst)
 
             # Finish countdown cleanup.
             if inst.finish_at is not None and now_mono >= inst.finish_at and not inst.active_rolls:
@@ -1575,6 +1662,11 @@ class DungeonManager:
             if pid in inst.members and not inst.destroyed:
                 inst.member_online[pid] = False
                 inst.members_in_space.discard(pid)
+        try:
+            from hjyy.entities.avatar_members import imp_bot_leader
+            imp_bot_leader.on_player_offline(self.world, player)
+        except Exception:
+            pass
 
     async def _cancel_entry_vote(self, vote, code):
         self.pending_votes.pop(vote.vote_id, None)
@@ -1608,6 +1700,11 @@ class DungeonManager:
                             await p.session.reply('rpc_one_team_dungeon_destroy')
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
                 continue
+        try:
+            from hjyy.entities.avatar_members import imp_bot_leader
+            await imp_bot_leader.stop_for_instance(self.world, inst, reason='dungeon_destroy')
+        except Exception:
+            pass
         for actor in inst.boss_actors.values():
             boss_ai.reset(actor.body)
         inst.monsters.clear()
