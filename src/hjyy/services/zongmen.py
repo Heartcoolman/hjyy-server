@@ -14,19 +14,100 @@ Client evidence:
   free_modify_name_time >= free_change_times and costs diamonds. Its sensitive-word SDK check is
   client only and is not reproduced. Which errcode a non-Chinese name gets is an inference.
 
+Season (zongmen_draw_card_consts get_season_data / get_season_id): the season group comes from
+host_to_zongmeng_season_data_id[hostnum].id_list, saiji is zong_men_season_data[group].phase_num
+and open_time counts refresh days from start_time, plus one. Local host 1001 is not in that table
+(the client then uses saiji 1, open_time 1) and the 2024 window up to clear_time has passed, so both
+cases take SERVER_DRAFT_POLICY. Locked rows are never changed. The extra season_info keys sent by
+pull_stub_data are a server draft: the client reads only end_season_ts.
+
+disciples_info follows imp_zongmen_disciple set_disciple_info. Slot entries are
+[zongmen_skill id, level] (SkillPanel.update looks the id up in zongmen_skill) and the extra
+'skill_info' key is {zongmen_skill id: sect level}. disciple_attrs and disciple_prop_misc are not
+locked yet; without them the fields they feed are left out.
+
 Unknown and left fixed: sect seq numbering (0) and birth slot allocation (lowest birth conf id).
 """
+from datetime import datetime, timedelta
 import time
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from hjyy.sync.zongmen import OBJ, ROOT, building_levels, disciple_levels, initialize
+from hjyy.sync.zongmen_draw import SKILLS
 from . import chapter, zongmen_buildings as buildings, zongmen_tasks as tasks
 from .zongmen_buildings import Refused
 
 UPGRADE_DONE = 'e_zongmen_build_upgrade_done'  # zongmen_building_consts
 NAME_LIMIT = 6
+TW_ZONE = ZoneInfo('Asia/Taipei')
+SERVER_DRAFT_POLICY = {'season_group': 10, 'saiji': 1, 'open_time': 1}
+STATE_IDLE, STATE_IN_WORK = 0, 2  # zongmen disciple states
+
+
+def _season_day(tw, stamp):
+    hour, minute, second = tw.rows['refresh_config'][1]['default_refresh_time']
+    return (datetime.fromtimestamp(stamp, TW_ZONE)
+            - timedelta(hours=hour, minutes=minute, seconds=second)).date()
+
+
+def active_season(tw, hostnum, now):
+    """{'season_group', 'saiji', 'open_time', 'source'} for this server at `now`."""
+    row = tw.rows['host_to_zongmeng_season_data_id'].get(hostnum)
+    for group in row['id_list'] if row else ():
+        data = tw.rows['zong_men_season_data'][group]
+        start, end = (int(datetime(*data[key], tzinfo=TW_ZONE).timestamp())
+                      for key in ('start_time', 'clear_time'))
+        if start <= now < end:
+            # The client adds 100 seconds to a full start_time before counting days.
+            days = (_season_day(tw, now) - _season_day(tw, start + 100)).days
+            return {'season_group': group, 'saiji': data.get('phase_num', 1),
+                    'open_time': max(days, 0) + 1, 'source': 'table'}
+    return {**SERVER_DRAFT_POLICY, 'source': 'server_draft'}
+
+
+def attr_point(misc, level):
+    """get_disciple_attr_point: the points of the highest reached ATTR_POINT threshold."""
+    return next((point for threshold, point in reversed(misc['ATTR_POINT'])
+                 if level >= threshold), 0)
+
+
+def disciple_info(tw, no, record, *, state=STATE_IDLE, now=0):
+    """One disciples_info['disciple_<no>'] entry."""
+    level = record['level']
+    row = tw.rows.get('disciple_attrs', {}).get(no)
+    misc = tw.rows.get('disciple_prop_misc', {}).get(1)
+    potential = dict(record.get('potential', {}))
+    skills = {slot: [entry['skill_id'], entry['level']]
+              for slot, entry in record.get('skills', {}).items()}
+    stars = {0: record['star']} if record.get('star') else {}
+    if record.get('passive_id'):
+        stars['passive_id'] = record['passive_id']
+    out = {'level': level, 'exp': record.get('exp', 0), 'potential_plan': potential,
+           'skills': skills, 'stars_info': stars, 'state': state, 'attrs': {},
+           'last_update_ts': now, 'book_data': {'use_book': {}, 'book_exp_data': {}}}
+    if misc:
+        out['total_potential_point'] = attr_point(misc, level) - sum(potential.values())
+        out['mood'] = misc.get('base_motion', 100)
+    if row:
+        for slot, column in enumerate(('skill', 'skill_1')):
+            skills.setdefault(slot, [row.get(column, 0), 1])
+        out['attrs'] = {'POWER': row['POWER'], 'MORALE': row['MORALE'], 'HP': row['HP_MAX'],
+                        'SS': 0}
+    return out
+
+
+def disciples_info(tw, obj, skills=None, now=0):
+    working = {no for building in obj.get('buildings', {}).values()
+               for no in building.get('worker', {})}
+    out = {f'disciple_{no}': disciple_info(tw, no, record, now=now,
+                                           state=STATE_IN_WORK if no in working else STATE_IDLE)
+           for no, record in obj.get('disciples', {}).items()}
+    if skills:
+        out['skill_info'] = {no: entry['level'] for no, entry in skills.items()}
+    return out
 
 
 def opening_level(tw):
@@ -91,7 +172,7 @@ def rename(state, tw, name, client_free):
     obj['free_modify_name_time'] += 1
 
 
-def info(tw, obj, codec):
+def info(tw, obj, codec, *, skills=None, now=None):
     """The callback dictionary. The full raw object is sent every time."""
     zid = codec.wire(bytes.fromhex(obj['zid']))
     raw = {
@@ -105,9 +186,20 @@ def info(tw, obj, codec):
         'buildings_info': buildings.buildings_info(tw, obj),
     }
     if obj['disciples']:
-        raw['disciples_info'] = {f'disciple_{no}': dict(value)
-                                 for no, value in obj['disciples'].items()}
+        raw['disciples_info'] = disciples_info(tw, obj, skills,
+                                               int(time.time()) if now is None else now)
     return {'__cc_zid__': zid, '__cc_zongmen__': raw}
+
+
+def pull_stub_data(tw, obj, codec, reason, *, skills=None, now=None):
+    """rpc_zongmen_pull_stub_data_back info. zongmen_pull_data_with_reason reads __para__.reason."""
+    now = int(time.time()) if now is None else now
+    body = info(tw, obj, codec, skills=skills, now=now)
+    season = active_season(tw, obj['hostnum'], now)
+    body['__cc_zongmen__']['season_info'].update(
+        {key: season[key] for key in ('season_group', 'saiji', 'open_time')})
+    body['__para__'] = {'reason': reason}
+    return body
 
 
 def player_info(world, player):
@@ -115,10 +207,12 @@ def player_info(world, player):
 
     Also the body the controller needs for rpc_zongmen_pull_stub_data_back after a relogin.
     """
-    if not player.actor.properties.has_root(OBJ):
+    props = player.actor.properties
+    if not props.has_root(OBJ):
         return None
-    obj = player.actor.properties.snapshot_root(OBJ, View.STORE)
-    return info(world.tw, obj, world.app.codec) if obj else None
+    obj = props.snapshot_root(OBJ, View.STORE)
+    skills = (props.snapshot_root(SKILLS, View.STORE) if props.has_root(SKILLS) else None)
+    return info(world.tw, obj, world.app.codec, skills=skills) if obj else None
 
 
 def new_ids():
