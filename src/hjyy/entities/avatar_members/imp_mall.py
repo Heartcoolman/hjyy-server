@@ -16,23 +16,19 @@ never redeclared here.
 import time
 
 from hjyy.services import day_play, mall
-from hjyy.sync import mall as mall_sync
 from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.gifts import MALL
 from .registry import Method
 
 
 async def handle_buy(session, name, args):
-    """mall_buy: prepare refreshes counters, operate buys on a detached copy."""
+    """mall_buy: refresh and purchase succeed or roll back together."""
     async with day_play.owner(session, MALL, name) as player:
         if player is None:
             return
         tw, now = session.app.world.tw, int(time.time())
         bound = supports_bound_items(player.actor.properties.schema)
         seen, payload = [], {}
-
-        def prepare(data):
-            mall_sync.initialize(data, now, tw=tw)
 
         def operate(data):
             if len(args) != 3:
@@ -46,7 +42,7 @@ async def handle_buy(session, name, args):
         def replies(code, state):
             return [('rpc_mall', 'buy', code, dict(payload) if code == mall.OK else {})]
 
-        await day_play.transact(session, player, name, prepare, operate, replies)
+        await day_play.transact(session, player, name, lambda _: None, operate, replies)
         for reason in seen:
             day_play.gap(session, name, reason)
 
@@ -56,8 +52,9 @@ async def handle_shop_buy(session, name, args):
     async with day_play.owner(session, MALL, name) as player:
         if player is None:
             return
-        shop_no = args[0] if args and type(args[0]) is int else 0
-        valid = len(args) == 3 and all(type(value) is int for value in args)
+        shop_no = args[0] if args and type(args[0]) is int and 0 <= args[0] < 2**31 else 0
+        valid = (len(args) == 3 and all(type(value) is int for value in args)
+                 and 0 <= args[0] < 2**31 and 0 < args[1] < 2**31 and 1 <= args[2] <= 999)
         seen = []
 
         def prepare(data):
