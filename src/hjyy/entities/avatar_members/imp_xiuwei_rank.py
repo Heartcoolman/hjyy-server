@@ -68,11 +68,12 @@ async def request(session, name, args):
             reply = build(world.tw, rows, session.char.id, *values, **options)
         except rank.Rejected as exc:
             app.gaps.record('xiuwei_rank', name, exc.reason, session=session)
-            # RankHandler._get_rank_list_back ignores r != 1 without paging or leaking data,
-            # stopping repeated client retries while the board remains locked.
-            if exc.reason == 'locked' and name == 'rank_get_ranklist':
+            # RankHandler._get_rank_list_back ignores r != 1 without paging or leaking data.
+            # Every board declared by rank_name_to_config gets this bounded empty reply,
+            # including boards this offline server does not rank.
+            if exc.reason in ('locked', 'unknown_board') and name == 'rank_get_ranklist':
                 board_name, page = values
-                if board_name in rank.boards(world.tw) and type(page) is int and page > 0:
+                if rank.known_board(world.tw, board_name) and type(page) is int and page > 0:
                     async with movement_delivery(session):
                         await session.reply(rank.RANKLIST, dict(
                             r=0, rank_name=board_name, page=page,

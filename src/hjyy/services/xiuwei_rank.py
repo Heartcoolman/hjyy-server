@@ -85,6 +85,15 @@ def boards(tw):
     return result
 
 
+def known_board(tw, name):
+    """Other TW boards declared by rank_name_to_config are not served here."""
+    if type(name) is not str:
+        return False
+    row = tw.rows['rank_name_to_config'].get(name)
+    return (row is not None and hasattr(row, 'get') and row.get('rank_name') == name
+            and positive(row.get('num')))
+
+
 def open_level(tw):
     row = tw.get('gameplay_opening_rule', OPEN_RULE)
     if row.get('button_id') != 'rank' or not positive(row.get('level')):

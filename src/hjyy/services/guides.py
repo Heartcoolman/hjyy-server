@@ -13,6 +13,12 @@
   Guider.end_task:774 reports finish at end_mark BEFORE step(False).
   GuiderService:43–73 reads only completed sections on reconnect. Step
   cursors are per session, outside the saved bag. No implicit skip or grant.
+* The client keeps its Guider manager, and force tasks (exec_task_by_tid)
+  skip guide_start, across a reconnect. A begin for a later step is accepted
+  only after that section reported its first step in this epoch, or when an
+  unfinished saved record is resumed mid-section; skipped steps must already
+  have reported a begin here. This never marks a section finished or grants
+  a task.
 * imp_guide.py:11 receives guide_finish_back(Int). Local ordering sends
   this after the owner update. Confirm it on the Android client.
 """
@@ -42,11 +48,14 @@ class Progress:
     epoch: int = 0
     expected: dict[int, int] = field(default_factory=dict)
     active: tuple[int, int] | None = None
+    begun: dict[int, set[int]] = field(default_factory=dict)
+    resumed: set[int] = field(default_factory=set)
 
     def for_epoch(self, epoch):
         if self.epoch != epoch:
             return Progress(epoch)
-        return Progress(epoch, self.expected.copy(), self.active)
+        return Progress(epoch, self.expected.copy(), self.active,
+                        {no: set(steps) for no, steps in self.begun.items()}, set(self.resumed))
 
 
 def empty_bag():
@@ -190,29 +199,61 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             return False
         if item is None:
             _begin(state, no, now)
+        elif no not in progress.expected:
+            # An unfinished record from an earlier session: the client's
+            # persisted Guider keeps its own step cursor.
+            progress.resumed.add(no)
         # on_guider_end(err) clears the client's task without sending
         # completion. Switching back to an unfinished section works too.
         if progress.active and progress.active[0] != no:
             progress.active = None
         progress.expected.setdefault(no, first)
         return item is None
+    implicit = None
     if no not in progress.expected or (item is None and not (name == STEP and local_camera)):
-        raise GuideError('not_started')
-    expected = progress.expected[no]
+        if (name == STEP and item is not None and not item['is_finished']
+                and type(args[1]) is int and type(args[2]) is int and args[2] == 1
+                and first < args[1] <= last):
+            # Mid-section resume after a reconnect: only a begin of a later
+            # step, never a finish or a first step.
+            implicit = args[1]
+        else:
+            raise GuideError('not_started')
+    expected = progress.expected.get(no, implicit)
     if name == STEP:
         _, step, start = args
-        if (type(step) is not int or step != expected or not first <= step <= last
+        if (type(step) is not int or not first <= step <= last
                 or type(start) is not int or start not in (0, 1)):
+            raise GuideError('invalid_step')
+        begun = progress.begun.get(no)
+        if step < expected:
+            if no in progress.resumed and begun and step in begun:
+                # Late duplicate for a step that was already begun here.
+                return item is None
+            raise GuideError('invalid_step')
+        skip = step > expected
+        # Forced or resumed tasks can skip over steps whose begin was already
+        # reported. Unreported gaps are still refused.
+        if skip and not (no in progress.resumed
+                         or begun and all(s in begun for s in range(expected, step))):
             raise GuideError('invalid_step')
         if start:
             _eligible(state, tw, scene, section, steps[step], dead, local_camera)
-            if progress.active not in (None, (no, step)):
+            current = progress.active
+            if skip and current and current[0] == no:
+                current = None
+            if current not in (None, (no, step)):
                 raise GuideError('step_busy')
             if item is None:
                 _begin(state, no, now)
+            if implicit is not None:
+                progress.resumed.add(no)
+            if skip or implicit is not None:
+                progress.expected[no] = step
             progress.active = (no, step)
+            progress.begun.setdefault(no, set()).add(step)
         else:
-            if progress.active != (no, step) or steps[step].get('end_mark'):
+            if skip or progress.active != (no, step) or steps[step].get('end_mark'):
                 raise GuideError('invalid_step_end')
             progress.active = None
             progress.expected[no] += 1
@@ -225,6 +266,8 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
     item.update(is_finished=True, finish_time=max(item['begin_time'], float(now)))
     progress.active = None
     del progress.expected[no]
+    progress.begun.pop(no, None)
+    progress.resumed.discard(no)
     return True
 
 
@@ -254,4 +297,6 @@ def finish_all(state, tw, progress, now):
         changed = True
     progress.expected.clear()
     progress.active = None
+    progress.begun.clear()
+    progress.resumed.clear()
     return changed
