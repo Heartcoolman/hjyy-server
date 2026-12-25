@@ -101,6 +101,8 @@ class Sweep(combat.Arena):
                 bag[f'{index:024x}'] = dict(No=201043, wrap_count=1, index=index)
 
         await self.edit(player, stuff)
+        # Clear fast-use notices queued by the synthetic bag-fill setup before asserting sweep replies.
+        player.pending_fast_use.clear()
         before = self.state(player)['base']
         sent = await self.sweep(player)
         self.assertEqual([args[0] for args in sent],

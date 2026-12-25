@@ -125,7 +125,10 @@ async def query(session, name, args):
             if any(not bank.get(key) or day_play.game_day(world.tw, bank[key]) < today
                    for key in ('ts_day_refresh', 'ts_day_refresh_jy')):
                 receipt = await world.change_locked(player, uuid4().hex, refresh_bank)
-            if name == 'silver_bank_refresh':
+            if receipt is None:
+                # bag_main.py:387,808,1341 loops on refresh echo replies when unchanged.
+                reply = None
+            elif name == 'silver_bank_refresh':
                 reply = 'rpc_silver_bank', 'refresh', 0, {}
             else:
                 reply = 'rpc_jieyuan_fund_back', {'event': name, 'errcode': 0, 'data': {}}

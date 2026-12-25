@@ -291,7 +291,12 @@ class Routes(unittest.TestCase):
 
 class Loopback(WorldCase):
     async def update(self, client):
-        return apply_area_updates(client.properties, (await client.expect(10, pb.AoiProp)).props)
+        fast_use = rpc_index.calculate_rpc_index('rpc_stuff_fast_use')
+        while True:
+            kind, msg = await client.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                return apply_area_updates(client.properties, msg.props)
+            self.assertEqual(msg.method.index, fast_use)
 
     async def reply(self, client, name):
         message = await client.expect(11, pb.AreaMessage)

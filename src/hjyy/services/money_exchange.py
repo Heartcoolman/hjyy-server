@@ -1,0 +1,110 @@
+"""TW 63.1.1.79 currency exchange (MoneyExchangeService, money_exchange_rate). server-only draft.
+
+Client contract:
+- hexm/client/service/money/money_exchange_service.py:32 exchange(to_type, from_type, from_num)
+  sends C2S rpc_money_exchange(to_type, from_type, from_num) (rpc_catalog index 636843728).
+  Note: rpc_exchange_silver_to is referenced at line 39 but absent from rpc_catalog_full.json.
+- hexm/client/net/entities/avatar_members/imp_money.py:28 receives
+  rpc_money_exchange_back(err: Int, data: Dict) (index 1367267675).
+- hexm/common/consts/money_consts.py: TYPE_DIAMOND=0, TYPE_SILVER=2, TYPE_GOLD=3,
+  TYPE_BANK_SILVER=21, TYPE_TOKEN_COMMON=101, TYPE_BIND_DIMOND=2000.
+  get_lack_err maps 0->21, 2->23, 3->22, others->112056.
+- hexm/common/errcode.py: ERR_MONEY_EXCHANGE_CANNOT=32001, ERR_INVALID_PARA=3.
+- HD/bin_table/index8#82 money_exchange_rate (key_type=int, key=to_type, 6 rows).
+
+SERVER_DRAFT_POLICY:
+- Only wallets backed by base properties are exchangeable here: 0 (free_diamond then diamond,
+  matching mall.py / potential.py / zongmen.py), 2 (silver), 3 (gold), 2000 (free_diamond).
+- Currencies without a base wallet (1, 101, 2001) or silver bank (21, routed by client to
+  unlisted rpc_exchange_silver_to) are refused with ERR_MONEY_EXCHANGE_CANNOT without mutation.
+"""
+from copy import deepcopy
+from fractions import Fraction
+
+OK, INVALID = 0, 3
+ERR_MONEY_EXCHANGE_CANNOT = 32001
+ERR_LACK_YUANBAO, ERR_LACK_GOLD, ERR_LACK_SILVER, ERR_LACK_MONEY = 21, 22, 23, 112056
+TYPE_DIAMOND, TYPE_SILVER, TYPE_GOLD, TYPE_BIND_DIAMOND = 0, 2, 3, 2000
+WALLETS = {TYPE_SILVER: 'silver', TYPE_GOLD: 'gold', TYPE_BIND_DIAMOND: 'free_diamond'}
+DEST_WALLETS = {TYPE_DIAMOND: 'diamond', **WALLETS}
+LACK = {TYPE_DIAMOND: ERR_LACK_YUANBAO, TYPE_SILVER: ERR_LACK_SILVER,
+        TYPE_GOLD: ERR_LACK_GOLD, TYPE_BIND_DIAMOND: ERR_LACK_MONEY}
+MAX_BALANCE = 2**63 - 1
+
+
+def _available(base, money_type):
+    if money_type == TYPE_DIAMOND:
+        return base.get('diamond', 0) + base.get('free_diamond', 0)
+    return base.get(WALLETS[money_type], 0)
+
+
+def _charge(base, money_type, amount):
+    if money_type == TYPE_DIAMOND:
+        free = base.get('free_diamond', 0)
+        used = min(free, amount)
+        base['free_diamond'] = free - used
+        base['diamond'] = base.get('diamond', 0) - (amount - used)
+    else:
+        key = WALLETS[money_type]
+        base[key] = base.get(key, 0) - amount
+
+
+def _rate(tw, to_type, from_type):
+    table = getattr(tw, 'rows', {}).get('money_exchange_rate')
+    if table is None:
+        return None
+    row = table.get(to_type)
+    if not row or row.get('id') != to_type:
+        return None
+    sources = row.get('source_currency')
+    ratios = row.get('exchange_ratio')
+    if (type(sources) is not tuple or type(ratios) is not tuple
+            or len(sources) != len(ratios)):
+        return None
+    for source, ratio in zip(sources, ratios):
+        if source == from_type:
+            if type(ratio) not in (int, float) or ratio <= 0:
+                return None
+            return Fraction(str(ratio))
+    return None
+
+
+def exchange(state, tw, to_type, from_type, from_num, *, gaps=None):
+    """Apply rpc_money_exchange(to_type, from_type, from_num) atomically on state."""
+    gaps = [] if gaps is None else gaps
+    if (any(type(v) is not int for v in (to_type, from_type, from_num))
+            or not 0 <= to_type < 2**31 or not 0 <= from_type < 2**31
+            or not 0 < from_num < 2**31 or to_type == from_type):
+        gaps.append('invalid_argument')
+        return INVALID, {}
+    if from_type not in LACK or to_type not in DEST_WALLETS:
+        gaps.append(f'unsupported_pair_{from_type}_{to_type}')
+        return ERR_MONEY_EXCHANGE_CANNOT, {}
+    if 'money_exchange_rate' not in getattr(tw, 'rows', {}):
+        gaps.append('missing_money_exchange_rate')
+        return ERR_MONEY_EXCHANGE_CANNOT, {}
+    ratio = _rate(tw, to_type, from_type)
+    if ratio is None:
+        gaps.append(f'missing_rate_{from_type}_{to_type}')
+        return ERR_MONEY_EXCHANGE_CANNOT, {}
+    product = from_num * ratio
+    to_num = int(product)
+    if to_num <= 0 or to_num > MAX_BALANCE:
+        gaps.append('invalid_exchange_amount')
+        return INVALID, {}
+    base = state.get('base')
+    if type(base) is not dict:
+        gaps.append('missing_base')
+        return ERR_MONEY_EXCHANGE_CANNOT, {}
+    if _available(base, from_type) < from_num:
+        return LACK[from_type], {}
+    dest_key = DEST_WALLETS[to_type]
+    if base.get(dest_key, 0) + to_num > MAX_BALANCE:
+        gaps.append('balance_overflow')
+        return ERR_MONEY_EXCHANGE_CANNOT, {}
+    trial = deepcopy(base)
+    _charge(trial, from_type, from_num)
+    trial[dest_key] = trial.get(dest_key, 0) + to_num
+    base.clear()
+    base.update(trial)
+    return OK, {'to_type': to_type, 'from_type': from_type, 'from_num': from_num, 'to_num': to_num}

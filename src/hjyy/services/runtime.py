@@ -53,6 +53,54 @@ from .visits import Visits
 from .wardrobe import Wardrobe
 
 
+def fast_use_events(tw, prev_normal, curr_normal, prev_equip, curr_equip, prev_worn=()):
+    """Build TW rpc_stuff_fast_use(fast_type, data) notices for runtime bag additions.
+
+    Contract (TW 63.1.1.79):
+    - imp_stuffs.py:18 -> StuffService.rpc_fast_use:346 -> E_NEW_STUFF_FAST_USE
+      -> PickStuffHandler._push_stuff:50 / _show_one_stuff:96.
+    - stuff_fast_consts.py: FAST_TYPE_USE = 1, FAST_TYPE_EQUIP = 2.
+    - Non-life equips get FAST_TYPE_EQUIP (excluding items unequipped from equips_data).
+      Normal bag items get FAST_TYPE_USE only when fast_use_flag == 1 or unlockable
+      fashion (type=2, subtype in 1/2/3/4/21, unlock_mode in 1/2), avoiding popups
+      for crafting materials.
+    """
+    events = []
+    equips_table = tw.rows.get('equips', {})
+    for key, entry in curr_equip.items():
+        if key == 'capacity' or key in prev_equip or key in prev_worn or not isinstance(entry, dict):
+            continue
+        item_no = entry.get('No')
+        if type(item_no) is not int or item_no <= 0:
+            continue
+        row = equips_table.get(item_no)
+        if row is None or not (isinstance(row, dict) or hasattr(row, 'get')) or row.get('is_life'):
+            continue
+        events.append((2, {'ID': key, 'No': item_no, 'count': 1}))
+    stuff_table = tw.rows.get('stuff_items', {})
+    for key, entry in curr_normal.items():
+        if key == 'capacity' or not isinstance(entry, dict):
+            continue
+        item_no = entry.get('No')
+        new_wc = entry.get('wrap_count', 0)
+        if type(item_no) is not int or item_no <= 0 or type(new_wc) is not int or new_wc <= 0:
+            continue
+        old_entry = prev_normal.get(key)
+        old_wc = (old_entry.get('wrap_count', 0)
+                  if isinstance(old_entry, dict) and old_entry.get('No') == item_no else 0)
+        delta = new_wc - old_wc
+        if delta <= 0:
+            continue
+        row = stuff_table.get(item_no)
+        if not (isinstance(row, dict) or hasattr(row, 'get')):
+            continue
+        fashion = (row.get('type') == 2 and row.get('subtype') in (1, 2, 3, 4, 21)
+                   and row.get('unlock_mode') in (1, 2))
+        if row.get('fast_use_flag') == 1 or fashion:
+            events.append((1, {'ID': key, 'No': item_no, 'count': delta}))
+    return events
+
+
 @dataclass(slots=True)
 class Player:
     session: object
@@ -73,6 +121,7 @@ class Player:
     space_id: bytes | None = None
     friends_ready: bool = False
     mail_login_task: asyncio.Task | None = field(default=None, repr=False)
+    pending_fast_use: list = field(default_factory=list, repr=False)
 
     @property
     def actor(self):
@@ -387,6 +436,9 @@ class World:
                     mounts.initialize(data, tw, char.spaceno, int(now))
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
+                    if schema is CATALOG:
+                        # avatar/misc.py:25; prevents bag_main from sending 31 clear_up RPCs per open.
+                        data.setdefault('misc', {'init_clear_up_bag': True})
 
                 # Keep a failed migration from committing a checkpoint that
                 # can no longer be opened with the previous server.
@@ -559,6 +611,15 @@ class World:
         scene = self.visits.scene(number)
         candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
         await player.view.flush(candidates, scene)
+        # PickStuffHandler._show_one_stuff calls get_stuff_by_ID(ID), so emit only after flush.
+        pending_fast_use = getattr(player, 'pending_fast_use', None)
+        if (pending_fast_use and not player.pending and not getattr(player, 'pending_finish', None)
+                and self.players.get(player.actor.guid) is player
+                and player.session.state == 'IN_GAME'):
+            events = pending_fast_use[:]
+            pending_fast_use.clear()
+            for fast_type, payload in events:
+                await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
     async def _watch(self, player):
         session = player.session
@@ -707,6 +768,18 @@ class World:
             return result
 
         state = player.actor.properties
+        track_fast_use = (self.app.config.catalog_items
+                          and hasattr(player, 'pending_fast_use')
+                          and self.players.get(guid) is player
+                          and player.session.state == 'IN_GAME'
+                          and not getattr(player, 'pending_finish', None))
+        prev_normal = (state.snapshot_root(NORMAL_BAG, View.OWNER)
+                       if track_fast_use and state.has_root(NORMAL_BAG) else None)
+        prev_equip = (state.snapshot_root(equipment.BAG, View.OWNER)
+                      if track_fast_use and state.has_root(equipment.BAG) else None)
+        prev_worn = (state.snapshot_root(equipment.WORN, View.OWNER)
+                     if track_fast_use and state.has_root(equipment.WORN) else None)
+
         async def commit():
             previous = player.actor.body.level
             try:
@@ -721,6 +794,12 @@ class World:
             player.session.char.level = player.actor.body.level
             if self.app.config.catalog_items and player.actor.body.level > previous:
                 growth.levelup(player.actor)
+            if track_fast_use and self.players.get(guid) is player and player.session.state == 'IN_GAME':
+                curr_normal = state.snapshot_root(NORMAL_BAG, View.OWNER) if state.has_root(NORMAL_BAG) else {}
+                curr_equip = state.snapshot_root(equipment.BAG, View.OWNER) if state.has_root(equipment.BAG) else {}
+                player.pending_fast_use.extend(
+                    fast_use_events(self.tw, prev_normal or {}, curr_normal,
+                                    prev_equip or {}, curr_equip, prev_worn or {}))
             return receipt
 
         # SQLite may already have committed when the caller is cancelled.

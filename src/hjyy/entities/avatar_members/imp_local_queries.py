@@ -89,6 +89,11 @@ async def local(session, name, args):
             for x in (*filters, *filters.values())))
         await session.reply('mentor_do_event', dict(event=1, errcode=0 if valid else NOT_OPEN,
                             filter=filters if valid else {}, data=[]))
+    elif name == 'change_space_weather':
+        # ChangeWeather.py:19 calls change_space_weather(int(WeatherNo)) with no callback.
+        weather_no, = args
+        if type(weather_no) is int and 0 <= weather_no < 2**31:
+            session.log('protocol', event='space_weather_ignored', weather=weather_no)
     elif name == 'rpc_cloakroom_event':
         msg, = args
         if type(msg) is not dict or type(msg.get('event')) is not bytes:
@@ -127,10 +132,12 @@ ROUTES.update({name: Method(local, arity, 'catalog') for name, arity in {
     'radio_attention_fetch_rooms': (0,), 'radio_get_room_info': (0,),
     'rpc_get_privateparam': (1,), 'rpc_yigui_fetch_friend_event': (0,),
     'mentor_pull_recruitment': (1,), 'rpc_cloakroom_event': (1,),
+    'change_space_weather': (1,),
 }.items()})
 ROUTES.update({name: Method(notice, (n,), 'catalog') for name, n in {
     'rpc_bigjianghu_enter_space': 1, 'report_running_process': 1, 'rpc_sa_logger_fps': 3,
     'rpc_us_welfare_page_recomend_salog': 1,
+    'sa_logger_client_common_log': 2, 'sa_logger_cg_action': 1,
 }.items()})
 
 
@@ -157,14 +164,91 @@ async def sync(session, name, args):
     event = fields['event']
     if event == sync_event('GestureEnd') and fields['data'] in ([], [None], [{}]):
         return await _publish(session, event, {})
+    if event == sync_event('EmotionEnd'):
+        if fields['data'] in ([], [None], [{}]):
+            return await _publish(session, event, {})
+        if (len(fields['data']) == 1 and type(fields['data'][0]) is dict
+                and set(fields['data'][0]) <= {'detach'}
+                and _is_flag(fields['data'][0].get('detach', False))):
+            payload = {'detach': True} if fields['data'][0].get('detach') else {}
+            return await _publish(session, event, payload)
+        session.log('protocol', event='observer_sync_rejected', reason='emotion_end_payload', sync=event)
+        return
     if len(fields['data']) != 1 or type(fields['data'][0]) is not dict:
         return
     if event == sync_event('Gesture'):
         return await _gesture(session, fields['data'][0], b'special_idle')
+    if event == sync_event('Emotion'):
+        return await _emotion(session, fields['data'][0])
     if event not in (sync_event('ChangePos'), sync_event('Run'), sync_event('RunStop')):
         session.log('protocol', event='observer_sync_rejected', reason='unsupported_event', sync=event)
         return
     await _publish(session, event, {})
+
+
+def _is_flag(value):
+    return type(value) is bool or (type(value) is int and value in (0, 1))
+
+
+def _bounded_text(value, limit):
+    return type(value) in (str, bytes) and len(value) <= limit
+
+
+def _clean_var_data(value):
+    if type(value) is not dict or len(value) > 32:
+        return None
+    cleaned = {}
+    for k, v in value.items():
+        if not _bounded_text(k, 64):
+            return None
+        if type(v) in (int, float, bool):
+            if type(v) is float and not (v == v and abs(v) < 1e12):
+                return None
+            cleaned[k] = v
+        elif _bounded_text(v, 128):
+            cleaned[k] = v
+        else:
+            return None
+    return cleaned
+
+
+async def _emotion(session, data):
+    # state_emotion.py:56 sends var_data, graph, anim, use_filter;
+    # sync_emotion.py:19 also reads optional use_attach and attach_to_info.
+    # Never forward attach_to_info.target_id (unverified entity reference).
+    from hjyy.services.tw_contracts import sync_event
+    allowed = {'var_data', 'graph', 'anim', 'use_filter', 'use_attach', 'attach_to_info'}
+    if data.keys() - allowed:
+        session.log('protocol', event='observer_sync_rejected', reason='emotion_keys',
+                    sync=sync_event('Emotion'))
+        return
+    payload = {}
+    for key in ('graph', 'anim'):
+        if key in data:
+            if not _bounded_text(data[key], 256):
+                session.log('protocol', event='observer_sync_rejected', reason='emotion_text',
+                            sync=sync_event('Emotion'))
+                return
+            payload[key] = data[key]
+    for key in ('use_filter', 'use_attach'):
+        if key in data:
+            if not _is_flag(data[key]):
+                session.log('protocol', event='observer_sync_rejected', reason='emotion_flag',
+                            sync=sync_event('Emotion'))
+                return
+            payload[key] = bool(data[key])
+    if 'var_data' in data:
+        cleaned = _clean_var_data(data['var_data'])
+        if cleaned is None:
+            session.log('protocol', event='observer_sync_rejected', reason='emotion_var_data',
+                        sync=sync_event('Emotion'))
+            return
+        payload['var_data'] = cleaned
+    if 'attach_to_info' in data and data['attach_to_info']:
+        session.log('protocol', event='observer_sync_rejected', reason='emotion_attach',
+                    sync=sync_event('Emotion'))
+        return
+    await _publish(session, sync_event('Emotion'), payload)
 
 
 async def _gesture(session, data, mode):

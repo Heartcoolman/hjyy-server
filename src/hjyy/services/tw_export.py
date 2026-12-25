@@ -80,6 +80,7 @@ P7_PVE = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-pve'
 P7_XINGDANG = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-xingdang'
 P7_LIFE_CRAFT = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-life-craft'
 P7_FENXI = ROOT / 'runtime/HJYY-Dev/tw-typed-p7-fenxi'
+MONEY_EXCHANGE = ROOT / 'runtime/HJYY-Dev/tw-typed-money-exchange'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -112,11 +113,12 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P5_TRANSPORT: 47, P5_XINGDANG: 7, GIFTS: 2, CHARGE: 2, P5_REWARDS: 3,
                P6_MALL: 9, P6_TRADE_AUCTION: 22, P6_WELFARE_GROW: 26, P6_ZONGMEN: 26,
                P6_WELFARE_CLAIMS: 5, P6_DISCIPLE: 3,
-               P7_PVE: 14, P7_XINGDANG: 76, P7_LIFE_CRAFT: 33, P7_FENXI: 4}
+               P7_PVE: 14, P7_XINGDANG: 76, P7_LIFE_CRAFT: 33, P7_FENXI: 4,
+               MONEY_EXCHANGE: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
-                  P7_PVE, P7_FENXI}
+                  P7_PVE, P7_FENXI, MONEY_EXCHANGE}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',)}

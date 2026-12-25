@@ -6331,6 +6331,17 @@
         "sha256": "dda1af070f9231595efda6769d20e5fcefbf38b2dd94466802b1c3b5fb10b172",
         "file_sha256": "96a192e1d39162ab6d7630df8285efe4b559736cbda494386cd1841a6d78c0d3"
       }
+    },
+    "tw-typed-money-exchange": {
+      "money_exchange_rate": {
+        "source_ref": "HD/bin_table/index8#82",
+        "key_type": "int",
+        "row_count": 6,
+        "col_count": 5,
+        "bytes": 2081,
+        "sha256": "f44a10bd08a04998676d58ae8040ca975bd31bf553518dac4af893f1a53a1a54",
+        "file_sha256": "943a5ebf9881a5553c6b7c301808449bf640b77a8a85470255e32a97dfcb65a6"
+      }
     }
   }
 }

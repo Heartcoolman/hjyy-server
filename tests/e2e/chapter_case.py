@@ -14,14 +14,21 @@ class ChapterCase(WorldCase):
         self.config = replace(self.config, catalog_items=True, auto_chapter=True)
 
     async def packet(self, c, name):
-        message = await c.expect(11, pb.AreaMessage)
-        self.assertEqual(message.method.index, self.server.rpc_catalog.get(name).index)
-        return read_prop(message.param)
+        want = self.server.rpc_catalog.get(name).index
+        while True:
+            message = await c.expect(11, pb.AreaMessage)
+            if message.method.index == 1921597561 and want != 1921597561:
+                continue
+            self.assertEqual(message.method.index, want)
+            return read_prop(message.param)
 
     async def delta(self, c):
-        msg = await c.expect(10, pb.AoiProp)
-        self.assertEqual(msg.guid, c.entity.guid)
-        return apply_area_updates(c.properties, msg.props)
+        while True:
+            kind, msg = await c.receive({10: pb.AoiProp, 11: pb.AreaMessage})
+            if kind == 10:
+                self.assertEqual(msg.guid, c.entity.guid)
+                return apply_area_updates(c.properties, msg.props)
+            self.assertEqual(msg.method.index, 1921597561)
 
     def tid(self, c, number):
         tasks = c.properties['tasks_data']

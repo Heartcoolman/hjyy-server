@@ -88,7 +88,7 @@ class WaveP6(WorldCase):
                     self.assertEqual(fields[BANK]['principal_jy'], 2000000)
                     self.assertEqual(fields[BANK]['interest_jy'], 8)
                     reply = await self.call(client, 'silver_bank_refresh')
-                    self.assertEqual(reply['rpc_silver_bank'], [b'refresh', 0, {}])
+                    self.assertNotIn('rpc_silver_bank', reply)
                     self.assertEqual(fields[BANK]['interest'], 7)
                     if not attempt:
                         self.assertEqual((await self.call(client, 'silver_bank_deposit', 100))

@@ -69,8 +69,40 @@ async def guide(session, name, args):
             await session.app.db.delivered(receipt)
 
 
+async def finish_all_guide(session, name, args):
+    world = session.app.world
+    guid = session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    async with player.lock:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+            return
+        props = player.actor.properties
+        state = {k: props.snapshot_root(k, View.OWNER)
+                 for k in ('base', 'guides')
+                 if props.has_root(k)}
+        cursor = player.guide_progress.for_epoch(player.view.epoch)
+        changed = guides.finish_all(state, world.tw, cursor, time.time())
+        receipt = None
+        if changed:
+            def save(draft):
+                draft['guides'] = state['guides']
+                return name.encode('ascii')
+
+            receipt = await world.change_locked(player, uuid4().hex, save)
+        player.guide_progress = cursor
+        session.log('protocol', event='guide_transition', rpc_name=name,
+                    result='saved' if changed else 'no_write')
+        if changed:
+            async with movement_delivery(session):
+                await world.flush_owner(player)
+            await session.app.db.delivered(receipt)
+
+
 ROUTES = {
     guides.START: Method(guide, (1,), 'catalog'),
     guides.STEP: Method(guide, (3,), 'catalog'),
     guides.FINISH: Method(guide, (1,), 'catalog'),
+    guides.FINISH_ALL: Method(finish_all_guide, (0,), 'catalog'),
 }

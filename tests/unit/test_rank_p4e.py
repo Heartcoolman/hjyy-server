@@ -295,6 +295,9 @@ class Server(WorldCase):
             guid = me.actor.guid
             await self.admin.execute('@lv 44', guid=guid)
             await a.call(C2S['rank_get_ranklist'][0], b'wei_total', 1)
+            locked, = await self.reply(a, 'rank_rpc_get_ranklist')
+            self.assertEqual(locked, dict(r=0, rank_name=b'wei_total', page=1,
+                                          rank=[], my_rank=-1, my_data={}))
             await self.rejected('locked')
             await self.admin.execute('@lv 50', guid=guid)
             async with self.client() as b:

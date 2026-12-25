@@ -80,12 +80,14 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.state()['mall_data']['buy_count_normal'], {241: 1})
         await self.call(game, 'mall_try_refresh', elapsed=boundary)
         self.assertEqual(game.state()['mall_data']['buy_count_normal'], {})
-        for _ in range(2):
+        for i in range(2):
+            expected_jy = ([('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
+                                                        'errcode': 0, 'data': {}}])]
+                           if i == 0 else [])
             self.assertEqual(await self.call(game, 'jieyuan_fund_refresh', elapsed=boundary),
-                             [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
-                                                         'errcode': 0, 'data': {}}])])
-            self.assertEqual(await self.call(game, 'silver_bank_refresh', elapsed=boundary),
-                             [('rpc_silver_bank', [b'refresh', 0, {}])])
+                             expected_jy)
+            # jieyuan_fund_refresh already rolled both clocks forward to today.
+            self.assertEqual(await self.call(game, 'silver_bank_refresh', elapsed=boundary), [])
             bank = game.state()['silver_bank_data']
             self.assertEqual((bank['interest'], bank['interest_jy']), (82, 164))
             game.relog()
@@ -149,9 +151,9 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
                          [('hongbao_do_event', [{'event': 5, 'errcode': 0, 'data': {}}])])
         self.assertEqual(await game.call('silver_bank_refresh'),
                          [('rpc_silver_bank', [b'refresh', 0, {}])])
-        self.assertEqual(await game.call('jieyuan_fund_refresh'),
-                         [('rpc_jieyuan_fund_back', [{'event': b'jieyuan_fund_refresh',
-                                                      'errcode': 0, 'data': {}}])])
+        # Same-day repeated refresh stays silent to stop bag_main's 5Hz echo loop.
+        self.assertEqual(await game.call('silver_bank_refresh'), [])
+        self.assertEqual(await game.call('jieyuan_fund_refresh'), [])
         self.assertEqual(await game.call('rpc_trader_stock_pull_info'),
                          [('stock_trade_do_event', [2, 0, {}])])
         self.assertEqual(await self.call(game, 'hongbao_refresh_ts'), [])

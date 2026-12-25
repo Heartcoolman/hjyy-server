@@ -165,18 +165,27 @@ class Outfits:
         _require(style.view_type in _SUBTYPES, 'unsupported_slot')
         self._row('cloth_classify', style.view_type, 'missing_category')
         _require(style.allows(school, body), 'ineligible')
-        _require(not style.preview_blocked and style.meshes_valid, 'unverified_preview')
+        row = self.tw.rows['equip_views'][style.view_no]
+        # 3061/3306 TW equip_views rows (incl. mall_items_view 110-113) omit meshes
+        # and unlock_stuff_no while keeping equip_view_to_items + stuff_items.meshes.
+        # Keep rejecting explicit empty/malformed meshes, forbid_yulan, festival_only.
+        _require(not style.preview_blocked and ('meshes' not in row or style.meshes_valid),
+                 'unverified_preview')
         level = base.get('level', 1)
         _require(positive(level), 'invalid_level')
+        candidates = style.mapped_items if 'unlock_stuff_no' not in row else style.verified_items
         result = []
-        for number in style.verified_items:
+        for number in candidates:
             item = self._row('stuff_items', number, 'invalid_item')
+            resolved = (dict(item.get('shape_meshes_list', ())).get(body)
+                        or dict(item.get('meshes_list', ())).get(school) or item.get('meshes'))
             schools = _numbers(item, 'school_require')
             bodies = _numbers(item, 'body_require', _body)
             minimum = item.get('level_require', 1)
             if (positive(item.get('type')) and item['type'] == 2
                     and positive(item.get('subtype'))
                     and item['subtype'] == _SUBTYPES[style.view_type]
+                    and ('unlock_stuff_no' in row or resolved == style.view_no)
                     and positive(minimum) and level >= minimum
                     and (not schools or school in schools) and (not bodies or body in bodies)):
                 result.append(number)
