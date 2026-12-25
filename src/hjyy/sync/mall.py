@@ -21,6 +21,12 @@ Design (P6-A A2.1)
   removed. The client property class ships seven maps plus shop_data, so
   buy_count_discount and buy_count_super_value are server-declared storage for
   the eight tables read by mall_consts.get_item_sys_d.
+- MallProp.get_buy_count:112 sums the legacy counter with shop_data's count.
+  _get_counts_by_type:121 reads buy_count_week for discounts and has no
+  legacy counter for super value. MallPropNew.get_buy_count:81 reads
+  shop_data[type_no][item_no].count. Send each count once. MallShopProp:48
+  supplies type_no/No/ID. MallService.get_next_refresh_time:1235 looks up
+  day at the root but week and month under shop_data.
 - initialize(data, now, tw=None) is idempotent. Without tw the exported TW
   tables are consulted once (cached) when a row-level period decision is
   needed; if the export is unavailable the stale stamp is kept so a later
@@ -31,9 +37,9 @@ from datetime import datetime, timedelta
 from functools import cache
 from zoneinfo import ZoneInfo
 
-from hjyy.sync.gifts import MALL
 from hjyy.sync.schema import Flag, Rule
 
+MALL = 'mall_data'
 TZ = ZoneInfo('Asia/Taipei')
 REFRESH_DEFAULT = (5, 0, 0)
 
@@ -69,10 +75,36 @@ PERIODS = (
 )
 ALL_TIME = 10
 
+HIDDEN = Flag.SERVER_ONLY | Flag.PERSISTENT
+LOCAL_COUNTERS = Rule(dict, HIDDEN, keys=(int,), item=Rule(int, HIDDEN))
+LOCAL_FIELDS = {'buy_count_discount', 'buy_count_super_value', 'ts_month_refresh'}
+SHOP_ITEM = Rule(dict, SYNC, children={
+    key: NUMBER for key in ('type_no', 'No', 'ID', 'count')})
+SHOP = Rule(dict, SYNC, keys=(int,), item=SHOP_ITEM, children={'type_no': NUMBER})
 MALL_EXTRA_FIELDS = {
-    **{name: COUNTS for name in COUNTERS_BY_TYPE.values()},
-    **{name: NUMBER for name in STAMPS},
+    **{name: LOCAL_COUNTERS if name in LOCAL_FIELDS else COUNTS
+       for name in COUNTERS_BY_TYPE.values()},
+    'buy_count_week': COUNTS,
+    'ts_day_refresh': NUMBER, 'ts_week_refresh': NUMBER,
+    'ts_month_refresh': Rule(int, HIDDEN),
+    'shop_data': Rule(dict, SYNC, keys=(int,), item=SHOP,
+                      children={name: NUMBER for name in STAMPS}),
 }
+
+
+def update_owner_fields(state):
+    """Project the two local counter names onto their distinct TW channels."""
+    state['buy_count_week'] = dict(state['buy_count_discount'])
+    shops = state.setdefault('shop_data', {})
+    shops.update({name: state[name] for name in STAMPS})
+    special = state['buy_count_super_value']
+    if special:
+        shop = {'type_no': 13}
+        for no, count in special.items():
+            shop[no] = dict(type_no=13, No=no, ID=no, count=count)
+        shops[13] = shop
+    else:
+        shops.pop(13, None)
 
 
 def with_mall_fields(catalog):
@@ -92,10 +124,25 @@ def with_mall_fields(catalog):
 
 def _defaults(data):
     state = data.setdefault(MALL, {})
+    shops = state.get('shop_data', {})
+    if 'buy_count_discount' not in state:
+        state['buy_count_discount'] = dict(state.get('buy_count_week', {}))
+    if 'buy_count_super_value' not in state:
+        state['buy_count_super_value'] = {
+            no: item['count'] for no, item in shops.get(13, {}).items() if type(no) is int}
     for name in COUNTERS_BY_TYPE.values():
         state.setdefault(name, {})
+    # The TW getter adds both generations. Fold old shop entries into the
+    # corresponding legacy counter once, then publish only that channel.
+    for type_no, counter in COUNTERS_BY_TYPE.items():
+        if type_no == 13 or type_no not in shops:
+            continue
+        for no, item in shops.pop(type_no).items():
+            if type(no) is int:
+                counts = state[counter]
+                counts[no] = counts.get(no, 0) + item['count']
     for name in STAMPS:
-        state.setdefault(name, 0)
+        state.setdefault(name, shops.get(name, 0))
     return state
 
 
@@ -160,22 +207,27 @@ def refresh(data, tw, now):
     for period, name, key in PERIODS:
         if state[key] > now:
             continue
-        deferred = False
+        expired = []
         for type_no, counter_name in COUNTERS_BY_TYPE.items():
             counters = state[counter_name]
             if not counters:
                 continue
             rows = _rows_for(tw, type_no)
             if rows is None:
-                deferred = True
-                continue
+                break
             for item_no in list(counters):
                 row = rows.get(item_no)
-                row_period = row.get('limit_period', 0) if row is not None else 0
-                if row_period == period:
-                    del counters[item_no]
-        if not deferred:
+                if row is None:
+                    # A delisted item is not evidence of a daily limit.
+                    continue
+                if row.get('limit_period', 0) == period:
+                    expired.append((counters, item_no))
+        else:
+            # Never clear the same counters twice while waiting for a table.
+            for counters, item_no in expired:
+                del counters[item_no]
             state[key] = bounds[key]
+    update_owner_fields(state)
     return state
 
 

@@ -106,16 +106,20 @@ class Contract(unittest.TestCase):
         self.assertEqual(mall_sync.COUNTERS_BY_TYPE, COUNTER_FIELDS)
 
     def test_extra_fields_match_integrated_mall_property_flags(self):
-        expected = set(COUNTER_FIELDS.values()) | set(mall_sync.STAMPS)
+        expected = {*COUNTER_FIELDS.values(), *mall_sync.STAMPS, 'buy_count_week', 'shop_data'}
         self.assertEqual(set(mall_sync.MALL_EXTRA_FIELDS), expected)
         self.assertEqual(set(mall_sync.STAMPS),
                          {'ts_day_refresh', 'ts_week_refresh', 'ts_month_refresh'})
         flags = Flag.OWN_CLIENT | Flag.PERSISTENT
         for name, rule in mall_sync.MALL_EXTRA_FIELDS.items():
-            self.assertEqual(rule.flags, flags, name)
+            channel = mall_sync.HIDDEN if name in mall_sync.LOCAL_FIELDS else flags
+            self.assertEqual(rule.flags, channel, name)
+            if name == 'shop_data':
+                self.assertEqual(rule.children.keys(), set(mall_sync.STAMPS))
+                continue
             if name.startswith('buy_count_'):
                 self.assertEqual((rule.kind, rule.keys), (dict, (int,)), name)
-                self.assertEqual((rule.item.kind, rule.item.flags), (int, flags), name)
+                self.assertEqual((rule.item.kind, rule.item.flags), (int, channel), name)
             else:
                 self.assertEqual(rule.kind, int, name)
         module = property_schema()['modules']['hexm/common/property_define/avatar/mall.py']
@@ -132,7 +136,7 @@ class Contract(unittest.TestCase):
             self.assertNotIn(name, props)
 
     def test_composing_mall_fields_keeps_catalog_and_projections(self):
-        self.assertEqual(set(CATALOG.children[MALL].children), {'ts_gift_fetch'})
+        self.assertEqual(mall_sync.with_mall_fields(MALL_SCHEMA), MALL_SCHEMA)
         root = MALL_SCHEMA.children[MALL]
         self.assertEqual(set(root.children),
                          {'ts_gift_fetch'} | set(mall_sync.MALL_EXTRA_FIELDS))
@@ -143,9 +147,10 @@ class Contract(unittest.TestCase):
         owner = MALL_SCHEMA.project(state, View.OWNER)['mall_data']
         self.assertEqual(owner['ts_day_refresh'], DAY_EDGE)
         self.assertEqual(owner['ts_week_refresh'], WEEK_EDGE)
-        self.assertEqual(owner['ts_month_refresh'], MONTH_EDGE)
+        self.assertEqual(owner['shop_data']['ts_month_refresh'], MONTH_EDGE)
+        self.assertTrue(mall_sync.LOCAL_FIELDS.isdisjoint(owner))
         self.assertEqual(owner['buy_count_normal'], {})
-        self.assertEqual(MALL_SCHEMA.project(state, View.STORE)['mall_data'], owner)
+        self.assertEqual(MALL_SCHEMA.project(state, View.STORE)['mall_data'], state[MALL])
         self.assertNotIn(MALL, MALL_SCHEMA.project(state, View.OBSERVER))
 
     def test_locked_tables_are_the_real_tw_63_1_1_79_export(self):
@@ -229,6 +234,41 @@ class Store(unittest.TestCase):
         self.assertEqual(state['base']['free_diamond'], 75)
         self.assertEqual(count(state, 3118022), 1)
         self.assertEqual(state[MALL]['buy_count_super_value'][7], 1)
+
+    def test_black_coin_and_other_wallets_only_charge_the_mapped_field(self):
+        for kind, no, field, lack in ((2, 44, 'black_coin', 24), (0, 2, 'silver', 23),
+                                       (1, 18, 'gold', 22), (13, 7, 'free_diamond', 112056)):
+            state = fresh(level=40, diamond=100000)
+            row = TW.get(TABLES[kind], no)
+            cost = mall.unit_price(row)
+            state['base'][field] = cost - 1
+            before = deepcopy(state)
+            self.assertEqual(try_buy(state, TW, (kind, no, 1)), (lack, {}))
+            self.assertEqual(state, before)
+            state['base'][field] = cost
+            self.assertEqual(try_buy(state, TW, (kind, no, 1))[0], 0)
+            self.assertEqual(state['base'][field], 0)
+            self.assertEqual(state['base']['diamond'], 100000)
+
+    def test_two_generations_of_limits_are_counted_once(self):
+        state = fresh(level=40, black_coin=900, free_diamond=100)
+        data = state[MALL]
+        del data['buy_count_discount'], data['buy_count_super_value']
+        data['buy_count_week'] = {1: 1}
+        data['shop_data'].update({2: {1: {'count': 2}}, 13: {7: {'count': 1}}})
+        for _ in range(2):
+            mall_sync.initialize(state, NOW, TW)
+        self.assertEqual(try_buy(state, TW, (2, 1, 1)), (mall.BUY_LIMIT, {}))
+        self.assertEqual(try_buy(state, TW, (2, 44, 1))[0], 0)
+        self.assertEqual(try_buy(state, TW, (13, 7, 1))[0], 0)
+        owner = MALL_SCHEMA.project(state, View.OWNER)[MALL]
+        self.assertEqual(owner['buy_count_week'], {1: 3, 44: 1})
+        self.assertNotIn(2, owner['shop_data'])
+        self.assertEqual(owner['shop_data'][13][7]['count'], 2)
+        mall_sync.initialize(state, WEEK_EDGE, TW)
+        self.assertEqual(state[MALL]['buy_count_week'], {})
+        # Row 7 has no limit_period, so its daily count expires before Monday.
+        self.assertNotIn(13, state[MALL]['shop_data'])
 
     def test_rate_price_wins_over_price(self):
         state = fresh(diamond=60)
@@ -353,12 +393,41 @@ class Store(unittest.TestCase):
         mall_sync.initialize(state, int(at(2027, 6, 1, 12)), tw=TW)
         self.assertEqual(data, snapshot)
 
+    def test_missing_tables_do_not_partially_reset_or_reopen_limits(self):
+        state = fresh(level=40, diamond=1000)
+        state[MALL]['buy_count_normal'] = {235: 1, 217: 1}
+        state[MALL]['buy_count_discount'] = {1: 3}
+        mall_sync.update_owner_fields(state[MALL])
+        incomplete = TwData(rows={key: rows for key, rows in TW.rows.items()
+                                  if key != 'mall_items_discount'})
+        mall_sync.initialize(state, WEEK_EDGE, incomplete)
+        self.assertEqual(state[MALL]['buy_count_normal'], {235: 1, 217: 1})
+        self.assertEqual(state[MALL]['ts_day_refresh'], DAY_EDGE)
+        before = deepcopy(state)
+        gaps = []
+        self.assertEqual(try_buy(state, incomplete, (0, 235, 1), WEEK_EDGE,
+                                 gaps=gaps), (mall.FORBIDDEN, {}))
+        self.assertEqual(gaps, ['incomplete_limit_tables'])
+        self.assertEqual(state, before)
+        mall_sync.initialize(state, WEEK_EDGE, TW)
+        self.assertEqual(state[MALL]['buy_count_normal'], {217: 1})
+        self.assertEqual(state[MALL]['buy_count_week'], {})
+        # Removing a row from an otherwise available table is not proof that
+        # its stored purchase was daily. Keep the actual permanent count.
+        state[MALL]['ts_day_refresh'] = 0
+        delisted = TwData(rows={**TW.rows, 'mall_items_normal': {
+            key: row for key, row in TW.rows['mall_items_normal'].items() if key != 217}})
+        mall_sync.initialize(state, WEEK_EDGE, delisted)
+        self.assertEqual(state[MALL]['buy_count_normal'], {217: 1})
+
     def test_initialize_defaults_idempotent_and_preserves_existing(self):
         state = character(level=19)
         mall_sync.initialize(state, int(at(2026, 12, 24, 4, 59)), tw=TW)
         expected = {name: {} for name in COUNTER_FIELDS.values()}
         expected.update(ts_day_refresh=DAY_EDGE, ts_week_refresh=WEEK_EDGE,
                         ts_month_refresh=MONTH_EDGE)
+        expected['shop_data'] = {key: expected[key] for key in mall_sync.STAMPS}
+        expected['buy_count_week'] = {}
         self.assertEqual(state[MALL], expected)
         state = character(level=19)
         state[MALL] = {'ts_gift_fetch': {1: 123}}
@@ -407,7 +476,6 @@ class Store(unittest.TestCase):
         before = deepcopy(state)
         for type_no, item_no, reason in (
                 (2, 2, 'unsupported_currency_101'),
-                (2, 44, 'unsupported_currency_1'),
                 (5, 4, 'unsupported_currency_101'),
                 (0, 1, 'unsupported_currency_101')):
             gaps = []
@@ -583,6 +651,10 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(game.state(), before)
             self.assertEqual(game.gaps, [])
 
+        result = await self.call(game, 'mall_buy', 2, 1, 1, elapsed=WEEK_EDGE - NOW)
+        self.assertEqual(result, [('rpc_mall', [b'buy', mall.BAG_FULL, {}])])
+        self.assertEqual(game.state(), before)
+
         def empty(state):
             state['normal_stuffs_data'] = {'capacity': 40}
 
@@ -630,6 +702,11 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         result = await game.call('rpc_shop_buy', 10, 7, 1)
         self.assertEqual(result, [('rpc_shop_buy', [mall.FORBIDDEN, 10, []])])
         self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'bind_diamond_item_not_locked'))
+        # This wire codec serializes bool as Int(1); direct buy type checks
+        # are covered separately, while these values survive the round trip.
+        for bad in (0, -1, 1000):
+            self.assertEqual(await game.call('rpc_shop_buy', 15, 1, bad),
+                             [('rpc_shop_buy', [mall.INVALID, 15, []])])
         result = await game.call('rpc_shop_buy', '15', 1, 1)
         self.assertEqual(result, [('rpc_shop_buy', [mall.INVALID, 0, []])])
         self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'invalid_argument'))

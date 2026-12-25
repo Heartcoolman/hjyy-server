@@ -17,19 +17,18 @@ Client contract (TW archive 63.1.1.79)
   rpc_mall('buy', err, data) always carries a dict.
 - common/errcode.py: ERR_INVALID_PARA=3, ERR_FORBIDDEN=6, ERR_SYS_D=800004,
   ERR_MALL_NO=13001, ERR_LACK_YUANBAO=21, ERR_LACK_GOLD=22,
-  ERR_LACK_SILVER=23, ERR_LACK_LEVEL=112006, ERR_LACK_MONEY=112056,
+  ERR_LACK_SILVER=23, ERR_LACK_BLACK_COIN=24, ERR_LACK_LEVEL=112006, ERR_LACK_MONEY=112056,
   ERR_BAG_TOO_FULL=30, ERR_MALL_BUY_LIMIT=112065.
 - common/consts/money_consts.py: TYPE_DIAMOND=0 (client total_diamond =
   diamond + free_diamond), TYPE_SILVER=2, TYPE_GOLD=3, TYPE_BIND_DIMOND=2000.
   services/potential.py:113 and services/zongmen.py:68 spend free_diamond
   before diamond for 元宝.
 
-Inference and gaps
+SERVER_DRAFT_POLICY and gaps
 - Currency 0 charges free_diamond then diamond so the client's total_diamond
-  check agrees; currency 2000 charges free_diamond only. Tokens 1
-  (TYPE_BLACK_COIN) and 101 (TYPE_TOKEN_COMMON/赤金) have no base field in the
-  offline schema: refused with FORBIDDEN and gap unsupported_currency_<n>,
-  never granted free.
+  check agrees; currency 2000 charges free_diamond only. money_consts.MONEY2ATTR_NAME
+  maps 1 to base.black_coin (guild.BASE_FIELDS). 101 (TYPE_TOKEN_COMMON)
+  has no wallet in the offline schema and is refused with a recorded gap.
 - Free gifts (mall_items_gift rows 1-3, can_be_free=1 and price=0) belong to
   mall_fetch_gift (imp_gifts); mall_buy refuses them so the cooldown cannot be
   bypassed.
@@ -53,7 +52,8 @@ from .tables import TableError, positive
 OK, INVALID, FORBIDDEN, BAG_FULL = 0, 3, 6, 30
 SYS_D, MALL_NO = 800004, 13001
 LACK_LEVEL, LACK_MONEY, BUY_LIMIT = 112006, 112056, 112065
-LACK = {0: 21, 2: 23, 3: 22, 2000: 112056}
+WALLETS = {1: 'black_coin', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
+LACK = {0: 21, 1: 24, 2: 23, 3: 22, 2000: 112056}
 CURRENCIES = frozenset(LACK)
 # basic_shop_consts.py SHOP_TYPE_BIND_DIAMOND; coupon_buy sends this as arg 0.
 SHOP_TYPE_BIND_DIAMOND = 15
@@ -95,11 +95,7 @@ def limit_of(row):
 def _available(base, currency_no):
     if currency_no == 0:
         return base.get('diamond', 0) + base.get('free_diamond', 0)
-    if currency_no == 2:
-        return base.get('silver', 0)
-    if currency_no == 3:
-        return base.get('gold', 0)
-    return base.get('free_diamond', 0)
+    return base.get(WALLETS[currency_no], 0)
 
 
 def _charge(base, currency_no, total):
@@ -108,12 +104,9 @@ def _charge(base, currency_no, total):
         used = min(free, total)
         base['free_diamond'] = free - used
         base['diamond'] = base.get('diamond', 0) - (total - used)
-    elif currency_no == 2:
-        base['silver'] = base.get('silver', 0) - total
-    elif currency_no == 3:
-        base['gold'] = base.get('gold', 0) - total
     else:
-        base['free_diamond'] = base.get('free_diamond', 0) - total
+        key = WALLETS[currency_no]
+        base[key] = base.get(key, 0) - total
 
 
 def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None):
@@ -184,6 +177,9 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
         if period not in PERIOD_VALUES:
             gaps.append(f'unsupported_limit_period_{period}')
             return FORBIDDEN, {}
+        if period != mall_sync.ALL_TIME and state[MALL][mall_sync.STAMPS[period]] <= now:
+            gaps.append('incomplete_limit_tables')
+            return FORBIDDEN, {}
         if bought + count > cap:
             return BUY_LIMIT, {}
 
@@ -230,4 +226,5 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
 
     _charge(base, currency_no, total)
     counts[item_no] = bought + count
+    mall_sync.update_owner_fields(state[MALL])
     return OK, {'type_no': type_no, 'No': item_no, 'count': count}
