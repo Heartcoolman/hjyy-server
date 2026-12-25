@@ -33,7 +33,7 @@ def _ints(session, name, args, bounds):
     return values
 
 
-async def _run(session, name, root, *, operate, replies, prepare=None, after=None):
+async def _run(session, name, root, *, operate, replies, prepare=None):
     async with day_play.owner(session, root, name) as player:
         if player is None:
             return
@@ -64,8 +64,6 @@ async def _run(session, name, root, *, operate, replies, prepare=None, after=Non
             return replies(code, state, out, tw, now)
 
         await day_play.transact(session, player, name, before, apply_operate, build)
-        if after is not None:
-            after(out)
 
 
 def _tick_login(data, tw, now):
@@ -303,18 +301,12 @@ async def base_get_welfare_reward(session, name, args):
     idx, = values
 
     def operate(data, tw, now, bound, out):
-        code, reason = welfare.welfare_reward(data, tw, idx)
-        out['gap'] = reason
-        return code
+        return welfare.welfare_reward(data, tw, idx, bound=bound)
 
     def replies(code, state, out, tw, now):
         return [('base_get_welfare_reward_back', code, {})]
 
-    def after(out):
-        if out.get('gap'):
-            day_play.gap(session, name, out['gap'])
-
-    await _run(session, name, 'base', operate=operate, replies=replies, after=after)
+    await _run(session, name, 'base', operate=operate, replies=replies)
 
 
 async def rpc_beginner_treasury_fetch_task(session, name, args):
@@ -399,8 +391,6 @@ async def rpc_green_hand_reward_receive_by_no(session, name, args):
     stage_no, task_no, reward_no = values
 
     def operate(data, tw, now, bound, out):
-        if reward_no not in beginner_treasury.GREEN_HAND_REWARDS:
-            out['gap'] = 'green_hand_unreviewed_reward'
         code, payload = beginner_treasury.green_hand_receive(
             data, tw, stage_no, task_no, reward_no, bound=bound)
         out['data'] = payload
@@ -414,11 +404,7 @@ async def rpc_green_hand_reward_receive_by_no(session, name, args):
             payload = {'errcode': code}
         return [('do_green_hand_event', 'e_green_hand_reward', payload)]
 
-    def after(out):
-        if out.get('gap'):
-            day_play.gap(session, name, out['gap'])
-
-    await _run(session, name, GREEN_HAND, operate=operate, replies=replies, after=after)
+    await _run(session, name, GREEN_HAND, operate=operate, replies=replies)
 
 
 ROUTES = {

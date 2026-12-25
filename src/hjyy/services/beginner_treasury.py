@@ -9,25 +9,22 @@ TW evidence:
 - beginner_treasury_group (groups 1 and 11 list mutually exclusive task ids).
 - rewards 113070..113075 carry only `gamescore` rows of token 1363; the day_play
   roller has no gamescore column, so the parser below handles it.
-- green hand: the server archive has no stage table (the client-only
-  guider_activity_tab lists the 9 reward ids 105043..105051, each a fixed_stuff
-  rewards row). Only those reviewed ids are accepted; stage_no/task_no are
-  echoed to the client.
+- BeginnerTreasuryService.is_beginner_task_finished_one:146 checks the final
+  quest and adventure_task_to_idx against server-owned completion maps.
+- GrowUpJHZL._onClick_reward:259 sends stage, 0, reward_id; TaskItem._onClick_get:458
+  sends stage, task, task_reward. Both require the matching green_hand_consts status.
+- guider_activity_tab, guider_activity_task_data, guider_activity_task_complete:
+  level and login gates, task groups, progress and rewards.
 
-SERVER_DRAFT_POLICY:
-- The offline server has no quest-chain engine. Fetching a task records it as
-  finished (status 2) so its reward can be claimed once; a task whose
-  ending_task already appears in the main-controller tasks_finish_map also
-  counts as finished. tasks_finish_map is never written here because
-  chapter.validate_offer pins its keys to the main story chain.
-- Two tasks in the same beginner_treasury_group.exclusion_group can never both
-  be claimed.
-- The green hand stage gate (client GREEN_HAND_OPEN_LEVEL=40) and the already
-  claimed error code are local: duplicate claims return 4 (not in finished
-  state), unknown reward ids return 2 (task not exist).
+SERVER_DRAFT_POLICY: accepting a treasury entry records intent only. No client
+request can manufacture quest progress. Green hand stages finish after every
+listed task is finished or claimed. Unsupported counters require a saved
+server completion. There is no generic client credit endpoint.
 """
+from copy import deepcopy
+
 from hjyy.sync.live import FieldError
-from hjyy.sync.welfare import GREEN_HAND, TREASURY
+from hjyy.sync.welfare import GREEN_HAND, LOGIN, TREASURY, project_treasury
 from . import day_play
 from .tables import TableError
 
@@ -43,11 +40,10 @@ ERR_HAS_GET_TOKEN_REWARD = 157256
 ERR_TASK_HAS_BEEN_FETCH = 157257
 ERR_TASK_FETCH_ERROR = 157258
 EVENT_GET_REWARD, EVENT_GET_ALL_REWARD, EVENT_GET_TOKEN_REWARD, EVENT_FETCH_TASK = 1, 2, 3, 4
-STATUS_FINISHED = 2  # green_hand_consts.FINISHED
+ACCEPTED, FINISHED, CLAIMED = 1, 2, 3
 # green_hand_consts
-GREEN_HAND_NOT_EXIST = 2
-GREEN_HAND_ALREADY = 4
-GREEN_HAND_REWARDS = frozenset(range(105043, 105052))
+STAGE_NOT_EXIST, GREEN_HAND_NOT_EXIST = 1, 2
+STAGE_NOT_FINISHED, GREEN_HAND_ALREADY = 3, 4
 _REWARD_COLUMNS = frozenset(('id', 'skip', 'is_random', 'gamescore',
                              'extra_reward_list', 'reward_level_limit'))
 RANDOM = day_play.RANDOM
@@ -88,11 +84,13 @@ def _group(tw, row):
     return tuple(group['id']) if group else ()
 
 
-def _finished(data, state, task_id, row):
-    if state['tasks'].get(task_id) == STATUS_FINISHED:
+def _finished(tw, data, row):
+    # Early drafts used status 2 on fetch. Never use it as completion evidence.
+    if data.get('tasks_finish_map', {}).get(row['ending_task']):
         return True
-    # Read-only signal from the main controller; never written back here.
-    return bool((data.get('tasks_finish_map') or {}).get(row['ending_task']))
+    links = tw.rows['adventure_task_to_idx'].get(row['initiating_task'], {})
+    completed = data.get('adventure', {}).get('finished', {})
+    return any(idx in completed for idx in links.get('id_list', ()))
 
 
 def _score_reward(tw, reward_id, rng=RANDOM):
@@ -134,7 +132,8 @@ def fetch_task(data, tw, task_id):
     taken = {**state['rewarded'], **state['tasks']}
     if any(other != task_id and other in taken for other in _group(tw, row)):
         return ERR_HAS_TASK, {}
-    state['tasks'][task_id] = STATUS_FINISHED
+    state['tasks'][task_id] = ACCEPTED
+    project_treasury(data, tw)
     return OK, {'idx': task_id, 'task_no': row['initiating_task']}
 
 
@@ -145,10 +144,10 @@ def get_reward(data, tw, task_id, *, bound, rng=RANDOM):
     state = _state(data)
     if state['rewarded'].get(task_id):
         return ERR_HAS_GET, {}
-    if not _finished(data, state, task_id, row):
-        return ERR_NOT_FINISH_TASK, {}
     if any(other != task_id and other in state['rewarded'] for other in _group(tw, row)):
         return ERR_HAS_GET, {}
+    if _gate(tw, data, row) != OK or not _finished(tw, data, row):
+        return ERR_NOT_FINISH_TASK, {}
     gain, items = _score_reward(tw, row['added_reward'], rng)
     if items:
         try:
@@ -157,6 +156,7 @@ def get_reward(data, tw, task_id, *, bound, rng=RANDOM):
             return BAG_FULL, {}
     state['integral'] = state['integral'] + gain
     state['rewarded'][task_id] = 1
+    project_treasury(data, tw)
     return OK, {'idx': task_id, 'gain': gain}
 
 
@@ -166,7 +166,7 @@ def get_all_reward(data, tw, *, bound, rng=RANDOM):
     claimed, items, gain = [], {}, 0
     for task_id in sorted(table):
         row = table[task_id]
-        if state['rewarded'].get(task_id) or not _finished(data, state, task_id, row):
+        if state['rewarded'].get(task_id) or not _finished(tw, data, row) or _gate(tw, data, row) != OK:
             continue
         group = _group(tw, row)
         if any(other in state['rewarded'] or other in claimed
@@ -187,6 +187,7 @@ def get_all_reward(data, tw, *, bound, rng=RANDOM):
     for task_id in claimed:
         state['rewarded'][task_id] = 1
     state['integral'] = state['integral'] + gain
+    project_treasury(data, tw)
     return OK, {'ids': claimed, 'gain': gain}
 
 
@@ -205,22 +206,109 @@ def get_token_reward(data, tw, reward_id, *, bound):
     except FieldError:
         return BAG_FULL, {}
     state['token_rewarded'][reward_id] = 1
+    project_treasury(data, tw)
     return OK, {'reward_id': reward_id, 'reward_no': row['cumulative_reward_id']}
 
 
+def _progress(data, cond):
+    """Only inspect data that already exists on this server."""
+    if 'join_job' in cond:
+        return int(bool(data.get('identity', {}).get('new_identity')))
+    if 'join_gang' in cond:
+        return int(bool(data.get('guild', {}).get('gid')))
+    if 'chapter_qzc_no' in cond:
+        _, number = cond['chapter_qzc_no']
+        return int(bool(data.get('tasks_finish_map', {}).get(number)))
+    if 'xiuwei' in cond:
+        return int(data.get('attr', {}).get('XIUWEI', 0) >= cond['xiuwei'])
+    if 'improve_gangskill_lv' in cond:
+        _, number = cond['improve_gangskill_lv']
+        skills = data.get('guild', {}).get('guild_skill_level', {})
+        return skills.get(number, 0) if number else max(skills.values(), default=0)
+    if 'equip_strengthen_num' in cond or 'equip_gem_num' in cond:
+        equipment = [item for key in ('equips_data', 'equip_stuffs_data')
+                     for item in data.get(key, {}).values() if isinstance(item, dict)]
+        if 'equip_strengthen_num' in cond:
+            _, level = cond['equip_strengthen_num']
+            return sum(item.get('enhance_level', 0) >= level for item in equipment)
+        return sum(any(item.get('diamond_info', {}).values()) for item in equipment)
+    return 0
+
+
+def _unlocked(data, tab):
+    return (data.get('base', {}).get('level', 0) >= tab['level']
+            and data.get(LOGIN, {}).get('login_days', 0) >= tab['days_login'])
+
+
+def refresh_green_hand(data, tw):
+    """Recompute progress from authoritative state. Never relock a claimed reward."""
+    green = data[GREEN_HAND]
+    for number, tab in tw.rows['guider_activity_tab'].items():
+        if not _unlocked(data, tab):
+            continue
+        stage = green['task_stage'].setdefault(number, dict(
+            stage_id=number, task={}, stage_status=ACCEPTED))
+        statuses = []
+        for key, task in tw.rows['guider_activity_task_data'].items():
+            if task['group_task'] != tab['reward_group_task']:
+                continue
+            record = stage['task'].setdefault(key, dict(id=key, status=ACCEPTED, exec_progress=0))
+            target = task['task_progress']
+            if green['received'].get(task['task_reward']) or number in green['all_finished_stages']:
+                record['status'] = CLAIMED
+            if record['status'] < FINISHED:
+                cond = tw.get('guider_activity_task_complete', task['task_finish_condition'])
+                progress = max(record['exec_progress'], _progress(data, cond))
+                record['exec_progress'] = min(target, progress)
+                if progress >= target:
+                    record['status'] = FINISHED
+            if record['status'] >= FINISHED:
+                record['exec_progress'] = target
+            statuses.append(record['status'])
+        if green['received'].get(tab['reward_id']) or number in green['all_finished_stages']:
+            stage['stage_status'] = CLAIMED
+        elif statuses and min(statuses) >= FINISHED and stage['stage_status'] < FINISHED:
+            stage['stage_status'] = FINISHED
+        if (stage['stage_status'] == CLAIMED and statuses and min(statuses) == CLAIMED
+                and number not in green['all_finished_stages']):
+            green['all_finished_stages'].append(number)
+
+
 def green_hand_receive(data, tw, stage_no, task_no, reward_no, *, bound, rng=RANDOM):
-    if reward_no not in GREEN_HAND_REWARDS or reward_no not in tw.rows.get('rewards', {}):
+    tab = tw.rows['guider_activity_tab'].get(stage_no)
+    if not tab:
+        return STAGE_NOT_EXIST, {}
+    if task_no:
+        task = tw.rows['guider_activity_task_data'].get(task_no)
+        if (not task or task['group_task'] != tab['reward_group_task']
+                or task['task_reward'] != reward_no):
+            return GREEN_HAND_NOT_EXIST, {}
+    elif tab['reward_id'] != reward_no:
         return GREEN_HAND_NOT_EXIST, {}
-    received = data.setdefault(GREEN_HAND, {}).setdefault('received', {})
-    if received.get(reward_no):
+    if not _unlocked(data, tab):
+        return STAGE_NOT_FINISHED, {}
+    green = data[GREEN_HAND]
+    if green['received'].get(reward_no):
         return GREEN_HAND_ALREADY, {}
-    level = data.get('base', {}).get('level', 1)
-    items = day_play.roll(tw, reward_no, level, rng)
+    # Compute pending status changes on a copy: a failed grant must leave even
+    # freshly observed progress unchanged until the next refresh.
+    draft = dict(data)
+    draft[GREEN_HAND] = deepcopy(green)
+    refresh_green_hand(draft, tw)
+    stage = draft[GREEN_HAND]['task_stage'][stage_no]
+    if task_no:
+        if stage['task'][task_no]['status'] != FINISHED:
+            return GREEN_HAND_ALREADY, {}
+    elif stage['stage_status'] != FINISHED:
+        return STAGE_NOT_FINISHED, {}
+    items = day_play.roll(tw, reward_no, data['base']['level'], rng)
     if not items:
         raise TableError('rewards', reward_no, reason='missing_reward')
     try:
         day_play.grant(data, tw, items, bound=bound)
     except FieldError:
         return BAG_FULL, {}
-    received[reward_no] = 1
+    data[GREEN_HAND] = draft[GREEN_HAND]
+    data[GREEN_HAND]['received'][reward_no] = 1
+    refresh_green_hand(data, tw)
     return OK, {'stage_no': stage_no, 'task_no': task_no, 'reward_no': reward_no}
