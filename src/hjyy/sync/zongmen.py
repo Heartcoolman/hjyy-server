@@ -56,8 +56,13 @@ ZONGMEN_OBJ = Rule(dict, _STORE, children={
        for name in ('space_idx', 'hostnum', 'seq', 'ts', 'free_modify_name_time')},
     'buildings': _map(_STORE, _BUILDING),
     'stock': _map(_STORE, Rule(int, _STORE)),
-    # Recruitment belongs to no P4-A RPC. Only the level read by the avatar map is declared.
-    'disciples': _map(_STORE, _record(_STORE, 'level')),
+    # P4-A reads only `level`. The other fields belong to recruitment and cultivation and may be
+    # absent from older documents.
+    'disciples': _map(_STORE, Rule(dict, _STORE, children={
+        **_record(_STORE, 'level', 'exp', 'star', 'passive_id').children,
+        'potential': Rule(dict, _STORE, keys=(str,), item=Rule(int, _STORE)),
+        'skills': _map(_STORE, _record(_STORE, 'skill_id', 'level')),
+    })),
 })
 
 ROOTS = {ROOT: ZONGMEN, OBJ: ZONGMEN_OBJ}
