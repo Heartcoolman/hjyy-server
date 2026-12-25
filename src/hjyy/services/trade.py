@@ -8,6 +8,7 @@ Client evidence (TW 63.1.1.79 bytecode)
 - client/gui/controller/shop/peddler_shop/peddler_sell_detail: price steps
   (set_price:536, get_price:630), stall fee on price*count (refresh_cost:633),
   refined gear refused (sell:642).
+- market/market_sell_detail.MarketDetailOptNew.set_price:556 (1..10**10).
 - client/service/sale/*: rpc_<event>(err, data) shapes, favorite deltas.
 - common/errcode: ERR_SALE_* numbers.
 - data/tran_emails 1: sold notice, proceeds are drawn in the stall panel.
@@ -15,7 +16,6 @@ Client evidence (TW 63.1.1.79 bytecode)
 SERVER_DRAFT_POLICY (no table or client evidence, the integrator may change it)
 - Tax is floor(gross * permille / 1000). rate 80 and sp_rate are table values.
 - Market sellers of non black-coin goods receive bank silver at 1:1.
-- Market prices are free within 1..SALE_PRICE_MAX.
 - peddler_items.delay_time is read as seconds.
 - level_condition gates buying as well as listing.
 - Gear with inlaid gems cannot be listed (the client only asks to confirm).
@@ -35,6 +35,7 @@ from hjyy.sync.daily import NORMAL_BAG, supports_bound_items
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN
 from hjyy.sync.gifts import BANK
 from hjyy.sync.live import FieldError
+from hjyy.sync.trade import SALE_ID
 from . import day_play, mail
 from .chat import TariffRejected
 from .movement import movement_delivery
@@ -68,6 +69,8 @@ ERR_PUBLICITY = 150196
 STATE_SALE, STATE_EXPIRED, STATE_PUBLICITY, STATE_DELAY = 0, 1, 2, 5
 ORDER_PRICE_ASC, ORDER_PRICE_DESC, ORDER_UNIT_ASC, ORDER_END_ASC = 0, 1, 2, 3
 SALE_PRICE_MAX = 999_999_999_999
+MARKET_PRICE_MAX = 10_000_000_000
+_OMITTED = object()
 PAGE, PAGE_MAX, QUERY_MAX = 8, 50, 100
 
 # Notice wording for {price}. The templates themselves are tran_emails rows.
@@ -113,9 +116,9 @@ def is_int(value, low=0, high=SALE_PRICE_MAX):
 
 
 def text_id(value):
-    if isinstance(value, bytes):
-        value = value.decode('ascii', 'replace')
-    return value if type(value) is str else ''
+    if type(value) is bytes and value.isascii():
+        value = value.decode('ascii')
+    return value if type(value) is str and SALE_ID.fullmatch(value) else ''
 
 
 # ---------------------------------------------------------------- rules
@@ -172,7 +175,8 @@ def peddler_prices(tw, no):
 
 
 def check_price(tw, kind, no, price):
-    if not is_int(price, 1) or (kind is PEDDLER and price not in peddler_prices(tw, no)):
+    if (not is_int(price, 1, MARKET_PRICE_MAX if kind is MARKET else SALE_PRICE_MAX)
+            or kind is PEDDLER and price not in peddler_prices(tw, no)):
         raise Refused(ERR_PRICE)
 
 
@@ -200,6 +204,8 @@ def money(state, money_type):
 
 
 def credit(state, money_type, amount):
+    if not 0 <= money(state, money_type) + amount < 1 << 63:
+        raise Refused(ERR_NO_EARNING)
     if money_type == TYPE_BANK_SILVER:
         if BANK not in state:
             raise Refused(ERR_NO_EARNING)
@@ -252,7 +258,7 @@ def take_from_bag(state, tw, kind, stuff_id, count):
     if item['No'] not in tw.rows[kind.items] or item.get('bind'):
         raise Refused(kind.cannot_sell)
     if bag_kind == 'equip':
-        if item.get('purify_level', 0) > 0:
+        if item.get('refine_info') or item.get('refine_info_new'):
             raise Refused(ERR_REFINED)
         if item.get('diamond_info'):
             raise Refused(kind.cannot_sell)
@@ -510,20 +516,28 @@ class Call:
             raise Refused(ERR_SALE_SID)
         return listing
 
-    async def sell(self, stuff_id, count, price, paras=None):
+    async def sell(self, stuff_id, count, price, paras=_OMITTED):
         stuff_id = text_id(stuff_id)
         if not is_int(count, 1, 1_000_000):
             raise Refused(ERR_COUNT)
         if not is_int(price, 1):
             raise Refused(ERR_PRICE)
-        if paras is not None and type(paras) is not dict:
+        # SaleServiceBase.sell:74 sends {} or {'up_all': 1}. Also accept
+        # the direct 0/1 form. This offline table serves only the local world.
+        if paras is _OMITTED:
+            up_all = 0
+        elif type(paras) is dict and paras.keys() <= {'up_all'}:
+            up_all = paras.get('up_all', 0)
+        else:
+            up_all = paras
+        if not is_int(up_all, 0, 1):
             raise Refused(ERR_SEARCH_PARAM)
         kind, tw, now = self.kind, self.tw, clock()
         limit = setting(tw, kind)['sale_limit']
         record = dict(
             sale_id=uuid4().hex[:24], module=kind.name, seller=self.owner,
             seller_name=self.session.char.nickname, count=count, wc=count, price=price, money=0,
-            up_all=int(bool(paras and paras.get('up_all'))), ts=now, heat=0, last_deal_ts=0)
+            up_all=up_all, ts=now, heat=0, last_deal_ts=0)
 
         def escrow(state):
             self.require_level(state)
@@ -545,7 +559,8 @@ class Call:
     async def _buy(self, picks):
         """Buy [(listing, amount)] in one transaction: all of it or nothing."""
         kind, tw, now = self.kind, self.tw, clock()
-        limit = setting(tw, kind)['sale_limit']
+        limits = setting(tw, kind)
+        limit = limits.get('history_num', limits['sale_limit'])
         total = sum(listing['price'] * amount for listing, amount in picks)
         bound = bound_supported(self.player)
 
@@ -560,8 +575,9 @@ class Call:
                 no, price = listing['stuff_no'], listing['price']
                 gross = price * amount
                 income = gross - tax(tw, kind, no, gross)
-                if not store.take(db, kind.name, listing['sale_id'], amount, price, listing['ts'],
-                                  income, now):
+                if (sale_state(tw, kind, listing, clock()) != STATE_SALE
+                        or not store.take(db, kind.name, listing['sale_id'], entity, amount,
+                                          price, listing['ts'], income, now)):
                     raise Refused(ERR_BUY_FAILED)
                 store.add_history(db, entity, kind.name, 'buy',
                                   self.record(no, amount, price, gross, kind.cost, now), limit)
@@ -574,16 +590,24 @@ class Call:
         self.others.update(listing['seller'] for listing, _ in picks)
         return total
 
-    async def buy(self, pid, sale_id, count, price, no, hostnum=None):
+    async def buy(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
+        if hostnum is not _OMITTED and (not is_int(hostnum, 1)
+                                        or hostnum != self.session.app.config.server_id):
+            raise Refused(ERR_SEARCH_PARAM)
+        if not is_int(no, 1):
+            raise Refused(ERR_SALE_SID)
         listing = await self.read(store.listing, self.kind.name, text_id(sale_id))
         if listing is None or listing['stuff_no'] != no:
             raise Refused(ERR_SALE_SID)
         if listing['seller'] == self.owner:
             raise Refused(ERR_SELF)
-        wire = self.session.app.codec.wire(listing['seller'])
-        if text_id(pid) != text_id(wire) and pid != wire:
+        try:
+            seller = self.session.app.codec.parse(pid)
+        except ValueError:
+            raise Refused(ERR_SALE_SID) from None
+        if seller != listing['seller']:
             raise Refused(ERR_SALE_SID)
-        if price != listing['price']:
+        if not is_int(price, 1) or price != listing['price']:
             raise Refused(ERR_BUY_FAILED)
         state = sale_state(self.tw, self.kind, listing, clock())
         if state != STATE_SALE:
@@ -603,19 +627,23 @@ class Call:
                                self.owner if exclude_self else None)
         return [row for row in rows if sale_state(self.tw, kind, row, now) == wanted]
 
-    async def multi_buy(self, no, count, price):
-        if no not in self.tw.rows[self.kind.items]:
+    async def _cheapest(self, no, count, price=SALE_PRICE_MAX, *, max_rows=None):
+        if not is_int(no, 1) or no not in self.tw.rows[self.kind.items]:
             raise Refused(ERR_SEARCH_NO)
         if not is_int(count, 1, 10_000) or not is_int(price, 1):
             raise Refused(ERR_COUNT)
         rows = await self._on_sale(no, exclude_self=True)
         picks, left = [], count
         for row in sorted(rows, key=lambda row: (row['price'], row['ts'], row['sale_id'])):
-            if row['price'] > price or not left:
+            if row['price'] > price or not left or len(picks) == max_rows:
                 break
             amount = min(left, row['wc'])
             picks.append((row, amount))
             left -= amount
+        return picks, left
+
+    async def multi_buy(self, no, count, price):
+        picks, left = await self._cheapest(no, count, price)
         if not picks:
             raise Refused(ERR_BUY_FAILED)
         total = await self._buy(picks)
@@ -623,14 +651,30 @@ class Call:
 
     async def batch_buy(self, items):
         """One transaction per item, each reporting its own code."""
+        # EquipRepairHandler._try_buy_peddler_items:172 groups four-tuples
+        # by item number. Validate the entire envelope before the first debit.
         keys = ('pid', 'sale_id', 'count', 'price', 'No')
-        if type(items) is not list or not 1 <= len(items) <= QUERY_MAX:
+        orders = []
+        if type(items) is dict and 1 <= len(items) <= QUERY_MAX:
+            for no, rows in items.items():
+                if (not is_int(no, 1) or type(rows) is not list
+                        or not 1 <= len(rows) <= QUERY_MAX - len(orders)):
+                    raise Refused(ERR_SEARCH_PARAM)
+                for row in rows:
+                    if type(row) is not list or len(row) != 4:
+                        raise Refused(ERR_SEARCH_PARAM)
+                    orders.append([*row, no])
+        elif type(items) is list and 1 <= len(items) <= QUERY_MAX:
+            for item in items:
+                if type(item) is dict and item.keys() == set(keys):
+                    item = [item[key] for key in keys]
+                if type(item) is not list or len(item) != len(keys):
+                    raise Refused(ERR_SEARCH_PARAM)
+                orders.append(item)
+        else:
             raise Refused(ERR_SEARCH_PARAM)
         results = []
-        for item in items:
-            args = [item.get(key) for key in keys] if type(item) is dict else item
-            if type(args) is not list or len(args) != len(keys):
-                raise Refused(ERR_SEARCH_PARAM)
+        for args in orders:
             try:
                 results.append({'errcode': OK, **await self.buy(*args)})
             except Refused as exc:
@@ -693,9 +737,9 @@ class Call:
 
     async def find_by_no(self, no, skip=0, limit=PAGE, sort=ORDER_PRICE_ASC, *,
                          publicity=False):
-        if no not in self.tw.rows[self.kind.items]:
+        if not is_int(no, 1) or no not in self.tw.rows[self.kind.items]:
             raise Refused(ERR_SEARCH_NO)
-        if not is_int(skip) or not is_int(limit, 1) or sort not in (0, 1, 2, 3):
+        if not is_int(skip) or not is_int(limit, 1) or not is_int(sort, 0, 3):
             raise Refused(ERR_SEARCH_PARAM)
         rows = await self._on_sale(no, STATE_PUBLICITY if publicity else STATE_SALE)
         rows.sort(key=lambda row: {
@@ -720,6 +764,22 @@ class Call:
                 for no in self._numbers(numbers)}
 
     async def find_by_nos(self, numbers):
+        # EquipRepairHandler:102,117,172 sends {No: required count}. A quote
+        # uses only the units requested and never includes the player's own stock.
+        if type(numbers) is dict:
+            if not 1 <= len(numbers) <= QUERY_MAX:
+                raise Refused(ERR_SEARCH_PARAM)
+            codec = self.session.app.codec
+            sales, lack, remaining = {}, {}, QUERY_MAX
+            for no, count in numbers.items():
+                picks, left = await self._cheapest(no, count, max_rows=remaining)
+                if picks:
+                    sales[no] = [dict(public_entry(codec, row), wc=amount)
+                                 for row, amount in picks]
+                    remaining -= len(picks)
+                if left:
+                    lack[no] = left
+            return {'sales': sales, 'lack': lack}
         result = {}
         for no in self._numbers(numbers):
             if no in self.tw.rows[self.kind.items]:
@@ -751,6 +811,8 @@ class Call:
 
     async def set_favor(self, target, mark):
         """Stalls favour item numbers, the black market favours single listings."""
+        if not is_int(mark, 0, 1):
+            raise Refused(ERR_SEARCH_PARAM)
         limit = setting(self.tw, self.kind)['max_focus']
         saved = await self.read(store.favors, self.owner, self.kind.name)
         if self.kind is PEDDLER:
@@ -758,13 +820,15 @@ class Call:
             if not is_int(no, 1):
                 listing = await self.read(store.listing, self.kind.name, text_id(target))
                 no = listing and listing['stuff_no']
-            if no not in self.tw.rows[self.kind.items]:
+            if not is_int(no, 1) or no not in self.tw.rows[self.kind.items]:
                 raise Refused(ERR_SALE_SID)
             key = str(no)
             delta = ({'_new_favor_add': await self._stock_entry(no)} if mark
                      else {'_favor_rm': no})
         else:
             key = text_id(target)
+            if not key:
+                raise Refused(ERR_SALE_SID)
             entry = await self._favor_entry(key)
             if mark and entry is None:
                 raise Refused(ERR_SALE_SID)

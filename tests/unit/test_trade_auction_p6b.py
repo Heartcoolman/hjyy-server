@@ -306,9 +306,9 @@ class Contract(TradeCase):
             self.assertEqual(evidence.name, name)
             self.assertIn('C2S', evidence.directions, name)
             self.assertLessEqual(method.signatures, set(evidence.sampled_arities), name)
-        # SaleServiceBase formats these names at run time, so static sampling of
-        # the client cannot list them. See the branch report: registry.py needs
-        # to accept them before these routes load with an exported catalog.
+        # Only the names composed by SaleServiceBase lack static samples.
+        self.assertEqual({name: ROUTES[name].signatures for name in dynamic},
+                         sync.SALE_SIGNATURES)
         suffixes = ('buy', 'multi_buy', 'sell', 'unsell', 'resell', 'find_by_no',
                     'find_nos_info', 'get_favors', 'set_favor', 'draw_money')
         self.assertEqual(dynamic, {f'{module}_{suffix}' for module in ('peddler', 'market')
@@ -340,6 +340,71 @@ class Contract(TradeCase):
 
 
 class Stalls(TradeCase):
+    async def test_dynamic_parameters_cannot_bypass_table_or_identity_checks(self):
+        seller, buyer = await self.player(), await self.player(silver=10 ** 6)
+        key = await self.give(seller, STUFF)
+        for invalid in (None, [], {'up_all': -1}, {'up_all': 2}, {'other': 1}, 0.5):
+            await self.err(trade.ERR_SEARCH_PARAM, seller, 'peddler_sell', key, 1, 198000, invalid)
+        self.assertEqual((self.base(seller)['gold'], self.count(seller, STUFF)), (10 ** 6, 1))
+        sale = (await self.ok(seller, 'peddler_sell', key, 1, 198000, {'up_all': 1}))['ID']
+        self.assertEqual(self.stall(seller)[sale]['up_all'], 1)
+        self.now += 61
+        order = [self.wire(seller), sale, 1, 198000, STUFF]
+        for invalid in (None, '1', HOST + 1, [], -1):
+            await self.err(trade.ERR_SEARCH_PARAM, buyer, 'peddler_buy', *order, invalid)
+        for key, value, code in ((0, [], trade.ERR_SALE_SID), (1, {}, trade.ERR_SALE_SID),
+                                 (2, 1.0, trade.ERR_COUNT), (3, 198000.0, trade.ERR_BUY_FAILED),
+                                 (4, float(STUFF), trade.ERR_SALE_SID)):
+            bad = list(order)
+            bad[key] = value
+            await self.err(code, buyer, 'peddler_buy', *bad)
+        for kind, number in (('market', BLACK_GOODS), ('peddler', STUFF)):
+            await self.err(trade.ERR_SEARCH_NO, buyer, kind + '_find_by_no', [])
+            await self.err(trade.ERR_SEARCH_NO, buyer, kind + '_multi_buy', {}, 1, 1)
+            await self.err(trade.ERR_SEARCH_PARAM, buyer, kind + '_find_by_no', number, 0, 1, 1.0)
+            await self.err(trade.ERR_SEARCH_PARAM, buyer, kind + '_set_favor', sale, 2)
+        self.assertEqual((self.base(buyer)['silver'], self.count(buyer, STUFF)), (10 ** 6, 0))
+        await self.ok(buyer, 'peddler_buy', *order, HOST)
+        self.assertEqual((self.base(buyer)['silver'], self.count(buyer, STUFF)), (802000, 1))
+
+    async def test_repair_batch_order_shape_and_invalid_tail(self):
+        seller, buyer = await self.player(), await self.player(silver=10 ** 6)
+        sale = await self.list_stuff(seller, 2)
+        self.now += 61
+        quote = await self.ok(buyer, 'peddler_find_by_nos', {STUFF: 1})
+        [item] = quote['sales'][STUFF]
+        row = [item['pid'], item['ID'], item['wc'], item['price']]
+        self.assertEqual(row, [self.wire(seller), sale, 1, 198000])
+        self.assertEqual(quote['lack'], {})
+        self.assertEqual((await self.ok(buyer, 'peddler_find_by_nos', {STUFF: 3}))['lack'],
+                         {STUFF: 1})
+        self.assertEqual(await self.ok(seller, 'peddler_find_by_nos', {STUFF: 1}),
+                         {'sales': {}, 'lack': {STUFF: 1}})
+        await self.err(trade.ERR_SEARCH_PARAM, buyer, 'peddler_batch_buy', {STUFF: [row, []]})
+        await self.err(trade.ERR_SEARCH_PARAM, buyer, 'peddler_batch_buy', [[*row, STUFF], []])
+        self.assertEqual((self.base(buyer)['silver'], self.count(buyer, STUFF)), (10 ** 6, 0))
+        got = await self.ok(seller, 'peddler_batch_buy', {STUFF: [row]})
+        self.assertEqual(got['results'][0]['errcode'], trade.ERR_SELF)
+        await self.err(trade.ERR_BUY_FAILED, seller, 'peddler_multi_buy', STUFF, 1, 198000)
+        got = await self.ok(buyer, 'peddler_batch_buy', {STUFF: [row, row]})
+        self.assertEqual([r['errcode'] for r in got['results']], [0, 0])
+        self.assertEqual(self.count(buyer, STUFF), 2)
+        self.assertEqual(await self.query('SELECT wc, money FROM trade_listings'), [(0, 364320)])
+
+    async def test_rollback_after_take_restores_both_sides_and_history(self):
+        seller, buyer = await self.player(), await self.player(silver=10 ** 6)
+        sale = await self.list_stuff(seller, 1)
+        self.now += 61
+        # Interruption after conditional UPDATE and history, before COMMIT.
+        with mock.patch.object(trade, 'queue_sold_notice', side_effect=trade.Refused(
+                trade.ERR_BUY_FAILED)):
+            self.assertEqual((await self.buy(buyer, seller, sale, 1))[0], trade.ERR_BUY_FAILED)
+        self.assertEqual(await self.query('SELECT wc, money FROM trade_listings'), [(1, 0)])
+        self.assertEqual(await self.query('SELECT * FROM trade_history'), [])
+        buyer = await self.relogin(buyer)
+        self.assertEqual((self.base(buyer)['silver'], self.count(buyer, STUFF)), (10 ** 6, 0))
+        self.assertEqual((await self.buy(buyer, seller, sale, 1))[0], 0)
+
     async def test_list_wait_buy_and_draw_the_taxed_proceeds(self):
         seller, buyer = await self.player(), await self.player(silver=2_000_000)
         key = await self.give(seller, STUFF, 10)
@@ -555,6 +620,14 @@ class Stalls(TradeCase):
 
 
 class Market(TradeCase):
+    async def test_market_price_limit_applies_to_listing_and_repricing(self):
+        seller = await self.player()
+        key = await self.give(seller, BLACK_GOODS)
+        await self.err(trade.ERR_PRICE, seller, 'market_sell', key, 1, 10 ** 10 + 1)
+        sale = (await self.ok(seller, 'market_sell', key, 1, 10 ** 10, 0))['ID']
+        await self.err(trade.ERR_PRICE, seller, 'market_resell', sale, 10 ** 10 + 1)
+        self.assertEqual(await self.query('SELECT price FROM trade_listings'), [(10 ** 10,)])
+
     async def test_publicity_then_sale_for_black_coin_into_the_bank(self):
         seller, buyer = await self.player(), await self.player(black_coin=10000)
         sale_id = await self.list_stuff(seller, 5, 1000, BLACK_GOODS, 'market')
@@ -633,6 +706,51 @@ class Auctions(TradeCase):
             self.assertEqual([row['id'] for row in data['auctions']], [lot_id], name)
         await self.ok(watcher, 'auction_cancel_attention', lot_id)
         await self.err(auction.ATTENTION_HAS_NOT, watcher, 'auction_cancel_sale_attention', lot_id)
+
+    async def test_bad_auction_parameters_do_not_move_money_or_stock(self):
+        seller = await self.player()
+        bidder = await self.player(black_coin=20000)
+        key = await self.give(seller, SHARD)
+        await self.err(auction.NO_NOT_ALLOWED, seller, 'auction_sale_sell', key, {}, 1)
+        lot = (await self.ok(seller, 'auction_sale_sell', key, SHARD, 1))['id']
+        await self.err(auction.AUCTION_NOT_IN_TABLE, bidder, 'auction_find_by_no', [], 0, 1, 0, 0)
+        await self.err(auction.INVALID_PRICE, bidder, 'auction_find_by_no', SHARD, 0, 1, 0, {})
+        await self.err(auction.AUCTION_NOT_EXIST, bidder, 'auction_sale_get_all_attentions', [[]])
+        await self.err(auction.AUCTION_NOT_IN_TABLE, bidder, 'auction_bid', lot, 1018.0, 15000, 0, 0)
+        for kind, count in ((0.0, 0), ([], 1), (0, 10 ** 11)):
+            await self.err(auction.INVALID_PRICE, bidder, 'auction_bid', lot, 1018, 15000, kind, count)
+        self.assertEqual(self.base(bidder)['black_coin'], 20000)
+        self.assertEqual(await self.query('SELECT * FROM auction_bids'), [])
+
+    async def test_concurrent_outbids_refund_once_and_full_bag_keeps_winnings(self):
+        seller = await self.player()
+        first, second, third = [await self.player(black_coin=20000) for _ in range(3)]
+        lot = await self.lot(seller)
+        self.assertEqual((await self.bid(first, lot, 15000))[0], 0)
+        with overlapping(auction.Call, store.lot):
+            results = await asyncio.gather(*(self.bid(b, lot, 15750) for b in (second, third)))
+        self.assertEqual(sorted(code for code, _ in results), [0, auction.INVALID_PRICE])
+        winner = second if results[0][0] == 0 else third
+        self.assertEqual(self.base(first)['black_coin'], 20000)
+        self.assertEqual(await self.query('SELECT state FROM auction_bids ORDER BY id'),
+                         [(store.REFUNDED,), (store.HELD,)])
+        self.assertEqual(await self.query(
+            "SELECT claimed FROM trade_parcels WHERE key LIKE 'auction-refund-%'"), [(1,)])
+        size, cap = self.normal_items.limits(STUFF)
+        self.assertIsNone(cap)
+        key = await self.give(winner, STUFF, size * self.normal_items.slots)
+        self.now = await self.end_of(lot)
+        await asyncio.gather(auction.tick(self.world.app), auction.tick(self.world.app))
+        self.assertEqual(self.base(seller)['black_coin'], 14490)
+        self.assertEqual(self.count(winner, 3148026, 1), 0)
+        self.assertEqual(len(await self.db.chat(store.parcels, winner.session.char.id)), 1)
+        await self.edit(winner, lambda s: s['normal_stuffs_data'].pop(key))
+        for _ in range(2):
+            await self.ok(winner, 'auction_sale_try_get_my_hold_auctions')
+        self.assertEqual(self.count(winner, 3148026, 1), 1)
+        self.assertEqual(await self.db.chat(store.parcels, winner.session.char.id), [])
+        self.assertEqual(await self.query('SELECT state FROM auction_bids ORDER BY id'),
+                         [(store.REFUNDED,), (store.WON,)])
 
     async def test_listing_refusals_and_server_limit(self):
         low, seller = await self.player(level=144), await self.player()
