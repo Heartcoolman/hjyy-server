@@ -9,9 +9,25 @@ are views of the SQLite trade tables, so they are owner-only and not persisted
 in the character document. Wiring them is optional for the integrator.
 """
 import re
+from types import MappingProxyType
 
 from .avatar import KEEP, PRIVATE
 from .schema import Rule
+
+# SaleServiceBase:58,66,74,112,177,181,192,209,217,446 builds these names
+# from MODULE_NAME. Keep the reviewed signatures independent of hot-reloaded
+# handlers. find_by_no uses skip/limit/sort keywords in the archived client.
+SALE_SIGNATURES = MappingProxyType({
+    f'{prefix}_{event}': frozenset(shapes)
+    for prefix in ('peddler', 'market')
+    for event, shapes in {
+        'sell': ((3, 0), (4, 0)), 'buy': ((5, 0), (6, 0)),
+        'multi_buy': ((3, 0),), 'unsell': ((1, 0),), 'resell': ((2, 0),),
+        'find_by_no': ((1, 0), (2, 0), (3, 0), (4, 0), (1, 3)),
+        'find_nos_info': ((1, 0),), 'get_favors': ((0, 0),),
+        'set_favor': ((2, 0),), 'draw_money': ((1, 0),),
+    }.items()
+})
 
 SALE_ID = re.compile(r'[0-9a-f]{24}')
 _OWN = PRIVATE | KEEP

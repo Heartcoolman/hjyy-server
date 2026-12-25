@@ -21,7 +21,7 @@ SERVER_DRAFT_POLICY (no table or client evidence)
   to the bag from escrow and only announced by mail.
 - direct_buy_delay and safe_days are not applied.
 - all_server_limit, class_limit and class_limit_block count open lots.
-- The fee is floor(price * fee_rate).
+- The fee is floor(price * fee_rate), and the next bid rounds up add_ratio.
 """
 import time
 from datetime import datetime, timedelta, timezone
@@ -133,6 +133,8 @@ def refund(db, row, bid, now):
 
 def settle(db, tw, lot, now):
     """Close one due lot. Runs inside a transaction; returns who has parcels."""
+    if lot['status'] != store.OPEN or lot['end_time'] > now:
+        return set()
     row = tw.rows['auction_sale_items'].get(lot['stuff_no'])
     held = store.held_bid(db, lot['lot_id'])
     status = store.SOLD if row and held else store.UNSOLD
@@ -153,7 +155,8 @@ def settle(db, tw, lot, now):
     record = {'No': lot['stuff_no'], 'price': lot['price'], 'money_type': lot['money_type'],
               'count': lot['cnt'], 'ts': now}
     winner = held['bidder']
-    store.finish_bid(db, held['id'], store.WON)
+    if not store.finish_bid(db, held['id'], store.WON):
+        raise Refused(AUCTION_HAS_FINISH)
     goods = {no: lot['cnt'] for no in row['related_stuff']}
     mailable = not any(split_bound(no, tw)[1] for no in goods)
     parcel = {'history': {'side': 'buy', 'record': record}, **closed}
@@ -263,6 +266,8 @@ class Call:
 
     async def sell(self, stuff_id, stuff_no, count):
         tw, now = self.tw, clock()
+        if not trade.is_int(stuff_no, 1):
+            raise Refused(NO_NOT_ALLOWED)
         row = tw.rows['auction_sale_items'].get(stuff_no)
         if row is None:
             raise Refused(NO_NOT_ALLOWED)
@@ -285,7 +290,8 @@ class Call:
             item = bag.get(stuff_id)
             if not isinstance(item, dict) or item['No'] != stuff_no:
                 raise Refused(SELL_NO_STUFF)
-            if item.get('bind'):
+            if (item.get('bind') or stuff_id in state.get(trade.WORN, {})
+                    or stuff_id in state.get(trade.TASK_BAG, {})):
                 raise Refused(CANNOT_SELL)
             if item['wrap_count'] < count:
                 raise Refused(COUNT_NOT_ENOUGH)
@@ -340,14 +346,16 @@ class Call:
         return (await self.entries([await self.one(lot_id)]))[0]
 
     async def attentions(self, ids):
-        if type(ids) is not list or len(ids) > trade.QUERY_MAX:
+        if (type(ids) is not list or len(ids) > trade.QUERY_MAX
+                or not all(map(trade.text_id, ids))):
             raise Refused(AUCTION_NOT_EXIST)
         return {'auctions': await self.entries(await self.attended(ids))}
 
     async def find(self, stuff_no, skip, limit, sort, ends):
-        if stuff_no not in self.tw.rows['auction_sale_items']:
+        if not trade.is_int(stuff_no, 1) or stuff_no not in self.tw.rows['auction_sale_items']:
             raise Refused(AUCTION_NOT_IN_TABLE)
-        if not trade.is_int(skip) or not trade.is_int(limit, 1) or sort not in (0, 1, 2, 3):
+        if (not trade.is_int(skip) or not trade.is_int(limit, 1)
+                or not trade.is_int(sort, 0, 3) or not trade.is_int(ends)):
             raise Refused(INVALID_PRICE)
         now = clock()
         lots = await self.read(lambda db: store.open_lots(db, now, stuff_no=stuff_no))
@@ -374,14 +382,15 @@ class Call:
         row = tw.rows['auction_sale_items'].get(lot['stuff_no'])
         if row is None:
             raise Refused(AUCTION_NOT_IN_TABLE)
-        if serial_id != lot['serial_id']:
+        if not trade.is_int(serial_id, 1) or serial_id != lot['serial_id']:
             raise Refused(AUCTION_NOT_IN_TABLE)
         if lot['seller'] == self.owner:
             raise Refused(OWN_LOT)
         if lot['bidder'] == self.owner:
             raise Refused(AUCTION_ALREADY_MAX)
         money_type = lot['money_type']
-        if not trade.is_int(price) or not trade.is_int(replaced_count):
+        if (not trade.is_int(price) or not trade.is_int(replaced_count)
+                or not trade.is_int(replaced_type, -1, trade.TYPE_GOLD)):
             raise Refused(INVALID_PRICE)
         paid = []
         if replaced_count:
@@ -389,6 +398,8 @@ class Call:
                 raise Refused(AUCTION_NOT_EXCHANGE)
             paid.append([replaced_type, replaced_count])
         total = price + replaced_count * YUANBAO_TO_SILVER_BILL
+        if not trade.is_int(total, 1):
+            raise Refused(INVALID_PRICE)
         direct = row.get('direct_buy_price')
         buy_now = bool(direct) and total >= direct
         if buy_now:
@@ -421,6 +432,8 @@ class Call:
                 del ids[:-100]
 
         def place(db, entity, _saved):
+            if clock() >= lot['end_time']:
+                raise Refused(TIME_END)
             held = store.held_bid(db, lot['lot_id'])
             if not store.outbid(db, lot['lot_id'], lot['price'], lot['bidder'], price=total,
                                 bidder=entity, bidder_name=name, paid=paid, end_time=ends,
@@ -428,7 +441,9 @@ class Call:
                 current = store.lot(db, lot['lot_id'])
                 live = current['status'] == store.OPEN and current['end_time'] > now
                 raise Refused(INVALID_PRICE if live else AUCTION_HAS_FINISH)
-            if held and store.finish_bid(db, held['id'], store.REFUNDED):
+            if held:
+                if not store.finish_bid(db, held['id'], store.REFUNDED):
+                    raise Refused(AUCTION_HAS_FINISH)
                 refund(db, row, held, now)
             store.add_bid(db, lot['lot_id'], entity, name, total, paid, now)
             if buy_now:
@@ -481,8 +496,15 @@ class Call:
         ids = self.saved('sale_attention_ids')
         return {'auctions': await self.entries(await self.attended(ids))}
 
-    async def refresh_history_bid(self, _page=0):
+    async def refresh_history_bid(self, auction_id):
+        # AuctionService.force_to_refresh_if_auction_bid:757 passes a lot ID.
+        # Keep the numeric refresh request used by older offline callers.
         ids = self.saved('history_bid')
+        if not trade.is_int(auction_id):
+            lot_id = trade.text_id(auction_id)
+            if not lot_id:
+                raise Refused(AUCTION_NOT_EXIST)
+            ids = [lot_id] if lot_id in ids else []
         return {'auctions': await self.entries(await self.attended(ids))}
 
 

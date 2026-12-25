@@ -6,7 +6,7 @@ transaction (commit_properties extra_commit). Nothing here begins or commits
 unless it is wrapped in `immediate`. Conditional updates make double purchase,
 double refund and double claim impossible: the loser sees rowcount 0.
 
-The schema is created on demand here, the branch does not add a migration.
+SCHEMA also supports isolated tests without the shared migration runner.
 """
 import json
 
@@ -140,11 +140,12 @@ def stuff_listings(db, module, stuff_no, ts_after, ts_until, seller=None):
     return _rows(db, LISTING_COLUMNS, 'trade_listings', where, args)
 
 
-def take(db, module, sale_id, amount, price, listed_ts, income, now):
+def take(db, module, sale_id, buyer, amount, price, listed_ts, income, now):
     """Sell `amount` units only if stock, price and listing time are unchanged."""
     return _changed(db, 'UPDATE trade_listings SET wc=wc-?, money=money+?, heat=heat+1, '
-                        'last_deal_ts=? WHERE module=? AND sale_id=? AND wc>=? AND price=? AND ts=?',
-                    (amount, income, now, module, sale_id, amount, price, listed_ts))
+                        'last_deal_ts=? WHERE module=? AND sale_id=? AND seller!=? '
+                        'AND wc>=? AND price=? AND ts=?',
+                    (amount, income, now, module, sale_id, buyer, amount, price, listed_ts))
 
 
 def claim_money(db, sale_id, seller, amount):
@@ -238,9 +239,9 @@ def outbid(db, lot_id, previous_price, previous_bidder, *, price, bidder, bidder
     """Replace the highest bid only if nobody else moved it since it was read."""
     return _changed(db, 'UPDATE auction_lots SET price=?, bidder=?, bidder_name=?, paid=?, '
                         'end_time=?, extend_total=? WHERE lot_id=? AND status=? AND price=? '
-                        'AND bidder IS ? AND end_time>?',
+                        'AND bidder IS ? AND end_time>? AND seller!=?',
                     (price, bidder, bidder_name, pack(paid), end_time, extend_total, lot_id, OPEN,
-                     previous_price, previous_bidder, now))
+                     previous_price, previous_bidder, now, bidder))
 
 
 def close_lot(db, lot_id, status, price, bidder):
