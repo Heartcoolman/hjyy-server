@@ -19,6 +19,12 @@
   unfinished saved record is resumed mid-section; skipped steps must already
   have reported a begin here. This never marks a section finished or grants
   a task.
+* Scene changes can deliver reentrant or out-of-order reports: a late end
+  replay for a begun step, a begin whose active cursor belongs to a stale or
+  other section during an implicit resume, or a mid-section report that
+  arrives before any record exists. Those are idempotent no-writes (no Bag
+  mutation, no new completion) instead of rejections; malformed ranges,
+  first-step/finish without a start and unreported forward gaps stay refused.
 * imp_guide.py:11 receives guide_finish_back(Int). Local ordering sends
   this after the owner update. Confirm it on the Android client.
 """
@@ -174,6 +180,15 @@ def _begin(state, no, now):
     bag['count'] += 1
 
 
+def _live_active(progress, bag):
+    """Ignore a cursor whose record is gone or already finished."""
+    active = progress.active
+    if active is None:
+        return None
+    item = next((v for v in _records(bag) if v['No'] == active[0]), None)
+    return active if item is not None and not item['is_finished'] else None
+
+
 def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapter=False):
     """Apply to detached session and character copies. Return whether the Bag changed."""
     if name not in (START, STEP, FINISH) or len(args) != (3 if name == STEP else 1):
@@ -187,14 +202,17 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
     if item and item['is_finished']:
         # Includes the expected final step(False) after guide_finish.
         return False
+    active = _live_active(progress, bag)
     local_camera = auto_chapter and _local_camera_path(state, tw, scene, section)
     if name == START:
         _eligible(state, tw, scene, section, steps[first], dead, local_camera)
         if local_camera and item is None:
             # There is no camera preference in this protocol. Defer the new
             # record until the matching joystick step arrives in this epoch.
-            if progress.active:
+            if active:
                 raise GuideError('step_busy')
+            if progress.active is not None:
+                progress.active = None
             progress.expected[no] = first
             return False
         if item is None:
@@ -205,7 +223,7 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             progress.resumed.add(no)
         # on_guider_end(err) clears the client's task without sending
         # completion. Switching back to an unfinished section works too.
-        if progress.active and progress.active[0] != no:
+        if active is None or active[0] != no:
             progress.active = None
         progress.expected.setdefault(no, first)
         return item is None
@@ -217,6 +235,13 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             # Mid-section resume after a reconnect: only a begin of a later
             # step, never a finish or a first step.
             implicit = args[1]
+        elif (name == STEP and item is None and no not in progress.expected
+                and not local_camera and type(args[1]) is int and type(args[2]) is int
+                and args[2] in (0, 1) and first < args[1] <= last):
+            # A delayed or skipped mid-section report can arrive before any
+            # record exists (for example during a scene switch). Ignore it
+            # idempotently: no record is created and nothing is finished.
+            return False
         else:
             raise GuideError('not_started')
     expected = progress.expected.get(no, implicit)
@@ -227,8 +252,12 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             raise GuideError('invalid_step')
         begun = progress.begun.get(no)
         if step < expected:
-            if no in progress.resumed and begun and step in begun:
+            if no in progress.resumed and begun and step in begun and start:
                 # Late duplicate for a step that was already begun here.
+                return item is None
+            if (not start and not steps[step].get('end_mark')
+                    and (no in progress.resumed or begun and step in begun)):
+                # Late end replay for a step already passed in this epoch.
                 return item is None
             raise GuideError('invalid_step')
         skip = step > expected
@@ -239,8 +268,12 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             raise GuideError('invalid_step')
         if start:
             _eligible(state, tw, scene, section, steps[step], dead, local_camera)
-            current = progress.active
-            if skip and current and current[0] == no:
+            current = active
+            if implicit is not None:
+                # A reconnect resume replaces any active cursor left behind
+                # by another section during a scene change.
+                current = None
+            elif skip and current and current[0] == no:
                 current = None
             if current not in (None, (no, step)):
                 raise GuideError('step_busy')
@@ -253,12 +286,12 @@ def apply(state, tw, scene, progress, name, args, now, *, dead=False, auto_chapt
             progress.active = (no, step)
             progress.begun.setdefault(no, set()).add(step)
         else:
-            if skip or progress.active != (no, step) or steps[step].get('end_mark'):
+            if skip or active != (no, step) or steps[step].get('end_mark'):
                 raise GuideError('invalid_step_end')
             progress.active = None
             progress.expected[no] += 1
         return item is None
-    if (name != FINISH or progress.active != (no, expected)
+    if (name != FINISH or active != (no, expected)
             or not steps[expected].get('end_mark')):
         raise GuideError('premature_finish')
     if no == JOYSTICK and not any(v['No'] == CAMERA for v in _records(bag)):

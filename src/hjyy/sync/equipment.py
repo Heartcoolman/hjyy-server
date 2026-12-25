@@ -28,6 +28,12 @@ _ITEM = Rule(dict, _FLAGS, children={
         **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},
     }),
     'BASE_ATTR_RATE': Rule(dict, _FLAGS, keys=(str,), item=Rule(float, _FLAGS)),
+    # avatar/equips.Equip: OWN_CLIENT|PERSISTENT roll, PERSISTENT-only rates.
+    'REBUILD_BASE_ATTR': Rule(dict, _FLAGS, children={
+        **{k: Rule(int, _FLAGS) for k in ATTRS},
+        **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},
+    }),
+    'REBUILD_BASE_ATTR_RATE': Rule(dict, KEEP, keys=(str,), item=Rule(float, KEEP)),
 })
 
 

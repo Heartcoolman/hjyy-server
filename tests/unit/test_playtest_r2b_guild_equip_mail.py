@@ -21,7 +21,7 @@ from tests.simulator.protocol import rpc_frame
 # Module imports: their TestCase classes must not be collected a second time here.
 from tests.unit import test_guild_p4c as guild_cases, test_mail_system as mail_cases
 
-C2S = ('rpc_guild_pull_stub_data', 'equip_rebuild', 'rpc_cs_equip')
+C2S = ('rpc_guild_pull_stub_data', 'equip_rebuild', 'equip_rebuild_confirm', 'rpc_cs_equip')
 for _name in (*C2S, 'rpc_cs_equip_back', 'rpc_equip_studio'):
     mail_cases.NAME_BY_INDEX[calculate_rpc_index(_name)] = _name
 
@@ -33,7 +33,7 @@ REBUILD_STUFF, PROTECTOR, REBUILD_GOLD = (310002, 8), (359001, 1), 10000
 
 
 class Routes(unittest.TestCase):
-    def test_three_routes_match_the_client_call_sites(self):
+    def test_routes_match_the_client_call_sites(self):
         catalog = rpc_tool.RpcCatalog.load(rpc_tool.EXPORT / 'rpc_catalog_full.json',
                                            compat=rpc_tool.EXPORT / 'rpc_names_compat.json')
         # Registry rejects duplicate names and signatures without a client call site.
@@ -41,6 +41,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(set(C2S), set(current.modules['imp_equip_guild_r2']))
         self.assertEqual(current.by_name['rpc_guild_pull_stub_data'].signatures, {(0, 2), (0, 3)})
         self.assertEqual(current.by_name['equip_rebuild'].signatures, {(2, 0)})
+        self.assertEqual(current.by_name['equip_rebuild_confirm'].signatures, {(1, 0)})
 
 
 class GuildPull(guild_cases.GuildCase):
@@ -171,10 +172,20 @@ class Equipment(unittest.TestCase):
         self.assertEqual(equip_rebuild.preview(state, self.tw, key.encode(), protect), code)
         self.assertEqual(state, before)
 
-    def test_rebuild_charges_nothing_while_the_item_schema_lacks_the_pending_roll(self):
+    def test_rebuild_stores_the_pending_roll_the_item_schema_declares(self):
         state, key = self.rebuild_state(lambda a, b: a)
+        before = copy.deepcopy(state[BAG][key]['BASE_ATTR'])
         for protect in (False, True):
-            self.refused(state, key, protect, equip_rebuild.CAN_NOT_REBUILD)
+            self.assertEqual(equip_rebuild.preview(state, self.tw, key.encode(), protect), 0)
+            item = state[BAG][key]
+            self.assertEqual(item['BASE_ATTR'], before)
+            self.assertTrue(item['REBUILD_BASE_ATTR'])
+            self.assertTrue(item['REBUILD_BASE_ATTR_RATE'])
+            # The real item schema (not a patched validate) accepts the pending roll.
+            equipment.validate(state, self.tw)
+        self.assertEqual(self.count(state, REBUILD_STUFF[0]), 80 - 2 * REBUILD_STUFF[1])
+        self.assertEqual(self.count(state, PROTECTOR[0]), 4)
+        self.assertEqual(state['base']['gold'], 10 ** 7 - 2 * REBUILD_GOLD)
 
     def test_rebuild_material_and_ownership_errors(self):
         state = self.fresh()

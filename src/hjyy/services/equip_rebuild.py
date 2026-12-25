@@ -14,9 +14,10 @@ Client evidence:
 SERVER_DRAFT_POLICY: the roll distribution (uniform, as Equip.init_base_attr) and keeping
 power/refine/diamonds/stage across 传世 are server rules the client does not show.
 
-The item schema (sync/equipment.py) and equipment.validate do not yet declare
-REBUILD_BASE_ATTR(_RATE). Until both do, ``preview`` answers EQUIP_CAN_NOT_REBUILD and
-consumes nothing. ``saved_fields`` is the hook validate needs.
+The item schema (sync/equipment.py) declares REBUILD_BASE_ATTR(_RATE) with the
+TW flags, and equipment.validate accepts them through ``saved_fields``. A
+preview stores the pending roll without touching BASE_ATTR; confirm replaces
+BASE_ATTR(_RATE) with it, clears both pending fields and charges nothing more.
 """
 from bisect import bisect_right
 import math

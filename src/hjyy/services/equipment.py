@@ -116,6 +116,9 @@ def validate(state, tw):
             expected.update(equip_upgrade.saved_fields(item, tw, row))
             expected.update(equip_refine.saved_fields(item, tw, row))
             expected.update(equip_gems.saved_fields(item, tw, row, state))
+            # Lazy: equip_rebuild imports equipment for its shared attribute helpers.
+            from . import equip_rebuild
+            expected.update(equip_rebuild.saved_fields(item, tw, row))
             # Equip.set_bind:185 leaves bind_type==1 gear unbound until a bound
             # source/material marks it; set_bind never unbinds a bound item.
             _require(type(item.get('bind')) is int and item['bind'] in (0, 1), 'invalid_bind')
