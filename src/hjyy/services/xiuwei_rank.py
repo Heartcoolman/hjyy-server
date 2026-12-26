@@ -1,4 +1,4 @@
-"""Local xiuwei boards: wei_total and wei_school1..10. server-only draft.
+"""Local xiuwei, level, wealth, achievement and duel boards. server-only draft.
 
 Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
 - gameplay_opening_rule[32]: button_id 'rank', level 45. Below it a character
@@ -23,6 +23,12 @@ Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
 - rpc_get_rank_idx(rank_name, rank_key, rank_index) and the GET_RANK_BY_KEY
   branch use a 0-based index and -1 when the key is not listed.
 - rank_main._rank_get_server_max_level_back reads data.get('level', 1).
+- rank_data[6/8/9/22/35], list_data_helper.py:171,182,231,326,352.
+  exp shows score minus rebirth_level, currency and achievement are numbers,
+  both duels read score[0]. Fair duel reads ud.nickname and ud.map_level.
+  self_data_helper.py:151,180,297,513 adds bank principal to silver and
+  treats last_finish_time == 0 as unplayed. rank_service._get_rank_pid:222
+  resolves fair duel by battle team ID, not by each roster slot.
 
 Server policy, not archive rules: equal scores keep avatars.rowid (creation)
 order so pages are repeatable. That order settles no reward. Gaps kept
@@ -31,6 +37,7 @@ shows 暫無). The meaning of rank_get_server_max_level is not in the archive;
 this draft reports the highest committed level on this server.
 """
 from dataclasses import dataclass
+import re
 
 from .level_cap import cap_level
 from .tables import TableError, positive
@@ -58,6 +65,8 @@ class Board:
     name: str
     school: int | None
     limit: int
+    metric: str = 'xiuwei'
+    levels: tuple = (1, 129)
 
 
 def boards(tw):
@@ -86,7 +95,7 @@ def boards(tw):
 
 
 def known_board(tw, name):
-    """Other TW boards declared by rank_name_to_config are not served here."""
+    """Declared board, including retired and cross-server groups."""
     if type(name) is not str:
         return False
     row = tw.rows['rank_name_to_config'].get(name)
@@ -105,22 +114,104 @@ def _eligible(row, gate, level_cap):
     return row['forbid'] == 0 and cap_level(row['level'], level_cap) >= gate
 
 
+def _board(tw, name):
+    if not known_board(tw, name):
+        raise Rejected('unknown_board')
+    conf = tw.get('rank_name_to_config', name)
+    number = conf.get('rank_no')
+    if number == RANK_NO:
+        return boards(tw)[name]
+    if (number not in (6, 8, 9, 22, 35) or conf.get('hostnum_type') != 0
+            or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
+        raise Rejected('unknown_board')
+    group = tw.get('rank_data', number)
+    tags = group.get('real_sub_tag', (group['real_tag'],))
+    offset = conf.get('offset', 0)
+    limit = conf.get('PE_limit_num')
+    if (not positive(limit) or limit > group['num'] or offset not in range(len(tags))
+            or tags[offset] != name or conf['real_tag'] != group['real_tag']):
+        raise TableError('rank_name_to_config', reason='local_board_contract')
+    if number == 9:
+        if name.startswith('lunjian_school_'):
+            school = int(name.removeprefix('lunjian_school_'))
+            if school in tw.rows['school_show']:
+                return Board(name, school, limit, 'lunjian')
+        else:
+            match = re.fullmatch(r'(\d+)-(\d+)级', group['sub_name'][offset])
+            if match:
+                levels = tuple(map(int, match.groups()))
+                if levels[1] <= 129:
+                    return Board(name, None, limit, 'lunjian', levels)
+    elif name in ('exp', 'gold', 'silver', 'black_coin', 'achievement_point',
+                  'fair_lunjian1v1', 'fair_lunjian3v3'):
+        return Board(name, None, limit, 'level' if name == 'exp' else name)
+    raise Rejected('unknown_board')
+
+
+def _project(tw, board, row, level_cap):
+    if board.metric == 'xiuwei':
+        return row
+    level = cap_level(row['level'], level_cap)
+    metric = board.metric
+    score = level if metric == 'level' else row.get(metric)
+    stage = None
+    pid, nickname = row['pid'], row['nickname']
+    if metric.startswith('fair_lunjian'):
+        stage = row.get('stage_' + metric[-3:])
+        if stage not in tw.rows['fair_lunjian_stage']:
+            score, stage = None, min(tw.rows['fair_lunjian_stage'])
+        if metric == 'fair_lunjian3v3':
+            team = row.get('team')
+            if team:
+                pid, nickname, leader = team
+                # SERVER_DRAFT_POLICY: one leader checkpoint per active team.
+                # A dissolved team's rating never follows a new roster.
+                if row['pid'] != leader or pid != row.get('played_team'):
+                    score = None
+            else:
+                score = None
+    return dict(row, pid=pid, nickname=nickname, level=level, metric=metric,
+                points=score, stage=stage)
+
+
 def standings(tw, rows, name, *, level_cap=None):
     """Committed rows of one board, best first, cut to the table limit."""
-    board = boards(tw).get(name)
-    if board is None:
-        raise Rejected('unknown_board')
+    board = _board(tw, name)
     gate = open_level(tw)
-    listed = [r for r in rows if _eligible(r, gate, level_cap)
-              and (board.school is None or r['school'] == board.school)]
-    listed.sort(key=lambda r: (-r['xiuwei'], r['order']))
+    listed = []
+    for row in rows:
+        if (not _eligible(row, gate, level_cap)
+                or board.school is not None and row['school'] != board.school
+                or not board.levels[0] <= row['level'] <= board.levels[1]):
+            continue
+        item = _project(tw, board, row, level_cap)
+        value = item.get('points', item['xiuwei'])
+        if type(value) is int and value >= 0:
+            listed.append(item)
+    listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
     return listed[:board.limit]
 
 
 def entry(row, host, wire):
     """The only fields another player receives. No rank root, account or position."""
-    return {'pid': wire(row['pid']), 'score': row['xiuwei'], 'ud': {'hostnum': host},
-            'user': {'base': {'nickname': row['nickname']}}}
+    metric = row.get('metric')
+    score = row.get('points', row['xiuwei']) or 0
+    ud, base = {'hostnum': host}, {'nickname': row['nickname']}
+    if metric:
+        base['level'] = row['level']
+        if metric == 'level':
+            ud['rebirth_level'] = 0
+        if metric.startswith('fair_lunjian'):
+            ud.update(nickname=row['nickname'], map_level=row['stage'])
+        if metric == 'lunjian' or metric.startswith('fair_lunjian'):
+            score = [score]
+    return {'pid': wire(row['pid']), 'score': score, 'ud': ud, 'user': {'base': base}}
+
+
+def _own(tw, name, me, listed, host, wire, level_cap):
+    item = _project(tw, _board(tw, name), me, level_cap)
+    position = _index(listed, item['pid'])
+    return position, entry(listed[position] if position >= 0 else item, host, wire)
 
 
 def _requester(tw, rows, pid, level_cap):
@@ -142,9 +233,10 @@ def ranklist(tw, rows, pid, name, page, *, host, wire, level_cap=None):
         raise Rejected('invalid_page')
     listed = standings(tw, rows, name, level_cap=level_cap)
     start = (page - FIRST_PAGE) * PAGE_SIZE
+    position, mine = _own(tw, name, me, listed, host, wire, level_cap)
     data = dict(r=1, rank_name=name, page=page,
                 rank=[entry(r, host, wire) for r in listed[start:start + PAGE_SIZE]],
-                my_rank=_index(listed, pid), my_data=entry(me, host, wire))
+                my_rank=position, my_data=mine)
     return RANKLIST, data
 
 
@@ -153,7 +245,8 @@ def my_data(tw, rows, pid, name, request_id, *, host, wire, level_cap=None):
     if not request_id or len(request_id) > 64:
         raise Rejected('invalid_request_id')
     listed = standings(tw, rows, name, level_cap=level_cap)
-    return MY_DATA, dict(my_rank=_index(listed, pid), my_data=entry(me, host, wire)), request_id
+    position, mine = _own(tw, name, me, listed, host, wire, level_cap)
+    return MY_DATA, dict(my_rank=position, my_data=mine), request_id
 
 
 def rank_index(tw, rows, pid, name, key, *, host, wire, parse, level_cap=None):

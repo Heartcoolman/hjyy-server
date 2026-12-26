@@ -17,6 +17,7 @@ base.max_xiuwei (the historical peak) is never read.
 import json
 
 from hjyy.sync.store import _unpack
+from hjyy.sync.welfare import BANK
 
 
 def _field(document, root, key, default):
@@ -27,23 +28,54 @@ def _field(document, root, key, default):
     return value if type(value) is int else default
 
 
-def committed(db, server_id):
+def _extra(saved):
+    # Read the same STORE checkpoint for all displays. silver_bank_data.interest
+    # is not spendable principal. A blank lunjian root is not a played season.
+    amounts = {key: max(0, _field(saved, 'base', key, 0))
+               for key in ('gold', 'silver', 'black_coin')}
+    amounts['silver'] += max(0, _field(saved, BANK, 'principal', 0))
+    amounts['achievement_point'] = _field(saved, 'achievement', 'achieve_point', 0)
+    if _field(saved, 'lunjian', 'last_finish_time', 0) > 0:
+        amounts['lunjian'] = _field(saved, 'lunjian', 'score', None)
+    pvp = saved.get('p11_pvp', {})
+    if isinstance(pvp, dict):
+        for mode in ('1v1', '3v3'):
+            if _field(pvp, mode, 'games', 0) <= 0:
+                continue
+            amounts['fair_lunjian' + mode] = _field(pvp, mode, 'score', None)
+            amounts['stage_' + mode] = _field(pvp, mode, 'map_level', None)
+        hi, lo = (_field(pvp, '3v3', part, -1) for part in ('team_hi', 'team_lo'))
+        if 0 <= hi < 2**48 and 0 <= lo < 2**48:
+            amounts['played_team'] = hi.to_bytes(6, 'big') + lo.to_bytes(6, 'big')
+    return amounts
+
+
+def committed(db, server_id, name=None):
     """Return active characters of server_id in creation order, as plain dicts."""
     rows = db.execute('''
         SELECT a.rowid AS ord, a.id, a.nickname, a.school, a.level, s.document
         FROM avatars a JOIN sync_state s ON s.entity = a.id
         WHERE a.server_id = ? AND a.remove_ts = 0
         ORDER BY a.rowid''', (server_id,)).fetchall()
+    teams = {}
+    if name == 'fair_lunjian3v3' and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='p11_teams'").fetchone():
+        teams = {pid: (tid, label, leader) for pid, tid, label, leader in db.execute(
+            'SELECT m.pid,t.tid,t.name,t.leader FROM p11_members m '
+            'JOIN p11_teams t ON t.tid=m.tid WHERE m.hostnum=?', (server_id,))}
     result = []
     for ord_, pid, nickname, school, level, document in rows:
         saved = _unpack(json.loads(document)) if document is not None else {}
         score = _field(saved, 'attr', 'XIUWEI', None)
         if score is None or score < 0:
             continue
+        extra = _extra(saved) if name and not name.startswith('wei_') else {}
+        if pid in teams:
+            extra['team'] = teams[pid]
         result.append(dict(
             pid=pid, order=ord_, nickname=nickname,
             school=_field(saved, 'base', 'school', school),
             level=_field(saved, 'base', 'level', level),
             xiuwei=score,
-            forbid=_field(saved, 'rank', 'forbid_rank', 0)))
+            forbid=_field(saved, 'rank', 'forbid_rank', 0), **extra))
     return result
