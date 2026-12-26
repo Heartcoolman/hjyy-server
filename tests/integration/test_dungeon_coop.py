@@ -14,6 +14,7 @@ from hjyy.services.equipment import BAG as EQUIP_BAG
 from hjyy.storage import emails as email_store
 from hjyy.sync.schema import View
 from hjyy.services.task_items import NORMAL_BAG
+from hjyy.services.item_routing import destination
 from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
 from tests.e2e.support import OfflineTest
 
@@ -230,7 +231,9 @@ class DungeonCoop(OfflineTest):
     def _count_item(self, player, no):
         props = player.actor.properties
         total = 0
-        normal = props._state.get(NORMAL_BAG, {})
+        tw = self.world.tw
+        root = destination(tw, no) if no in tw.rows['stuff_items'] else NORMAL_BAG
+        normal = props._state.get(root, {})
         for item in normal.values():
             if isinstance(item, dict) and item.get('No') == no:
                 total += item.get('wrap_count', 0)

@@ -31,7 +31,7 @@ Client contract (TW 63.1.1.79 archive):
   Errors: 143356 NOT_HAS_STUFF_DURING_AUTHENTICATE, 143357 NOT_A_AUTHENTICATE_STUFF.
 - talent_skill: identity_work_talent_skill[skill_id] needs stage_name (stage, total
   talent level) over identity_work_stage_to_talent[stage].id_list and stuff_id
-  (3188044, count) from normal_stuffs_data. Errors HAS_SKILL 143344,
+  (3188044, count) from the routed or legacy bag. Errors HAS_SKILL 143344,
   ERR_TALENT_LEVEL_NOT_ENOUGH 143351, ERR_NOT_ENOUGH_STUFF 143343.
 - clean_read_point: rpc_identity_work_clean_read_point(talent_id_list); clears
   identity_work.red_point entries; always OK (event 7).
@@ -51,7 +51,7 @@ from copy import deepcopy
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import day_play
-from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.services.item_routing import consume_material
 from hjyy.sync import p7_life_craft
 from hjyy.sync.live import FieldError
 
@@ -155,38 +155,6 @@ def _elite_free_index(bag, tw):
     return None
 
 
-def _normal_bag(data):
-    bag = data.get(NORMAL_BAG)
-    return bag if type(bag) is dict else {}
-
-
-def _normal_count(state, number):
-    total = 0
-    for key, item in item_entries(_normal_bag(state)):
-        if type(item) is dict and item.get('No') == number:
-            total += _int_or(item.get('wrap_count'))
-    return total
-
-
-def _consume(data, number, amount):
-    """Remove `amount` of item `number` from normal stacks; bound stacks last."""
-    bag = data.get(NORMAL_BAG)
-    if type(bag) is not dict:
-        return amount == 0
-    stacks = [(key, item) for key, item in item_entries(bag)
-              if type(item) is dict and item.get('No') == number]
-    stacks.sort(key=lambda pair: (-_int_or(pair[1].get('bind')), _int_or(pair[1].get('index'))))
-    for key, item in stacks:
-        if amount <= 0:
-            break
-        take = min(amount, _int_or(item.get('wrap_count')))
-        item['wrap_count'] -= take
-        amount -= take
-        if item['wrap_count'] <= 0:
-            del bag[key]
-    return amount == 0
-
-
 def upgrade_talent(state, tw, talent_id):
     """rpc_identity_work_talent_upgrade -> (err, event, data)."""
     row = _talent_row(tw, talent_id)
@@ -232,15 +200,13 @@ def upgrade_talent(state, tw, talent_id):
     gold = _int_or(_dict(state.get('base')).get('gold'))
     if gold < gold_cost:
         return LACK_GOLD, 0, {}
-    if _normal_count(state, stuff_id) < item_count:
-        return ERR_NOT_ENOUGH_STUFF, 0, {}
     trial = deepcopy(state)
     if gold_cost:
         tbase = trial.get('base')
         if type(tbase) is not dict:
             tbase = trial['base'] = {}
         tbase['gold'] = gold - gold_cost
-    if item_count and not _consume(trial, stuff_id, item_count):
+    if item_count and not consume_material(trial, tw, stuff_id, item_count):
         return ERR_NOT_ENOUGH_STUFF, 0, {}
     troot = p7_life_craft.ensure(trial, IDENTITY_WORK)
     ttalent = troot.get('talent')
@@ -402,10 +368,8 @@ def activate_talent_skill(state, tw, skill_id):
         return ERR_TALENT_LEVEL_NOT_ENOUGH, 0, {}
     stuff = row.get('stuff_id') or (0, 0)
     stuff_no, count = _int_or(stuff[0]), _int_or(stuff[1])
-    if _normal_count(state, stuff_no) < count:
-        return ERR_NOT_ENOUGH_STUFF, 0, {}
     trial = deepcopy(state)
-    if count and not _consume(trial, stuff_no, count):
+    if count and not consume_material(trial, tw, stuff_no, count):
         return ERR_NOT_ENOUGH_STUFF, 0, {}
     troot = p7_life_craft.ensure(trial, IDENTITY_WORK)
     tskills = troot.get('talent_skill')

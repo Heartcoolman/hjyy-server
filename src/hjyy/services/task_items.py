@@ -13,7 +13,8 @@ NORMAL_BAG = 'normal_stuffs_data'
 
 def item_entries(bag):
     """Skip capacity and the derived count present only in a client snapshot."""
-    return ((key, value) for key, value in bag.items() if key not in ('capacity', 'count'))
+    return ((key, value) for key, value in bag.items() if key not in (
+        'capacity', 'count', 'initialized', 'migrate_from_normal_stuffs', 'has_sync_to_homeworld'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +43,7 @@ class _Items:
         row = self.data.get(self.table, number)
         if (not isinstance(row, Mapping) or not positive(row.get('no')) or row['no'] != number
                 # common/container/item.py:47 Item.wrap_limit defaults to one.
-                or not positive(row.get('wraplimit', 1 if self.bag == NORMAL_BAG else None))
+                or not positive(row.get('wraplimit', 1 if self.table == 'stuff_items' else None))
                 or any(k in row and not positive(row[k])
                        for k in ('carry_max_num', 'cycle_max_num'))):
             raise TableError(self.table, number, reason='incomplete_item')
@@ -164,3 +165,14 @@ class NormalItems(_Items):
     bag = NORMAL_BAG
     table = 'stuff_items'
     config = 2
+
+    def grant(self, state, number, amount, *, bind=0):
+        # All generic TW callers (quests, drops, shops, GM and rewards) enter here.
+        from . import item_routing
+        if (type(state) is not dict or not positive(number) or not positive(amount)
+                or type(bind) is not int or bind not in (0, 1)):
+            raise FieldError((self.bag,), 'invalid_grant')
+        if number >= 10_000_000:
+            from .day_play import split_bound
+            number, bind = split_bound(number, self.data)
+        item_routing.grant(self, state, number, amount, bind)

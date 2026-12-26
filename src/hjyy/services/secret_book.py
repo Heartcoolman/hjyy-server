@@ -9,6 +9,8 @@ from copy import deepcopy
 import time
 from uuid import uuid4
 
+from hjyy.sync.live import FieldError
+from .item_routing import is_secret
 from .tables import TableError
 from .task_items import NORMAL_BAG, _Items, item_entries
 
@@ -61,7 +63,7 @@ class SecretBookBag(_Items):
 
     def _template(self, number):
         row = super()._template(number)
-        if row.get('type') != 32 or row.get('subtype') not in (20, 21):
+        if not is_secret(row):
             raise TableError(self.table, number, reason='not_secret_book')
         return row
 
@@ -146,6 +148,63 @@ def _ensure_root(state, tw):
         plan.setdefault(idx, {})
     root.setdefault('dunwu_total_times', 0)
     return root, plan
+
+
+def restore(state, tw):
+    """Repair a validated normal bag on a private login draft, before growth and AOI."""
+    from .stacks import _identity
+    catalog = SecretBookBag.load(tw)
+    trial = {key: deepcopy(state.get(key, {})) for key in (BOOK_ROOT, BAG)}
+    root, plan = _ensure_root(trial, tw)
+    num, _ = _plan_config(tw)
+    if not 1 <= plan['current_plan'] <= num or root['dunwu_total_times'] < 0:
+        raise FieldError((BOOK_ROOT,), 'invalid_plan')
+    catalog.initialize(trial)
+    target = trial[BAG]
+    normal = state[NORMAL_BAG].copy()
+    moving = [(key, item) for key, item in item_entries(normal)
+              if is_secret(tw.get('stuff_items', item['No']))]
+    used = {item['index'] for _, item in item_entries(target)}
+    slots = (n for n in range(1, catalog.max_slots + 1) if n not in used)
+    for key, item in sorted(moving, key=lambda pair: pair[1]['index']):
+        remaining = item['wrap_count']
+        size = catalog.limits(item['No'])[0]
+        for _, existing in sorted(item_entries(target), key=lambda pair: pair[1]['index']):
+            if _identity(existing) != _identity(item):
+                continue
+            moved = min(remaining, size - existing['wrap_count'])
+            existing['wrap_count'] += moved
+            remaining -= moved
+            if not remaining:
+                break
+        if remaining:
+            slot = next(slots, None)
+            if slot is None:
+                raise FieldError((BAG,), 'bag_full')
+            if slot > target['capacity']:
+                # Legacy repair only. stuff_consts.CAP_PER_EXPAND is five slots.
+                target['capacity'] += 5
+            iid = key
+            if iid in target:
+                iid = uuid4().hex[:24]
+                if iid in target or iid in normal:
+                    raise FieldError((BAG,), 'instance_conflict')
+            target[iid] = dict(item, index=slot, wrap_count=remaining)
+        del normal[key]
+    catalog.validate(trial)
+    changed = bool(moving) or any(state.get(key) != value for key, value in trial.items())
+    state.update(trial)
+    state[NORMAL_BAG] = normal
+    return changed
+
+
+def validate_inventory(state, tw):
+    if (BOOK_ROOT not in state or 'secret_book_plan' not in state[BOOK_ROOT]
+            or 'dunwu_total_times' not in state[BOOK_ROOT] or 'capacity' not in state.get(BAG, {})):
+        raise FieldError((BOOK_ROOT,), 'missing')
+    SecretBookBag.load(tw).validate(state)
+    if any(is_secret(tw.get('stuff_items', item['No'])) for _, item in item_entries(state[NORMAL_BAG])):
+        raise FieldError((NORMAL_BAG,), 'wrong_bag')
 
 
 def _deduct_secret_bag(state, bag, number, amount):
@@ -517,7 +576,7 @@ def enhance(state, tw, raw_id):
 def bonuses(state, tw):
     """Return active secret-book contributions without the BOOK_ prefix."""
     root = state.get(BOOK_ROOT)
-    if type(root) is not dict:
+    if type(root) is not dict or not root.keys() - _PLAN_KEYS:
         return {}
     base = state.get('base')
     base = base if type(base) is dict else {}

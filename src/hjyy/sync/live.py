@@ -322,9 +322,9 @@ CATALOG = replace(LIVE, children={
     **phone_cleanup.ROOTS,
     **personal_plans.ROOTS,
     # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
-    'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'diamond_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/stuffs.py:720 ToyStuffs(NormalStuffs) and avatar/story_collect.py.
-    'toy_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'toy_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/secret_book.py (SecretBooks) and avatar/stuffs.py SecretBookStuffs.
     'secret_book': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
                         children={
@@ -348,11 +348,11 @@ CATALOG = replace(LIVE, children={
                             'temp_refine_attr': Rule(list, PRIVATE | KEEP,
                                                      item=Rule(int, PRIVATE | KEEP)),
                         })),
-    'secret_book_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'secret_book_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/__init__.py:503 and avatar/jingmai.py. The initial empty plans
     # must remain exactly empty_plans() (no status or lock-status default).
     'jingmai_data': JINGMAI_DATA,
-    'jingmai_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'jingmai_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     'story_collect': Rule(dict, PRIVATE | KEEP, children={
         'toy_collected': Rule(dict, PRIVATE | KEEP, keys=(int,),
                               item=Rule(int, PRIVATE | KEEP)),

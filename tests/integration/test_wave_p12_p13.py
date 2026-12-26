@@ -16,7 +16,8 @@ from hjyy.services import day_play, life_skills, mall, p10_shenbing as artifact,
 from hjyy.services import p11_battlefield as pvp, p12_festival_rules as rules
 from hjyy.services import p12_pvp_guild_gaps as guild, p13_frozen_fallback as frozen
 from hjyy.services.console import Console
-from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.services.task_items import item_entries
+from hjyy.services.item_routing import destination
 from hjyy.sync.schema import View
 from scripts import festival_client_patch_template as template
 from tests.e2e.support import OfflineTest
@@ -37,7 +38,8 @@ class Live(OfflineTest):
 
     async def grant(self, player, no, count=1):
         await self.edit(player, lambda s: self.world.normal_items.grant(s, no, count))
-        return next(k for k, v in item_entries(self.snapshot(player)[NORMAL_BAG]) if v['No'] == no)
+        return next(k for k, v in item_entries(self.snapshot(player)[destination(self.tw, no)])
+                    if isinstance(v, dict) and v.get('No') == no)
 
     async def test_gm_2018_rotation_hooks_grace_and_stop(self):
         peer, role = await self.new_peer(0, level=109)

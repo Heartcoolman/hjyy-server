@@ -220,7 +220,7 @@ class Purchase:
         require(trade.is_int(count, 1, row['remaining']), COUNT)
         require(positive(price) and price == row['price'], PRICE)
         key = _id(raw, trade.ERR_NO_STUFF)
-        item = state.get(NORMAL_BAG, {}).get(key)
+        item = state.get(trade.destination(self.tw, row['no']), {}).get(key)
         require(item and item['No'] == row['no'] and item.get('ts_sale_lock', 0) <= self.now,
                 trade.ERR_NO_STUFF)
         _purchase_price(state, self.tw, self.kind, item['No'], price, self.cfg)

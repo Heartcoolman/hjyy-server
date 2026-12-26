@@ -15,7 +15,8 @@ import unittest
 from generated import common_pb2 as pb
 from hjyy.entities.avatar_members.registry import Method
 from hjyy.services import zongmen, zongmen_buildings as buildings, zongmen_tasks as tasks
-from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
+from hjyy.services.task_items import NormalItems, item_entries
+from hjyy.sync.zongmen_draw import BAG as SECT_BAG
 from hjyy.services.tw_data import TwData
 from hjyy.storage import zongmen as store
 from hjyy.sync.live import CATALOG, FieldError, validate_live
@@ -49,7 +50,7 @@ def instance_of(state, number):
 
 
 def held(state, stuff):
-    return sum(item['wrap_count'] for _, item in item_entries(state[NORMAL_BAG])
+    return sum(item['wrap_count'] for _, item in item_entries(state[SECT_BAG])
                if item['No'] == stuff)
 
 
@@ -124,8 +125,9 @@ class ZongmenRules(unittest.TestCase):
 
     def test_full_bag_is_refused_before_anything_is_committed(self):
         state = self.character()
-        for index in range(1, state[NORMAL_BAG]['capacity'] + 1):
-            state[NORMAL_BAG][f'{index:024x}'] = {'No': EGG, 'wrap_count': 999, 'index': index}
+        state[SECT_BAG] = {'capacity': self.tw.get('stuff_config', 32)['initial_num']}
+        for index in range(1, state[SECT_BAG]['capacity'] + 1):
+            state[SECT_BAG][f'{index:024x}'] = {'No': EGG, 'wrap_count': self.items.limits(EGG)[0], 'index': index}
         self.refused(None, self.create, state, reason='bag_full')
 
     def test_upgrade_time_cost_and_cancel_refund(self):
@@ -525,16 +527,16 @@ class ZongmenRequests(WorldCase):
         after = self.stored(player, OBJ)['stock']
         self.assertEqual({k: after[k] - stock[k] for k in (3027, 3028, 3029, 3030)},
                          {3027: 5000, 3028: 5000, 3029: 4000, 3030: 5000})
-        self.assertEqual(held({NORMAL_BAG: self.stored(player, NORMAL_BAG)}, EGG), 30)
-        self.assertEqual(held({NORMAL_BAG: self.stored(player, NORMAL_BAG)}, TOKEN), 5)
-        bag = self.stored(player, NORMAL_BAG)
+        self.assertEqual(held({SECT_BAG: self.stored(player, SECT_BAG)}, EGG), 30)
+        self.assertEqual(held({SECT_BAG: self.stored(player, SECT_BAG)}, TOKEN), 5)
+        bag = self.stored(player, SECT_BAG)
         for name, args, reason in ((single, (tid,), 'unknown_task'),
                                    (batch, ([8], 1), 'stale_stage'),
                                    (single, ('ff' * 12,), 'unknown_task')):
             before = self.refusals(name, reason)
             self.assertEqual(await self.request(client, name, *args), [])
             self.assertEqual(self.refusals(name, reason), before + 1, reason)
-        self.assertEqual(self.stored(player, NORMAL_BAG), bag)
+        self.assertEqual(self.stored(player, SECT_BAG), bag)
 
     async def rename(self, client, player):
         calls = dict(await self.request(client, 'rpc_zongmen_change_name', OTHER_NAME, True))

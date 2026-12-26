@@ -42,6 +42,7 @@ from .chat import TariffRejected
 from .movement import movement_delivery
 from .tables import TableError
 from .task_items import BAG as TASK_BAG
+from .item_routing import GRANT_BAGS, destination
 
 # common/consts/money_consts.
 TYPE_DIAMOND, TYPE_BLACK_COIN, TYPE_SILVER, TYPE_GOLD = 0, 1, 2, 3
@@ -222,7 +223,7 @@ def debit(state, money_type, amount, code=None):
 
 
 def grant_items(state, tw, items, bound):
-    """Ordinary items, bound offsets included, into the normal bag. All or nothing."""
+    """Route stackable goods, including bound offsets. All or nothing."""
     try:
         day_play.grant(state, tw, items, bound=bound)
     except FieldError as exc:
@@ -252,7 +253,11 @@ def take_from_bag(state, tw, kind, stuff_id, count):
         raise Refused(kind.cannot_sell)
     bag_kind, bag = 'equip', state.get(EQUIP_BAG, {})
     if not isinstance(bag.get(stuff_id), dict):
-        bag_kind, bag = 'normal', state.get(NORMAL_BAG, {})
+        # Escrow 'normal' denotes a plain template, including routed stack tabs.
+        matches = [root for root in GRANT_BAGS if stuff_id in state.get(root, {})]
+        if len(matches) != 1:
+            raise Refused(ERR_NO_STUFF)
+        bag_kind, bag = 'normal', state[matches[0]]
     item = bag.get(stuff_id)
     if not isinstance(item, dict):
         raise Refused(ERR_NO_STUFF)
@@ -269,6 +274,9 @@ def take_from_bag(state, tw, kind, stuff_id, count):
             raise Refused(ERR_COUNT)
         del bag[stuff_id]
         return bag_kind, {key: value for key, value in item.items() if key != 'index'}
+    if (matches[0] not in (NORMAL_BAG, destination(tw, item['No']))
+            or item.keys() - {'No', 'wrap_count', 'index', 'bind', 'ts_got', 'stuff_add_ts'}):
+        raise Refused(kind.cannot_sell)
     if count > item['wrap_count']:
         raise Refused(ERR_COUNT)
     if count == item['wrap_count']:
@@ -374,7 +382,7 @@ async def claim(world, player):
         claimed.clear()
         for key, payload in pending:
             trial = dict(state)
-            for root in ('base', NORMAL_BAG, EQUIP_BAG, BANK, 'auction'):
+            for root in ('base', *GRANT_BAGS, EQUIP_BAG, BANK, 'auction'):
                 if root in trial:
                     trial[root] = deepcopy(trial[root])
             try:

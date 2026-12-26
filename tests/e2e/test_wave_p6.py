@@ -50,6 +50,7 @@ class WaveP6(WorldCase):
                 for key in P6_ROOTS:
                     data.pop(key, None)
                 data['base'].pop('welfare_reward', None)
+                data[NORMAL_BAG]['a' * 24] = dict(No=3171046, index=1, wrap_count=1)
                 data[MALL] = {'ts_gift_fetch': {1: until}}
                 data[BANK] = dict(principal=1000000, interest=7, principal_jy=2000000,
                                   interest_jy=8, open_jieyuan_fund=True)
@@ -64,7 +65,6 @@ class WaveP6(WorldCase):
 
                 def setup(data):
                     data['base'].update(silver=1000, diamond=1000)
-                    self.world.normal_items.grant(data, 3171046, 1)  # rewards[114108]
                     return b'old-character'
 
                 await self.world.change(player.actor.guid, 'old-character', setup)

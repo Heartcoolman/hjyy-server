@@ -4,7 +4,7 @@ import time
 from hjyy.services import trades
 from hjyy.services.movement import movement_delivery
 from hjyy.services.shop import OK, SHOP, buy, sell
-from hjyy.services.task_items import NORMAL_BAG
+from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -33,14 +33,7 @@ async def trade(session, name, args):
                 for k in ('gold', 'silver'):
                     if k in draft['base']:
                         state['base'][k] = draft['base'][k]
-                old, new = state[NORMAL_BAG], draft[NORMAL_BAG]
-                for key in old.keys() - new.keys():
-                    del old[key]
-                for key, item in new.items():
-                    if key not in old:
-                        old[key] = item
-                    elif key != 'capacity':
-                        old[key]['wrap_count'] = item['wrap_count']
+                apply_stacks(state, draft)
                 if purchase:
                     state[SHOP] = draft[SHOP]
                 return name.encode('ascii')

@@ -336,7 +336,7 @@ def award(state, world, row):
         for no, amount in zip(numbers, counts, strict=True):
             if not positive(no) or not positive(amount):
                 continue
-            if no in tw.rows.get('stuff_items', {}):
+            if no in tw.rows.get('stuff_items', {}) or no in tw.rows.get('bind_items', {}):
                 normal_items.grant(state, no, amount)
             elif no in tw.rows.get('task_stuffs', {}):
                 task_items.grant(state, no, amount)
@@ -392,7 +392,7 @@ def award(state, world, row):
                 no, amount = entry[0], entry[1] if len(entry) > 1 else 1
                 if not positive(no) or not positive(amount):
                     continue
-                if no in tw.rows.get('stuff_items', {}):
+                if no in tw.rows.get('stuff_items', {}) or no in tw.rows.get('bind_items', {}):
                     normal_items.grant(state, no, amount)
                 elif no in tw.rows.get('task_stuffs', {}):
                     _world_task_items(world, tw).grant(state, no, amount)

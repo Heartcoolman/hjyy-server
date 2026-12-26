@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from uuid import uuid4
 
 from hjyy.sync import equipment
-from . import diamonds
+from . import diamonds, item_routing
 from .task_items import BAG as TASK_BAG, NORMAL_BAG, item_entries
 
 # common/consts/story_collect_consts.py.
@@ -88,7 +88,8 @@ def collect(draft, tw, stuff_no):
     new_key = _new_key(draft)
     if new_key is None:
         return ERR_TOY_SYSD_ERROR
-    toys = draft.setdefault(TOYS, {'capacity': toy_cap})
+    root = item_routing.destination(tw, stuff_no, collect=True)
+    toys = draft.setdefault(root, {'capacity': toy_cap})
     toys.setdefault('capacity', toy_cap)
     story = draft.setdefault(STORY, {'toy_collected': {}, 'toy_collect_notify': {}})
     story.setdefault('toy_collected', {})

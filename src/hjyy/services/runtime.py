@@ -20,7 +20,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
-from . import gifts, silver_bank, trade, welfare
+from . import gifts, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
@@ -593,6 +593,7 @@ class World:
                 festival_view = await self.festivals.login_view(char.id)
 
             def restore(data):
+                repaired = False
                 if wardrobe is not None:
                     wardrobe.restore(data)
                 if ordinary is not None:
@@ -602,6 +603,7 @@ class World:
                         if base.setdefault(key, value) != value:
                             raise FieldError(('base', key), 'storage_conflict')
                     ordinary.initialize(data)
+                    repaired = secret_book.restore(data, tw)
                     diamonds.initialize(data)
                     equipment.initialize(data, tw)
                     p9_equip_deep.refresh_view(data, tw)
@@ -681,6 +683,8 @@ class World:
                 self._validate_inventory(data, session)
                 if data['base']['level'] != char.level:
                     raise FieldError(('base', 'level'), 'storage_conflict')
+
+                return repaired
 
             state = await self.app.db.load_properties(char.id, avatar.guid, schema, LIVE_VERSION,
                                                       data, post_restore=restore, migrations=MIGRATIONS)
@@ -1027,6 +1031,7 @@ class World:
             guides.validate(state, self.tw)
             item_settings.validate(state, self.tw)
             self.diamond_items.validate_inventory(state)
+            secret_book.validate_inventory(state, self.tw)
         if BAG in state:
             if self.task_items is None:
                 raise FieldError((BAG,), 'catalog_required')

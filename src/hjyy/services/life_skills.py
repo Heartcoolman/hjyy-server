@@ -57,13 +57,13 @@ SERVER_DRAFT_POLICY (no client/server evidence, draft choices):
   day_play.roll is base.level (min 1).
 - Every failure returns its error code without touching state.
 """
-from collections import Counter
 from collections.abc import Mapping
 from copy import deepcopy
 
 from hjyy.services import day_play
 from hjyy.services.tables import TableError
-from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.services.task_items import NORMAL_BAG
+from hjyy.services.item_routing import consume_material
 from hjyy.sync import p7_life_craft
 from hjyy.sync.equipment import BAG as EQUIP_BAG
 from hjyy.sync.live import FieldError
@@ -150,35 +150,6 @@ def _stuff_initial(tw, number, fallback):
     if isinstance(row, Mapping) and _positive_int(row.get('initial_num')):
         return row['initial_num']
     return fallback
-
-
-def _held(bag, number):
-    bag = _dict(bag)
-    total = 0
-    for key, item in item_entries(bag):
-        if type(item) is dict and item.get('No') == number:
-            total += _int_or(item.get('wrap_count'))
-    return total
-
-
-def _consume_materials(bag, wanted):
-    """Remove {number: count} from stack items, bound stacks last. Mutates `bag`."""
-    for number in sorted(wanted):
-        amount = wanted[number]
-        stacks = [(key, item) for key, item in item_entries(bag)
-                  if type(item) is dict and item.get('No') == number]
-        stacks.sort(key=lambda pair: (-_int_or(pair[1].get('bind')), _int_or(pair[1].get('index'))))
-        for key, item in stacks:
-            if amount <= 0:
-                break
-            take = min(amount, _int_or(item.get('wrap_count')))
-            item['wrap_count'] -= take
-            amount -= take
-            if item['wrap_count'] <= 0:
-                del bag[key]
-        if amount > 0:
-            return False
-    return True
 
 
 def _normalized_skill(entry):
@@ -682,19 +653,10 @@ def free_compose(state, tw, formula_id, materials, *, rng=None):
         return LACK_STUFF, {}
     if sum(supplied.values()) < _int_or(row.get('all_stuff_total_min')):
         return LACK_STUFF, {}
-    bag = _dict(state.get(NORMAL_BAG))
-    held = Counter()
-    for key, item in item_entries(bag):
-        if type(item) is dict and type(item.get('No')) is int and type(item.get('wrap_count')) is int:
-            held[item['No']] += item['wrap_count']
-    if any(held.get(number, 0) < count for number, count in supplied.items()):
-        return LACK_STUFF, {}
     trial = deepcopy(state)
-    bag_t = trial.get(NORMAL_BAG)
-    if type(bag_t) is not dict:
-        bag_t = trial[NORMAL_BAG] = {'capacity': _stuff_initial(tw, 2, 40)}
-    if not _consume_materials(bag_t, supplied):
-        return LACK_STUFF, {}
+    for number, amount in supplied.items():
+        if not consume_material(trial, tw, number, amount):
+            return LACK_STUFF, {}
     rng = day_play.RANDOM if rng is None else rng
     rate = row.get('rate')
     rate = rate if type(rate) in (int, float) else 0

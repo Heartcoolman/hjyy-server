@@ -34,6 +34,7 @@ from . import diamonds as diamond_service, equipment, level_cap
 from .diamonds import DiamondItems
 from .movement import movement_delivery
 from .task_items import NormalItems, TaskItems
+from .item_routing import GRANT_BAGS, destination
 
 # email_consts.py
 TRAN_EMAIL = 1
@@ -200,7 +201,8 @@ def item_kind(tw, number):
                     or number == tw.get('shenbing_misc', 1)['shenbing_tayin_item']):
                 raise MailError('missing rolled artifact data')
             return root
-        return 'normal'
+        root = destination(tw, number)
+        return 'normal' if root == normal.bag else root
     if number in rows.get('task_stuffs', {}):
         task._template(number)
         return 'task'
@@ -547,7 +549,7 @@ def grant_item(state, tw, number, count):
     from . import p10_shenbing as artifact
     kind = item_kind(tw, number)
     no, bind = split_item(tw, number)
-    normal, diamond, task = _bags(tw)
+    normal, _, _ = _bags(tw)
     if kind in artifact.BAG_TYPES.values():
         if kind not in state:
             raise MailError('artifact bag missing')
@@ -569,13 +571,11 @@ def grant_item(state, tw, number, count):
             if bind:
                 state[equipment.BAG][key]['bind'] = 1
     else:
-        bag = {'normal': normal, 'diamond': diamond, 'task': task}[kind]
-        bag.grant(state, no, count, bind=bind)
+        normal.grant(state, no, count, bind=bind)
 
 
 def apply_reward(world, state, reward):
     """Grant every token, experience and item together, or leave state untouched."""
-    from hjyy.sync.p10_shenbing import BAG, DIAMONDS
     tw = world.tw
     cap = level_cap.realm_cap(tw, getattr(getattr(world, 'app', None), 'config', None))
     tmp = copy.deepcopy(state)
@@ -599,8 +599,7 @@ def apply_reward(world, state, reward):
 
     state['base'].clear()
     state['base'].update(base)
-    for root in ('normal_stuffs_data', 'diamond_stuffs_data', 'task_stuffs_data',
-                 equipment.BAG, equipment.WORN, BAG, DIAMONDS, FORMATION):
+    for root in (*GRANT_BAGS, equipment.BAG, equipment.WORN):
         if root in tmp:
             state[root] = tmp[root]
     return state

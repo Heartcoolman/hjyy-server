@@ -471,7 +471,9 @@ class Boxes(ConsumablesHarness):
         self.assertEqual(self.wrap(props, key), 1)
         stacks = {entry['No']: entry['wrap_count'] for _, entry in item_entries(self.bag(props))}
         self.assertEqual(stacks[512003], 4)
-        self.assertEqual(stacks[320023], 1)
+        self.assertNotIn(320023, stacks)
+        books = props.snapshot_root('secret_book_stuffs_data', View.STORE)
+        self.assertEqual([(v['No'], v['wrap_count']) for _, v in item_entries(books)], [(320023, 1)])
         self.assertEqual(props.snapshot_root('base', View.OWNER)['gold'], 10000)
 
         state = self.make_state(1)
@@ -484,7 +486,9 @@ class Boxes(ConsumablesHarness):
         self.assertNotIn(key, self.bag(props))
         stacks = {entry['No']: entry['wrap_count'] for _, entry in item_entries(self.bag(props))}
         self.assertEqual(stacks[512003], 8)
-        self.assertEqual(stacks[320023], 2)
+        self.assertNotIn(320023, stacks)
+        books = props.snapshot_root('secret_book_stuffs_data', View.STORE)
+        self.assertEqual([(v['No'], v['wrap_count']) for _, v in item_entries(books)], [(320023, 2)])
         self.assertEqual(props.snapshot_root('base', View.OWNER)['gold'], 20000)
 
         for no, gold, silver in ((507402, 50000, 1000), (501117, 10000000, 0)):
@@ -537,7 +541,9 @@ class Boxes(ConsumablesHarness):
                          ('rpc_stuff_operation_back', 1, 0, {'No': 505357}))
         self.assertNotIn(key, self.bag(props))
         stacks = {entry['No']: entry['wrap_count'] for _, entry in item_entries(self.bag(props))}
-        self.assertEqual(stacks, {3188059: 1})
+        self.assertFalse(stacks)
+        chef = props.snapshot_root('elite_chef_stuffs_data', View.STORE)
+        self.assertEqual([(v['No'], v['wrap_count']) for _, v in item_entries(chef)], [(3188059, 1)])
 
     async def test_choose_box_rejects_bad_choices_and_ordinary_box_path(self):
         state = self.make_state(1)
@@ -615,7 +621,9 @@ class Boxes(ConsumablesHarness):
                          ('rpc_stuff_operation_back', 1, 0, {'No': 505357}))
         self.assertNotIn(key, self.bag(props))
         stacks = {entry['No']: entry['wrap_count'] for _, entry in item_entries(self.bag(props))}
-        self.assertEqual(stacks[3188058], 1)
+        self.assertNotIn(3188058, stacks)
+        chef = props.snapshot_root('elite_chef_stuffs_data', View.STORE)
+        self.assertEqual([(v['No'], v['wrap_count']) for _, v in item_entries(chef)], [(3188058, 1)])
 
     async def test_consumables_returns_false_for_non_box_items(self):
         state = self.make_state(1)
@@ -655,8 +663,9 @@ class AuditRegressions(ConsumablesHarness):
                 world, player, props, session = self.make_player(state)
                 self.assertEqual(await consumables.use_choose_locked(
                     world, player, key, 2, {0: 2}), stacks.OK)
-                entries = {r['No']: r['wrap_count'] for _, r in item_entries(self.bag(props))}
-                self.assertEqual(entries, {expected: 2})
+                root = 'secret_book_stuffs_data' if expected == 321026 else NORMAL_BAG
+                entries = list(item_entries(props.snapshot_root(root, View.STORE)))
+                self.assertEqual([(v['No'], v['wrap_count'], v['bind']) for _, v in entries], [(expected, 2, 1)])
 
     async def test_real_random_bound_reward_enters_bag(self):
         state = self.make_state()

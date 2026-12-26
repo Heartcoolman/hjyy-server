@@ -498,7 +498,7 @@ class Haoxia(Play):
         await symbol(specials.SUBMIT_DRAW, 'rpc_finish_draw_symbol', 'u', 0)
         await symbol(specials.HUAFU_CONFIRM, 'rpc_confirm_symbol', 1)
         saved = game.state()
-        self.assertEqual((count(saved, row['stuffid']), saved['chivalrous']['xiayi'],
+        self.assertEqual((count(saved, row['stuffid'], DISHES), saved['chivalrous']['xiayi'],
                           saved['haoxia']['symbol']), (1, 100 - row['cost'], {}))
         await symbol(specials.START_DRAW, 'rpc_choose_huafu_hard', 1)
         await symbol(specials.BREAK_DRAW, 'rpc_break_draw_symbol')

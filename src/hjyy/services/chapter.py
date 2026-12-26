@@ -833,7 +833,7 @@ def _grant_event_items(state, world, item, row):
     for ino, qty in zip(npc['get_item_no'], nums):
         if not positive(ino) or not positive(qty):
             continue
-        if ino in tw.rows.get('stuff_items', {}):
+        if ino in tw.rows.get('stuff_items', {}) or ino in tw.rows.get('bind_items', {}):
             (getattr(world, 'normal_items', None) or NormalItems.load(tw)).grant(state, ino, qty)
         elif ino in tw.rows.get('task_stuffs', {}):
             (getattr(world, 'task_items', None) or TaskItems.load(tw)).grant(state, ino, qty)

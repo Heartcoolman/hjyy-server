@@ -1,10 +1,10 @@
 """TW chamber settlement. See docs/tw_chamber.md and docs/tw_diamond_bag.md."""
 from hjyy.sync.live import FieldError
-from . import diamonds
+from . import diamonds, item_routing
 from .shop import INVALID, OK, _day
 from .stacks import ORDINARY
 from .tables import positive
-from .task_items import NORMAL_BAG, item_entries
+from .task_items import item_entries
 
 BOOK = 'chamber_data'
 # avatar/player_base.py:159 and ChamberService:119,145. No local server age curve.
@@ -88,7 +88,8 @@ def _check(state, tw, no, count, price, *, selling=False):
     # stuff_consts.get_type_by_No:540. A stuff_items row alone is not proof
     # that a gem, pet item etc. belongs to the ordinary bag.
     if (not row or row['stuff_no'] != no or row['type_id'] not in tw.rows['chamber_types_name']
-            or not route or route['stuff_no'] != no or not (gem or route['stuff_type'] == ORDINARY)
+            or not route or route['stuff_no'] != no or not (gem or route['stuff_type'] == ORDINARY
+                or route['stuff_type'] == 341 and item_routing.destination(tw, no) in state)
             or not item or item['no'] != no or 'cycle_max_num' in item):
         return MISSING
     return OK if at_market or price == row['price'] else PRICE
@@ -118,12 +119,10 @@ def _buy(state, bag, lines, now):
         cost += price * count
     if state['base'].get('gold', 0) < cost:
         return LACK
-    trial = {root: state[root] for root in (NORMAL_BAG, diamonds.BAG) if root in state}
-    gems = diamonds.DiamondItems.load(tw) if diamonds.BAG in trial else None
+    trial = state.copy()
     try:
         for no, count in goods.items():
-            target = gems if diamonds.is_diamond(tw, no) else bag
-            target.grant(trial, no, count)
+            bag.grant(trial, no, count)
     except FieldError as exc:
         if exc.reason in ('bag_full', 'over_limit'):
             return ADD_FAILED
@@ -143,7 +142,7 @@ def _sell(state, tw, no, count, price):
     balance = state['base'].get('gold', 0) + credit
     if balance >= 2**63:
         return INVALID, dict(No=no)
-    bag = state[diamonds.BAG if diamonds.is_diamond(tw, no) else NORMAL_BAG]
+    bag = state[item_routing.destination(tw, no)]
     stacks = [(key, v) for key, v in item_entries(bag) if v['No'] == no]
     if sum(v['wrap_count'] for _, v in stacks) < count:
         return TOO_FEW, dict(No=no)

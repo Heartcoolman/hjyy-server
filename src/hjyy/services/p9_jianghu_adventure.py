@@ -36,7 +36,7 @@ from . import adventure as legacy, chapter, chapter_rules as rules, day_play, le
 from . import p8_achieve_book, story_engine, p9_jianghu_guide as guide
 from .movement import movement_delivery
 from .tables import TableError, positive, position
-from .task_items import NORMAL_BAG
+from .item_routing import apply_stacks
 
 HAPPENED, FINAL, CONFIRM = 1, 2, 3
 OK, EXPIRED, UNFINISHED, CANNOT_FETCH = 1, 2, 3, 5
@@ -682,7 +682,8 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
             else:
                 tasks.pop(CURRENT, None)
             state[DONE][item['No']] = True
-            for key in ('adventure', JOURNAL, FAVOR, NORMAL_BAG):
+            apply_stacks(state, draft)
+            for key in ('adventure', JOURNAL, FAVOR):
                 if key in draft:
                     state[key] = draft[key]
             for key in ('level', 'exp', 'gold', 'silver'):
