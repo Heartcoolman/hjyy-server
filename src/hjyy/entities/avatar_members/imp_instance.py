@@ -6,6 +6,9 @@ Client evidence:
   apply_enter_space(spaceno, spaceid, cntl_info), rpc_fuben_vote_result(vote_id, result),
   apply_exit_from_team_dungeon(), apply_back_to_fuben_space(space_id),
   rpc_roll_vote_result(vote_id, vote_type), instance_team_get_teammate_boss_reward_num().
+- TaskService.jump_out_from_dungeon:1647 exits and disbands membership, :1651
+  temporarily leaves via apply_quit_space(). InstanceService:63 removes a
+  saved quest by scene, :383 chooses the team's normal reward mode.
 - apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
 from hjyy.services import coach
@@ -36,7 +39,7 @@ async def handle(session, name, args):
             await solo.enter_space(session, spaceno)
         else:
             await manager.apply_enter(session, spaceno, spaceid, cntl_info)
-    elif name == 'apply_exit_space':
+    elif name in ('apply_exit_space', 'apply_quit_space'):
         # common_leave_wanfa.confirm_leave_dungeon:209 calls without arguments.
         if not await world.piaomiaolu.exit_player(session):
             player = world.players.get(session.entity.guid)
@@ -54,7 +57,11 @@ async def handle(session, name, args):
         vote_id, result = args
         await manager.fuben_vote(session, vote_id, result)
     elif name == 'apply_exit_from_team_dungeon':
-        await manager.exit_player(session)
+        await manager.exit_player(session, leave_team=True)
+    elif name == 'instance_rm_save_point':
+        await manager.remove_save(session, args[0])
+    elif name == 'rpc_instance_set_team_reward_mode':
+        await manager.set_reward_mode(session, *args)
     elif name == 'apply_back_to_fuben_space':
         space_id, = args
         await manager.back_to_space(session, space_id)
@@ -63,6 +70,10 @@ async def handle(session, name, args):
         await manager.roll_vote(session, vote_id, vote_type)
     elif name == 'instance_team_get_teammate_boss_reward_num':
         await manager.teammate_boss_reward_num(session)
+    elif name == 'space_wanfa_yesu_get_house_status':
+        await manager.yesu(session)
+    elif name == 'space_wanfa_yesu_try_enter_house':
+        await manager.yesu(session, choose=True, room=args[0])
 
 
 async def _guild_enter(world, session, scene, space_id):
@@ -87,10 +98,15 @@ async def _guild_enter(world, session, scene, space_id):
 
 ROUTES = {
     'apply_exit_space': Method(handle, (0,), 'catalog'),
+    'apply_quit_space': Method(handle, (0,), 'catalog'),
+    'instance_rm_save_point': Method(handle, (1,), 'catalog'),
+    'rpc_instance_set_team_reward_mode': Method(handle, (3,), 'catalog'),
     'apply_enter_space': Method(handle, (3,), 'catalog'),
     'rpc_fuben_vote_result': Method(handle, (2,), 'catalog'),
     'apply_exit_from_team_dungeon': Method(handle, (0,), 'catalog'),
     'apply_back_to_fuben_space': Method(handle, (1,), 'catalog'),
     'rpc_roll_vote_result': Method(handle, (2,), 'catalog'),
     'instance_team_get_teammate_boss_reward_num': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_get_house_status': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_try_enter_house': Method(handle, (1,), 'catalog'),
 }
