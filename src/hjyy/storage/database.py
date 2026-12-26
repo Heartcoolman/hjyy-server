@@ -42,7 +42,8 @@ class Database:
                               '011_p11_battlefield.sql', '012_p11_guild_bandit_pve.sql',
                               '013_p11_treasure_guild_war.sql', '014_p8_jieyi.sql',
                               '015_p12_festival.sql', '016_p12_growth_trade.sql',
-                              '017_p12_guild_bank.sql', '019_b1_bag_daily.sql'):
+                              '017_p12_guild_bank.sql', '019_b1_bag_daily.sql',
+                              '023_b2_pvp_social.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

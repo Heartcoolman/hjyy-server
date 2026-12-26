@@ -48,7 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily, b2_xingdang_jail
+from . import b1_bag_daily, b2_xingdang_jail, b2_pvp_social
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -645,6 +645,7 @@ class World:
                         stamp = int(time.time())
                         b1_bag_daily.refresh(data, tw, stamp, login=True)
                         b2_xingdang_jail.login(data, tw, stamp)
+                        b2_pvp_social.refresh(data, tw, stamp, login=True)
                         festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
                         # or reset. Preserve real prior weeks for atomic settlement.
@@ -952,6 +953,7 @@ class World:
                                 await self._rollover_locked(player, stamp, day, today)
                                 day = today
                             await zongmen.tick_locked(self, player)
+                            await b2_pvp_social.tick_locked(self, player, stamp)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
@@ -981,6 +983,7 @@ class World:
             daily.initialize(data, self.tw, now=stamp)
             b1_bag_daily.refresh(data, self.tw, stamp)
             b2_xingdang_jail.refresh(data, self.tw, stamp)
+            b2_pvp_social.refresh(data, self.tw, stamp)
             return b'period_refresh'
 
         key = f'period:{player.session.char.id.hex()}:{today.toordinal()}'
@@ -1000,6 +1003,7 @@ class World:
             self.piaomiaolu.on_player_offline(player)
             self.p11_pve.on_player_offline(player)
             pvp.on_player_offline(self, player)
+            b2_pvp_social.leave(self, player)
             p10_scene.leave(self, player)
             lunjian_battle.on_player_offline(self, player)
             guild_sit.hall(self).seats.pop(session.char.id, None)

@@ -61,8 +61,10 @@ def history(db, pid, peer, page):
     if page > (2**63 - 1) // PAGE_SIZE:
         return []
     rows = db.execute('''SELECT * FROM chat_messages WHERE
-        (sender=? AND target=?) OR (sender=? AND target=?)
-        ORDER BY seq DESC LIMIT ? OFFSET ?''', (pid, peer, peer, pid, PAGE_SIZE, page * PAGE_SIZE))
+        ((sender=? AND target=?) OR (sender=? AND target=?))
+        AND seq > COALESCE((SELECT through FROM b2_chat_clear WHERE owner=? AND peer=?), 0)
+        ORDER BY seq DESC LIMIT ? OFFSET ?''',
+        (pid, peer, peer, pid, pid, peer, PAGE_SIZE, page * PAGE_SIZE))
     return list(rows)[::-1]
 
 

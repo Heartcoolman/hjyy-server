@@ -2451,6 +2451,8 @@ async def _settle_locked(world, player, battle, report):
             numbers = _field_outcome(tw, data, report)
         if key in (*fair.MODES, CHIJI):
             _season_record(world, data, key, report['finished'])
+        from . import b2_pvp_social
+        b2_pvp_social.progress(data, tw, key, report['finished'], report['duration'])
         if 'day_play' in data:
             day_play.credit(data, tw, _play(tw, key), report['finished'])
         pack.update(_reward_pack(tw, numbers, report['level']))
