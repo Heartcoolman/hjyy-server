@@ -13235,6 +13235,35 @@
         "sha256": "db1e783ed1e495049a10d64e691dc23a279dadf93a03b2093aca1ffd038f5a08",
         "file_sha256": "7f22d641c172a1943f4f59ebec00198ba1b52355aed307142264164a250973a0"
       }
+    },
+    "tw-typed-p11-force-vault": {
+      "baoku_data": {
+        "source_ref": "HD/bin_table/index145#92",
+        "key_type": "int",
+        "row_count": 25,
+        "col_count": 3,
+        "bytes": 2335,
+        "sha256": "a4752dbe7a4b6433c03e4bd83d0fc7e0e56468e9a9706c8e5220dddfc612217d",
+        "file_sha256": "46a99b7e411eb1d3f586f48824c9e8354b32b592f4c95af7b691423459190149"
+      },
+      "guild_force_battle_interact": {
+        "source_ref": "HD/bin_table/index125#52",
+        "key_type": "str",
+        "row_count": 7,
+        "col_count": 3,
+        "bytes": 746,
+        "sha256": "a32596adda3847ddb70921eb41c9e25aee7d6fc4f2ea078c0ecf84812d50b857",
+        "file_sha256": "5fdc8770a21b1023435c902cd3abe54d5a5688814aff029f6a872bbbd8cf1c74"
+      },
+      "guild_force_battle_secret_treasure": {
+        "source_ref": "HD/bin_table/index55#42",
+        "key_type": "int",
+        "row_count": 61,
+        "col_count": 15,
+        "bytes": 33188,
+        "sha256": "a341c8696a6e7955b7f6c034c0b3af82f2348c046ce1cf9986ede95fb1ae899a",
+        "file_sha256": "f08d8ecfdb586dc43328c5ee5a3fc9be7e69d81793cd39f1cc6e7774368bb6e7"
+      }
     }
   }
 }
