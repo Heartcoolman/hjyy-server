@@ -158,9 +158,9 @@ async def request_locked(world, player, name, args):
     props = player.actor.properties
     data = props.snapshot(View.STORE)
     if name in QUERIES:
-        from . import p9_jianghu_favor as favor
+        from .b3_jianghu_story import gallery_query
         async with movement_delivery(session):
-            await session.reply(*favor.query(data, name, args))
+            await session.reply(*gallery_query(data, name, args, world.tw))
         return
     data['base']['school'] = props.snapshot_root('base', View.OWNER)['school']
     for key in ('attr', 'mount', 'weather'):

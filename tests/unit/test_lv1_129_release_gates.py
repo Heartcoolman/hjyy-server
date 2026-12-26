@@ -11,8 +11,10 @@ import unittest
 from hjyy.config import ROOT
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
+from hjyy.entities.avatar_members import ACCOUNT_CATALOG, ACCOUNT_ONLY
 from hjyy.entities.avatar_members.registry import Registry, reviewed_indirect
 from hjyy.gateway.session import Session
+from hjyy.protocol import rpc_router
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import dungeon, level_cap, life_skills, p11_dmj as dmj
@@ -24,6 +26,10 @@ from hjyy.services.tw_data import TwData
 from hjyy.storage import p12_festival as store
 from hjyy.sync import p11_dmj_pve
 from tests.unit import test_p12_festival as fixtures
+
+
+def digest(names):
+    return sha256(''.join(n + '\n' for n in sorted(names)).encode()).hexdigest()
 
 
 class Gates(unittest.TestCase):
@@ -42,7 +48,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertEqual((len(lock), len(actual)), (107, 1930))
+        self.assertEqual((len(lock), len(actual)), (113, 2210))
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():
@@ -74,13 +80,48 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1396, 660, 48))
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1577, 660, 48))
+        self.assertEqual(len(registry.by_index), 2237)
+        self.assertEqual(ACCOUNT_ONLY, {'fetch_used_names', 'get_chat_face_info', 'get_chat_nickname',
+                                        'set_chat_nickname', 'account_reset_face_info'})
+        self.assertEqual(ACCOUNT_CATALOG, ACCOUNT_ONLY | {'face_info_share', 'face_info_fetch_data'})
+        self.assertTrue(ACCOUNT_CATALOG <= active)
+        self.assertTrue(registry.by_name.keys().isdisjoint(rpc_router._INBOUND))
+        self.assertEqual(len(rpc_router._INBOUND), 11)
+        for index, name in registry.by_index.items():
+            for entity, state, allowed in (('Account', 'CHARACTER_SELECT', name in ACCOUNT_CATALOG),
+                                           ('PlayerAvatar', 'IN_GAME', name not in ACCOUNT_ONLY)):
+                if allowed:
+                    self.assertEqual(rpc_router.resolve(entity, state, index, members=registry), name)
+                else:
+                    with self.assertRaises(ValueError, msg=name):
+                        rpc_router.resolve(entity, state, index, members=registry)
+
+    def test_post_p11_priority_and_remaining_audit_sets(self):
+        # Sorted UTF-8 names from the original audit_findings.json. Keep the
+        # local scan out of the test dependencies and exclude P13 rejections.
+        lock = tw_export.supplement_lock()
+        live = Registry(load_rpc_names(ROOT / 'data/rpc_names.json'),
+                        catalog=RpcCatalog.load(tw_export.EXPORT)).current
+        a_tables = lock[tw_export.P12_CORE_GAPS.name].keys() | lock[tw_export.P12_CORE_PYC.name].keys()
+        a_calls = set().union(*(live.modules['imp_p12_' + module] for module in
+                                ('growth_trade', 'combat_dungeon', 'pvp_guild')))
+        waves = ('b1', 'b2', 'b3', 'b4')
+        b_tables = {n for g, rows in lock.items() if g.startswith(tuple(f'tw-typed-{w}-' for w in waves))
+                    for n in rows}
+        b_calls = {n for m, routes in live.modules.items() if m.startswith(tuple(f'imp_{w}_' for w in waves))
+                   for n in routes}
+        self.assertEqual((len(a_tables), len(b_tables), len(a_calls), len(b_calls)), (56, 558, 107, 516))
+        self.assertTrue(a_tables.isdisjoint(b_tables))
+        self.assertTrue(a_calls.isdisjoint(b_calls))
+        self.assertTrue((a_calls | b_calls).isdisjoint(frozen.DECLARATIONS))
+        self.assertEqual(digest(a_tables), '62e6252cdeb5b8825336df55c4ddd48c1e59f825212f4ebd02975e786304bea0')
+        self.assertEqual(digest(a_calls), '28bb2b4aa376855272db2921c37d13709c781e7e7ac801164e1779dd8ac05640')
+        self.assertEqual(digest(a_tables | b_tables), '41292dfc08b8fe485b25d67e8132bfe640698311a3b2f60fc536f8be8e6db1a8')
+        self.assertEqual(digest(a_calls | b_calls), 'b88a79dbfc826fa9b026cd931ab945f9b337e91af4873b61018b14355322ce59')
 
     def test_wave_b2_reviewed_scope_and_all_wire_forms(self):
         # Compare against the independent 302-call archive scan, including keyword order.
-        def digest(values):
-            return sha256(''.join(v + '\n' for v in sorted(values)).encode()).hexdigest()
-
         groups = {g[12:]: entries for g, entries in tw_export.supplement_lock().items()
                   if g.startswith('tw-typed-b2-')}
         self.assertEqual({k: len(v) for k, v in groups.items()}, {
@@ -114,9 +155,6 @@ class Gates(unittest.TestCase):
 
     def test_wave_b1_exact_scope_and_wire_signatures(self):
         # Independently frozen from the structural audit, not the registry.
-        def digest(names):
-            return sha256(''.join(n + '\n' for n in sorted(names)).encode()).hexdigest()
-
         lock = tw_export.supplement_lock()
         tables = [n for g, rows in lock.items() if g.startswith('tw-typed-b1-') for n in rows]
         self.assertEqual(len(tables), 138)
@@ -147,6 +185,46 @@ class Gates(unittest.TestCase):
                           if group == frozen.CAP_CATEGORY},
                          {'rpc_created_skill_by_seg', 'rpc_formation_activate', 'canbing_open_menu',
                           'rpc_equip_cuifeng'})
+
+    def test_wave_b3_b4_exact_scope_and_wire_signatures(self):
+        # Independent, sorted name digests from the original audit_findings data.
+        lock = tw_export.supplement_lock()
+        groups = {k: v for k, v in lock.items() if k.startswith(('tw-typed-b3-', 'tw-typed-b4-'))}
+        tables = {n: item for group in groups.values() for n, item in group.items()}
+        self.assertEqual((len(groups), len(tables)), (6, 280))
+        self.assertEqual(digest(tables), '8e6080d2c131e22187565e932ea8980759519eeae07044d4fada88a2df3ecbb9')
+        scripts = {name: item['key_type'] for name, item in tables.items()
+                   if item.get('source', '').startswith('pyc_static:')}
+        self.assertEqual(scripts, {'collect_main_task_story_npc_dialogs': 'str',
+                                   'renwuzhi_card_link_reverse': 'tuple',
+                                   'renwuzhi_card_miaowu_link_reverse': 'tuple',
+                                   'connected_spaces': 'int', 'makeup_school': 'tuple'})
+        self.assertEqual(scripts.keys(), groups['tw-typed-b3-pyc'].keys())
+        binary = [item['key_type'] for n, item in tables.items() if n not in scripts]
+        self.assertEqual((binary.count('int'), binary.count('str')), (264, 11))
+        catalog = RpcCatalog.load(tw_export.EXPORT)
+        names = load_rpc_names(ROOT / 'data/rpc_names.json')
+        live = Registry(names, catalog=catalog).current
+        owners = {'imp_b3_jianghu_story': 46, 'imp_b3_collect_look': 50,
+                  'imp_b3_scene_interact': 72, 'imp_b4_scenes_team_login': 13}
+        self.assertEqual({k: len(v) for k, v in live.modules.items()
+                          if k.startswith(('imp_b3_', 'imp_b4_'))}, owners)
+        routes = {n: method for owner in owners for n, method in live.modules[owner].items()}
+        self.assertEqual(digest(routes), 'c57456cf05f5455e284c2ca5faa969903cb6a8947380a8d96f8c7737bc4e1d5a')
+        for name, method in routes.items():
+            row = catalog.get(name)
+            self.assertEqual(names[row.index], name)
+            self.assertEqual(method.requires, 'catalog', name)
+            self.assertEqual(method.signatures, set(row.sampled_arities), name)
+            self.assertIsNot(method.handler, frozen.reject)
+        for name, keys in (('rpc_stop_prologue', ('prologue_id',)),
+                           ('rpc_check_cutscene_in_team', ('cutscene_no',)),
+                           ('call_other_team_members', ('rpc_name', 'args', 'kwargs')),
+                           ('navigate_get_pos', ('id', 'callback_id')),
+                           ('navigate_get_pos_speed', ('id', 'callback_id'))):
+            self.assertIn((0, keys), routes[name].wire_signatures)
+            with self.assertRaises(ValueError):
+                routes[name].match_keywords(0, {**dict.fromkeys(keys), 'extra': 1})
 
     def test_all_instances_and_level_seal(self):
         guides = self.tw.rows['instance_guide']

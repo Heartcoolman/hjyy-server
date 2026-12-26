@@ -263,7 +263,8 @@ def start_cycle(state, tid, number):
 
 
 def _story_view(data, tw):
-    from . import piaomiaolu
+    from . import b3_jianghu_story, piaomiaolu
+    data = b3_jianghu_story.story_view(data, tw)
     piaomiaolu.validate(data)
     from . import p9_guanshan, p9_jianghu_adventure, p9_zongpai, p11_guild_bandit_pve
     data = piaomiaolu.story_view(data)

@@ -998,10 +998,11 @@ async def combat_locked(world, player, name, args, now):
     if name == 'rpc_add_hit_from':
         return _verified_hit(tw, player, world, *args, now)
     if name == 'ai_report_is_qian_xing':
-        # No sneak task is active in this archive (P12 navigation). Never
-        # let a client grant stealth. imp_sneak:10 consumes a single Int.
-        await session.reply('ai_report_is_qian_xing_back', 0)
-        return gaps._flag(args[0]) and not args[0]
+        # imp_sneak:10 consumes the server's task-derived value.
+        from .b3_jianghu_story import sneak_status
+        status = sneak_status(tw, player)
+        await session.reply('ai_report_is_qian_xing_back', status)
+        return gaps._flag(args[0]) and args[0] == status
     if name == 'ai_report_move':
         return (type(args[0]) is bool and args[0] == bool(player.actor.speed))
     if name == 'ai_callback':

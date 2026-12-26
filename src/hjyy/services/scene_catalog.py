@@ -9,6 +9,7 @@ from functools import cached_property
 import math
 import re
 
+from .b4_scenes_team_login import SceneLayers
 from .tables import TableError, positive, position
 
 
@@ -44,7 +45,7 @@ def _pose(table, key, row, field):
     return xyz, yaw
 
 
-class SceneCatalog:
+class SceneCatalog(SceneLayers):
     def __init__(self, tw):
         self.tw = tw
 

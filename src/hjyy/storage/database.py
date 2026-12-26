@@ -43,7 +43,8 @@ class Database:
                               '013_p11_treasure_guild_war.sql', '014_p8_jieyi.sql',
                               '015_p12_festival.sql', '016_p12_growth_trade.sql',
                               '017_p12_guild_bank.sql', '019_b1_bag_daily.sql',
-                              '020_b2_guild_force.sql', '023_b2_pvp_social.sql'):
+                              '020_b2_guild_force.sql', '023_b2_pvp_social.sql',
+                              '025_b3_collect_look.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

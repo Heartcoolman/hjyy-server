@@ -25,3 +25,9 @@ P12_INDIRECT = MappingProxyType({
     ('imp_p12_pvp_guild', 'rpc_guild_sit_set_aoi_num'): (1, ()),
 })
 FROZEN_OWNER = 'imp_p13_frozen_fallback'
+
+# login_service:883-932 and face_service:509-523,706. Use the same catalog
+# signatures in the temporary Account state. No client can swap entity kinds.
+ACCOUNT_ONLY = frozenset(('fetch_used_names', 'get_chat_face_info', 'get_chat_nickname',
+                          'set_chat_nickname', 'account_reset_face_info'))
+ACCOUNT_CATALOG = ACCOUNT_ONLY | {'face_info_share', 'face_info_fetch_data'}

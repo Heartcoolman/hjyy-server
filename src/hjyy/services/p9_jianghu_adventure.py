@@ -1,4 +1,4 @@
-"""TW 63.1.1.79, solitary adventures with server-observed triggers. server-only draft.
+"""TW 63.1.1.79, solo and team adventures with server-observed triggers. server-only draft.
 
 Evidence: adventure_service.py:34/120/128/132, imp_adventure.py:17 and
 adventure_consts.py:2 use adventure_do_event({event, errcode, data:{idx,
@@ -593,11 +593,65 @@ async def local_chat_locked(world, player, name, row):
     return True
 
 
+def _team_encounter(world, player):
+    """TW adventure 377–380 and adventure_trigger.notify_trap_*.
+
+    SERVER_DRAFT_POLICY: one roll per group entry on the leader's accepted
+    movement. The ballot grants no progress or reward by itself.
+    """
+    pid = player.actor.entity.wire_id
+    team = world.teams.by_member.get(pid)
+    if not team or team.leader != pid:
+        return
+    from . import b3_jianghu_story as story
+    tw, scene = world.tw, player.actor.body.spaceno
+
+    def build():
+        result = []
+        for point in tw.rows.get(f'spaces.s{scene}.trap', {}).values():
+            news = point.get('news_no')
+            if not news or point.get('is_loaded') != 1 or not position(point.get('position')):
+                continue
+            rule = tw.rows['adventure_trigger'].get(f'notify_trap_{news}', {})
+            for idx in rule.get('adventure_list', ()):
+                row = tw.rows['adventure'].get(idx, {})
+                if (row.get('team_requirement') == 1 and row.get('enter_trap_news_no') == news
+                        and row.get('min_num') == 2 and row.get('percentage')):
+                    result.append((point, row))
+        return result
+
+    points = story_engine._cached(tw, 'b3_team_encounters', scene, build)
+    hit = next((row for point, row in points if _inside(point, player.actor.body.position)), None)
+    if hit is None:
+        player.b3_story.pop('trap', None)
+        return
+    key = (team.tid, scene, hit['id'])
+    if player.b3_story.get('trap') == key:
+        return
+    player.b3_story['trap'] = key
+    partners = [world.teams.active(uid) for uid in team.profiles]
+    if len(partners) != hit['min_num'] or not all(partners):
+        return
+    for field, attr in (('shape_limit', 'body_type'), ('school_limit', 'school')):
+        if field in hit and sorted(hit[field]) != sorted(getattr(p.actor.body, attr) for p in partners):
+            return
+    if any(not _ready(world, p) or p.combat.in_battle for p in partners):
+        return
+    if SystemRandom().random() < hit['percentage']:
+        try:
+            story.begin_vote(world, player, hit['id'])
+        except story.Rejected:
+            # Another vote, a stale partner, distance or a prior completion.
+            return
+
+
 async def movement_locked(world, player):
     if not _ready(world, player):
         return
     from .p9_jianghu_world import notify_regions_locked
     await notify_regions_locked(world, player)
+    if getattr(world, 'teams', None) is not None:
+        _team_encounter(world, player)
     pending = getattr(player.view, 'jianghu_dialog', None)
     if pending:
         body = player.actor.body

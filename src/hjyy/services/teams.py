@@ -7,6 +7,7 @@ from uuid import uuid4
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from hjyy.sync.teams import empty
+from .b4_scenes_team_login import Commands
 from .movement import movement_delivery
 from .team_contract import EVENT, OK, POSITIONS, Event
 
@@ -29,6 +30,7 @@ class Group:
     base: dict
     profiles: dict[bytes, dict] = field(default_factory=dict)
     applications: dict[bytes, tuple[float, dict]] = field(default_factory=dict)
+    commands: Commands = field(default_factory=Commands)
 
     def snapshot(self, viewer):
         result = empty()
@@ -50,9 +52,29 @@ class Group:
 class Connection:
     player: object
     queue: deque = field(default_factory=deque)
+    commands: deque = field(default_factory=deque)
+    had_commands: bool = False
     watch_positions: bool = False
     positions: dict | None = None
     profile_key: tuple | None = None
+
+    def enqueue(self, snapshot, events):
+        # All ten arrivals can land on one tick. A full roster contains the
+        # latest profile of each arrival. Commit it once, keeping every ordered
+        # MEMBER notification. Never cross a command or supersede two updates
+        # to the same member (the first could be a departure).
+        if (self.queue and snapshot and len(events) == 1 and events[0][0] == Event.MEMBER):
+            prior, notices = self.queue[-1]
+            pid = events[0][2]['pid']
+            if (prior and notices
+                    and prior['team_id'] == snapshot['team_id']
+                    and prior['leader_id'] == snapshot['leader_id']
+                    and prior['members'] == snapshot['members']
+                    and all(code == Event.MEMBER and data['pid'] != pid
+                            for code, _, data in notices)):
+                self.queue[-1] = snapshot, notices + events
+                return
+        self.queue.append((snapshot, events))
 
 
 class Teams:
@@ -106,7 +128,7 @@ class Teams:
         snapshot = (team.snapshot(pid) if team else empty()) if refresh else None
         if snapshot is not None and hasattr(self.world, 'p11_team'):
             self.world.p11_team.project(pid, snapshot)
-        connection.queue.append((snapshot, events))
+        connection.enqueue(snapshot, events)
 
     def broadcast(self, team, *events, exclude=None):
         for pid in team.profiles:
@@ -175,10 +197,12 @@ class Teams:
 
     def leave(self, team, pid, reason):
         info = team.profiles.pop(pid)
+        team.commands.marks.pop(pid, None)
         team.slots[team.slots.index(pid)] = b''
         del self.by_member[pid]
         self.clear_requests(pid)
         if connection := self.connections.get(pid):
+            connection.commands.clear()
             connection.watch_positions = False
             connection.positions = None
         data = dict(tid=team.tid, pid=pid)
@@ -190,6 +214,7 @@ class Teams:
             return
         updates = [event(reason.notify, pid=pid, nickname=info['nickname'])]
         if team.leader == pid:
+            team.commands = Commands()
             remaining = [member for member in team.slots if member]
             team.leader = next((member for member in remaining if team.profiles[member]['online']),
                                remaining[0])

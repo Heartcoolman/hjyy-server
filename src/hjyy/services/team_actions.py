@@ -219,6 +219,7 @@ class Requests:
             raise Denied(tc.SELF_ERROR)
         if not self.book.active(pid):
             raise Denied(tc.OFFLINE)
+        team.commands.marks.clear()
         team.leader = pid
         self.book.broadcast(team, event(Event.LEADER, pid=pid))
 

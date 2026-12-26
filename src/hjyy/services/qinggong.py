@@ -212,6 +212,15 @@ async def _change(world, player, code, *, force_fall=False):
                    after_commit=advance)
 
 
+def _movement_rate(tw, player, school, attrs, battle, jump, *, reset_water=False):
+    air = player.air
+    speed = resume_speed(tw, school, attrs, air.jump_state, battle)
+    if not reset_water and not air.active and jump.get('InDeepWater'):
+        from . import b3_scene_interact
+        return b3_scene_interact.swim_speed(tw, player, jump, speed)
+    return speed
+
+
 async def _water(world, player, code, scene):
     if type(scene) is not int or scene != player.actor.body.spaceno or code not in range(4):
         return _reject(player, WATER, 'invalid_water_state')
@@ -221,7 +230,16 @@ async def _water(world, player, code, scene):
     if (water, deep) != (jump['InWater'], jump['InDeepWater']):
         if deep != jump['InDeepWater']:
             await mounts.check_ground_locked(world, player, deep)
-        jump.update(InWater=water, InDeepWater=deep)
+            # Only entering or leaving deep water changes the movement rate.
+            # Settle it together with the water flags before the next ride.
+            jump['InDeepWater'] = deep
+            school, attrs, _, battle = _context(player)
+            speed = _movement_rate(world.tw, player, school, attrs, battle, jump)
+            if speed != jump['JP_resume_speed']:
+                now = time.time()
+                jump.update(JP=current_jp(jump, attrs['QINGGONG_VALUE'], now),
+                            JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
+        jump['InWater'] = water
         await _publish(world, player, jump, refresh=False)
 
 
@@ -272,14 +290,13 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
         event = ('JumpEnd', 0)
         air.jump_state, air.glide_until, air.speed_limit = 0, 0.0, None
     now, cap = time.time(), attrs['QINGGONG_VALUE']
-    speed = resume_speed(world.tw, school, attrs, air.jump_state, battle)
+    speed = _movement_rate(world.tw, player, school, attrs, battle, jump, reset_water=reset_water)
     jp = current_jp(jump, cap, now)
     wet = reset_water and (jump['InWater'] or jump['InDeepWater'])
     if event or wet or jump['JP_resume_speed'] != speed or jump['JP'] < cap == jp:
         if wet:
             jump.update(InWater=0, InDeepWater=0)
-        jump['JP'] = jp
-        _set_speed(world.tw, school, attrs, jump, air.jump_state, battle, now)
+        jump.update(JP=jp, JP_resume_ts=now, JP_resume_accelerated_speed=0., JP_resume_speed=speed)
         await _publish(world, player, jump, event=event)
 
 

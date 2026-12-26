@@ -159,7 +159,7 @@ class Outfits:
         _require(sources and not style.preview_blocked, 'unverified_item')
         return tuple(sources)
 
-    def _sources(self, base, style):
+    def _sources(self, base, style, owned=None):
         school, body = self._identity(base)
         if style.view_type == 24:
             return self._headwear(base, style, school, body)
@@ -174,6 +174,15 @@ class Outfits:
                  'unverified_preview')
         level = base.get('level', 1)
         _require(positive(level), 'invalid_level')
+        # cloth_upgrade[root].cloth_id must refer back to the precise upgraded
+        # view. Its parent is a prerequisite, never a direct item grant.
+        parent = row.get('update_id')
+        if positive(parent) and isinstance(owned, Mapping) and owned.get(parent) == -1:
+            upgrades = self.tw.rows.get('cloth_upgrade', {}).get(parent, {})
+            root = self.info(parent)
+            if (root.view_type == style.view_type and style.view_no in upgrades.get('cloth_id', ())
+                    and row.get('if_upgrade') and not self.tw.get('equip_views', parent).get('update_id')):
+                return self._sources(base, root)
         candidates = style.mapped_items if 'unlock_stuff_no' not in row else style.verified_items
         result = []
         for number in candidates:
@@ -202,7 +211,7 @@ class Outfits:
         for number in numbers:
             style = self.info(number)
             _require(number in owned, 'locked')
-            self._sources(base, style)
+            self._sources(base, style, owned)
             styles.append(style)
         self._compatible(styles)
         return styles
@@ -258,8 +267,8 @@ class Outfits:
         owned = equip['has_views']
         for no, end in owned.items():
             _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
-            self.eligible_items(state['base'], no)
-        from . import dyeing
+            self._sources(state['base'], self.info(no), owned)
+        from . import b3_collect_look, dyeing
         dyeing.validate(self.tw, state)
         self.validate(state['base'], owned, self.slots(state))
         for no, item in equip['dress_views'].items():
@@ -267,6 +276,7 @@ class Outfits:
                 _require(p9_equip_deep.mingzhui_view(state, self.tw) == no, 'invalid_projection')
             plan = equip.get('dyeing', {}).get(no)
             public = dyeing.projection(self.tw, state['base'], no, plan)
+            public.update(b3_collect_look.public_view(equip, no))
             _require(item == dict(index=item['index'], **public), 'invalid_projection')
         for no, pos in equip['dress_pos'].items():
             _require(no in owned and self.info(no).view_type == 24
@@ -282,7 +292,7 @@ class Outfits:
         equip = state['equip_views']
         if not {'has_views', 'dress_views', 'dress_pos'}.intersection(equip):
             equip.update(has_views={}, dress_views={}, dress_pos={})
-        if 'dyeing' in equip:
+        if any(k in equip for k in ('dyeing', 'hair_dyeing', 'attach_offset')):
             dyeing.refresh(self.tw, state)
         self.validate_live(state)
         for no, end in tuple(equip['has_views'].items()):
