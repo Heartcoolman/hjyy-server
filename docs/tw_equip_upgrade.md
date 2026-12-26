@@ -28,3 +28,10 @@
 - 手选在已达标时禁止再加，提交只拦不足。离线按请求数量扣料，允许最后一颗使折算量越过目标。映射无顺序，故要求移除一颗已选的最高级材料后必不足。例如一颗 303002 加两颗 303020 折合 5 颗一级，可合一颗需 4 颗一级的 303038。原服对超量的结算方式未实测。
 - `StuffService.get_max_level:993` 与快速界面 51、297、364 行限制可选等级。`stuff_items[303092].unlock_level=90`，89 级通常不能选 6 级。越级请求按 `equip_attr_consts` 和 `text_msg` 的目标宝石等级过高返回 112027、112018、空字典。普通面板 651 行另在本地预检提示 112015，不会发该请求。
 - `imp_equip_attr.py:85–104` 转发两个 Int 和一个 Dict。快速界面 420 行失败按第二个参数查提示，成功读取 des_No、des_count。协议日志的 diamond_combine_rejected 仅记录数值参数、等级与拒绝码，不保存非数值载荷。未获取四次原始请求的具体参数。
+
+## R5 精炼页缺少可选装备时的提示（server-only draft）
+
+- 台服 63.1.1.79 的 equip_workshop_main.py:178 按 TAB_GAME_ID 取消新功能标记，精炼对应 equip_consts.EQUIP_JINGLIAN_GAME_ID=114。gameplay_opening_service.py:165–178 只在 has_open[114] 尚未置位时发送 rpc_gameplay_open_one(114)。再次点击只触发本地事件，服务端无法逐次识别。
+- equip_jinglian_new.py:350–380 只读取穿戴栏 equips_data，按 equips[No].jinglian_mode 筛选。gameplay_opening_rule[114] 的角色门槛是 100 级，当前可精炼的主副武器及四类首饰也从装备 100 级开始。装备包、强化等级和材料数量均不决定列表是否为空。
+- imp_notice.py:15 的 rpc_notice_pop(Int, List) 调用 common/gui_service.py:12。common/errcode.py:5803 用参数格式化 HD/bin_table/index110#0 的 text_msg[152216].content（`{0}`），显示个人提示。下发的繁体说明为本地服文案。
+- 本地服在首次有效确认 114 后检查。已确认过的旧角色在登录加载完成时补查。仅当角色达到门槛且穿戴栏没有可精炼装备时发送。发送后用服务端私有标记 purify_hint_sent 去重，不改变客户端的已读状态或装备。

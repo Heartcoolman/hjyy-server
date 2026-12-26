@@ -371,6 +371,8 @@ CATALOG = replace(LIVE, children={
                          })),
     'gameplay_opening': Rule(dict, PRIVATE | KEEP, children={
         'has_open': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(bool, PRIVATE | KEEP)),
+        # Local delivery marker only. Never add synthetic keys to TW has_open.
+        'purify_hint_sent': Rule(bool, SERVER | KEEP),
     }),
     # avatar/__init__.py:1581 and avatar/tianjimilu.py (OWN_CLIENT | PERSISTENT).
     'tianjimilu': Rule(dict, PRIVATE | KEEP, children={
