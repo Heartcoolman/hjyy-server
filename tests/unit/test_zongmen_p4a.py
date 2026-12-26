@@ -387,7 +387,6 @@ class ZongmenRequests(WorldCase):
         async with self.client() as client:
             player = await self.enter(client, name=None)
             await self.set_level(player, 64)
-            revision = player.actor.properties.revision
             zid, space_id = zongmen.new_ids()
 
             def change(state):
@@ -395,11 +394,16 @@ class ZongmenRequests(WorldCase):
                                zid=zid, space_id=space_id, normal_items=self.world.normal_items)
                 state['tasks_data'][instance_of(state, 9300)][TASK_FIELD] = [1]
 
+            # Background login projections can commit while waiting for the
+            # lock. Compare the entire checkpoint across just the rejected edit.
             async with player.lock:
+                revision = player.actor.properties.revision
+                before = player.actor.properties.snapshot(View.STORE)
                 with self.assertRaises(FieldError):
                     await zongmen.commit(self.world, player, change)
-            self.assertEqual(player.actor.properties.revision, revision)
-            self.assertFalse(self.stored(player, OBJ))
+                self.assertEqual(player.actor.properties.revision, revision)
+                self.assertEqual(player.actor.properties.snapshot(View.STORE), before)
+                self.assertFalse(self.stored(player, OBJ))
 
     async def test_protocol_flow_concurrency_and_relogin(self):
         await self.start()
@@ -554,15 +558,15 @@ class ZongmenRequests(WorldCase):
         await self.server.db.chat(lambda db: (db.execute(
             'INSERT INTO zongmen_names VALUES (?,?,?)',
             (self.config.server_id, NAME, b'someone-else')), db.commit()))
-        revision = player.actor.properties.revision
         async with player.lock:
+            revision = player.actor.properties.revision
             with self.assertRaises(store.NameTaken):
                 await zongmen.commit(
                     self.world, player, change, extra_commit=lambda db, entity, _:
                     store.claim_name(db, self.config.server_id, entity, NAME))
-        self.assertEqual(player.actor.properties.revision, revision)
-        self.assertEqual(self.stored(player, 'base')['diamond'], 500)
-        self.assertEqual(self.stored(player, OBJ)['name'], OTHER_NAME)
+            self.assertEqual(player.actor.properties.revision, revision)
+            self.assertEqual(self.stored(player, 'base')['diamond'], 500)
+            self.assertEqual(self.stored(player, OBJ)['name'], OTHER_NAME)
         await self.server.db.chat(lambda db: (db.execute(
             'DELETE FROM zongmen_names WHERE name=?', (NAME,)), db.commit()))
 
