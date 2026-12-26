@@ -139,17 +139,20 @@ class Travel:
         maximum = max(self.limits.max_speed, speed_limit or 0)
         if not 0 <= speed <= maximum:
             raise MoveError('speed_range')
+        dx, dy, dz = (b - a for a, b in zip(old, xyz))
         distance = math.dist(old, xyz)
-        if arrival_yaw is not None:
-            # Android can load the correct ground coordinates and still
-            # report the facing from the previous scene in its first sample.
-            if distance > ARRIVAL_RADIUS:
-                raise MoveError('arrival_position')
-            if abs(math.remainder(yaw - arrival_yaw, math.tau)) > ARRIVAL_TURN:
-                raise MoveError('arrival_direction')
         elapsed = max(now - self.updated, 0.0)
         burst = self.limits.burst * maximum / self.limits.max_speed
         available = min(burst, self.remaining + elapsed * maximum)
+        if arrival_yaw is not None:
+            # Android can load the correct ground coordinates and still
+            # report the facing from the previous scene in its first sample.
+            # Terrain settling may move y further than the horizontal arrival
+            # tolerance; keep both inside this packet's movement allowance.
+            if math.hypot(dx, dz) > ARRIVAL_RADIUS or abs(dy) > available:
+                raise MoveError('arrival_position')
+            if abs(math.remainder(yaw - arrival_yaw, math.tau)) > ARRIVAL_TURN:
+                raise MoveError('arrival_direction')
         roll = self._active_roll(player, now) if player is not None else None
         # A standing jump may use at most one more burst strictly downwards.
         # Always debit the full distance, leaving no credit for ground motion.

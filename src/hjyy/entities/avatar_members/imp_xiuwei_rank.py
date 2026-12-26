@@ -9,6 +9,7 @@ Replies are the declared S2C methods of imp_rank.py: rank_rpc_get_ranklist(Dict)
 rank_rpc_get_my_data(Dict, Str), rank_rpc_get_rank_idx(Str, Str, Int) and
 rank_rpc_get_max_level(Dict). Reads only: no request changes character state.
 """
+from hjyy.diagnostics.gaps import label
 from hjyy.services import xiuwei_rank as rank
 from hjyy.services.movement import movement_delivery
 from hjyy.storage import xiuwei_rank as store
@@ -68,6 +69,12 @@ async def request(session, name, args):
             reply = build(world.tw, rows, session.char.id, *values, **options)
         except rank.Rejected as exc:
             app.gaps.record('xiuwei_rank', name, exc.reason, session=session)
+            if exc.reason == 'unknown_board':
+                # Rejected names are never printed raw: label keeps table-like
+                # identifiers and folds everything else to '?'. The client sends
+                # one board family per UI tab; this shows which one is missing.
+                session.log('protocol', event='xiuwei_rank_rejected', rpc_name=name,
+                            reason=exc.reason, board=label(values[0]))
             # RankHandler._get_rank_list_back ignores r != 1 without paging or leaking data.
             # Every board declared by rank_name_to_config gets this bounded empty reply,
             # including boards this offline server does not rank.
