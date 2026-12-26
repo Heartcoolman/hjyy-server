@@ -362,14 +362,19 @@ class Team(Case):
     async def test_private_invite_setting_rollback_relogin_and_friend_graph(self):
         sender, recipient = await self.make(1), await self.make(2)
         self.assertFalse(await self.rpc(recipient, 'rpc_team_set_invite_friend_only', -1))
+        initial = recipient.actor.properties.snapshot(View.STORE)
+        self.assertTrue(await self.rpc(recipient, 'rpc_team_set_invite_friend_only', 0))
+        self.assertEqual(recipient.actor.properties.snapshot(View.STORE), initial)
         self.world.refuse_commits = True
         with self.assertRaisesRegex(ValueError, 'injected commit failure'):
             await self.rpc(recipient, 'rpc_team_set_invite_friend_only', 1)
         self.world.refuse_commits = False
-        self.assertEqual(root(recipient, 'player_setting_data')['friend_invite_only'], 0)
+        self.assertEqual(recipient.actor.properties.snapshot(View.STORE), initial)
+        await self.edit(recipient, lambda d: d.setdefault('player_setting_data', {}).update(saved_run_mode=1))
         self.assertTrue(await self.rpc(recipient, 'rpc_team_set_invite_friend_only', 1))
         recipient = await self.relogin(recipient)
         self.assertEqual(root(recipient, 'player_setting_data')['friend_invite_only'], 1)
+        self.assertEqual(root(recipient, 'player_setting_data')['saved_run_mode'], 1)
         self.assertNotIn('player_setting_data', recipient.actor.properties.snapshot(View.OBSERVER))
         with self.assertRaises(team_contract.Denied):
             await service.check_invite(self.world, sender, 'team_invite', (pid(recipient), 1))
@@ -555,6 +560,22 @@ class Dungeons(Case):
         self.assertFalse(self.rooms.auctions)
         self.assertFalse(self.manager.stats.sheets)
         self.assertFalse(self.manager.fields.by_owner)
+
+    async def test_manual_roll_requires_the_frozen_recipient_in_the_same_copy(self):
+        a, b = await self.roster()
+        inst = self.instance((a, b), 2040)
+        item = TW.get('instance_guide', inst.spaceno)['clear_stuff_no']
+        roll = await self.rooms.start_roll(inst, inst.boss_numbers[0], item, 1, [pid(a), pid(b)])
+        with patch.dict(roll.recipients, {pid(a): b.session.char.id}):
+            await self.rooms.roll_vote(a.session, roll.vote_id, dungeon.ROLL_GREED)
+        self.assertFalse(roll.choices)
+        with patch.object(a, 'space_id', self.world.visits.instances[7]):
+            await self.rooms.roll_vote(a.session, roll.vote_id, dungeon.ROLL_GREED)
+        self.assertFalse(roll.choices)
+        await self.rooms.roll_vote(a.session, roll.vote_id, dungeon.ROLL_GREED)
+        self.assertEqual(roll.choices[pid(a)][0], dungeon.ROLL_GREED)
+        await self.rooms.roll_vote(a.session, roll.vote_id, dungeon.ROLL_ABSTAIN)
+        self.assertEqual(roll.choices[pid(a)][0], dungeon.ROLL_GREED)
 
     async def test_bot_automatic_roll_uses_real_timer_first_and_existing_choice_once(self):
         players = await self.roster()

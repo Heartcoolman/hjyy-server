@@ -48,7 +48,8 @@ def extend(schema):
 
 
 def restore(data):
-    data.setdefault('player_setting_data', {}).setdefault('friend_invite_only', 0)
+    # PlayerSetting:52 defaults to 0. Keep this optional group absent until
+    # the player actually saves a preference, as with food and run mode.
     data.setdefault('instance_data', {}).setdefault('rescued_week', 0)
     data['skill_runtime_data'] = {'skill2mf': {}}
     return data

@@ -946,8 +946,10 @@ class TeamManager(p11_team.Manager):
     async def setting(self, player, value):
         if not _flag(value):
             return False
-        if owner(player, 'player_setting_data').get('friend_invite_only') != value:
-            await self.commit(player, lambda d: d['player_setting_data'].update(friend_invite_only=int(value)))
+        key = 'player_setting_data'
+        current = owner(player, key) if player.actor.properties.has_root(key) else {}
+        if current.get('friend_invite_only', 0) != value:
+            await self.commit(player, lambda d: d.setdefault(key, {}).update(friend_invite_only=int(value)))
         return True
 
 
@@ -1486,7 +1488,13 @@ class DungeonManager(dungeon.DungeonManager):
         async with self.roll_locks.setdefault(inst.space_id, asyncio.Lock()):
             vote = inst.active_rolls.get(uid)
             pid = pid_of(player)
-            if (not vote or pid in vote.choices or _instance(self.world, player) is not inst):
+            # The existing dungeon._open_rolls can deliver a manual vote
+            # while the client is acknowledging arrival. Teams.active excludes
+            # that interval. Match the frozen recipient and exact instance
+            # here; the base handler rechecks roster and deadline under lock.
+            if (not vote or pid in vote.choices or vote.recipients.get(pid) != session.char.id
+                    or not inst.member_online.get(pid) or self.instance_for_player(player) is not inst
+                    or not player.space_id or self.world.app.codec.wire(player.space_id) != inst.space_id):
                 return
             try:
                 await super().roll_vote(session, uid, vote_type)
