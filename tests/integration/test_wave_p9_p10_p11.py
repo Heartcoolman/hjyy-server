@@ -289,13 +289,18 @@ class Live(OfflineTest):
         prior = self.snapshot(role)
         args = transfer_args(10, prior['base']['body_type'])
         response = 'rpc_change_body_type_by_stuff_back'
-        role.combat.in_battle = True
-        try:
-            self.assertEqual((await self.rpc(peer, gs.CHANGE, *args, back=response))[0], gs.IN_BATTLE)
-            self.assertEqual(self.snapshot(role)[WORN], prior[WORN])
-            self.assertEqual(self.snapshot(role)[NORMAL_BAG], prior[NORMAL_BAG])
-        finally:
-            role.combat.in_battle = False
+        # The live tick clears in_battle when no monster has this role on
+        # its hate list. Hold the test's combat state through the TCP round trip.
+        with patch.object(role.combat, 'tick', return_value=None):
+            async with role.lock:
+                previous = role.combat.in_battle
+                role.combat.in_battle = True
+            try:
+                self.assertEqual((await self.rpc(peer, gs.CHANGE, *args, back=response))[0], gs.IN_BATTLE)
+                self.assertEqual(self.snapshot(role)[WORN], prior[WORN])
+                self.assertEqual(self.snapshot(role)[NORMAL_BAG], prior[NORMAL_BAG])
+            finally:
+                role.combat.in_battle = previous
         self.assertEqual((await self.rpc(peer, gs.CHANGE, *args, back=response))[0], 0)
         kind = self.tw.get('school_attrs_summary', 1)['atk_type']
         mapped = self.tw.get('equip_to_guanshan', f'10_{kind}_1_27')['cast_equip_no']

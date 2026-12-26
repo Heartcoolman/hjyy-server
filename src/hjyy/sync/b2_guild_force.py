@@ -38,9 +38,11 @@ def extend(schema):
 
 
 def restore(data):
-    root = data.setdefault('guild', {})
-    for key, rule in _FIELDS.items():
-        root.setdefault(key, {} if rule is _MAP else int(key == 'guild_receive_gather_info'))
+    # P4 creates guild before P11 restores its instance fields. A partial
+    # legacy migration must not create a guild after that pass has run.
+    if 'guild' in data:
+        for key, rule in _FIELDS.items():
+            data['guild'].setdefault(key, {} if rule is _MAP else int(key == 'guild_receive_gather_info'))
     force = data.setdefault('forces', {})
     for key in ROOTS['forces'].children:
         force.setdefault(key, 0 if key == 'force_task_num' else {})

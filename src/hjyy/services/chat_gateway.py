@@ -136,7 +136,8 @@ async def handle(session, name, args):
     owner = world.players.get(guid)
     if owner is None or owner.session is not session:
         return
-    if name == 'chat_send_message' and session.app.config.catalog_items:
+    if (name == 'chat_send_message' and world.chat.persistent
+            and session.app.config.catalog_items):
         from . import b2_pvp_social
         if b2_pvp_social.muted(owner, int(time.time())):
             return await session.reply('rpc_notice_pop', 112074, [])

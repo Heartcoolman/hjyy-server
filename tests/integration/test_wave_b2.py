@@ -185,11 +185,24 @@ class WaveB2(Loopback):
             self.assertEqual(self.count(role, NORMAL_BAG, row['prop_id']), 0)
         events, = await self.rpc(a, 'get_all_cur_event', back='get_all_cur_event')
         self.assertIsInstance(events, dict)
+        task = self.tw.get('force_richang_task', 1)
+        force, = task['forces']
+        panel, = await self.rpc(a, 'get_force_data', force, back='get_force_data')
+        self.assertIn(task['id'], panel['force_task'])
+        for expected in ([True, 0], [False, 116040]):
+            self.assertEqual(await self.rpc(a, 'request_fetch_force_task', force, task['id'],
+                                            back='rpc_request_fetch_force_task_back'), expected)
+        tid = str(task['task'])
+        self.assertIn(tid, self.snapshot(first)['tasks_data'])
+        roster, = await self.rpc(a, 'rpc_guild_get_force_battle2_player_list',
+                                 back='rpc_guild_battle_do_event')
+        self.assertEqual((roster['errcode'], roster['data']['players']), (109280, []))
         self.assertEqual(await self.rpc(a, 'navigate_guild_force_battle_to_pos', back='rpc_notice_pop'),
                          [109280, []])
         await self.restart()
         a, first = await self.resume(0)
         self.assertEqual(self.count(first, bag, row['prop_id']), 1)
+        self.assertIn(tid, self.snapshot(first)['tasks_data'])
         self.assertEqual(self.snapshot(first)['guild']['item_times'][row['id']], 1)
 
     async def test_team_application_approval_rename_and_relogin(self):
@@ -261,6 +274,9 @@ class WaveB2(Loopback):
             state['base']['diamond'] = 50
 
         await self.edit(role, muted)
+        notice = await self.rpc(peer, 'chat_send_message', {'c': 'world', 'msg': '传功'},
+                                back='rpc_notice_pop')
+        self.assertEqual(notice, [112074, []])
         paid, = await self.rpc(peer, 'chat_forbid_bail', back='chat_do_event')
         self.assertEqual((paid['event'], paid['errcode']), (6, 0))
         self.assertEqual(self.base(role)['diamond'], 0)
