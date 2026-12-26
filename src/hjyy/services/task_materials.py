@@ -4,7 +4,8 @@ from copy import deepcopy
 from hjyy.sync import equipment
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from .tables import TableError, positive
-from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems, item_entries
+from hjyy.sync.p10_shenbing import entries as item_entries
+from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems
 from .item_routing import GRANT_BAGS, destination
 
 # common/consts/task_const.py:14–68,133. ERR_BAG_TOO_FULL (30) belongs to a
@@ -272,9 +273,12 @@ def settle(state, tw, tid):
     try:
         for key, items in (('reward_stuffs', NormalItems), ('reward_task_stuffs', TaskItems)):
             for no, count in _list(row, key).items():
-                if _catalog(tw, no) is not items or 'cycle_max_num' in tw.get(items.table, no):
+                # tasks[19053] awards 10320035, the bound form of 320035.
+                binding = tw.rows.get('bind_items', {}).get(no)
+                real = binding['related_real_stuff_id'] if binding else no
+                if _catalog(tw, real) is not items or 'cycle_max_num' in tw.get(items.table, real):
                     return REWARD
-                items.load(tw).grant(draft, no, count)
+                items.load(tw).grant(draft, real, count, bind=int(bool(binding)))
     except (FieldError, TableError):
         return REWARD
     state.update({k: draft[k] for k in _BAGS if k in draft})

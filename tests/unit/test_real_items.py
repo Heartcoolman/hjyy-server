@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from hjyy.services.tables import TableError
+from hjyy.services.item_routing import destination
 from hjyy.services.task_items import BAG, NORMAL_BAG, NormalItems, TaskItems, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import FieldError, LIVE, LIVE_VERSION
@@ -30,7 +31,7 @@ class RealItemsTests(unittest.TestCase):
         self.assertEqual(self.normal.slots, 40)
         self.assertEqual(self.tasks.slots, 25)
         for catalog, table, size, usable in (
-                (self.normal, 'stuff_items', 29427, 29427),
+                (self.normal, 'stuff_items', 29427, 29427 - 36),
                 (self.tasks, 'task_stuffs', 319, 317)):
             rows = self.tw.rows[table]
             self.assertEqual(len(rows), size)
@@ -43,8 +44,18 @@ class RealItemsTests(unittest.TestCase):
                 self.assertEqual(catalog.limits(key), (row.get('wraplimit', 1), row.get('carry_max_num')))
                 isolated = {}
                 catalog.initialize(isolated)
+                root = destination(self.tw, key)
+                if root in ('shenbing_stuffs_data', 'dragon_diamond_stuffs_data') and (
+                        row.get('is_shenbing_equip') or row.get('lsy_kind')
+                        or key == self.tw.get('shenbing_misc', 1)['shenbing_tayin_item']):
+                    # Unique rolls cannot be reconstructed from a template grant.
+                    self.rejected(catalog, isolated, key, 1)
+                    continue
                 catalog.grant(isolated, key, 1)
-                (_, stack), = item_entries(isolated[catalog.bag])
+                (_, stack), = item_entries(isolated[root])
+                if root != catalog.bag:
+                    self.assertFalse(list(item_entries(isolated[catalog.bag])))
+                    self.assertGreater(isolated[root]['capacity'], 0)
                 self.assertEqual(isolated[catalog.bag]['capacity'], catalog.slots)
                 self.assertEqual((stack['No'], stack['wrap_count']), (key, 1))
                 accepted += 1
@@ -236,7 +247,14 @@ class RealItemsTests(unittest.TestCase):
         self.rejected(self.normal, state, 206043, self.normal.slots)
 
     def test_missing_task_stack_sizes_wrong_table_and_invalid_grants(self):
-        for catalog, number in ((self.tasks, 409998), (self.tasks, 369001), (self.normal, 700203)):
+        # Template lookup is still strict, but generic grants route task boxes.
+        with self.assertRaises(TableError):
+            self.normal.limits(700203)
+        state = {}
+        self.normal.grant(state, 700203, 1)
+        self.assertEqual(set(state), {BAG})
+        self.tasks.validate(state)
+        for catalog, number in ((self.tasks, 409998), (self.tasks, 369001)):
             self.rejected(catalog, {}, number, 1, TableError)
         for number, amount in ((True, 1), (369001, False), (369001, 0), (369001, -1),
                                (369001, 1.0), (369001, 2**31), ('369001', 1)):

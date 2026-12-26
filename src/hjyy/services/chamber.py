@@ -4,7 +4,7 @@ from . import diamonds, item_routing
 from .shop import INVALID, OK, _day
 from .stacks import ORDINARY
 from .tables import positive
-from .task_items import item_entries
+from hjyy.sync.p10_shenbing import entries
 
 BOOK = 'chamber_data'
 # avatar/player_base.py:159 and ChamberService:119,145. No local server age curve.
@@ -89,7 +89,7 @@ def _check(state, tw, no, count, price, *, selling=False):
     # that a gem, pet item etc. belongs to the ordinary bag.
     if (not row or row['stuff_no'] != no or row['type_id'] not in tw.rows['chamber_types_name']
             or not route or route['stuff_no'] != no or not (gem or route['stuff_type'] == ORDINARY
-                or route['stuff_type'] == 341 and item_routing.destination(tw, no) in state)
+                or route['stuff_type'] in (341, 3168) and item_routing.destination(tw, no) in state)
             or not item or item['no'] != no or 'cycle_max_num' in item):
         return MISSING
     return OK if at_market or price == row['price'] else PRICE
@@ -143,7 +143,7 @@ def _sell(state, tw, no, count, price):
     if balance >= 2**63:
         return INVALID, dict(No=no)
     bag = state[item_routing.destination(tw, no)]
-    stacks = [(key, v) for key, v in item_entries(bag) if v['No'] == no]
+    stacks = [(key, v) for key, v in entries(bag) if v['No'] == no]
     if sum(v['wrap_count'] for _, v in stacks) < count:
         return TOO_FEW, dict(No=no)
     for key, stack in sorted(stacks, key=lambda pair: pair[1]['index']):

@@ -13,8 +13,7 @@ NORMAL_BAG = 'normal_stuffs_data'
 
 def item_entries(bag):
     """Skip capacity and the derived count present only in a client snapshot."""
-    return ((key, value) for key, value in bag.items() if key not in (
-        'capacity', 'count', 'initialized', 'migrate_from_normal_stuffs', 'has_sync_to_homeworld'))
+    return ((key, value) for key, value in bag.items() if key not in ('capacity', 'count'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +63,11 @@ class _Items:
     def _rule(self):
         return CATALOG.children[self.bag]
 
+    def _entries(self, bag):
+        # Only typed tabs such as MentorStuffs declare migration flags.
+        fields = self._rule().children
+        return ((key, value) for key, value in item_entries(bag) if key not in fields)
+
     def validate(self, state):
         if not isinstance(state, Mapping):
             raise FieldError((self.bag,), 'invalid_bag')
@@ -74,7 +78,7 @@ class _Items:
         if (type(capacity) is not int or not self.slots <= capacity <= self.max_slots
                 or (capacity - self.slots) % 5 != 0):
             raise FieldError((self.bag, 'capacity'), 'invalid_capacity')
-        entries = dict(item_entries(bag))
+        entries = dict(self._entries(bag))
         if len(entries) > capacity:
             raise FieldError((self.bag,), 'invalid_bag')
         try:
@@ -112,7 +116,7 @@ class _Items:
         self.validate(state)
         original = state.get(self.bag, {})
         capacity = original.get('capacity', self.slots)
-        bag = {iid: item.copy() for iid, item in item_entries(original)}
+        bag = {iid: item.copy() for iid, item in self._entries(original)}
         existing = [item for item in bag.values() if item['No'] == number]
         if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
             raise FieldError((self.bag,), 'over_limit')

@@ -3,7 +3,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 import unittest
 
-from hjyy.services import chapter_rules, day_play, item_routing, mail, secret_book
+from hjyy.services import chamber, chapter_rules, day_play, item_routing, mail, secret_book
 from hjyy.services.secret_book import BAG, BOOK_ROOT
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
@@ -45,6 +45,17 @@ class CatalogRouting(unittest.TestCase):
                                     for v in wire[root].values()))
                 self.assertNotIn(root, CATALOG.project(self.state, View.OBSERVER))
         self.assertEqual(item_routing.destination(self.tw, 320000), NORMAL_BAG)
+
+    def test_chamber_uses_live_special_tabs_for_both_directions(self):
+        self.state['base']['gold'] = 10000000
+        for no, root, config in ((341104, 'identity_stuffs_data', 27),
+                                 (3168002, 'dragon_diamond_stuffs_data', 30)):
+            self.state[root] = dict(capacity=self.tw.get('stuff_config', config)['initial_num'])
+            price = self.tw.get('chamber_items', no)['price']
+            for event in ('buy', 'sell'):
+                self.assertEqual(chamber.handle(self.state, self.items, event, (no, 1, price), 1800000000)[0], 0)
+                self.assertFalse(list(item_entries(self.state[NORMAL_BAG])))
+                self.assertEqual(len(list(item_entries(self.state[root]))), int(event == 'buy'))
 
     def test_campaign_mail_and_bound_daily_items_share_slots(self):
         chapter_rules.award(self.state, self.world, self.tw.get('tasks', 20052))

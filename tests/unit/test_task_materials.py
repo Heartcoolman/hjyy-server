@@ -32,6 +32,13 @@ class TaskMaterialTests(unittest.TestCase):
         self.assertEqual(fn(state, self.tw, tid, *args, **kwargs), expected)
         self.assertEqual(state, before)
 
+    def test_bound_book_task_reward(self):
+        state = self.draft(19053, completed=(19052,))
+        self.assertEqual(materials.settle(state, self.tw, TID), 0)
+        (_, book), = item_entries(state['secret_book_stuffs_data'])
+        self.assertEqual((book['No'], book['wrap_count'], book['bind']), (320035, 1, 1))
+        self.assertFalse(list(item_entries(state[NORMAL_BAG])))
+
     def test_jiangnan_level_bands_progress_and_delivery(self):
         row = self.tw.get('tasks', 19080)
         self.assertIsNone(row.get('pre_task'))
