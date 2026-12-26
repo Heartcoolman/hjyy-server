@@ -469,6 +469,60 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count(self.a, first), 1)
         self.assertIn(first, self.owner(self.a)['activity_info']['fuyue_box_fashion']['unlock_fashion'])
 
+    async def test_shop_and_bag_openings_count_only_real_rebate_drops_and_replay_the_last_box(self):
+        await self.engine.publish('chest', 1, **window(65, [647]))
+        cfg = self.tw.get('festival_high_token_rebate', 190)
+        token = cfg['coin_stuff']
+        offer = self.tw.get('festival_sale', 3005001)
+        no = offer['stuff_no']
+        self.assertEqual(self.engine.catalog.box_shops[no], 190)
+        await self.give(self.a, token, 5)  # Neither a bought box nor an earned drop.
+        self.assertEqual(await self.request(self.a, rules.SHOP, 190, offer['id'], 1), 0)
+        key = next(k for k, item in rules.item_entries(self.state(self.a)[rules.NORMAL_BAG])
+                   if item['No'] == no)
+        rid = self.tw.get('stuff_items', no)['item_box']
+        pool, = self.tw.get('rewards', rid)['random_stuff_list']
+        hit = next(entry for entry in pool if entry[0] == token)
+        self.a.session.frame_number += 1  # rpc_use_stuff is a separate inbound frame.
+        with patch.object(consumables, '_pick', return_value=hit):
+            with patch.object(self.a.session, 'reply', side_effect=ConnectionError):
+                async with self.a.lock:
+                    with self.assertRaises(ConnectionError):
+                        await consumables.use_box_locked(self.world, self.a, key)
+            self.assertEqual(self.count(self.a, token), 5 + hit[1])
+            result, _ = await self.operate(self.a, rules.SHOP, 190, offer['id'], 1, {'immediate_use': 1})
+        self.assertEqual(result['data']['rebate_drops'], 2 * hit[1])
+        self.assertEqual(self.count(self.a, token), 5 + 2 * hit[1])
+        self.assertEqual(self.count(self.a, no), 0)
+        self.a = await self.relogin(self.a)
+        await member.confirm_snapshot(self.a.session, self.a.session.char.id, self.a.actor.properties.revision)
+        before = self.state(self.a)
+        async with self.a.lock:
+            self.assertFalse(await self.engine.retry_empty_box_locked(self.a, key, 2))
+            self.assertTrue(await self.engine.retry_empty_box_locked(self.a, key, 1))
+            self.assertFalse(await self.engine.retry_empty_box_locked(self.a, key, 1))
+        self.assertEqual(self.a.session.sent[-1], ('rpc_stuff_operation_back', [1, 0, {'No': no}]))
+        self.assertEqual(self.state(self.a), before)
+        self.assertEqual(await self.read("SELECT amount FROM p12_festival_counter WHERE kind='rebate_drop'"),
+                         [(2 * hit[1],)])
+
+    async def test_line_progress_boxes_are_not_sold_and_precious_tokens_keep_archive_expiry(self):
+        await self.engine.publish('winter', 1, **window(87, [1001]))
+        account = self.engine.catalog
+        self.assertEqual((len(account.box_shops), len(account.line_boxes)), (113, 30))
+        self.assertTrue(next(item for item in account.shop_items(314) if item['id'] == 3026001)['blocked'])
+        before = self.state(self.a)
+        self.assertEqual(await self.request(self.a, rules.SHOP, 314, 3026001, 1), mall.FORBIDDEN)
+        self.assertEqual(self.state(self.a), before)
+        await self.give(self.a, 3302602, 2)
+        expire = int(datetime(*self.tw.get('stuff_items', 3302602)['end_time'], tzinfo=day_play.TZ).timestamp())
+        def inventory(ts):
+            return account.token_inventory(rules.item_entries(self.state(self.a)[rules.NORMAL_BAG]), ts)
+        self.assertFalse(inventory(expire)[3302602]['expired'])
+        self.assertEqual(inventory(expire + 1)[3302602],
+                         dict(count=2, end_ts=expire, expired=True, decompose=[3302670]))
+        self.assertEqual(self.count(self.a, 3302602), 2)
+
     async def test_token_exchange_and_rebate_use_actual_thresholds(self):
         await self.engine.publish('points', 1, **window(77, [784]))
         row = self.tw.get('token_exchange_reward', 1)

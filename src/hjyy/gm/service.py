@@ -524,6 +524,9 @@ class GmService:
             # These are read-only quotes. They never grant XP, reroll a book
             # or charge an opening fee by virtue of visiting the GM panel.
             tw = self.app.world.tw
+            engine = self.app.world.festivals
+            result['festival_tokens'] = engine.catalog.token_inventory(
+                item_entries(state.get(NORMAL_BAG, {})), engine.now())
             result['experience'] = growth_trade.experience_view(tw, state['base'], int(time.time()))
             result['plan_costs'] = {
                 'diamond': {i: growth_trade.plan_cost(tw, 'diamond', i) for i in range(

@@ -72,6 +72,9 @@ async def apply_outfit(session, name, args):
         state = player.actor.properties.snapshot(View.OWNER)
         if name == 'rpc_use_stuff':
             key = instance_key(args[0])
+            if (key not in state[NORMAL_BAG] and getattr(world, 'festivals', None)
+                    and await world.festivals.retry_empty_box_locked(player, key, 1)):
+                return
             if key not in state[NORMAL_BAG] or key in state[BAG]:
                 # Keep unsupported task-item requests in the existing redacted diagnostics.
                 session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)

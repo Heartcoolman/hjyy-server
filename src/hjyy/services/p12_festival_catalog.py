@@ -110,6 +110,8 @@ class Catalog:
         self.compose = {}
         self.circles = {}
         self.boxes = {}
+        self.box_shops = {}
+        self.line_boxes = set()
         self.loops = defaultdict(set)
         self._index()
         self.mode_info = {n: self._capability(n, d) for n, d in self.modes.items()}
@@ -259,6 +261,43 @@ class Catalog:
             # entrance gaps. Never synthesize a mode from an accessory table.
             if v['activity'] in self.modes:
                 self.circles[v['activity']] = key
+        # festival_activity_shop_service:1218–1222/1252–1261 uses zxtx
+        # for display. A pool is usable only with an unambiguous sale,
+        # a matching item_box and actual weighted rewards. Never reclassify
+        # all ordinary boxes just because a festival shop also sells them.
+        for shop in set().union(*self.shop_modes.values()):
+            idx = self.shops.get(shop, {}).get('data_index', shop)
+            for sid in self.sale_index[idx]['stuffs']:
+                no = self.sales[sid]['stuff_no']
+                item = r['stuff_items'].get(no, {})
+                pool = item.get('item_box')
+                reward = r['rewards'].get(pool, {})
+                if not reward.get('zxtx_stuff_no') or not reward.get('random_stuff_list'):
+                    continue
+                _expect(item.get('related_box_num') == (pool,) and reward['id'] == pool
+                        and self.box_shops.get(no, idx) == idx, 'festival_sale', sid)
+                self.box_shops[no] = idx
+                if reward.get('reward_provide_type'):
+                    # datam_misc.check_line_reward_state:675–685
+                    self.line_boxes.add(no)
+
+    def token_inventory(self, stacks, now):
+        """Read-only GM view of the original token expiry. This is never an award."""
+        from datetime import datetime
+        from .day_play import TZ
+        # FestivalBoxSaleTab:485–507 sums expired held stacks, not all
+        # lifetime drops. These particular rows have absolute end_time.
+        table = self.tw.rows['stuff_items']
+        counts = Counter()
+        for _, stack in stacks:
+            if stack['No'] in self.precious:
+                counts[stack['No']] += stack['wrap_count']
+        result = {}
+        for no, count in counts.items():
+            end = int(datetime(*table[no]['end_time'], tzinfo=TZ).timestamp())
+            result[no] = dict(count=count, end_ts=end, expired=now > end,
+                              decompose=list(self.precious[no]))
+        return result
 
     def task_choices(self, sequence):
         row = self.loop.get(sequence)
@@ -327,6 +366,7 @@ class Catalog:
             # A missing reference remains visible; never augment any table.
             r = self.tw.rows
             result['dependencies'] = dict(
+                sale_boxes=len(self.box_shops), unresolved_line_boxes=sorted(self.line_boxes),
                 disconnected_circle_modes=[v['activity'] for v in r['festival_circle_exchange'].values()
                                            if v['activity'] not in self.modes],
                 missing_shop_modes=[v['activity_no'] for v in self.shops.values()
@@ -360,7 +400,8 @@ class Catalog:
         if not positive(shop) or not any(shop in ids for ids in self.shop_modes.values()):
             raise InvalidPlan('该商店没有对应的节日商品清单')
         idx = self.shops.get(shop, {}).get('data_index', shop)
-        return [dict(id=sid, name=self.sales[sid]['name'], limit=self.sales[sid].get('limit'))
+        return [dict(id=sid, name=self.sales[sid]['name'], limit=self.sales[sid].get('limit'),
+                     blocked=self.sales[sid]['stuff_no'] in self.line_boxes)
                 for sid in self.sale_index[idx]['stuffs']]
 
     def validate(self, festival, modes):

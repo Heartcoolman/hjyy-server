@@ -1631,7 +1631,8 @@
         const draw = () => {
           const matches = items.filter(item => (item.id + ' ' + item.name).includes(find.value.trim()));
           clearAndAppend(body, matches.length ? matches.map(item => el('tr', {},
-            [item.shop, item.id, item.name, item.limit ?? '无'].map(v => el('td', { text: v }))))
+            [item.shop, item.id, item.name, item.blocked ? '进度规则待核，暂不开放' : item.limit ?? '无']
+              .map(v => el('td', { text: v }))))
             : el('tr', {}, el('td', { colSpan: 4, text: '没有匹配的商品' })));
         };
         find.addEventListener('input', draw);

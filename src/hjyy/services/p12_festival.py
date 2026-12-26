@@ -447,11 +447,25 @@ class FestivalEngine:
             return await self.perform_locked(player, name, args)
 
     async def use_box_locked(self, player, key, no, count):
-        if no not in self.catalog.boxes.values() and not any(
-                no in d['box_stuff'] for d in self.catalog.tw.rows['festival_multi_box'].values()):
+        if no not in self.catalog.boxes.values() and no not in self.catalog.box_shops:
             return False
         await self.perform_locked(player, rules.BOX, (no, key, count))
         return True
+
+    async def retry_empty_box_locked(self, player, key, count):
+        """Recover a prior acknowledgement when the last box in this stack was consumed."""
+        if not key or type(count) is not int or count <= 0:
+            return False
+        session = player.session
+        for (owner, _, name, fingerprint), receipts in getattr(session, '_p12_retry', {}).items():
+            if owner != session.char.id or name != rules.BOX:
+                continue
+            no = json.loads(receipts[0].result)['ref']
+            message = encode_args([no, key, count]).SerializeToString()
+            if sha256(message).hexdigest() == fingerprint:
+                # settle_locked still requires the original batch to be active.
+                return await self.use_box_locked(player, key, no, count)
+        return False
 
 
 def consumable_error(exc):

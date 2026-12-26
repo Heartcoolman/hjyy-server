@@ -23,6 +23,9 @@ async def arrange(session, name, args):
             props = player.actor.properties
             bag = props.snapshot_root(NORMAL_BAG, View.OWNER)
             item = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
+            if (not item and getattr(world, 'festivals', None)
+                    and await world.festivals.retry_empty_box_locked(player, key, args[1])):
+                return
             row = (world.tw.rows['stuff_items'].get(item.get('No'))
                    if isinstance(item, dict) else None)
             if row is not None and recovery.supports(world.tw, row):

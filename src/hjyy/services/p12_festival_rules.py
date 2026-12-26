@@ -171,13 +171,13 @@ def resolve(catalog, window, name, args, now):
         elif name == BOX:
             ref, _, count = args
             require(_digits((ref, count)))
-            candidates = [m for m in selected if catalog.boxes.get(m) == ref or any(
-                ref in r['festival_multi_box'].get(i, {}).get('box_stuff', ())
-                for i in catalog.shop_modes.get(m, ()))]
+            shop = catalog.box_shops.get(ref)
+            candidates = [m for m in selected if catalog.boxes.get(m) == ref or shop is not None and any(
+                window.shops.get(i) == shop for i in catalog.shop_modes.get(m, ()))]
     matches = [m for m in candidates if m in selected]
     require(matches, CLOSED, 'inactive_selector')
     # Two historical panels may both reference the identical sale index.
-    require(len(matches) == 1 or name == SHOP, mall.FORBIDDEN, 'ambiguous_selector')
+    require(len(matches) == 1 or name in (SHOP, BOX), mall.FORBIDDEN, 'ambiguous_selector')
     return Request(name, args, matches[0], ref or matches[0], key)
 
 
@@ -404,6 +404,7 @@ class Transaction:
         row = self.catalog.sales.get(sid)
         require(row and row['data_index'] == idx and sid in self.catalog.sale_index[idx]['stuffs'],
                 mall.MALL_NO, 'wrong_shop')
+        require(row['stuff_no'] not in self.catalog.line_boxes, mall.FORBIDDEN, 'unverified_box_progress')
         immediate = _shop_options(optional[0]) if optional else False
         require(self.level >= row.get('level_limit', 0), mall.LACK_LEVEL, 'level')
         require(not row.get('school_limit') or self.base['school'] in row['school_limit'],
@@ -435,6 +436,7 @@ class Transaction:
                 units, rid = row['auto_use']
                 # Client-immediate packs carry explicit multiplicity and reward.
                 self.award(rid, units * count)
+                self._record_drops(idx, row['stuff_no'], self.packs[-1])
             else:
                 self._open_boxes(idx, row['stuff_no'], count)
         else:
@@ -579,14 +581,31 @@ class Transaction:
             self.ledger.add('spent', 0, total, self.today)
         self.detail.update(pool=idx, count=count, currency=currency, cost=total)
 
+    def _record_drops(self, shop, no, pack):
+        # festival_high_token_rebate[190].info expressly counts dropped
+        # 三彩砚, never a bag snapshot or an externally acquired stack.
+        # Record the actual roll privately, without inventing token_reward_*
+        # thresholds, mail, or a client balance.
+        cfg = self.rows['festival_high_token_rebate'].get(shop)
+        if cfg and self.catalog.box_shops.get(no) == shop:
+            token = cfg['coin_stuff']
+            quantity = dict(pack.get('stuffs', ())).get(token, 0)
+            if quantity:
+                self.detail['rebate_drops'] = self.ledger.add('rebate_drop', token, quantity)
+
     def _open_boxes(self, shop, no, count):
         # festival_box_data.award_stuff_id -> stuff_items.related_box_num.
         # festival_multi_box[271].stuff_weight is a (weight,total) pair per
         # box. The total agrees with the corresponding rewards pool exactly.
         item = self.tw.get('stuff_items', no)
         require(consumables._level_ok(self.state, item), mall.LACK_LEVEL, 'box_level')
+        require(no not in self.catalog.line_boxes, mall.FORBIDDEN, 'unverified_box_progress')
         multi = self.rows['festival_multi_box'].get(shop)
         if not multi or no not in multi['box_stuff']:
+            if shop is not None and self.catalog.box_shops.get(no) == shop:
+                self.award(item['item_box'], count)
+                self._record_drops(shop, no, self.packs[-1])
+                return
             try:
                 self.packs.append(consumables.box_reward(self.tw, item, count, self.level))
             except ValueError as exc:
@@ -616,8 +635,7 @@ class Transaction:
                 and stack['wrap_count'] >= count, stacks.BAD_COUNT, 'box_not_owned')
         item = self.tw.get('stuff_items', no)
         require(count <= item.get('maxopen_limit', count), stacks.BAD_COUNT, 'box_count')
-        shop = next((i for i in self.window.shops.values() if no in
-                     self.rows['festival_multi_box'].get(i, {}).get('box_stuff', ())), None)
+        shop = self.catalog.box_shops.get(no)
         consumables._deduct(self.state, key, no, count)
         self._open_boxes(shop, no, count)
         self.ledger.add('box', no, count)
