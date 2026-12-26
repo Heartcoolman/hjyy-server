@@ -6,9 +6,7 @@ real monster HP through trusted server hooks, never a client post of a result.
 from dataclasses import replace
 from datetime import datetime
 import json
-from pathlib import Path
 import random
-import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -75,40 +73,19 @@ class Contract(unittest.TestCase):
         self.assertEqual(TW.get('dmj_singel_param', 1)['reward_time'],
                          TW.get('dmj_single_param', 1)['reward_time'])
 
-
-    def test_guest_references_match_read_only_tw_archive(self):
-        # Check the two cited TW references in place. TWArchive would regenerate a
-        # stale tar index on open, so never open one without an exact fingerprint.
-        tools = Path(__file__).resolve().parents[3] / 'hjyy-server-research' / 'tools'
-        if not (tools / 'tw_archive.py').is_file():
-            self.skipTest('Local TW archive tools unavailable')
-        with patch.object(sys, 'path', [str(tools), *sys.path]), patch.object(sys, 'dont_write_bytecode', True):
-            import tw_archive
-            from export_tw_tables import BinTableReader
-            fp = tw_archive.DEFAULT_BACKUP_DIR / 'resources.tar'
-            index = tw_archive.DEFAULT_INDEX_CACHE
-            if not fp.is_file() or not index.is_file():
-                self.skipTest('Local read-only TW archive unavailable')
-            cache = json.loads(index.read_text())
-            self.assertEqual(cache['tar_path'], str(fp))
-            self.assertEqual(cache['fingerprint'], {'size': fp.stat().st_size, 'mtime_ns': fp.stat().st_mtime_ns})
-            archive = tw_archive.TWArchive().open()
-            try:
-                reader = BinTableReader(archive)
-                scene = reader.read_table('spaces.s1070.monster')
-                self.assertEqual(scene['source_ref'], 'HD/bin_table/index34#74')
-                (serial, point), = scene['rows']
-                self.assertEqual(pve.GUEST_SPAWN, (serial, point['position'], point['orientation']))
-                self.assertEqual(point['monster_no'], TW.get('guild_guest_fuben', 1)['boss_id'])
-                links = reader.read_table('npc_emails')
-                self.assertEqual(links['source_ref'], 'HD/bin_table/index214#0')
-                references = dict(links['rows'])
-                ids = {m for row in TW.rows['guild_guest_fuben_reward'].values() for m in row['dps_reward']}
-                self.assertEqual(pve.GUEST_REWARDS, {m: references[m]['reward_no_list'][0] for m in ids})
-                for number in pve.GUEST_REWARDS.values():
-                    self.assertTrue(TW.get('rewards', number)['fixed_stuff'])
-            finally:
-                archive.close()
+    def test_guest_references_match_locked_spawn_and_16_real_mail_templates(self):
+        # TW 63.1.1.79: HD/bin_table/index34#74 and index214#0 are now locked.
+        (serial, point), = TW.rows['spaces.s1070.monster'].items()
+        self.assertEqual(pve.guest_point(TW), (serial, point['position'], point['orientation']))
+        self.assertEqual(point['monster_no'], TW.get('guild_guest_fuben', 1)['boss_id'])
+        ids = {m for row in TW.rows['guild_guest_fuben_reward'].values() for m in row['dps_reward']}
+        self.assertEqual(ids, set(range(4270, 4286)))
+        for number in ids:
+            template = pve.guest_template(TW, number)
+            self.assertEqual(template, TW.get('npc_emails', number))
+            self.assertEqual(template['reward_no_list'], (230116 + number - 4270,))
+            for reward in template['reward_no_list']:
+                self.assertTrue(TW.get('rewards', reward)['fixed_stuff'])
 
 
 class Case(harness.Case):
@@ -684,24 +661,462 @@ class Guild(Case):
         player.pending = False
         self.assertFalse(await self.rows('SELECT * FROM character_emails'))
         self.world.now = at(8, 19)
+        self.world.refuse_commits = True
+        with self.assertRaisesRegex(ValueError, 'injected commit failure'):
+            await self.manager.on_relogin(player)
+        self.assertEqual(await self.rows('SELECT paid FROM p11_pve_guest'), [(0,)])
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+        self.world.refuse_commits = False
         await self.manager.on_relogin(player)
         await self.manager.on_relogin(player)
-        self.assertEqual(await self.rows('SELECT template_no FROM character_emails'), [(4270,)])
+        self.assertEqual(await self.rows('SELECT paid FROM p11_pve_guest'), [(1,)])
+        template = TW.get('npc_emails', 4270)
+        record, = await self.rows('SELECT template_no,sender_npc,title,content,reward_json FROM character_emails')
+        self.assertEqual(record[:4], (4270, template['sender_npc'], template['title'],
+                                      template['content'].format(int(pve.guest_score(TW, counts)))))
+        self.assertEqual(json.loads(record[4]), {'stuffs': [[505765, 1]], 'tokens': [[3, 200000]]})
         self.assertEqual(self.read(player, 'base')['guild_building_score'], 125)
 
-    async def test_jinling_unlocked_prerequisites_no_fabricated_completion(self):
-        players = await self.team(3, 78)
+
+class Jinling(Case):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        # The merger supplies the chapter hook. The hook is idempotent in the
+        # integrated tree, so this same test can also run on the isolated branch.
+        original = pve.chapter._story_view
+        projection = patch.object(pve.chapter, '_story_view',
+                                  lambda data, tw: pve.story_view(original(data, tw), tw))
+        projection.start()
+        self.addCleanup(projection.stop)
         self.world.now = at(3)
-        self.assertTrue(await self.manager.intercept(players[0].session, 'apply_enter_space',
-                                                     (11000, b'', {})))
+
+    async def login(self, char, *, guid):
+        player = await super().login(char, guid=guid)
+        original = player.session.conn.send
+
+        async def send(method, payload):
+            if method == harness.GATE_CLIENT['update_aoi_props']:
+                update = harness.pb.AoiProp.FromString(payload)
+                self.assertEqual(update.guid, player.actor.guid)
+                for item in update.props:
+                    player.sent.append(('panel', item.name.svalue, item.oper))
+                return
+            await original(method, payload)
+
+        player.session.conn.send = send
+        return player
+
+    async def party(self, n=3, level=78):
+        players = await self.team(n, level)
+        task = TW.get('tasks', 9999)
+        for player in players:
+            player.actor.body.spaceno = task['task_npc_world']
+            player.actor.body.position = tuple(task['task_npc_pos'])
+        return players
+
+    async def request(self, leader, sid=b'', control=None):
+        self.assertTrue(await self.manager.intercept(leader.session, 'apply_enter_space',
+                                                     (11000, sid, {} if control is None else control)))
+
+    async def enter_party(self, players):
+        await self.request(players[0])
+        for player in players[1:]:
+            await self.agree(player)
+        run = self.manager.instance_for_player(players[0])
+        self.assertIsNotNone(run)
+        for player in players:
+            player.pending = False
+            self.assertIs(self.manager.instance_for_player(player), run)
+            self.assertEqual(self.tasks(player)[run.jinling.task_id],
+                             dict(ID=run.jinling.task_id, No=9999, state=pve.chapter.DOING))
+        await self.manager.tick()
+        return run
+
+    def monster(self, run, serial):
+        return next(a for a in run.monsters.values() if a.placement == serial)
+
+    async def hit(self, player, run, serial, amount=None):
+        actor = self.monster(run, serial)
+        self.assertTrue(pve.can_hit(self.world, player, actor))
+        hp = actor.body.attrs['HP']
+        amount = hp if amount is None else amount
+        hp = pve.limit_health(self.world, player, actor, max(0, hp - amount))
+        actor.body.attrs['HP'] = hp
+        if not hp:
+            actor.body.died = self.world.now
+        actor.body.publish(actor)
+        await pve.record_hit(self.world, player, actor, amount)
+        if not hp:
+            self.manager.notify_monster_dead(run, actor)
+            self.manager.notify_monster_dead(run, actor)
+        return actor
+
+    async def minions(self, player, run):
+        points = TW.get('spaces.s11000.event', 6)['monsters_id_detected']
+        self.assertEqual(len(points), 9)
+        for serial in points[:-1]:
+            await self.hit(player, run, serial)
+        self.assertEqual(run.jinling.wait, 6)
+        self.assertNotIn(999, run.jinling.alive)
+        await self.hit(player, run, points[-1])
+        self.assertEqual(run.jinling.wait, 100)
+
+    async def finish_fight(self, player, run):
+        await self.minions(player, run)
+        await self.hit(player, run, 999)
+        for serial in run.jinling.caches:
+            await self.hit(player, run, serial)
+        await self.hit(player, run, 999)
+        self.assertEqual(run.phase, dmj.START)
+        self.assertEqual(run.jinling.events_due[101], self.world.now + 3)
+
+    async def test_nine_kills_hp_crossing_five_caches_delay_and_atomic_result(self):
+        players = await self.party()
+        p = players[0]
+        run = await self.enter_party(players)
+        state = run.jinling
+        self.assertEqual((run.scene, run.level, state.quest, state.wait), (11000, 78, 6, 6))
+        self.assertIn(('space', 'quest_no', 6), p.sent)
+        self.assertTrue(any(item[:2] == ('panel', b'space_data') for item in p.sent))
+        self.assertTrue(any(item[:2] == ('space', 'fuben_info') and 11000 in item[2] for item in p.sent))
+        self.manager.notify_monster_dead(run, next(iter(run.monsters.values())))
+        self.assertFalse(state.killed)
+        await self.minions(p, run)
+        await self.manager.tick()
+        self.assertIn(('space', 'quest_no', 2), p.sent)
+        actor = await self.hit(p, run, 999)
+        self.assertEqual(actor.body.attrs['HP'], int(actor.body.attrs['HP_MAX'] * .6))
+        self.assertEqual(len(set(state.caches)), 5)
+        self.assertFalse(pve.can_hit(self.world, p, actor))
+        self.assertNotIn(actor.guid, self.manager.candidates_for(p))
+        await self.manager.tick()
+        self.assertIn(('space', 'quest_no', 3), p.sent)
+        for serial in state.caches[:-1]:
+            await self.hit(p, run, serial)
+        self.assertFalse(pve.can_hit(self.world, p, actor))
+        await self.hit(p, run, state.caches[-1])
+        self.assertTrue(pve.can_hit(self.world, p, actor))
+        await self.manager.tick()
+        self.assertIn(('space', 'quest_no', 4), p.sent)
+        await self.hit(p, run, 999)
+        self.world.now += 2
+        await self.manager.tick()
+        self.assertEqual(run.phase, dmj.START)
+        self.assertIn(('space', 'quest_no', 5), p.sent)
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_completion'))
+        self.world.now += 1
+        await self.manager.tick()
+        await self.manager.tick()
+        self.assertEqual(run.phase, dmj.PASS)
         self.assertFalse(self.manager.runs)
-        self.assertIn('not locked', self.world.gaps[-1][-1])
-        self.assertEqual(players[0].sent[-1], ('rpc_enter_space_back', (11000, 10402, {'names': []})))
-        self.assertNotIn(9999, self.tasks(players[0]))
+        self.assertIn(('space', 'space_events_101', 101), p.sent)
+        self.assertIn(('panel', b'fuben_info', 4), p.sent)
+        self.assertIn(('space', 'quest_no', 0), p.sent)
+        for player in players:
+            self.assertNotIn(state.task_id, self.tasks(player))
+            self.assertIn(('finish_task_back', (True, 0, {'task_no': 9999}, state.task_id)), player.sent)
+            self.assertEqual(self.read(player, daily.DAY_PLAY)['play_times'], {28: 1})
+            self.assertEqual(player.actor.body.spaceno, 7)
+        self.assertEqual(await self.rows('SELECT play,credited FROM p11_pve_completion'), [(28, 1)] * 3)
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind LIKE 'jlpd:%'"))
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+
+    async def reopen(self, players, *, advance=0):
+        # A new SQLite connection, fresh entity ids and no live party emulate a
+        # process restart. Do not run shutdown to flush uncommitted encounter state.
+        self.world.players.clear()
+        self.world.teams.by_member.clear()
+        self.manager.runs.clear()
+        self.manager.by_pid.clear()
+        path = self.db.path
+        await self.db.close()
+        self.db.db = None  # registered cleanup may close the old worker once more
+        self.world.app.db = self.db = harness.Database(path)
+        await self.db.open()
+        await self.db.enable_properties()
+        self.addAsyncCleanup(self.db.close)
+        self.world.now += advance
+        self.new_manager()
+        await self.manager.start()
+        await self.manager.tick()
+        restored = []
+        for old in players:
+            p = await self.login(old.session.char, guid=old.actor.guid + 20)
+            await self.manager.on_relogin(p)
+            p.pending = False
+            restored.append(p)
+        await self.manager.tick()
+        return restored
+
+    async def test_restart_preserves_hp_first_hit_and_random_caches_and_completion_delay(self):
+        players = await self.party()
+        p = players[0]
+        run = await self.enter_party(players)
+        await self.minions(p, run)
+        old = await self.hit(p, run, 999, 121)
+        first, tid = run.jinling.first[999], run.jinling.task_id
+        self.assertEqual(set(first), {dmj._pid(member).hex() for member in players})
+        players = await self.reopen(players)
+        p = players[0]
+        current = self.manager.instance_for_player(p)
+        self.assertIsNot(current, run)
+        self.assertEqual((current.space_id, current.jinling.task_id), (run.space_id, tid))
+        self.assertFalse(pve.can_hit(self.world, p, old))
+        actor = self.monster(current, 999)
+        self.assertEqual(actor.body.attrs['HP'], old.body.attrs['HP'])
+        self.assertFalse(await self.call(p, 'aggro_get_boss_first_hit_info', actor.entity.wire_id))
+        p.view.members[actor.guid] = SimpleNamespace(actor=actor)
+        msg, = await self.call(p, 'aggro_get_boss_first_hit_info', actor.entity.wire_id)
+        self.assertEqual(msg[0], 'rpc_combat_get_boss_first_hit_info')
+        self.assertEqual(set(msg[1][1]), {dmj._pid(member) for member in players})
+        self.assertTrue(msg[1][1][dmj._pid(p)]['is_leader'])
+        await self.hit(players[1], current, 999)
+        choices = current.jinling.caches
+        await self.hit(p, current, choices[0])
+        players = await self.reopen(players, advance=1)
+        p = players[0]
+        restored = self.manager.instance_for_player(p)
+        self.assertEqual(restored.jinling.caches, choices)
+        self.assertEqual(restored.jinling.first[999], first)
+        self.assertNotIn(choices[0], restored.jinling.alive)
+        self.assertFalse(pve.can_hit(self.world, p, self.monster(restored, 999)))
+        for serial in choices[1:]:
+            await self.hit(p, restored, serial)
+        await self.hit(p, restored, 999)
+        players = await self.reopen(players, advance=4)
+        self.assertFalse(self.manager.runs)
+        for member in players:
+            self.assertNotIn(tid, self.tasks(member))
+            self.assertEqual(self.read(member, daily.DAY_PLAY)['play_times'], {28: 1})
+        await self.reopen(players)
+        self.assertEqual(await self.rows('SELECT play FROM p11_pve_completion'), [(28,)] * 3)
+
+    async def test_registry_enters_and_votes_through_registered_imp_instance(self):
+        # This branch may not edit imp_instance. Route the existing dungeon
+        # manager calls to the same intercept the merger installs upstream.
+        async def enter(session, *args):
+            self.assertTrue(await self.manager.intercept(session, 'apply_enter_space', args))
+
+        async def vote(session, *args):
+            self.assertTrue(await self.manager.intercept(session, 'rpc_fuben_vote_result', args))
+
+        self.world.dungeons = SimpleNamespace(apply_enter=enter, fuben_vote=vote)
+        players = await self.party(n=5)
+        await self.call(players[0], 'apply_enter_space', 11000, b'', {})
+        invitation = self.manager.pending[dmj._pid(players[0])]
+        for p in players[1:]:
+            await self.call(p, 'rpc_fuben_vote_result', invitation.vote_id, b'a')
+        run = self.manager.instance_for_player(players[0])
+        self.assertIsNotNone(run)
+        self.assertEqual(len(run.homes), 5)
+        self.assertTrue(all(self.manager.instance_for_player(p) is run for p in players))
+        self.assertFalse(self.manager.pending)
+
+    async def test_actual_skill_strike_and_confirmed_entrances(self):
+        entrances = {}
+        scenes = SimpleNamespace(tw=TW)
+        pve.add_entrances(self.world.app, scenes, entrances)
+        pve.add_entrances(self.world.app, scenes, entrances)
+        actors = {a.template: a for a in entrances[7].values()}
+        self.assertEqual(len(entrances[7]), 2)
+        self.assertEqual(actors[9009].placement, 170)
+        self.assertEqual(actors[409013].body.position, TW.get('tasks', 9999)['task_npc_pos'])
+        players = await self.party()
+        p = players[0]
+        run = await self.enter_party(players)
+        await self.minions(p, run)
+        actor = self.monster(run, 999)
+        p.actor.body.position = tuple(actor.body.position)
+        p.view.members[actor.guid] = SimpleNamespace(actor=actor)
+        cast = combat.Cast(TW.get('skill', '101_1'), TW.get('skill_dmg', '101_1'),
+                           101, 101, 1, actor.entity.wire_id, self.world.now + 1)
+        point = TW.get('hit_points', '101_1_10101')
+        before = actor.body.attrs['HP']
+        async with p.lock:
+            await battle_hits._strike(self.world, p, [actor], cast, point, self.world.now)
+            loss = before - actor.body.attrs['HP']
+            self.assertGreater(loss, 0)
+            await pve.record_hit(self.world, p, actor, loss)
+        self.assertEqual(run.jinling.alive[999], before - loss)
+        self.assertIn(999, run.jinling.first)
+
+
+    async def test_checkpoint_rollback_and_settlement_retry(self):
+        players = await self.party()
+        p = players[0]
+        run = await self.enter_party(players)
+        await self.minions(p, run)
+        old = self.monster(run, 999)
+        hp = old.body.attrs['HP']
+        with patch.object(pve, '_save_jinling', side_effect=ValueError('reject checkpoint')):
+            with self.assertRaisesRegex(ValueError, 'reject checkpoint'):
+                await self.hit(p, run, 999)
+        self.assertFalse(pve.can_hit(self.world, p, old))
+        self.assertEqual(self.monster(run, 999).body.attrs['HP'], hp)
+        self.assertNotIn(999, run.jinling.first)
+        self.assertFalse(run.jinling.caches)
+        await self.hit(p, run, 999)
+        for serial in run.jinling.caches:
+            await self.hit(p, run, serial)
+        await self.hit(p, run, 999)
+        self.world.now += 3
+        self.world.refuse_commits = True
+        with self.assertRaisesRegex(ValueError, 'injected commit failure'):
+            await self.manager.tick()
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_completion'))
+        self.assertIn(run.jinling.task_id, self.tasks(p))
+        self.assertNotIn(28, self.read(p, daily.DAY_PLAY)['play_times'])
+        self.world.refuse_commits = False
+        await self.manager.tick()
+        await self.manager.tick()
+        self.assertEqual(await self.rows('SELECT play FROM p11_pve_completion'), [(28,)] * 3)
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+
+    async def test_schedule_leader_position_reject_vote_recheck_and_spoof(self):
+        players = await self.party()
+        leader, member, last = players
         self.world.now = at(4)
-        await self.manager.intercept(players[0].session, 'apply_enter_space', (11000, b'', {}))
-        self.assertEqual(players[0].sent[-1][1][1], 10427)
-        self.assertNotIn(28, self.read(players[0], daily.DAY_PLAY)['play_times'])
+        await self.request(leader)
+        self.assertEqual(leader.sent[-1][1][1], 10427)
+        self.world.now = at(6)
+        await self.request(member)
+        self.assertEqual(member.sent[-1][1][1], dmj.ERR_TEAM)
+        await self.request(leader, sid=new_id())
+        self.assertEqual(leader.sent[-1][1][1], 800078)
+        await self.request(leader, control={'task_no': 9999})
+        self.assertEqual(leader.sent[-1][1][1], dmj.ERR_INVALID)
+        leader.actor.body.position = TW.get('spaces.s7.npc', 170)['position']
+        await self.request(leader)
+        self.assertEqual(leader.sent[-1][1][1], dmj.ERR_INVALID)
+        leader.actor.body.position = tuple(TW.get('tasks', 9999)['task_npc_pos'])
+        await self.request(leader)
+        vote = self.manager.pending[dmj._pid(leader)]
+        self.assertFalse(await self.manager.intercept(member.session, 'rpc_fuben_vote_result',
+                                                      (new_id(), b'a')))
+        await self.manager.intercept(member.session, 'rpc_fuben_vote_result', (vote.vote_id, b'r'))
+        self.assertFalse(self.manager.pending)
+        await self.request(leader)
+        await self.agree(member)
+        last.session.missing_maps.add(11000)
+        await self.agree(last)
+        self.assertEqual(leader.sent[-1][1][1], 108700)
+        self.assertFalse(self.manager.runs)
+        self.assertFalse(self.manager.pending)
+        for player in players:
+            self.assertFalse(any(t['No'] == 9999 for t in self.tasks(player).values()))
+            self.assertNotIn(28, self.read(player, daily.DAY_PLAY)['play_times'])
+
+    async def test_interrupted_entry_removes_partial_tasks_and_can_reenter(self):
+        players = await self.party()
+        transfer = self.world.visits.dungeon_transfer
+
+        async def interrupt(member, *args):
+            if member is players[1]:
+                raise dmj.MoveError('map unavailable')
+            await transfer(member, *args)
+
+        with patch.object(self.world.visits, 'dungeon_transfer', interrupt):
+            await self.request(players[0])
+            await self.agree(players[1])
+            await self.agree(players[2])
+        for player in players:
+            player.pending = False
+        await self.manager.tick()
+        self.assertFalse(self.manager.runs)
+        for player in players:
+            player.pending = False
+            self.assertFalse(any(t['No'] == 9999 for t in self.tasks(player).values()))
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind LIKE 'jlpd:%'"))
+        await self.enter_party(players)
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_completion'))
+
+    async def test_crash_between_quit_transaction_and_departure_does_not_restore_quitter(self):
+        players = await self.party()
+        run = await self.enter_party(players)
+        with patch.object(pve, '_save_jinling', side_effect=ValueError('departure interrupted')):
+            with self.assertRaisesRegex(ValueError, 'departure interrupted'):
+                await self.manager.intercept(players[-1].session, 'apply_quit_space', ())
+        players = await self.reopen(players)
+        self.assertIsNone(self.manager.instance_for_player(players[-1]))
+        self.assertNotIn(run.jinling.task_id, self.tasks(players[-1]))
+        resumed = self.manager.instance_for_player(players[0])
+        self.assertIsNotNone(resumed)
+        await self.minions(players[0], resumed)
+        await self.hit(players[1], resumed, 999, 150)
+        self.assertEqual(set(resumed.jinling.first[999]), {dmj._pid(p).hex() for p in players[:2]})
+        self.assertTrue(resumed.jinling.first[999][dmj._pid(players[0]).hex()]['is_leader'])
+
+    async def test_missing_checkpoint_removes_orphan_task_without_rewards(self):
+        players = await self.party()
+        run = await self.enter_party(players)
+        await self.db.chat(store.atomic, pve._save_jinling, run.space_id, None)
+        players = await self.reopen(players)
+        self.assertFalse(self.manager.runs)
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_completion'))
+        for p in players:
+            self.assertNotIn(run.jinling.task_id, self.tasks(p))
+            self.assertNotIn(28, self.read(p, daily.DAY_PLAY)['play_times'])
+
+    async def test_reject_under_level(self):
+        players = await self.party(level=77)
+        await self.request(players[0])
+        self.assertEqual(players[0].sent[-1][1][1], dmj.ERR_LEVEL)
+        self.assertFalse(self.manager.pending)
+
+    async def test_reject_only_two(self):
+        players = await self.party(n=2)
+        await self.request(players[0])
+        self.assertEqual(players[0].sent[-1][1][1], dmj.ERR_TEAM)
+        self.assertFalse(self.manager.pending)
+
+    async def test_quit_during_dialogue_never_pays_and_timeout_clears_task(self):
+        players = await self.party()
+        leader, member, last = players
+        run = await self.enter_party(players)
+        await self.finish_fight(leader, run)
+        self.assertTrue(await self.manager.intercept(last.session, 'apply_quit_space', ()))
+        self.assertNotIn(run.jinling.task_id, self.tasks(last))
+        self.world.now += 3
+        await self.manager.tick()
+        self.assertNotIn(28, self.read(last, daily.DAY_PLAY)['play_times'])
+        self.assertEqual(await self.rows('SELECT play FROM p11_pve_completion'), [(28,)] * 2)
+        for p in players:
+            p.pending = False
+        self.world.now = at(7, 4, 58)
+        again = await self.enter_party(players)
+        self.assertEqual(again.deadline, at(7, 5))
+        self.world.now = again.deadline
+        self.assertFalse(pve.can_hit(self.world, member, next(iter(again.monsters.values()))))
+        await self.manager.tick()
+        self.assertEqual(again.phase, dmj.FAIL)
+        self.assertFalse(self.manager.runs)
+        for p in players:
+            self.assertNotIn(again.jinling.task_id, self.tasks(p))
+        self.assertEqual(await self.rows('SELECT play FROM p11_pve_completion'), [(28,)] * 2)
+
+    async def test_two_real_completions_then_next_open_day(self):
+        players = await self.party()
+        for _ in range(2):
+            run = await self.enter_party(players)
+            await self.finish_fight(players[0], run)
+            self.world.now += 3
+            await self.manager.tick()
+            for p in players:
+                p.pending = False
+        await self.request(players[0])
+        self.assertEqual(players[0].sent[-1][1][1], 10419)
+        self.assertFalse(self.manager.pending)
+        self.world.now = at(6)
+        run = await self.enter_party(players)
+        await self.finish_fight(players[0], run)
+        self.world.now += 3
+        await self.manager.tick()
+        for p in players:
+            today = self.read(p, daily.DAY_PLAY)
+            self.assertEqual(today['play_times'], {28: 1})
+            self.assertEqual(today['play_liveness'], {28: 0})
+            self.assertEqual(today['play_times_weekly'], {28: 3})
+        self.assertEqual(await self.rows('SELECT play FROM p11_pve_completion'), [(28,)] * 9)
 
 
 class Public(Case):

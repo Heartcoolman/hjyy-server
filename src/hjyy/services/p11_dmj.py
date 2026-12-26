@@ -44,8 +44,9 @@ from .piaomiaolu import announce_mail, post_mail
 from .tables import TableError
 
 SERVER_DRAFT_POLICY = {
-    'scope': 'Processes keep private encounters and outstanding votes. Checkpoints keep clears, '
-             'skill purchases, reward counts and weekly entitlements. Rankings are local.',
+    'scope': 'Trial and guild encounters and outstanding votes remain in process. SQLite keeps '
+             'Jinling rooms, clears, skill purchases, reward counts and weekly entitlements. '
+             'Rankings are local.',
     'round': 'One entry per initial admission. A chain uses at most one reward count on exit. '
              'One draw per compatible affix pool. Standard monster combat, not full boss scripts.',
     'minions': 'A zero navipoint (schools 2 and 5) resolves to minion_born_center in the same '
@@ -64,7 +65,7 @@ SERVER_DRAFT_POLICY = {
 START, PASS = 'trial_start', 'trial_succeed'
 GIVEUP, MAX_PASS = 'trial_giveup', 'trial_succeed_with_max_level'
 FAIL, PARTIAL = 'trial_failed_without_succeed', 'trial_failed_with_succeed'
-GUILD, GUEST = 'guild_fuben', 'guild_guest_fuben'
+GUILD, GUEST, JINLING = 'guild_fuben', 'guild_guest_fuben', 'jinling_pingdao'
 TRIALS = (TEAM, SOLO)
 PARAMS = {TEAM: 'trial_param', SOLO: 'dmj_single_param'}
 ERR_INVALID, ERR_TEAM, ERR_LEVEL = (dungeon.ERR_ENTER_SPACE_OF_INVALID_SPACENO,
@@ -314,13 +315,15 @@ def reward(tw, data, numbers):
     return {'stuffs': items, 'tokens': tokens}
 
 
-def letter(world, player, state, letters, key, title, numbers, template=0):
+def letter(world, player, state, letters, key, title, numbers, template=0, *,
+           content=None, sender_npc=mail.DEFAULT_SENDER_NPC):
     pack = reward(world.tw, state, numbers)
     if not any(pack.values()):
         raise TableError('rewards', reason='empty_pve_pack')
     cid = player.session.char.id
     letters.append(mail.prepare_record(
-        world.tw, cid, title=title, content=title, template_no=template, reward=pack,
+        world.tw, cid, title=title, content=content or title, sender_npc=sender_npc,
+        template_no=template, reward=pack,
         source='p11_pve', idempotency_key=f'p11:{cid.hex()}:{key}'))
 
 
@@ -424,6 +427,7 @@ class Run:
     guild: bytes = b''
     grade: int = 0
     departed: set = field(default_factory=set)
+    jinling: object | None = None
 
     def add(self, actor):
         self.monsters[actor.guid] = actor
@@ -645,12 +649,14 @@ class Instances:
         self._loop_task = None
         self._last_week = 0
         self.public = None
+        self.jinling_loaded = False
+        self._restore_lock = asyncio.Lock()
 
     def supported(self, scene):
         if type(scene) is not int:
             return False
         rows = self.world.tw.rows
-        return (scene in rows['trial_space'] or scene in rows['dmj_single_space']
+        return (scene == 11000 or scene in rows['trial_space'] or scene in rows['dmj_single_space']
                 or scene == rows['guild_guest_fuben'][1]['space_id']
                 or rows['guild_fuben_data'].get(scene, {}).get('level_limit', math.inf) <= 129)
 
@@ -672,13 +678,19 @@ class Instances:
             return {}
         others = {p.actor.guid: p.actor for p in self.world.players.values()
                   if p is not player and not p.pending and self.instance_for_player(p) is run}
-        return {**others, **{k: a for k, a in run.monsters.items() if not a.body.retired}}
+        return {**others, **{k: a for k, a in run.monsters.items() if not a.body.retired
+                             and (not run.jinling or not run.jinling.hidden(a))}}
 
     def private_monster_pool(self, run):
-        return [mob for mob in run.monsters.values() if not mob.body.retired]
+        return [mob for mob in run.monsters.values() if not mob.body.retired
+                and (not run.jinling or not run.jinling.hidden(mob))]
 
     def notify_monster_dead(self, run, actor):
         """Only a real, owned, fully depleted boss advances the clock."""
+        if run.jinling:
+            if self.runs.get(run.space_id) is run and run.phase == START and self.clock() < run.deadline:
+                run.jinling.death(self, run, actor)
+            return
         if (self.runs.get(run.space_id) is not run or run.phase != START
                 or week_start(self.world.tw, self.clock()) > run.started
                 or run.monsters.get(actor.guid) is not actor or actor.body.died is None
@@ -707,8 +719,14 @@ class Instances:
         run = self.by_pid.get(_pid(player))
         if run:
             run.effects.pop(_pid(player), None)
+            if run.jinling:
+                run.jinling.shown.pop(_pid(player), None)
 
     async def start(self):
+        if not self.jinling_loaded:
+            from .p11_guild_bandit_pve import restore_jinling
+            async with self._restore_lock:
+                await restore_jinling(self)
         if self.public is None:
             from .p11_guild_bandit_pve import PublicBosses
             self.public = PublicBosses(self.world, self.clock)
@@ -731,6 +749,9 @@ class Instances:
             self._loop_task = None
         if self.public:
             await self.public.close()
+        for run in list(self.runs.values()):
+            if run.jinling:
+                await run.jinling.persist(self.world, run)
 
     async def _cycle(self, player):
         if not live(self.world, player) or not player.actor.properties.has_root(TEAM):
@@ -754,8 +775,10 @@ class Instances:
     async def on_relogin(self, player):
         if not player.actor.properties.has_root(TEAM):
             return
+        from .p11_guild_bandit_pve import reconcile_jinling
         await self.start()
         async with self._lock:
+            await reconcile_jinling(self, player)
             vote = self.pending.get(_pid(player))
             if vote and not any(member is player for member in vote.members):
                 await self._cancel(vote, dungeon.ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
@@ -788,6 +811,9 @@ class Instances:
 
     def _members(self, leader, mode, scene, *, continuation=None):
         world = self.world
+        if mode == JINLING:
+            from .p11_guild_bandit_pve import jinling_members
+            return jinling_members(self, leader)
         team = world.teams.by_member.get(_pid(leader))
         rule = world.tw.get('scene_info', scene)
         if mode == SOLO:
@@ -951,6 +977,8 @@ class Instances:
             if vote.level > team_limit(self._roster(members), vote.leader):
                 return await self._error(leader, vote.scene, ERR_LEVEL)
             return await self._open(leader, vote.mode, vote.scene, vote.level, members)
+        if vote.mode == JINLING:
+            return await self._open(leader, JINLING, vote.scene, 0, members)
         permit = await guild_pve.permit(self.world, members, vote.scene, self.clock())
         if permit is None:
             return await self._error(leader, vote.scene, ERR_TEAM)
@@ -1024,6 +1052,17 @@ class Instances:
         if mode in TRIALS:
             run.bosses = (self.rng.choice(row['random_bosses']),)
             _decorate(run, world, self.rng, owner(leader, 'base')['school'])
+        elif mode == JINLING:
+            run.jinling = guild_pve.Jinling()
+            run.jinling.build(self, run, members)
+            await run.jinling.persist(world, run)
+            code, current = guild_pve.jinling_members(self, leader)
+            if (code or world.teams.by_member.get(run.leader) is not team
+                    or tuple(map(id, current)) != tuple(map(id, members))):
+                run.departed.update(run.homes)
+                run.jinling.dirty = True
+                await run.jinling.persist(world, run)
+                return await self._error(leader, scene, code or ERR_TEAM)
         else:
             guild_pve.build(world, run, members, permit, option)
         if previous:
@@ -1042,11 +1081,16 @@ class Instances:
                 elif mode == GUILD:
                     before[_pid(member)] = owner(member, 'guild')['guild_fuben_join_no'].copy()
                 await self._enter(run, member)
+            if run.jinling:
+                run.jinling.ready = run.jinling.dirty = True
+                await run.jinling.persist(world, run)
         except (ConnectionError, MoveError, ValueError, OSError) as exc:
             # Transport may reject a later member after an earlier one committed.
             # Refund the original counters once and close the partial instance.
             run.phase = PARTIAL if previous else FAIL
             run.deadline = now
+            if run.jinling:
+                run.jinling.dirty = True
             for member in members:
                 pid = _pid(member)
                 if pid not in before or not live(world, member):
@@ -1087,6 +1131,14 @@ class Instances:
                         state[TEAM]['envs'] = list(run.envs)
                     else:
                         state['team']['task_data']['trial_select_level'] = {'trial_level': run.level}
+                if run.jinling:
+                    from .p11_guild_bandit_pve import JINLING_TASK
+                    from . import chapter
+                    tid = run.jinling.task_id
+                    entry = dict(ID=tid, No=JINLING_TASK, state=chapter.DOING)
+                    if rejoin and state[chapter.TASKS].get(tid) != entry:
+                        raise MoveError('stale_jinling_task')
+                    state[chapter.TASKS][tid] = entry
                 if run.mode == GUILD and _pid(player) in run.selected:
                     selected = state['guild']['guild_fuben_join_no']
                     if run.scene not in selected:
@@ -1094,6 +1146,11 @@ class Instances:
 
             stamp = new_id().hex() if rejoin else run.space_id.hex()
             await commit(world, player, f'enter:{stamp}', edit)
+            if run.jinling:
+                from .p11_guild_bandit_pve import JINLING_TASK
+                from . import chapter
+                await chapter._announce(player, world.tw, run.jinling.task_id, JINLING_TASK,
+                                        chapter.INSERT, replay=rejoin)
             await world.visits.dungeon_transfer(player, run.scene, run.space_id,
                                                 tuple(info['entrance']), float(info['orientation']), 'p11_enter')
             if run.mode in TRIALS and run.phase == START:
@@ -1131,6 +1188,8 @@ class Instances:
                 await commit(self.world, player, f'end:{run.space_id.hex()}',
                              lambda state, letters: _settle_chain(
                                  self.world, run, player, state, letters, take, run.cleared_at or now))
+            elif run.jinling:
+                await guild_pve.settle_jinling(self.world, run, player)
             elif run.phase == PASS:
                 await guild_pve.settle(self.world, run, player, now)
             run.settled.add(pid)
@@ -1144,10 +1203,15 @@ class Instances:
                 if player.pending:
                     return
                 await _remove_effects(self.world, run, player)
+                if run.jinling:
+                    await run.jinling.clear_panel_locked(self.world, run, player)
                 scene, xyz, yaw = self.world.visits.return_point(player, run.homes[pid])
                 await self.world.visits.story_transfer(player, scene, xyz, yaw, 'p11_leave')
             self.by_pid.pop(pid, None)
             run.departed.add(pid)
+        if run.jinling:
+            run.jinling.dirty = True
+            await run.jinling.persist(self.world, run)
         if len(run.departed) == len(run.homes):
             self.runs.pop(run.space_id, None)
 
@@ -1156,6 +1220,9 @@ class Instances:
             return
         players = [p for pid in run.homes if self.by_pid.get(pid) is run
                    and (p := self._player(pid)) is not None]
+        if run.jinling:
+            from .p11_guild_bandit_pve import step_jinling
+            return await step_jinling(self, run, players, now)
         if run.mode in TRIALS:
             for p in players:
                 await self._record_clear(run, p)
@@ -1208,7 +1275,7 @@ class Instances:
                 return await self._leave(run, player)
             run.deadline = int(self.clock())
             return await self._step(run, self.clock())
-        if run.phase == PASS:
+        if run.phase == PASS or run.jinling:
             await self._finish(run, player)
         run.settled.add(pid)
         await self._leave(run, player)
@@ -1230,7 +1297,7 @@ class Instances:
             return True
         if name == 'apply_enter_space':
             scene, sid, control = args
-            if type(scene) is not int or not (self.supported(scene) or scene in (2105, 11000)):
+            if type(scene) is not int or not (self.supported(scene) or scene == 2105):
                 return False
             if player.pending:
                 return True
@@ -1241,15 +1308,17 @@ class Instances:
                 if scene == world.tw.get('guild_guest_fuben', 1)['space_id']:
                     await self.guild_entry(player, scene, '')
                 elif scene == 11000:
-                    from .p11_guild_bandit_pve import refuse_jinling
-                    await refuse_jinling(world, player, self.clock())
+                    from .p11_guild_bandit_pve import enter_jinling, restore_jinling
+                    async with self._restore_lock:
+                        await restore_jinling(self)
+                    await enter_jinling(self, player, control)
                 else:
                     # The specialised start RPC is mandatory: no skipping team votes or payment.
                     await self._error(player, scene, ERR_INVALID)
             return True
         if not run:
             return False
-        if name in ('apply_exit_space', 'apply_exit_from_team_dungeon'):
+        if name in ('apply_exit_space', 'apply_exit_from_team_dungeon', 'apply_quit_space'):
             async with self._lock:
                 if not player.pending and self.instance_for_player(player) is run:
                     await self._stop(run, player, explicit=True)

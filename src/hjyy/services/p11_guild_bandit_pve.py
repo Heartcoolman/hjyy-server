@@ -1,4 +1,4 @@
-"""TW 63.1.1.79 帮派试炼、门客试炼、江湖匪患和世界首领。server-only draft.
+"""TW 63.1.1.79 帮派试炼、门客试炼、金陵平盗、江湖匪患和世界首领。server-only draft.
 
 * guild_service.open_fuben:583..586, rpc_guild_fuben_join:805 and imp_guild:540,
   618 read __para__.fuben_no and __cc_guild__.guild_fuben.fuben_info. errcode
@@ -24,13 +24,19 @@
   the kill transaction. Never recreate an auction lot after a committed bid.
 """
 import asyncio
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 import json
+import math
 import random
+from types import SimpleNamespace
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import FieldError, INSTANCE_ID, LIVE_VERSION, NPC
+from . import chapter, dungeon_flow
+from .visibility import Actor
 from . import bandit_boss as bandit, battle_math, day_play, dungeon, guild, mail
 from . import p11_dmj as dmj, world_boss as boss
 from .consumables import roll_reward
@@ -46,6 +52,11 @@ SERVER_DRAFT_POLICY = {
               'so the same HP pool backs the published bar, ranking, and persisted world fight.',
     'guest': 'Best personal result pays the highest reached reward at the close of the '
              'scheduled event on next login or activity tick. No cross-guild auction.',
+    'jinling': 'Allow the task portal at its TW position. The play and scene caps differ '
+               '(2 vs 3), use the lower and close at daily reset. Count occupants at '
+               'boss death, excluding voluntary departures during the final dialogue. '
+               'Preserve damage across aggro loss. Drop only orphaned entry tasks at login. '
+               'No invented trap 101/102, loot or bonus.',
     'bandit': 'One local line, one junior per configured group, then the senior. '
               'Only server hits count. No simulated cross-server ownership or auction. '
               'The server-open date and rate_correct_mode rows are unavailable. Never use '
@@ -81,12 +92,27 @@ GUILD_CALLS = {
     'rpc_guild_open_fuben': 1, 'rpc_start_guild_fuben': 2,
     'rpc_add_guild_fuben_join_no': 0, 'rpc_guild_guest_fuben_get_damage_info': 0,
 }
-# TW 63.1.1.79 HD/bin_table/index34#74 spaces.s1070.monster[1], the only spawn.
-# The template is resolved through the locked guild_guest_fuben[1].boss_id.
-GUEST_SPAWN = (1, (241.992, -39.486000061035156, 189.273), -3.130000114440918)
-# HD/bin_table/index214#0 npc_emails[4270..4285].reward_no_list[0] is 230116..230131.
-# Mail ids must also be referenced by the locked guild_guest_fuben_reward.dps_reward.
-GUEST_REWARDS = dict(zip(range(4270, 4286), range(230116, 230132)))
+
+
+def guest_point(tw):
+    # HD/bin_table/index34#74. Never use the first arbitrary scene actor as the timed target.
+    row = tw.get('guild_guest_fuben', 1)
+    source = f"spaces.s{row['space_id']}.monster"
+    (serial, point), = tw.rows[source].items()
+    if (point['serial_id'] != serial or point['monster_no'] != row['boss_id']
+            or point.get('is_loaded') != 1):
+        raise TableError(source, serial, reason='guest_target_reference')
+    return serial, point['position'], point['orientation']
+
+
+def guest_template(tw, number):
+    # HD/bin_table/index214#0. dps_reward contains mail IDs, not display_reward.
+    template = tw.get('npc_emails', number)
+    if template.get('id') != number or not template.get('reward_no_list'):
+        raise TableError('npc_emails', number, reason='guest_mail_reference')
+    for reward in template['reward_no_list']:
+        tw.get('rewards', reward)
+    return template
 
 
 def guild_scenes(tw):
@@ -217,7 +243,7 @@ def build(world, run, members, permit_info, option):
     tw = world.tw
     if run.mode == dmj.GUEST:
         guest = tw.get('guild_guest_fuben', 1)
-        serial, xyz, yaw = GUEST_SPAWN
+        serial, xyz, yaw = guest_point(tw)
         run.bosses = (guest['boss_id'],)
         run.add(_mob(world, run.scene, serial, guest['boss_id'], xyz, yaw))
         run.damage = {dmj._pid(p): dict(hit=0, heal=0, bear=0) for p in members}
@@ -312,8 +338,10 @@ async def _guest_prize(world, player, now):
 
         def give(data, letters):
             if ids:
-                dmj.letter(world, player, data, letters, key, '幫派門客試煉獎勵',
-                           [GUEST_REWARDS[ids[-1]]], ids[-1])
+                template = guest_template(world.tw, ids[-1])
+                dmj.letter(world, player, data, letters, key, template['title'], template['reward_no_list'],
+                           template['id'], content=template['content'].format(int(score)),
+                           sender_npc=template['sender_npc'])
 
         def save(db, entity, saved):
             db.execute('UPDATE p11_pve_guest SET paid=1 WHERE gid=? AND week=? AND pid=?',
@@ -363,48 +391,532 @@ async def guild_request(manager, player, name, args):
                                {'__para__': {'fuben_no': run.scene}})
 
 
-async def refuse_jinling(world, player, now):
-    """The real 11000 parallel universe cannot use the unrelated 62 bandit boss spawns."""
-    tw = world.tw
-    task, play = tw.get('tasks', 9999), tw.get('play_index', 28)
-    scene = task['parallel_universes']
+JINLING_TASK, JINLING_PLAY, JINLING_SCENE = 9999, 28, 11000
+
+
+def add_entrances(app, scenes, result):
+    """play_index[28].npc_id is the permanent contact. TaskManager.get_inst_space_no:653
+    instead resolves tasks[9999].task_entrance_npc_no -> npcs[409013].instance_id.
+    A dynamic task NPC has a task pose, no invented scene serial.
+    """
+    tw = scenes.tw
+    task = tw.get('tasks', JINLING_TASK)
+    scene = task['task_npc_world']
+    entry = task['task_entrance_npc_no']
+    portal = tw.get('npcs', entry)
+    if (task['parallel_universes'] != JINLING_SCENE or portal['instance_id'] != JINLING_SCENE
+            or portal['button_1_function'] != 6 or portal['button_1_params'] != (JINLING_SCENE,)):
+        raise TableError('tasks', JINLING_TASK, reason='jinling_portal')
+    contact = tw.get('play_index', JINLING_PLAY)['npc_id']
+    (point,) = (d for d in tw.rows[f'spaces.s{scene}.npc'].values()
+                if d.get('npc_no') == contact and d.get('is_loaded') == 1)
+    actors = result.setdefault(scene, {})
+    for number, serial, xyz, yaw in (
+            (contact, point['serial_id'], point['position'], point['orientation']),
+            (entry, None, task['task_npc_pos'], task['task_npc_yaw'])):
+        if any(a.template == number for a in actors.values()):
+            continue
+        entity = app.entity('Npc', new_id())
+        data = {'No': number, 'base': {'GraphParameters': {}}}
+        if serial is not None:
+            data['serial_id'] = serial
+        actors[entity.guid] = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                                    Stationary(tuple(xyz), yaw), serial, number)
+
+
+def story_view(data, tw):
+    """Validate the dedicated repeatable entry before separating it from chapter history."""
+    tasks = data.get(chapter.TASKS, {})
+    owns = [(key, entry) for key, entry in chapter.instances(tasks) if entry.get('No') == JINLING_TASK]
+    if not owns:
+        return data
+    tid, task = owns[0]
+    if (len(owns) != 1 or not INSTANCE_ID.fullmatch(tid)
+            or task != dict(ID=tid, No=JINLING_TASK, state=chapter.DOING)
+            or data['base']['level'] < tw.get('scene_info', JINLING_SCENE)['level_min']):
+        raise FieldError((chapter.TASKS, tid), 'invalid_jinling_task')
+    return {**data, chapter.TASKS: {k: d for k, d in tasks.items()
+                                    if k != tid and not (k == chapter.CURRENT and d == tid)}}
+
+
+def jinling_members(manager, leader):
+    """The roster and scene are checked twice, including just before admission."""
+    tw, now = manager.world.tw, manager.clock()
+    task, play = tw.get('tasks', JINLING_TASK), tw.get('play_index', JINLING_PLAY)
+    scene, day = task['parallel_universes'], day_play.game_day(tw, now)
     info = tw.get('scene_info', scene)
-    team = world.teams.by_member.get(dmj._pid(player))
-    day = day_play.game_day(tw, now)
+    team = manager.world.teams.by_member.get(dmj._pid(leader))
     level = max(info['level_min'], play['open_level'], task['open_level'])
-    members = [world.p11_pve._player(pid) for pid in team.slots if pid] if team else []
-    names = []
-    # common/errcode.py ERR_ENTER_SPACE_OF_SPACE_CREATED_FAIL. Task 9999 must
-    # remain untouched without a real scene result or a verified reward payload.
-    code, reason = 10402, 'spaces.s11000.event/monster/quest/dialog/navipoint/region/trap/overmap_point not locked'
-    if dmj.owner(player, 'base')['level'] < level:
-        code, reason = dmj.ERR_LEVEL, 'level'
-    elif (not team or team.leader != dmj._pid(player) or len(team.slots) > 5
-          or not max(play['require_players'], info['team_min_num']) <= len(members) <= 5):
-        code, reason = dmj.ERR_TEAM, 'team'
-    elif not all(m and not m.pending and not m.combat.dead and m.travel for m in members):
-        code, reason = dungeon.ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD, 'offline'
-    elif day.isoweekday() not in (2, 5):  # play_index[28].gameplay_time
-        code, reason = 10427, 'closed'
-    else:
-        for member in members:
-            base = dmj.owner(member, 'base')
-            if base['level'] < level:
-                code, reason = dungeon.ERR_ENTER_SPACE_OF_MEMBER_LEVEL_LIMIT, 'level'
-            elif scene in member.session.missing_maps:
-                code, reason = 108700, 'missing_map'
-            elif world.visits.is_dungeon(member.actor.body.spaceno):
-                code, reason = dmj.ERR_SWITCH, 'other_instance'
+    if dmj.owner(leader, 'base')['level'] < level:
+        return dmj.ERR_LEVEL, []
+    if not team or team.leader != dmj._pid(leader) or len(team.slots) > 5:
+        return dmj.ERR_TEAM, []
+    members = [manager._player(pid) for pid in team.slots if pid]
+    if not max(play['require_players'], info['team_min_num']) <= len(members) <= 5:
+        return dmj.ERR_TEAM, []
+    if day.isoweekday() not in (2, 5):  # play_index[28].gameplay_time
+        return 10427, []
+    portal = tw.get('npcs', task['task_entrance_npc_no'])
+    # npc_normal_interaction_helper.reg_one_npc:56 defaults to MIN_NPC_DISTANCE=3.
+    if (leader.actor.body.spaceno != task['task_npc_world']
+            or math.dist(leader.actor.body.position, task['task_npc_pos']) >
+            portal.get('resident_action_distance', 3)):
+        return dmj.ERR_INVALID, []
+    for member in members:
+        if (not dmj.live(manager.world, member) or member.pending or member.combat.dead
+                or not member.travel or member.combat.in_battle
+                or manager.world.teams.by_member.get(dmj._pid(member)) is not team
+                or tw.rows['scene_info'].get(member.actor.body.spaceno, {}).get('space_type') != 0):
+            return dungeon.ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD, []
+        if dmj.owner(member, 'base')['level'] < level:
+            return dungeon.ERR_ENTER_SPACE_OF_MEMBER_LEVEL_LIMIT, []
+        if scene in member.session.missing_maps:
+            return 108700, []
+        if (dmj._pid(member) in manager.by_pid or dmj._pid(member) in manager.pending
+                or manager.world.visits.is_dungeon(member.actor.body.spaceno)
+                or any(item['No'] == JINLING_TASK for _, item in
+                       chapter.instances(dmj.owner(member, chapter.TASKS)))):
+            return dmj.ERR_SWITCH, []
+        today = dmj.owner(member, day_play.DAY_PLAY)
+        if day_play.game_day(tw, today['refresh_time']) >= day and (
+                today['play_times'].get(JINLING_PLAY, 0) >= min(info['daily_times'], play['daily_max'])):
+            return 10419, []
+    return 0, members
+
+
+async def enter_jinling(manager, player, control):
+    if control:
+        return await manager._error(player, JINLING_SCENE, dmj.ERR_INVALID)
+    code, members = jinling_members(manager, player)
+    if code:
+        return await manager._error(player, JINLING_SCENE, code)
+    team = manager.world.teams.by_member[dmj._pid(player)]
+    await manager._ask(dmj.Vote(dmj.JINLING, JINLING_SCENE, 0, team.leader, team.tid, tuple(members), 0))
+
+
+def _jinling_rows(tw, suffix):
+    return tw.rows[f'spaces.s{JINLING_SCENE}.{suffix}']
+
+
+@dataclass
+class Jinling:
+    """A scene-specific adapter. Event numbers here are serials, not event types.
+
+    TW spaces.s11000.event: 1 -> 2 -> (7, 8) -> 6 -> 3 -> 100 -> 101.
+    monster[999].trigger_hp_percent -> event 4 -> (5, 202). Five of nine
+    hiding places must die before the boss can be targeted again. Events
+    201/1001/1002 have no connected trigger in the locked rows.
+    """
+    task_id: str = field(default_factory=lambda: new_id().hex())
+    fired: list = field(default_factory=list)
+    alive: dict = field(default_factory=dict)
+    killed: set = field(default_factory=set)
+    events_due: dict = field(default_factory=dict)
+    first: dict = field(default_factory=dict)
+    eligible: set = field(default_factory=set)
+    caches: list = field(default_factory=list)
+    quest: int = 0
+    wait: int = 0
+    ready: bool = False
+    dirty: bool = False
+    shown: dict = field(default_factory=dict)
+    io: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def _release(self, world, run, serial, health=None):
+        point = _jinling_rows(world.tw, 'monster')[serial]
+        if serial in self.alive or serial in self.killed:
+            return
+        mob = dungeon.dungeon_point(world.tw, run.scene, serial, point['monster_no'], run.level)
+        mob = replace(mob, watch=bool(mob.attack))
+        actor = mob.create(world.app)
+        actor.body = TimedMonster(mob, actor.body.position, actor.body.yaw, actor.body.attrs)
+        if health is not None:
+            if not 0 < health <= actor.body.attrs['HP_MAX']:
+                raise TableError('spaces.s11000.monster', serial, reason='checkpoint_health')
+            actor.body.attrs['HP'] = health
+            actor.body.publish(actor)
+        self.alive[serial] = actor.body.attrs['HP']
+        run.add(actor)
+
+    def build(self, manager, run, members):
+        tw = manager.world.tw
+        average = sum(dmj.owner(p, 'base')['level'] for p in members) / len(members)
+        run.level = dungeon.clamp_monster_level(average, run.row['monster_level_min_max'])
+        monsters, events = _jinling_rows(tw, 'monster'), _jinling_rows(tw, 'event')
+        run.bosses = (monsters[999]['monster_no'],)
+        if (events[100]['monsters_id_detected'] != (999,) or monsters[999]['events_triggered_by_hp'] != (4,)
+                or events[5]['number_killed'] != events[4]['monster_random_release_count']):
+            raise TableError('spaces.s11000.event', 100, reason='invalid_pingdao_chain')
+        for serial, row in monsters.items():
+            if row.get('is_loaded') == 1:
+                self._release(manager.world, run, serial)
+        today = day_play.game_day(tw, run.started)
+        midnight = datetime(today.year, today.month, today.day, tzinfo=day_play.TZ) + timedelta(days=1)
+        h, m, s = tw.get('refresh_config', 1)['default_refresh_time']
+        reset = int(midnight.replace(hour=h, minute=m, second=s).timestamp())
+        run.deadline = min(run.deadline, reset)
+        self.fire(manager, run, 1, run.started)
+
+    def fire(self, manager, run, number, now):
+        world, tw = manager.world, manager.world.tw
+        if number in self.fired:
+            return
+        event = _jinling_rows(tw, 'event')[number]
+        kind = event['No']
+        if kind == dungeon_flow.WAIT_KILL:
+            counted = self.killed.intersection(event['monsters_id_detected'])
+            if len(counted) < event['number_killed']:
+                self.wait = number
+                return
+            self.wait = 0
+        self.fired.append(number)
+        self.dirty = True
+        if 'is_quest_updated' in event:
+            self.quest = _jinling_rows(tw, 'quest')[event['is_quest_updated']]['serial_id']
+        if kind == dungeon_flow.RELEASE:
+            points = event['monster_id_released']
+            if 'monster_random_release_count' in event:
+                self.caches = manager.rng.sample(list(points), event['monster_random_release_count'])
+                points = self.caches
+            for serial in points:
+                self._release(world, run, serial)
+        elif kind == dungeon_flow.OVER:
+            if 100 not in self.fired or 5 not in self.fired or 999 not in self.killed:
+                raise ValueError('unearned Jinling completion')
+            run.phase, run.cleared_at = dmj.PASS, int(now)
+            run.duration = max(1, run.cleared_at - run.started)
+            self.eligible.difference_update(run.settled, run.departed)
+        if number == 100:
+            # Persist attendance before the dialogue delay. No sessions may exist
+            # when a server restarts between this kill and event 101.
+            self.eligible = {pid for pid in run.homes if pid not in run.settled
+                             and (p := manager._player(pid)) and not p.pending
+                             and manager.instance_for_player(p) is run}
+        delays = event.get('next_event_delay', ())
+        for index, serial in enumerate(event.get('next_event', ())):
+            delay = delays[index] if index < len(delays) else 0
+            if delay:
+                self.events_due[serial] = now + delay
             else:
-                today = dmj.owner(member, day_play.DAY_PLAY)
-                if (day_play.game_day(tw, today['refresh_time']) != day
-                        or today['play_times'].get(28, 0) < play['daily_max']):
-                    continue
-                code, reason = 10419, 'daily_max'
-            names.append(base['nickname'])
-            break
-    world.app.gaps.record('p11_pve', 'jinling_11000', reason, session=player.session)
-    await dmj.send(player, 'rpc_enter_space_back', scene, code, {'names': names})
+                self.fire(manager, run, serial, now)
+
+    def hidden(self, actor):
+        return actor.placement == 999 and 4 in self.fired and 5 not in self.fired
+
+    def targetable(self, actor):
+        return bool(self.ready and actor.placement in self.alive and not self.hidden(actor)
+                    and actor.body.died is None and not actor.body.retired)
+
+    def trigger_hp(self, tw, actor):
+        percent, = _jinling_rows(tw, 'monster')[999]['trigger_hp_percent']
+        return math.floor(actor.body.attrs['HP_MAX'] * percent / 100)
+
+    def death(self, manager, run, actor):
+        serial = actor.placement
+        if (serial not in self.alive or self.hidden(actor) or run.monsters.get(actor.guid) is not actor
+                or actor.body.died is None or actor.body.attrs['HP'] != 0 or not self.ready
+                or serial == 999 and 5 not in self.fired):
+            return
+        self.alive.pop(serial)
+        self.killed.add(serial)
+        self.dirty = True
+        if self.wait:
+            self.fire(manager, run, self.wait, manager.clock())
+
+    def advance(self, manager, run, now):
+        if not self.ready:
+            run.phase, self.dirty = dmj.FAIL, True
+            return
+        for serial, when in sorted(list(self.events_due.items()), key=lambda item: item[1]):
+            if when <= now and when < run.deadline:
+                del self.events_due[serial]
+                self.fire(manager, run, serial, when)
+        if run.phase == dmj.START and now >= run.deadline:
+            run.phase, self.dirty = dmj.FAIL, True
+
+    def targets(self, tw):
+        progress = {}
+        if not self.wait:
+            return progress
+        row = _jinling_rows(tw, 'event')[self.wait]
+        points = self.caches if self.wait == 5 else row['monsters_id_detected']
+        for serial in points:
+            mob = _jinling_rows(tw, 'monster')[serial]['monster_no']
+            current = progress.setdefault(mob, [0, 0])
+            current[0] += int(serial in self.killed)
+            current[1] += 1
+        return progress
+
+    def panel(self, world, run):
+        """TW mini_task_panel/ui_handler/{title,desc}_handler/dungeon.py:14/12
+        and dungeon_leave_back.py:1323 read avatar.space_data.fuben_info.
+        Reuse DungeonFlow's wire projection only; never run a second scheduler.
+        """
+        view = SimpleNamespace(spaceno=run.scene, boss_numbers=run.bosses, avg_level=run.level,
+                               entrance=run.row['entrance'], orientation=run.row['orientation'])
+        projection = dungeon_flow.DungeonFlow.for_instance(world, view)
+        projection.quest = self.quest
+        projection.monster_target = self.targets(world.tw)
+        return projection, view
+
+    async def clear_panel_locked(self, world, run, player):
+        if dmj._pid(player) not in self.shown:
+            return
+        projection, _ = self.panel(world, run)
+        await dungeon_flow._send_ops(world, player, projection.clear_ops())
+        self.shown.pop(dmj._pid(player), None)
+
+    async def display(self, manager, run, player):
+        """dungeon_flow set_space_data contracts. A reconnect receives the live quest once."""
+        if (player.pending or manager.instance_for_player(player) is not run or run.phase == dmj.FAIL):
+            return
+        pid = dmj._pid(player)
+        old = self.shown.get(pid)
+        token = (player.actor.guid, player.view.epoch, self.quest, len(self.killed), len(self.fired))
+        if old == token:
+            return
+        mask = old[4] if old and old[:2] == token[:2] else 0
+        events = _jinling_rows(manager.world.tw, 'event')
+        if not mask:
+            projection, view = self.panel(manager.world, run)
+            ops = projection.snapshot_ops(view, run.started)
+        else:
+            ops = [('space', 'quest_no', self.quest),
+                   ('space', 'monster_target', self.targets(manager.world.tw))]
+        for serial in self.fired[mask:]:
+            if events[serial]['No'] in (dungeon_flow.DIALOG, dungeon_flow.OVER, 17):
+                ops.append(('space', f'space_events_{serial}', serial))
+        async with player.lock:
+            if player.pending or manager.instance_for_player(player) is not run:
+                return
+            await dungeon_flow._send_ops(manager.world, player, ops)
+            self.shown[pid] = token
+
+    def pack(self, run):
+        def encode(keys):
+            return sorted(pid.hex() for pid in keys)
+
+        return json.dumps(dict(
+            scene=run.scene, level=run.level, sid=run.space_id.hex(), leader=run.leader.hex(),
+            team=run.team_id.hex(), homes={k.hex(): v for k, v in run.homes.items()},
+            started=run.started, deadline=run.deadline, phase=run.phase, cleared_at=run.cleared_at,
+            departed=encode(run.departed), settled=encode(run.settled), eligible=encode(self.eligible),
+            task_id=self.task_id, ready=self.ready, alive=self.alive, killed=sorted(self.killed),
+            wait=self.wait, quest=self.quest, fired=self.fired, due=self.events_due, first=self.first,
+            caches=self.caches), separators=(',', ':'))
+
+    @classmethod
+    def unpack(cls, world, payload):
+        data = json.loads(payload)
+        if data['scene'] != JINLING_SCENE:
+            raise ValueError('invalid Jinling scene')
+        state = cls(task_id=data['task_id'], ready=data['ready'], fired=data['fired'],
+                    wait=data['wait'], quest=data['quest'], caches=data['caches'],
+                    killed=set(data['killed']), eligible=set(map(bytes.fromhex, data['eligible'])),
+                    events_due={int(k): v for k, v in data['due'].items()},
+                    first={int(k): v for k, v in data['first'].items()})
+        homes = {bytes.fromhex(k): (scene, tuple(pos), yaw)
+                 for k, (scene, pos, yaw) in data['homes'].items()}
+        rule = world.tw.get('scene_info', JINLING_SCENE)
+        boss_no = _jinling_rows(world.tw, 'monster')[999]['monster_no']
+        run = dmj.Run(dmj.JINLING, data['level'], 0, JINLING_SCENE, bytes.fromhex(data['sid']),
+                      bytes.fromhex(data['team']), bytes.fromhex(data['leader']), homes,
+                      data['started'], data['deadline'], (boss_no,), rule, phase=data['phase'],
+                      cleared_at=data['cleared_at'], departed=set(map(bytes.fromhex, data['departed'])),
+                      settled=set(map(bytes.fromhex, data['settled'])), jinling=state)
+        for serial, hp in data['alive'].items():
+            state._release(world, run, int(serial), hp)
+        return run
+
+    async def persist(self, world, run):
+        """Honour newer mutations while the SQLite worker is saving a prior state."""
+        async with self.io:
+            await self.flush_locked(world, run)
+
+    async def flush_locked(self, world, run):
+        while self.dirty:
+            self.dirty = False
+            done = len(run.departed) == len(run.homes)
+            record = None if done else self.pack(run)
+            try:
+                await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
+            except BaseException:
+                self.dirty = True
+                raise
+
+
+def _save_jinling(db, sid, record):
+    key = 'jlpd:' + sid.hex()
+    if record is None:
+        db.execute('DELETE FROM p11_pve_shared WHERE kind=?', (key,))
+    else:
+        db.execute('INSERT OR REPLACE INTO p11_pve_shared(kind,payload) VALUES(?,?)', (key, record))
+
+
+async def restore_jinling(manager):
+    if manager.jinling_loaded:
+        return
+    world = manager.world
+    rows = await world.app.db.chat(lambda db: db.execute(
+        "SELECT payload FROM p11_pve_shared WHERE kind LIKE 'jlpd:%'").fetchall())
+    for (record,) in rows:
+        run = Jinling.unpack(world, record)
+        active = set(run.homes) - run.departed
+        if run.space_id not in manager.runs and not any(pid in manager.by_pid for pid in active):
+            manager.runs[run.space_id] = run
+            manager.by_pid.update(dict.fromkeys(active, run))
+    manager.jinling_loaded = True
+
+
+async def reconcile_jinling(manager, player):
+    """Only an owned checkpoint can keep a live entry across sessions."""
+    run = manager.by_pid.get(dmj._pid(player))
+    active = run.jinling.task_id if run and run.jinling else None
+    tasks = dmj.owner(player, chapter.TASKS)
+    if active and active not in tasks and run.phase == dmj.START:
+        # Exit may have committed just before the departure checkpoint failed.
+        run.settled.add(dmj._pid(player))
+        await manager._leave(run, player)
+    stale = [tid for tid, entry in chapter.instances(tasks)
+             if tid != active and entry.get('No') == JINLING_TASK]
+    if not stale:
+        return
+
+    def discard(data, letters):
+        for tid in stale:
+            entries = data[chapter.TASKS]
+            if entries.get(tid, {}).get('No') == JINLING_TASK:
+                del entries[tid]
+                if entries.get(chapter.CURRENT) == tid:
+                    del entries[chapter.CURRENT]
+
+    async with player.lock:
+        if dmj.live(manager.world, player):
+            await dmj.commit(manager.world, player, f'jlpd-orphan:{stale[0]}', discard)
+            if not player.pending:
+                for tid in stale:
+                    await dmj.send(player, 'task_event_from_server', tid, {'task_no': JINLING_TASK},
+                                   chapter.DELETE, [])
+
+
+def limit_health(world, player, actor, health):
+    """battle_hits._strike before the award transaction. Never skip the HP trigger on a lethal hit."""
+    manager = getattr(world, 'p11_pve', None)
+    run = manager.instance_for_player(player) if manager and getattr(actor, 'placement', None) == 999 else None
+    if (run and run.jinling and run.monsters.get(actor.guid) is actor and 4 not in run.jinling.fired
+            and run.phase == dmj.START):
+        return max(health, run.jinling.trigger_hp(world.tw, actor))
+    return health
+
+
+async def _jinling_hit(manager, run, player, actor, amount):
+    state = run.jinling
+    async with state.io:
+        await _commit_jinling_hit(manager, run, player, actor, amount)
+
+
+async def _commit_jinling_hit(manager, run, player, actor, amount):
+    state, world, serial = run.jinling, manager.world, actor.placement
+    if (run.phase != dmj.START or run.monsters.get(actor.guid) is not actor or not state.ready
+            or serial not in state.alive or state.hidden(actor) or player.pending
+            or manager.clock() >= run.deadline):
+        return
+    hp = actor.body.attrs['HP']
+    previous = state.alive[serial]
+    if not 0 < previous - hp <= amount:
+        return
+    before = state.pack(run)
+    was_dirty = state.dirty
+    if serial == 999 and serial not in state.first:
+        state.first[serial] = _lookup_first(world, player, run)
+    if hp > 0:
+        state.alive[serial] = hp
+        if serial == 999 and 4 not in state.fired and hp <= state.trigger_hp(world.tw, actor):
+            state.fire(manager, run, 4, manager.clock())
+            actor.body.target = b''
+            actor.body.hate.clear()
+            actor.body.publish(actor)
+        state.dirty = True
+    elif actor.body.died is not None:
+        state.death(manager, run, actor)
+    # On engines that set body.died after this hook, notify_monster_dead and
+    # the next manager tick persist the death, never a speculative zero-HP kill.
+    try:
+        await state.flush_locked(world, run)
+    except Exception:
+        # Roll back phase, random releases and first-hit ownership together.
+        # New actor identities invalidate any in-flight packets of the failed wave.
+        saved = Jinling.unpack(world, before)
+        saved.jinling.io = state.io
+        saved.jinling.dirty = was_dirty
+        state.__dict__.update(vars(saved.jinling))
+        run.monsters = saved.monsters
+        actor.body.attrs['HP'] = previous
+        actor.body.died = None
+        actor.body.publish(actor)
+        raise
+
+
+async def step_jinling(manager, run, players, now):
+    state = run.jinling
+    async with state.io:
+        if run.phase == dmj.START:
+            state.advance(manager, run, now)
+            if (run.phase == dmj.START and players and len(players) == len(run.homes) - len(run.departed)
+                    and all(p.combat.dead for p in players)):
+                run.phase, state.dirty = dmj.FAIL, True
+        await state.flush_locked(manager.world, run)
+    for player in players:
+        await state.display(manager, run, player)
+    if run.phase != dmj.START:
+        for player in players:
+            await manager._finish(run, player)
+            await manager._leave(run, player)
+
+
+async def settle_jinling(world, run, player):
+    """One idempotent operation for task removal, completion and any verified pack.
+
+    Task 9999 uses rewards[10012]. TW has no fixed_stuff, random_stuff_list,
+    currency or extra_reward_list here. Do not issue a blank mail or turn
+    play_index[28].gameplay_reward preview items into guaranteed drops.
+    """
+    state, pid = run.jinling, dmj._pid(player)
+    task = world.tw.get('tasks', JINLING_TASK)
+    tid = state.task_id
+    period = 'jlpd:' + run.space_id.hex()
+    success = (run.phase == dmj.PASS and pid in state.eligible and 101 in state.fired
+               and task['is_instance_over_as_complete'] and task['reward_players_inside_the_instance'])
+    expected = dict(ID=tid, No=JINLING_TASK, state=chapter.DOING)
+    if dmj.owner(player, chapter.TASKS).get(tid) != expected:
+        return
+
+    def settle(data, letters):
+        tasks = data[chapter.TASKS]
+        if tasks.get(tid) != expected:
+            raise FieldError((chapter.TASKS, tid), 'stale_jinling_task')
+        del tasks[tid]
+        if tasks.get(chapter.CURRENT) == tid:
+            del tasks[chapter.CURRENT]
+        if success:
+            day_play.credit(data, world.tw, JINLING_PLAY, run.cleared_at)
+            number = task['reward_table_no']
+            row = world.tw.get('rewards', number)
+            if any(row.get(k) for k in ('fixed_stuff', 'random_stuff_list', 'extra_reward_list',
+                                        'silver', 'gold', 'exp')):
+                dmj.letter(world, player, data, letters, period, task['task_name'], (number,))
+
+    def save(db, cid, saved):
+        if success:
+            db.execute('INSERT INTO p11_pve_completion(pid,period,play,stamp,credited) VALUES(?,?,?,?,1)',
+                       (cid, period, JINLING_PLAY, run.cleared_at))
+
+    await dmj.commit(world, player, period, settle, extra=save)
+    if not player.pending and dmj.live(world, player):
+        if success:
+            await chapter._announce(player, world.tw, tid, JINLING_TASK, chapter.DELETE)
+        else:
+            await dmj.send(player, 'task_event_from_server', tid, {'task_no': JINLING_TASK}, chapter.DELETE, [])
 
 
 class ScheduledBandits(bandit.BanditBoss):
@@ -479,18 +991,26 @@ def _load_shared(db):
     return json.loads(row[0]) if row else {}
 
 
-def _lookup_first(world, player):
+def _lookup_first(world, player, run=None):
     pid = dmj._pid(player)
-    team = world.teams.by_member.get(pid)
-    ids = {p for p in team.slots if p} if team else {pid}
+    if run is not None:
+        # Private roster survives a process restart even if the lobby team does not.
+        ids = set(run.homes) - run.departed
+        leader = run.leader
+    else:
+        team = world.teams.by_member.get(pid)
+        ids = {p for p in team.slots if p} if team else {pid}
+        leader = team.leader if team else pid
     result = {}
     for p in world.players.values():
         member = dmj._pid(p)
-        if member not in ids or not dmj.live(world, p):
+        if (member not in ids or not dmj.live(world, p) or p.pending
+                or p.actor.body.spaceno != player.actor.body.spaceno
+                or getattr(p, 'space_id', None) != getattr(player, 'space_id', None)):
             continue
         base, attr = dmj.owner(p, 'base'), dmj.owner(p, 'attr')
         result[member.hex()] = dict(school=base['school'], level=base['level'], nickname=base['nickname'],
-                                    is_leader=not team or member == team.leader,
+                                    is_leader=member == leader,
                                     HP=attr['HP'], HP_MAX=attr['HP_MAX'])
     return result
 
@@ -747,6 +1267,7 @@ def can_hit(world, player, actor):
         return bool(run and not player.pending and run.phase == dmj.START
                     and run.monsters.get(actor.guid) is actor and actor.body.died is None
                     and manager.clock() <= run.deadline
+                    and (not run.jinling or manager.clock() < run.deadline and run.jinling.targetable(actor))
                     and (run.mode not in dmj.TRIALS or dmj.week_start(world.tw, manager.clock()) <= run.started))
     public = manager.public
     key = public.key(actor) if public else None
@@ -769,6 +1290,8 @@ async def record_hit(world, player, actor, amount):
     if manager.public and manager.public.key(actor):
         return await manager.public.hit(player, actor, amount)
     run = manager.instance_for_player(player)
+    if run and run.jinling:
+        return await _jinling_hit(manager, run, player, actor, amount)
     if run and run.mode == dmj.GUEST and can_hit(world, player, actor):
         total = sum(x['hit'] for x in run.damage.values())
         loss = actor.body.attrs['HP_MAX'] - actor.body.attrs['HP'] - total
@@ -796,6 +1319,16 @@ async def request(world, player, name, args):
     if name == 'aggro_get_boss_first_hit_info':
         eid, = args
         if type(eid) is not bytes:
+            return
+        run = instances.instance_for_player(player)
+        if run and run.jinling:
+            for actor in run.monsters.values():
+                if (actor.entity.wire_id == eid and actor.placement in run.jinling.first
+                        and can_hit(world, player, actor) and actor.guid in player.view.members
+                        and player.view.members[actor.guid].actor is actor):
+                    info = {bytes.fromhex(pid): dict(d, entity_id=bytes.fromhex(pid))
+                            for pid, d in run.jinling.first[actor.placement].items()}
+                    return await dmj.send(player, 'rpc_combat_get_boss_first_hit_info', eid, info)
             return
         for key, actor in public.actors.items():
             if (actor.entity.wire_id == eid and actor.body.point.scene == player.actor.body.spaceno
