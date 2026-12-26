@@ -132,6 +132,7 @@ class Conflicts(unittest.TestCase):
         self.assertEqual(self.result(ident)['winner'], self.a)
 
     def test_force_sign_up_and_capture(self):
+        self.now = opened(24, 19, 45)
         self.db.execute('UPDATE guilds SET gid_force=4 WHERE gid=?', (self.b,))
         self.error(guild.FORCE_NOT_IN_TABLE, war.force_match, self.db, self.tw, self.a, self.b, self.now)
         self.db.execute('UPDATE guilds SET gid_force=5 WHERE gid=?', (self.b,))
@@ -148,16 +149,16 @@ class Conflicts(unittest.TestCase):
         for _ in range(2):
             war._participate(self.db, ident, self.owner, self.a)
         self.assertFalse(war._force_due(self.db, self.owner))
-        for i in range(5):
-            t = self.now + 15 * i
-            self.assertTrue(war.score(self.db, self.tw, ident, self.a, 'flag', f'f{i}', t))
-            self.assertFalse(war.score(self.db, self.tw, ident, self.a, 'flag', f'f{i}x', t+14))
+        for i, point in enumerate((7, 3, 5, 2, 4)):
+            t = opened(24, 20, 23) + 15 * i
+            self.assertTrue(war.score(self.db, self.tw, ident, self.a, 'flag', f'f{i}', t, point))
+            self.assertFalse(war.score(self.db, self.tw, ident, self.a, 'flag', f'f{i}x', t+14, point))
         final = self.result(ident)
         self.assertEqual((final['winner'], final['host_flags'], final['host_score']), (self.a, 5, 50))
         wire = IdCodec('base64')
         self.assertEqual(war.force_data(wire, final)['stronghold_num'][wire.wire(self.a)]['score'], 50)
         points = war.strongholds(self.db, wire, self.tw, final)
-        self.assertEqual(sorted(points), [1, 2, 3, 4, 5])
+        self.assertEqual(list(points), [7, 3, 5, 2, 4])
         self.assertEqual(points[5]['owner'], wire.wire(self.a))
         self.assertEqual(points[5]['ownership'], {1: wire.wire(self.a)})
         self.assertEqual(len(war._force_due(self.db, self.owner)), 1)
@@ -167,6 +168,7 @@ class Conflicts(unittest.TestCase):
         self.assertFalse(war._force_due(self.db, self.owner))
 
     def test_force_draw_expires_once(self):
+        self.now = opened(24, 19, 45)
         battle = war.force_match(self.db, self.tw, self.a, self.b, self.now)
         self.assertEqual(war._expire(self.db, battle['ends'] - 1), ([], True))
         due, active = war._expire(self.db, battle['ends'])
@@ -611,7 +613,8 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
     async def test_registry_catalog_permissions_and_private_bag(self):
         module = self.registry.modules['imp_p11_pvp_guild']
         self.assertEqual(set(module), set(imp_p11_pvp_guild.ROUTES))
-        self.assertEqual(set(module), pvp.REQUESTS.keys() | war.WAR_METHODS.keys() | war.HUNT_METHODS.keys())
+        self.assertEqual(set(module), pvp.REQUESTS.keys() | war.WAR_METHODS.keys()
+                         | war.HUNT_METHODS.keys() | {war.VAULT_DISPATCH, war.VAULT_RECEIVE})
         for name, method in module.items():
             self.assertEqual(self.names[self.catalog.get(name).index], name)
             self.assertTrue(method.signatures.issubset(self.catalog.get(name).sampled_arities))
