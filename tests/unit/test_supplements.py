@@ -62,11 +62,12 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=95, tables=1459, rows=331011,
-                                      bytes=109590461, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=98, tables=1557, unique_tables=1652,
+                                      rows=370145,
+                                      bytes=117833287, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1459)
+        self.assertEqual(len(rows), 73 + 1557)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -74,7 +75,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1554)
+        self.assertEqual(len(rows), 1652)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -370,6 +371,35 @@ class SupplementTests(unittest.TestCase):
                 with patch.object(t, 'SUPPLEMENT_LOCK', path), self.assertRaisesRegex(
                         TableError, 'invalid_lock'):
                     t.supplement_lock()
+
+    def test_p12_reviewed_keys_sources_and_missing_references(self):
+        t = tw_export
+        groups = (t.P12_FESTIVAL, t.P12_CORE_GAPS, t.P12_CORE_PYC)
+        rows = t.ExportRows(extra=groups)
+        for group, count, string_keys in zip(groups, (42, 52, 4), (
+            {'festival_compose_stuff', 'festival_shop_ui_to_activity'},
+            {'bigjianghu_trigger_invert', 'rewards_switch', 'school_change_secret_type_to_id',
+             'wanfa_common_events', 'wanfa_events'},
+            {'rewards_switch_index', 'world_common_new_status_state'},
+        )):
+            items = self.lock[group.name]
+            self.assertEqual(len(items), count)
+            self.assertEqual({n for n, m in items.items() if m['key_type'] == 'str'}, string_keys)
+            for name in items:
+                entry = rows.entries[name]
+                self.assertGreater(entry.rows, 0)
+                self.assertEqual(entry.source.startswith('pyc_static:'), group == t.P12_CORE_PYC)
+                self.assertEqual(entry.key_type, 'str' if name in string_keys else 'int')
+                self.assertTrue(rows[name])
+        self.assertTrue({'activity_npc_refresh', 'festival_sale_stuff_type',
+                         'festival_tab_kinds'}.isdisjoint(rows))
+        self.assertEqual(set(rows['world_common_new_status_state']), {'status_state'})
+        self.assertIn('index', rows['rewards_switch_index'])
+        self.assertEqual(len(rows['main_task_chains']), 10)
+        self.assertEqual(len(rows['festival_activity_table']), 1195)
+        self.assertEqual(len(rows['festival_activity_entrance_config']), 114)
+        self.assertTrue({155, 159, 160, 163, 571, 708, 913, 915, 942}.isdisjoint(
+            rows['festival_activity_table']))
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)

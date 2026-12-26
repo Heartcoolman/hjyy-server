@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.services.tables import BUILD, TableError, unique
-from hjyy.services.tw_export import EXPORT, SUPPLEMENTS, _checked, files, supplement_lock
+from hjyy.services.tw_export import EXPORT, M2DE, SUPPLEMENTS, _checked, files, supplement_lock
 
 TOOLS = EXPORT.parent / 'tools'
 BACKUP = ROOT / 'runtime/backups/com.hjyy.clx-20261221-2345'
@@ -31,7 +31,8 @@ PROFILE = """
 def _sources():
     """Match the lock to the original location index before planning any work."""
     groups = supplement_lock()
-    primary = files(EXPORT)
+    # move_speed is the sole historical, byte-identical M2DE overlap (EXTRA).
+    primary = files(EXPORT).keys() | (files(M2DE).keys() - {'move_speed'})
     index = json.loads((EXPORT / 'tables_index.json').read_bytes(), object_pairs_hook=unique)
     if index.get('build') != BUILD or type(index.get('tables')) is not dict:
         raise TableError('tables_index', reason='build')
@@ -50,6 +51,8 @@ def _sources():
 
 
 def _verify(folder, expected):
+    if any(p.is_symlink() for p in folder.rglob('*')):
+        raise TableError(folder.name, reason='redirected_member')
     for entry in files(folder, locked=expected).values():
         _checked(entry)
 
@@ -140,7 +143,8 @@ def prepare(*, check=False, rebuild_check=False):
                     _install(Path(scratch) / folder.name, folder)
     items = [item for group in groups.values() for item in group.values()]
     rebuilt = [f.name for f in pending]
-    return dict(build=BUILD, groups=len(groups), tables=len(items),
+    names = set(files(EXPORT)) | set(files(M2DE)) | {k for g in groups.values() for k in g}
+    return dict(build=BUILD, groups=len(groups), tables=len(items), unique_tables=len(names),
                 rows=sum(t['row_count'] for t in items), bytes=sum(t['bytes'] for t in items),
                 rebuilt=rebuilt, installed=[] if rebuild_check else rebuilt)
 
