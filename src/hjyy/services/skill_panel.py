@@ -1,11 +1,18 @@
 """TW skill hotbar order and owner-only notices, independent from learned levels."""
+from uuid import uuid4
+
+from hjyy.sync.equipment import WORN
+from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.schema import View
 
+from .movement import movement_delivery
 from .tables import positive
 
 # function_unlock_service.py:20 and common/errcode.py.
 SKILL_NOTICE = 100000
 OK, INVALID, LOCKED = 0, 10100, 10101
+# equip_workshop_main._change_to_tab -> gameplay_opening_service:173.
+PURIFY = 114
 
 
 def rows(tw, school):
@@ -73,3 +80,34 @@ def can_acknowledge(tw, state, key):
         return False
     task = rule.get('need_task')
     return not task or bool(state.get('tasks_finish_map', {}).get(task))
+
+
+async def purify_hint_locked(world, player):
+    """Check the first tab acknowledgement or an older character's first load."""
+    props = player.actor.properties
+    if not props.has_root('gameplay_opening'):
+        return
+    opening = props.snapshot_root('gameplay_opening', View.STORE)
+    if opening.get('purify_hint_sent') or not opening.get('has_open', {}).get(PURIFY):
+        return
+    rule = world.tw.get('gameplay_opening_rule', PURIFY)
+    if (rule.get('hide') or rule['button_id'] != 'jinglian'
+            or props.snapshot_root('base', View.OWNER)['level'] < rule['level']):
+        return
+    # EquipJinglian._seek_equips:350 only lists eligible *worn* items.
+    worn = props.snapshot_root(WORN, View.OWNER)
+    if any(world.tw.get('equips', item['No']).get('jinglian_mode')
+           for _, item in iter_items(worn)):
+        return
+
+    # imp_notice:15 -> gui_service.pop_err_msg, text_msg[152216] = '{0}'.
+    # Keep the normal tab acknowledgement even if this delivery fails.
+    async with movement_delivery(player.session):
+        await player.session.reply('rpc_notice_pop', 152216, ['請先穿戴100級以上的武器或首飾，再進行精煉。'])
+
+    def remember(state):
+        state['gameplay_opening']['purify_hint_sent'] = True
+        return b'purify_hint'
+
+    receipt = await world.change_locked(player, uuid4().hex, remember)
+    await world.app.db.delivered(receipt)

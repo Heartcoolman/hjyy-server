@@ -3,7 +3,7 @@ import asyncio
 import time
 
 from hjyy.entities.player_avatar import correct
-from hjyy.services import chapter, friends, mail
+from hjyy.services import chapter, friends, mail, skill_panel
 from .registry import Method
 
 
@@ -13,6 +13,9 @@ async def loading(session, name, args):
     if world := session.app.world:
         player = world.players[session.entity.guid]
         async with player.lock:
+            if (player.session is not session or session.state != 'IN_GAME'
+                    or world.players.get(session.entity.guid) is not player):
+                return
             # A local load notification cannot confirm the map or change its timer.
             if player.arrival_deadline and player.travel and not player.travel.loading_hint_seen:
                 player.travel.loading_hint_seen = True
@@ -28,6 +31,8 @@ async def loading(session, name, args):
             if session.app.config.catalog_items and player.mail_login_task is None:
                 player.mail_login_task = asyncio.create_task(
                     mail.on_login(world, player), name=f'world-mail-login-{player.actor.guid}')
+                # Older clients no longer acknowledge an already opened tab.
+                await skill_panel.purify_hint_locked(world, player)
         if session.app.config.catalog_items and not player.friends_ready:
             await friends.online(world, player)
 

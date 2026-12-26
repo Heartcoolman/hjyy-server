@@ -31,6 +31,8 @@ async def panel(session, name, args):
             async with movement_delivery(session):
                 await world.flush_owner(player)
             await session.app.db.delivered(receipt)
+            if value == skill_panel.PURIFY:
+                await skill_panel.purify_hint_locked(world, player)
             return
 
         slots = props.snapshot_root('skills', View.OWNER)['slot']
