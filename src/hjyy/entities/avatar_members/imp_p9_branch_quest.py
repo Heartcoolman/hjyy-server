@@ -25,13 +25,16 @@ async def _handle(session, name, args):
         if not fetch:
             roots.append('normal_stuffs_data')
         preview = {key: props.snapshot_root(key, View.OWNER) for key in roots}
+        cap = getattr(getattr(world.app, 'config', None), 'level_cap', None)
 
         def run(state):
             return (quest.fetch(state, world.tw, *args) if fetch
                     else quest.claim(state, world, *args))
 
         try:
-            code = run(preview) if props.snapshot_root('attr', View.OWNER)['HP'] > 0 else failure
+            alive = props.snapshot_root('attr', View.OWNER)['HP'] > 0
+            sealed = cap is not None and cap < world.tw.get('gameplay_opening_rule', 106)['level']
+            code = run(preview) if alive and not sealed else failure
         except FieldError as exc:
             if exc.reason not in ('over_limit', 'bag_full'):
                 raise
@@ -58,6 +61,9 @@ async def _handle(session, name, args):
             async with movement_delivery(session):
                 await world.flush_owner(player)
             await world.app.db.delivered(receipt)
+            reward_no = world.tw.get('branch_task_data', args[0])['reward_id']
+            if world.tw.get('rewards', reward_no).get('token_type'):
+                session.app.gaps.record('task', name, 'reward_token_unavailable', session=session)
         async with movement_delivery(session):
             await session.reply(name + '_back', chapter.OK)
 

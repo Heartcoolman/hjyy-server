@@ -9,11 +9,17 @@ avatar/tasks.py:194 Tasks.yiwen_reward (CustomMapType, flags 10).
 imp_tasks.py:404/409 forwards a single Int. common/errcode.py declares
 YIWEN_TASK_FETCH_FAIL, YIWEN_TASK_REWARD_FAIL and YIWEN_TASK_REWARD_HAS_DONE.
 """
+from collections.abc import Mapping
+
 from . import story_engine
 from .tables import positive
 
 FETCH_FAILED, REWARD_FAILED, ALREADY_PAID = 123168, 123170, 123171
 REWARDS = 'yiwen_reward'
+
+
+def _complete(done, task):
+    return done.get(task) is True if isinstance(done, Mapping) else task in done
 
 
 def _condition(tw, rule, done, level):
@@ -24,7 +30,7 @@ def _condition(tw, rule, done, level):
         return value <= level
     dependency = tw.rows['tasks'].get(value)
     return bool(kind == 2 and dependency and dependency.get('open_level', 1) <= level
-                and value in done)
+                and _complete(done, value))
 
 
 def available(tw, number, level, done):
@@ -41,7 +47,7 @@ def available(tw, number, level, done):
     return bool(kind and first and not kind.get('class1_type_forbiden')
                 and _condition(tw, kind.get('class1_type_open'), done, level)
                 and first.get('open_level', 1) <= level
-                and all(n in done for n in first.get('pre_finish_task_list', ())))
+                and all(_complete(done, n) for n in first.get('pre_finish_task_list', ())))
 
 
 def _chains(tw):
@@ -75,30 +81,65 @@ def chapters(tw):
     return story_engine._cached(tw, 'p9_yiwen', True, lambda: _chains(tw))
 
 
+def frontier(tw, number, done):
+    """YiwenService.get_yiwen_progress:208 stops at the first incomplete step.
+
+    None means a hole, an orphan or incompatible branches. An empty tuple
+    means a complete path through finish_quest. Only the next step can resume.
+    """
+    config = tw.rows['branch_task_data'].get(number) if positive(number) else None
+    if not config:
+        return None
+    index = chapters(tw)
+    remaining = {n for n in done if index.get(n) == number}
+    options = (config['begin_quest'],)
+    while options and all(index.get(n) == number for n in options):
+        matched = remaining.intersection(options)
+        if not matched:
+            return None if remaining else options
+        if len(matched) != 1:
+            return None
+        n = matched.pop()
+        if not _complete(done, n):
+            return None
+        remaining.remove(n)
+        if n in config['finish_quest']:
+            return None if remaining else ()
+        row = tw.get('tasks', n)
+        options = row.get('post_task') or tuple(
+            child for branch in story_engine.valid_debate_branches(tw, row.get('ques_argue_no'))
+            for child in branch)
+    return None
+
+
 def ready(tw, number, done):
-    row = tw.get('branch_task_data', number)
-    return any(n in done and chapters(tw).get(n) == number for n in row['finish_quest'])
+    return frontier(tw, number, done) == ()
+
+
+def _active(tw, tasks, number):
+    index = chapters(tw)
+    return any(isinstance(item, dict) and index.get(item.get('No')) == number
+               for item in tasks.values())
 
 
 def fetch(state, tw, number, *resume):
     from . import chapter
     done = state[chapter.FINISHED]
     level = state['base']['level']
-    if not available(tw, number, level, done) or ready(tw, number, done):
+    if not available(tw, number, level, done):
         return FETCH_FAILED
-    index = chapters(tw)
     tasks = state[chapter.TASKS]
-    if any(index.get(v['No']) == number for _, v in chapter.instances(tasks)):
+    if number in tasks.get(REWARDS, {}) or _active(tw, tasks, number):
         return FETCH_FAILED
     start = tw.get('branch_task_data', number)['begin_quest']
-    if len(resume) > 1 or (resume and not positive(resume[0])):
+    if len(resume) > 1 or (resume and (not positive(resume[0]) or resume[0] == start)):
         return FETCH_FAILED
     target = resume[0] if resume else start
-    if index.get(target) != number or target in done:
+    if target not in (frontier(tw, number, done) or ()):
         return FETCH_FAILED
     row = tw.get('tasks', target)
     if (level < row.get('open_level', 1)
-            or target != start and not any(n in done and index.get(n) == number
+            or target != start and not any(_complete(done, n) and chapters(tw).get(n) == number
                                            for n in row.get('pre_task', ()))):
         return FETCH_FAILED
     chapter._start(tasks, target)
@@ -115,13 +156,23 @@ def claim(state, world, number):
     tasks = state[chapter.TASKS]
     if number in tasks.get(REWARDS, {}):
         return ALREADY_PAID
+    if _active(tw, tasks, number):
+        return REWARD_FAILED
     reward_no = tw.get('branch_task_data', number)['reward_id']
-    reward = tw.get('rewards', reward_no)
-    # 51070 is both the last task reward and the panel reward. The last task
-    # defers this fixed payout to this RPC. reward_show is display data only.
-    if (reward.get('is_random') or reward.get('extra_reward_list')
-            or any(lo != hi or no not in tw.rows['stuff_items']
-                   for no, lo, hi in reward.get('fixed_stuff', ()))):
+    reward = tw.rows['rewards'].get(reward_no, {})
+    # SERVER_DRAFT_POLICY: 14459 and the panel both reference rewards[51070].
+    # Defer its single fixed grant to the button. token_type 22 / token_id
+    # 65203 has no proven conversion to a balance; never credit 65203 points.
+    # The owner route records this separate gap. Do not pay from reward_show.
+    gold = reward.get('gold')
+    if (reward.get('id') != reward_no or reward.get('is_random') != 0
+            or reward.get('extra_reward_list') or reward.get('reward_level_limit')
+            or not reward.get('fixed_stuff') or not isinstance(gold, tuple)
+            or len(gold) != 2 or not positive(gold[0]) or gold[0] != gold[1]
+            or any(not isinstance(stack, tuple) or len(stack) != 3
+                   or not all(map(positive, stack)) or stack[1] != stack[2]
+                   or stack[0] not in tw.rows['stuff_items']
+                   for stack in reward['fixed_stuff'])):
         return REWARD_FAILED
     chapter_rules.award(state, world, {'reward_table_no': reward_no})
     # SERVER_DRAFT_POLICY: the UI only observes membership, store a bool.
