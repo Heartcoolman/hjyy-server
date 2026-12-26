@@ -198,7 +198,8 @@ async def _operate(world, player, name, args):
         peer = _peer(app, args[0], None if event == 4 else args[1])
         value = (_flag(args[2]) if event in (1, 8)
                  else _text(args[1], 24, empty=True) if event == 4 else None)
-        return await update(store.follow, peer, host, app.codec, event, value, now)
+        return await update(store.follow, peer, host, app.codec, event, value, now,
+                            world.tw.get('special_follow', 1))
     if name in ('group_chat_get_latest_history', 'chat_send_message', 'chat_get_personal_chat_history'):
         return await _messages(world, player, name, args, now)
     config = world.tw.get('friends', 1)

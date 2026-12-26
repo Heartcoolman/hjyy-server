@@ -59,9 +59,8 @@ CREATE TABLE IF NOT EXISTS p11_messages (
 );
 """
 
-# chat_consts.GROUP_INVITE_DURATION and special_follow[1] (index113#68).
+# chat_consts.GROUP_INVITE_DURATION. Follow limits come from special_follow[1].
 INVITE_AGE = 604800
-FOLLOW_CAP, FAN_CAP, FORBID_CAP, MIN_LEVEL, REFOLLOW_MIN = 3, 100, 20, 60, 60
 
 
 class Denied(ValueError):
@@ -198,7 +197,7 @@ def pin(db, pid, peer, host, codec, enable, now):
     return out
 
 
-def follow(db, owner, peer, host, codec, event, value, now):
+def follow(db, owner, peer, host, codec, event, value, now, config):
     if peer == owner:
         raise Denied(3)
     docs = profiles(db, host, (owner, peer))
@@ -212,7 +211,7 @@ def follow(db, owner, peer, host, codec, event, value, now):
     other = {'follower_pid': wire(owner), 'nickname': docs[owner]['nickname']}
     notify = None
     if event in (1, 8):
-        if docs[owner]['level'] < MIN_LEVEL:
+        if docs[owner]['level'] < config['follow_player_level']:
             raise Denied(1060111)
         if _blocked(db, owner, peer):
             raise Denied(1060033, '黑名單')
@@ -224,9 +223,9 @@ def follow(db, owner, peer, host, codec, event, value, now):
             until = _one(db, 'SELECT until_ts FROM p11_exclusion WHERE owner=? AND peer=?', *args)
             if until and until > now:
                 raise Denied(1060052, (until - now + 59) // 60)
-            if _one(db, 'SELECT count(*) FROM p11_follow WHERE owner=?', owner) >= FOLLOW_CAP:
+            if _one(db, 'SELECT count(*) FROM p11_follow WHERE owner=?', owner) >= config['follow_num']:
                 raise Denied(1060049)
-            if _one(db, 'SELECT count(*) FROM p11_follow WHERE peer=?', peer) >= FAN_CAP:
+            if _one(db, 'SELECT count(*) FROM p11_follow WHERE peer=?', peer) >= config['be_followed_num']:
                 raise Denied(1060051)
             db.execute('INSERT INTO p11_follow(owner,peer,visible,stamp) VALUES(?,?,?,?)',
                        (*args, value, now))
@@ -245,7 +244,7 @@ def follow(db, owner, peer, host, codec, event, value, now):
             db.execute('DELETE FROM p11_follow WHERE owner=? AND peer=?', args)
             db.execute('INSERT INTO p11_exclusion(owner,peer,until_ts) VALUES(?,?,?) '
                        'ON CONFLICT(owner,peer) DO UPDATE SET until_ts=excluded.until_ts',
-                       (*args, now + 60 * REFOLLOW_MIN))
+                       (*args, now + 60 * config['refollow_cd']))
             if old[0]:
                 notify, other = 10, dict(following_pid=wire(owner))
         else:
@@ -253,7 +252,7 @@ def follow(db, owner, peer, host, codec, event, value, now):
     elif event in (5, 11):
         if (event == 5 and not _one(db, 'SELECT blocked FROM p11_exclusion WHERE owner=? AND peer=?', *args)
                 and _one(db, 'SELECT count(*) FROM p11_exclusion WHERE owner=? AND blocked=1',
-                         owner) >= FORBID_CAP):
+                         owner) >= config['forbid_follow_limit']):
             raise Denied(1060112)
         db.execute('INSERT INTO p11_exclusion(owner,peer,blocked) VALUES(?,?,?) '
                    'ON CONFLICT(owner,peer) DO UPDATE SET blocked=excluded.blocked',
