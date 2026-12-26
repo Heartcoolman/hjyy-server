@@ -55,6 +55,7 @@ async def enter(session, char):
             from .avatar_members import imp_p10_inventory, imp_p10_shenbing
             from .avatar_members import imp_p12_growth_trade, imp_p12_festival
             from .avatar_members import imp_b1_bag_daily, imp_b1_skills_wuxue
+            from .avatar_members import imp_b3_collect_look, imp_b3_jianghu_story
             await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_p10_inventory.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_p10_shenbing.confirm_snapshot(session, state.entity_id, snapshot.revision)
@@ -62,8 +63,8 @@ async def enter(session, char):
             await imp_p12_festival.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_b1_skills_wuxue.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_b1_bag_daily.confirm_snapshot(session, state.entity_id, snapshot.revision)
-            from .avatar_members import imp_b3_collect_look
             await imp_b3_collect_look.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_b3_jianghu_story.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await app.world.festivals.on_relogin(player)
             # The role is now active; surviving instances can restore their
             # return panel and flow snapshot using this new session's lock.

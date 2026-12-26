@@ -65,8 +65,10 @@ def restore(data):
     hook = data.setdefault('hook', {})
     for key in ROOTS['hook'].children:
         hook.setdefault(key, 0)
-    data['attach_action'] = {}
-    data['mount_interact'] = {}
+    # Create public action roots on the first actual action, so ordinary
+    # avatars retain their pre-B3 observer snapshot and first-write semantics.
+    data.pop('attach_action', None)
+    data.pop('mount_interact', None)
     # SERVER_DRAFT_POLICY: seats and placed objects belong to the live map.
     # Relogging never reconnects a player to an old incarnation of an entity.
     for key, names in (('mount', MOUNT), ('mounts_data', MOUNTS), ('interactcom', INTERACT)):

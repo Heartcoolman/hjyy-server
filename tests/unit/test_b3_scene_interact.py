@@ -56,7 +56,8 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         self.items.initialize(initial)
         initial.setdefault('instance_data', default_instance_data())
         cap = self.tw.get('jump_resume', p.actor.body.school)['QP_total']
-        self.fixture(p, **{key: initial[key] for key in (*fields.ROOTS, NORMAL_BAG, 'instance_data')},
+        self.fixture(p, **{key: initial[key] for key in (*fields.ROOTS, NORMAL_BAG, 'instance_data')
+                           if key in initial},
                      attr=dict(QINGGONG_VALUE=cap),
                      jump=dict(JP=float(cap), JP_resume_speed=0.0, JP_resume_accelerated_speed=0.0,
                                JP_resume_ts=float(time.time())))
@@ -92,7 +93,11 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         stored = self.schema.project(state, View.STORE)
         peer = self.schema.project(state, View.OBSERVER)
         self.assertEqual(set(stored), {'tame_horse', 'hook'})
-        self.assertEqual(set(peer), {'mount_interact', 'attach_action'})
+        self.assertEqual(peer, {})
+        state.update(attach_action=dict(node_name='hold_idle'), mount_interact={})
+        self.assertEqual(set(self.schema.project(state, View.OBSERVER)),
+                         {'mount_interact', 'attach_action'})
+        self.assertEqual(self.schema.project(state, View.STORE), stored)
 
     async def test_training_relogin_deadline_atomic_grant_and_duplicate(self):
         p = self.avatar()

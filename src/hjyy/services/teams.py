@@ -30,7 +30,6 @@ class Group:
     base: dict
     profiles: dict[bytes, dict] = field(default_factory=dict)
     applications: dict[bytes, tuple[float, dict]] = field(default_factory=dict)
-
     commands: Commands = field(default_factory=Commands)
 
     def snapshot(self, viewer):
@@ -54,6 +53,7 @@ class Connection:
     player: object
     queue: deque = field(default_factory=deque)
     commands: deque = field(default_factory=deque)
+    had_commands: bool = False
     watch_positions: bool = False
     positions: dict | None = None
     profile_key: tuple | None = None
@@ -196,6 +196,7 @@ class Teams:
             return
         updates = [event(reason.notify, pid=pid, nickname=info['nickname'])]
         if team.leader == pid:
+            team.commands = Commands()
             remaining = [member for member in team.slots if member]
             team.leader = next((member for member in remaining if team.profiles[member]['online']),
                                remaining[0])

@@ -48,7 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily, b4_scenes_team_login
+from . import b1_bag_daily, b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -271,6 +271,8 @@ class Player:
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
     watched_movies: set[int] = field(default_factory=set, repr=False)
+    b3_story: dict = field(default_factory=dict, repr=False)
+    b3_scene_runtime: dict = field(default_factory=dict, repr=False)
     b1_skill_runtime: dict = field(default_factory=dict, repr=False)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
@@ -855,6 +857,7 @@ class World:
         if self.app.config.catalog_items and viewer is not None:
             result.update(self.festivals.candidates(scene_id))
             result.update(p10_scene.candidates(self, scene_id))
+            result.update(b3_scene_interact.candidates(self, viewer, scene_id))
             result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
             if point := wars.visible_treasure(self, viewer):
                 result[point.guid] = point
@@ -955,6 +958,7 @@ class World:
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
                             await p10_scene.tick_locked(self, player, now)
+                            await b3_scene_interact.tick_locked(self, player, now)
                             await recovery.tick(self, player)
                             if self.adventure_npc and player.actor.properties.has_root('adventure'):
                                 await adventure.expire_locked(self, player)
@@ -962,6 +966,7 @@ class World:
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
                             await self.teams.tick_locked(player)
+                            await b3_jianghu_story.tick_locked(self, player)
                             await b4_scenes_team_login.project_locked(self, player)
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)

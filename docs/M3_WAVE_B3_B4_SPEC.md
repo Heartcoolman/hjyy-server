@@ -22,3 +22,7 @@
 - other_avatar/mount.is_flying 为 4100，mount_pendant 为 20492，mounts_data.action_states 为 20484，attach_action.node_name 为 4。坐骑查 saddle_stuffs[saddle_no].stuff_nos，游泳查 swim_config[swim_id].swim_cost 与 swim_cost[school_id]。connected_spaces 核对连接，same_space_trans_config[1] 的黑屏距离不能作为授权半径，safe_area_guard.guard_no 不是坐标。
 - 主线与木桩场景按 spaces.s编号 分区。region.region_coordinate、transportation_npc.position/radius、interactPointStuff.serial_id/No/position、trap.radius 和 s812.npc 用于服务端目录与边界。navipoint 仅校验数据契约。
 - avatar/conduct.team_time/target_time/target_id、avatar/match.match_waiting_scene 与 team_tag.like_list 为 10。指令查 conduct[id].type/content，队伍按服务端成员关系送达。等待配置查 waiting_match_param[wait_matching_scene].gameplay_id。标志位 1 为服务器，2 为本人，4 为公开，8 为持久，逐层检查。
+- face_service:509–523、703–706 的分享和读取可由账号或角色发出。改名原子更新昵称与创角数据。cloth_upgrade[根款].cloth_id/props 与 equip_views[子款].update_id 互证，子款不作为源道具直解。额外取证的发型、脸型、发色费用等表投影在模块内注明归档位置，未计入六组。
+- net_rpc_helper:26–33 将导航 callback 换成 callback_id，接收 rpc_helper_from_server(Int,Dict)。imp_equips:16 与 imp_jump:51 接收 equips_do_event(Dict)、hook_do_event(Int,Int,Dict)。助力开关为 instance_data.zhuli_transport_switch。
+- 服务器按 adventure_trigger[notify_trap_编号].adventure_list 关联 adventure 的 enter_trap_news_no、shape_limit、school_limit、min_num、percentage 与 tasks.open_level。SERVER_DRAFT_POLICY 仅队长进入触发范围时抽取，投票结果不直接发任务奖励。
+- conduct_consts:5–45 和 conduct_panel:244–253、379、382 区分 gather 等全队指令与目标标记。仅同队成员接收。sync_to_team 的直接读点为 movie_service:741–766 的 MovieEffect，拍摄功能保持停用。waiting_match_param[12102].gameplay_id 与 match_param[5].gameplay_id 一致，退出沿 scene_info.out_space_no 返回。

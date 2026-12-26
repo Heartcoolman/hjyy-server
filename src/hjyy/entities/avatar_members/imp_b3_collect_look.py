@@ -224,6 +224,8 @@ async def _commit(session, player, name, args):
 
 
 async def handle(session, name, args):
+    if session.state == 'CHARACTER_SELECT' and name in svc.FACE_ACCOUNT:
+        return await account(session, name, args)
     if name in svc.CLUES:
         return await _gift(session, name, args)
     async with trade.actor(session) as player:

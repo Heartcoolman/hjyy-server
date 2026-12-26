@@ -470,8 +470,6 @@ def wardrobe(state, tw, name, args, now):
         else:
             raise Refused(INVALID)
     dyeing.refresh(tw, state)
-    for number, entry in equip['dress_views'].items():
-        entry.update(public_view(equip, number))
     return {'view_no': no}
 
 

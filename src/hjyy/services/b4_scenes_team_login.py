@@ -15,22 +15,6 @@ _COLUMNS = {'region': 'region_id', 'transportation_npc': 'Trans_NPC_id',
             'interactPointStuff': 'serial_id', 'trap': 'serial_id'}
 
 
-def _contains(points, xyz):
-    """SERVER_DRAFT_POLICY: inclusive polygon in the map's x/z plane."""
-    x, _, z = xyz
-    inside = False
-    x1, _, z1 = points[-1]
-    for x2, _, z2 in points:
-        cross = (x2 - x1) * (z - z1) - (x - x1) * (z2 - z1)
-        if (cross == 0 and min(x1, x2) <= x <= max(x1, x2)
-                and min(z1, z2) <= z <= max(z1, z2)):
-            return True
-        if (z1 > z) != (z2 > z) and (cross > 0) == (z2 > z1):
-            inside = not inside
-        x1, z1 = x2, z2
-    return inside
-
-
 class SceneLayers:
     """Mixin for SceneCatalog. Check the requested scene before every lookup."""
 
@@ -55,13 +39,15 @@ class SceneLayers:
 
     def at_position(self, scene, kind, xyz):
         """Return active serials only. Missing activation radius never implies a catch-all."""
+        # Use the same inclusive XZ polygon test as combat protection.
+        from .p11_spar import _inside
         if not position(xyz) or kind not in self.layers(scene):
             raise TableError('scene_info', scene, reason='invalid_boundary_query')
         result = []
         for serial in self.tw.rows[f'spaces.s{scene}.{kind}']:
             row = self.layer_point(scene, kind, serial)
             if kind == 'region':
-                hit = _contains(row['region_coordinate'], xyz)
+                hit = _inside(xyz, row['region_coordinate'])
             elif row.get('is_loaded') != 1:
                 continue
             elif kind == 'interactPointStuff':
@@ -203,6 +189,9 @@ async def project_locked(world, player):
     if link is None or link.player is not player or book.active(pid) is not player:
         return
     team = book.by_member.get(pid)
+    if not team and not link.commands and not link.had_commands:
+        return
+    link.had_commands = team is not None
     commands = team.commands if team else Commands()
     projection = dict(team_time=commands.team_time, target_time=commands.target_time,
                       target_id=commands.marks.copy())

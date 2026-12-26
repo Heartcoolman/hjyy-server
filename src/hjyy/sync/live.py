@@ -537,7 +537,10 @@ def validate_live(data, schema=LIVE):
     if schema is CATALOG or 'jump' in data or 'skills' not in data and 'QINGGONG_VALUE' in data['attr']:
         cap = data['attr'].get('QINGGONG_VALUE', 0)
         jump = data.get('jump', {})
-        if (jump.keys() != schema.children['jump'].children.keys()
+        # The two B3 wall-run fields appear only during the action. _validate
+        # above rejects undeclared keys and enforces types on present fields.
+        required = mobility.ROOTS['jump'] if schema is CATALOG else schema.children['jump']
+        if (not required.children.keys() <= jump.keys()
                 or not 0 < cap < 2**31 or not 0 <= jump['JP'] <= cap):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:

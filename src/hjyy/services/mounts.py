@@ -3,6 +3,7 @@ import time
 from uuid import uuid4
 
 from hjyy.sync.live import FieldError
+from hjyy.sync import b3_scene_interact as scene_props
 from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
 from .formula import evaluate
@@ -33,7 +34,9 @@ def _slot(jump):
     return WATER if jump['InDeepWater'] else LAND
 
 
-def _clear(mount):
+def _clear(mount, data):
+    if 'action_states' in data:
+        data['action_states'].clear()
     mount.update(is_riding=False, is_flying=False, used_mount='', riding_mode=0)
 
 
@@ -46,7 +49,7 @@ def _purge(mount, data, now):
                 del data['dress_mounts'][slot]
         if data['dress_mount'] == no:
             data['dress_mount'] = -1
-            _clear(mount)
+            _clear(mount, data)
     return bool(expired)
 
 
@@ -66,7 +69,7 @@ def _speeds(tw, mount, data):
 def validate(state, tw):
     mount, data = state['mount'], state['mounts_data']
     table = tw.rows['ride_data']
-    if (set(data) - MOUNTS_DATA_CHILDREN.keys() != {'has_mounts', 'dress_mount', 'dress_mounts'}
+    if (set(data) - MOUNTS_DATA_CHILDREN.keys() - scene_props.MOUNTS.keys() != {'has_mounts', 'dress_mount', 'dress_mounts'}
             or any(no not in table or (end != -1 and end <= 0)
                    for no, end in data['has_mounts'].items())):
         raise FieldError(('mounts_data', 'has_mounts'), 'invalid_mount')
@@ -76,13 +79,15 @@ def validate(state, tw):
     no = data['dress_mount']
     if no != -1 and no not in data['dress_mounts'].values():
         raise FieldError(('mounts_data', 'dress_mount'), 'not_equipped')
-    if (set(mount) - MOUNT_CHILDREN.keys() != {'is_riding', 'is_flying', 'used_mount', 'riding_mode'}
-            or mount['is_flying']
+    if (set(mount) - MOUNT_CHILDREN.keys() - scene_props.MOUNT.keys()
+            != {'is_riding', 'is_flying', 'used_mount', 'riding_mode'}
             or mount['is_riding'] and (
                 no == -1 or mount['used_mount'] != str(no)
                 or mount['riding_mode'] not in _modes(table[no]))
             or not mount['is_riding'] and (mount['used_mount'] or mount['riding_mode'])):
         raise FieldError(('mount',), 'invalid_ride')
+    from . import b3_scene_interact
+    b3_scene_interact.validate_mount(state, tw)
 
 
 def initialize(state, tw, scene, now):
@@ -93,7 +98,7 @@ def initialize(state, tw, scene, now):
     _purge(mount, data, now)
     if (tw.get('scene_info', scene).get('fb_riding')
             or data['dress_mounts'].get(LAND) != data['dress_mount']):
-        _clear(mount)
+        _clear(mount, data)
     state['attr'].update(_speeds(tw, mount, data))
 
 
@@ -105,7 +110,7 @@ def logout_change(player, tw):
         return None
 
     def save(state):
-        _clear(state['mount'])
+        _clear(state['mount'], state['mounts_data'])
         state['attr'].update(_speeds(tw, state['mount'], state['mounts_data']))
         return b'mount_logout'
 
@@ -174,7 +179,7 @@ async def dismount_locked(world, player):
     mount, data = _snapshot(player)
     if not mount['is_riding']:
         return False
-    _clear(mount)
+    _clear(mount, data)
     await _publish(world, player, mount, data, ('RideDown', {}))
     return True
 
@@ -230,7 +235,7 @@ async def request(session, name, args):
             if data['dress_mounts'].get(pos) == no and data['dress_mount'] == no:
                 return
             if mount['is_riding']:
-                _clear(mount)
+                _clear(mount, data)
                 event = ('RideDown', {})
             data['dress_mount'] = data['dress_mounts'][pos] = no
         elif name == 'rpc_mount_ride':
