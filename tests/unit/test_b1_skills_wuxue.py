@@ -9,7 +9,7 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_b1_skills_wuxue as member
 from hjyy.protocol.prop_codec import decode_args, encode_args
 from hjyy.services import b1_skills_wuxue as svc, equipment, growth, mounts, qinggong
-from hjyy.services import cycled_tasks, secret_book as books, task_items
+from hjyy.services import cycled_tasks, item_routing, secret_book as books, task_items
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync import b1_skills_wuxue as props, tw_permissions
@@ -191,7 +191,7 @@ class Skills(unittest.IsolatedAsyncioTestCase):
     async def grant(self, player, no, count=1, *, book=False, bind=0):
         bag = self.book_bag if book else self.normal_items
         await self.edit(player, lambda state: bag.grant(state, no, count, bind=bind))
-        return next(k for k, item in task_items.item_entries(self.state(player)[bag.bag])
+        return next(k for k, item in task_items.item_entries(self.state(player)[item_routing.destination(self.tw, no)])
                     if item['No'] == no and item.get('bind', 0) == bind)
 
     async def activate(self, player, no, level=1, enhanced=0):

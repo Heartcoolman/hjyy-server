@@ -131,11 +131,15 @@ class RealItemsTests(unittest.TestCase):
                     catalog.initialize(state)
                 self.rejected(catalog, state, number, 1)
                 self.assertEqual(state, {catalog.bag: {'capacity': value}})
-            bad = {catalog.bag: {'initialized': -1}}
-            self.assertEqual(list(item_entries(bad[catalog.bag])), [('initialized', -1)])
-            with self.assertRaises(FieldError):
-                catalog.initialize(bad)
-            self.assertNotIn('capacity', bad[catalog.bag])
+            # Iteration skips named properties across all tabs. Persisted normal
+            # and task bags still reject flags outside their own schema.
+            for key, value in (('initialized', -1), ('migrate_from_normal_stuffs', False),
+                               ('auto_recycle_stuffs', {'2_2_5': 1})):
+                bad = {catalog.bag: {key: value}}
+                self.assertEqual(list(item_entries(bad[catalog.bag])), [])
+                with self.assertRaises(FieldError):
+                    catalog.initialize(bad)
+                self.assertEqual(bad, {catalog.bag: {key: value}})
 
     def test_in_memory_reload_upgrades_only_on_explicit_initialize_and_commit(self):
         entity = uuid4().bytes[:12]

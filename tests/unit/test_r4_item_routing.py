@@ -90,7 +90,21 @@ class CatalogRouting(unittest.TestCase):
         with self.assertRaises(FieldError):
             day_play.grant(self.state, self.tw, {301401: 1, 320028: 1}, bound=True)
         self.assertEqual(self.state, before)
+        with self.assertRaises(FieldError):
+            item_routing.grant_stacks(self.state, self.tw, [(341077, 1), (320999, 1)], bind=1)
+        self.assertEqual(self.state, before)
         self.state[NORMAL_BAG]['a' * 24] = dict(No=320028, wrap_count=1, index=1)
         secret_book.restore(self.state, self.tw)
         self.assertEqual(self.state[BAG]['capacity'], self.books.slots + 5)
         self.assertEqual(self.books.total(self.state, 320028), 1)
+
+    def test_bag_metadata_is_copied_and_never_counts_as_inventory(self):
+        self.items.grant(self.state, 375001, 1)
+        root = 'mentor_stuffs_data'
+        bag = self.state[root]
+        bag.update(initialized=-1, migrate_from_normal_stuffs=False, auto_recycle_stuffs={'2_2_5': 1})
+        wire = owner_fields({root: bag})[root]
+        self.assertEqual(wire['count'], 1)
+        self.assertEqual([v['No'] for _, v in item_entries(wire)], [375001])
+        self.assertEqual(wire['auto_recycle_stuffs'], bag['auto_recycle_stuffs'])
+        self.assertIsNot(wire['auto_recycle_stuffs'], bag['auto_recycle_stuffs'])

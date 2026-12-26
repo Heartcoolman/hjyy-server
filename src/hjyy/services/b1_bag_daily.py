@@ -17,7 +17,7 @@ from hjyy.sync.equipment import WORN
 from hjyy.sync.gifts import ONLINE
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import FORMATION
-from . import consumables, day_play, gifts, item_settings, life_skills, mail, mall
+from . import consumables, day_play, gifts, item_routing, item_settings, life_skills, mail, mall
 from . import p9_zongpai, p10_inventory, potential, secret_book, shop, trade
 from .chat_contract import BODY_TYPE_GENDER
 from .tables import TableError, positive
@@ -217,7 +217,7 @@ def formula(state, tw, platform, number, entity, now, *, rng=None):
     item = recipe['stuff_no'] if success else recipe.get('fail_stuff_no')
     if item:
         qty = recipe['stuff_count'] if success else 1
-        NormalItems.load(tw).grant(state, item, qty, bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(item, qty)], bind=int(bound))
     elif not success:
         require(not recipe.get('final_fail_stuff'), shop.FORBIDDEN)
     # SERVER_DRAFT_POLICY: reserve the station time until the next call.
@@ -371,7 +371,7 @@ def item_change(state, tw, name, args):
         consume, count = row['catalyst_no'][0]
         bound = _take(state, no, 1, key=key)
         bound |= _take(state, consume, count)
-        NormalItems.load(tw).grant(state, target, 1, bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound))
         return dict(No=target)
     if name == 'rpc_swap_stuff':
         # stuff_func.swap_stuff:2177–88. No generic cross-school exchange
@@ -381,7 +381,7 @@ def item_change(state, tw, name, args):
         require(positive(target) and target == cfg.get('school_%d' % state['base']['school']),
                 shop.FORBIDDEN)
         bound = _take(state, no, 1, key=key)
-        NormalItems.load(tw).grant(state, target, 1, bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound))
         return dict(No=target)
     if name == 'rpc_gadget_trans_from_stuff':
         # imp_homeworld_gadget:19 requires a real furniture instance. The
@@ -403,7 +403,7 @@ def item_change(state, tw, name, args):
         require(used.get(tag, 0) + option['count'] <= recipe['exchange_time'], shop.LIMIT)
         bound = _take(state, no, recipe['parts_num'] * option['count'], key=key)
         target, = recipe['cloth_id']
-        NormalItems.load(tw).grant(state, target, option['count'], bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, option['count'])], bind=int(bound))
         used[tag] = used.get(tag, 0) + option['count']
         return dict(No=no)
     # stuff_service:1820 and custom_badge_modify:115,123. No badge text can
@@ -997,7 +997,7 @@ class Transfer:
             self.favor = row['friend_value'] * self.count
             return dict(gift_no=self.no, gift_num=self.count, friend_value=self.favor)
         number = self.no + day_play.BIND_OFFSET if self.bound else self.no
-        # Test delivery against the same ordinary bag contract used by trade.claim.
+        # Check the template here. trade.claim routes delivery to the recipient’s bag.
         NormalItems.load(tw).limits(self.no)
         self.parcel = dict(items={number: self.count})
         return dict(stuff_no=self.no, stuff_count=self.count)

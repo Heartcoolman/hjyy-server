@@ -11,6 +11,7 @@ from hjyy.entities.avatar_members import imp_b1_equip_combat as imp
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import b1_equip_combat as b, battle_effects, combat, equipment
 from hjyy.services import equip_upgrade as upgrade, p9_zongpai as z
+from hjyy.services.item_routing import destination
 from hjyy.services.task_items import NormalItems, item_entries
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync import b1_equip_combat as sync, p12_growth_trade as plans
@@ -30,6 +31,11 @@ def fresh(tw, level=129, *, gold=0):
     equipment.initialize(s, tw)
     b.diamonds.DiamondItems.load(tw).initialize(s)
     return s
+
+
+def routed_count(state, no):
+    root = destination(arm.data(), no)
+    return sum(item['wrap_count'] for _, item in item_entries(state[root]) if item['No'] == no)
 
 
 def fake_player(tw):
@@ -121,7 +127,7 @@ class Equipment(TestCase):
         self.items.grant(s, no, qty)
         b.inscription(s, self.tw, args)
         target = s[BAG][key]
-        self.assertEqual(arm.count(s, no), 0)
+        self.assertEqual(routed_count(s, no), 0)
         self.assertEqual(b.saved_fields(target, self.tw, {})['kezi']['content'], '江湖')
         target['kezi']['rule_id'] = True
         with self.assertRaises(FieldError):
@@ -135,10 +141,10 @@ class Equipment(TestCase):
         self.assertIn(key, s[BAG])
         target = self.tw.get('equips', 103101)['engrave_prop_num']
         self.assertEqual(b.engrave(s, self.tw, key, 1), {target: 1})
-        self.assertEqual(arm.count(s, target), 1)
+        self.assertEqual(routed_count(s, target), 1)
         with self.assertRaises(b.Refused):
             b.engrave(s, self.tw, key, 1)
-        self.assertEqual(arm.count(s, target), 1)
+        self.assertEqual(routed_count(s, target), 1)
 
     def test_stage_roundtrip_bound_material_refund_once(self):
         recipe = self.tw.get('equip_stage', 102)
@@ -312,13 +318,13 @@ class Equipment(TestCase):
             b.add_fate(s, self.tw, no)
         self.items.grant(s, no, 1)
         result = b.add_fate(s, self.tw, no, rng=lambda a, b: b)
-        self.assertEqual(arm.count(s, no), 0)
+        self.assertEqual(routed_count(s, no), 0)
         self.assertEqual(result['add_fate'], row['luck_change'][1])
         b.request_fate(s, self.tw, NOW)
         helper = fresh(self.tw)
         self.items.grant(helper, no, 1)
         delta = b.help_fate(helper, s, self.tw, 3, no, NOW, rng=lambda a, b: a)
-        self.assertEqual(arm.count(helper, no), 0)
+        self.assertEqual(routed_count(helper, no), 0)
         self.assertEqual(delta, self.tw.get('refine_hudong', 1)['help_change_3'][0][0])
 
 
@@ -347,9 +353,9 @@ class Armory(IsolatedAsyncioTestCase):
         NormalItems.load(self.tw).grant(s, no, qty)
         with self.assertRaises(b.Refused):
             b.armory(s, self.tw, 'rpc_bqk_unlock_jianpu', (10, 1001, 1))
-        self.assertEqual(arm.count(s, no), qty)
+        self.assertEqual(routed_count(s, no), qty)
         b.armory(s, self.tw, 'rpc_bqk_unlock_jianpu', (10, 1001, 0))
-        self.assertEqual(arm.count(s, no), 0)
+        self.assertEqual(routed_count(s, no), 0)
         self.assertTrue(s['bqk_data'][10][1001][1]['unlock_data']['unlocked'])
         self.assertEqual(z.armory_attrs(s, self.tw), {})
         self.assertNotIn('homeworld', s)
@@ -378,7 +384,7 @@ class Armory(IsolatedAsyncioTestCase):
     async def test_locked_handler_failure_and_duplicate_leave_revision_unchanged(self):
         env = arm.Routes()
         env.addCleanup = self.addCleanup
-        env.schema = arm.schema()
+        env.schema = CATALOG
         no, qty = self.tw.get('bingqiku_weapons', 1001)['unlock_cost1']
         for supply, expected in ((qty - 1, z.NO_STUFF), (qty, 0)):
             current = env.environment(arm.avatar(level=120, bag={no: supply}))
@@ -393,7 +399,7 @@ class Armory(IsolatedAsyncioTestCase):
             self.assertEqual(replies[0][0:3], ('rpc_bqk_back', 'EVENT_BQK_JIANPU_UNLOCKED', expected))
             self.assertNotEqual(replies[1][2], 0)
             self.assertEqual(current.props.revision, int(supply == qty))
-            self.assertEqual(arm.count(current.props.snapshot(View.STORE), no),
+            self.assertEqual(routed_count(current.props.snapshot(View.STORE), no),
                              0 if supply == qty else supply)
 
 

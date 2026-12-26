@@ -4,8 +4,9 @@ from uuid import uuid4
 
 from hjyy.entities.avatar_members import imp_p9_zongpai as bqk
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import day_play, equipment, p9_zongpai as z, p10_shenbing as artifact
+from hjyy.services import day_play, equipment, p9_zongpai as z, p10_shenbing as artifact, secret_book
 from hjyy.services.p12_growth_trade_gaps import plan_cost
+from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG
 from hjyy.sync.p12_growth_trade import XINDE
 from tests.integration import test_dungeon_coop as coop
@@ -14,6 +15,47 @@ from tests.unit import test_p10b_dungeons_129 as raids
 
 
 class WaveB1(Loopback):
+    async def test_enlightenment_refund_routes_with_recycle_and_migration_flags_after_restart(self):
+        peer, role = await self.new_peer(0, level=129)
+        step = self.tw.get('secret_book_dunwu', '320001_1')
+        no = step['miji_id']
+        level = self.tw.get('secret_book', no)['enhanced_secret_level'][step['enhanced_level'] - 1]
+        await self.grant(role, no)
+        reply = 'rpc_secret_book_operation_back'
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', no, back=reply), [1, 0, {}])
+        key, = secret_book._book_items(self.snapshot(role)[secret_book.BOOK_ROOT])
+
+        def prepare(state):
+            state[secret_book.BOOK_ROOT][key].update(level=level, enhance_level=level)
+            state['base']['gold'] = step['upgrade_money'][1]
+            for item, qty in zip(step['upgrade_stuff_no'], step['upgrade_stuff_num'], strict=True):
+                self.world.normal_items.grant(state, item, qty)
+
+        await self.edit(role, prepare)
+        toggle = 'rpc_auto_recycle_stuff'
+        self.assertEqual((await self.rpc(peer, toggle, '2_2_5', True, back=toggle + '_back'))[0], 0)
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu', key, back=reply), [15, 0, {}])
+        self.assertFalse(list(item_entries(self.snapshot(role)[secret_book.BAG])))
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu_revert', key, back=reply), [18, 0, {}])
+        saved = self.snapshot(role)
+        pearl = 320999
+        refunds = dict(zip(step['upgrade_stuff_no'], step['return_number'], strict=True))
+        self.assertEqual([v['No'] for _, v in item_entries(saved[secret_book.BAG])], [pearl])
+        await self.restart()
+        peer, role = await self.resume(0)
+        self.assertEqual(self.snapshot(role)[secret_book.BAG], saved[secret_book.BAG])
+        normal, books = peer.props[NORMAL_BAG], peer.props[secret_book.BAG]
+        self.assertEqual(normal['auto_recycle_stuffs'], {'2_2_5': 1})
+        self.assertEqual(books['count'], 1)
+        _, stack = next(item_entries(books))
+        self.assertEqual((stack['No'], stack['wc'], stack['bind']), (pearl, refunds.pop(pearl), 1))
+        self.assertEqual({v['No']: v['wc'] for _, v in item_entries(normal)}, refunds)
+        self.assertEqual(normal['count'], len(refunds))
+        mentor = peer.props['mentor_stuffs_data']
+        self.assertEqual((mentor['initialized'], mentor['migrate_from_normal_stuffs']), (-1, False))
+        self.assertEqual(mentor['count'], 0)
+        self.assertFalse(list(item_entries(mentor)))
+
     async def test_dismantle_selected_stack_delivers_only_real_bound_deltas(self):
         peer, role = await self.new_peer(0, level=109)
         self.assertEqual((self.config.host, self.config.port), ('127.0.0.1', 0))

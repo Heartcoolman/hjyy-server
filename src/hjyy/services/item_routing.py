@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from hjyy.sync.live import FieldError
 from .tables import TableError
-from .task_items import BAG, NORMAL_BAG, _Items, item_entries
+from .task_items import BAG, NORMAL_BAG, NormalItems, _Items, item_entries
 
 # stuff_consts.get_bag_name_by_type:785–860 and stuff_config[config].
 # Only these tabs have both a persistent item schema and an owner projection.
@@ -99,6 +99,18 @@ def grant(normal, state, no, count, bind):
     state[root] = trial[root]
 
 
+def grant_stacks(state, tw, stacks, *, bind):
+    """Route (template, quantity) pairs together on the caller's transaction draft."""
+    catalog = NormalItems.load(tw)
+    trial = state.copy()
+    for no, count in stacks:
+        catalog.grant(trial, no, count, bind=bind)
+    # grant replaces its destination without mutating the previous bag.
+    for root in GRANT_BAGS:
+        if root in trial and trial[root] is not state.get(root):
+            state[root] = trial[root]
+
+
 def apply_stacks(state, draft):
     """Shop preflights use STORE, which omits transient fields such as ts_got."""
     for root in GRANT_BAGS:
@@ -120,7 +132,7 @@ def apply_stacks(state, draft):
 
 
 def consume_material(state, tw, number, amount):
-    """Life crafting accepts old normal stacks and new typed ones, bound first."""
+    """Accept legacy normal stacks and current typed stacks, bound first."""
     stacks = []
     for root in dict.fromkeys((destination(tw, number), NORMAL_BAG)):
         bag = state.get(root, {})

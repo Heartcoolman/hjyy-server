@@ -9,9 +9,9 @@ from random import SystemRandom
 
 from hjyy.sync import b1_skills_wuxue as props
 from hjyy.sync.schema import View
-from . import cycled_tasks, day_play, p12_growth_trade_gaps as quotes, secret_book, skill_panel, trade
+from . import cycled_tasks, day_play, item_routing, p12_growth_trade_gaps as quotes, secret_book, skill_panel, trade
 from .tables import positive
-from .task_items import NORMAL_BAG, NormalItems, item_entries
+from .task_items import NORMAL_BAG, item_entries
 
 Refused = trade.Refused
 require = quotes.require
@@ -514,10 +514,8 @@ def enlighten(state, tw, book, *, revert):
         require(row.get('if_return') and root['dunwu_total_times'] > 0, FORBIDDEN)
         # SERVER_DRAFT_POLICY: all returned materials stay bound. Do not
         # convert a bound input to a marketable output by cycling the button.
-        normal = NormalItems.load(tw)
-        for item, count in zip(row['upgrade_stuff_no'], row['return_number'], strict=True):
-            if count:
-                normal.grant(state, item, count, bind=1)
+        refunds = zip(row['upgrade_stuff_no'], row['return_number'], strict=True)
+        item_routing.grant_stacks(state, tw, ((n, qty) for n, qty in refunds if qty), bind=1)
         book['dunwu_level'] -= 1
         root['dunwu_total_times'] -= 1
         return
@@ -528,7 +526,9 @@ def enlighten(state, tw, book, *, revert):
     require(money == 3, FORBIDDEN)
     _gold(state, count)
     for item, count in zip(row['upgrade_stuff_no'], row['upgrade_stuff_num'], strict=True):
-        _spend(state, item, count, secret_book.E_SECRET_BOOK_NO_ENOUGH_PIECE)
+        # secret_book_dunwu[320001_1] includes 320999 (stuff_items type 32, subtype 20).
+        require(positive(count) and item_routing.consume_material(state, tw, item, count),
+                secret_book.E_SECRET_BOOK_NO_ENOUGH_PIECE)
     book['dunwu_level'] += 1
     root['dunwu_total_times'] += 1
 
@@ -586,9 +586,7 @@ def exchange(state, tw, args, *, bound, multi):
         value = state['base'].get(token, 0) + count
         require(0 <= value < 1 << 63, EXCHANGE)
         state['base'][token] = value
-    normal = NormalItems.load(tw)
-    for no, amount in returns.items():
-        normal.grant(state, no, amount, bind=1)
+    item_routing.grant_stacks(state, tw, returns.items(), bind=1)
 
 
 def box_request(state, tw, args):

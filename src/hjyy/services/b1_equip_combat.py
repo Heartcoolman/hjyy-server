@@ -15,10 +15,10 @@ from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.p12_growth_trade import PLANS, XINDE
 from hjyy.sync.schema import View
 from . import diamonds, equip_gems as gems, equip_growth as growth, equip_rebuild as rebuild
-from . import equip_refine as refine, equip_upgrade as upgrade, equipment
+from . import equip_refine as refine, equip_upgrade as upgrade, equipment, item_routing
 from . import p9_zongpai as z, p12_growth_trade_gaps as trade
 from .tables import positive
-from .task_items import NORMAL_BAG, NormalItems, item_entries
+from .task_items import NORMAL_BAG, item_entries
 from .zongmen_buildings import Refused
 
 OK, INVALID = upgrade.OK, upgrade.INVALID
@@ -95,7 +95,7 @@ def armory(state, tw, name, args):
         require(not current.get('unlocked') and choice in (0, 1))
         cost = source.get(f'unlock_cost{choice + 1}')
         require(cost and len(cost) == 2 and all(map(positive, cost)))
-        z._pay(state, (cost,), z.NO_STUFF)
+        require(item_routing.consume_material(state, tw, *cost), z.NO_STUFF)
         # SERVER_DRAFT_POLICY: first ring is accessible when the book opens,
         # without granting any point. Rings 2 and 3 still require breakthrough.
         bag.setdefault(school, {})[book] = {
@@ -357,8 +357,7 @@ def _return_stages(state, tw, item, stage):
                            recipe.get('cost_stuff_num_list', ()), strict=True):
             stuffs[no] += qty
         coin += recipe.get('cost_coin', 0)
-    for no, qty in stuffs.items():
-        NormalItems.load(tw).grant(state, no, qty, bind=1)
+    item_routing.grant_stacks(state, tw, stuffs.items(), bind=1)
     state['base']['gold'] = state['base'].get('gold', 0) + coin
     item['stage'] = stage
     return dict(stuffs)
@@ -397,7 +396,7 @@ def engrave(state, tw, raw_id, stage):
     no = options[stage]
     require(tw.get('stuff_items', no)['type'] == 2)
     refunds = Counter(_return_stages(state, tw, item, stage))
-    NormalItems.load(tw).grant(state, no, 1, bind=item['bind'])
+    item_routing.grant_stacks(state, tw, [(no, 1)], bind=item['bind'])
     refunds[no] += 1
     del state[BAG][key]
     return dict(refunds)
@@ -512,7 +511,7 @@ def add_fate(state, tw, no, *, rng=randint):
     high = tw.get('refine_hudong', 1)['range'][1]
     before = worn.get('refine_fate', 0)
     require(before < high)
-    pay(state, 0, ((no, 1),))
+    require(item_routing.consume_material(state, tw, no, 1), upgrade.NO_MATERIAL)
     worn['refine_fate'] = min(high, before + rng(*cfg['luck_change']))
     return {'add_fate': worn['refine_fate'] - before}
 
@@ -536,7 +535,7 @@ def help_fate(helper, owner, tw, mode, no, now, *, rng=randint):
     if mode == 3:
         require(positive(no) and no in cfg['help_need_3'])
         bounds = bounds[cfg['help_need_3'].index(no)]
-        pay(helper, 0, ((no, 1),))
+        require(item_routing.consume_material(helper, tw, no, 1), upgrade.NO_MATERIAL)
     low, high = cfg['range']
     recipient = owner[WORN]
     old = recipient.get('refine_fate', 0)
