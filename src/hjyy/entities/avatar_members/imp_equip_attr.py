@@ -13,6 +13,24 @@ from .registry import Method
 _GROWTH_NAMES = ('rpc_inherit_equip', 'rpc_upgrade_equip', 'rpc_compound_equip', 'rpc_upstage_equip')
 
 
+def _log_diamond_rejection(session, name, args, level, err):
+    # Keep malformed wire strings, binary values and nested payloads out of JSON.
+    def number(value):
+        return value if type(value) is int else None
+
+    def amounts(values):
+        if (type(values) is dict and len(values) <= 16
+                and all(type(k) is int and type(v) is int for k, v in values.items())):
+            return values
+        return None
+
+    no, count, source, *purchases = args
+    session.log('protocol', event='diamond_combine_rejected', rpc_name=name,
+                No=number(no), count=number(count), level=level, err=err,
+                source=amounts(source) if purchases else number(source),
+                purchases=amounts(purchases[0]) if purchases else {})
+
+
 async def operate(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
@@ -38,6 +56,8 @@ async def operate(session, name, args):
         elif name in ('rpc_sym_diamond', 'rpc_quick_sym_diamond'):
             err, info = equip_gems.combine(draft, world.tw, *args, now=int(time.time()),
                                           quick=name == 'rpc_quick_sym_diamond')
+            if err:
+                _log_diamond_rejection(session, name, args, draft['base']['level'], err)
             extra = (info,)
         elif name == 'rpc_inherit_equip':
             params = args
