@@ -9,7 +9,7 @@ from . import adventure, battle, equipment, growth, guides, mobility, recovery, 
 from . import personal_plans, phone_cleanup
 from . import title as title_sync
 from . import gifts, trade, welfare, zongmen_draw
-from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
+from . import career, daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from . import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from . import p9p11
@@ -221,7 +221,7 @@ def default_instance_data():
 
 # avatar/tasks.Task.cycle_number is persistent and visible only to the owner.
 # CycledTask uses the decimal loop id, other task instances use the 24-digit key.
-P4_MODULES = (daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
+P4_MODULES = (career, daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
 P6_MODULES = (trade, welfare, zongmen_draw)
 P6_ROOTS = {key: rule for module in P6_MODULES for key, rule in module.ROOTS.items()}
 P6_ROOTS.update(trade.OPTIONAL_ROOTS)

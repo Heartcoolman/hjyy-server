@@ -1,4 +1,4 @@
-"""Local xiuwei, level, wealth, achievement and duel boards. server-only draft.
+"""Local xiuwei, level, wealth, achievement, career and duel boards. server-only draft.
 
 Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
 - gameplay_opening_rule[32]: button_id 'rank', level 45. Below it a character
@@ -30,6 +30,15 @@ Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
   treats last_finish_time == 0 as unplayed. rank_service._get_rank_pid:222
   resolves fair duel by battle team ID, not by each roster slot.
 
+- career_config[1].rankinglist_no = 207. career_service.py:327,342,351
+  uses rank_data[207].real_sub_tag[school_id - 1], my_rank + 1 and bucket.
+  rank_name_to_config: shengya_1..10, hostnum_type 2, is_allserver 1.
+  career_consts.py:69,94 averages integer-keyed career.score_data scores,
+  caps at career_max_score[1].max_score (200000, HD/bin_table/index124#48,
+  equal to the locked bucket upper bound), reads str((score-1)//size) counts.
+  Local projection only: include positive averages in the distribution before
+  clipping to PE_limit_num. No trial scores are inferred from combat power.
+
 Server policy, not archive rules: equal scores keep avatars.rowid (creation)
 order so pages are repeatable. That order settles no reward. Gaps kept
 exactly: private guild data is omitted (the client
@@ -43,6 +52,7 @@ from .level_cap import cap_level
 from .tables import TableError, positive
 
 RANK_NO = 7
+CAREER_NO = 207
 OPEN_RULE = 32
 PAGE_SIZE = 20
 FIRST_PAGE = 1
@@ -67,6 +77,7 @@ class Board:
     limit: int
     metric: str = 'xiuwei'
     levels: tuple = (1, 129)
+    bucket: tuple = ()
 
 
 def boards(tw):
@@ -121,7 +132,8 @@ def _board(tw, name):
     number = conf.get('rank_no')
     if number == RANK_NO:
         return boards(tw)[name]
-    if (number not in (6, 8, 9, 22, 35) or conf.get('hostnum_type') != 0
+    if (number not in (6, 8, 9, 22, 35, CAREER_NO)
+            or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
             or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
         raise Rejected('unknown_board')
     group = tw.get('rank_data', number)
@@ -131,6 +143,14 @@ def _board(tw, name):
     if (not positive(limit) or limit > group['num'] or offset not in range(len(tags))
             or tags[offset] != name or conf['real_tag'] != group['real_tag']):
         raise TableError('rank_name_to_config', reason='local_board_contract')
+    if number == CAREER_NO:
+        school = offset + 1
+        bucket = group.get('bucket')
+        if (group['real_tag'] != 'shengya' or conf.get('is_allserver') != 1
+                or len(tags) != 10 or name != f'shengya_{school}' or school not in tw.rows['school_show']
+                or bucket != (1000, 200000) or conf.get('bucket') != bucket):
+            raise TableError('rank_name_to_config', reason='career_contract')
+        return Board(name, school, limit, 'shengya', bucket=bucket)
     if number == 9:
         if name.startswith('lunjian_school_'):
             school = int(name.removeprefix('lunjian_school_'))
@@ -156,6 +176,8 @@ def _project(tw, board, row, level_cap):
     score = level if metric == 'level' else row.get(metric)
     stage = None
     pid, nickname = row['pid'], row['nickname']
+    if metric == 'shengya' and type(score) is int:
+        score = min(score, board.bucket[1])
     if metric.startswith('fair_lunjian'):
         stage = row.get('stage_' + metric[-3:])
         if stage not in tw.rows['fair_lunjian_stage']:
@@ -176,7 +198,11 @@ def _project(tw, board, row, level_cap):
 
 def standings(tw, rows, name, *, level_cap=None):
     """Committed rows of one board, best first, cut to the table limit."""
-    board = _board(tw, name)
+    return _listing(tw, rows, _board(tw, name), level_cap)[0]
+
+
+def _listing(tw, rows, board, level_cap):
+    bucket = {}
     gate = open_level(tw)
     listed = []
     for row in rows:
@@ -187,9 +213,14 @@ def standings(tw, rows, name, *, level_cap=None):
         item = _project(tw, board, row, level_cap)
         value = item.get('points', item['xiuwei'])
         if type(value) is int and value >= 0:
+            if board.bucket:
+                if not value:
+                    continue
+                key = str((value - 1) // board.bucket[0])
+                bucket[key] = bucket.get(key, 0) + 1
             listed.append(item)
     listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
-    return listed[:board.limit]
+    return listed[:board.limit], bucket
 
 
 def entry(row, host, wire):
@@ -208,8 +239,8 @@ def entry(row, host, wire):
     return {'pid': wire(row['pid']), 'score': score, 'ud': ud, 'user': {'base': base}}
 
 
-def _own(tw, name, me, listed, host, wire, level_cap):
-    item = _project(tw, _board(tw, name), me, level_cap)
+def _own(tw, board, me, listed, host, wire, level_cap):
+    item = _project(tw, board, me, level_cap)
     position = _index(listed, item['pid'])
     return position, entry(listed[position] if position >= 0 else item, host, wire)
 
@@ -231,12 +262,15 @@ def ranklist(tw, rows, pid, name, page, *, host, wire, level_cap=None):
     me = _requester(tw, rows, pid, level_cap)
     if not positive(page):
         raise Rejected('invalid_page')
-    listed = standings(tw, rows, name, level_cap=level_cap)
+    board = _board(tw, name)
+    listed, bucket = _listing(tw, rows, board, level_cap)
     start = (page - FIRST_PAGE) * PAGE_SIZE
-    position, mine = _own(tw, name, me, listed, host, wire, level_cap)
+    position, mine = _own(tw, board, me, listed, host, wire, level_cap)
     data = dict(r=1, rank_name=name, page=page,
                 rank=[entry(r, host, wire) for r in listed[start:start + PAGE_SIZE]],
                 my_rank=position, my_data=mine)
+    if board.bucket:
+        data['bucket'] = bucket
     return RANKLIST, data
 
 
@@ -244,8 +278,9 @@ def my_data(tw, rows, pid, name, request_id, *, host, wire, level_cap=None):
     me = _requester(tw, rows, pid, level_cap)
     if not request_id or len(request_id) > 64:
         raise Rejected('invalid_request_id')
-    listed = standings(tw, rows, name, level_cap=level_cap)
-    position, mine = _own(tw, name, me, listed, host, wire, level_cap)
+    board = _board(tw, name)
+    listed, _ = _listing(tw, rows, board, level_cap)
+    position, mine = _own(tw, board, me, listed, host, wire, level_cap)
     return MY_DATA, dict(my_rank=position, my_data=mine), request_id
 
 

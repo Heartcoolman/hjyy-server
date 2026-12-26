@@ -35,6 +35,15 @@ def _extra(saved):
                for key in ('gold', 'silver', 'black_coin')}
     amounts['silver'] += max(0, _field(saved, BANK, 'principal', 0))
     amounts['achievement_point'] = _field(saved, 'achievement', 'achieve_point', 0)
+    # career_consts.get_rank_score:94 ignores old_rank_score and includes
+    # zero-valued dimensions in the average. The board caps the final score.
+    career = saved.get('career')
+    scores = career.get('score_data') if isinstance(career, dict) else None
+    if isinstance(scores, dict):
+        values = [item['score'] for key, item in scores.items()
+                  if type(key) is int and isinstance(item, dict) and type(item.get('score')) is int]
+        if values and min(values) >= 0:
+            amounts['shengya'] = sum(values) // len(values)
     if _field(saved, 'lunjian', 'last_finish_time', 0) > 0:
         amounts['lunjian'] = _field(saved, 'lunjian', 'score', None)
     pvp = saved.get('p11_pvp', {})
