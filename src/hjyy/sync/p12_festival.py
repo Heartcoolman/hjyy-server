@@ -72,9 +72,12 @@ PERMISSIONS_GROUPS = {
 def extend(schema):
     if 'activity_open_info' in schema.children:
         return schema
+    # money_consts:38/224, PlayerBase:139. Only created on a confirmed grant.
+    base = schema.children['base']
+    new_base = replace(base, children={**base.children, 'token_hongfu': _INT})
     info = schema.children['activity_info']
     new_info = replace(info, children={**info.children, **_INFO})
-    return replace(schema, children={**schema.children, **ROOTS, 'activity_info': new_info})
+    return replace(schema, children={**schema.children, **ROOTS, 'activity_info': new_info, 'base': new_base})
 
 
 def restore(data):

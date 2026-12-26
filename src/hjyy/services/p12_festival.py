@@ -447,7 +447,7 @@ class FestivalEngine:
             return await self.perform_locked(player, name, args)
 
     async def use_box_locked(self, player, key, no, count):
-        if no not in self.catalog.boxes.values() and no not in self.catalog.box_shops:
+        if no not in self.catalog.boxes.values() and self.catalog.box_shop(no) is None:
             return False
         await self.perform_locked(player, rules.BOX, (no, key, count))
         return True

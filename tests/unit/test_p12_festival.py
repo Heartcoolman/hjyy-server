@@ -510,9 +510,13 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         await self.engine.publish('winter', 1, **window(87, [1001]))
         account = self.engine.catalog
         self.assertEqual((len(account.box_shops), len(account.line_boxes)), (113, 30))
-        self.assertTrue(next(item for item in account.shop_items(314) if item['id'] == 3026001)['blocked'])
+        self.assertEqual(len(account.bundles), 124)
+        blocked = {row['id'] for row in account.shop_items(314) if row['blocked']}
+        self.assertTrue({3026001, 3026002, 3026003, 3026004} <= blocked)
         before = self.state(self.a)
-        self.assertEqual(await self.request(self.a, rules.SHOP, 314, 3026001, 1), mall.FORBIDDEN)
+        for sid in blocked:
+            for args in ((), ({'immediate_use': 1},)):
+                self.assertEqual(await self.request(self.a, rules.SHOP, 314, sid, 1, *args), mall.FORBIDDEN)
         self.assertEqual(self.state(self.a), before)
         await self.give(self.a, 3302602, 2)
         expire = int(datetime(*self.tw.get('stuff_items', 3302602)['end_time'], tzinfo=day_play.TZ).timestamp())
@@ -522,6 +526,24 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inventory(expire + 1)[3302602],
                          dict(count=2, end_ts=expire, expired=True, decompose=[3302670]))
         self.assertEqual(self.count(self.a, 3302602), 2)
+
+    async def test_deferred_bundle_yields_only_its_fixed_contents_before_any_roll(self):
+        await self.engine.publish('chest', 1, **window(65, [647]))
+        sale = self.tw.get('festival_sale', 3005002)
+        no = sale['stuff_no']
+        self.assertEqual(await self.request(self.a, rules.SHOP, 190, sale['id'], 1), 0)
+        key = next(k for k, item in rules.item_entries(self.state(self.a)[rules.NORMAL_BAG])
+                   if item['No'] == no)
+        result, _ = await self.operate(self.a, rules.BOX, no, key, 1)
+        self.assertEqual(result['reward']['stuffs'], [[530501, 100]])
+        self.assertEqual(self.count(self.a, no), 0)
+        self.assertEqual(self.count(self.a, 530501), 100)
+        self.assertEqual(self.count(self.a, 3300502), 0)
+        self.a = await self.relogin(self.a)
+        self.assertEqual(self.base(self.a)['diamond'], 50000 - sale['price'])
+        self.assertEqual(self.base(self.a)['token_hongfu'], 240)
+        self.assertEqual(self.base(self.a)['festival_coins'][1269], 1360)
+        self.assertNotIn('token_hongfu', self.a.actor.properties.snapshot(View.OBSERVER)['base'])
 
     async def test_token_exchange_and_rebate_use_actual_thresholds(self):
         await self.engine.publish('points', 1, **window(77, [784]))

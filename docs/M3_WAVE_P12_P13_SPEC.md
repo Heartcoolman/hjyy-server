@@ -17,6 +17,8 @@
 - 时间读取来自 festival_activity_util.py:68/172、festival_activity_manager.py:226/235/978、festival_service.py:744–746 及 festival_sale 的上下架时间。仅独立模板接收测试窗口，保留未命中的原逻辑。
 - 节日环任务复用 task_service:562/1063/1160–1161/1518，task_checker:230–235/246–247，imp_tasks:335–356。按 tasks 的 finish_npc_no、event_npc_no、target_position 分别核对服务端位置。6056 祭拜需要 408061 的 use_time 和动作回执。60419 对应奖励 43072。SERVER_DRAFT_POLICY 只发明确物品和权重，未解析的 exp_id 不换算经验。
 - festival_activity_shop_service:1218–1222/1252–1261 用 zxtx_stuff_no 与视图表展示已得物品。普通开匣依赖 stuff_items.item_box 与 rewards.random_stuff_list。datam_misc:675–685 的 reward_provide_type 另有进度机制，缺完整条件时拦截。festival_high_token_rebate[190].coin_stuff 只累计实际掉落。festival_box_sale_tab:485–507、avatar/stuffs:295–324 按包裹与 end_time 识别过期珍币。
+- 整包商品以 related_box_num 指向的 fixed_stuff 为准。例 3026002 的 532602 对应 3302602，固定开出 100 个 532601。立即开匣的 auto_use 必须与数量及内层 item_box 一致，整包沿用单只的进度限制。
+- rewards[70985/70781].gamescore 含货币 25，money_consts:38/224 对应 base.token_hongfu，player_base:139 声明整数、默认 0、权限 10。点数与商品在同一事务结算。
 ## 停工与集成
 - 652 条加 rpc_{launch,cancel,receive,reject}_face_deal(5) 均有 C2S 证据。656 名指纹 `afcf122d332c0f2cb853677a574fd86552ad9251691df3f4cba2a40cbed922ed`。逐名按全量调用位置和关键字核对，现有业务优先。homeland_contract.py:66 为 2 位加 flag，亦有 2 位调用。treasure_single.py:390 为 1 位加 pos。_homeworld_apply_saved_model 仅在此模块特许。
 - homeworld_apply_model(1/3)、homeworld_enter_space(4/5)、reversi_publish_invite_msg(0/1) 保留各形态。所有停工请求仅发送已声明的提示与必要回执，记 frozen_feature_rejected，不入存档、不建房。14 个修习一场景及 130 级以上入口按开服上限检查。

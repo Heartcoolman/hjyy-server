@@ -171,7 +171,7 @@ def resolve(catalog, window, name, args, now):
         elif name == BOX:
             ref, _, count = args
             require(_digits((ref, count)))
-            shop = catalog.box_shops.get(ref)
+            shop = catalog.box_shop(ref)
             candidates = [m for m in selected if catalog.boxes.get(m) == ref or shop is not None and any(
                 window.shops.get(i) == shop for i in catalog.shop_modes.get(m, ()))]
     matches = [m for m in candidates if m in selected]
@@ -404,7 +404,7 @@ class Transaction:
         row = self.catalog.sales.get(sid)
         require(row and row['data_index'] == idx and sid in self.catalog.sale_index[idx]['stuffs'],
                 mall.MALL_NO, 'wrong_shop')
-        require(row['stuff_no'] not in self.catalog.line_boxes, mall.FORBIDDEN, 'unverified_box_progress')
+        require(not self.catalog.blocked_box(row['stuff_no']), mall.FORBIDDEN, 'unverified_box_progress')
         immediate = _shop_options(optional[0]) if optional else False
         require(self.level >= row.get('level_limit', 0), mall.LACK_LEVEL, 'level')
         require(not row.get('school_limit') or self.base['school'] in row['school_limit'],
@@ -587,7 +587,7 @@ class Transaction:
         # Record the actual roll privately, without inventing token_reward_*
         # thresholds, mail, or a client balance.
         cfg = self.rows['festival_high_token_rebate'].get(shop)
-        if cfg and self.catalog.box_shops.get(no) == shop:
+        if cfg and self.catalog.box_shop(no) == shop:
             token = cfg['coin_stuff']
             quantity = dict(pack.get('stuffs', ())).get(token, 0)
             if quantity:
@@ -599,7 +599,7 @@ class Transaction:
         # box. The total agrees with the corresponding rewards pool exactly.
         item = self.tw.get('stuff_items', no)
         require(consumables._level_ok(self.state, item), mall.LACK_LEVEL, 'box_level')
-        require(no not in self.catalog.line_boxes, mall.FORBIDDEN, 'unverified_box_progress')
+        require(not self.catalog.blocked_box(no), mall.FORBIDDEN, 'unverified_box_progress')
         multi = self.rows['festival_multi_box'].get(shop)
         if not multi or no not in multi['box_stuff']:
             if shop is not None and self.catalog.box_shops.get(no) == shop:
@@ -635,7 +635,7 @@ class Transaction:
                 and stack['wrap_count'] >= count, stacks.BAD_COUNT, 'box_not_owned')
         item = self.tw.get('stuff_items', no)
         require(count <= item.get('maxopen_limit', count), stacks.BAD_COUNT, 'box_count')
-        shop = self.catalog.box_shops.get(no)
+        shop = self.catalog.box_shop(no)
         consumables._deduct(self.state, key, no, count)
         self._open_boxes(shop, no, count)
         self.ledger.add('box', no, count)

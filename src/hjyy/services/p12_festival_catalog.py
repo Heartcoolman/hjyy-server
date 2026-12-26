@@ -111,6 +111,7 @@ class Catalog:
         self.circles = {}
         self.boxes = {}
         self.box_shops = {}
+        self.bundles = {}
         self.line_boxes = set()
         self.loops = defaultdict(set)
         self._index()
@@ -265,9 +266,11 @@ class Catalog:
         # for display. A pool is usable only with an unambiguous sale,
         # a matching item_box and actual weighted rewards. Never reclassify
         # all ordinary boxes just because a festival shop also sells them.
+        offers = {}
         for shop in set().union(*self.shop_modes.values()):
             idx = self.shops.get(shop, {}).get('data_index', shop)
             for sid in self.sale_index[idx]['stuffs']:
+                offers[sid] = idx
                 no = self.sales[sid]['stuff_no']
                 item = r['stuff_items'].get(no, {})
                 pool = item.get('item_box')
@@ -280,6 +283,31 @@ class Catalog:
                 if reward.get('reward_provide_type'):
                     # datam_misc.check_line_reward_state:675–685
                     self.line_boxes.add(no)
+        # A pack with no item_box can still resolve to the very same pool.
+        # Use fixed_stuff, never the label (e.g. "香雪宝匣*100").
+        for sid, idx in offers.items():
+            sale = self.sales[sid]
+            no = sale['stuff_no']
+            item = r['stuff_items'].get(no, {})
+            related = item.get('related_box_num', ())
+            if len(related) != 1:
+                continue
+            contents = r['rewards'].get(related[0], {}).get('fixed_stuff', ())
+            if len(contents) != 1 or contents[0][0] not in self.box_shops:
+                continue
+            inner, lo, hi = contents[0]
+            _expect(positive(lo) and lo == hi and self.box_shops[inner] == idx
+                    and item.get('item_box', related[0]) == related[0], 'festival_sale', sid)
+            if sale.get('auto_use'):
+                _expect(sale['auto_use'] == (lo, r['stuff_items'][inner]['item_box']),
+                        'festival_sale', sid)
+            self.bundles[no] = inner
+
+    def box_shop(self, no):
+        return self.box_shops.get(self.bundles.get(no, no))
+
+    def blocked_box(self, no):
+        return self.bundles.get(no, no) in self.line_boxes
 
     def token_inventory(self, stacks, now):
         """Read-only GM view of the original token expiry. This is never an award."""
@@ -366,7 +394,8 @@ class Catalog:
             # A missing reference remains visible; never augment any table.
             r = self.tw.rows
             result['dependencies'] = dict(
-                sale_boxes=len(self.box_shops), unresolved_line_boxes=sorted(self.line_boxes),
+                sale_boxes=len(self.box_shops), box_bundles=len(self.bundles),
+                unresolved_line_boxes=sorted(self.line_boxes),
                 disconnected_circle_modes=[v['activity'] for v in r['festival_circle_exchange'].values()
                                            if v['activity'] not in self.modes],
                 missing_shop_modes=[v['activity_no'] for v in self.shops.values()
@@ -401,7 +430,7 @@ class Catalog:
             raise InvalidPlan('该商店没有对应的节日商品清单')
         idx = self.shops.get(shop, {}).get('data_index', shop)
         return [dict(id=sid, name=self.sales[sid]['name'], limit=self.sales[sid].get('limit'),
-                     blocked=self.sales[sid]['stuff_no'] in self.line_boxes)
+                     blocked=self.blocked_box(self.sales[sid]['stuff_no']))
                 for sid in self.sale_index[idx]['stuffs']]
 
     def validate(self, festival, modes):

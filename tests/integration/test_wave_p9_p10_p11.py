@@ -120,12 +120,19 @@ class Live(OfflineTest):
 
     async def reconnect(self, peer, player, index=0):
         uid = player.session.entity.wire_id
+        pid = player.session.char.id
         await peer.close()
         self.open_peers.remove(peer)
-        await peer.wait_for(lambda: player.actor.guid not in self.world.players, desc='old role released')
+        # Session releases its reservation only after logout writes complete.
+        # The world stops advertising the old actor earlier than that.
+        await peer.wait_for(lambda: pid not in self.server.space.occupants, desc='old role released')
         raw = await self.client().__aenter__()
-        avatars = await raw.login(self.config.users[index])
-        await raw.enter(avatars[0]['id'])
+        try:
+            avatars = await raw.login(self.config.users[index])
+            await raw.enter(avatars[0]['id'])
+        except BaseException:
+            await raw.__aexit__(None, None, None)
+            raise
         new = coop.Peer(raw, raw.properties)
         self.open_peers.append(new)
         current = self.world.players[raw.entity.guid]

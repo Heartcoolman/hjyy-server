@@ -533,7 +533,8 @@ def _token_field(tw, token):
     if token in TOKEN_FIELDS:
         return TOKEN_FIELDS[token]
     # money_consts.py and avatar/player_base.py (owner + persistent).
-    extra = {1: 'black_coin', 8: 'yueli', 55: 'fuben_low', 56: 'fuben_high', 57: 'fuben_share'}
+    extra = {1: 'black_coin', 8: 'yueli', 25: 'token_hongfu',
+             55: 'fuben_low', 56: 'fuben_high', 57: 'fuben_share'}
     if token in extra:
         return extra[token]
     if token >= 1000 and tw.rows['wealth_token_definition'].get(token, {}).get('token_id') == token:

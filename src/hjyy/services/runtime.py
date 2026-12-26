@@ -70,6 +70,7 @@ BASE_CURRENCY_TOKENS = (
     ('guild_dkp', 7),             # TYPE_TOKEN_GUILD_DKP 帮派贡献
     ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
     ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
+    ('token_hongfu', 25),         # money_consts:38/224 TYPE_TOKEN_HONGFu 鸿福点数
     ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
     ('free_diamond', 2000),       # TYPE_BIND_DIMOND 绑定元宝
 )
