@@ -13215,6 +13215,26 @@
         "sha256": "700c417f335042e23083b27377cf0906a8caf7f354533c46067a1310776ecbb6",
         "file_sha256": "417fdd63896897a44aaa09bbc43a12566ef0c33d21faeb36f203f09eb49c6cce"
       }
+    },
+    "tw-typed-p9-world-triggers": {
+      "npc_extra_email": {
+        "source_ref": "HD/bin_table/index182#184",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 3,
+        "bytes": 434,
+        "sha256": "4e7db4b572fa6911e65498c69c87c5b9558c5da20d3b6eed893b4af00c173792",
+        "file_sha256": "d8aa87271cd8e68a86dafe7bcab938b4217990756fb31aa3f950828fb03d274b"
+      },
+      "spaces.s7.region": {
+        "source_ref": "HD/bin_table/index97#82",
+        "key_type": "int",
+        "row_count": 35,
+        "col_count": 10,
+        "bytes": 14911,
+        "sha256": "db1e783ed1e495049a10d64e691dc23a279dadf93a03b2093aca1ffd038f5a08",
+        "file_sha256": "7f22d641c172a1943f4f59ebec00198ba1b52355aed307142264164a250973a0"
+      }
     }
   }
 }

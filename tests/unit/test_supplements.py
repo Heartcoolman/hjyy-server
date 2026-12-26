@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=89, tables=1444, rows=323885,
-                                      bytes=107088858, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=90, tables=1446, rows=323921,
+                                      bytes=107104203, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1444)
+        self.assertEqual(len(rows), 73 + 1446)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1539)
+        self.assertEqual(len(rows), 1541)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -274,7 +274,8 @@ class SupplementTests(unittest.TestCase):
                        tw_export.DUNGEON_FLOW, tw_export.R3_MISC, tw_export.P9_ZONGPAI_CAP,
                        tw_export.P9_STORY_129, tw_export.P10_DUNGEONS_129,
                        tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD,
-                       tw_export.P9_CORE_DEPENDENCIES, tw_export.P11_LOCAL_PLAY):
+                       tw_export.P9_CORE_DEPENDENCIES, tw_export.P11_LOCAL_PLAY,
+                       tw_export.P9_WORLD_TRIGGERS):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):
@@ -288,6 +289,25 @@ class SupplementTests(unittest.TestCase):
         t = tw_export
         rows = t.ExportRows(extra=t.SUPPLEMENTS, m2=True)
         self.assertEqual(len(rows['world_common_trigger_info']), 887)
+        self.assertEqual(len(rows['spaces.s7.region']), 35)
+        # imp_area_tip:10/14 sends region_id unchanged. Juyongguan 25 has
+        # no placement: process 1198 is explicitly disabled, not tag 25.
+        missing = []
+        for number, trigger in rows['world_common_trigger_info'].items():
+            for field in ('scene_range_in', 'scene_range_out'):
+                for scene, region in trigger.get(field, ()):
+                    areas = rows[f'spaces.s{scene}.region']
+                    if region not in areas:
+                        missing.append((number, scene, region))
+                    else:
+                        self.assertEqual(areas[region]['region_id'], region)
+        self.assertEqual(missing, [(627, 47, 25)])
+        self.assertEqual([(n, row.get('probability')) for n, row in
+                          rows['world_common_process_info'].items() if row.get('trigger') == 627],
+                         [(1198, 0.)])
+        extra = rows['npc_extra_email'][38]
+        self.assertEqual(len(extra['need_like_value']), len(extra['npc_email_id']))
+        self.assertTrue(set(extra['npc_email_id']) <= rows['npc_emails'].keys())
         self.assertEqual(len(rows['shopping_cart_sales']), 11)
         self.assertEqual(len(rows['spaces.s11000.monster']), 38)
         self.assertEqual(len(rows['components']), 4225)
