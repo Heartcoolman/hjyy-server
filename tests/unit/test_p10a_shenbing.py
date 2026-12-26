@@ -314,6 +314,52 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         await self.call(player, 'rpc_decompose_stuff', gem, 1, 0, code=150184)
         self.assertEqual(svc.bonuses(self.state(player), self.tw), {})
 
+    async def test_overlevel_and_rebirth_check_saved_level_for_actions_shop_and_bonuses(self):
+        p = await self.player(level=129, diamond=1000)
+        await self.stock(p, {WOOD: 2, STONE: 6, BOOK: 2})
+        first, spare = await self.build(p), await self.build(p)
+        jade = await self.forge(p)
+        await self.call(p, INLAY, first, 1, jade)
+        await self.call(p, 'rpc_equip_stuff', first)
+        original = self.state(p)
+        self.assertEqual(svc.score(original, self.tw), 43)
+        self.assertEqual(svc.achievement_counts(original, self.tw)['shenbing_make_num'], 1)
+        self.assertTrue(svc.bonuses(original, self.tw))
+        seller = await self.player(level=129)
+        item = await self.give(seller, 3188058)
+        sale = await self.call(seller, 'sell', item, 1, 1000)
+        self.now += 8 * 3600
+        buy = (self.wire(seller), support.HOST, sale['ID'], 1, 1000, 3188058)
+        for level, rebirth in ((130, 0), (129, 1), (109, 1)):
+            with self.subTest(level=level, rebirth=rebirth):
+                await self.edit(p, lambda s: s['base'].update(level=level, rebirth_level=rebirth))
+                p = await self.relogin(p)
+                state = self.state(p)
+                self.assertFalse(svc._eligible(state, self.tw))
+                self.assertEqual(svc.score(state, self.tw), 0)
+                self.assertEqual(svc.bonuses(state, self.tw), {})
+                self.assertEqual(svc.achievement_counts(state, self.tw),
+                                 {'shenbing_make_num': 0, 'lsy_qianghua': {}})
+                revision = p.actor.properties.revision
+                for name in member._EVENTS:
+                    arity = self.registry.by_name[name].arity[0]
+                    await self.call(p, name, *([1] * arity), code=svc.BAD_INPUT)
+                await self.call(p, 'rpc_equip_stuff', spare, code=svc.BAD_INPUT)
+                await self.call(p, 'rpc_decompose_stuff', spare, 1, 0, code=svc.BAD_INPUT)
+                await self.call(p, 'rpc_decompose_multi_stuffs', [spare], code=svc.BAD_INPUT)
+                await self.call(p, FREE, code=svc.BAD_INPUT)
+                await self.call(p, PAID, 2, 1, code=svc.BAD_INPUT)
+                await self.call(p, SHOP, *buy, code=svc.BAD_INPUT)
+                self.assertEqual(p.actor.properties.revision, revision)
+                for root in (BAG, WORN, DIAMONDS):
+                    self.assertEqual(self.state(p)[root], original[root])
+        await self.edit(p, lambda s: s['base'].update(level=129, rebirth_level=0))
+        p = await self.relogin(p)
+        self.assertEqual(svc.score(self.state(p), self.tw), 43)
+        self.assertEqual(svc.achievement_counts(self.state(p), self.tw)['shenbing_make_num'], 1)
+        await self.forge(p)
+        self.assertEqual(self.state(p)[DIAMONDS]['cumulate_forge_times'], 2)
+
     async def test_lingqi_and_all_materials_hold_the_table_limits(self):
         p = await self.player(level=109)
         await self.stock(p, {WOOD: 1})

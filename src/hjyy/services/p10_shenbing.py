@@ -41,8 +41,8 @@ BAG_TYPES = {3167: BAG, 3168: DIAMONDS}
 SHOP = 'shenbing_sale'
 SHOP_ACHIEVEMENT = 1060103  # text_msg[150193] 铭铁作兵, achievement.shenbing_make_num
 RANDOM = random.SystemRandom()
-# SERVER_DRAFT_POLICY: this supplement covers only the reviewed Lv109–129
-# shop and 篆铭录谱 actions. Do not open later game systems through them.
+# SERVER_DRAFT_POLICY: all artifact actions and passive bonuses in this
+# release cover non-rebirth Lv109–129 only. Never clamp an older save.
 REVIEWED_LEVEL = 129
 LACK_MATERIAL = 105002  # errcode.ERR_STUFF_LACK_MATERIAL
 
@@ -66,8 +66,28 @@ def _row(tw, table, no, error):
     return row
 
 
+def _access_error(state, tw):
+    # other_avatar/player_base.py:24,32,61 stores the actual level and
+    # has_rebirth = bool(rebirth_level). No cap_level() projection here.
+    base = state.get('base', {})
+    level = base.get('level', 0)
+    if base.get('rebirth_level', 0) or (positive(level) and level > REVIEWED_LEVEL):
+        return BAD_INPUT
+    # ArtifactForge.on_loaded:401, ArtifactTayin.on_loaded:63, opening[136].
+    minimum = max(tw.get('gameplay_opening_rule', 136)['level'],
+                  tw.get('shenbing_misc', 1)['open_level'],
+                  tw.get('dragon_diamond_misc', 1)['open_level'])
+    return 0 if positive(level) and level >= minimum else 150184
+
+
+def _eligible(state, tw):
+    return _access_error(state, tw) == 0
+
+
 def _gate(state, tw):
-    require(_eligible(state, tw), 150184)
+    error = _access_error(state, tw)
+    if error:
+        raise Refused(error)
     # LongshouyuService.check_in_battle:310.
     arena = state.get('arena', {})
     require(not (state.get('combat', {}).get('in_battle') or
@@ -199,14 +219,6 @@ def _timestamp(parts):
     return int(datetime(*parts, tzinfo=day_play.TZ).timestamp())
 
 
-def _eligible(state, tw):
-    # ArtifactForge.on_loaded:401, ArtifactTayin.on_loaded:63, opening[136].
-    level = state.get('base', {}).get('level', 0)
-    return positive(level) and level >= max(tw.get('gameplay_opening_rule', 136)['level'],
-                                             tw.get('shenbing_misc', 1)['open_level'],
-                                             tw.get('dragon_diamond_misc', 1)['open_level'])
-
-
 def diamond_score(tw, item):
     """stuffs.DragonDiamondStuff.get_dragon_diamond_score:1224, including duplicates."""
     star = tw.get('shenbing_stuff_cfg', item['No'])['level']
@@ -289,6 +301,8 @@ def _refresh_skills(state, tw):
 
 def achievement_counts(state, tw):
     """achievement.shenbing_make_num and lsy_qianghua (kind 0 means any)."""
+    if not _eligible(state, tw):
+        return {'shenbing_make_num': 0, 'lsy_qianghua': {}}
     bag = state[DIAMONDS]
     levels = Counter()
     gems = [item for _, item in entries(bag) if item.get('refine_info')]
@@ -609,7 +623,6 @@ def daily_gift(state, tw, *args, now, rng=RANDOM):
     level = state['base'].get('level')
     require(positive(level), 150201)
     require(level >= tw.get('longshouyu_npc_shop_misc', 1)['open_level'], 150204)
-    require(level <= REVIEWED_LEVEL, BAD_INPUT)
     _gate(state, tw)
     require(not args or (len(args) == 2 and positive(args[0]) and args[0] == 2), 150200)
     index = args[0] if args else 1
@@ -986,7 +999,6 @@ class Workshop:
         The uncollected level is 1. Neither an equipped nor a reserve skill
         changes ID. SERVER_DRAFT_POLICY: refuse equal levels before charging.
         """
-        require(self.level <= REVIEWED_LEVEL, BAD_INPUT)
         row = _row(self.tw, 'longshouyu_skill_change', skill, 150266)
         other = row['id_B']
         reverse = _row(self.tw, 'longshouyu_skill_change', other, SYS_D)
@@ -1011,7 +1023,6 @@ class Workshop:
         text_msg[304085]: remove the chosen skill, not the whole jade. The
         table's get_item pair is (count, item_no), in that order.
         """
-        require(self.level <= REVIEWED_LEVEL, BAD_INPUT)
         _, gem = _gem(self.state, raw)
         _skill_slot(self.tw, slot)
         skill = _skill_at(gem, slot)
