@@ -8,6 +8,7 @@ cross-server or ladder remapping. Realm seal and 129 ceiling both apply.
 Do not change the client's complete player_exp_level lookup/diagnostics.
 """
 from datetime import datetime
+import time
 from zoneinfo import ZoneInfo
 
 from .tables import TableError, positive
@@ -54,6 +55,17 @@ def cap_level(level: int, level_cap: int | None) -> int:
     if level_cap is not None and not positive(level_cap):
         raise TableError('player_exp_level', reason='invalid_level')
     return min(level, level_cap if level_cap is not None else HARD_CAP, HARD_CAP)
+
+
+def realm_cap(tw, config, now=None):
+    """Return the effective player ceiling for this local realm and game day."""
+    ceiling = cap_level(HARD_CAP, getattr(config, 'level_cap', None))
+    opened = getattr(config, 'server_open_ts', None)
+    if opened is None:
+        return ceiling
+    days = server_days(tw, opened, int(time.time() if now is None else now))
+    return server_level(tw, getattr(config, 'server_id', 1), open_days=days,
+                        mode=getattr(config, 'server_level_mode', None), level_cap=ceiling)
 
 
 def effective_level(state, level_cap: int | None) -> int:

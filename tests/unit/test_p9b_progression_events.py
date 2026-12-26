@@ -1,5 +1,6 @@
 """TW 63.1.1.79. Derived achievement, liveness and rollover checks, server-only draft."""
 from copy import deepcopy
+from dataclasses import replace
 import json
 from pathlib import Path
 import sqlite3
@@ -11,8 +12,10 @@ from unittest.mock import patch
 from hjyy.services import day_play, level_cap, p8_achieve_book as book
 from hjyy.services import new_identity, xingdang_growth, xingdang_specials
 from hjyy.storage import emails
-from hjyy.sync import p8_achieve_book, xingdang
-from tests.unit.test_daily_p4b import ENTITY, Harness, SCHOOL_PLAYS, TW, at, character
+from hjyy.sync import p8_achieve_book, p9_zongpai, xingdang
+from hjyy.sync.schema import View
+from tests.unit.test_daily_p4b import ENTITY, Harness, SCHEMA, SCHOOL_PLAYS, TW, at, character
+from tests.unit.test_p9b_zongpai_cap129 import face_args
 
 
 SAT = at(2026, 12, 26)
@@ -170,3 +173,76 @@ class Compensation(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dict(json.loads(rows[0][0])['stuffs']), details)
             finally:
                 world.db.__exit__()
+
+
+class Preferences(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        roots = dict(SCHEMA.children)
+        old = roots['gameplay_opening']
+        roots['gameplay_opening'] = replace(old, children={**old.children, **p9_zongpai.GAMEPLAY_CHILDREN})
+        schema = replace(SCHEMA, children=roots)
+        self.world = Daily(Path(temp.name) / 'prefs.db', schema=schema, state=new(2, 89))
+        self.addCleanup(lambda: self.world.db.__exit__())
+
+    async def test_server_settings_use_effective_seal(self):
+        world = self.world
+        world.app.config = SimpleNamespace(level_cap=69)
+        result = await world.call('player_setting_get_server_info')
+        self.assertEqual(result, [('rpc_player_setting_get_server_info',
+                                   [{'server_level': 69, 'factor': 1.0}])])
+        world.app.config = SimpleNamespace(level_cap=129, server_open_ts=int(SAT))
+        with patch('hjyy.services.level_cap.time.time', return_value=SAT):
+            result = await world.call('player_setting_get_server_info')
+        self.assertEqual(result[0][1][0]['server_level'], 45)
+
+    async def test_signature_and_seals_survive_relog(self):
+        world = self.world
+        name = 'rpc_gameplay_xiulian_record'
+        await world.call(name, 'luokuan', 2)
+        await world.call(name, 'yinzhang', 2022)  # out of range
+        await world.call(name, 'yinzhang', 20411)
+        self.assertEqual(len(world.gaps), 1)
+        rev = world.player.actor.properties.revision
+        for value in (5, 201, 102, 404, 20411, 2041109, -1, 0, b'1'):
+            await world.call(name, 'yinzhang', value)
+        # PropItem encodes True as the valid integer 1. A direct Python
+        # invocation can still distinguish and reject a boolean argument.
+        await world.registry.current.by_name[name].handler(world.session, name, (b'yinzhang', True))
+        await world.call(name, 'luokuan', 8)
+        await world.call(name, 'unknown', 2)
+        self.assertEqual(world.player.actor.properties.revision, rev)
+        world.relog()
+        self.assertEqual(world.state()['gameplay_opening']['xiulian_record'],
+                         {'luokuan': 2, 'yinzhang': 20411})
+        self.assertNotIn('gameplay_opening', world.state(View.OBSERVER))
+        await world.call(name, 'yinzhang', 1)
+        self.assertEqual(world.state()['gameplay_opening']['xiulian_record']['yinzhang'], 1)
+
+    async def test_visible_current_face_no_offline_or_private_profile_lookup(self):
+        world = self.world
+        target = b'other-player'
+        wire = face_args()[2]
+        world.player.actor.body = SimpleNamespace(spaceno=5)
+        world.player.view = SimpleNamespace(members={})
+        entity = SimpleNamespace(kind='Avatar', wire_id=target)
+        actor = SimpleNamespace(entity=entity, body=SimpleNamespace(spaceno=5))
+        char = SimpleNamespace(appearance={'face_info': wire, 'nickname': 'not public here'})
+        world.players[2] = other = SimpleNamespace(
+            actor=actor, session=SimpleNamespace(char=char, state='IN_GAME'), pending=False)
+        name = 'face_info_load_other'
+        self.assertFalse(await world.call(name, target))
+        world.player.view.members[2] = SimpleNamespace(actor=actor)
+        self.assertEqual(await world.call(name, target),
+                         [('rpc_face_info_other', [{'_id': target, 'face_data': wire}])])
+        other.pending = True
+        self.assertFalse(await world.call(name, target))
+        other.pending = False
+        actor.body.spaceno = 6
+        self.assertFalse(await world.call(name, target))
+        actor.body.spaceno = 5
+        char.appearance['face_info'] = b'corrupt'
+        self.assertFalse(await world.call(name, target))
+        del world.players[2]
+        self.assertFalse(await world.call(name, target))

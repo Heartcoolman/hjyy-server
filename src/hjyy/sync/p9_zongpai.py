@@ -17,6 +17,11 @@ _OWN = PRIVATE | KEEP
 _INT = Rule(int, _OWN)
 _HIDDEN_INT = Rule(int, SERVER | KEEP)
 
+# avatar/gameplay_opening.py:13 flag _flag_own, growup_service.py:28,74.
+GAMEPLAY_CHILDREN = {
+    'xiulian_record': Rule(dict, _OWN, children={'luokuan': _INT, 'yinzhang': _INT}),
+}
+
 
 def _map(item, **children):
     return Rule(dict, _OWN, keys=(int,), item=item, children=children)
