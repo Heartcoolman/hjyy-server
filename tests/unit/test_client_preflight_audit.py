@@ -23,6 +23,15 @@ class Contracts(unittest.TestCase):
         cls.tw = TwData.load()
         cls.catalog = RpcCatalog.load(EXPORT, compat=EXPORT / 'rpc_names_compat.json')
 
+    def test_every_task_history_writer_has_an_assigned_login_validator(self):
+        # A new writer must exercise its own story_view or deliberately join
+        # the main history. Never permit arbitrary table rows as a fallback.
+        paths = {p for p, _, _ in preflight_server.task_writes()}
+        self.assertEqual(paths, {
+            'chapter.py', 'jinling_trial.py', 'adventure.py', 'tasks.py', 'p9_guanshan.py',
+            'p9_zongpai.py', 'p9_jianghu_adventure.py', 'p9_jianghu_guide.py',
+        })
+
     def test_real_bytecode_tracks_aliases_dotted_paths_and_variable_subscripts(self):
         paths = [p for p in preflight_client.standard.module_paths() if p.endswith((
             '/valentine_service.py', '/persona_drawcard_main.py', '/persona_xy_lottery.py',

@@ -88,6 +88,20 @@ def history(directory, logs, catalog):
     """Count original TraceManager records once. MDump duplicates the same frames."""
     result = {}
     if directory:
+        # R1/R2 have a combined report and RiverLog. Only R4 onward have
+        # separately captured Python traces. Never treat missing dumps as clean.
+        result['reports'] = len(list(directory.glob('playtest_report*catalog-fresh-*.md')))
+        mobile = {}
+        for log in sorted((directory / 'scratch').glob('phone_adb_r*.log')):
+            signals = Counter()
+            with log.open('rb') as stream:
+                for line in stream:
+                    signals['lines'] += 1
+                    for key in (b'postScriptErrorWithOther', b'FATAL EXCEPTION', b'ANR in', b'SIGSEGV'):
+                        if key in line:
+                            signals[key.decode()] += 1
+            mobile[log.name] = signals
+        result['mobile'] = mobile
         for filename in ('py_errors_r4.log', 'py_errors_r5_delta.log', 'py_errors_r6_delta.log'):
             kinds = Counter()
             data = (directory / 'scratch' / filename).read_text(errors='replace')
@@ -104,15 +118,18 @@ def history(directory, logs, catalog):
                 kinds[kind] += 1
             result[filename] = kinds
     if logs:
-        active = Registry(catalog=catalog).current.by_index
+        registry = Registry(catalog=catalog).current
+        active = registry.by_index
+
         def records(filename):
             with (logs / filename).open() as stream:
                 for line in stream:
                     yield json.loads(line)
+
         forms = {(r['rpc_index'], r['positional_count'], r['keyword_count'])
                  for r in records('unknown_rpc.jsonl') if r['channel'] == 'entity'}
         unknown = {idx for idx, _, _ in forms}
-        routes = Registry(catalog=catalog).current.by_name
+        routes = registry.by_name
         result['signature_mismatches'] = sorted(
             idx for idx, pos, kw in forms if idx in active and (pos, kw) not in routes[active[idx]].signatures)
         result['historical_entity_indices'] = len(unknown)
@@ -123,7 +140,7 @@ def history(directory, logs, catalog):
     return result
 
 
-async def run(sample, traces, detail):
+async def run(sample, traces, detail, smoke=False):
     from scripts import preflight_routing
     tw, catalog = TwData.load(), RpcCatalog.load(EXPORT)
     roots = property_schema()['root_entities']['avatar']['properties']
@@ -163,11 +180,17 @@ async def run(sample, traces, detail):
                                                 'duration', 'sync_envelope')
                     or x[:2] == ('tuple_review', 'duration'))
     result = dict(build=preflight_client.standard.BUILD, client=counts, reads=len(reads),
-                  client_conflicts=client_conflicts,
+                  client_conflicts=client_conflicts, task_writes=preflight_server.task_writes(),
                   categories=Counter(r.operation for r in reads), comparisons=comparisons, server=server,
                   review=Counter(row[0] for row in issues), routing=routing,
                   history=history(traces, sample.parent.parent/'logs' if sample else None, catalog),
                   failures=failures)
+    for category in ('outside_member_registry', 'signature_mismatches'):
+        failures.extend((category, idx) for idx in result['history'].get(category, ()))
+    if smoke:
+        from scripts.preflight_loopback import exercise
+        result['loopback'] = await exercise(sample, catalog, reads)
+        failures.extend(result['loopback']['failures'])
     if detail:
         result.update(candidates=candidates, server_sites=sites, server_review=issues,
                       callback_reads=[asdict(r) for r in reads if r.path[0] == 'arg'])
@@ -179,7 +202,10 @@ if __name__ == '__main__':
     parser.add_argument('--sample', type=Path, nargs='?', const=SAMPLE, help='stopped R6 checkpoint')
     parser.add_argument('--traces', type=Path, help='directory containing scratch/py_errors_*.log')
     parser.add_argument('--detail', action='store_true', help='include review candidates and source lines')
+    parser.add_argument('--smoke', action='store_true', help='exercise recorded queries and every board on a temporary copy')
     args = parser.parse_args()
-    report = asyncio.run(run(args.sample, args.traces, args.detail))
+    if args.smoke and not args.sample:
+        parser.error('--smoke requires --sample')
+    report = asyncio.run(run(args.sample, args.traces, args.detail, args.smoke))
     print(json.dumps(report, ensure_ascii=False, indent=2))
     raise SystemExit(bool(report['failures']))

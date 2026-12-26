@@ -154,14 +154,19 @@ def compare(at, method, args, declarations, required):
                     yield ('key_review', at, method, key, source)
 
 
-def audit(catalog, reads, available, *, source=SOURCE):
-    trees = {p: ast.parse(p.read_bytes(), filename=str(p)) for p in sorted(source.rglob('*.py'))}
-    expected, assignments = index(trees)
+def required_keys(reads):
     required = defaultdict(dict)
     for r in reads:
         if (r.operation == 'index' and r.path[0] == 'arg' and len(r.path) == 4
                 and r.path[-1] != '?' and not r.conditional):
             required[r.path[1:3]][r.path[3]] = f'{Path(r.module).name}:{r.line}'
+    return required
+
+
+def audit(catalog, reads, available, *, source=SOURCE):
+    trees = {p: ast.parse(p.read_bytes(), filename=str(p)) for p in sorted(source.rglob('*.py'))}
+    expected, assignments = index(trees)
+    required = required_keys(reads)
     counts, issues, sites = Counter(files=len(trees)), [], []
     events = sync_events()
     for path, tree in trees.items():
@@ -229,3 +234,41 @@ def audit(catalog, reads, available, *, source=SOURCE):
             for finding in findings:
                 issues.append(('tuple_review', *finding) if op == 'tuple' else finding)
     return counts, issues, sites
+
+
+def task_writes(source=SOURCE):
+    """Resolve history aliases separately from unrelated FINISHED/DONE enums."""
+    def symbol(node):
+        if isinstance(node, ast.Constant):
+            return node.value == 'tasks_finish_map'
+        if isinstance(node, ast.Attribute):
+            return name(node.value) in modules and node.attr == 'FINISHED'
+        return isinstance(node, ast.Name) and node.id in keys
+
+    def target(node):
+        return isinstance(node, ast.Subscript) and symbol(node.slice)
+
+    sites = []
+    for path in sorted(source.rglob('*.py')):
+        tree = ast.parse(path.read_bytes())
+        keys, modules = set(), {'chapter'}
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == 'chapter':
+                        modules.add(alias.asname or alias.name)
+                    if node.module == 'chapter' and alias.name == 'FINISHED':
+                        keys.add(alias.asname or alias.name)
+            if isinstance(node, ast.Assign):
+                lhs = node.targets[0]
+                pairs = (zip(lhs.elts, node.value.elts) if isinstance(lhs, ast.Tuple)
+                         and isinstance(node.value, ast.Tuple) else [(lhs, node.value)])
+                keys.update(name(k) for k, v in pairs if name(k) and symbol(v))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                if target(node) or target(node.value):
+                    sites.append((path.name, node.lineno, ast.unparse(node)))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if target(node.func.value) and node.func.attr in ('update', 'pop', 'clear', 'setdefault'):
+                    sites.append((path.name, node.lineno, ast.unparse(node.func)))
+    return sorted(sites)
