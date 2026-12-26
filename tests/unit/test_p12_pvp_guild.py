@@ -653,6 +653,19 @@ class Battle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(room.score, {1: 0, 2: 0})
         return room, member, partner, enemy
 
+    async def test_only_bounded_self_samples_reach_the_private_hangup_verdict(self):
+        room, member, partner, _ = await self.fields(pvp.OLD)
+        rule = self.tw.get('battlefield_hangup', 1)
+        elapsed = rule['a_times_start'] + 1
+        self.now += elapsed
+        await request(self.a, pvp.OLD + '_add_hangup_time', elapsed * 2)
+        self.assertEqual(member.hangup_seconds, elapsed)
+        room.end = self.now
+        results = dict(pvp._verdicts(self.tw, room))
+        self.assertTrue(results[member.raw]['hangup'])
+        self.assertFalse(results[partner.raw]['hangup'])
+        self.assertEqual(results[member.raw]['result'], results[partner.raw]['result'])
+
     async def exercise_heal(self, key):
         room, member, _, enemy = await self.report_and_idle(key)
         field = self.tw.get(key + '_space', 1)

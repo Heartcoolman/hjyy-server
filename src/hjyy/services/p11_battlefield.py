@@ -2231,6 +2231,7 @@ def _rating(tw, key, before, own, other, verdict, idx=0):
 
 
 def _verdicts(tw, room):
+    from .b2_pvp_social import hangup
     total = sum(m.score for m in room.members.values())
     stats = _moba_stats(tw, room) if room.key == MOBA else {}
     for m in room.members.values():
@@ -2250,10 +2251,16 @@ def _verdicts(tw, room):
         if room.key == CHIJI and verdict and rank:
             after = chiji_score(tw, rank, m.score, m.kills, total, len(room.members))
         level = chiji_level(tw, after) if room.key == CHIJI else 0
-        yield m.raw, dict(key=room.key, finished=room.end, result=verdict, allied=own, enemy=other,
-                          before=m.score, after=after, level=m.base['level'], kill=m.kills,
-                          fires=m.fires, damage=m.damage, assist=m.assists, rank=rank,
-                          season_level=level, stats=detail, tid=m.tid.hex(), duration=max(0, int((m.died or room.end) - room.starts)))
+        duration = max(0, int((m.died or room.end) - room.starts))
+        report = dict(key=room.key, finished=room.end, result=verdict, allied=own, enemy=other,
+                      before=m.score, after=after, level=m.base['level'], kill=m.kills,
+                      fires=m.fires, damage=m.damage, assist=m.assists, rank=rank,
+                      season_level=level, stats=detail, tid=m.tid.hex(), duration=duration)
+        if room.key in FIELDS:
+            # Private receipt only. The bounded self-samples in P12 cannot
+            # establish a disciplinary penalty or change the match score.
+            report['hangup'] = hangup(tw, room.key, duration, getattr(m, 'hangup_seconds', 0))
+        yield m.raw, report
 
 
 def _reserve(db, battle, rows):
