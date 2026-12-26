@@ -48,9 +48,14 @@ class JadeUnlock(Loopback):
                                    back='rpc_take_on_diamond_back'))[1]
         self.assertEqual(await socket(1, 303279), 143109)
         self.assertEqual(await socket(2, 303289), 143110)
-        self.assertEqual(await self.use(peer, key), [1, 0, {'No': jade}])
+        # stuff_func.py:227–229 asks for IS_DMG_DC before waiting for the
+        # operation result. A valid grant must be visible at that boundary.
+        await peer.call('rpc_use_stuff', key.encode())
+        await peer.call('rpc_get_attr', [b'IS_DMG_DC'])
+        self.assertEqual(await peer.wait_rpc('rpc_stuff_operation_back'), [1, 0, {'No': jade}])
         flags = {'DMG_DC_FIRST': 1, 'IS_DMG_DC': 1}
         self.assertEqual(await peer.wait_rpc('rpc_get_attr_back'), [flags])
+        self.assertEqual(await peer.wait_rpc('rpc_get_attr_back'), [{'IS_DMG_DC': 1}])
         self.assertFalse(observer.has_rpc('rpc_get_attr_back'))
         self.assertFalse(observer.has_rpc('rpc_stuff_operation_back'))
         self.assertNotIn(key, self.snapshot(role)[NORMAL_BAG])
@@ -59,6 +64,7 @@ class JadeUnlock(Loopback):
             self.assertNotIn('DMG_DC_FIRST', role.actor.properties.snapshot_root('attr', view))
         self.assertEqual(await socket(1, 303279), 112026)
         self.assertEqual(await socket(2, 303289), 112026)
+        self.assertEqual(peer.seen('rpc_get_attr_back'), [])
         self.assertEqual(list(item_entries(self.snapshot(role)[diamonds.BAG])), [])
 
         await self.restart()

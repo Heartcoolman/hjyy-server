@@ -241,7 +241,13 @@ async def use_new_attr_locked(world, player, key, number):
         # CharacterPropertyBase._on_stuff_event:653 checks that the lock is
         # still visible before playing its animation. Refresh the cache next.
         await session.reply('rpc_stuff_operation_back', USE, OK, {'No': number})
-        await session.reply('rpc_get_attr_back', {'DMG_DC_FIRST': 1, 'IS_DMG_DC': 1})
+        flags = dict.fromkeys(('DMG_DC_FIRST', 'IS_DMG_DC'), effect['DMG_DC_FIRST'])
+        await session.reply('rpc_get_attr_back', flags)
+        # A later equipment delta must not replay this activation from an
+        # older query cache. Do not subscribe the viewer to new fields here.
+        panel = player.view.attribute_panel
+        if panel is not None:
+            panel.attrs.update((k, flags[k]) for k in flags if k in panel.attrs)
     await world.app.db.delivered(receipt)
     return True
 
