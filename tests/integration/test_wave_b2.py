@@ -77,3 +77,163 @@ class WaveB2(Loopback):
             raw = await submit('pull_stub_data', 'panel')
             self.assertEqual(raw['buildings_info']['cangku']['stock'][book], 1)
             self.assertEqual(raw['random_event']['events'][eid]['state'], 2)
+
+    async def test_jail_debit_offline_work_and_bowl(self):
+        peer, role = await self.new_peer(0, level=80)
+        cfg = self.tw.get('jail_data', 1)
+        minutes = cfg['non_rescue_time'][1]
+        price = minutes * cfg['buy_out_money']
+
+        def sentence(state):
+            state['jail'].update(is_in_jail=True, evil=cfg['crime_1'], jail_start_time=int(time.time()),
+                                 jail_exist_time=minutes * 60, non_rescue_time=0)
+            state['base']['gold'] = price - 1
+
+        await self.edit(role, sentence)
+        before = self.snapshot(role)
+        refused, = await self.rpc(peer, 'jail_buy_out', back='rpc_jail_event')
+        self.assertNotEqual(refused['error_code'], 0)
+        self.assertEqual(self.snapshot(role)['jail'], before['jail'])
+        self.assertEqual(self.base(role)['gold'], price - 1)
+        await self.edit(role, lambda s: s['base'].update(gold=price))
+        success, = await self.rpc(peer, 'jail_buy_out', back='rpc_jail_event')
+        self.assertEqual((success['event'], success['error_code']), (0, 0))
+        self.assertEqual(self.base(role)['gold'], 0)
+        self.assertFalse(self.snapshot(role)['jail']['is_in_jail'])
+        repeat, = await self.rpc(peer, 'jail_buy_out', back='rpc_jail_event')
+        self.assertNotEqual(repeat['error_code'], 0)
+        work = 'rpc_receive_offline_work'
+        self.assertEqual(await self.rpc(peer, work, 5, 1, back=work + '_back'),
+                         [0, {'work_mode_no': 5}])
+        self.assertNotEqual((await self.rpc(peer, work, 5, 1, back=work + '_back'))[0], 0)
+
+        def bowl(state):
+            item_routing.grant_stacks(state, self.tw, [(301741, 1)], bind=1)
+            for _, item in item_entries(state[NORMAL_BAG]):
+                if item['No'] == 301741:
+                    item['stuff_add_ts'] = int(time.time())
+
+        await self.edit(role, bowl)
+        key = next(k for k, item in item_entries(self.snapshot(role)[NORMAL_BAG]) if item['No'] == 301741)
+        status, data = await self.rpc(peer, 'rpc_online_work_use_stuff', key,
+                                      back='rpc_online_work_enter_beg')
+        self.assertEqual(status, 0)
+        self.assertTrue(data['interactive_com_bowl_id'])
+        await peer.call('rpc_online_work_leave_beg')
+        await peer.wait_for(lambda: not self.snapshot(role)['online_work']['is_in_begging'],
+                            desc='leave begging')
+        await self.restart()
+        _, role = await self.resume(0)
+        state = self.snapshot(role)
+        self.assertEqual(state['offline_work']['work_mode_no'], 5)
+        self.assertFalse(state['jail']['is_in_jail'])
+        self.assertEqual(self.count(role, NORMAL_BAG, 301741), 1)
+
+    async def test_guild_mall_concurrent_purchases_force_and_closed_battle(self):
+        a, first = await self.new_peer(0, level=80)
+        b, second = await self.new_peer(1, level=80)
+        await self.found_guild([first, second], funds=0)
+        row = self.tw.get('guild_mall_prop', 1101)
+        price, dkp = row['price1'][1], row['price2'][1]
+        for role in (first, second):
+            await self.edit(role, lambda d: d['base'].update(guild_dkp=dkp, gold=price))
+        method = 'rpc_guild_buy_stuff'
+        back = method + '_back'
+        coop.IDX_MAP[calculate_rpc_index(back)] = back
+
+        async def buy(peer):
+            await self.keyword_call(peer, method, num=1, prop_id=row['id'])
+            return (await self.read_event(peer, back))[0]
+
+        self.assertEqual(await asyncio.gather(buy(a), buy(b)), [0, 0])
+        self.assertNotEqual(await buy(a), 0)
+        bag = item_routing.destination(self.tw, row['prop_id'])
+        self.assertEqual(bag, 'diamond_stuffs_data')
+        for role in (first, second):
+            self.assertEqual((self.base(role)['gold'], self.base(role)['guild_dkp']), (0, 0))
+            self.assertEqual(self.count(role, bag, row['prop_id']), 1)
+            self.assertEqual(self.count(role, NORMAL_BAG, row['prop_id']), 0)
+        events, = await self.rpc(a, 'get_all_cur_event', back='get_all_cur_event')
+        self.assertIsInstance(events, dict)
+        self.assertEqual(await self.rpc(a, 'navigate_guild_force_battle_to_pos', back='rpc_notice_pop'),
+                         [109280, []])
+        await self.restart()
+        a, first = await self.resume(0)
+        self.assertEqual(self.count(first, bag, row['prop_id']), 1)
+        self.assertEqual(self.snapshot(first)['guild']['item_times'][row['id']], 1)
+
+    async def test_team_application_approval_rename_and_relogin(self):
+        leader, first = await self.new_peer(0, level=80)
+        member, second = await self.new_peer(1, level=80, school=2)
+        for peer, role in ((leader, first), (member, second)):
+            await self.arrive(peer, role, 5)
+        config = self.tw.get('battle_team_config', 1)
+        funds = config['money_num'] + config['change_name_money_num']
+        await self.edit(first, lambda d: d['base'].update(gold=funds))
+        back = 'battle_team_event'
+        formed = await self.rpc(leader, 'battle_team_create', dict(type='3v3', name='望月'), back=back)
+        self.assertEqual(formed[:2], [6, 1])
+        tid = formed[2]['team_id']
+        apply = await self.rpc(member, 'battle_team_apply', tid, back=back)
+        self.assertEqual(apply[:2], [7, 1])
+        await leader.call('battle_team_deal_apply', second.session.entity.wire_id, '0')
+        await leader.wait_rpc(back, lambda a: a[:2] == [8, 1])
+        await leader.call('battle_team_change_name', '3v3', '望川')
+        await leader.wait_rpc(back, lambda a: a[:2] == [22, 1])
+        self.assertEqual(self.base(first)['gold'], 0)
+        await self.restart()
+        second_peer, _ = await self.resume(1)
+        self.assertEqual(second_peer.props['battle_team']['battle_team_3v3']['team_id'], tid)
+
+    async def test_local_duel_observer_only_sees_public_fields(self):
+        from hjyy.services import p11_fair_lunjian as fair
+        room = await self.arena_entry(fair.SINGLE)
+        peer, viewer = await self.new_peer(2, level=80)
+        await self.arrive(peer, viewer, 5)
+        watch = 'battle_watching_do_event'
+        one, two = [m.wire for m in self.members]
+        args = [room.scene, self.server.codec.wire(room.raw), [], b'', [], [one], [two]]
+        host = self.config.server_id
+        rejected, = await self.rpc(peer, 'battle_watching_enter', *args, [host + 1], back=watch)
+        self.assertNotEqual(rejected['errcode'], 1)
+        self.assertFalse(self.snapshot(viewer)['battle_watching'])
+        entered, = await self.rpc(peer, 'battle_watching_enter', *args, [host, host], back=watch)
+        self.assertEqual((entered['event'], entered['errcode']), (1, 1))
+        people = entered['data']['players']
+        self.assertEqual(len(people), 2)
+        for profile in people.values():
+            self.assertTrue(profile.keys() <= {'nickname', 'school', 'level', 'body_type'})
+            self.assertIn('nickname', profile)
+        left, = await self.rpc(peer, 'battle_watching_leave', back=watch)
+        self.assertEqual((left['event'], left['errcode']), (2, 1))
+        self.assertFalse(self.snapshot(viewer)['battle_watching'])
+
+    async def test_huashan_seat_and_bail_replay(self):
+        peer, role = await self.new_peer(0, level=80)
+        cfg = self.tw.get('huashan_chuangong_config', 1)
+        await self.arrive(peer, role, cfg['space_no'])
+        await self.move_to(role, cfg['npc_pos'])
+        for action in ('get_target_pos', 'start_dazuo', 'sync_dazuo', 'stop_dazuo'):
+            event, = await self.rpc(peer, 'rpc_huashan_chuangong_' + action,
+                                    back='huashan_chuangong_do_event')
+            self.assertEqual(event['e_c'], 0)
+            if action == 'get_target_pos':
+                self.assertIn(tuple(event['data']['pos']), cfg['pos'])
+                await self.move_to(role, event['data']['pos'])
+
+        def muted(state):
+            now = int(time.time())
+            state['chat'].update(is_chat_forbiden=1, forbid_count=1, last_forbid_begin_time=now - 9 * 3600,
+                                 forbid_end_time=now + 3600)
+            state['base']['diamond'] = 50
+
+        await self.edit(role, muted)
+        paid, = await self.rpc(peer, 'chat_forbid_bail', back='chat_do_event')
+        self.assertEqual((paid['event'], paid['errcode']), (6, 0))
+        self.assertEqual(self.base(role)['diamond'], 0)
+        repeat, = await self.rpc(peer, 'chat_forbid_bail', back='chat_do_event')
+        self.assertEqual(repeat['errcode'], 118209)
+        await self.restart()
+        _, role = await self.resume(0)
+        self.assertFalse(self.snapshot(role)['chat']['is_chat_forbiden'])
+        self.assertEqual(self.base(role)['diamond'], 0)
