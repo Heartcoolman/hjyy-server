@@ -13331,6 +13331,26 @@
         "sha256": "8f2bf37ca31f6fca863832a90f116144c5103f6f9ff20c82297faa8e93876d53",
         "file_sha256": "b4d4bccd1949c3d91d7047607a504b3fd45f410c1afa4fad4440cb3f1e0f9faf"
       }
+    },
+    "tw-typed-p10-p11-entrances": {
+      "common_plays": {
+        "source_ref": "HD/bin_table/index95#50",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 12,
+        "bytes": 6339,
+        "sha256": "ae07652f16dbe9890550fedb49dfc612d27e01f2df6219e2a396f99ccc30c7f4",
+        "file_sha256": "98bfaf078ea479f3c41b790f23c34522b80b0b3aefd4cc87db30af7e20431d2f"
+      },
+      "longshouyu_npc_shop_item": {
+        "source_ref": "HD/bin_table/index15#110",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 5,
+        "bytes": 1206,
+        "sha256": "011de24e05e5246b21312ad424d63b6c19177f830a2d3127a5347019bd570987",
+        "file_sha256": "82a1835bf5b6c2a1fc7500c83d23d43e552c335990c052de109522626225946c"
+      }
     }
   }
 }
