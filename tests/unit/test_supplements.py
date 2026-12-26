@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=74, tables=812, rows=242653,
-                                      bytes=84787134, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=84, tables=1344, rows=304709,
+                                      bytes=98315995, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 812)
+        self.assertEqual(len(rows), 73 + 1344)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 907)
+        self.assertEqual(len(rows), 1439)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -241,6 +241,27 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(len(rows['guider_activity_task_data']), 62)
         self.assertEqual(rows['welfare_newperson_help_config'][1]['behind_days'], 7)
 
+    def test_p9_to_p11_sources_and_key_types(self):
+        from collections import Counter
+        t = tw_export
+        expected = {
+            t.P9_EQUIP_DEEP: dict(int=23, str=4), t.P9_ZONGPAI_CAP: dict(int=11),
+            t.P9_ZONGPAI_PYC: dict(tuple=13), t.P9_GUANSHAN: dict(str=3),
+            t.P9_STORY_129: dict(int=110), t.P10_SHENBING: dict(int=29, str=5),
+            t.P10_DUNGEONS_129: dict(int=134), t.P11_DMJ_PVE: dict(int=152),
+            t.P11_DMJ_PYC: dict(int=1, tuple=1), t.P11_PVP_GUILD: dict(int=46),
+        }
+        for folder, counts in expected.items():
+            with self.subTest(group=folder.name):
+                group = self.lock[folder.name]
+                source = 'pyc_static:tagged' if 'tuple' in counts else 'bin_table'
+                self.assertEqual({r.get('source', 'bin_table') for r in group.values()}, {source})
+                self.assertEqual(Counter(r['key_type'] for r in group.values()), counts)
+                self.assertEqual(folder in t.INT_KEY_GROUPS, set(counts) == {'int'})
+                self.assertTrue(all(r['row_count'] > 0 for r in group.values()))
+        self.assertEqual({n: r['key_type'] for n, r in self.lock[t.P11_DMJ_PYC.name].items()},
+                         {'dmj_singel_param': 'int', 'dmj_single_ps_train': 'tuple'})
+
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
         doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
@@ -250,7 +271,9 @@ class SupplementTests(unittest.TestCase):
                        tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW,
                        tw_export.P6_WELFARE_CLAIMS, tw_export.MONEY_EXCHANGE,
                        tw_export.P8_MINGGE, tw_export.P8_ACHIEVE_BOOK,
-                       tw_export.DUNGEON_FLOW, tw_export.R3_MISC):
+                       tw_export.DUNGEON_FLOW, tw_export.R3_MISC, tw_export.P9_ZONGPAI_CAP,
+                       tw_export.P9_STORY_129, tw_export.P10_DUNGEONS_129,
+                       tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):

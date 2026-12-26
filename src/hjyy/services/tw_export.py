@@ -87,6 +87,16 @@ P8_ACHIEVE_BOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-achieve-book'
 P8_SOCIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-social'
 DUNGEON_FLOW = ROOT / 'runtime/HJYY-Dev/tw-typed-dungeon-flow'
 R3_MISC = ROOT / 'runtime/HJYY-Dev/tw-typed-r3-misc'
+P9_EQUIP_DEEP = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-equip-deep'
+P9_ZONGPAI_CAP = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-zongpai-cap'
+P9_ZONGPAI_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-zongpai-pyc'
+P9_GUANSHAN = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-guanshan'
+P9_STORY_129 = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-story-129'
+P10_SHENBING = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-shenbing'
+P10_DUNGEONS_129 = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-dungeons-129'
+P11_DMJ_PVE = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pve'
+P11_DMJ_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pyc'
+P11_PVP_GUILD = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-pvp-guild'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -122,15 +132,20 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P7_PVE: 14, P7_XINGDANG: 76, P7_LIFE_CRAFT: 33, P7_FENXI: 4,
                MONEY_EXCHANGE: 1,
                P8_MINGGE: 6, P8_XINGZHEN: 42, P8_ACHIEVE_BOOK: 22, P8_SOCIAL: 37,
-               DUNGEON_FLOW: 16, R3_MISC: 1}
+               DUNGEON_FLOW: 16, R3_MISC: 1,
+               P9_EQUIP_DEEP: 27, P9_ZONGPAI_CAP: 11, P9_ZONGPAI_PYC: 13,
+               P9_GUANSHAN: 3, P9_STORY_129: 110,
+               P10_SHENBING: 34, P10_DUNGEONS_129: 134,
+               P11_DMJ_PVE: 152, P11_DMJ_PYC: 2, P11_PVP_GUILD: 46}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
                   P7_PVE, P7_FENXI, MONEY_EXCHANGE,
-                  P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC}
+                  P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
+                  P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
-               P4_BINDINGS: ('int',)}
+               P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple')}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
                   (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
