@@ -82,6 +82,22 @@ class R6(PanelChecks, RoutingChecks, Loopback):
         await peer.wait_for(lambda: peer.props['mount']['is_riding'])
         self.assertEqual(peer.props['mounts_data']['dress_mounts'][1], 39)
 
+    async def test_failed_visibility_batch_cannot_be_prepared_twice(self):
+        peer, player = await self.new_peer(0, level=129)
+        async with player.lock:
+            def change(data):
+                data['numerical_plan'][1]['name'] = '副本'
+                return b'plan'
+            await self.world.change_locked(player, 'before_disconnect', change)
+            with patch.object(player.session.conn, 'send_batch', side_effect=ConnectionError) as send:
+                for _ in range(2):
+                    with self.assertRaises(ConnectionError):
+                        await self.world.flush_owner(player)
+                self.assertEqual(send.await_count, 1)
+                await player.session.conn.close()
+        peer, _ = await self.reconnect(peer, player)
+        self.assertEqual(peer.props['numerical_plan'][1]['name'], '副本'.encode())
+
     async def test_manual_dummy_stop_projects_nonzero_seconds_before_event(self):
         peer, player = await self.new_peer(0, level=78, school=1)
         row = next(r for r in self.tw.rows['dummy_npcs'].values() if r['school'] == 1)

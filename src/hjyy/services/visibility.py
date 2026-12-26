@@ -1,4 +1,5 @@
 """One nearby set per viewer. All joins, sends and exits stay on the event loop."""
+import asyncio
 from dataclasses import dataclass, field
 import math
 import time
@@ -163,6 +164,7 @@ class Visibility:
         self.story_revision = -1
         self.scene_loaded = False
         self.initial = True
+        self._failed_write = False
 
     def _leave_story(self):
         self.dialog_npc = None
@@ -211,6 +213,11 @@ class Visibility:
         return frame('update_aoi_props', packet)
 
     async def flush(self, candidates, scene):
+        # A background publication may have lost this socket while an RPC
+        # was queued for the same character lock. Its batch is still pending.
+        # Only a new login can establish another delivery baseline.
+        if self._failed_write:
+            raise ConnectionError('Previous visibility batch failed')
         session = self.session
         me = self.owner.actor
         now = time.monotonic()
@@ -387,7 +394,11 @@ class Visibility:
             return
         # A failed or timed-out send closes just this viewer. Never replay a partly
         # written stream. A subsequent login gets a new generation and snapshot.
-        await session.conn.send_batch(frames)
+        try:
+            await session.conn.send_batch(frames)
+        except (OSError, asyncio.CancelledError):
+            self._failed_write = True
+            raise
         self.reverse_aggro = aggro
         for state, delivery in sent:
             state.sent(delivery)
