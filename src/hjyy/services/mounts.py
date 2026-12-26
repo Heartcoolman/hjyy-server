@@ -212,9 +212,17 @@ def blocked(player):
             or getattr(player.combat, 'dead', False) or getattr(player.combat, 'forbid_move', False))
 
 
-async def _ride_failure(world, player, code):
+async def _ride_failure(world, player, code, reason, message):
+    # common/sync_ride.py:23 only logs e_c before on_complete. The visible
+    # notice uses imp_notice.py:15 and text_msg[152216].content = '{0}'.
+    session = player.session
+    session.app.gaps.record('mount', 'rpc_mount_ride', reason, session=session)
+    session.log('protocol', event='mount_ride_rejected', reason=reason, code=code,
+                scene=player.actor.body.spaceno, on_land=player.air.on_land)
     player.actor.sync(sync_event('Ride'), {'e_c': code}, observers=False)
-    await world.flush_owner(player)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        await session.reply('rpc_notice_pop', 152216, [message])
 
 
 async def request(session, name, args):
@@ -249,16 +257,31 @@ async def request(session, name, args):
             data['dress_mount'] = data['dress_mounts'][pos] = no
         elif name == 'rpc_mount_ride':
             if tw.get('scene_info', player.actor.body.spaceno).get('fb_riding'):
-                return await _ride_failure(world, player, ERR_SPACE_FORBIDDEN)
-            if (mount['is_riding'] or player.air.active or blocked(player)
-                    or getattr(player.combat, 'in_battle', False)):
-                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN)
+                return await _ride_failure(world, player, ERR_SPACE_FORBIDDEN, 'scene_forbidden',
+                                           '此場景無法騎乘。')
+            if mount['is_riding']:
+                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'already_riding',
+                                           '目前已在騎乘中。')
+            if blocked(player) or getattr(player.combat, 'in_battle', False):
+                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'combat_or_control',
+                                           '目前狀態無法騎乘，請在脫離戰鬥並恢復行動後再試。')
             jump = player.actor.properties.snapshot_root('jump', View.OWNER)
-            if not player.air.on_land and not jump['InDeepWater']:
-                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN)
-            no = data['dress_mounts'].get(_slot(jump))
+            if player.air.active or not player.air.on_land and not jump['InDeepWater']:
+                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'airborne',
+                                           '請在落地後再上馬。')
+            # RideMainPlayer:95–107,153: navigation can request a ride with an
+            # empty land slot. MountService:205,241 keeps selection explicit.
+            slot = _slot(jump)
+            no = data['dress_mounts'].get(slot)
             if not _valid(data, no, now):
-                return await _ride_failure(world, player, ERR_NO_MOUNT)
+                compatible = any(_supports(tw.get('ride_data', number), slot)
+                                 for number in data['has_mounts'])
+                terrain = '水上' if slot == WATER else '陸地'
+                if compatible:
+                    return await _ride_failure(world, player, ERR_NO_MOUNT, 'slot_empty',
+                                               f'請先裝備{terrain}坐騎。')
+                return await _ride_failure(world, player, ERR_NO_MOUNT, 'no_compatible_mount',
+                                           f'尚未擁有可用的{terrain}坐騎，請先啟用並裝備。')
             ride = tw.get('ride_data', no)
             data['dress_mount'] = no
             mount.update(is_riding=True, used_mount=str(no), riding_mode=_modes(ride)[0])

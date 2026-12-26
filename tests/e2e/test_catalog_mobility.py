@@ -337,6 +337,7 @@ class CatalogMobility(WorldCase):
             player = await self.guest(a)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的陸地坐騎，請先啟用並裝備。'.encode()])
             self.assertEqual(await self.unlock(a, 206043, 39), -1)
             await a.call(DRESS, 39, 1)
             selection = (await self.update(a))['mounts_data']
@@ -370,6 +371,7 @@ class CatalogMobility(WorldCase):
             await a.call(DOWN, {})
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34010})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['目前已在騎乘中。'.encode()])
             await a.time_sync()
             await b.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
@@ -401,6 +403,7 @@ class CatalogMobility(WorldCase):
             self.assertEqual(a.properties[NORMAL_BAG]['count'], 0)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34011})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['此場景無法騎乘。'.encode()])
 
     async def test_owner_item_only_permanent_duplicates_and_forbidden_scene(self):
         await self.start()
@@ -435,11 +438,31 @@ class CatalogMobility(WorldCase):
             await a.call(DRESS, 1, '1')
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34011})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['此場景無法騎乘。'.encode()])
             await b.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
             self.assertEqual(a.properties[NORMAL_BAG]['count'], 1)
             self.assertEqual(b.peer['mount']['is_riding'], 0)
             self.assertEqual(b.peer['mounts_data']['dress_mounts'], {1: 1})
+
+    async def test_r6_water_mount_cannot_ride_on_land_then_select_a_land_mount(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.guest(a)
+            await self.unlock(a, 206099, 82)  # R6 saved has_mounts={82:-1}, dress_mounts={}
+            saved = player.actor.properties.snapshot(View.STORE)
+            await a.call(RIDE)
+            await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的陸地坐騎，請先啟用並裝備。'.encode()])
+            self.assertEqual(self.server.gaps.counts['mount', 'rpc_mount_ride', 'no_compatible_mount'], 1)
+            self.assertEqual(player.actor.properties.snapshot(View.STORE), saved)
+            await self.unlock(a, 206043, 39)
+            await a.call(DRESS, 39, 1)
+            await self.update(a)
+            await a.call(RIDE)
+            self.assertTrue((await self.update(a))['mount']['is_riding'])
+            await self.event(a, a, 41, {'model_id': 10058, 'e_c': 0})
+            self.assertEqual(player.actor.properties.snapshot(View.STORE)['mounts_data']['dress_mounts'], {1: 39})
 
     async def test_xiaoyaoyou_timed_and_permanent_share_one_mount(self):
         await self.start()
@@ -489,6 +512,7 @@ class CatalogMobility(WorldCase):
                              {'dress_mount': -1, 'dress_mounts': {}, 'has_mounts': {1: -1}})
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['請先裝備陸地坐騎。'.encode()])
             await b.time_sync()
 
     async def test_disconnect_charges_only_active_glide_time_and_never_stores_air_pose(self):
@@ -551,6 +575,7 @@ class CatalogMobility(WorldCase):
             await a.call(GROUND, 0)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34010})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['請在落地後再上馬。'.encode()])
             await a.call(GROUND, 1)
             await a.call(RIDE)
             await self.update(a)
@@ -561,6 +586,7 @@ class CatalogMobility(WorldCase):
             self.assertEqual((await self.update(a))['jump']['InDeepWater'], 1)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的水上坐騎，請先啟用並裝備。'.encode()])
             await a.call(WATER, 1, 2104)
             await self.update(a)
             await a.call(RIDE)
