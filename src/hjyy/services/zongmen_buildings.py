@@ -194,7 +194,8 @@ def add_work(state, tw, no, disciple_no, strength, now):
         raise Refused(ERR_ZONGMEN_WORK_STATE_ERR, 'unknown_disciple')
     _strength(tw, strength)
     buildings = obj['buildings'].values()
-    if any(disciple_no in b.get('worker', {}) for b in buildings):
+    from hjyy.sync.b2_zongmen import occupied
+    if disciple_no in occupied(obj):
         raise Refused(ERR_ZONGMEN_WORK_DOING, 'already_working')
     info = obj['buildings'][no]
     total = sum(len(b.get('worker', {})) for b in buildings)

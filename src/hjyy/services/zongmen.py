@@ -36,7 +36,8 @@ from zoneinfo import ZoneInfo
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from hjyy.sync.zongmen import OBJ, ROOT, building_levels, disciple_levels, initialize
-from hjyy.sync.zongmen_draw import SKILLS
+from hjyy.sync.zongmen_draw import BAG, SKILLS
+from hjyy.sync import b2_zongmen as sect_fields
 from . import chapter, zongmen_buildings as buildings, zongmen_tasks as tasks
 from .zongmen_buildings import Refused
 
@@ -172,7 +173,7 @@ def rename(state, tw, name, client_free):
     obj['free_modify_name_time'] += 1
 
 
-def info(tw, obj, codec, *, skills=None, now=None):
+def info(tw, obj, codec, *, skills=None, now=None, bag=None):
     """The callback dictionary. The full raw object is sent every time."""
     zid = codec.wire(bytes.fromhex(obj['zid']))
     raw = {
@@ -185,16 +186,17 @@ def info(tw, obj, codec, *, skills=None, now=None):
                       'qiecuo_update_ts': 0, 'xingxia_update_ts': 0},
         'buildings_info': buildings.buildings_info(tw, obj),
     }
+    now = int(time.time()) if now is None else now
     if obj['disciples']:
-        raw['disciples_info'] = disciples_info(tw, obj, skills,
-                                               int(time.time()) if now is None else now)
+        raw['disciples_info'] = disciples_info(tw, obj, skills, now)
+    sect_fields.project(raw, tw, obj, now, bag)
     return {'__cc_zid__': zid, '__cc_zongmen__': raw}
 
 
-def pull_stub_data(tw, obj, codec, reason, *, skills=None, now=None):
+def pull_stub_data(tw, obj, codec, reason, *, skills=None, now=None, bag=None):
     """rpc_zongmen_pull_stub_data_back info. zongmen_pull_data_with_reason reads __para__.reason."""
     now = int(time.time()) if now is None else now
-    body = info(tw, obj, codec, skills=skills, now=now)
+    body = info(tw, obj, codec, skills=skills, now=now, bag=bag)
     season = active_season(tw, obj['hostnum'], now)
     body['__cc_zongmen__']['season_info'].update(
         {key: season[key] for key in ('season_group', 'saiji', 'open_time')})
@@ -212,7 +214,8 @@ def player_info(world, player):
         return None
     obj = props.snapshot_root(OBJ, View.STORE)
     skills = (props.snapshot_root(SKILLS, View.STORE) if props.has_root(SKILLS) else None)
-    return info(world.tw, obj, world.app.codec, skills=skills) if obj else None
+    bag = props.snapshot_root(BAG, View.STORE) if props.has_root(BAG) else None
+    return info(world.tw, obj, world.app.codec, skills=skills, bag=bag) if obj else None
 
 
 def new_ids():
@@ -261,6 +264,8 @@ async def settle_locked(world, player, now=None):
         return []
     now = int(time.time()) if now is None else now
     obj = player.actor.properties.snapshot_root(OBJ, View.STORE)
+    from . import b2_zongmen
+    await b2_zongmen.settle_locked(world, player, obj, now)
     if not buildings.due(world.tw, obj, now):
         return []
 

@@ -1,5 +1,4 @@
 """TW imp_zongmen:99-331. Owner-only e_c, event, info. server-only draft."""
-import time
 
 from hjyy.services import b2_zongmen as sect, zongmen
 from .registry import Method
@@ -17,7 +16,7 @@ async def request(session, name, args):
         if (world.players.get(session.entity.guid) is not player or player.session is not session
                 or player.pending or session.state != 'IN_GAME'):
             return
-        now = int(time.time())
+        now = int(sect.clock())
         try:
             await zongmen.settle_locked(world, player, now)
             receipt, result = await zongmen.commit(

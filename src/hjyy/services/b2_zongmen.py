@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import datetime
 import math
 import random
+from time import time as clock
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import b2_zongmen as fields
