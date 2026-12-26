@@ -1264,11 +1264,13 @@ def can_hit(world, player, actor):
     if (manager.supported(player.actor.body.spaceno)
             or manager.supported(getattr(getattr(actor.body, 'point', None), 'scene', None))):
         run = manager.instance_for_player(player)
-        return bool(run and not player.pending and run.phase == dmj.START
+        return bool(run and not run.opening and not player.pending and run.phase == dmj.START
                     and run.monsters.get(actor.guid) is actor and actor.body.died is None
                     and manager.clock() <= run.deadline
                     and (not run.jinling or manager.clock() < run.deadline and run.jinling.targetable(actor))
-                    and (run.mode not in dmj.TRIALS or dmj.week_start(world.tw, manager.clock()) <= run.started))
+                    and (run.mode != dmj.GUEST or manager.clock() < run.deadline)
+                    and (run.mode not in dmj.WEEKLY_ROOMS
+                         or dmj.week_start(world.tw, manager.clock()) <= run.started))
     public = manager.public
     key = public.key(actor) if public else None
     if not key:
@@ -1292,17 +1294,25 @@ async def record_hit(world, player, actor, amount):
     run = manager.instance_for_player(player)
     if run and run.jinling:
         return await _jinling_hit(manager, run, player, actor, amount)
-    if run and run.mode == dmj.GUEST and can_hit(world, player, actor):
+    # battle_hits._strike sets body.died before this post-commit hook. The
+    # pre-strike can_hit would therefore discard the final hit. Count the
+    # unrecorded HP change on this exact target, bounded by the server strike.
+    if (run and run.mode == dmj.GUEST and not run.opening and not player.pending
+            and run.phase == dmj.START and manager.clock() < run.deadline
+            and run.monsters.get(actor.guid) is actor and actor.template in run.bosses
+            and not actor.body.retired):
         total = sum(x['hit'] for x in run.damage.values())
-        loss = actor.body.attrs['HP_MAX'] - actor.body.attrs['HP'] - total
-        if 0 < loss <= amount:
+        hp, maximum = actor.body.attrs['HP'], actor.body.attrs['HP_MAX']
+        loss = maximum - hp - total
+        if 0 <= hp <= maximum and (actor.body.died is None or hp == 0) and 0 < loss <= amount:
             run.damage[dmj._pid(player)]['hit'] += loss
 
 
 def record_support(world, player, *, heal=0, bear=0):
     manager = getattr(world, 'p11_pve', None)
     run = manager.instance_for_player(player) if manager else None
-    if run and run.mode == dmj.GUEST and run.phase == dmj.START and manager.clock() < run.deadline:
+    if (run and run.mode == dmj.GUEST and not run.opening and not player.pending
+            and run.phase == dmj.START and manager.clock() < run.deadline):
         for kind, value in (('heal', heal), ('bear', bear)):
             if type(value) is int and value > 0:
                 run.damage[dmj._pid(player)][kind] += value

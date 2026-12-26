@@ -29,11 +29,14 @@ Evidence before implementation
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import json
 import math
 import random
+import sqlite3
 import time
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.storage import guild as store
 from hjyy.sync.p11_dmj_pve import ROSTER, SKILLS, SOLO, TEAM
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_math, day_play, dungeon, mail, welfare
@@ -47,6 +50,9 @@ SERVER_DRAFT_POLICY = {
     'scope': 'Trial and guild encounters and outstanding votes remain in process. SQLite keeps '
              'Jinling rooms, clears, skill purchases, reward counts and weekly entitlements. '
              'Rankings are local.',
+    'admission': 'Hold a charged entry until the party is transferred. Failed transitions return '
+                 'members still in the previous private room to their original map. Close guild '
+                 'trials and expire outstanding weekly votes at the Monday reset.',
     'round': 'One entry per initial admission. A chain uses at most one reward count on exit. '
              'One draw per compatible affix pool. Standard monster combat, not full boss scripts.',
     'minions': 'A zero navipoint (schools 2 and 5) resolves to minion_born_center in the same '
@@ -67,6 +73,7 @@ GIVEUP, MAX_PASS = 'trial_giveup', 'trial_succeed_with_max_level'
 FAIL, PARTIAL = 'trial_failed_without_succeed', 'trial_failed_with_succeed'
 GUILD, GUEST, JINLING = 'guild_fuben', 'guild_guest_fuben', 'jinling_pingdao'
 TRIALS = (TEAM, SOLO)
+WEEKLY_ROOMS = TRIALS + (GUILD,)
 PARAMS = {TEAM: 'trial_param', SOLO: 'dmj_single_param'}
 ERR_INVALID, ERR_TEAM, ERR_LEVEL = (dungeon.ERR_ENTER_SPACE_OF_INVALID_SPACENO,
                                     dungeon.ERR_ENTER_SPACE_OF_NOT_IN_TEAM,
@@ -284,6 +291,45 @@ async def commit(world, player, key, edit, *, extra=None):
                     await announce_mail(world, player.session, fields)
 
 
+def _hold_key(cid, room):
+    return f'entry:{cid.hex()}:{room.hex()}'
+
+
+def _release_holds(db, keys):
+    db.executemany('DELETE FROM p11_pve_shared WHERE kind=?', ((key,) for key in keys))
+
+
+async def _refund_locked(world, player):
+    """Undo only initial entries that never finished transferring the party.
+
+    A hold and its counter are one SQLite transaction. The manager serializes
+    login, admission and settlement. Closing the party's holds together is the
+    admission commit point. A disconnected member can recover without any
+    in-memory Run, and a prior-week hold cannot reduce this week's usage.
+    """
+    cid = player.session.char.id
+    holds = await world.app.db.chat(lambda db: db.execute(
+        'SELECT kind,payload FROM p11_pve_shared WHERE kind GLOB ?', (f'entry:{cid.hex()}:*',)).fetchall())
+    for key, raw in holds:
+        mode, stamp, scene_or_count = json.loads(raw)
+
+        def refund(data, letters):
+            if mode == GUILD:
+                guild = data['guild']
+                selected = guild['guild_fuben_join_no']
+                if guild['guild_fuben_refresh_time'] == stamp and scene_or_count in selected:
+                    selected.remove(scene_or_count)
+            elif mode in TRIALS:
+                root = data[mode]
+                if root['_week_start'] == stamp and root['join_week_cnt'] == scene_or_count > 0:
+                    root['join_week_cnt'] -= 1
+
+        def drop(db, entity, saved):
+            _release_holds(db, (key,))
+
+        await commit(world, player, f'refund:{key}', refund, extra=drop)
+
+
 def reward(tw, data, numbers):
     """Resolve level supplements and mail-compatible packs. Explicit score tokens go to base."""
     items, tokens = {}, {}
@@ -428,6 +474,8 @@ class Run:
     grade: int = 0
     departed: set = field(default_factory=set)
     jinling: object | None = None
+    opening: bool = False
+    prior_room: tuple | None = None
 
     def add(self, actor):
         self.monsters[actor.guid] = actor
@@ -687,6 +735,8 @@ class Instances:
 
     def notify_monster_dead(self, run, actor):
         """Only a real, owned, fully depleted boss advances the clock."""
+        if run.opening:
+            return
         if run.jinling:
             if self.runs.get(run.space_id) is run and run.phase == START and self.clock() < run.deadline:
                 run.jinling.death(self, run, actor)
@@ -778,6 +828,10 @@ class Instances:
         from .p11_guild_bandit_pve import reconcile_jinling
         await self.start()
         async with self._lock:
+            async with player.lock:
+                if not live(self.world, player):
+                    return
+                await _refund_locked(self.world, player)
             await reconcile_jinling(self, player)
             vote = self.pending.get(_pid(player))
             if vote and not any(member is player for member in vote.members):
@@ -882,7 +936,8 @@ class Instances:
             await self._cycle(p)
         team = world.teams.by_member[_pid(player)]
         vote = Vote(TEAM, scene, 0, _pid(player), team.tid, tuple(members),
-                    now + world.tw.get('trial_param', 1)['leader_decide_time_in'])
+                    min(now + world.tw.get('trial_param', 1)['leader_decide_time_in'],
+                        week_start(world.tw, now) + 7 * 86400))
         roster = self._roster(members)
         for p in members:
             self.pending[_pid(p)] = vote
@@ -902,6 +957,8 @@ class Instances:
         timeout = (tw.get('trial_param', 1)['team_confirm_time'] if vote.mode == TEAM else
                    tw.get('fuben_confirm_data', 1)['queren_zhuangtai_chixu_shijian'])
         vote.deadline = now + timeout
+        if vote.mode in (TEAM, GUILD):
+            vote.deadline = min(vote.deadline, week_start(tw, now) + 7 * 86400)
         if vote.mode != TEAM:
             vote.votes[vote.leader] = dungeon.VOTE_AGREE
         for p in vote.members:
@@ -968,6 +1025,8 @@ class Instances:
         leader = self._player(vote.leader)
         if leader is None:
             return
+        if vote.vote_id and self.clock() >= vote.deadline:
+            return await self._error(leader, vote.scene, dungeon.ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
         err, members = self._members(leader, vote.mode, vote.scene)
         team = self.world.teams.by_member.get(vote.leader)
         if (err or team is None or team.tid != vote.team_id or len(members) != len(vote.members)
@@ -1048,7 +1107,8 @@ class Instances:
         duration = row['mijing_finish_time'] if mode in TRIALS else info['duration']
         run = Run(mode, level, tier, scene, world.app.codec.wire(new_id()),
                   team.tid if team else b'', _pid(leader), homes, now, now + duration,
-                  (), row, previous=previous.level if previous else 0)
+                  (), row, previous=previous.level if previous else 0, opening=True,
+                  prior_room=(previous.scene, previous.space_id) if previous else None)
         if mode in TRIALS:
             run.bosses = (self.rng.choice(row['random_bosses']),)
             _decorate(run, world, self.rng, owner(leader, 'base')['school'])
@@ -1073,38 +1133,27 @@ class Instances:
         self.runs[run.space_id] = run
         for member in members:
             self.by_pid[_pid(member)] = run
-        before = {}
         try:
             for member in members:
-                if mode in TRIALS and not previous:
-                    before[_pid(member)] = owner(member, mode)['join_week_cnt']
-                elif mode == GUILD:
-                    before[_pid(member)] = owner(member, 'guild')['guild_fuben_join_no'].copy()
                 await self._enter(run, member)
             if run.jinling:
                 run.jinling.ready = run.jinling.dirty = True
                 await run.jinling.persist(world, run)
-        except (ConnectionError, MoveError, ValueError, OSError) as exc:
-            # Transport may reject a later member after an earlier one committed.
-            # Refund the original counters once and close the partial instance.
+            if mode in WEEKLY_ROOMS:
+                if week_start(world.tw, self.clock()) > run.started:
+                    raise MoveError('expired_week')
+                if not previous:
+                    keys = [_hold_key(p.session.char.id, run.space_id) for p in members]
+                    await world.app.db.chat(store.atomic, _release_holds, keys)
+            run.opening = False
+        except (ConnectionError, MoveError, ValueError, OSError, sqlite3.Error, asyncio.CancelledError) as exc:
+            # An aborted next floor pays the preceding clear. An aborted initial
+            # entry releases holds now for online members or on their next login.
+            run.opening = False
             run.phase = PARTIAL if previous else FAIL
             run.deadline = now
             if run.jinling:
                 run.jinling.dirty = True
-            for member in members:
-                pid = _pid(member)
-                if pid not in before or not live(world, member):
-                    continue
-                async with member.lock:
-                    if not live(world, member):
-                        continue
-
-                    def restore(data, letters):
-                        if mode == GUILD:
-                            data['guild']['guild_fuben_join_no'] = before[pid]
-                        else:
-                            data[mode]['join_week_cnt'] = before[pid]
-                    await commit(world, member, f'refund:{run.space_id.hex()}', restore)
             await self._step(run, now)
             if not isinstance(exc, (MoveError, ConnectionError, OSError)):
                 raise
@@ -1119,11 +1168,15 @@ class Instances:
             if not live(world, player) or player.pending:
                 raise MoveError('expired_player')
 
+            charge = None
+
             def edit(state, letters):
+                nonlocal charge
                 if run.mode in TRIALS:
                     root = state[run.mode]
                     if not run.previous and not rejoin:
                         root['join_week_cnt'] += 1
+                        charge = (run.mode, root['_week_start'], root['join_week_cnt'])
                     root.update(trial_state=run.phase, trial_state_time=run.cleared_at or run.started,
                                 trial_finish_duration=run.duration, envs=list(run.envs))
                     if run.mode == SOLO:
@@ -1139,13 +1192,19 @@ class Instances:
                     if rejoin and state[chapter.TASKS].get(tid) != entry:
                         raise MoveError('stale_jinling_task')
                     state[chapter.TASKS][tid] = entry
-                if run.mode == GUILD and _pid(player) in run.selected:
+                if run.mode == GUILD and not rejoin and _pid(player) in run.selected:
                     selected = state['guild']['guild_fuben_join_no']
                     if run.scene not in selected:
                         selected.append(run.scene)
+                        charge = (GUILD, state['guild']['guild_fuben_refresh_time'], run.scene)
+
+            def hold(db, cid, saved):
+                if charge:
+                    db.execute('INSERT INTO p11_pve_shared(kind,payload) VALUES(?,?)',
+                               (_hold_key(cid, run.space_id), json.dumps(charge)))
 
             stamp = new_id().hex() if rejoin else run.space_id.hex()
-            await commit(world, player, f'enter:{stamp}', edit)
+            await commit(world, player, f'enter:{stamp}', edit, extra=hold)
             if run.jinling:
                 from .p11_guild_bandit_pve import JINLING_TASK
                 from . import chapter
@@ -1182,6 +1241,8 @@ class Instances:
         async with player.lock:
             if not live(self.world, player):
                 return
+            if run.phase == FAIL and run.mode in WEEKLY_ROOMS:
+                await _refund_locked(self.world, player)
             if run.mode in TRIALS:
                 if take is None:
                     take = owner(player, run.mode)['is_resume_reward']
@@ -1199,7 +1260,10 @@ class Instances:
         if self.by_pid.get(pid) is not run or pid not in run.settled:
             return
         async with player.lock:
-            if self.instance_for_player(player) is run:
+            location = getattr(player, 'space_id', None)
+            stranded = (run.phase == PARTIAL and run.prior_room and location
+                        and run.prior_room == (player.actor.body.spaceno, self.world.app.codec.wire(location)))
+            if self.instance_for_player(player) is run or stranded:
                 if player.pending:
                     return
                 await _remove_effects(self.world, run, player)
@@ -1226,8 +1290,8 @@ class Instances:
         if run.mode in TRIALS:
             for p in players:
                 await self._record_clear(run, p)
-            if week_start(self.world.tw, now) > run.started:
-                run.deadline = min(now, run.deadline)
+        if run.mode in WEEKLY_ROOMS and week_start(self.world.tw, now) > run.started:
+            run.deadline = min(now, run.deadline)
         if run.phase == START:
             if run.mode == GUEST and now >= run.deadline:
                 run.phase, run.cleared_at = PASS, run.deadline
@@ -1411,8 +1475,11 @@ class Instances:
             if name == 'rpc_start_choose_level_by_leader':
                 return await self._choose(player)
             if name == 'rpc_giveup_choose_level':
-                if pid in self.pending:
-                    await self._cancel(self.pending[pid], nickname=owner(player, 'base')['nickname'])
+                # damijing_entrance._give_up:266 rejects an existing vote with
+                # rpc_fuben_vote_result(vote_id, VOTE_REJECT), never this ticketless RPC.
+                vote = self.pending.get(pid)
+                if vote and vote.mode == TEAM and not vote.vote_id:
+                    await self._cancel(vote, nickname=owner(player, 'base')['nickname'])
             elif name in ('rpc_trial_select_level', 'rpc_trial_single_enter_space'):
                 mode = TEAM if name == 'rpc_trial_select_level' else SOLO
                 return await self._select(player, mode, args[0])

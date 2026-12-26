@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 import json
 import random
+import sqlite3
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -156,6 +157,33 @@ class Case(harness.Case):
         self.world.teams.by_member = dict.fromkeys(pids, team)
         return players
 
+    async def reopen(self, players, *, advance=0):
+        # A new SQLite connection, fresh entity ids and no live party emulate a
+        # process restart. Do not run shutdown to flush uncommitted encounter state.
+        self.world.players.clear()
+        self.world.teams.by_member.clear()
+        self.manager.runs.clear()
+        self.manager.by_pid.clear()
+        path = self.db.path
+        await self.db.close()
+        self.db.db = None  # registered cleanup may close the old worker once more
+        self.world.app.db = self.db = harness.Database(path)
+        await self.db.open()
+        await self.db.enable_properties()
+        self.addAsyncCleanup(self.db.close)
+        self.world.now += advance
+        self.new_manager()
+        await self.manager.start()
+        await self.manager.tick()
+        restored = []
+        for old in players:
+            p = await self.login(old.session.char, guid=old.actor.guid + 20)
+            await self.manager.on_relogin(p)
+            p.pending = False
+            restored.append(p)
+        await self.manager.tick()
+        return restored
+
     async def agree(self, player):
         vote = self.manager.pending[dmj._pid(player)]
         self.assertTrue(await self.manager.intercept(player.session, 'rpc_fuben_vote_result',
@@ -269,6 +297,50 @@ class Solo(Case):
         self.assertEqual(self.read(player, sync.SOLO)['join_week_cnt'], 0)
         self.assertFalse(await self.rows('SELECT * FROM character_emails'))
         self.assertNotIn(274, self.read(player, daily.DAY_PLAY)['play_times'])
+
+    async def test_disconnected_charge_is_refunded_once_after_sqlite_reopen(self):
+        p = await self.character(109)
+        await self.call(p, 'trial_single_decide_duanwei')
+
+        async def disconnect(member, *args):
+            self.manager.on_player_offline(member)
+            del self.world.players[member.actor.guid]
+            raise dmj.MoveError('disconnect during transfer')
+
+        with patch.object(self.world.visits, 'dungeon_transfer', disconnect):
+            await self.call(p, 'rpc_trial_single_enter_space', 1)
+        self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 1)
+        self.assertEqual(len(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'")), 1)
+        p, = await self.reopen([p])
+        await self.manager.on_relogin(p)
+        self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 0)
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+        await self.call(p, 'rpc_trial_single_enter_space', 1)
+        self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 1)
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
+
+    async def test_refund_marker_and_counter_survive_interrupted_refund_together(self):
+        p = await self.character(109)
+        await self.call(p, 'trial_single_decide_duanwei')
+        release = dmj._release_holds
+
+        def interrupt(db, keys):
+            release(db, keys)
+            raise sqlite3.OperationalError('interrupt refund')
+
+        with patch.object(self.world.visits, 'dungeon_transfer', side_effect=dmj.MoveError('failed transfer')), \
+                patch.object(dmj, '_release_holds', interrupt):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'interrupt refund'):
+                await self.call(p, 'rpc_trial_single_enter_space', 1)
+        self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 1)
+        self.assertEqual(len(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'")), 1)
+        await self.manager.tick()
+        await self.manager.tick()
+        self.assertFalse(self.manager.by_pid)
+        self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 0)
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
 
     async def test_low_level_team_clock_and_invalid_floor(self):
         player = await self.solo(108)
@@ -486,6 +558,54 @@ class Team(Case):
         await self.manager.tick()
         self.assertEqual(len(await self.rows('SELECT * FROM character_emails WHERE template_no=1345')), 5)
 
+    async def test_ticketless_cancel_only_before_confirmations(self):
+        leader, member = await self.team(2)
+        await self.call(leader, 'rpc_start_choose_level_by_leader')
+        await self.call(member, 'rpc_giveup_choose_level')
+        self.assertFalse(self.manager.pending)
+        await self.call(leader, 'rpc_start_choose_level_by_leader')
+        await self.call(leader, 'rpc_trial_select_level', 1)
+        vote = self.manager.pending[dmj._pid(member)]
+        await self.call(member, 'rpc_giveup_choose_level')
+        await self.call(leader, 'rpc_giveup_choose_level')
+        self.assertIs(self.manager.pending[dmj._pid(member)], vote)
+        await self.manager.intercept(member.session, 'rpc_fuben_vote_result', (vote.vote_id, b'r'))
+        self.assertFalse(self.manager.pending)
+
+    async def test_second_transfer_fails_on_next_floor_and_every_member_returns(self):
+        players = await self.team()
+        leader = players[0]
+        await self.call(leader, 'rpc_start_choose_level_by_leader')
+        await self.call(leader, 'rpc_trial_select_level', 1)
+        for p in players:
+            await self.agree(p)
+        for p in players:
+            p.pending = False
+        prior = self.manager.instance_for_player(leader)
+        self.kill(prior)
+        await self.manager.tick()
+        transfer = self.world.visits.dungeon_transfer
+
+        async def interrupt(member, *args):
+            if member is players[1]:
+                raise dmj.MoveError('second transfer failed')
+            await transfer(member, *args)
+
+        with patch.object(self.world.visits, 'dungeon_transfer', interrupt):
+            await self.call(leader, 'rpc_trial_select_level', 2)
+        leader.pending = False
+        await self.manager.tick()
+        await self.manager.tick()
+        self.assertFalse(self.manager.runs)
+        self.assertFalse(self.manager.by_pid)
+        for p in players:
+            self.assertEqual(p.actor.body.spaceno, prior.homes[dmj._pid(p)][0])
+            state = self.read(p, sync.TEAM)
+            self.assertEqual((state['join_week_cnt'], state['reward_week_cnt']), (1, 1))
+            self.assertEqual(state['trial_max_level_data'][0], 1)
+            self.assertEqual(self.read(p, daily.DAY_PLAY)['play_times'], {129: 1})
+        self.assertEqual(len(await self.rows('SELECT * FROM character_emails')), len(players))
+
     async def test_attacker_affix_and_legal_small_party(self):
         leader, = await self.team(1)
         await self.call(leader, 'rpc_start_choose_level_by_leader')
@@ -618,6 +738,97 @@ class Guild(Case):
         await self.manager.tick()
         self.assertEqual(self.read(leader, 'guild')['guild_fuben_join_no'], [])
         self.assertIsNone(await pve.permit(self.world, players, 2083, self.world.now))
+
+    async def test_guild_week_boundary_blocks_further_hits_and_returns_members(self):
+        self.world.now = at(9, 4, 59)
+        players = await self.team(3)
+        leader = players[0]
+        await self.create_guild(players, funds=TW.get('guild_fuben_data', 2044)['open_fee'])
+        await self.call(leader, 'rpc_guild_open_fuben', 2044)
+        await self.call(leader, 'rpc_start_guild_fuben', 2044, b'a')
+        vote = self.manager.pending[dmj._pid(leader)]
+        await self.call(players[1], 'rpc_giveup_choose_level')
+        self.assertIs(self.manager.pending[dmj._pid(leader)], vote)
+        for p in players[1:]:
+            await self.agree(p)
+        for p in players:
+            p.pending = False
+        run = self.manager.instance_for_player(leader)
+        self.kill(run)
+        final = next(m for m in run.monsters.values() if m.body.died is None)
+        self.assertTrue(pve.can_hit(self.world, leader, final))
+        self.world.now = at(9, 5)
+        self.assertFalse(pve.can_hit(self.world, leader, final))
+        self.kill(run)  # a late callback cannot complete an expired room
+        self.assertNotIn(final.template, run.defeated)
+        await self.manager.tick()
+        self.assertEqual(run.phase, dmj.FAIL)
+        self.assertFalse(self.manager.runs)
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+        for p in players:
+            self.assertEqual(p.actor.body.spaceno, run.homes[dmj._pid(p)][0])
+            self.assertNotIn(52, self.read(p, daily.DAY_PLAY)['play_times'])
+        self.assertFalse(self.read(leader, 'guild')['guild_fuben_join_no'])
+
+    async def test_guild_vote_expires_on_monday_and_disconnected_selection_refunds(self):
+        players = await self.team(3)
+        leader = players[0]
+        await self.create_guild(players, funds=TW.get('guild_fuben_data', 2044)['open_fee'])
+        await self.call(leader, 'rpc_guild_open_fuben', 2044)
+        await self.call(leader, 'rpc_start_guild_fuben', 2044, b'a')
+        transfer = self.world.visits.dungeon_transfer
+
+        async def interrupt(member, *args):
+            if member is players[1]:
+                self.manager.on_player_offline(leader)
+                del self.world.players[leader.actor.guid]
+                raise dmj.MoveError('second transfer failed')
+            await transfer(member, *args)
+
+        with patch.object(self.world.visits, 'dungeon_transfer', interrupt):
+            for p in players[1:]:
+                await self.agree(p)
+        self.assertEqual(self.read(leader, 'guild')['guild_fuben_join_no'], [2044])
+        leader = await self.login(leader.session.char, guid=11)
+        await self.manager.on_relogin(leader)
+        self.assertFalse(self.read(leader, 'guild')['guild_fuben_join_no'])
+        self.assertFalse(self.manager.runs)
+        self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
+        self.world.now = at(9, 5) - 1
+        await self.call(leader, 'rpc_start_guild_fuben', 2044, b'a')
+        self.assertEqual(self.manager.pending[dmj._pid(leader)].deadline, at(9, 5))
+        self.world.now += 1
+        await self.manager.tick()
+        self.assertFalse(self.manager.pending)
+        self.assertFalse(self.manager.runs)
+
+    async def test_guest_final_hit_credits_only_remaining_hp_once_after_death(self):
+        player, = await self.team(1, 72, size=10)
+        await self.create_guild([player], score=TW.get('guild_guest_fuben_reward', 1)['xiulian_value'])
+        self.world.now = at(8, 9)
+        await self.manager.intercept(player.session, 'apply_enter_space', (1070, b'', {}))
+        player.pending = False
+        run = self.manager.instance_for_player(player)
+        actor, = run.monsters.values()
+        maximum = actor.body.attrs['HP_MAX']
+        tally = run.damage[dmj._pid(player)]
+        actor.body.attrs['HP'] = 17
+        await pve.record_hit(self.world, player, actor, maximum - 17)
+        self.assertEqual(tally['hit'], maximum - 17)
+        actor.body.attrs['HP'] = 0
+        actor.body.died = self.world.now
+        self.assertFalse(pve.can_hit(self.world, player, actor))
+        await pve.record_hit(self.world, player, actor, 16)
+        self.assertEqual(tally['hit'], maximum - 17)
+        await pve.record_hit(self.world, player, actor, 70)
+        await pve.record_hit(self.world, player, actor, 70)
+        self.manager.notify_monster_dead(run, actor)
+        self.assertEqual(tally['hit'], maximum)
+        self.assertEqual(run.phase, dmj.START)
+        self.world.now = run.deadline
+        await self.manager.tick()
+        self.assertEqual(await self.rows('SELECT hit FROM p11_pve_guest'), [(maximum,)])
+        self.assertEqual(self.read(player, daily.DAY_PLAY)['play_times'][589], 1)
 
     async def test_guest_schedule_real_hp_and_prize(self):
         player, = await self.team(1, 72, size=10)
@@ -821,33 +1032,6 @@ class Jinling(Case):
         self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind LIKE 'jlpd:%'"))
         self.assertFalse(await self.rows('SELECT * FROM character_emails'))
 
-    async def reopen(self, players, *, advance=0):
-        # A new SQLite connection, fresh entity ids and no live party emulate a
-        # process restart. Do not run shutdown to flush uncommitted encounter state.
-        self.world.players.clear()
-        self.world.teams.by_member.clear()
-        self.manager.runs.clear()
-        self.manager.by_pid.clear()
-        path = self.db.path
-        await self.db.close()
-        self.db.db = None  # registered cleanup may close the old worker once more
-        self.world.app.db = self.db = harness.Database(path)
-        await self.db.open()
-        await self.db.enable_properties()
-        self.addAsyncCleanup(self.db.close)
-        self.world.now += advance
-        self.new_manager()
-        await self.manager.start()
-        await self.manager.tick()
-        restored = []
-        for old in players:
-            p = await self.login(old.session.char, guid=old.actor.guid + 20)
-            await self.manager.on_relogin(p)
-            p.pending = False
-            restored.append(p)
-        await self.manager.tick()
-        return restored
-
     async def test_restart_preserves_hp_first_hit_and_random_caches_and_completion_delay(self):
         players = await self.party()
         p = players[0]
@@ -991,6 +1175,8 @@ class Jinling(Case):
         leader.actor.body.position = tuple(TW.get('tasks', 9999)['task_npc_pos'])
         await self.request(leader)
         vote = self.manager.pending[dmj._pid(leader)]
+        await self.call(member, 'rpc_giveup_choose_level')
+        self.assertIs(self.manager.pending[dmj._pid(leader)], vote)
         self.assertFalse(await self.manager.intercept(member.session, 'rpc_fuben_vote_result',
                                                       (new_id(), b'a')))
         await self.manager.intercept(member.session, 'rpc_fuben_vote_result', (vote.vote_id, b'r'))
