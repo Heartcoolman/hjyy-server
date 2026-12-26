@@ -43,6 +43,7 @@ Gaps
 """
 from datetime import datetime, time, timedelta
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.services import day_play, xingdang_growth as growth
 from hjyy.services.cycled_tasks import _consume
 
@@ -199,8 +200,9 @@ def sell(data, tw, now, npc_id, sale, price, weibi):
     if len(sale) != 1:
         return ERR_INVALID_ARGS, {}
     goods_id, count = next(iter(sale.items()))
-    if type(goods_id) is str and goods_id.isdigit():
-        goods_id = int(goods_id)
+    # xingshang_service.py:403 sends goods_dict on both market paths.
+    if type(goods_id) is str:
+        goods_id = decimal_int(goods_id)
     if type(goods_id) is not int or type(count) is not int or count < 1:
         return ERR_INVALID_ARGS, {}
     state = state_of(data, tw, now)

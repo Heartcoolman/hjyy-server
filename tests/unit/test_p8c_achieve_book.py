@@ -409,6 +409,19 @@ class Achievement(Harness):
         self.assertEqual(entry['reward'], 0)
         self.assertEqual(len(world.receipts), 3)
 
+    async def test_bad_decimal_show_and_purchase_keys_do_not_commit(self):
+        state = self.make_state(50)
+        self.finished(state, [1010109])
+        world, player, props, session = self.make_player(state)
+        for key in ('²', '1' * 5000):
+            await self.call('show_achievement', session, {key: 1})
+            self.assertEqual(self.replies(session)[-1][1]['errcode'], 3)
+            await self.call('yayun_bitch_buy_jinfangxiu', session, {key: 1})
+            self.assertEqual(world.gaps.records[-1][-1], 'invalid_argument')
+        self.assertFalse(world.receipts)
+        await self.call('show_achievement', session, {'1010109': 1})
+        self.assertEqual(self.replies(session)[-1][1]['errcode'], 0)
+
     async def test_show_achievement_one_and_two_arg_payloads(self):
         state = self.make_state(50)
         self.finished(state, [1010109, 1010101, 1010102, 1010103, 1010104])

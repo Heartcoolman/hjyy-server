@@ -101,6 +101,7 @@ from copy import deepcopy
 import math
 import time
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync.p8_mingge import ROOT, defaults
 
 # hexm/common/consts/character_const.py EVENT_*
@@ -328,12 +329,11 @@ def _int_or_zero(value):
 # ---------------------------------------------------------------- ability points
 
 def _int_key(key):
+    # character_service.py:102 sends add_data. Only positive attribute
+    # indices are accepted by _parse_add_items.
     if type(key) is int:
         return key
-    if (type(key) is str and key and key.isascii()
-            and (key.isdigit() or (key[0] == '-' and key[1:].isdigit()))):
-        return int(key)
-    return None
+    return decimal_int(key) if type(key) is str and key.isascii() else None
 
 
 def _parse_add_items(raw, depth=0):

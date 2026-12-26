@@ -504,7 +504,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(state['character']['used_ability_points'], {4: 1, 5: 2})
         # rejected shapes/attributes do not mutate state
         for raw, code in ((None, 800042), (17, 800042), (999, 800042),
-                          (True, 800042), ({'x': 1}, 800042)):
+                          (True, 800042), ({'x': 1}, 800042), ({'1' * 5000: 1}, 800042)):
             clean = {'character': root_state(ability_points=2)}
             snapshot = copy.deepcopy(clean)
             result = p8_mingge.add_ability_point(clean, self.tw, raw)

@@ -32,6 +32,7 @@ Gaps
 """
 import json
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.services import day_play, xingdang_growth as growth
 from hjyy.services.cycled_tasks import _consume
 from hjyy.services.task_items import NORMAL_BAG, item_entries
@@ -100,8 +101,10 @@ def state_of(data, tw, now):
 def _level(value):
     if type(value) is int:
         return value
-    if type(value) is str and value.lstrip('-').isdigit() and len(value) <= 4:
-        return int(value)
+    # assassination_service.py:172,239. Preserve the signed self-publish
+    # selector but reject repeated signs before looking up a page.
+    if type(value) is str and len(value) <= 4 and not value.startswith('+'):
+        return decimal_int(value, signed=True)
     return None
 
 
