@@ -47,8 +47,8 @@ mirrors rpc_persona_poker_signature_back's event 5.
 
 SERVER_DRAFT_POLICY (all offline choices, no client verification):
 - Time windows / reward_change_time use local ``datetime(*tuple).timestamp()``.
-- Player bag is normal_stuffs_data through NormalItems (service layer validates
-  grants); conversion between bag and task bags is out of scope.
+- TW stuff_consts:839–840 routes 3154 to renwuzhi_stuffs_data. Some
+  later tickets (e.g. 3169164) retain the ordinary stuff type 3.
 - RewardPack fields extra_reward_list, gold, exp and gamescore are ignored
   (the reward-pack implementation is not in the archived client); stage
   rewards therefore grant fixed_stuff only. Daily/monthly base-card schedule
@@ -80,6 +80,7 @@ import time
 from datetime import datetime
 
 from hjyy.services.item_routing import GRANT_BAGS
+from hjyy.sync.p10_inventory import STAR_BAG
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.sync.p8_xingzhen import (
     CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT, fill_draw_pool,
@@ -200,10 +201,16 @@ def _commit(state, work):
         state[root] = value
 
 
+def _materials(state, number):
+    for root in (STAR_BAG, NORMAL_BAG):
+        bag = state.get(root, {})
+        for key, item in item_entries(bag):
+            if item.get('No') == number:
+                yield bag, key, item
+
+
 def _bag_count(state, number):
-    bag = state.get(NORMAL_BAG) or {}
-    return sum(item.get('wrap_count', 0) for _, item in item_entries(bag)
-               if item.get('No') == number)
+    return sum(item['wrap_count'] for _, _, item in _materials(state, number))
 
 
 def _bag_take(state, number, amount):
@@ -211,19 +218,16 @@ def _bag_take(state, number, amount):
         return True
     if _bag_count(state, number) < amount:
         return False
-    bag = state.setdefault(NORMAL_BAG, {})
-    left = amount
-    for key, item in sorted(item_entries(bag), key=lambda pair: pair[1].get('index', 0)):
-        if left <= 0:
-            break
-        if item.get('No') != number:
-            continue
-        take = min(item['wrap_count'], left)
+    stacks = sorted(_materials(state, number), key=lambda entry: entry[2]['index'])
+    for bag, key, item in stacks:
+        take = min(item['wrap_count'], amount)
         item['wrap_count'] -= take
-        left -= take
-        if item['wrap_count'] <= 0:
+        amount -= take
+        if not item['wrap_count']:
             del bag[key]
-    return left == 0
+        if not amount:
+            return True
+    return False
 
 
 def _spend_gold(state, amount):

@@ -15,6 +15,8 @@ from .movement import movement_delivery
 from .stacks import BAD_COUNT, BAD_ID, BAD_INPUT, BAD_ITEM, OK, USE
 from .tables import TableError
 from .task_items import BAG, NORMAL_BAG
+from .item_routing import destination
+from hjyy.sync.p10_inventory import STACK_TABS
 
 # common/errcode.py: ERR_BAG_TOO_FULL.
 FULL = 30
@@ -159,12 +161,17 @@ def combine(packs):
     return _payload(stuffs, tokens, exp)
 
 
-def _deduct(state, key, item_no, count):
-    bag = state.get(NORMAL_BAG)
+# Plain boxes can live on another tab (e.g. 301186 or 506536). Never
+# use the tab name supplied by a client to select a stack.
+BOX_BAGS = (NORMAL_BAG, *(root for root, _ in STACK_TABS.values()))
+
+
+def _deduct(state, key, item_no, count, *, root=NORMAL_BAG):
+    bag = state.get(root)
     stack = bag.get(key) if isinstance(bag, dict) else None
     if (not isinstance(stack, Mapping) or stack.get('No') != item_no
             or type(stack.get('wrap_count')) is not int or stack['wrap_count'] < count):
-        raise FieldError((NORMAL_BAG,), 'invalid_stack')
+        raise FieldError((root,), 'invalid_stack')
     if stack['wrap_count'] == count:
         del bag[key]
     else:
@@ -267,6 +274,17 @@ def _owner_item(props, key):
     return key, item
 
 
+def box_item(props, key):
+    key, item = _owner_item(props, key)
+    if key is not None and item is None:
+        for root in BOX_BAGS[1:]:
+            if props.has_root(root):
+                item = props.snapshot_root(root, View.STORE).get(key)
+                if isinstance(item, Mapping):
+                    return key, item
+    return key, item
+
+
 def _related_boxes(tw, row):
     box_ids = row.get('related_box_num')
     if (not isinstance(box_ids, (tuple, list)) or not box_ids
@@ -314,7 +332,7 @@ def box_reward(tw, row, count, level):
 async def use_box_locked(world, player, key, count=1):
     """Open an ordinary box/money bag (item_box or related_box_num). Return False if neither."""
     props, session = player.actor.properties, player.session
-    key, item = _owner_item(props, key)
+    key, item = box_item(props, key)
     if not isinstance(item, Mapping):
         return False
     item_no = item.get('No')
@@ -325,7 +343,8 @@ async def use_box_locked(world, player, key, count=1):
     if row is None or (not row.get('item_box') and not row.get('related_box_num')):
         return False
     draft = props.snapshot(View.STORE)
-    bag = draft.get(NORMAL_BAG)
+    root = destination(world.tw, item_no)
+    bag = draft.get(root)
     entry = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
     if (not isinstance(entry, Mapping) or key == 'capacity' or key in draft.get(BAG, {})
             or entry.get('No') != item_no):
@@ -346,14 +365,14 @@ async def use_box_locked(world, player, key, count=1):
         await _reply_error(session, BAD_ITEM, item_no)
         return True
     try:
-        _deduct(draft, key, item_no, count)
+        _deduct(draft, key, item_no, count, root=root)
         apply_reward(world, draft, payload)
     except (FieldError, MailError, TableError) as exc:
         await _reply_error(session, _reward_error(exc), item_no)
         return True
 
     def apply(state):
-        _deduct(state, key, item_no, count)
+        _deduct(state, key, item_no, count, root=root)
         apply_reward(world, state, payload)
         return b'use_box'
 
@@ -365,12 +384,13 @@ async def use_box_locked(world, player, key, count=1):
 async def use_choose_locked(world, player, key, count, choose):
     """Open a choose-reward box on a detached draft, then commit the chosen grants."""
     props, session = player.actor.properties, player.session
-    key, item = _owner_item(props, key)
+    key, item = box_item(props, key)
     if not isinstance(item, Mapping):
         return await _reply_error(session, BAD_ID, None)
     item_no = item.get('No')
     draft = props.snapshot(View.STORE)
-    bag = draft.get(NORMAL_BAG)
+    root = destination(world.tw, item_no)
+    bag = draft.get(root)
     entry = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
     if (not isinstance(entry, Mapping) or key == 'capacity' or key in draft.get(BAG, {})
             or entry.get('No') != item_no):
@@ -411,13 +431,13 @@ async def use_choose_locked(world, player, key, count, choose):
     except (TypeError, ValueError):
         return await _reply_error(session, BAD_ITEM, item_no)
     try:
-        _deduct(draft, key, item_no, count)
+        _deduct(draft, key, item_no, count, root=root)
         apply_reward(world, draft, payload)
     except (FieldError, MailError, TableError) as exc:
         return await _reply_error(session, _reward_error(exc), item_no)
 
     def apply(state):
-        _deduct(state, key, item_no, count)
+        _deduct(state, key, item_no, count, root=root)
         apply_reward(world, state, payload)
         return b'use_choose_reward'
 

@@ -661,7 +661,9 @@ class Live(OfflineTest):
         self.assertEqual(await cart(), inventory.CART_USED)
         base = self.base(role)
         self.assertEqual((base['diamond'], base['free_diamond'], base['festival_coins'][1386]), (440, 0, 800))
-        keys = {row['No']: key for key, row in item_entries(self.snapshot(role)[NORMAL_BAG])}
+        state = self.snapshot(role)
+        keys = {row['No']: key for root in (NORMAL_BAG, 'homeworld_stuffs_data')
+                for key, row in item_entries(state[root])}
         ids = [keys[n] for n in (516001, 301186, 507402)]
         async def use(operands):
             return await self.rpc(peer, 'rpc_use_multi_stuffs', operands, [2, 1, 2],

@@ -246,6 +246,7 @@ class CatalogMobility(WorldCase):
         await a.call(self.server.rpc_catalog.get('rpc_use_stuff').index, key)
         fields = await self.update(a)
         self.assertFalse(any(row['ID'] == key for _, row in item_entries(fields[NORMAL_BAG])))
+        await self.rpc(a, 'rpc_stuff_operation_back', 1, 0, {'No': number})
         return fields['mounts_data']['has_mounts'][no]
 
     async def guest(self, a):
@@ -416,12 +417,14 @@ class CatalogMobility(WorldCase):
             key = await self.item(a, 206001)
             self.assertEqual((await a.expect(11, pb.AreaMessage)).method.index, 1921597561)
             await b.call(use, key)
+            await self.rpc(b, 'rpc_stuff_operation_back', 1, 105096, {})
             await b.time_sync()
             await a.call(DRESS, 1, 1)
             await a.time_sync()
             self.assertEqual(a.properties['mounts_data']['dress_mount'], -1)
             await a.call(use, key)
             await self.update(a)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 0, {'No': 206001})
             fields = await self.update(b, a)
             self.assertEqual(fields.keys(), {'mounts_data'})
             self.assertEqual(fields['mounts_data']['has_mounts'], {1: -1})
@@ -474,6 +477,7 @@ class CatalogMobility(WorldCase):
             key = await self.item(a, 206102)
             before = player.actor.properties.snapshot(View.STORE)
             await a.call(use, key)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 6, {'No': 206102})
             await self.rpc(a, 'rpc_notice_pop', 152216,
                            ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'.encode()])
             self.assertEqual(player.actor.properties.snapshot(View.STORE), before)

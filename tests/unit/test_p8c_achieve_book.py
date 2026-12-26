@@ -389,7 +389,9 @@ class Achievement(Harness):
         session.reply.reset_mock()
         await self.call('achievement_get_reward', session, 2010117)
         self.assertEqual(self.replies(session)[-1][1]['errcode'], 0)
-        self.assertEqual(self.count(props, 390043), 1)
+        bag = props.snapshot_root('dzp_stuffs_data', View.STORE)
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(bag) if v['No'] == 390043), 1)
+        self.assertEqual(self.count(props, 390043), 0)
         self.assertEqual(props.snapshot_root('base', View.STORE)['gold'], 30000)
         self.assertEqual(props.snapshot_root('achievement', View.STORE)['achieve_point'], 12)
 

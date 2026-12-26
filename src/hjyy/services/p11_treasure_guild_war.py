@@ -1431,7 +1431,8 @@ async def use_compass(world, player, raw_id):
         return False
     async with _hub(world).treasure_lock, player.lock:
         if not guild.present(world, player) or player.pending:
-            return True
+            # Let the outer handler distinguish a pending transfer from logout.
+            return False
         try:
             hunt = create_hunt(world, player, key, int(time.time()))
             code = 0
@@ -1439,6 +1440,8 @@ async def use_compass(world, player, raw_id):
         except Refuse as e:
             code, data = e.code, {}
         await _reply(player, 'treasure_event', 'use_campus', code, data)
+        # Also release the bag action (imp_stuffs:16, stuff_service:221–222).
+        await _reply(player, 'rpc_stuff_operation_back', 1, code, {'No': conf['campus_id']})
     return True
 
 

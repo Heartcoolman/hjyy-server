@@ -771,7 +771,8 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tw.get('stuff_items', 3118001)['clear_instance_no'], 2040)
         await self.call(p, MULTI, [box, token], [1, 1], code=stacks.BAD_TYPE)
         draft = self.state(p)
-        draft['saodang_fuben_stuffs_data'] = {token: draft[NORMAL].pop(token)}
+        self.assertIn(token, draft['saodang_fuben_stuffs_data'])
+        self.assertNotIn(token, draft[NORMAL])
         before = deepcopy(draft)
         with self.assertRaises(svc.Refused) as caught:
             svc.use_multi(self.world, draft, [token], [1])

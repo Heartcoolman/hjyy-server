@@ -9,6 +9,7 @@ from hjyy.sync.schema import View
 from .formula import evaluate
 from .movement import movement_delivery
 from .task_items import NORMAL_BAG
+from .stacks import BAD_ITEM, USE
 from .tw_contracts import sync_event
 
 LAND, WATER = 1, 2
@@ -163,20 +164,22 @@ async def unlock_mount_locked(world, player, key):
             or link.get('mount_no') != no or number not in link.get('stuff_nos', ())
             or tw.rows['ride_data'].get(no, {}).get('no') != no
             or type(hours) is not int or hours < 0):
-        reason = 'unsupported_mount_item'
+        reason, code = 'unsupported_mount_item', BAD_ITEM
     elif _valid(data, no, now) and (data['has_mounts'][no] == -1 or hours):
+        # text_msg[108618] refers specifically to permanent mounts.
+        # No verified renewal. stuff_consts:287 E_ERROR_SYS_FORBIDDEN.
         reason = 'already_owned'
-        async with movement_delivery(player.session):
-            if data['has_mounts'][no] == -1:
-                await player.session.reply('rpc_stuff_operation_back', 1, ALREADY_PERMANENT, {'No': number})
-            else:
-                # No verified renewal rule. Retain the stack and existing expiry.
-                await player.session.reply('rpc_notice_pop', 152216,
-                                           ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'])
+        code = ALREADY_PERMANENT if data['has_mounts'][no] == -1 else 6
     else:
         data['has_mounts'][no] = now + hours * 3600 if hours else -1
         await _publish(world, player, mount, data, key=key)
+        await player.session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
         return True
+    async with movement_delivery(player.session):
+        await player.session.reply('rpc_stuff_operation_back', USE, code, {'No': number})
+        if code == 6:
+            await player.session.reply('rpc_notice_pop', 152216,
+                                       ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'])
     world.app.gaps.record('mount', 'rpc_use_stuff', reason, session=player.session)
     return True
 

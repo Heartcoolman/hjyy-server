@@ -84,17 +84,13 @@ async def local(session, name, args):
         from hjyy.services import p8_mentor
         await p8_mentor.handle(session, name, args)
     elif name == 'rpc_cloakroom_event':
-        msg, = args
-        if type(msg) is not dict or type(msg.get('event')) is not bytes:
-            return
-        event = msg['event']
-        char = session.char
-        base = dict(hostnum=session.app.config.server_id, nickname=char.nickname,
-                    school=char.school, body=char.body_type)
-        data = dict(owner_id=session.entity.wire_id, base=base, showrooms={})
-        code = 0 if event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data') else NOT_OPEN
-        if len(event) <= 96:
-            await session.reply('rpc_cloakroom_event_back', dict(event=event, e_c=code, data=data))
+        # imp_cloakroom:48–62 dispatches a success to room readers which
+        # require showrooms[0] AND slot (cloakroom_my_room_main:277,282).
+        # No room exists in this realm. Use imp_notice:15–18, never echo data.
+        from hjyy.services.p13_frozen_fallback import CLOSED
+        session.log('world', event='frozen_feature_rejected', category_name='天慕雅苑',
+                    rpc_name=name, reason='frozen')
+        await session.reply('rpc_notice_pop', CLOSED, [])
 
 
 async def notice(session, name, args):

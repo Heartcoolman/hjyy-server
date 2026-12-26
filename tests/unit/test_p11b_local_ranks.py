@@ -63,7 +63,8 @@ class Local(unittest.TestCase):
         self.assertEqual(len(self.board(records, 'lunjian_school_10')['rank']), 8)
         self.assertFalse(self.board(records, 'lunjian_school_9')['rank'])
         for invalid in ('lunjian5', 'lunjian_school_0', 'rank_gold', 'arena', 'exp\x00'):
-            with self.assertRaisesRegex(rank.Rejected, 'unknown_board'):
+            expected = 'unavailable_board' if rank.known_board(self.tw, invalid) else 'unknown_board'
+            with self.assertRaisesRegex(rank.Rejected, expected):
                 self.board(records, invalid)
 
     def test_fair_score_and_stage_are_mode_specific(self):

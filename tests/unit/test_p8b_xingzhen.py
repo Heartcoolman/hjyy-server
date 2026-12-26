@@ -22,6 +22,7 @@ from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync import p8_xingzhen as p8
+from hjyy.sync.p10_inventory import ROOTS as INVENTORY, STAR_BAG
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE, LIVE_VERSION
 from hjyy.sync.schema import View
@@ -43,9 +44,8 @@ BEFORE_CHANGE = ts(2023, 1, 10, 12, 0, 0)
 
 
 def bag_count(state, number):
-    bag = state.get(NORMAL_BAG) or {}
-    return sum(item.get('wrap_count', 0) for _, item in item_entries(bag)
-               if item.get('No') == number)
+    return sum(item.get('wrap_count', 0) for root in (NORMAL_BAG, STAR_BAG)
+               for _, item in item_entries(state.get(root, {})) if item.get('No') == number)
 
 
 def ref_weighted(rng, pairs, weight_index):
@@ -365,7 +365,7 @@ class Root(unittest.TestCase):
         base = LIVE.children['base']
         merged_base = replace(base, children={**base.children, **p8.BASE_FIELDS})
         merged = replace(LIVE, children={
-            **LIVE.children, **p8.ROOTS, 'base': merged_base})
+            **LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG], 'base': merged_base})
         verify_permissions(merged)
         props = Properties(1, merged, LIVE_VERSION,
                            {'base': {'level': 1, 'festival_coins': {1141: 5}}})
@@ -2085,7 +2085,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         cls.tw = TwData.load()
-        cls.schema = replace(LIVE, children={**LIVE.children, **p8.ROOTS})
+        cls.schema = replace(LIVE, children={**LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG]})
         cls.catalog = RpcCatalog.load(EXPORT)
         cls.registry = Registry(catalog=cls.catalog).current
         cls.routes = cls.registry.by_name
@@ -2281,9 +2281,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         pool = env.props.snapshot_root(p8.DRAW_ROOT, View.STORE)[1]
         self.assertEqual((pool['draw_times_today'],
                           pool['monthly_rewards']['draw_times']), (1, 1))
-        bag = env.props.snapshot_root(NORMAL_BAG, View.STORE)
+        bag = env.props.snapshot_root(STAR_BAG, View.STORE)
         for number in (3154012, 3154013, 3154014):
-            self.assertEqual(bag_count({NORMAL_BAG: bag}, number), 1)
+            self.assertEqual(bag_count({STAR_BAG: bag}, number), 1)
         # Draw error replies once and leaves everything untouched.
         env_err = self.make_world(items_map={3154012: 1})
         await self.call(env_err, 'rpc_renwuzhi_draw_once', 1, None)
@@ -2321,9 +2321,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env.order[0], 'flush')
         self.assertEqual(len(env.order), 12)
         env.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        bag = env.props.snapshot_root(NORMAL_BAG, View.STORE)
+        bag = env.props.snapshot_root(STAR_BAG, View.STORE)
         for number in (3154012, 3154013, 3154014, 3154005):
-            self.assertEqual(bag_count({NORMAL_BAG: bag}, number), 0)
+            self.assertEqual(bag_count({STAR_BAG: bag}, number), 0)
         env100 = self.make_world(items_map={3154015: 1})
         await self.call(env100, 'rpc_renwuzhi_draw_100_times', 1)
         calls = env100.session.reply.await_args_list
@@ -2337,8 +2337,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env100.order[0], 'flush')
         self.assertEqual(len(env100.order), 102)
         env100.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        bag = env100.props.snapshot_root(NORMAL_BAG, View.STORE)
-        self.assertEqual(bag_count({NORMAL_BAG: bag}, 3154015), 0)
+        bag = env100.props.snapshot_root(STAR_BAG, View.STORE)
+        self.assertEqual(bag_count({STAR_BAG: bag}, 3154015), 0)
 
     async def test_card_routes_reply_back_codes_and_persist(self):
         cards_root = {
@@ -2357,8 +2357,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         stored = env.props.snapshot_root(p8.CARDS_ROOT, View.STORE)
         self.assertEqual((stored[CARD_A]['enhance_level'],
                           stored[CARD_A]['power']), (1, 10000))
-        self.assertEqual(bag_count({NORMAL_BAG: env.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 3154101), 0)
+        self.assertEqual(bag_count({STAR_BAG: env.props.snapshot_root(
+            STAR_BAG, View.STORE)}, 3154101), 0)
         # Error reply (missing card) is not a fallback: it sends 129266.
         await self.call(env, 'rpc_renwuzhi_card_enhance', CARD_Z, {3154101: 1})
         env.session.reply.assert_awaited_once_with(
@@ -2384,8 +2384,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         await self.call(env_res, 'rpc_renwuzhi_card_resolve', {CARD_A: 1})
         env_res.session.reply.assert_awaited_once_with(
             'rpc_renwuzhi_card_resolve_back', 0)
-        self.assertEqual(bag_count({NORMAL_BAG: env_res.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 3154201), 1)
+        self.assertEqual(bag_count({STAR_BAG: env_res.props.snapshot_root(
+            STAR_BAG, View.STORE)}, 3154201), 1)
         root_inh = copy.deepcopy(cards_root)
         root_inh[CARD_A] = make_card(CARD_A, 10011)
         root_inh[CARD_B] = make_card(CARD_B, 10011, power=10000, enhance_level=1)
@@ -2558,7 +2558,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         base = LIVE.children['base']
         merged_base = replace(base, children={**base.children, **p8.BASE_FIELDS})
         schema2 = replace(LIVE, children={
-            **LIVE.children, **p8.ROOTS, 'base': merged_base})
+            **LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG], 'base': merged_base})
         env2 = self.make_world(schema=schema2, gold=10000)
         await self.call(env2, 'rpc_renwuzhi_poker_exchange_token')
         env2.session.reply.assert_awaited_once_with(

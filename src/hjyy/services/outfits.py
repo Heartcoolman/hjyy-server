@@ -10,7 +10,19 @@ from .task_items import NORMAL_BAG
 
 # Hair, clothing and weapon appearances are linked by both item indices. The subtype
 # describes the source item, not an instance ID, a view number, or a suit ID.
-_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2}
+# cloth_classify[9,10,11,12,20]; attach_view:365–368 looks up accessory_id.
+_ATTACHMENTS = (9, 10, 11, 12, 20)
+_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2, **dict.fromkeys(_ATTACHMENTS, 5)}
+ITEM_SUBTYPES = frozenset((*_SUBTYPES.values(), 21))
+
+
+def item_view(row, school, body):
+    # common/misc.get_view_no_by_stuff_no:4005–4021 stops at the FIRST match.
+    for field, selector in (('shape_meshes_list', body), ('meshes_list', school)):
+        match = next((no for key, no in row.get(field, ()) if key == selector), None)
+        if match:
+            return match
+    return row.get('meshes')
 
 
 class OutfitError(ValueError):
@@ -167,6 +179,8 @@ class Outfits:
         self._row('cloth_classify', style.view_type, 'missing_category')
         _require(style.allows(school, body), 'ineligible')
         row = self.tw.rows['equip_views'][style.view_no]
+        if style.view_type in _ATTACHMENTS:
+            self._row('attach_info', row.get('accessory_id'), 'unsupported_slot')
         # 3061/3306 TW equip_views rows (incl. mall_items_view 110-113) omit meshes
         # and unlock_stuff_no while keeping equip_view_to_items + stuff_items.meshes.
         # Keep rejecting explicit empty/malformed meshes, forbid_yulan, festival_only.
@@ -187,8 +201,7 @@ class Outfits:
         result = []
         for number in candidates:
             item = self._row('stuff_items', number, 'invalid_item')
-            resolved = (dict(item.get('shape_meshes_list', ())).get(body)
-                        or dict(item.get('meshes_list', ())).get(school) or item.get('meshes'))
+            resolved = item_view(item, school, body)
             schools = _numbers(item, 'school_require')
             bodies = _numbers(item, 'body_require', _body)
             minimum = item.get('level_require', 1)
@@ -324,8 +337,11 @@ class Outfits:
         row = self._row('stuff_items', source, 'unknown_item')
         school, body = self._identity(state['base'])
         # common/misc.py:get_view_no_by_stuff_no:3998, in this precedence.
-        no = (dict(row.get('shape_meshes_list', ())).get(body)
-              or dict(row.get('meshes_list', ())).get(school) or row.get('meshes'))
+        no = item_view(row, school, body)
+        _require(no is not None, 'ineligible')
+        # Some retired weapons (e.g. stuff_items[203087].meshes=364)
+        # have no corresponding equip_views row. Never consume their stack.
+        _require(no in self.tw.rows['equip_views'], 'missing_item_view')
         _require(source in self.eligible_items(state['base'], no), 'unverified_item')
         owned = state['equip_views']['has_views']
         # cloth_utility.get_stuff_unlock_time:2835 and cloth_util.get_left_time:393.

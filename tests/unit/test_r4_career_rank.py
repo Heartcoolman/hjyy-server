@@ -26,7 +26,8 @@ class CareerBoards(unittest.TestCase):
             self.assertEqual(page['my_rank'], 0 if school == 1 else -1)
             self.assertEqual(page['bucket'], {str(school-1): 1})
         for name in ('shengya', 'shengya_0', 'shengya_11', 'shengya_04', 'feats_1_1'):
-            with self.assertRaisesRegex(rank.Rejected, 'unknown_board'):
+            expected = 'unavailable_board' if rank.known_board(self.tw, name) else 'unknown_board'
+            with self.assertRaisesRegex(rank.Rejected, expected):
                 rank.standings(self.tw, records, name)
 
     def test_score_mean_zeros_private_fields_cap_and_eligibility(self):
