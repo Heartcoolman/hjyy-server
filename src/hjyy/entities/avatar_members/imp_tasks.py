@@ -1,6 +1,7 @@
 """Owner-only TW task requests and tracking."""
 from uuid import uuid4
 
+from hjyy.services import tasks as late_story
 from hjyy.services.chapter_rules import MONSTER_SHOW, REQUESTS, has_monster_camera
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_receiver import HAND_IN
@@ -81,6 +82,19 @@ async def task(session, name, args):
             return
         if (name in ('fetch_task', 'finish_task', HAND_IN, TALK, 'try_transfer_to_task_inst',
                      'abandon_task') or name in REQUESTS):
+            if name == 'finish_task':
+                props = player.actor.properties
+                tid = instance_key(args[0])
+                item = props.snapshot_root(TASKS, View.OWNER).get(tid)
+                if item and world.tw.get('tasks', item['No']).get('chapter_no') in late_story.MAIN:
+                    row = world.tw.get('tasks', item['No'])
+                    if row.get('instance_id') and (not props.has_root('instance_data') or not
+                            props.snapshot_root('instance_data', View.OWNER)['finished_inst_no'].get(
+                                row['instance_id'])):
+                        # common/consts/task_const.E_TASK_FINISH_INSTANCE
+                        async with movement_delivery(session):
+                            await session.reply('finish_task_back', False, 12, {'task_no': item['No']}, tid)
+                        return
             reason = await request_locked(world, player, name, *args)
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
