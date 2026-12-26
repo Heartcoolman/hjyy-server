@@ -135,6 +135,10 @@ async def handle(session, name, args):
     owner = world.players.get(guid)
     if owner is None or owner.session is not session:
         return
+    if world.chat.persistent and args:
+        from . import p11_contacts
+        if p11_contacts.routed(name, args):
+            return await p11_contacts.handle(session, name, args)
     epoch = owner.view.epoch
     receipt = None
     async with owner.lock:
