@@ -56,28 +56,29 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
   answer jieyi_invite_vote_reply with a truthy option) before event 9 is sent.
   jieyi_vote_reply accepts the newest invite, joins the team, and broadcasts
   EVENT_VOTE(2) to online members.
-- Tree draft: the locked tables expose prop_id=340001 for the seed item but no
-  C2S route plants the tree in this track (item-use belongs to the bag
-  handlers outside these files). jieyi_get_seed therefore grants the seed and,
-  in the same draft step, plants the tree at the leader's current spaceno
-  (pos [0.0, 0.0, 0.0]) and pushes EVENT_PLANT_TREE(4). jieyi_get_tree hides
+- Tree draft: the locked tables expose prop_id=340001 for the seed item but
+  the seed grant / item-use planting contract is not connected. jieyi_get_seed
+  records this gap and refuses without changing inventory or tree state.
+  jieyi_get_tree hides
   the tree and records get_tree_back_time; config getback_cd is in hours
-  (client multiplies by 3600). jieyi_watering adds 1 jieyi point (no locked
-  table carries a watering score) capped by config week_max; count and reset
-  delay use config water_times and water_cd (hours). Reaching water_times
+  (client multiplies by 3600). Existing trees retain the watering count and
+  delay from config water_times and water_cd (hours), but receive no points:
+  the locked tables do not establish a watering score. Reaching water_times
   allows jieyi_get_letter once per watering cycle.
 - Skills: stage gates use jieyi_stage_skill rows and jieyi_score[stage].
   jieyi_num thresholds; reset counts per stage are capped by
   config skill_replace_times.
-- Accelerate tasks: the historical task windows in jieyi_accelerate_task.time
-  are 2023 dates, so the draft skips the time-window check and awards
-  int(jieyi_add + 0.5) jieyi points (the locked table only exposes the
-  jieyi_add multiplier); pre_mission, player_num[stage-1] and same-spaceno
-  checks use the row values. Reward ids are echoed in the reply.
+- Accelerate tasks: enforce the archived jieyi_accelerate_task.time window,
+  pre_mission, player_num[stage-1] and same-spaceno checks. A request inside
+  that window records a gap and refuses: the task completion contract and
+  score base for the jieyi_add multiplier are not connected. No completion,
+  reward flag or points are fabricated by fetching a task.
 - Season rewards: season ids come from jieyi_achievement_season; score reward
   rows from jieyi_season_reward (team.jieyi_num >= score); achievement reward
-  rows from jieyi_achievement and require achievement[reward_id]; both are
-  idempotent (ERR_REWARD_HAS_GOT=234750 on a second claim).
+  rows from jieyi_achievement and require achievement[reward_id]. Existing
+  claim flags are respected (ERR_REWARD_HAS_GOT=234750), but new claims are
+  refused with a gap until the reward grant contract is connected; a failed
+  grant must not consume the right to claim.
 - Recruiting: the old board (jieyi_recruit_create/find/apply/get_self) matches
   school_cond / level_cond / xiuwei_cond against the creator profile (draft
   xiuwei is base.max_xiuwei); gender_cond and time_cond are kept in the entry
@@ -90,6 +91,7 @@ import asyncio
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 import copy
+from datetime import datetime
 import time
 from uuid import uuid4
 
@@ -1220,27 +1222,9 @@ async def _op_jieyi_get_seed(world, session, args):
         if team.get('has_seed'):
             await _respond(session, ev, E_HAS_SEED, {})
             return
-        players = _online_members(world, team)
-        async with _held(world, *players) as held:
-            if held is None:
-                return
-            # SERVER_DRAFT_POLICY: seed + plant folded into one step.
-            team['has_seed'] = False
-            team['tree_info'] = {
-                'pos': [0.0, 0.0, 0.0],
-                'spaceno': int(caller.actor.body.spaceno),
-            }
-            await _commit_mirror(world, held, team, op='get_seed')
-            data = {
-                'jid': jid, 'team_name': team.get('team_name', ''),
-                'tree_info': copy.deepcopy(team['tree_info']),
-                'prop_id': int(_config(world).get('prop_id', 0)),
-            }
-            await _respond(session, ev, 0, data)
-            for player in held:
-                if player is not caller:
-                    await _event(player, ev, 0, data)
-                await _event(player, EVENT_PLANT_TREE, 0, data)
+        world.app.gaps.record('gameplay', 'jieyi_get_seed',
+                              'seed_grant_and_planting_contract_missing', session)
+        await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
 
 
 async def _op_jieyi_get_tree(world, session, args):
@@ -1324,7 +1308,8 @@ async def _op_jieyi_watering(world, session, args):
             team['watering_num'] = count
             if count >= water_times:
                 team['next_watering_time'] = now + cd_sec
-            added = _add_jieyi_points(world, team, 1, now)
+            # The archive supplies the water counter/cooldown, not a score.
+            added = 0
             await _commit_mirror(world, held, team, op='watering')
             data = {
                 'jid': jid, 'pid': _wire(world, raw), 'name': _nick(caller),
@@ -1549,24 +1534,15 @@ async def _op_jieyi_fetch_accelerate_task(world, session, args):
                for player in players):
             await _respond(session, ev, ERR_ACCEL_NOT_AROUND, {})
             return
-        async with _held(world, *players) as held:
-            if held is None:
-                return
-            add = int(float(row.get('jieyi_add', 0)) + 0.5)
-            tasks[task_id] = 1
-            team.setdefault('accelerate_reward', {})[task_id] = int(row.get('reward', 0))
-            added = _add_jieyi_points(world, team, add)
-            await _commit_mirror(world, held, team, op='accelerate_task')
-            data = {
-                'task_id': task_id, 'reward': int(row.get('reward', 0)),
-                'jieyi_add': row.get('jieyi_add', 0), 'add': added,
-                'jieyi_num': int(team.get('jieyi_num', 0)),
-                'histroy_max_jieyi_num': int(team.get('histroy_max_jieyi_num', 0)),
-            }
-            await _respond(session, ev, 0, data)
-            for player in held:
-                if player is not caller:
-                    await _event(player, ev, 0, data)
+        window = row.get('time')
+        if (not window or len(window) != 2
+                or not datetime(*window[0]).timestamp() <= _now()
+                <= datetime(*window[1]).timestamp()):
+            await _respond(session, ev, ERR_NOT_IN_TASK_TIME, {})
+            return
+        world.app.gaps.record('gameplay', 'jieyi_fetch_accelerate_task',
+                              'task_completion_and_reward_contract_missing', session)
+        await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
 
 
 async def _op_jieyi_request_season_reward(world, session, args):
@@ -1606,19 +1582,9 @@ async def _op_jieyi_request_season_reward(world, session, args):
             if reward_id in claimed:
                 await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
                 return
-            players = _online_members(world, team)
-            async with _held(world, *players) as held:
-                if held is None:
-                    return
-                claimed[reward_id] = 1
-                await _commit_mirror(world, held, team, op='season_score_reward')
-                data = {'season_id': season_id, 'reward_type': SCORE_REWARD,
-                        'reward_id': reward_id, 'reward': row.get('reward', 0),
-                        'score': int(row.get('score', 0))}
-                await _respond(session, ev, 0, data)
-                for player in held:
-                    if player is not caller:
-                        await _event(player, ev, 0, data)
+            world.app.gaps.record('gameplay', 'jieyi_request_season_reward',
+                                  'season_reward_grant_contract_missing', session)
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
             return
         if reward_type == ACHIEVEMENT_REWARD:
             rows = world.tw.rows.get('jieyi_achievement') or {}
@@ -1633,20 +1599,9 @@ async def _op_jieyi_request_season_reward(world, session, args):
             if reward_id in claimed:
                 await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
                 return
-            players = _online_members(world, team)
-            async with _held(world, *players) as held:
-                if held is None:
-                    return
-                claimed[reward_id] = 1
-                await _commit_mirror(world, held, team, op='season_achievement_reward')
-                data = {'season_id': season_id,
-                        'reward_type': ACHIEVEMENT_REWARD, 'reward_id': reward_id,
-                        'reward': int(row.get('integral', 0)),
-                        'score': int(row.get('integral', 0))}
-                await _respond(session, ev, 0, data)
-                for player in held:
-                    if player is not caller:
-                        await _event(player, ev, 0, data)
+            world.app.gaps.record('gameplay', 'jieyi_request_season_reward',
+                                  'season_reward_grant_contract_missing', session)
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
             return
         await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
 

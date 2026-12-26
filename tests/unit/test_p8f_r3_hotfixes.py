@@ -9,6 +9,7 @@ import copy
 from collections import Counter
 import math
 import random
+import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -24,6 +25,7 @@ from hjyy.services.movement import Limits, MoveError, Travel
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.sync import p8_r3, tw_permissions
+from hjyy.storage import emails as email_store
 from hjyy.sync.engine import Properties
 from hjyy.sync.equipment import BAG
 from hjyy.sync.live import CATALOG, LIVE_VERSION
@@ -257,15 +259,17 @@ class DiamondUnlock(DiamondHarness):
         self.assertIn(session.char.id.hex(), call['idempotency_key'])
         self.assertEqual(app.gaps.counts, Counter())
 
-    async def test_repeat_unlock_writes_and_mails_nothing(self):
+    async def test_repeat_unlock_reuses_mail_key_without_character_write(self):
         session, _, world, _ = self.make()
         with patch.object(imp_p8f_r3.mail.mail_service, 'send_mail',
                           AsyncMock(return_value='eid')) as send:
             await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
+            original_key = send.await_args.kwargs['idempotency_key']
             send.reset_mock()
             await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
         self.assertEqual(session.reply.await_args.args[1]['errcode'], 0)
-        send.assert_not_awaited()
+        send.assert_awaited_once()
+        self.assertEqual(send.await_args.kwargs['idempotency_key'], original_key)
         self.assertEqual(len(world.receipts), 1)
         self.assertIs(session.log.call_args.kwargs['already'], True)
         self.assertIs(session.log.call_args.kwargs['changed'], False)
@@ -309,7 +313,9 @@ class DiamondUnlock(DiamondHarness):
         self.assertFalse(world.receipts)
         send.assert_not_awaited()
 
-        session, _, _, app = self.make(schema=CATALOG, root=False)
+        old_catalog = Rule(CATALOG.kind, CATALOG.flags, children={
+            key: rule for key, rule in CATALOG.children.items() if key != p8_r3.ROOT})
+        session, _, _, app = self.make(schema=old_catalog, root=False)
         with patch.object(imp_p8f_r3.mail.mail_service, 'send_mail',
                           AsyncMock(return_value='eid')):
             await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
@@ -317,15 +323,73 @@ class DiamondUnlock(DiamondHarness):
         self.assertEqual(app.gaps.counts[('diamond_new_prop', imp_p8f_r3.NAME,
                                           'schema_not_integrated')], 1)
 
-    async def test_mail_failure_is_reported_after_the_flag_was_persisted(self):
-        session, props, _, app = self.make()
+    async def test_mail_failure_preserves_the_client_retry_entry(self):
+        session, props, world, app = self.make()
         with patch.object(imp_p8f_r3.mail.mail_service, 'send_mail',
                           AsyncMock(side_effect=RuntimeError('boom'))):
             await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
         self.assertEqual(session.reply.await_args.args[1]['errcode'], imp_p8f_r3.ERR_SYS)
         self.assertEqual(app.gaps.counts[('diamond_new_prop', imp_p8f_r3.NAME, 'mail_failed')], 1)
         self.assertEqual(app.gaps.counts[('runtime', 'RuntimeError')], 1)
-        self.assertEqual(props.snapshot_root(p8_r3.ROOT, View.OWNER)['is_send_email_new_prop'], 1)
+        self.assertEqual(props.snapshot_root(p8_r3.ROOT, View.OWNER)['is_send_email_new_prop'], 0)
+        self.assertFalse(world.receipts)
+        self.assertEqual(world.flushed, 0)
+
+    async def test_disconnect_during_mail_does_not_write_the_stale_player(self):
+        session, props, world, _ = self.make()
+
+        async def send(*args, **kwargs):
+            self.assertFalse(world.players[1].lock.locked())
+            session.state = 'CLOSED'
+            return 'eid'
+
+        with patch.object(mail.mail_service, 'send_mail', send):
+            await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
+        self.assertEqual(props.snapshot_root(p8_r3.ROOT, View.OWNER)['is_send_email_new_prop'], 0)
+        self.assertFalse(world.receipts)
+        session.reply.assert_not_awaited()
+
+    async def test_failed_mail_is_repaired_once_with_the_client_template_id(self):
+        session, props, world, app = self.make()
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        email_store.ensure_schema(conn)
+
+        async def chat(fn, *args):
+            return fn(conn, *args)
+
+        app.db.chat = chat
+        world.players[1].mail_login_task = None
+        with patch.object(mail.mail_service, 'send_mail',
+                          AsyncMock(side_effect=RuntimeError('temporary write failure'))):
+            await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
+        self.assertEqual(session.reply.await_args.args[1]['errcode'], imp_p8f_r3.ERR_SYS)
+        self.assertEqual(props.snapshot_root(p8_r3.ROOT, View.OWNER)['is_send_email_new_prop'], 0)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM character_emails').fetchone()[0], 0)
+        # The mail transaction succeeds, but the process/connection fails
+        # before the character flag can be committed. Retrying must reuse it.
+        async def fail_after_mail(*args, **kwargs):
+            self.assertFalse(world.players[1].lock.locked())
+            await mail.send_mail(*args, **kwargs)
+            raise RuntimeError('interrupted after mail commit')
+
+        with patch.object(mail.mail_service, 'send_mail', fail_after_mail):
+            await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
+        self.assertEqual(session.reply.await_args.args[1]['errcode'], imp_p8f_r3.ERR_SYS)
+        self.assertEqual(props.snapshot_root(p8_r3.ROOT, View.OWNER)['is_send_email_new_prop'], 0)
+        self.assertEqual(conn.execute('SELECT COUNT(*) FROM character_emails').fetchone()[0], 1)
+        for _ in range(2):
+            await imp_p8f_r3.unlock(session, imp_p8f_r3.NAME, [UNLOCK_ITEM])
+            self.assertEqual(session.reply.await_args.args[1]['errcode'], 0)
+        rows = conn.execute('SELECT * FROM character_emails').fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(world.receipts), 1)
+        self.assertEqual(mail.serialize_email(rows[0])['info']['sysid'], UNLOCK_EMAIL)
+        self.assertEqual(email_store.reward_of(dict(rows[0]))['stuffs'],
+                         sorted([list(pair) for pair in self.tw.rows['sys_emails'][UNLOCK_EMAIL]['reward_list']]))
+        other_source = dict(rows[0], source='dungeon')
+        self.assertNotIn('sysid', mail.serialize_email(other_source)['info'])
 
 
 class DiamondSchema(unittest.TestCase):

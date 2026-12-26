@@ -877,15 +877,19 @@ class DungeonManager:
         async def restore():
             inst.member_guids[pid] = player.actor.guid
             inst.member_online[pid] = True
-            if (player.actor.body.spaceno == inst.spaceno
-                    and not getattr(player, 'pending', False)):
+            in_instance = (player.actor.body.spaceno == inst.spaceno
+                           and not getattr(player, 'pending', False))
+            if in_instance:
                 inst.members_in_space.add(pid)
             flow = getattr(inst, 'flow', None)
             if flow is not None:
-                await flow.send_snapshot_locked(self.world, inst, player)
+                if in_instance:
+                    await flow.send_snapshot_locked(self.world, inst, player)
+                else:
+                    await flow.send_return_info_locked(self.world, inst, player)
 
         lock = getattr(player, 'lock', None)
-        if lock is None or lock.locked():
+        if lock is None:
             await restore()
         else:
             async with lock:

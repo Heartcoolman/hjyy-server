@@ -54,7 +54,7 @@ INSTANCE_ID = re.compile(r'[0-9a-f]{24}')
 _MAP_PID_INT = Rule(dict, _OWN, keys=(bytes,), item=Rule(int, _OWN))
 _MAP_INT_INT = Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN))
 
-_MENTOR = Rule(dict, _OWN, children={
+_MENTOR = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'my_students': _MAP_PID_INT,              # pid -> 0 apprentice / 1 graduated
     'my_poster': Rule(dict, _OWN, keys=(int,), item=Rule(dict, _OWN, children={
         'content': Rule(str, _OWN), 'ts': Rule(int, _OWN)})),
@@ -118,7 +118,7 @@ _MENTOR = Rule(dict, _OWN, children={
     'student_reward_times_remain': Rule(int, _PUBLIC),
 })
 
-_MENTOR_SKILL = Rule(dict, _OWN, children={
+_MENTOR_SKILL = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'slot': Rule(list, _OWN, item=Rule(int, _OWN)),
     'skills_cd': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
 })
@@ -143,8 +143,8 @@ _MENTOR_STUFFS = Rule(dict, _OWN, keys=(int, str, bytes), string_key=INSTANCE_ID
 # jieyi (avatar/jieyi.py Jieyi + other_avatar/jieyi.py jid)
 # ---------------------------------------------------------------------------
 
-_JIEYI = Rule(dict, _OWN, children={
-    'jid': Rule(str, _PUBLIC),                 # flag 4108: ALL_CLIENTS|PERSISTENT|SOUL_NEED
+_JIEYI = Rule(dict, _OWN | Flag.SOUL_NEED, children={
+    'jid': Rule(str, _PUBLIC | Flag.SOUL_NEED), # flag 4108: ALL_CLIENTS|PERSISTENT|SOUL_NEED
     'hostnum': Rule(int, _OWN),
     'members': Rule(dict, _OWN, keys=(bytes,), item=Rule(dict, _OWN, children={
         'join_time': Rule(int, _OWN),

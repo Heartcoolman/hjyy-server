@@ -733,11 +733,8 @@ class DungeonFlow:
             if player is None or player.session.state != 'IN_GAME':
                 continue
             try:
-                if player.lock.locked():
+                async with player.lock:
                     fired = await self._check_traps_for_player(world, inst, player, now_mono)
-                else:
-                    async with player.lock:
-                        fired = await self._check_traps_for_player(world, inst, player, now_mono)
             except _NETWORK:
                 continue
             for serial in fired:
@@ -753,16 +750,19 @@ class DungeonFlow:
         return self.outbox
 
     # ----------------------------------------------------------------- flush
-    def snapshot_ops(self, inst, now_wall=None):
+    def return_info(self, inst, now_wall=None):
         stamp = time.time() if now_wall is None else float(now_wall)
         hostnum = 0
-        fuben = {self.scene: {
+        return {self.scene: {
             'pos': [float(v) for v in inst.entrance],
             'dir': float(inst.orientation),
             'timestamp': stamp,
             'hostnum': int(hostnum),
             'is_cs_fuben': 0,
         }}
+
+    def snapshot_ops(self, inst, now_wall=None):
+        fuben = self.return_info(inst, now_wall)
         ops = [
             # Root assignment creates/projects avatar.space_data for the mini
             # task panel. A child path write would fail on clients that have
@@ -805,13 +805,28 @@ class DungeonFlow:
             if player is None or player.session.state != 'IN_GAME':
                 continue
             try:
-                if player.lock.locked():
+                async with player.lock:
                     await _send_ops(world, player, ops)
-                else:
-                    async with player.lock:
-                        await _send_ops(world, player, ops)
             except _NETWORK:
                 continue
+
+    async def send_return_info_locked(self, world, inst, player, now_wall=None):
+        """Restore the avatar's return panel, without touching the current space.
+
+        TW dungeon/dungeon_leave_back.py:1323 try_show_panel reads
+        G.service.attr.get('space_data').fuben_info and, outside a dungeon,
+        get_last_fuben_info(). Quest/event set_space_data must wait until entry.
+        Caller holds player.lock.
+        """
+        if player is None or player.session.state != 'IN_GAME':
+            return
+        try:
+            await _send_ops(world, player, [
+                ('prop_root', 'space_data', {'fuben_info': self.return_info(inst, now_wall)}),
+            ])
+        except _NETWORK:
+            return
+        self.synced_players.add(player.session.entity.wire_id)
 
     async def send_snapshot_locked(self, world, inst, player, now_wall=None):
         """Send the full snapshot. Caller holds player.lock."""
@@ -830,11 +845,8 @@ class DungeonFlow:
         if player is None or player.session.state != 'IN_GAME':
             return
         try:
-            if player.lock.locked():
+            async with player.lock:
                 await self.send_snapshot_locked(world, inst, player)
-            else:
-                async with player.lock:
-                    await self.send_snapshot_locked(world, inst, player)
         except _NETWORK:
             pass
 

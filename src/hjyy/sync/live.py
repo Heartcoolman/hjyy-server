@@ -11,6 +11,7 @@ from . import title as title_sync
 from . import gifts, trade, welfare, zongmen_draw
 from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from . import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
+from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Flag, Rule, View
@@ -222,6 +223,8 @@ P4_ROOTS = {key: rule for module in P4_MODULES for key, rule in module.ROOTS.ite
 P7_ROOTS = {}
 for _module in (p7_pve, p7_xingdang, p7_life_craft, p7_fenxi):
     P7_ROOTS.update(_module.ROOTS)
+P8_MODULES = (p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3)
+P8_ROOTS = {key: rule for module in P8_MODULES for key, rule in module.ROOTS.items()}
 _IDENTITY_ROOT = xingdang.ROOTS['identity']
 _IDENTITY_ROOT = replace(_IDENTITY_ROOT, children={
     **_IDENTITY_ROOT.children, **p7_xingdang.IDENTITY_FIELDS,
@@ -267,18 +270,41 @@ def restore_r2(data):
     data['pvp_level'].setdefault('battle_pass_zixuan_reward', [])
 
 
+def restore_p8(data):
+    """Restore TW defaults after checkpoint loading, preserving earlier unlocks."""
+    restore_r2(data)
+    for module in P8_MODULES:
+        module.restore(data)
+
+
+# Extend nested R2 fields rather than replacing the existing avatar unlock map.
+_CHAT_EXPIRY = R2_ROOTS['chat'].children['custom_show_expire_ts']
+_P8_CHAT = replace(R2_ROOTS['chat'], children={
+    **R2_ROOTS['chat'].children, **p8_achieve_book.CHAT_CHILDREN,
+    'custom_show_expire_ts': replace(_CHAT_EXPIRY, children={
+        **p8_achieve_book.CHAT_CHILDREN['custom_show_expire_ts'].children,
+        **_CHAT_EXPIRY.children,
+    }),
+})
+
+
 CATALOG = replace(LIVE, children={
     **R2_ROOTS,
     **LIVE.children,
     **P4_ROOTS,
     **P6_ROOTS,
     **P7_ROOTS,
+    **P8_ROOTS,
+    'chat': _P8_CHAT,
+    'activity_info': replace(R2_ROOTS['activity_info'], children={
+        **R2_ROOTS['activity_info'].children, **p8_achieve_book.ACTIVITY_CHILDREN}),
     'identity': _IDENTITY_ROOT,
     'base': _BASE_ROOT,
     **gifts.ROOTS,
     'trial_charge_ts': Rule(int, SERVER | KEEP),
     'base': replace(_BASE_ROOT, children={
-        **_BASE_ROOT.children, **guild.BASE_FIELDS, **welfare.BASE_FIELDS}),
+        **_BASE_ROOT.children, **guild.BASE_FIELDS, **welfare.BASE_FIELDS,
+        **p8_xingzhen.BASE_FIELDS}),
     'tasks_data': replace(_TASKS, item=_TASK_ITEM,
                           string_key=re.compile(r'(?:[0-9a-f]{24}|[1-9][0-9]{0,2})')),
     'normal_stuffs_data': daily.bound_bag(replace(
@@ -458,7 +484,7 @@ def validate_live(data, schema=LIVE):
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS,
-                *P7_ROOTS, *R2_ROOTS):
+                *P7_ROOTS, *R2_ROOTS, *P8_ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):

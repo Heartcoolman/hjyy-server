@@ -18,6 +18,8 @@ jieyi_achievement[11960501], jieyi_mount_sysd[1] (qingyi 160000 level 9
 mail 333106).
 """
 import asyncio
+import copy
+from datetime import datetime
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -1180,19 +1182,25 @@ class JieyiFlow(SocialCase):
             rows = await self.call(b, 'jieyi_get_seed')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_ONLY_LEADER_GET_SEED)
 
+            before = copy.deepcopy(p8_jieyi._state(self.world).teams[jid])
+            before_roots = [self.root(player) for player in (a, b)]
             rows = await self.call(a, 'jieyi_get_seed')
-            ev = self.events(rows, 'rpc_jieyi_event')[0]
-            self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_GET_SEED, 0))
-            self.assertEqual(ev['data']['prop_id'], config['prop_id'])
-            self.assertEqual(ev['data']['tree_info']['spaceno'], 10001)
-            self.assertEqual(ev['data']['tree_info']['pos'], [0.0, 0.0, 0.0])
+            ev = self.jie(rows)
+            self.assertEqual((ev['event'], ev['errcode']),
+                             (p8_jieyi.EVENT_GET_SEED, p8_jieyi.E_JIEYI_TEAM_ERR))
+            self.assertEqual(p8_jieyi._state(self.world).teams[jid], before)
+            self.assertEqual([self.root(player) for player in (a, b)], before_roots)
+            self.assertIn(('gameplay', 'jieyi_get_seed',
+                           'seed_grant_and_planting_contract_missing'),
+                          self.world.app.gaps.records)
             for player in (a, b):
-                planted = [x for x in self.all_events(player, 'rpc_jieyi_event')
-                           if x['event'] == p8_jieyi.EVENT_PLANT_TREE]
-                self.assertEqual(len(planted), 1)
-                self.assertEqual(planted[0]['errcode'], 0)
-            self.assertEqual(self.root(a)['tree_info'], {'pos': [0.0, 0.0, 0.0], 'spaceno': 10001})
-            self.assertEqual(self.root(b)['tree_info'], {'pos': [0.0, 0.0, 0.0], 'spaceno': 10001})
+                self.assertFalse([x for x in self.all_events(player, 'rpc_jieyi_event')
+                                  if x['event'] == p8_jieyi.EVENT_PLANT_TREE])
+
+            # Exercise maintenance of an existing tree on a real archived
+            # scene/position; get_seed must never invent this state.
+            tree = {'pos': list(self.tw.rows['scene_info'][74]['entrance']), 'spaceno': 74}
+            p8_jieyi._state(self.world).teams[jid]['tree_info'] = copy.deepcopy(tree)
             rows = await self.call(a, 'jieyi_get_seed')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_HAS_TREE)
 
@@ -1203,11 +1211,12 @@ class JieyiFlow(SocialCase):
                 ev = self.jie(rows)
                 self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_WATERING, 0))
                 self.assertEqual(ev['data']['watering_num'], count)
-                self.assertEqual(ev['data']['jieyi_num'], count)
+                self.assertEqual(ev['data']['jieyi_num'], 0)
+                self.assertEqual(ev['data']['add'], 0)
                 expected_next = NOW + config['water_cd'] * 3600 if count == config['water_times'] else 0
                 self.assertEqual(ev['data']['next_watering_time'], expected_next)
             self.assertEqual(self.root(b)['watering_num'], config['water_times'])
-            self.assertEqual(self.root(b)['jieyi_num'], config['water_times'])
+            self.assertEqual(self.root(b)['jieyi_num'], 0)
             rows = await self.call(b, 'jieyi_watering')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_WATERING_TOO_MANY_TIMES)
 
@@ -1227,7 +1236,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_WATERING, 0))
             self.assertEqual(ev['data']['watering_num'], 1)
             self.assertEqual(ev['data']['next_watering_time'], 0)
-            self.assertEqual(ev['data']['jieyi_num'], config['water_times'] + 1)
+            self.assertEqual(ev['data']['jieyi_num'], 0)
             self.assertFalse(self.root(a)['has_pick_letter'])
 
             rows = await self.call(b, 'jieyi_get_tree')
@@ -1242,9 +1251,8 @@ class JieyiFlow(SocialCase):
             rows = await self.call(a, 'jieyi_get_tree')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_NO_JIEYI_TREE)
 
-            # replant, then the get-tree cooldown comes from jieyi_config.getback_cd
-            rows = await self.call(a, 'jieyi_get_seed')
-            self.assertEqual(self.events(rows, 'rpc_jieyi_event')[0]['errcode'], 0)
+            # Restore an existing tree to exercise the table-derived cooldown.
+            p8_jieyi._state(self.world).teams[jid]['tree_info'] = copy.deepcopy(tree)
             rows = await self.call(a, 'jieyi_get_tree')
             ev = self.jie(rows)
             self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_GET_BACK, p8_jieyi.ERR_GET_TREE_CD))
@@ -1323,8 +1331,24 @@ class JieyiFlow(SocialCase):
             members = [a]
             await self.add_member(a, members, b)
             far = await self.player(level=10)
+            before = copy.deepcopy(p8_jieyi._state(self.world).teams[jid])
+            before_roots = [self.root(player) for player in (a, b)]
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 1)
-            self.assertEqual(self.jie(rows)['errcode'], 0)
+            self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_IN_TASK_TIME)
+            self.assertEqual(p8_jieyi._state(self.world).teams[jid], before)
+            self.assertEqual([self.root(player) for player in (a, b)], before_roots)
+            # Even during the archived event window, fetching cannot invent
+            # completion or treat the jieyi_add multiplier as a score.
+            with clock(p8_jieyi, int(datetime(*accel[1]['time'][0]).timestamp())):
+                rows = await self.call(a, 'jieyi_fetch_accelerate_task', 1)
+            self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_JIEYI_TEAM_ERR)
+            self.assertEqual(p8_jieyi._state(self.world).teams[jid], before)
+            self.assertEqual([self.root(player) for player in (a, b)], before_roots)
+            self.assertIn(('gameplay', 'jieyi_fetch_accelerate_task',
+                           'task_completion_and_reward_contract_missing'),
+                          self.world.app.gaps.records)
+            # A historical completion still gates subsequent tasks correctly.
+            p8_jieyi._state(self.world).teams[jid]['accelerate_tasks'][1] = 1
             # a different spaceno refuses the accelerate task
             b.actor.body.spaceno = 20002
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 2)
@@ -1338,20 +1362,12 @@ class JieyiFlow(SocialCase):
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 1)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_TASK_HAS_FETCH)
 
-            ev = None
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 2)
-            ev = self.jie(rows)
-            self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_FETCH_ACCELERATE_TASk, 0))
-            self.assertEqual(ev['data']['task_id'], 2)
-            self.assertEqual(ev['data']['reward'], accel[2]['reward'])
-            self.assertEqual(ev['data']['jieyi_add'], accel[2]['jieyi_add'])
-            self.assertEqual(ev['data']['add'], int(accel[2]['jieyi_add'] + 0.5))
-            self.assertEqual(self.root(a)['accelerate_tasks'], {1: 1, 2: 1})
-            self.assertEqual(self.root(b)['accelerate_reward'], {1: accel[1]['reward'],
-                                                                 2: accel[2]['reward']})
-            total = 1 + int(accel[2]['jieyi_add'] + 0.5)
-            self.assertEqual(self.root(a)['jieyi_num'], total)
-            self.assertEqual(self.root(a)['histroy_max_jieyi_num'], total)
+            self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_IN_TASK_TIME)
+            self.assertEqual(p8_jieyi._state(self.world).teams[jid]['accelerate_tasks'], {1: 1})
+            self.assertEqual(p8_jieyi._state(self.world).teams[jid]['accelerate_reward'], {})
+            self.assertEqual(self.root(a)['jieyi_num'], 0)
+            self.assertEqual(self.root(a)['histroy_max_jieyi_num'], 0)
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 4)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_FINISH_PRE_TASK)
 
@@ -1367,13 +1383,19 @@ class JieyiFlow(SocialCase):
             state = p8_jieyi._state(self.world)
             state.teams[jid]['jieyi_num'] = season['score']
             state.teams[jid]['histroy_max_jieyi_num'] = mount['qingyi']
-            rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
-            ev = self.jie(rows)
-            self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_REQUEST_SCORE_REWARD, 0))
-            self.assertEqual(ev['data']['reward'], season['reward'])
-            self.assertEqual(ev['data']['score'], season['score'])
-            self.assertEqual(self.root(a)['season_score_reward'], {1: 1})
-            self.assertEqual(self.root(b)['season_score_reward'], {1: 1})
+            before = copy.deepcopy(state.teams[jid])
+            before_roots = [self.root(player) for player in (a, b)]
+            for _ in range(2):
+                rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
+                ev = self.jie(rows)
+                self.assertEqual((ev['event'], ev['errcode']),
+                                 (p8_jieyi.EVENT_REQUEST_SCORE_REWARD, p8_jieyi.E_JIEYI_TEAM_ERR))
+                self.assertEqual(state.teams[jid], before)
+                self.assertEqual([self.root(player) for player in (a, b)], before_roots)
+            self.assertIn(('gameplay', 'jieyi_request_season_reward',
+                           'season_reward_grant_contract_missing'), self.world.app.gaps.records)
+            # A previously persisted claim remains protected from duplicates.
+            state.teams[jid]['season_score_reward'][1] = 1
             rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_REWARD_HAS_GOT)
 
@@ -1383,13 +1405,17 @@ class JieyiFlow(SocialCase):
             self.assertEqual(self.jie(rows)['errcode'], 54)
             state = p8_jieyi._state(self.world)
             state.teams[jid]['achievement'][11960501] = 1
-            rows = await self.call(a, 'jieyi_request_season_reward', 1, 2, 11960501)
-            ev = self.jie(rows)
-            self.assertEqual((ev['event'], ev['errcode']),
-                             (p8_jieyi.EVENT_REQUEST_ACHIEVEMENT_REWARD, 0))
-            self.assertEqual(ev['data']['reward'],
-                             self.tw.rows['jieyi_achievement'][11960501]['integral'])
-            self.assertEqual(self.root(a)['season_achievement_reward'], {11960501: 1})
+            before = copy.deepcopy(state.teams[jid])
+            before_roots = [self.root(player) for player in (a, b)]
+            for _ in range(2):
+                rows = await self.call(a, 'jieyi_request_season_reward', 1, 2, 11960501)
+                ev = self.jie(rows)
+                self.assertEqual((ev['event'], ev['errcode']),
+                                 (p8_jieyi.EVENT_REQUEST_ACHIEVEMENT_REWARD,
+                                  p8_jieyi.E_JIEYI_TEAM_ERR))
+                self.assertEqual(state.teams[jid], before)
+                self.assertEqual([self.root(player) for player in (a, b)], before_roots)
+            state.teams[jid]['season_achievement_reward'][11960501] = 1
             rows = await self.call(a, 'jieyi_request_season_reward', 1, 2, 11960501)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_REWARD_HAS_GOT)
 

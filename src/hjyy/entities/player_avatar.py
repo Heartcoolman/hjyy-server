@@ -52,6 +52,9 @@ async def enter(session, char):
         app.world.activate(player)
         if app.config.catalog_items:
             await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            # The role is now active; surviving instances can restore their
+            # return panel and flow snapshot using this new session's lock.
+            await app.world.dungeons.on_relogin(player)
 
 
 async def correct(player, reason, now):

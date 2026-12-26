@@ -81,8 +81,6 @@ async def _with_lock(player, func):
     lock = getattr(player, 'lock', None)
     if lock is None:
         return await func()
-    if lock.locked():
-        return await func()
     async with lock:
         return await func()
 

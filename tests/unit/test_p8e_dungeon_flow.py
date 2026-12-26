@@ -683,6 +683,72 @@ class P8EDungeonFlowTest(OfflineTest):
         # send a second rpc_instance_get_email_reward / clear mail.
         self.assertFalse(peer.seen('rpc_instance_get_email_reward'))
 
+    async def test_flow_and_bot_operations_wait_for_another_tasks_player_lock(self):
+        from hjyy.entities.avatar_members import imp_bot_leader
+        peer, player, inst = await self.enter(2040, level=50)
+        flow = inst.flow
+        # Each entry point is called by a different task while another task
+        # owns the role. No operation may treat locked() as lock ownership.
+        operations = (
+            lambda: flow.tick(inst, self.mgr, self.clock, self.wall,
+                              {player.session.entity.wire_id}),
+            lambda: flow.flush(self.world, inst, self.mgr),
+            lambda: flow.send_snapshot(self.world, inst, player),
+            lambda: imp_bot_leader.start(player.session, 'bot_leader_start', ()),
+            lambda: self.mgr.on_relogin(player),
+        )
+        for operation in operations:
+            flow.outbox = flow.snapshot_ops(inst, self.wall)
+            async with player.lock:
+                task = asyncio.create_task(operation())
+                await asyncio.sleep(0.02)
+                blocked = not task.done()
+            await asyncio.wait_for(task, 3)
+            self.assertTrue(blocked, operation)
+        await self._cancel_loop()
+
+    async def test_real_relogin_restores_flow_and_return_to_instance(self):
+        peer, player, inst = await self.enter(2040, level=50)
+        await self.press_trap(peer, player, inst, 50)
+        await self.step(5.0)
+        await self.step_trap(player, inst, 1)
+        await self.press_trap(peer, player, inst, 20)
+        self.assertEqual(inst.flow.quest, 33)
+        pid, old_guid = player.session.entity.wire_id, player.actor.guid
+        await peer.close()
+        self.open_peers.remove(peer)
+        await peer.wait_for(lambda: not self.world.players, desc='offline role released')
+        # The normal login starts at the saved world location. It must restore
+        # the surviving instance's return panel without a direct on_relogin call.
+        raw = await self.client().__aenter__()
+        avatars = await raw.login(self.config.users[0])
+        await raw.enter(avatars[0]['id'])
+        rejoined = FlowPeer(raw, raw.properties)
+        self.open_peers.append(rejoined)
+        await rejoined.wait_for(
+            lambda: 2040 in rejoined.props.get('space_data', {}).get('fuben_info', {}),
+            desc='real login return panel')
+        new_player = self.world.players[raw.entity.guid]
+        self.assertNotEqual(new_player.actor.guid, old_guid)
+        self.assertEqual(inst.member_guids[pid], new_player.actor.guid)
+        self.assertTrue(inst.member_online[pid])
+        self.assertEqual(new_player.actor.body.spaceno, self.config.spaceno)
+        self.assertNotIn(pid, inst.members_in_space)
+        # No dungeon quest/event frame may overwrite the external scene.
+        self.assertEqual(rejoined.space_history, [])
+        self.assertNotIn('quest_no', rejoined.space_data)
+        self.assertNotIn('space_events_61', rejoined.space_data)
+        await rejoined.call('apply_back_to_fuben_space', inst.space_id)
+        await rejoined.wait_rpc('on_teleport_in')
+        await rejoined.confirm_arrival()
+        await rejoined.wait_for(lambda: not new_player.pending, desc='rejoined arrival')
+        self.assertIs(self.mgr.instance_for_player(new_player), inst)
+        await rejoined.wait_for(lambda: rejoined.space_data.get('quest_no') == 33,
+                                desc='returned instance flow snapshot')
+        self.assertEqual(rejoined.space_data['space_events_61'], {'No': 204000, 'id': 61})
+        self.assertEqual(inst.flow.quest, 33)
+        await self._cancel_loop()
+
     # ------------------------------------------------------- reconnect / join
     async def test_reconnect_and_back_resend_full_snapshot(self):
         peer, player, inst = await self.enter(2040, level=50)

@@ -13,7 +13,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import (CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, default_instance_data,
-                           defaults, restore_r2, validate_live)
+                           defaults, restore_p8, validate_live)
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
@@ -568,7 +568,7 @@ class World:
                     growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
-                        restore_r2(data)
+                        restore_p8(data)
                         # MoveProp listeners need an incremental run_mode change on the first tap.
                         data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())

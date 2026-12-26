@@ -26,6 +26,7 @@ RPC_NAMES = [
     'rpc_instance_get_email_reward', 'rpc_instance_team_reward_mode_notify',
     'rpc_email_receive_email', 'rpc_email_unread_num_changed', 'team_event',
     'team_positions_event', 'client_sync_with_errcode',
+    'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
 ]
 IDX_MAP = {calculate_rpc_index(n): n for n in RPC_NAMES}
 
@@ -253,7 +254,78 @@ class DungeonCoop(OfflineTest):
                 return b'fill_bag'
             await self.world.change_locked(player, f'fillbag:{time.time()}', fill)
 
+    async def _stop_dungeon_loop(self):
+        task = self.mgr._loop_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.mgr._loop_task = None
+
+    async def _flow_step(self, inst, delay=0):
+        await self.mgr._advance_flow(inst, inst.flow.last_now + delay, time.time())
+
+    async def _flow_trap(self, inst, serial):
+        player = next(self.mgr._online_player(inst, pid) for pid in inst.members_in_space
+                      if self.mgr._online_player(inst, pid) is not None)
+        peer = next(p for p in self.open_peers if p.raw.entity.guid == player.actor.guid)
+        row = inst.flow.traps[serial]
+        self.assertIn(serial, inst.flow.created_traps)
+        player.actor.body.position = tuple(float(v) for v in row['position'])
+        await self._flow_step(inst)
+        if row.get('type') == 1:
+            trap_id, _ = await peer.wait_rpc(
+                'rpc_trigger_interactive_trap',
+                lambda args: args[1] in (str(serial), str(serial).encode()))
+            await peer.call('rpc_instance_press_interactive_trap', trap_id)
+            await peer.wait_rpc('rpc_leave_interactive_trap',
+                                lambda args: args[0] == trap_id)
+            await self._flow_step(inst)
+        self.assertIn(serial, inst.flow.triggered_traps)
+
+    async def _flow_kill_wait(self, inst, event_id):
+        row = inst.flow.events[event_id]
+        self.assertIn(event_id, inst.flow.armed)
+        # Only kill the table's required count, leaving other live actors for
+        # the isolation/combat tests. Never create or revive an actor here.
+        serials = row['monsters_id_detected'][:row['number_killed']]
+        for serial in serials:
+            actor = inst.by_serial[serial]
+            self.assertNotIn(actor.template, inst.boss_numbers)
+            actor.body.attrs['HP'] = 0
+            actor.body.died = time.time()
+        await self._flow_step(inst)
+
+    async def _reach_first_xianyu_boss(self, inst):
+        """Follow the real 2040/2041 traps and event dependencies to RELEASE17.
+
+        This fixture moves to archive trap positions and drives combat deaths
+        and event delays; production still controls which actors can exist.
+        """
+        self.assertIn(inst.spaceno, (2040, 2041))
+        await self._stop_dungeon_loop()
+        flow = inst.flow
+        self.assertFalse(inst.boss_actors)
+        await self._flow_trap(inst, 50)
+        await self._flow_step(inst, flow.events[132]['next_event_delay'][0])
+        await self._flow_trap(inst, 1)
+        await self._flow_trap(inst, 20)
+        for serial in flow.events[62]['check_trap_id']:
+            await self._flow_trap(inst, serial)
+        await self._flow_step(inst, flow.events[62]['next_event_delay'][0])
+        await self._flow_kill_wait(inst, 4)
+        await self._flow_kill_wait(inst, 11)
+        await self._flow_trap(inst, 4)
+        await self._flow_kill_wait(inst, 14)
+        for serial in flow.events[50]['check_trap_id']:
+            await self._flow_trap(inst, serial)
+        await self._flow_step(inst, flow.events[50]['next_event_delay'][0])
+        self.assertIn(17, flow.fired)
+        self.assertEqual(flow.quest, 8)
+        self.assertEqual(set(inst.boss_actors), {inst.boss_numbers[0]})
+
     async def _force_kill_boss(self, inst, boss_no):
+        if boss_no not in inst.boss_actors:
+            await self._reach_first_xianyu_boss(inst)
         boss = inst.boss_actors[boss_no]
         boss.body.attrs['HP'] = 0
         boss.body.died = time.time()
@@ -311,7 +383,20 @@ class DungeonCoop(OfflineTest):
             self.assertFalse(player.pending)
             inst = self.mgr.instance_for_player(player)
             self.assertIsNotNone(inst)
-            self.assertEqual(len(inst.monsters), 37 if spaceno != 2050 else 34)
+            await self._stop_dungeon_loop()
+            if spaceno == 2050:
+                self.assertEqual(inst.monsters, {})
+                self.assertEqual(inst.boss_actors, {})
+                await self._flow_trap(inst, 1)
+                event = inst.flow.events[inst.flow.traps[1]['trigger_event']]
+                await self._flow_step(inst, event['next_event_delay'][0])
+                self.assertEqual(set(inst.by_serial), {1})
+                self.assertEqual(set(inst.boss_actors), {18027})
+            else:
+                expected = (set(inst.flow.events[3]['monster_id_released'])
+                            | set(inst.flow.events[5]['monster_id_released']))
+                self.assertEqual(set(inst.by_serial), expected)
+                self.assertEqual(inst.boss_actors, {})
             lo, hi = levels_expect[spaceno]
             for actor in inst.monsters.values():
                 self.assertTrue(lo <= actor.body.attrs['level'] <= hi)
@@ -397,6 +482,7 @@ class DungeonCoop(OfflineTest):
         await leader.confirm_arrival()
         inst = self.mgr.instance_for_player(lp)
         self.assertEqual(len(self.mgr.instances), 2)
+        await self._reach_first_xianyu_boss(inst)
         boss = inst.boss_actors[18017]
         boss.body.target = lp.session.entity.wire_id
         await self.mgr.tick()
@@ -498,6 +584,15 @@ class DungeonCoop(OfflineTest):
         self.assertIsNot(inst_a, inst_b)
         self.assertNotEqual(inst_a.space_id, inst_b.space_id)
 
+        await self._reach_first_xianyu_boss(inst_a)
+        await self._reach_first_xianyu_boss(inst_b)
+        # Retire progression corpses before recording the unrelated instance;
+        # subsequent A combat must preserve every B actor's complete state.
+        corpse_deadline = max(a.body.died + a.body.point.corpse_time
+                              for a in inst_b.monsters.values() if a.body.died is not None)
+        await self.mgr.tick(now_wall=corpse_deadline)
+        b_before = {guid: (dict(a.body.attrs), a.body.died, a.body.retired)
+                    for guid, a in inst_b.monsters.items()}
         # Monster pools are physically distinct Actor objects and HP dicts.
         self.assertFalse(set(inst_a.monsters.keys()) & set(inst_b.monsters.keys()))
         boss_a = inst_a.boss_actors[18017]
@@ -510,7 +605,8 @@ class DungeonCoop(OfflineTest):
         from hjyy.services.combat import Cast
 
         tw = self.world.tw
-        mob = next(a for a in inst_a.monsters.values() if a.template == 19100)
+        mob = next(a for a in inst_a.monsters.values()
+                   if a.template not in inst_a.boss_numbers and a.body.died is None)
         targets = [boss_a, mob]
         cast = Cast(tw.get('skill', '101_1'), tw.get('skill_dmg', '101_1'),
                     101, 1, lpa.view.epoch, boss_a.entity.wire_id, 0)
@@ -524,7 +620,7 @@ class DungeonCoop(OfflineTest):
                 self.assertEqual(notify.call_count, len(targets))
                 self.assertEqual(notify.call_args_list, [mock.call(inst_a, a) for a in targets])
 
-        # proto_monsters[38].death_remain_time is one second for monster 19100.
+        # Keep the living trash actor's archive corpse-time boundary.
         deadline = mob.body.died + mob.body.point.corpse_time
         await self.mgr.tick(now_wall=deadline - 0.01)
         self.assertIn(mob.guid, self.mgr.candidates_for(lpa))
@@ -533,7 +629,9 @@ class DungeonCoop(OfflineTest):
         self.assertNotIn(mob.guid, self.mgr.candidates_for(lpa))
         await self.mgr.tick(now_wall=boss_a.body.died + boss_a.body.point.corpse_time)
         self.assertFalse(boss_a.body.retired)
-        self.assertFalse(any(a.body.retired for a in inst_b.monsters.values()))
+        self.assertEqual(
+            {guid: (dict(a.body.attrs), a.body.died, a.body.retired)
+             for guid, a in inst_b.monsters.items()}, b_before)
         self.assertIsNone(boss_b.body.died)
         self.assertEqual(boss_b.body.attrs['HP'], hp_b_before)
         self.assertEqual(inst_a.killed_bosses, [18017])
@@ -671,6 +769,7 @@ class DungeonCoop(OfflineTest):
         await leader.confirm_arrival()
         await m.confirm_arrival()
         inst = self.mgr.instance_for_player(lp)
+        await self._reach_first_xianyu_boss(inst)
         boss = inst.boss_actors[18017]
         boss.body.attrs['HP'] = boss.body.attrs['HP_MAX'] // 2
         boss.body.hate[lp.actor.guid] = 100

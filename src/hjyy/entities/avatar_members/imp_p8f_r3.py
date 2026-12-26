@@ -17,12 +17,16 @@ TW 63.1.1.79 client contract:
 - errcode.py: ERR_LACK_LEVEL=112006, ERR_STUFF_ID=105096, ERR_SYS_D=800004.
 
 SERVER_DRAFT_POLICY: an already-unlocked character (flag == 1) gets the same
-success event without a second mail or write; a condition failure writes
+success event without a second mail row or character write; a condition failure writes
 nothing and answers the client error code. Mail goes through the shared
 mail.mail_service outside player.lock (send_mail may lock the player itself)
-with an idempotency key per character and table row. Shared serialize_email
-does not yet emit info.sysid required by the client's _dragon_diamond_unlock
-mail lookup; that shared mail gap is reported to the Merger.
+with an idempotency key per character and table row. Mail is committed before
+the unlock flag, so a failed send leaves the client retry entry available.
+Every valid retry ensures that mail exists, including an interrupted flag
+write after the mail transaction succeeded.
+Shared serialize_email emits info.sysid for this sys_emails template, as read
+by character_property_info.py:882 _dragon_diamond_unlock and
+email_service.py:318 get_unread_feiying_emails.
 """
 from collections.abc import Mapping
 from uuid import uuid4
@@ -75,12 +79,10 @@ async def unlock(session, name, args):
     if player is None or player.session is not session:
         return
     unlock_row = email_row = None
-    session_ready = False
     async with player.lock:
         if (session.state != 'IN_GAME' or world.players.get(guid) is not player
                 or player.pending):
             return
-        session_ready = True
         props = player.actor.properties
         item = args[0] if len(args) == 1 else None
         err = ERR_OK
@@ -114,19 +116,10 @@ async def unlock(session, name, args):
         if err == ERR_OK:
             already = bool(props.snapshot_root(ROOT, View.OWNER).get(
                 'is_send_email_new_prop', 0))
-            if not already:
-                def save(state):
-                    state[ROOT]['is_send_email_new_prop'] = 1
-                    return b'diamond_new_prop_unlock'
-
-                receipt = await world.change_locked(player, uuid4().hex, save)
-                async with movement_delivery(session):
-                    await world.flush_owner(player)
-                await world.app.db.delivered(receipt)
-    if not session_ready:
-        return
-    if err == ERR_OK and receipt is not None:
+    if err == ERR_OK:
         # send_mail can acquire player.lock for the online push: call it after release.
+        # The persisted flag and mail have separate transactions. Retrying the
+        # same durable idempotency key repairs an interrupted first attempt.
         try:
             template = email_row
             await mail.mail_service.send_mail(
@@ -142,8 +135,25 @@ async def unlock(session, name, args):
             session.app.gaps.error(exc, session)
             _gap(session, 'mail_failed')
             err = ERR_SYS
-    async with movement_delivery(session):
-        await session.reply(EVENT_RPC, {'event': EVENT, 'errcode': err})
+    async with player.lock:
+        # Mail can await its own player lock; the original session may have
+        # disconnected or been replaced while it was being persisted/pushed.
+        if (session.state != 'IN_GAME' or world.players.get(guid) is not player
+                or player.session is not session or player.pending):
+            return
+        props = player.actor.properties
+        if err == ERR_OK and not props.snapshot_root(ROOT, View.OWNER).get(
+                'is_send_email_new_prop', 0):
+            def save(state):
+                state[ROOT]['is_send_email_new_prop'] = 1
+                return b'diamond_new_prop_unlock'
+
+            receipt = await world.change_locked(player, uuid4().hex, save)
+            async with movement_delivery(session):
+                await world.flush_owner(player)
+            await world.app.db.delivered(receipt)
+        async with movement_delivery(session):
+            await session.reply(EVENT_RPC, {'event': EVENT, 'errcode': err})
     session.log('protocol', event='diamond_new_prop_unlock',
                 item=item if type(item) is int else '?', err=err,
                 changed=bool(receipt), already=already)

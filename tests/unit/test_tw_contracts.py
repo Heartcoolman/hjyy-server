@@ -9,6 +9,29 @@ from hjyy.services.tw_export import EXTRA, M2DE, ExportRows, SUPPLEMENTS, files
 
 
 class ResearchTests(unittest.TestCase):
+    def test_p8_declared_roots_and_members_match_exact_tw_flags(self):
+        from hjyy.sync.live import CATALOG, P8_MODULES
+        from hjyy.sync.schema import View
+        from hjyy.sync.tw_permissions import _members, verify_permissions
+        verify_permissions(CATALOG)
+        roots = tw_contracts.property_schema()['root_entities']['avatar']['properties']
+        for module in P8_MODULES:
+            for key, rule in module.ROOTS.items():
+                if key in roots:
+                    self.assertEqual(int(rule.flags), roots[key]['flag_mask'], key)
+            for key in module.PERMISSIONS_GROUPS:
+                fields = _members(key)
+                for name, child in CATALOG.children[key].children.items():
+                    if child.allows(View.OWNER):
+                        self.assertEqual(int(child.flags), fields[name]['flag_mask'],
+                                         (key, name))
+
+    def test_p8_chat_extension_retains_r2_unlock_rule(self):
+        from hjyy.sync.live import CATALOG, R2_ROOTS
+        old = R2_ROOTS['chat'].children['custom_show_expire_ts'].children['touxiang']
+        merged = CATALOG.children['chat'].children['custom_show_expire_ts']
+        self.assertIs(merged.children['touxiang'], old)
+
     def test_r2_roots_have_client_and_storage_permissions(self):
         from hjyy.sync.live import CATALOG, R2_ROOTS
         from hjyy.sync.tw_permissions import property_schema, verify_permissions

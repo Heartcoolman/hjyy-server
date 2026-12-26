@@ -244,6 +244,14 @@ def formula_inputs(state, tw):
         inputs['TITLE_' + key] = value
     for key, value in title.equip_buff_bonuses(state, tw).items():
         inputs['BUFF_' + key] = value
+    if state.get('character', {}).get('talent'):
+        from .p8_mingge import talent_attr_bonus
+        # TW player formula leaves consume fractions; talent reports percentage
+        # points. Other talent effects belong to their individual gameplay rules.
+        for key, points in talent_attr_bonus(state, tw).items():
+            if key in ('QP_RECOVERY_RATE', 'SPD_RIDE_FAST_RATE'):
+                leaf = 'BUFF_' + key
+                inputs[leaf] = inputs.get(leaf, 0) + points / 100.0
     return inputs
 
 

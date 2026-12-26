@@ -41,7 +41,7 @@ import copy
 import re
 
 from .avatar import KEEP, PRIVATE, SERVER
-from .schema import Rule
+from .schema import Flag, Rule
 
 _OWN = PRIVATE | KEEP
 _HIDDEN = SERVER | KEEP
@@ -108,13 +108,13 @@ _PLAN = Rule(dict, _OWN, keys=(str,), string_key=CARD_ID_PATTERN, children={
     'link_category': Rule(int, KEEP),
 }, item=Rule(int, _OWN))
 
-EQUIP_PLANS = Rule(dict, _OWN, keys=(int,), string_key=None, children={
+EQUIP_PLANS = Rule(dict, _OWN | Flag.SOUL_NEED, keys=(int,), string_key=None, children={
     'last_switch_ts': Rule(int, _HIDDEN),
 }, item=_PLAN)
 
 RENWUZHI_CARDS = Rule(dict, _OWN, keys=(str,), string_key=CARD_ID_PATTERN, children={
     'equip_plans': EQUIP_PLANS,
-    'current_plan': Rule(int, _OWN),
+    'current_plan': Rule(int, _OWN | Flag.SOUL_NEED),
     'current_buffs': _int_map(KEEP),
     'current_passive_skills': _int_map(KEEP),
     'diy_is_saving': Rule(int, SERVER),

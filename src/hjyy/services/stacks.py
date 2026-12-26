@@ -2,7 +2,7 @@
 from uuid import uuid4
 
 from hjyy.sync import equipment
-from hjyy.sync.live import FieldError
+from hjyy.sync.live import CATALOG, FieldError
 from . import diamonds
 from .chapter import instance_key
 from .movement import movement_delivery
@@ -163,9 +163,23 @@ def compact(state, items, kind):
         return OK
     if kind in _EXTRA_TABS:
         extra = state
+        rule = CATALOG
         for key in _EXTRA_TABS[kind].split('.'):
+            if type(extra) is not dict:
+                return BAD_TYPE
             extra = extra.get(key, {})
-        return OK if type(extra) is dict and not (extra.keys() - {'capacity'}) else BAD_TYPE
+            rule = rule.children.get(key) if rule is not None else None
+        # TW StuffsBagBase/derived bags also contain initialization flags and
+        # counters. Declared metadata alone is an empty tab, not an item.
+        fields = set(rule.children) if rule is not None else {'capacity'}
+        if type(extra) is not dict or extra.keys() - fields:
+            return BAD_TYPE
+        if rule is not None:
+            try:
+                rule.validate(extra)
+            except ValueError:
+                return BAD_TYPE
+        return OK
     if kind == diamonds.KIND:
         bag = state.get(diamonds.BAG, {})
         if type(bag) is dict and not bag.keys() - {'capacity'}:

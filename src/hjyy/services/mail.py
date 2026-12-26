@@ -261,6 +261,12 @@ def serialize_email(row, character_id=None):
     reward = store.reward_of({'reward_json': reward_json}) if reward_json else None
     claimed = bool(row['is_claimed'])
     info = {'sender_npc': int(row['sender_npc'])}
+    # TW character_property_info.py:882 and email_service.py:318 look up
+    # sys_emails through info.sysid. Only this source is known to use that
+    # table: dungeon template_no, for example, belongs to fuben_emails.
+    source = row['source'] if 'source' in row.keys() else None
+    if source == 'diamond_new_prop_unlock' and int(row['etype']) == SYS_EMAIL:
+        info['sysid'] = int(row['template_no'])
     wire_reward = reward_to_wire(reward)
     if wire_reward:
         info['is_re'] = claimed

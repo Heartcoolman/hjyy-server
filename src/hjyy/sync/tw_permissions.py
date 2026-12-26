@@ -5,6 +5,7 @@ from hjyy.services.tw_contracts import property_schema
 from hjyy.services.chat_contract import FRIENDS, JINGMAI_PLANS
 from hjyy.services.tables import TableError
 from .schema import View
+from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 
 _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
@@ -62,6 +63,8 @@ _GROUPS = {
     'arena': ('avatar/arena.ArenaProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
+for _module in (p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3):
+    _GROUPS.update(_module.PERMISSIONS_GROUPS)
 _LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
 

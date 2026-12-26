@@ -99,3 +99,27 @@ class Stacks(unittest.TestCase):
         for kind in (303, 394, 0, False, -2):
             self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.BAD_TYPE)
         self.assertEqual(self.state, before)
+
+    def test_p8_metadata_only_tabs_are_empty_without_ignoring_items_or_bad_fields(self):
+        from hjyy.sync.live import restore_p8
+        restore_p8(self.state)
+        for kind, root in ((375, 'mentor_stuffs_data'), (3168, 'dragon_diamond_stuffs_data')):
+            with self.subTest(kind=kind):
+                before = deepcopy(self.state)
+                self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.OK)
+                self.assertEqual(self.state, before)
+                bag = self.state[root]
+                key = self.keys[0]
+                bag[key] = deepcopy(self.bag[key])
+                populated = deepcopy(self.state)
+                self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.BAD_TYPE)
+                self.assertEqual(self.state, populated)
+                del bag[key]
+                bag['capacity'] = 'invalid'
+                malformed = deepcopy(self.state)
+                self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.BAD_TYPE)
+                self.assertEqual(self.state, malformed)
+                bag['capacity'] = before[root]['capacity']
+                bag['unexpected'] = 0
+                self.assertEqual(stacks.compact(self.state, self.items, kind), stacks.BAD_TYPE)
+                del bag['unexpected']
