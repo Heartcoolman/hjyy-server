@@ -253,23 +253,9 @@ def use_multi(world, state, ids, counts):
     return {'No': selected[0][1]['no']}
 
 
-# TWArchive + BinTableReader, 63.1.1.79. These three sources are NOT in the
-# locked tables. Retain just the verified operands for this transaction.
-# shopping_cart_sales HD/bin_table/index126#62, 11 int keys, 7 columns:
-# sale_id -> (stuff_display, price, limit_num). No on/off dates, ori_price
-# or server_limit in these rows. daily_buy_main.py:159,245,252,261.
-_SALES = {
-    1: (507560, 60, 40), 2: (301002, 400, 5), 3: (3168001, 100, 25),
-    4: (311001, 100, 14), 5: (366003, 50, 50), 6: (3118022, 40, 60),
-    7: (357001, 80, 30), 8: (501003, 100, 25), 9: (209004, 50, 50),
-    10: (13151019, 5, 200), 11: (301180, 40, 60),
-}
-# shopping_cart_rebate HD/bin_table/index187#22, 6 int keys, 3 columns.
-# In descending yuanbao_cost order, first matching reward_yuanbao only.
-_REBATES = ((8000, 2400), (6000, 1200), (4000, 400), (2000, 100), (800, 40), (300, 15))
-# shopping_cart_conf HD/bin_table/index105#20, 1 int key, 12 columns.
-# daily_jifen=1386, gwc_num=1; info confirms the 05:00 refresh.
-CART_TOKEN = 1386
+# daily_buy_main.py:159,245,252,261 reads shopping_cart_sales and chooses
+# the greatest qualifying threshold from shopping_cart_rebate. The 05:00
+# reset and single batch limit are confirmed by shopping_cart_conf[1].info.
 CART_ID, CART_MONEY, CART_LIMIT = 121963, 121964, 121965
 CART_PRICE, CART_CONFIG, CART_USED = 121966, 121967, 121971
 
@@ -285,7 +271,7 @@ def refresh_cart(state, tw, now):
             cart['last_sales'] = cart['sale_map']
         cart['sale_map'] = {}
         cart['_refresh_ts'] = now
-        state['base'].get('festival_coins', {}).pop(CART_TOKEN, None)
+        state['base'].get('festival_coins', {}).pop(tw.get('shopping_cart_conf', 1)['daily_jifen'], None)
     return cart
 
 
@@ -297,19 +283,28 @@ def settle(world, state, selected, now):
     qualifying spend, debit free diamonds first as in services.mall._charge.
     """
     from . import mall
-    require(type(selected) is dict and 0 < len(selected) <= len(_SALES), CART_ID)
     tw, base = world.tw, state['base']
+    conf = tw.get('shopping_cart_conf', 1)
+    sales = tw.rows['shopping_cart_sales']
+    token = conf['daily_jifen']
+    require(conf['gwc_num'] == 1 and positive(token), CART_CONFIG)
+    require(type(selected) is dict and 0 < len(selected) <= len(sales), CART_ID)
     cart = refresh_cart(state, tw, now)
     require(not cart['sale_map'], CART_USED)
     gross, items = 0, {}
     for sale_id, count in selected.items():
-        require(type(sale_id) is int and sale_id in _SALES, CART_ID)
-        number, price, limit = _SALES[sale_id]
+        require(type(sale_id) is int and sale_id in sales, CART_ID)
+        row = sales[sale_id]
+        number, price, limit = row['stuff_display'], row['price'], row['limit_num']
+        require(positive(number) and positive(price) and positive(limit), CART_CONFIG)
         require(positive(count) and count <= limit, CART_LIMIT)
         gross += price * count
         items[number] = items.get(number, 0) + count
-    total = base.get('festival_coins', {}).get(CART_TOKEN, 0) + gross
-    cost = gross - next((rebate for threshold, rebate in _REBATES if total >= threshold), 0)
+    total = base.get('festival_coins', {}).get(token, 0) + gross
+    thresholds = tw.rows['shopping_cart_rebate'].values()
+    rebate = max((row for row in thresholds if total >= row['yuanbao_cost']),
+                 key=lambda row: row['yuanbao_cost'], default=None)
+    cost = gross - (rebate['reward_yuanbao'] if rebate else 0)
     require(positive(cost) and total <= mail.INT64_MAX, CART_PRICE)
     require(mall._available(base, 0) >= cost, CART_MONEY)
     try:
@@ -320,7 +315,7 @@ def settle(world, state, selected, now):
         raise Refused(CART_CONFIG) from None
     free, paid = base.get('free_diamond', 0), base.get('diamond', 0)
     mall._charge(base, 0, cost)
-    base.setdefault('festival_coins', {})[CART_TOKEN] = total
+    base.setdefault('festival_coins', {})[token] = total
     cart['sale_map'] = dict(selected)
     # Private checkpoint evidence only. Keep the protocol callback unchanged.
     return dict(sales=dict(selected), gross=gross, rebate=gross - cost,
