@@ -46,3 +46,12 @@
 - fast-3.jsonl 第二跳 119 毫秒上升 2.824 米、水平 2.009 米。jump402.json 为 wudang_jumpcrash02.anim 全 54 帧，333 到 366 毫秒上升 2.25 米，266 到 633 毫秒上升 10.81 米。只在该段上升时核对纵向额度，水平限速不变。4101 请求后有数个尾帧同时到达，改用结束时冻结的坐标和总额度，不随帧数增加，下降即停止。
 - 金陵城门台阶 stairs-before.jsonl：原地三跳后千斤坠落点下移约 0.30 米，末帧水平 0.246 米。仅已离地、确认千斤坠且接地的武当允许向下踏阶，限起点三维 0.5 米到达半径。仍需两次稳定采样，拒绝跨距、向上或未确认的阶差。
 - 离线安卓独立副本 verified。verified-play/protocol.jsonl 和 jump-final.png 记录跑步 401、402、403、0、4101、4102，空落地确认且未拉回。该次后续原地跳到台阶仍拉回一次。6b7623e 修复后同位置 steps-play/protocol.jsonl 与 stair-end.png 记录 305、306、307 后落到 -3.03179，零拒绝、纠正及超时。定向 stair-before.log 和 stair-after.log。
+
+## R5 羡鱼港两处屋顶（server-only draft）
+
+- 台服 63.1.1.79 的 spaces.s2040、s2041 两套表一致。event 134 和 60 分别启用 quest 32 和 34。轻功 navipoint 50、51 的 position、qinggong_coordinate 连到目标导航点 30、31，qinggong_choice 均为 2。trap 1 为踩点，trap 20 仍需点击「窥视」。
+- state_navigating.py:1389–1440 先发 start_local_move，再以 model.navigation_fly_graph、导航选择、qfly 和目标位置发 JumpDes。sync_main_player.py:49、65、123 另报副本实例、结束位置及地面状态。tw_sync_events[20] 为 FLAG_PLAYER_OTHER，只给旁观者发送服务端核对后的动作。
+- 手机 R5 protocol.jsonl 第 13078–13099 行是自动飞跃。拒绝包缺坐标。第 13108–13238 行手动起跳后穿过机关 1，收到落地 2178 及接地信号，在斜面移动后再次起跳 401 被拒，随后超时退回地面。
+- 本地校验只在本人当前羡鱼港实例和对应阶段启用。自动飞跃检查起点、目标、离地、中段、时长和末段，只落到表内导航点。手动飞跃保留气力和逐包移动校验，落到高处须有下降、落地、接地和两次稳定采样。经过第一机关后允许在屋脊附近再次付费起跳，仍保留原回退点。容差沿用机关半径、导航容差和移动突发距离，未还原碰撞网格。
+- sync_main_player.py:42–69 的缺场景占位为字符串 0，stop_local_move 默认 b=True。仅接受匹配的副本 ID。未见 JumpDes、未离地、缺中段、结束标志为假或过期都不提交位置。player_other/sync_jump.py:57 读取四字段播放动作。
+- 本机 Python 回放保留 R5 第一段真实已接收坐标，第二段按原高度与水平距离朝机关方向重建，另补一帧稳定高度。两种难度的本机 TCP 测试在机关 50 处准备角色，再按表内起终点构造中间采样，到 20 后按「窥视」进入 33。未做安卓或实体手机复验。

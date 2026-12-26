@@ -170,6 +170,8 @@ async def sync(session, name, args):
         return await _gesture(session, fields['data'][0], b'special_idle')
     if event == sync_event('Emotion'):
         return await _emotion(session, fields['data'][0])
+    if event == sync_event('JumpDes'):
+        return await _publish(session, event, fields['data'][0])
     if event not in (sync_event('ChangePos'), sync_event('Run'), sync_event('RunStop')):
         session.log('protocol', event='observer_sync_rejected', reason='unsupported_event', sync=event)
         return
@@ -263,6 +265,12 @@ async def _publish(session, event, payload):
         actor = player.actor
         if event == sync_event('ChangePos'):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
+        if event == sync_event('JumpDes'):
+            jump = player.air.scripted
+            payload = jump.arm(player, payload) if jump else None
+            if payload is None:
+                session.log('protocol', event='observer_sync_rejected', reason='jump_destination', sync=event)
+                return
         actor.sync(event, payload, owner=False)
 
 

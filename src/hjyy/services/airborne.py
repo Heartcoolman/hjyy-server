@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 import math
 
 from hjyy.storage.models import Character
+from . import xianyu_roof
 from .movement import ARRIVAL_RADIUS, MoveError, movement_delivery
 
 
@@ -113,6 +114,9 @@ class Airborne:
     _land_cue: bool = False
     _off_ground: bool = False
     _peak: float = 0.0
+    _roof: xianyu_roof.Route | None = None
+    _crossed_first: bool = False
+    scripted: xianyu_roof.ScriptedJump | None = None
 
     @property
     def active(self):
@@ -121,10 +125,17 @@ class Airborne:
     def can_relaunch(self, player, now):
         # The new START can precede the second stable height by one packet.
         # Never promote that single sample; keep the original rollback anchor.
-        return (self.active and self._land_cue and self._off_ground and self.on_land
-                and self._lifted and self._last_y is not None and now < self.deadline
-                and player.actor.body is self._flight
-                and _near_ground(self._ground.position, self._flight.position))
+        if not (self.active and self._land_cue and self._off_ground and self.on_land
+                and self._lifted and now < self.deadline and player.actor.body is self._flight):
+            return False
+        if self._last_y is not None and _near_ground(self._ground.position, self._flight.position):
+            return True
+        # R5: while crossing roof 1 the feet never produce two stationary
+        # heights. Only allow the paid continuation to roof 2 after descent.
+        return bool(self._crossed_first and self._roof and self._roof.valid(player)
+                    and self._peak - self._flight.position[1] > STABLE_HEIGHT
+                    and self._roof.near(self._flight.position, player.travel.limits.burst)
+                    and xianyu_roof.route(player, relaunch=True))
 
     def begin(self, player, now, *, relaunch=False):
         if not player.travel or player.pending or (self.active and not relaunch):
@@ -136,6 +147,9 @@ class Airborne:
             self._ground = player.actor.body
             self._flight = replace(self._ground)
             player.actor.body = self._flight
+        self.scripted = None
+        self._roof = xianyu_roof.route(player, relaunch=relaunch and self._crossed_first)
+        self._crossed_first = False
         self._fast_third = self._standing_arc = None
         self._drop_return = self._land_cue = self._off_ground = False
         self._peak = self._flight.position[1]
@@ -229,6 +243,10 @@ class Airborne:
         ground, pos = self._ground.position, self._flight.position
         if _near_ground(ground, pos) or self._lower_step(pos):
             return True
+        if (self._roof and self._land_cue and self._off_ground and self.on_land
+                and self._peak - pos[1] > STABLE_HEIGHT
+                and self._roof.near(pos) and self._roof.valid(player)):
+            return True
         # Higher terrain needs an observed ascent, descent at least as large
         # as the new step, independent ground contact and an explicit LAND.
         rise = pos[1] - ground[1]
@@ -245,6 +263,8 @@ class Airborne:
             self._fast_third.descending = True
         self._peak = max(self._peak, pos[1])
         self._off_ground |= not self.on_land
+        if self._roof and not self.on_land and self._roof.valid(player):
+            self._crossed_first |= self._roof.crossed_first(pos)
         if self._standing_arc:
             if pos[::2] == self._standing_arc.start[::2]:
                 self._standing_arc.record(pos[1], now)
@@ -276,6 +296,8 @@ class Airborne:
         self._ground.level = self._flight.level
         player.actor.body = self._ground
         self._ground = self._flight = None
+        self._roof = None
+        self._crossed_first = False
         self._standing_arc = None
         self._second = self._fast_third = None
         self._drop_return = False
@@ -286,6 +308,7 @@ class Airborne:
 
     def cancel(self, player, now):
         """Restore the original body before applying a successful teleport."""
+        self.scripted = None
         if not self.active or player.actor.body is not self._flight:
             return False
         self._restore(player, now)

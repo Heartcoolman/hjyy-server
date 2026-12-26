@@ -4,7 +4,7 @@ import math
 import time
 
 from hjyy.sync.schema import View
-from . import chapter, chapter_rules as rules
+from . import chapter, chapter_rules as rules, xianyu_roof
 from .movement import MoveError
 from .tables import position
 from .visits import ARRIVAL_TIMEOUT
@@ -168,13 +168,17 @@ async def recover_roof_locked(world, player, xyz, now):
 async def local_move(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
-    if not player or player.session is not session or not session.app.config.auto_chapter:
+    if not player or player.session is not session:
         return
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME':
             return
         now = time.monotonic()
         body = player.actor.body
+        if body.spaceno in xianyu_roof.SCENES:
+            return await xianyu_roof.local_locked(world, player, name == START, args, now)
+        if not session.app.config.auto_chapter:
+            return
         if name == START:
             player.roof = player.roof_retry = None
             key = _current(world, player)

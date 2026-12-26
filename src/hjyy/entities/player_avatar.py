@@ -110,6 +110,9 @@ async def move(session, msg):
                     raise MoveError('awaiting_position')
                 if player.pending and not info.dir.HasField('yaw'):
                     raise MoveError('arrival_direction')
+                if (player.air.scripted and info.pos.HasField('y')
+                        and player.air.scripted.sample(player, xyz, yaw, info.speed, now)):
+                    return
                 vertical_return = player.air.check(player, xyz, now)
                 if (player.roof and info.pos.HasField('y')
                         and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, now)):
@@ -123,6 +126,7 @@ async def move(session, msg):
         except MoveError as exc:
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None
+                player.air.scripted = None
             session.app.counters['rejected_moves'] += 1
             detail = {}
             if (str(exc) == 'distance_limit' and session.app.config.catalog_items
