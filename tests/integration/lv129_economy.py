@@ -182,7 +182,7 @@ class Economy(Loopback):
         for slot, code in ((1, 181222), (0, 0)):
             reply = await self.rpc(peer, 'numerical_plan_set_attr', 1, dict(plan, diamond_fangan_no=slot), back='rpc_numerical_plan_back')
             self.assertEqual(reply[1], code)
-        for lv, code in ((119, self.tw.get('bingqiku', 1)['unopen_level_text']), (120, zp.B_NO_HOME)):
+        for lv, code in ((119, self.tw.get('bingqiku', 1)['unopen_level_text']), (120, zp.B_CLOSED)):
             await self.level(role, lv)
             self.assertEqual((await self.rpc(peer, 'rpc_bqk_canwu', [], back='rpc_bqk_back'))[1], code)
         await self.restart()

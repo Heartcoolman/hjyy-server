@@ -262,7 +262,7 @@ class Frozen(Loopback):
         peer, role = await self.new_peer(0, level=129)
         forms = [(name, count, keys) for name, (_, shapes) in frozen.DECLARATIONS.items()
                  for count, keys in shapes]
-        self.assertEqual(len(forms), 660)
+        self.assertEqual(len(forms), 664)
         Random(631179).shuffle(forms)
         # The simulator normally absorbs rewards. Check that channel as well.
         peer.raw.notices.clear()
@@ -272,6 +272,7 @@ class Frozen(Loopback):
         saved = await self.scalar(query, role.session.char.id)
         for offset in range(0, len(forms), 32):
             expected = []
+            level_tips = set()
             for name, count, keys in forms[offset:offset + 32]:
                 args = [-1, 2**31, b''] * (count // 3 + 1)
                 args = args[:count]
@@ -279,6 +280,8 @@ class Frozen(Loopback):
                     await self.keyword_call(peer, name, *args, **dict.fromkeys(keys, -1))
                 else:
                     await peer.call(name, *args)
+                if frozen.DECLARATIONS[name][0] == frozen.CAP_CATEGORY:
+                    level_tips.add(len(expected))
                 if name in frozen._PARTY:
                     expected.append('rpc_xy_party_operation_callback')
                 elif name in frozen._FACE:
@@ -295,8 +298,11 @@ class Frozen(Loopback):
                     if name in ('rpc_estate_shop_get_all', 'rpc_homeworld_garbage_fetch_all_items'):
                         expected.append(name)
                     expected.append('rpc_notice_pop')
-            for reply in expected:
+            for i, reply in enumerate(expected):
                 values = await self.read_event(peer, reply)
+                if i in level_tips:
+                    self.assertEqual((reply, values), ('rpc_notice_pop', [112006, []]))
+                    continue
                 self.assertTrue(frozen.CLOSED in values or any(
                     isinstance(v, dict) and frozen.CLOSED in v.values() for v in values), (reply, values))
             self.assertEqual(self.snapshot(role), before)
@@ -311,7 +317,7 @@ class Frozen(Loopback):
                 if 'frozen_feature_rejected' in line]
         self.assertEqual([(r['rpc_name'], r['category_name']) for r in rows],
                          [(name, frozen.DECLARATIONS[name][0]) for name, _, _ in forms])
-        self.assertEqual(len({r['category_name'] for r in rows}), 6)
+        self.assertEqual(len({r['category_name'] for r in rows}), 7)
         self.assertEqual(await self.rpc(peer, 'rpc_life_equips_open_suit_fangan',
                                         back='rpc_life_equips_open_suit_fangan_back'), [0])
         self.assertEqual(self.snapshot(role)['life_equips_data']['life_equip_suit_open'], 1)

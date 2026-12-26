@@ -158,19 +158,62 @@ class Contracts(unittest.TestCase):
         self.assertFalse(svc.valid_weapon_point(tw, 1, 101, 2, 101204))
         ring = svc.weapon_ring({'base': {'level': 129, 'school': 1}}, tw, 101, 1)
         self.assertEqual(ring['points'][101101]['cost'], tw.get('bingqiku_points', 101101)['cost'])
-        self.assertTrue(ring['gate'])
+        self.assertEqual(ring['gate'], 0)
         self.assertFalse(ring['unlocked'])
 
     def test_only_confirmed_orb_scores_affect_the_matching_refine_slot(self):
         value = self.tw.get('dragon_diamond_refine', 1)['xilian_num']
         weapon = {'prob_list_new': {1: {0: 100}}}
-        self.assertEqual(svc.orb_attribute(weapon, 1, 0, value), value)
+        self.assertEqual(svc.orb_attribute(self.tw, weapon, 1, 0, value), value)
         weapon['prob_list'] = weapon.pop('prob_list_new')
-        self.assertEqual(svc.orb_attribute(weapon, 1, 0, value), value * 3 // 2)
-        self.assertEqual(svc.orb_attribute(weapon, 2, 0, value), value)
-        self.assertEqual(svc.orb_attribute(weapon, 1, 1, value), value)
+        self.assertEqual(svc.orb_attribute(self.tw, weapon, 1, 0, value), value * 3 // 2)
+        self.assertEqual(svc.orb_attribute(self.tw, weapon, 2, 0, value), value)
+        self.assertEqual(svc.orb_attribute(self.tw, weapon, 1, 1, value), value)
         weapon['prob_list'][1][0] = 1
-        self.assertEqual(svc.orb_attribute(weapon, 1, 0, value), value + 1)
+        self.assertEqual(svc.orb_attribute(self.tw, weapon, 1, 0, value), value + 1)
+
+    def test_limited_jade_promotion_boundaries_and_already_awarded_grades(self):
+        from hjyy.services import b1_equip_combat as b1
+        tw = self.tw
+        event = tw.get('shenbing_prob_up', 1)
+        start, end = (artifact._timestamp(event[k]) for k in ('up_start_time', 'up_end_time'))
+        for grade, step, cap in tw.get('zlz_prob_up', 1)['give_mode']:
+            bag = {'forge_send_extra_zlz': {}}
+            self.assertEqual(b1.orb_compose_bonus(tw, bag, start - 1, grade, step), 0)
+            self.assertFalse(bag['forge_send_extra_zlz'])
+            self.assertEqual(b1.orb_compose_bonus(tw, bag, start, grade, step - 1), 0)
+            self.assertEqual(b1.orb_compose_bonus(tw, bag, start, grade, 1), 1)
+            self.assertEqual(b1.orb_compose_bonus(tw, bag, end, grade, step * cap), cap - 1)
+            self.assertEqual(b1.orb_compose_bonus(tw, bag, end, grade, step), 0)
+            self.assertEqual(bag['forge_send_extra_zlz'][grade], step * cap)
+            self.assertEqual(b1.orb_compose_bonus(tw, {}, end + 1, grade, step), 0)
+
+    def test_active_orb_tier_excludes_unconfirmed_results_and_auto_sale_is_only_a_quote(self):
+        from hjyy.services import b1_equip_combat as b1
+        tw = self.tw
+        rule = tw.get('zlz_passive_skill', 1)
+        weapon = dict(dragon_diamonds_info={i: artifact._hole(i) for i in tw.rows['shenbing_hole_config']})
+        # Use real per-hole limits to reach the first grade exactly.
+        misc = tw.get('longshouyu_newsys_cuiling', 1)
+        slots = misc['zhuoling_num']
+        maximum = tw.get('longshouyu_newsys_baozhuxilian', 4)['max_percent']
+        full, left = divmod(rule['zhuoling_point'], slots * maximum)
+        self.assertEqual(left, 0)
+        weapon['prob_list_new'] = {k: dict.fromkeys(range(slots), maximum) for k in range(1, full+1)}
+        self.assertIsNone(b1.orb_passive(tw, weapon))
+        weapon['prob_list'] = weapon.pop('prob_list_new')
+        gem = artifact._diamond(tw, 1, 1, [4], 0, 0)
+        state = {'base': {'level': 109}, artifact.WORN: weapon, artifact.DIAMONDS: {'capacity': 1}}
+        key = artifact._instance(state, artifact.DIAMONDS, gem)
+        before = deepcopy(state)
+        details = b1.artifact_details(state, tw)
+        self.assertEqual(details['zhuoling']['skill'], rule['skill_no'])
+        self.assertTrue(details['jade'][key]['auto_sell'])
+        self.assertEqual(state, before)
+        self.assertEqual(artifact.bonuses(state, tw)['HP_MAX'],
+                         tw.get('buffs', f"{details['zhuoling']['buffs'][0]}_1")['HP_MAX'])
+        state[artifact.DIAMONDS][key]['refine_info'].append(1)
+        self.assertFalse(b1.artifact_details(state, tw)['jade'][key]['auto_sell'])
 
     def test_full_indices_preserve_real_rows(self):
         tw = self.tw
@@ -740,6 +783,25 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(r['No'], r['wrap_count'], r['bind']) for _, r in artifact.entries(gems)],
                          [(3168172, 2, 1)])
 
+    async def test_paid_inlay_requires_the_whole_jade_cost_and_survives_retry(self):
+        player = await self.player(level=109)
+        weapon = await self.build_weapon(player)
+        orb = await self.seed_artifact(player, 3168174)
+        cfg = self.tw.get('longshouyu_newsys_baozhuxilian', 4)
+        no, count = cfg['item_cost']
+        jade = await self.seed_artifact(player, no, count - 1)
+        name = 'rpc_dragon_diamond_zlz_inlay'
+        await self.artifact_call(player, name, orb, weapon, 1, code=artifact.LACK_MATERIAL)
+        await self.seed_artifact(player, no, 1)
+        await self.artifact_call(player, name, orb, weapon, 1)
+        state = self.state(player)
+        self.assertNotIn(orb, state[artifact.DIAMONDS])
+        self.assertNotIn(jade, state[artifact.DIAMONDS])
+        scores = state[artifact.BAG][weapon]['prob_list_new'][1]
+        self.assertEqual(len(scores), cfg['num'])
+        for value in scores.values():
+            self.assertTrue(any(low <= value <= high for low, high in cfg['zl_interval']))
+
     async def test_orbs_reject_mixing_and_full_output_bag_rolls_back(self):
         p = await self.player(level=109)
         first = await self.seed_artifact(p, 3168171, 4)
@@ -754,6 +816,10 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         p = await self.player(level=109)
         weapon = await self.build_weapon(p)
         orb = await self.seed_artifact(p, 3168171, 2)
+        jade, cost = self.tw.get('longshouyu_newsys_baozhuxilian', 1)['item_cost']
+        more, price = self.tw.get('longshouyu_newsys_baozhuxilian', 4)['item_cost']
+        self.assertEqual(jade, more)
+        await self.seed_artifact(p, jade, cost * 2 + price)
         inlay, remove, replace = ('rpc_dragon_diamond_zlz_' + k for k in ('inlay', 'remove', 'replace'))
         await self.artifact_call(p, inlay, orb, weapon, 2, code=150150)
         self.assertEqual(await self.artifact_call(p, inlay, orb, weapon, 1), {'hole_no': 1})
@@ -906,11 +972,13 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         p = await self.player(level=109)
         weapon = await self.build_weapon(p)
         orb = await self.seed_artifact(p, 3168172, 2)
+        jade = await self.seed_artifact(p, *self.tw.get('longshouyu_newsys_baozhuxilian', 2)['item_cost'])
         p.session.session_id = new_id().hex()
         p.session.frame_number = 1
         name = 'rpc_dragon_diamond_zlz_inlay'
         await self.artifact_call(p, name, orb, weapon, 1)
         first = self.state(p)
+        self.assertNotIn(jade, first[artifact.DIAMONDS])
         self.assertEqual(first[artifact.DIAMONDS][orb]['wrap_count'], 1)
         self.assertEqual(len(first[artifact.BAG][weapon]['prob_list_new'][1]), 2)
         await self.artifact_call(p, name, orb, weapon, 1)

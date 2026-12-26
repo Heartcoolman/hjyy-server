@@ -16,12 +16,15 @@ def _bag_fields(bag):
     """
     items = {}
     for key, value in bag.items():
-        if key == 'capacity':
+        if key in ('capacity', 'auto_recycle_stuffs'):
             continue
         entry = value.copy()
         entry.update(ID=key, index=entry['index'] - 1, wc=entry.pop('wrap_count'))
         items[key] = entry
-    return dict(capacity=bag['capacity'], count=len(items)) | items
+    fields = dict(capacity=bag['capacity'], count=len(items))
+    if 'auto_recycle_stuffs' in bag:
+        fields['auto_recycle_stuffs'] = bag['auto_recycle_stuffs'].copy()
+    return fields | items
 
 
 def outfit_fields(fields):

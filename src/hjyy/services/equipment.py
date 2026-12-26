@@ -120,9 +120,10 @@ def validate(state, tw):
             expected.update(equip_refine.saved_fields(item, tw, row))
             expected.update(equip_gems.saved_fields(item, tw, row, state))
             # Lazy: equip_rebuild imports equipment for its shared attribute helpers.
-            from . import equip_rebuild, p9_equip_deep
+            from . import b1_equip_combat, equip_rebuild, p9_equip_deep
             expected.update(equip_rebuild.saved_fields(item, tw, row))
             expected.update(p9_equip_deep.saved_fields(item, tw, row))
+            expected.update(b1_equip_combat.saved_fields(item, tw, row))
             # Equip.set_bind:185 leaves bind_type==1 gear unbound until a bound
             # source/material marks it; set_bind never unbinds a bound item.
             _require(type(item.get('bind')) is int and item['bind'] in (0, 1), 'invalid_bind')
@@ -140,6 +141,7 @@ def validate(state, tw):
                 _require(slot in range(bag['capacity']), 'invalid_slot')
                 expected['index'] = slot
             else:
+                _require(not item.get('is_piled'), 'piled_equipment')
                 _eligible(state['base'], row)
                 slot = row['subtype']
             _require(slot not in slots and item == expected, 'invalid_equipment')
@@ -154,6 +156,7 @@ def move(state, tw, key, *, remove):
         bag[key] = dict(worn.pop(key), index=index)
         return
     _require(key in bag and key != 'capacity', 'not_owned')
+    _require(not bag[key].get('is_piled'), 'piled_equipment')
     row = _template(tw, bag[key]['No'])
     _eligible(state['base'], row)
     previous = next((k for k, item in iter_items(worn)

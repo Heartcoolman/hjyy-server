@@ -297,6 +297,9 @@ class Live(OfflineTest):
         peer, role = await self.new_peer(0, level=129)
         groups = defaultdict(list)
         for name, (category, signatures) in frozen.DECLARATIONS.items():
+            # The four cap-only entries have their own hint, exercised by lv129_growth.
+            if category == frozen.CAP_CATEGORY:
+                continue
             if (0, ()) in signatures and name not in frozen._PARTY:
                 groups[category].append(name)
         rng = Random(631179)

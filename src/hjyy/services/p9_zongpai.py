@@ -656,8 +656,15 @@ def armory_access(state, tw, *, ring=1):
     return OK
 
 
-def armory_home(state, tw):
+def armory_home(state, tw, *, ring=1):
     """homeland_service.is_player_home_has_one_kind_gadget:3409, server data only."""
+    # SERVER_DRAFT_POLICY: while P13 disables housing, bypass only the
+    # facility check for the first ring. No home, points or money are granted.
+    from . import p13_frozen_fallback
+    if error := armory_access(state, tw, ring=ring):
+        return error
+    if p13_frozen_fallback.HOME_FROZEN and ring == 1:
+        return OK
     homes = state.get('homeworld', {}).get('public_home_info', {})
     if not homes:
         return B_NO_HOME
@@ -673,13 +680,13 @@ def armory_home(state, tw):
 def armory_request(state, tw, name, args):
     ring = args[2] if name in ('rpc_bqk_wujian', 'rpc_bqk_unlock_point',
                                'rpc_bqk_open_pinjian') else 1
-    if error := armory_access(state, tw, ring=ring):
+    if error := armory_home(state, tw, ring=ring):
         return error
-    if name == 'rpc_bqk_wujian':
-        return B_CLOSED
-    # P12 verifies the itemized ring and price rows. Household facility
-    # requirements still apply; do not promote a client claim to an unlock.
-    return armory_home(state, tw) or B_CLOSED
+    # Permission only. B1 charges the selected recipe before saving.
+    if name in ('rpc_bqk_unlock_jianpu', 'rpc_bqk_unlock_point'):
+        # An inspection-only snapshot has no payable inventory.
+        return OK if NORMAL_BAG in state else NO_STUFF
+    return B_CLOSED
 
 
 def point_attrs(tw, base, point_id):

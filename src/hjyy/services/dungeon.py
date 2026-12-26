@@ -507,6 +507,7 @@ class DungeonInstance:
     clear_time: int = 0
     summons: dict = field(default_factory=dict)
     last_summon_serial: int = 0
+    b1_encounters: dict = field(default_factory=dict)
 
 
 class DungeonManager:
@@ -1793,10 +1794,20 @@ class DungeonManager:
         """mail.apply_reward preflights *all* bags before publishing any stack."""
         if not reward.get('stuffs'):
             return b'dungeon_empty'
+        from . import b1_bag_daily
         try:
-            mail.apply_reward(self.world, state, reward)
+            if state.get(b1_bag_daily.LOCAL, {}).get('recycle'):
+                # Isolate the grant and its conversion together. A failed
+                # conversion sends only the original drop by mail.
+                from copy import deepcopy
+                trial = deepcopy(state)
+                mail.apply_reward(self.world, trial, reward)
+                b1_bag_daily.apply_recycle(trial, self.world.tw, state['normal_stuffs_data'])
+                state.update(trial)
+            else:
+                mail.apply_reward(self.world, state, reward)
             return b'dungeon_reward'
-        except (FieldError, mail.MailError):
+        except (FieldError, mail.MailError, b1_bag_daily.Refused):
             return b'dungeon_mail'
 
     async def _flush_reward_locked(self, player):

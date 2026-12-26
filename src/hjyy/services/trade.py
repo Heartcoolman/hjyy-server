@@ -259,7 +259,10 @@ def take_from_bag(state, tw, kind, stuff_id, count):
     if item['No'] not in tw.rows[kind.items] or item.get('bind'):
         raise Refused(kind.cannot_sell)
     if bag_kind == 'equip':
-        if item.get('refine_info') or item.get('refine_info_new'):
+        # text_msg[112532] explicitly excludes piled gear from sale or gifts.
+        if item.get('is_piled'):
+            raise Refused(kind.cannot_sell)
+        if item.get('refine_info') or item.get('refine_info_new') or item.get('refine_info_cand'):
             raise Refused(ERR_REFINED)
         if item.get('diamond_info'):
             raise Refused(kind.cannot_sell)

@@ -57,6 +57,8 @@ def _source(tw, state, raw_id, count):
     for root, table in ((equipment.BAG, 'equips'), (NORMAL_BAG, 'stuff_items')):
         item = state.get(root, {}).get(key)
         if item is not None:
+            if item.get('is_piled'):
+                raise _Refused(CANNOT_DECOMPOSE, item['No'])
             break
     else:
         raise _Refused(BAD_ID)

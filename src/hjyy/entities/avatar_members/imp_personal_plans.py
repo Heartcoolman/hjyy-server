@@ -4,6 +4,7 @@ from uuid import uuid4
 from hjyy.services import potential, secret_book
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.equipment import WORN
+from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -44,6 +45,7 @@ def _face_error(base, plans, slot, data):
 
 
 def _equipment_error(worn, plan):
+    worn = dict(iter_items(worn))
     if type(plan) is not dict or plan.keys() != worn.keys():
         return 181224
     for key, attrs in plan.items():

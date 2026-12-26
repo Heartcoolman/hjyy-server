@@ -7,6 +7,7 @@ maps to {}. Loading an old character must not materialize any of them.
 """
 from .avatar import KEEP, PRIVATE
 from .schema import Rule
+from .b1_equip_combat import META
 
 _FLAGS = PRIVATE | KEEP
 _INT = Rule(int, _FLAGS)
@@ -18,6 +19,7 @@ EQUIP_ITEM_CHILDREN = {
     'own_skills': Rule(dict, _FLAGS, keys=(int,), item=Rule(dict, _FLAGS, children=_SKILL)),
 }
 EQUIPS_DATA_CHILDREN = {
+    **META,
     'equip_teji_num_map': Rule(dict, PRIVATE, keys=(int,), item=Rule(int, PRIVATE)),
     'fumo_slots': Rule(dict, _FLAGS, keys=(int,), item=Rule(dict, _FLAGS, keys=(int,), item=_INT)),
 }

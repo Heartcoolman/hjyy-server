@@ -1,5 +1,6 @@
 """S1/S2, TW 63.1.1.79. Checkpoints and supplies are fixtures, actions are wire requests."""
 from dataclasses import replace
+import json
 
 from hjyy.entities.avatar_members import imp_p9_zongpai as zrpc
 from hjyy.protocol.rpc_index import calculate_rpc_index
@@ -277,16 +278,6 @@ class Growth(Loopback):
             self.assertEqual(state[tasks.DONE].keys() & {92124, 92125}, {target})
             self.assertTrue(self.active(role, 92126))
 
-    async def unsupported(self, peer, role, name, *args):
-        # Archived request with no active handler. Distinguish from an explicit error reply.
-        before = self.snapshot(role)
-        count = self.server.counters['unknown_rpc']
-        await peer.call(name, *args)
-        await peer.wait_for(lambda: self.server.counters['unknown_rpc'] == count + 1, desc=name)
-        self.assertTrue(any(kind == 'rpc' and subject.endswith('.' + str(calculate_rpc_index(name)))
-                            and reason == name for kind, subject, reason in self.server.gaps.counts))
-        self.assertEqual(self.snapshot(role), before)
-
     async def test_s2_normal_school_change_dragon_gem_and_book_boundaries(self):
         from hjyy.services import secret_book
         peer, role = await self.new_peer(0, level=129)
@@ -334,8 +325,20 @@ class Growth(Loopback):
         self.assertEqual({self.tw.get('stuff_items', no)['unlock_level'] for no in gem_rows}, {160})
         self.assertEqual(await self.rpc(peer, name, {303162: 1}, False, back=name + '_back'), [177026])
         self.assertEqual(self.snapshot(role), before)
-        # change_school_shop_secret.py:295 sends (l_book.ID, id_cur). B request, quote only.
-        await self.unsupported(peer, role, 'rpc_secret_book_swap_book_with_No', book, 320012)
+        # change_school_shop_secret.py:295 sends (l_book.ID, id_cur).
+        from hjyy.services.p12_growth_trade_gaps import school_books
+        target, scroll, cost = school_books(self.tw, 1, 3)[320001]
+        self.assertEqual(target, 320012)
+        previous = self.item_count(role, scroll)
+        swap = 'rpc_secret_book_swap_book_with_No'
+        self.assertEqual(await self.rpc(peer, swap, book, target, back='rpc_secret_book_operation_back'),
+                         [11, 0, {}])
+        self.assertEqual(self.item_count(role, scroll), previous - cost)
+        paid = self.snapshot(role)
+        self.assertEqual(paid[secret_book.BOOK_ROOT][book]['No'], target)
+        self.assertNotEqual((await self.rpc(peer, swap, book, target,
+                                            back='rpc_secret_book_operation_back'))[1], 0)
+        self.assertEqual(self.snapshot(role), paid)
         for suffix, args in (('prop', ()), ('skill', (True,))):
             event, = await self.rpc(peer, 'rpc_dragon_diamond_change_school_' + suffix,
                                     keys[0], *args, back='shenbing_do_event')
@@ -377,9 +380,19 @@ class Growth(Loopback):
             self.assertEqual(self.tw.get('gameplay_opening_rule', rule)['level'], level)
         # skill_create_handler:476, zhenfa_data_handle:937 (formation[1].item_no=3147001),
         # canbing_page_base:32 (goto_btn_config[4462]), equip_cuifeng:624.
-        for name, args in (('rpc_created_skill_by_seg', ([],)), ('rpc_formation_activate', (1,)),
-                           ('canbing_open_menu', ()), ('rpc_equip_cuifeng', (keys[0], False))):
-            await self.unsupported(peer, role, name, *args)
+        capped = (('rpc_created_skill_by_seg', ([],)), ('rpc_formation_activate', (1,)),
+                  ('canbing_open_menu', ()), ('rpc_equip_cuifeng', (keys[0], False)))
+        unknown = self.server.counters['unknown_rpc']
+        revision = role.actor.properties.revision
+        for name, args in capped:
+            self.assertEqual(await self.rpc(peer, name, *args, back='rpc_notice_pop'), [112006, []])
+            self.assertEqual(self.snapshot(role), before)
+            self.assertEqual(role.actor.properties.revision, revision)
+        self.assertEqual(self.server.counters['unknown_rpc'], unknown)
+        log = (self.config.runtime / 'logs/world.jsonl').read_text().splitlines()
+        rejects = [json.loads(line) for line in log if 'frozen_feature_rejected' in line]
+        self.assertEqual([(r['rpc_name'], r['reason']) for r in rejects],
+                         [(name, 'level_cap') for name, _ in capped])
         for name, args in (('rpc_renwuzhi_card_refine', (CARD_A, '3', 1)),
                            ('rpc_renwuzhi_card_refine_confirm', (CARD_A, '3'))):
             self.assertEqual(await self.rpc(peer, name, *args, back=name + '_back'), [cards.ERR_CARD_LEVEL[137]])

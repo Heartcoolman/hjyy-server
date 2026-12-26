@@ -467,7 +467,7 @@ class Combat:
             self.stop(player, now)
 
     async def begin(self, world, player, data, now):
-        from . import p9_guanshan, p9_zongpai, p11_battlefield as pvp, p11_dmj
+        from . import b1_skills_wuxue, p9_guanshan, p9_zongpai, p11_battlefield as pvp, p11_dmj
         # skill_helper.py:139-283, AvatarSkillBeginInfo.__slots__. Reported
         # transforms, effect numbers and timestamps never authorize state changes.
         if type(data) is not list or len(data) != 13:
@@ -527,6 +527,7 @@ class Combat:
             delta, training_buffs = p11_dmj.skill_effect(
                 tw, actor.body.spaceno, props.snapshot_root('dmj_s_skills', View.OWNER), school, main)
             first = dict(first, cd=max(0.0, first['cd'] + delta))
+        jump_payment = None
         roll = row.get('mode') == 'roll'
         locked = None
         panel = None
@@ -631,6 +632,16 @@ class Combat:
                 growth, attrs, skill = ctx.inputs(main, skills[main], growth)
             else:
                 attrs, skill = player_attrs(actor), skills[main]
+                growth = b1_skills_wuxue.intensified_damage(tw, skill, growth)
+                if no == main and main in tw.rows.get('skill_intensify', {}) and props.has_root('jump'):
+                    from . import qinggong
+                    # Jump:342–351. Only the first accepted cast pays. Ordinary
+                    # jumps, rolls, combo continuations and fair fights are separate.
+                    jump_payment = b1_skills_wuxue.fly_debit(
+                        tw, skill, attrs, props.snapshot_root('jump', View.OWNER), now,
+                        battle=self.in_battle, fast=bool(player.air.jump_state & qinggong.FAST))
+                    if jump_payment is None:
+                        return 'insufficient_jp'
             res_cost = _amount(row.get('SCHOOL_RES'))
             if res_cost and attrs.get('SCHOOL_RES', 0) < res_cost:
                 return 'insufficient_school_res'
@@ -658,7 +669,12 @@ class Combat:
             buffs.apply(additions, tw, buff_id, now, actor.body.spaceno,
                         level=buff_level, battle=in_battle)
 
+        if jump_payment is not None:
+            b1_skills_wuxue.apply_fly_self_buff(tw, skill, additions, now, actor.body.spaceno, in_battle)
+
         def debit(state):
+            if jump_payment is not None:
+                state['jump'].update(jump_payment)
             if cost:
                 state['attr']['MP'] -= cost
             if res_cost or res_gain:
@@ -673,7 +689,7 @@ class Combat:
             receipt = None
         else:
             receipt = await self.commit(world, player, effects=additions,
-                                        edit=debit if (cost or res_cost or res_gain) else None)
+                                        edit=debit if (cost or res_cost or res_gain or jump_payment is not None) else None)
         if roll:
             self.stop(player, now)
             self.common_end, self.common_id = 0, None
@@ -684,6 +700,8 @@ class Combat:
         self.combo, self.last_tid = row.get('combo'), tid
         self.combo_until = 0
         if not roll:
+            if not ctx:
+                b1_skills_wuxue.note_cast(player, no, now)
             if same_ids:
                 self.same_cd[main] = same_ids
             if release_count > 1:

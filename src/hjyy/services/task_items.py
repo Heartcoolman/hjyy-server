@@ -12,8 +12,9 @@ NORMAL_BAG = 'normal_stuffs_data'
 
 
 def item_entries(bag):
-    """Skip capacity and the derived count present only in a client snapshot."""
-    return ((key, value) for key, value in bag.items() if key not in ('capacity', 'count'))
+    """Skip named bag properties, including the owner-only recycle preferences."""
+    return ((key, value) for key, value in bag.items()
+            if key not in ('capacity', 'count', 'auto_recycle_stuffs'))
 
 
 @dataclass(frozen=True, slots=True)

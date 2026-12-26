@@ -74,6 +74,11 @@ def _messages(name, code, data):
         action = _SHARED[name][1]
         extra = {'No': data['No']} if action == 4 and 'No' in data else {}
         messages = [('rpc_stuff_operation_back', action, code, extra)]
+        if not code and data.get('special_stuffs'):
+            # LongshouyuService:400 and lsy_zlz_huoqu:358 consume actual stack deltas.
+            messages.append(('rpc_reward_recieve', dict(
+                reason='decompose dragon diamond',
+                reward=dict(stuffs=[], tokens=[], special_stuffs=data['special_stuffs']))))
         if not code and data.get('stuffs'):
             messages.append(('rpc_clear_equip_by_decompose_back', 0, {'stuffs': data['stuffs']}))
         return messages

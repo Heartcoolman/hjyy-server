@@ -802,18 +802,15 @@ def dragon_change(state, tw, args, now):
     return {}
 
 
-# stuff_items[3168171..3168174] descriptions give one/two/four/eight
-# affected entries respectively. Only exact grades and item numbers below.
-_ORBS = {1: (3168171, 1), 2: (3168172, 2), 3: (3168173, 4), 4: (3168174, 8)}
-
-
 def _orb(state, tw, raw, now):
     key = _id(raw, 304066)
     item = state[artifact.DIAMONDS].get(key)
     require(item and item.get('ts_sale_lock', 0) <= now and
             len(tuple(artifact._owners(state, key))) == 1, 304066)
     level = tw.get('stuff_items', item['No']).get('zlz_level')
-    require(level in _ORBS and _ORBS[level][0] == item['No'], 304066)
+    from . import b1_equip_combat as b1
+    require(positive(level) and level in tw.rows['longshouyu_newsys_chaijie']
+            and b1.orb_number(tw, level) == item['No'], 304066)
     return key, item, level
 
 
@@ -830,49 +827,25 @@ def compose_orbs(state, tw, selection, now):
     """lsy_zlz_chongzhu:410,617–627,727–731,808–816 and text_msg 304064,304075.
 
     Three equal-level slots, possibly from the same stack, then operation
-    count. SERVER_DRAFT_POLICY: issue exactly the next verified grade as
-    the local outcome. No invented probabilities, extra drops or event rolls.
+    count. SERVER_DRAFT_POLICY: issue the next verified grade. Only
+    text_msg[304080] can add bonus copies during the promotion.
     """
     artifact._gate(state, tw)
     require(type(selection) is list and len(selection) == 4 and positive(selection[3]), INVALID)
     inputs = [_orb(state, tw, raw, now) for raw in selection[:3]]
     count, level = selection[3], inputs[0][2]
-    require(all(n == level for _, _, n in inputs) and level + 1 in _ORBS, 304042)
-    result = _ORBS[level + 1][0]
-    require(tw.get('stuff_items', result).get('zlz_level') == level + 1, artifact.SYS_D)
+    from . import b1_equip_combat as b1
+    require(all(n == level for _, _, n in inputs)
+            and level + 1 in tw.rows['longshouyu_newsys_chaijie'], 304042)
+    result = b1.orb_number(tw, level + 1)
     bind = int(any(item.get('bind') for _, item, _ in inputs))
     amounts = Counter()
     for key, _, _ in inputs:
         amounts[key] += count
     _remove_orbs(state, amounts)
+    count += b1.orb_compose_bonus(tw, state[artifact.DIAMONDS], now, level + 1, count)
     artifact.grant(state, tw, result, count, bind=bind)
     return dict(res_diamonds={level + 1: count}, bind=bind)
-
-
-def _orb_scores(weapon, hole, level, rng):
-    """avatar/stuffs:2013–2052. text_msg[304057,304059,304088] gives
-    entry bounds 1..100 and the fourth grade 349-miss / 650 guarantee.
-
-    SERVER_DRAFT_POLICY: without the excluded per-tier distributions use
-    the documented minimum score for ordinary rows, never a guessed weight.
-    Shuffle affected slots. The guarantee uses the actual remaining-score
-    lower bound in ShenbingStuff.set_prob_list_new:2032–2034.
-    """
-    indices = list(range(_ORBS[4][1]))
-    rng.shuffle(indices)
-    count = _ORBS[level][1]
-    missed = weapon.setdefault('baodi_times', {})
-    protected = level == 4 and missed.get(hole, 0) >= 349
-    remaining = 650 if protected else 0
-    scores = {}
-    for idx, key in enumerate(indices[:count]):
-        low = max(1, remaining - 100 * (count - idx - 1))
-        value = rng.randint(low, 100) if protected else low
-        scores[key] = value
-        remaining -= value
-    if level == 4:
-        missed[hole] = 0 if sum(scores.values()) >= 650 else missed.get(hole, 0) + 1
-    return scores
 
 
 def orb_socket(state, tw, action, args, now, rng=artifact.RANDOM):
@@ -890,8 +863,12 @@ def orb_socket(state, tw, action, args, now, rng=artifact.RANDOM):
     items = weapon.setdefault('baozhu_no_new', {})
     if action == 'inlay':
         key, item, level = _orb(state, tw, args[0], now)
+        from . import b1_equip_combat as b1
+        # artifact_zlz_inlay:516–540 checks the displayed jade cost before submitting.
+        stone, count = tw.get('longshouyu_newsys_baozhuxilian', level)['item_cost']
+        artifact._consume(state, tw, stone, count, artifact.LACK_MATERIAL)
         _remove_orbs(state, {key: 1})
-        pending[slot] = _orb_scores(weapon, slot, level, rng)
+        pending[slot] = b1.orb_scores(tw, weapon, slot, level, rng)
         items[slot] = item['No']
     else:
         require(action in ('replace', 'remove') and pending.get(slot) and items.get(slot), 304066)
@@ -902,7 +879,7 @@ def orb_socket(state, tw, action, args, now, rng=artifact.RANDOM):
     return {'hole_no': slot}
 
 
-def orb_attribute(worn, kind, index, value):
+def orb_attribute(tw, worn, kind, index, value):
     """avatar/stuffs.ShenbingStuff.update_attrs:2155–2164 and text_msg
     304059: index starts at zero. 100 points add 50% of the original
     attribute, rounded up. Only applied rows in the matching hole count.
@@ -910,7 +887,8 @@ def orb_attribute(worn, kind, index, value):
     score = worn.get('prob_list', {}).get(kind, {}).get(index, 0)
     if type(score) is not int or not 1 <= score <= 100:
         return value
-    return (value * (200 + score) + 199) // 200
+    scale = Decimal(str(tw.get('longshouyu_newsys_cuiling', 1)['debuff']))
+    return math.ceil(value * (1 + score * scale / 100))
 
 
 def valid_weapon_point(tw, school, book, ring, point):
@@ -943,7 +921,7 @@ def weapon_ring(state, tw, book, ring):
             require(node['weapon_id'] == book and node['c_names'] == ring, INVALID)
             result[point] = dict(cost=node.get('cost', ()), type=node['point_type'],
                                  unlocked=bool(current.get(point, {}).get('unlocked')))
-    return dict(points=result, gate=p9_zongpai.armory_home(state, tw),
+    return dict(points=result, gate=p9_zongpai.armory_home(state, tw, ring=ring),
                 unlocked=bool(equipped.get('unlocked')))
 
 
