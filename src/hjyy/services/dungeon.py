@@ -2260,7 +2260,11 @@ class DungeonManager:
         inst = self.instance_for_player(player)
         if inst is None or inst.destroyed:
             return None
-        result = {actor.guid: actor for actor in inst.monsters.values() if not actor.body.retired}
+        owners = inst.flow.room_owners if inst.flow is not None else {}
+        pid = player.session.entity.wire_id
+        result = {actor.guid: actor for actor in inst.monsters.values()
+                  if not actor.body.retired and (owners.get(actor.guid, pid) == pid
+                                                 or owners.get(actor.guid) in inst.departed)}
         for other in self.world.players.values():
             if (other is not player and not other.pending
                     and self._in_copy(inst, other)

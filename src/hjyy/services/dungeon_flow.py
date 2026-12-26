@@ -81,7 +81,6 @@ _CONTROL = frozenset({START, WAIT_KILL, RELEASE, TRAP_CHECK, TRIGGER_TRAP, MONST
 # subspace_options[1] binds rooms 1..5 to s2051..s2055. Each room's monster
 # placements 1..5 reference the same template. All 5 templates are in monsters.
 _HOUSE_FREE, _HOUSE_OCCUPIED, _HOUSE_FINISHED = 1, 2, 4
-_ROOM_TEMPLATE = {1: 18038, 2: 18039, 3: 18040, 4: 18041, 5: 18042}
 
 _NETWORK = (ConnectionError, OSError, TimeoutError, MoveError, ValueError)
 
@@ -162,6 +161,10 @@ class DungeonFlow:
         self.monster_deadlines = {}
         self.room_members = {}
         self.room_targets = {}
+        self.room_options = {}
+        self.room_roster = set()
+        self.room_owners = {}
+        self.room_exits = {}
         self.deleted_traps = set()
         self.active_walls = {sid for sid, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
         self.boss_walls = set()
@@ -202,6 +205,8 @@ class DungeonFlow:
         )
         if scene_info.get('is_progress_save'):
             flow.save_points = rows.get(f'spaces.s{inst.spaceno}.save_point', {})
+        if inst.spaceno in (2050, 2060, 2070):
+            flow.room_options = rows['subspace_options'][1]
         return flow
 
     def _location(self, inst, index):
@@ -383,8 +388,11 @@ class DungeonFlow:
     def _emit_targets(self, world, inst, *, force=False):
         progress = {}
         if self.gameplay_checks:
-            for room, targets in self.room_targets.items():
-                progress[_ROOM_TEMPLATE[room]] = [len(targets & self.killed), len(targets)]
+            for targets in self.room_targets.values():
+                for serial in targets:
+                    entry = progress.setdefault(inst.by_serial[serial].template, [0, 0])
+                    entry[0] += int(serial in self.killed)
+                    entry[1] += 1
         for serial in sorted(self.armed):
             row = self.armed[serial]
             detected = row.get('monsters_id_detected') or ()
@@ -591,6 +599,7 @@ class DungeonFlow:
                         self._gap(world, f'spaces.s{self.scene}.navipoint.{revive}', 'invalid_revive_point')
         elif kind == OPEN_GAMEPLAY:
             gameplay = row.get('open_gameplay_id')
+            self.room_roster.update(inst.members_in_space)
             self.gameplay_open.add(gameplay)
             self._push('rpc', 'rpc_instance_yesu_wanfa_init')
         elif kind == OVER:
@@ -724,53 +733,70 @@ class DungeonFlow:
     def room_status(self):
         """TW SubspaceSelectOptions.refresh_rooms and RoomItem.set expect [status, pids]."""
         result = {}
-        for room in _ROOM_TEMPLATE:
+        for room, _ in enumerate(self.room_options.get('gefangjian_guaiwusiwang', ()), 1):
             targets = self.room_targets.get(room)
             if not targets:
                 result[room] = [_HOUSE_FREE, []]
             else:
-                status = _HOUSE_FINISHED if targets <= self.killed else _HOUSE_OCCUPIED
+                status = _HOUSE_FINISHED if room in self.room_exits else _HOUSE_OCCUPIED
                 result[room] = [status, [self.room_members[room]]]
         return result
 
     def select_room(self, world, inst, pid, room, now):
         """Resolve a room from real parent events 20..24, never from client kill counts.
 
-        SERVER_DRAFT_POLICY: simulate the selected side rooms as private waves
-        near the parent quest NPC. No unexported child-space geometry is used.
-        Each occupied room needs all five deaths. Selection is immutable on re-entry.
+        SERVER_DRAFT_POLICY: keep the parent map loaded. Translate the child
+        placements relative to its actual entrance onto the parent quest NPC.
+        Keep rooms private and never put a child NPC into the parent namespace.
         """
-        if (self.scene not in (2050, 2060, 2070) or 1 not in self.gameplay_open
+        config = self.room_options
+        if (not config or 1 not in self.gameplay_open
                 or 1 in self.gameplay_done or pid not in inst.members_in_space
-                or type(room) is not int or room not in _ROOM_TEMPLATE):
+                or type(room) is not int or room not in self.room_status()):
             return False
         if room in self.room_members:
             return self.room_members[room] == pid
         if pid in self.room_members.values():
             return False
-        wait = next((row for row in self.events.values()
-                     if row.get('No') == WAIT_KILL and row.get('effective_scene') == (room,)), None)
+        child = config[f'room{room}_no']
+        sources = world.tw.rows[f'spaces.s{child}.monster']
+        entrance = world.tw.get('scene_info', child)['entrance']
+        wait_id = config['gefangjian_guaiwusiwang'][room - 1]
+        exit_id = config['wanfa_jieshu_jianting_event'][room - 1]
+        wait, finish = self.events.get(wait_id, {}), self.events.get(exit_id, {})
+        detected = wait.get('monsters_id_detected', ())
         # 2070.quest[3] has duiying_npc_id, without the optional yesu_choose_room flag.
         quest = self.quests.get(3, {})  # set by 2070.event[10], 2050/2060.event[11]
         npc = self.npcs.get(quest.get('duiying_npc_id'))
-        if (not wait or not npc or not wait.get('number_killed')
-                or wait['number_killed'] != len(wait.get('monsters_id_detected', ()))):
+        if (not npc or wait.get('No') != WAIT_KILL or wait.get('effective_scene') != (room,)
+                or not detected or wait.get('number_killed') != len(set(detected))
+                or set(detected) != {n for n, row in sources.items() if row.get('is_loaded')}
+                or wait.get('next_event') != (exit_id,) or finish.get('No') != NPC_PUT
+                or finish.get('effective_scene') != (room,) or not finish.get('npc_put')
+                or any(n not in world.tw.rows[f'spaces.s{child}.npc'] for n in finish['npc_put'])):
             return False
         from .dungeon import dungeon_point
         first = max((*self.monsters, *inst.by_serial), default=0)
         actors = {}
-        for offset in wait['monsters_id_detected']:
+        for offset in detected:
             serial = first + offset
-            point = dungeon_point(world.tw, self.scene, serial, _ROOM_TEMPLATE[room],
-                                  self.monster_level, placement=npc)
+            source = sources[offset]
+            xyz = tuple(origin + x - start for origin, x, start in
+                        zip(npc['position'], source['position'], entrance))
+            point = dungeon_point(world.tw, self.scene, serial, source['monster_no'],
+                                  self.monster_level, placement=dict(source, position=xyz))
             actors[serial] = point.create(world.app)
+        self.room_roster.update(inst.members_in_space)
+        self.room_owners.update((actor.guid, pid) for actor in actors.values())
         self.room_members[room] = pid
         self.room_targets[room] = set(actors)
+        self.fired.add(wait_id)
+        self.fired_order.append(wait_id)
         inst.by_serial.update(actors)
         inst.monsters.update((actor.guid, actor) for actor in actors.values())
         self.released.update(actors)
         if len(self.room_members) == 1:
-            self._schedule(19, now)  # subspace_options[1].yesu_juqing_event
+            self._schedule(config['yesu_juqing_event'], now)
         self._emit_targets(world, inst, force=True)
         self.pump(world, inst, now)
         return True
@@ -802,9 +828,20 @@ class DungeonFlow:
             # subspace_select_dialog.on_click_room:221 tells the player to
             # wait for the other players' choices. A fast kill in one room
             # must not finish a teammate's unselected room.
-            if not inst.members_in_space.issubset(self.room_members.values()):
-                continue
-            if not all(targets <= self.killed for targets in self.room_targets.values()):
+            self.room_roster.update(inst.members_in_space)
+            for room, targets in self.room_targets.items():
+                if room in self.room_exits or not targets <= self.killed:
+                    continue
+                child = self.room_options[f'room{room}_no']
+                event_id = self.room_options['wanfa_jieshu_jianting_event'][room - 1]
+                npcs = world.tw.rows[f'spaces.s{child}.npc']
+                self.room_exits[room] = tuple(npcs[n] for n in self.events[event_id]['npc_put'])
+                self.fired.add(event_id)
+                self.fired_order.append(event_id)
+            # A disconnect cannot clear an unchosen room. An explicit exit
+            # releases the slot, but leaves spawned enemies for the party.
+            if (not (self.room_roster - inst.departed).issubset(self.room_members.values())
+                    or self.room_targets.keys() != self.room_exits.keys()):
                 continue
             self.gameplay_done.add(gameplay)
             del self.gameplay_checks[number]

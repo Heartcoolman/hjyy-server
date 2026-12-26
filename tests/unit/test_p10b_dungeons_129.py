@@ -189,6 +189,39 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
         self.manager._build_monsters(inst)
         return inst
 
+    def test_rooms_use_all_five_real_death_sets_and_hold_disconnected_slots(self):
+        inst = self.build(2050)
+        flow = inst.flow
+        members = (b'one', b'two', b'three', b'four', b'five')
+        inst.members_in_space.update(members)
+        flow.trigger_trap(self.world, inst, 1, now=0.)
+        flow.pump(self.world, inst, 0.)
+        flow.pump(self.world, inst, 5.)
+        boss = inst.boss_actors[18027]
+        boss.body.died = 5.
+        flow.record_kill(self.world, inst, boss)
+        flow.pump(self.world, inst, 6.)
+        self.assertTrue(flow.gameplay_checks)
+        inst.members_in_space.discard(members[-1])
+        opts = self.tw.get('subspace_options', 1)
+        for index, pid in enumerate(members, 1):
+            if index == 5:
+                self.assertFalse(flow.gameplay_done)
+                inst.members_in_space.add(pid)
+            self.assertTrue(flow.select_room(self.world, inst, pid, index, 7. + index))
+            scene = opts[f'room{index}_no']
+            for k, serial in enumerate(sorted(flow.room_targets[index]), 1):
+                actor = inst.by_serial[serial]
+                self.assertEqual(actor.template, self.tw.get(f'spaces.s{scene}.monster', k)['monster_no'])
+                actor.body.died = 7. + index
+                self.assertTrue(flow.record_kill(self.world, inst, actor))
+                self.assertFalse(flow.record_kill(self.world, inst, actor))
+            flow.pump(self.world, inst, 7. + index)
+            self.assertEqual(flow.room_status()[index], [4, [pid]])
+            self.assertEqual(flow.room_exits[index], (self.tw.get(f'spaces.s{scene}.npc', 1),))
+        self.assertEqual(flow.gameplay_done, {1})
+        self.assertTrue(set(range(20, 30)) <= flow.fired)
+
     async def clear(self, scene):
         inst = self.build(scene)
         flow = inst.flow
@@ -645,6 +678,13 @@ class RaidSockets(OfflineTest):
         self.assertEqual((await choose(first, 1, True))[1], [2, [self.ids[0]]])
         room_one = set(flow.room_targets[1])
         self.assertEqual(len(room_one), 5)
+        mobs = [inst.by_serial[n] for n in sorted(room_one)]
+        self.assertEqual([mob.template for mob in mobs],
+                         [v['monster_no'] for v in self.world.tw.rows['spaces.s2051.monster'].values()])
+        self.assertEqual(len({tuple(mob.body.position) for mob in mobs}), len(mobs))
+        for mob in mobs:
+            self.assertIn(mob.guid, self.world.dungeons.candidates_for(self.players[0]))
+            self.assertNotIn(mob.guid, self.world.dungeons.candidates_for(self.players[1]))
         await choose(first, 1, True)
         self.assertEqual(flow.room_targets[1], room_one)
         await choose(first, 2, False)
@@ -653,6 +693,9 @@ class RaidSockets(OfflineTest):
             self.kill(inst.by_serial[serial])
         await self.step()
         self.assertNotIn(2, flow.created_traps)  # second player has not chosen
+        self.assertEqual(flow.room_exits[1][0]['npc_no'], 407018)
+        self.assertTrue({20, 25} <= flow.fired)
+        self.assertNotIn(26, flow.fired)
         status = await choose(second, 2, True)
         self.assertEqual(status[1], [4, [self.ids[0]]])
         self.assertEqual(status[2], [2, [self.ids[1]]])
@@ -665,6 +708,9 @@ class RaidSockets(OfflineTest):
         self.kill(inst.by_serial[room_two[-1]])
         await self.step()
         self.assertEqual(flow.gameplay_done, {1})
+        self.assertEqual(set(flow.room_exits), {1, 2})
+        self.assertTrue({21, 26} <= flow.fired)
+        self.assertFalse({22, 23, 24, 27, 28, 29} & flow.fired)
         self.assertEqual(flow.quest, 5)
         self.assertIn(2, flow.created_traps)
         for peer in self.peers:
