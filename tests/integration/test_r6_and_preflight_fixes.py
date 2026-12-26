@@ -18,7 +18,7 @@ class R6(PanelChecks, RoutingChecks, Loopback):
         # Locked sample rows from test_r4_item_routing plus the TW 3154 tab.
         stacks = (3118001, 3140001, 3130001, 390001, 3112001, 3129001, 301186, 3191001, 392001,
                   321043, 303001, 301705, 400211, 301401, 384001, 3171046, 3147001,
-                  3113001, 341077, 3158900, 375001, 3167001, 3168001, 3154004)
+                  3113001, 341077, 3158900, 375001, 3167001, 3168001, 3154004, 3190998)
         expected = {item_routing.destination(self.tw, n): n for n in stacks}
         self.assertEqual(set(expected), set(item_routing.GRANT_BAGS))
         self.assertEqual(len(expected), len(stacks))

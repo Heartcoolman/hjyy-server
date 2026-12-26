@@ -12,7 +12,7 @@ _SECRET = 'secret_book_stuffs_data'
 # Nested skill objects, rolled artifacts and combat-only items have no
 # generic stack schema. Never turn them into ordinary inventory on grant.
 _NON_STACK = {389: 'created_skill_seg_bag', 394: 'skills.self_created_skills',
-              301616: 'scs_view_stuffs_data', 3190: 'canbing_stuffs_data',
+              301616: 'scs_view_stuffs_data',
               3192: 'mold_stuffs_data', 3181: 'bw_battle_stuffs_data',
               3100: 'skill_stuffs_data'}
 _ROUTES = {

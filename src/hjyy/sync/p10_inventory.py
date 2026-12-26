@@ -93,6 +93,10 @@ _PAGE = _Container(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE, item
 # only store unmodified stacks. No pet, housing or other feature is enabled.
 STAR_BAG = 'renwuzhi_stuffs_data'
 STACK_TABS = {
+    # avatar/__init__:501, stuffs:1415-1416,1966-1978. CanBingStuff is a
+    # plain stack, distinct from CanBingCard:1436. fuben_shops_items[294]
+    # grants bound 3190998 here, with capacity from stuff_config[34].
+    3190: ('canbing_stuffs_data', 34),
     3154: (STAR_BAG, 25), 3118: ('saodang_fuben_stuffs_data', 38),
     3140: ('npc_token_stuffs_data', 21), 3130: ('hj_stuffs_data', 20),
     390: ('dzp_stuffs_data', 22), 3112: ('cantie_stuffs_data', 16),

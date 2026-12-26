@@ -113,6 +113,7 @@ def query(props, tw, now):
         self.assertEqual(sum(report['boards'].values()), len(self.tw.rows['rank_name_to_config']))
         self.assertEqual(report['boards']['local_closed'] + report['boards']['local_ranked'], 242)
         self.assertEqual(report['routes']['renwuzhi_stuffs_data'], 29)
+        self.assertEqual(report['routes']['canbing_stuffs_data'], 88)
         self.assertTrue(set(item_routing.GRANT_BAGS) <= CATALOG.children.keys())
 
 
