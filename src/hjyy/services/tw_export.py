@@ -108,6 +108,9 @@ P10_P11_ENTRANCES = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-p11-entrances'
 P11_LOCAL_PLAY = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-play'
 P11_FORCE_VAULT = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-force-vault'
 P11_LOCAL_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-pyc'
+P12_FESTIVAL = ROOT / 'runtime/HJYY-Dev/tw-typed-p12-festival'
+P12_CORE_GAPS = ROOT / 'runtime/HJYY-Dev/tw-typed-p12-core-gaps'
+P12_CORE_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p12-core-pyc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -151,7 +154,7 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P9_CORE_DEPENDENCIES: 16, P9_CORE_PYC: 2, P10_CORE_DEPENDENCIES: 24,
                P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
                P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2,
-               P9_WORLD_BUTTONS: 1}
+               P9_WORLD_BUTTONS: 1, P12_FESTIVAL: 42, P12_CORE_GAPS: 52, P12_CORE_PYC: 4}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -163,13 +166,17 @@ INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQ
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
-               P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple')}
+               P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple'),
+               P12_CORE_PYC: ('int', 'str')}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in
                     ('fair_lunjian_equip', 'fair_lunjian_diamond')}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
-                  (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table'}
+                  (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table',
+                  (P12_CORE_PYC, 'main_task_chains'): 'pyc_static:dict_data',
+                  (P12_CORE_PYC, 'rewards_switch_index'): 'pyc_static:module_vars',
+                  (P12_CORE_PYC, 'world_common_new_status_state'): 'pyc_static:dict_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-zA-Z0-9_]*(?:\.[a-z][a-zA-Z0-9_]*)*')
@@ -331,7 +338,7 @@ def _checked(entry):
 # Retain the immutable bodies of one complete generation across local
 # sessions. Entry still includes file stamps and digests. A reload cannot
 # reuse a modified row, even if the relative file path did not change.
-_cached = lru_cache(maxsize=1600)(_checked)
+_cached = lru_cache(maxsize=sum(GROUP_SIZES.values()) + 95)(_checked)
 
 
 def catalog_files(root=EXPORT, *, extra=None, m2=False):
