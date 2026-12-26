@@ -75,6 +75,9 @@ def _owners(state, key):
     for bag in (*SOURCES, TASK, equipment.WORN, TEMP):
         if key in state.get(bag, {}):
             yield bag
+    for _, stored in entries(state.get(TEMP, {})):
+        if key in stored.get(artifact.BAG, {}).get('dragon_diamonds', {}):
+            yield artifact.WORN
     for i, page in enumerate(state.get(BANK, ())):
         if key in page:
             yield i
@@ -99,8 +102,9 @@ def _insert(tw, bag, key, origin, raw, *, storing):
     row = _template(tw, origin, number)
     count, limit = raw.get('wrap_count', 1), row.get('wraplimit', 1)
     require(positive(count) and count <= limit, BANK_ITEM)
-    used, held, targets = set(), 0, []
+    used, held, targets, occupied = set(), 0, [], 0
     for _, slot in entries(bag):
+        occupied += 1
         used.add(slot['index'])
         source, item = detail(slot) if storing else (origin, slot)
         if source != origin or item['No'] != number:
@@ -118,6 +122,8 @@ def _insert(tw, bag, key, origin, raw, *, storing):
         count -= moved
         if not count:
             return
+    # Old out-of-range or duplicate indices do not create additional slots.
+    require(occupied < bag['capacity'], error)
     first = 0 if storing or origin == equipment.BAG else 1
     index = next((i for i in range(first, first + bag['capacity']) if i not in used), None)
     require(index is not None, error)
@@ -347,7 +353,7 @@ def _overflow_item(state, tw, encoded, amount, now):
             or row.get('carry_max_num') and
             amount + sum(item.get('wrap_count', 1) for item in held) > row['carry_max_num']):
         raise FieldError((source,), 'over_limit')
-    free = (bag['capacity'] - len(stacks_here)) * size
+    free = max(0, bag['capacity'] - len(stacks_here)) * size
     identity = stacks._identity(dict(No=no, bind=bind))
     if size > 1:
         free += sum(size - item['wrap_count'] for item in held

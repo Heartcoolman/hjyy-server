@@ -226,6 +226,24 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(svc.Refused):
             svc.bank(draft, self.tw, 'bank_store', 0, ids[-1])
 
+    async def test_legacy_out_of_range_index_does_not_expand_capacity_on_fetch(self):
+        p = await self.player(level=109)
+        await self.stock(p, {prior.STONE: 1}, bind=0)
+        await self.stock(p, {prior.STONE: 1}, bind=1)
+        a, b = (key for key, _ in entries(self.state(p)[DIAMONDS]))
+        await self.call(p, 'bank_store', 0, a)
+        def old_indices(state):
+            state[DIAMONDS]['capacity'] = 1
+            state[DIAMONDS][b]['index'] = 2
+        await self.edit(p, old_indices)
+        await self.call(p, 'bank_fetch', 0, a, code=svc.BAG_FULL)
+        state = self.state(p)
+        self.assertIn(a, state[BANK][0])
+        self.assertEqual(state[DIAMONDS][b]['index'], 2)
+        self.assertNotIn(a, state[DIAMONDS])
+        state[TEMP][b] = {'index': self.now, BAG: {'dragon_diamonds': {a: {'ID': a}}}}
+        self.assertCountEqual(list(svc._owners(state, a)), [artifact.WORN, 0])
+
     async def test_store_equipment_materials_and_gems_retains_instances_and_details(self):
         p = await self.player()
         gear = await self.give_gear(p)
