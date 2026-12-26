@@ -132,6 +132,9 @@ def _npc_bag(flags):
 
 
 ROOTS = {
+    # avatar/__init__.py:847, other_avatar/faction.py:13. This camp has
+    # local match lifetime only; it is never written back to a character.
+    'faction': Rule(dict, PRIVATE, children={'camp': Rule(int, PRIVATE)}),
     'fair_lunjian': FAIR,
     'battle_team': Rule(dict, PRIVATE, children={
         'battle_team_1v1': _duel_team(), 'battle_team_3v3': _duel_team(),
@@ -167,6 +170,7 @@ ROOTS = {
 
 PERMISSIONS_GROUPS = {
     'arena': ('other_avatar/arena.ArenaProp', 'avatar/arena.ArenaProp'),
+    'faction': ('other_avatar/faction.Faction', 'avatar/faction.Faction'),
     'battle_team': ('avatar/battle_team.BattleTeamProp',),
     'school_pvp': ('avatar/school_pvp.SchoolPVPProp',),
     'battlefield_moba': ('avatar/battlefield_moba.BattlefieldMobaProp',),
@@ -186,6 +190,8 @@ def _blank(children):
 def clear_room(data, root):
     """Restore transient client fields on login, cancellation and departure."""
     fields = _blank(ROOTS[root].children)
+    if root == 'battlefield_moba':
+        data['faction'] = {'camp': 0}
     if root == 'fair_lunjian':
         fields.update(score=1000, battle_idx=1)
         data.setdefault('arena', {}).update(_blank(ARENA_CHILDREN))
@@ -234,4 +240,16 @@ BOX = Rule(dict, PUBLIC, children={
     'No': Rule(str, PUBLIC),
     **_fields('Origin_No com_serial_id', int, PUBLIC),
     'chiji_stuffs': _map(flags=PUBLIC),
+})
+
+
+# common_play/__init__.Properties:13, WanFa.No:21. Only module 25 is
+# bound to a local room. No general-purpose event relay.
+COMMON_PLAY = Rule(dict, PUBLIC, children={
+    'No': Rule(int, PUBLIC),
+    'wanfa_data': Rule(dict, PUBLIC, children={'No': Rule(int, PUBLIC)}),
+})
+WARCRAFT = Rule(dict, PUBLIC, children={
+    'No': Rule(str, PUBLIC),
+    **_fields('Origin_No com_serial_id', int, PUBLIC),
 })

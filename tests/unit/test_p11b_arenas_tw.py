@@ -2,11 +2,13 @@
 from copy import deepcopy
 from datetime import datetime
 import json
+import math
 import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from hjyy.services import day_play, p11_battlefield as pvp, p11_fair_lunjian as fair
+from generated import common_pb2 as pb
+from hjyy.services import battle_math, day_play, p11_battlefield as pvp, p11_fair_lunjian as fair
 from hjyy.storage import emails
 from hjyy.sync.schema import View
 from tests.unit import test_p11b_pvp_guild as base
@@ -150,3 +152,352 @@ class ArenaTW(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][0], 342)
         self.assertEqual(json.loads(rows[0][1])['tokens'], [[3, 50000]])
+
+    async def common(self, peer, event, *, eid=None, avatar=None, command=None, extra=None):
+        name = 'common_play_do_event'
+        index = self.catalog.get(name).index
+        method = self.registry.by_name[self.registry.by_index[index]]
+        item = self.member(peer)
+        data = {b'avatar_id': avatar or item.wire}
+        if command is not None:
+            data[b'command_id'] = command
+        if extra:
+            data.update(extra)
+        kw = dict(data=data, event=event, eid=eid or item.common.entity.wire_id)
+        keys = method.match_keywords(0, kw)
+        self.assertEqual(keys, ('eid', 'event', 'data'))
+        await method.handler(peer.session, name, [kw[key] for key in keys])
+        return peer.session.sent[-1]
+
+    async def test_zhulu_common_play_keyword_sender_identity_and_clock(self):
+        room = await self.start(pvp.MOBA)
+        a, b = self.member(self.a), self.member(self.b)
+        self.assertEqual(self.props(self.a)['faction']['camp'], 3001)
+        self.assertEqual(self.props(self.b)['faction']['camp'], 3002)
+        for peer in (self.a, self.b):
+            entity = self.member(peer).common
+            self.assertEqual(entity.entity.kind, 'CommonPlay')
+            self.assertEqual(entity.properties.snapshot_root('No', View.OBSERVER), 25)
+            self.assertIn(entity.guid, pvp.candidates_for(self.world, room.scene, peer))
+            self.see(peer, entity)
+        route = self.registry.by_name['common_play_do_event']
+        with self.assertRaises(ValueError):
+            route.match_keywords(3, {})
+        for attack in ({'eid': b.common.entity.wire_id}, {'avatar': b.wire},
+                       {'extra': {b'win': True}}):
+            self.assertEqual((await self.common(self.a, b'e_request_map', **attack))[0],
+                             'rpc_show_client_tip')
+        self.assertEqual((await self.common(self.a, b'e_moba_start_jiesuan'))[0],
+                         'rpc_show_client_tip')
+        self.assertFalse(room.results)
+        await self.tick(5)
+        name, event, info = await self.common(self.a, b'e_request_map')
+        self.assertEqual((name, event), ('rpc_common_play_do_event', b'27'))
+        self.assertEqual(info['bingfa'], [1, 2, 3, 4])
+        self.assertEqual(info['eid'], a.common.entity.wire_id)
+        self.assertEqual(info['barrack_infos'], [])
+        self.assertEqual((await self.common(self.a, b'e_broadcast_cmd', command=2))[1],
+                         b'e_bradcast_cmd_back')
+        self.assertEqual((await self.common(self.a, b'e_broadcast_cmd', command=2))[0],
+                         'rpc_show_client_tip')
+        await self.tick(27)
+        _, event, result = await self.common(self.a, b'e_request_soldiers')
+        self.assertEqual(event, b'30')
+        self.assertEqual(len(result[3001]), 20)
+        self.assertEqual(len(result[3002]), 20)
+        point = self.tw.get('zhulu_soldier_line', 1)['p_soldier1']
+        self.assertEqual(result[3002][:2], [point[0], point[2]])
+        self.assertFalse(room.activity)
+        self.assertFalse(room.results)
+
+    async def test_warcraft_claim_once_updates_stats_and_expires(self):
+        room = await self.start(pvp.MOBA)
+        await self.tick(125)
+        a, b = self.member(self.a), self.member(self.b)
+        first = room.points[1]
+        self.assertEqual(first.template, 30214)
+        args = [first.entity.wire_id, b'0']
+        self.assertTrue(await pvp.intercept(self.a.session, 'rpc_interactcom_collect', args))
+        self.assertNotEqual(self.a.session.sent[-1][1], 0)
+        self.see(self.a, first)
+        self.see(self.b, first)
+        before = a.maximum
+        await pvp.intercept(self.a.session, 'rpc_interactcom_collect', args)
+        self.assertEqual(self.a.session.sent[-1], ('rpc_interactcom_collect_back', 0))
+        self.assertNotIn(1, room.points)
+        self.assertEqual(a.maximum - before, 50000)
+        self.assertEqual(a.hp, a.maximum)
+        self.assertIn(19106, a.effects)
+        self.assertIn(19138, a.effects)
+        await pvp.intercept(self.b.session, 'rpc_interactcom_collect', args)
+        self.assertNotEqual(self.b.session.sent[-1][1], 0)
+        self.assertNotIn(19106, b.effects)
+        await self.tick(90)
+        self.assertNotIn(19106, a.effects)
+        self.assertEqual(a.hp, a.maximum)
+        self.assertEqual(a.maximum, before + 10000)
+        await self.tick(30)
+        self.assertIn(1, room.points)  # contested, neither client auto-wins it
+        self.assertNotEqual(first.entity.wire_id, room.points[1].entity.wire_id)
+
+    async def test_zhulu_stats_titles_result_retry_and_daily_caps(self):
+        room = await self.start(pvp.MOBA)
+        a, b = self.member(self.a), self.member(self.b)
+        self.props(self.a)['title'] = dict(equip_title=[dict(tid='21109')])
+        titles = await self.rpc(self.a, 'rpc_battlefield_moba_get_titles', [a.wire, b.wire])
+        self.assertEqual(titles[1]['data'][a.wire], 21109)
+        self.assertEqual(titles[1]['data'][b.wire], 0)
+        refused = await self.rpc(self.a, 'rpc_battlefield_moba_get_titles', [b'outsider'])
+        self.assertNotEqual(refused[1]['errcode'], 0)
+        b.hp = 1
+        self.strike(self.a, self.b.actor)
+        await self.tick()
+        stats = await self.rpc(self.a, 'get_battlefiled_moba_statistics')
+        self.assertEqual(stats[1]['event'], 272)
+        self.assertEqual(stats[1]['data'][a.wire]['kill_num'], 1)
+        self.assertEqual(stats[1]['data'][b.wire]['dead_num'], 1)
+        self.assertEqual(stats[1]['data'][a.wire]['shuchu'], 1)
+        denied = await self.rpc(self.a, 'get_battlefield_moba_ping_fen')
+        self.assertNotEqual(denied[1]['errcode'], 0)
+        await self.tick(room.deadline - self.now)
+        self.assertEqual(self.props(self.a)[pvp.MOBA]['season_score'], 1065)
+        self.assertEqual(self.props(self.b)[pvp.MOBA]['season_score'], 995)
+        self.assertEqual(self.props(self.a)[pvp.OLD]['score'], 12000)
+        self.assertEqual(self.props(self.b)[pvp.OLD]['score'], 6000)
+        first = await self.rpc(self.a, 'get_battlefield_moba_ping_fen')
+        second = await self.rpc(self.a, 'get_battlefield_moba_ping_fen')
+        self.assertEqual(first, second)
+        self.assertEqual(first[1]['event'], 28)
+        self.assertEqual(first[1]['data'][0]['id'], a.wire)
+        self.assertEqual(first[1]['data'][0]['season_score_change'], 65)
+        self.assertEqual(self.props(self.a)[pvp.OLD]['score'], 12000)
+        trial = deepcopy(self.props(self.a))
+        report = room.results[a.raw]
+        self.assertEqual(pvp._moba_rewards(self.tw, trial, report), ())
+        self.assertEqual(trial[pvp.OLD]['score'], 18000)
+        next_day = dict(report, finished=report['finished']+86400)
+        self.assertEqual(pvp._moba_rewards(self.tw, trial, next_day), (83167, 83168))
+        self.assertEqual(trial[pvp.OLD]['score'], 30000)
+        await self.tick(90)
+        self.assertEqual(self.props(self.a)['faction']['camp'], 0)
+        self.assertFalse(await pvp.intercept(self.a.session, 'rpc_abandon_collect', []))
+
+    async def test_fire_intercept_cannot_finish_early_or_after_cancel(self):
+        room = await self.start(pvp.OLD)
+        point = room.points[1]
+        self.see(self.a, point)
+        await self.rpc(self.a, 'battlefield_collect_start', point.entity.wire_id)
+        await self.tick(1)
+        self.assertTrue(await pvp.intercept(self.a.session, 'rpc_ahead_finish_collect',
+                                            [point.entity.wire_id]))
+        self.assertEqual(self.a.session.sent[-1], ('rpc_interactcom_finish_collect_back', fair.BUSY))
+        self.assertTrue(await pvp.intercept(self.a.session, 'rpc_abandon_collect', [1]))
+        self.assertFalse(self.member(self.a).channel)
+        await self.tick(10)
+        self.assertEqual(self.member(self.a).carried, 0)
+        self.assertIs(room.points[1], point)
+
+    async def test_owner_vitals_gear_and_observer_privacy_restore_on_exit(self):
+        self.props(self.a)['equips_data'] = {}
+        self.props(self.a)['buffs_data'] = dict(oc_buffs={})
+        self.props(self.b)['equips_data'] = {}
+        room = await self.start(fair.SINGLE)
+        self.see(self.a, self.b.actor)
+        owner = self.member(self.a)
+        other = self.member(self.b)
+        owner.hp -= 45
+        other.hp -= 27
+        self.a.session.conn.send = send = AsyncMock()
+        before = deepcopy(self.props(self.a)['attr'])
+        await pvp.flush_visible(self.world, self.a)
+        messages = [pb.AoiProp.FromString(c.args[1]) for c in send.await_args_list]
+        self.assertEqual(len(messages), 2)
+        by_guid = {p.guid: p for p in messages}
+        mine = by_guid[self.a.actor.guid]
+        theirs = by_guid[self.b.actor.guid]
+        self.assertIn(b'equips_data', mine.SerializeToString())
+        self.assertNotIn(b'equips_data', theirs.SerializeToString())
+        self.assertNotIn(b'buffs_data', theirs.SerializeToString())
+        self.assertEqual([p.name.svalue for p in theirs.props], [b'HP'])
+        self.assertEqual(self.props(self.a)['attr'], before)
+        self.assertFalse(self.props(self.a)['equips_data'])
+        await pvp.flush_visible(self.world, self.a)
+        self.assertEqual(send.await_count, 2)
+        other.hp -= 1
+        await pvp.flush_visible(self.world, self.a)
+        self.assertEqual(send.await_count, 3)
+        other.hp = 1
+        self.strike(self.a, self.b.actor)
+        await self.tick()
+        self.assertEqual(room.phase, pvp.DONE)
+        self.world.flush_owner = lambda p: pvp.flush_visible(self.world, p)
+        self.b.session.conn.send = AsyncMock()
+        await self.tick(60)
+        self.assertFalse(owner.shown)
+        self.assertFalse(self.props(self.a)['equips_data'])
+        self.assertTrue(any(b'equips_data' in c.args[1] for c in send.await_args_list[3:]))
+
+    async def test_fair_specials_use_actual_damage_and_enforce_drain_cooldown(self):
+        room = await self.start(fair.SINGLE, begin=False)
+        a, b = self.member(self.a), self.member(self.b)
+        for no in (10081, 10121, 10151):
+            pos = self.tw.get('fair_lunjian_teji', 1)['pos_a'][a.available[no]]
+            self.a.actor.body.position = pos
+            accepted = await self.rpc(self.a, 'fair_lunjian_collect_teji', no, list(pos))
+            self.assertEqual(accepted[1]['errcode'], 0)
+        await self.tick(60)
+        hit = battle_math.Hit(500, True, False, False)
+        self.assertEqual(fair.strike_bonus(a, b, hit), 600 + int(b.maximum * .02))
+        b.hp = b.maximum//2
+        self.assertEqual(fair.strike_bonus(a, b, hit), 500 + int(b.maximum * .02))
+        a.hp = 1
+        with patch.object(fair.RANDOM, 'random', return_value=.1):
+            fair.recover_damage(room, a, b, 80, self.now)
+            self.assertEqual(a.hp, 49)
+            fair.recover_damage(room, a, b, 80, self.now + 9)
+            self.assertEqual(a.hp, 49)
+            fair.recover_damage(room, a, b, 80, self.now + 10)
+            self.assertEqual(a.hp, 97)
+
+    async def test_ground_temporary_gear_backup_armor_drop_and_reconnect(self):
+        room = await self.start(pvp.CHIJI)
+        a = self.member(self.a)
+        await self.tick(100)
+        start = a.maximum
+        # These item IDs come from the verified TW 68077 and 68097 reward
+        # pools. Dropped stacks use the same Registry pickup as random boxes.
+        pvp._drop_box(self.world, room, a, {103197: 1, 101008: 1, 101010: 1, 3106021: 5})
+        box = next(obj for obj in room.boxes.values() if obj.template == 25004)
+        self.see(self.a, box)
+        self.see(self.b, box)
+        a.capacity = 3
+        denied = await self.rpc(self.a, 'rpc_pick_up_all_chiji_stuff', box.entity.wire_id)
+        self.assertEqual(denied[2], fair.FULL)
+        self.assertFalse(a.spare or a.bag)
+        a.capacity = 4
+        answer = await self.rpc(self.a, 'rpc_pick_up_all_chiji_stuff', box.entity.wire_id)
+        self.assertEqual(answer[2], 0)
+        self.assertEqual(answer[3]['added_no'][3106021], 5)
+        self.assertEqual(len(a.spare), 3)
+        self.assertNotIn(box.guid, room.boxes)
+        denied = await self.rpc(self.b, 'rpc_pick_up_all_chiji_stuff', box.entity.wire_id)
+        self.assertNotEqual(denied[2], 0)
+        ids = {v['No']: k for k, v in self.props(self.a)[pvp.CHIJI]['equip_stuffs_data'].items()}
+        self.assertEqual(set(ids), {101008, 101010, 103197})
+        denied = await self.rpc(self.b, 'rpc_equip_chiji_stuff', ids[103197].encode())
+        self.assertNotEqual(denied[2], 0)
+        self.assertFalse(self.member(self.b).worn)
+        for no in (103197, 101008):
+            frame = await self.rpc(self.a, 'rpc_equip_chiji_stuff', ids[no].encode())
+            self.assertEqual(frame[1:3], ('equip_stuff', 0))
+        self.assertEqual(a.maximum, start + 1250)
+        self.assertEqual(a.hp, start)
+        await self.rpc(self.a, 'rpc_equip_backup_chiji_stuff', ids[101010].encode())
+        self.assertEqual(self.props(self.a)[pvp.CHIJI]['backup_equip']['No'], 101010)
+        await self.rpc(self.a, 'rpc_switch_backup_chiji_equip', ids[101008].encode())
+        self.assertEqual(a.worn[1]['No'], 101010)
+        self.assertEqual(a.backup['No'], 101008)
+        self.disconnect(self.a)
+        peer = self.player(1, previous=self.a)
+        async with peer.lock:
+            await pvp.recover_locked(self.world, peer)
+        self.assertEqual(self.member(peer).worn[1]['ID'], ids[101010])
+        back = await self.rpc(peer, 'rpc_take_off_backup_chiji_equip', ids[101008].encode())
+        self.assertEqual(back[1:], (0, ids[101008].encode()))
+        main = await self.rpc(peer, 'rpc_take_off_chiji_equip', ids[101010].encode())
+        self.assertEqual(main[1:], (0, ids[101010].encode()))
+        self.member(self.b).hp = 1
+        self.strike(peer, self.b.actor)
+        await self.tick(60)
+        self.assertFalse(a.backup or a.spare or a.worn or a.bag)
+        self.assertFalse(self.props(peer)[pvp.CHIJI]['equip_stuffs_data'])
+        self.assertFalse(self.props(peer).get('equips_data'))
+
+    async def test_real_landing_area_visibility_flags_and_invisibility(self):
+        room = await self.start(pvp.CHIJI)
+        a = self.member(self.a)
+        self.assertGreater(len(room.loot), 250)
+        await self.tick(5)
+        landing = pvp._aircraft(self.tw, room, 5)
+        denied = await self.rpc(self.a, 'chiji_leave_feiting', [126., 75., 380.])
+        self.assertEqual(denied[1]['errcode'], fair.FAR)
+        for peer in (self.a, self.b):
+            await self.rpc(peer, 'chiji_leave_feiting', list(landing))
+            self.assertEqual(peer.actor.body.position, landing)
+        area = next(iter(room.loot))
+        no, point, reward = room.loot[area]
+        self.assertEqual(self.tw.get('components', f'{no}_1')['reward_list'], reward)
+        self.a.actor.body.position = point
+        actor = next(actor for actor in pvp.candidates_for(self.world, 4006, self.a).values()
+                     if actor.placement == area)
+        self.assertEqual(actor.template, no)
+        self.assertNotIn(area, room.loot)
+        self.assertIs(pvp.candidates_for(self.world, 4006, self.a)[actor.guid], actor)
+        flag = await self.rpc(self.a, 'chiji_set_flag', list(point))
+        self.assertEqual(flag[1]['event'], 8)
+        self.assertEqual(self.props(self.a)[pvp.CHIJI]['flag_pos'], list(point))
+        await self.rpc(self.a, 'chiji_unset_flag')
+        self.assertFalse(self.props(self.a)[pvp.CHIJI]['flag_pos'])
+        pvp._drop_box(self.world, room, a, {3106031: 1, 3106036: 1})
+        dropped = next(o for o in room.boxes.values() if o.template == 25004)
+        self.see(self.a, dropped)
+        await self.rpc(self.a, 'rpc_pick_up_all_chiji_stuff', dropped.entity.wire_id)
+        await self.rpc(self.a, 'rpc_use_chiji_stuff', 3106036)
+        self.assertEqual(a.capacity, 30)
+        await self.rpc(self.a, 'rpc_use_chiji_stuff', 3106031)
+        self.assertNotIn(self.a.actor.guid, pvp.candidates_for(self.world, 4006, self.b))
+        await self.tick(10)
+        self.assertIn(self.a.actor.guid, pvp.candidates_for(self.world, 4006, self.b))
+        self.assertEqual(len(room.centers), 5)
+        for i, radius in enumerate(self.tw.get(pvp.GROUND, 1)['circle_radius'][:-1]):
+            separation = math.dist(room.centers[i], room.centers[i+1])
+            self.assertLessEqual(separation + self.tw.get(pvp.GROUND, 1)['circle_radius'][i+1], radius)
+
+    async def test_death_and_revive_sync_once_per_subscription_after_hp(self):
+        room = await self.start(pvp.OLD)
+        self.world.flush_owner = lambda p: pvp.flush_visible(self.world, p)
+        for peer in (self.a, self.b):
+            peer.session.conn.send = AsyncMock()
+        self.see(self.a, self.b.actor)
+        for peer in (self.a, self.b):
+            await pvp.flush_visible(self.world, peer)
+        member = self.member(self.b)
+        member.hp = 1
+        cast = base.NS(row=self.tw.get('skill', '101_1'), growth=self.tw.get('skill_dmg', '101_1'),
+                       yaw=.1)
+        point = base.battle_hits._point(self.tw, cast, 10101)
+        self.assertIsNone(pvp.resolve_hit(self.world, self.a, [self.b.actor], cast, point, self.now))
+        await self.tick()
+
+        def sync(peer):
+            return [f for f in peer.session.sent if f[0] == 'sync_by_id']
+
+        for peer in (self.a, self.b):
+            await pvp.flush_visible(self.world, peer)
+            self.assertEqual(len(sync(peer)), 1)
+            death = sync(peer)[0]
+            self.assertEqual(death[1:3], (member.wire, pvp.sync_event('Die')))
+            self.assertEqual(death[3][0][0][0][2], self.a.session.entity.wire_id)
+            self.assertEqual(death[3][0][0][1][0], member.wire)
+            self.assertFalse(peer.combat.dead)
+            self.assertGreater(self.props(peer)['attr']['HP'], 0)
+
+        self.disconnect(self.b)
+        back = self.player(2, previous=self.b)
+        back.session.conn.send = AsyncMock()
+        async with back.lock:
+            await pvp.recover_locked(self.world, back)
+            await pvp.flush_visible(self.world, back)
+        self.assertEqual(sync(back)[0][3], [[[], False, [b'', b'', b'']]])
+        epoch = back.view.epoch
+        xyz, yaw = pvp._spawn(self.tw, room, member, revive=True)
+        await self.rpc(back, 'revive_in_battlefield', xyz)
+        self.assertEqual(len(sync(back)), 1)
+        await self.tick(member.respawn - self.now)
+        await self.rpc(back, 'revive_in_battlefield', xyz)
+        await self.rpc(back, 'revive_in_battlefield', xyz)
+        self.assertEqual(back.view.epoch, epoch)
+        self.assertEqual(member.hp, member.maximum)
+        self.assertEqual(len(sync(back)), 2)
+        self.assertEqual(sync(back)[1][1:], (member.wire, pvp.sync_event('Revive'),
+                                            [dict(pos=list(xyz), yaw=float(yaw))]))

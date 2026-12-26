@@ -170,7 +170,10 @@ def normalized(tw, base, level, *, worn=None):
     if worn:
         bonuses = equipment.bonuses({equipment.WORN: worn}, tw)
         inputs.update({'EQUIP_' + key: value for key, value in bonuses.items()})
-    values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
+    computed = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
+    # Match growth.recalculate's wire types. HP_MAX is an integer for avatars.
+    values = {key: int(computed[key]) for key in INTEGERS}
+    values.update({key: float(computed[key]) for key in STATS})
     values.update(level=level, old_school=info['old_school'], m_school=school)
     for resource in ('HP', 'MP', 'GP'):
         values[resource] = int(values[resource + '_MAX'])
@@ -188,6 +191,8 @@ def normalized_skill(tw, cast):
 # fair_lunjian_teji_effect.no and buffs["<no>_1"]. Values live in buffs.
 # Trigger ratios and durations are literal skill_description_1 fields.
 PASSIVES = frozenset((11271, 11281, 11331, 11341, 11351, 11361))
+# equip_skill[2,6,9,10,15].skill_description_1 and their with_skill_no_1.
+TRIGGERS = frozenset((10081, 10121, 10151, 10161, 10211))
 ON_DAMAGE = {10241: .30, 11021: .15}  # 外/内破甲
 ON_HEAL = {10231: .50}                # 醍醐灌顶
 
@@ -197,7 +202,7 @@ def teji_pool(tw, rng=RANDOM):
     row = tw.get('fair_lunjian_teji', 1)
     # SERVER_DRAFT_POLICY: mirror the same draw and only offer implemented
     # level-one skills. Higher levels and unverified trigger types stay out.
-    supported = PASSIVES | ON_DAMAGE.keys() | ON_HEAL.keys()
+    supported = PASSIVES | ON_DAMAGE.keys() | ON_HEAL.keys() | TRIGGERS
     skills = {no for config in tw.rows['equip_skill'].values()
               for no in config.get('with_skill_no_1', ())
               if no in supported and no in tw.rows['fair_lunjian_teji_effect']
@@ -216,6 +221,32 @@ def proc(tw, room, source, target, healed, now, rng=RANDOM):
     for no, chance in (ON_HEAL if healed else ON_DAMAGE).items():
         if no in source.selected and rng.random() < chance:
             battle_effects.apply(target.effects, tw, no, now, room.scene, duration=8, battle=True)
+
+
+def strike_bonus(source, target, hit):
+    """Use only the confirmed critical outcome and health before damage."""
+    amount = hit.amount
+    if 10121 in source.selected and target.hp > target.maximum * .8:
+        amount = int(amount * 1.2)
+    if hit.critical and 10081 in source.selected:
+        amount += int(target.maximum * .02)
+    return amount
+
+
+def recover_damage(room, source, target, inflicted, now, rng=RANDOM):
+    # Calculate drain from damage actually dealt (never overkill). A victim
+    # cannot transfer HP to another dead participant or revive a teammate.
+    if (10151 in source.selected and now >= source.cooldowns.get(10151, 0)
+            and rng.random() < .50):
+        source.hp = min(source.maximum, source.hp + int(inflicted * .60))
+        source.cooldowns[10151] = now + 10
+    if not target.hp:
+        if 10161 in source.selected:
+            source.hp = min(source.maximum, source.hp + int(source.maximum * .10))
+        if 10211 in target.selected:
+            for ally in room.side(target.camp):
+                if ally is not target and ally.hp and not ally.left:
+                    ally.hp = min(ally.maximum, ally.hp + int(ally.maximum * .15))
 
 
 def location(value):
