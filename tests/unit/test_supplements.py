@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=84, tables=1344, rows=304709,
-                                      bytes=98315995, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=89, tables=1444, rows=323885,
+                                      bytes=107088858, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1344)
+        self.assertEqual(len(rows), 73 + 1444)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1439)
+        self.assertEqual(len(rows), 1539)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -273,7 +273,8 @@ class SupplementTests(unittest.TestCase):
                        tw_export.P8_MINGGE, tw_export.P8_ACHIEVE_BOOK,
                        tw_export.DUNGEON_FLOW, tw_export.R3_MISC, tw_export.P9_ZONGPAI_CAP,
                        tw_export.P9_STORY_129, tw_export.P10_DUNGEONS_129,
-                       tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD):
+                       tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD,
+                       tw_export.P9_CORE_DEPENDENCIES, tw_export.P11_LOCAL_PLAY):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):
@@ -281,6 +282,28 @@ class SupplementTests(unittest.TestCase):
                     with patch.object(tw_export, 'SUPPLEMENT_LOCK', path):
                         with self.assertRaisesRegex(TableError, 'invalid_lock'):
                             tw_export.supplement_lock()
+
+    def test_extra_core_sources_include_two_mixed_fair_tables_only(self):
+        from collections import Counter
+        t = tw_export
+        rows = t.ExportRows(extra=t.SUPPLEMENTS, m2=True)
+        self.assertEqual(len(rows['world_common_trigger_info']), 887)
+        self.assertEqual(len(rows['shopping_cart_sales']), 11)
+        self.assertEqual(len(rows['spaces.s11000.monster']), 38)
+        self.assertEqual(len(rows['components']), 4225)
+        self.assertEqual(set(rows['dummy_stat_spaces'][1]['spaces']), set(range(810, 820)))
+        for name in ('fair_lunjian_equip', 'fair_lunjian_diamond'):
+            self.assertEqual(rows.entries[name].key_type, ('int', 'tuple'))
+            self.assertEqual(Counter(type(k) for k in rows[name]), {int: 9, tuple: 9})
+        path = self.root / t.SUPPLEMENT_LOCK.name
+        doc = json.loads(t.SUPPLEMENT_LOCK.read_bytes())
+        for name, key in (('fair_lunjian_equip', 'int'), ('fair_lunjian_diamond', ['tuple', 'int']),
+                          ('dummy_stat_spaces', ['int', 'tuple'])):
+            with patch.dict(doc['groups'][t.P11_LOCAL_PYC.name][name], {'key_type': key}):
+                path.write_text(json.dumps(doc))
+                with patch.object(t, 'SUPPLEMENT_LOCK', path), self.assertRaisesRegex(
+                        TableError, 'invalid_lock'):
+                    t.supplement_lock()
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)
