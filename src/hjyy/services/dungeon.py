@@ -1,4 +1,4 @@
-"""Wave 3 general five-person team dungeon framework (server-only draft).
+"""TW formal five/ten-person dungeons through level 129 (server-only draft).
 
 Client/archive evidence (TW 63.1.1.79):
 - `scene_info[2040/2041/2050]`: space_type=1, team_min_num=1, is_confirm_needed=1,
@@ -7,7 +7,24 @@ Client/archive evidence (TW 63.1.1.79):
 - `instance_guide` (level_limit, member_limit=5, hard_level 0=daily 05:00 / 1=Mon 05:00,
   reward_finish_count_down 120s, reward_loop_lenth, instance_name) and `fuben_rewards`
   (boss_no, boss_bonus_individual, boss_bonus_team, one_time_bonus).
-- `fuben_confirm_data[1]` queren_zhuangtai_chixu_shijian=60 -> entry vote window (default 30s).
+- `fuben_confirm_data[1]` queren_zhuangtai_chixu_shijian=60 -> entry vote window.
+- `instance_guide` level_limit <= 129, member_limit 5/10, instance_name
+  excludes 修习一. scene_info.need_team_type 1 identifies the ten-slot raids.
+  The live team.members order/leader_id remains authoritative for both squads.
+- `play_index[37].instance_no` includes the 15 difficulties. fuben_shop_manager
+  _check_fuben_condition:319 reads finished_inst_no[space] as an epoch timestamp.
+  SERVER_DRAFT_POLICY: use all_boss_id for counters on new difficulties since
+  several scenes share identical monster ids. Keep existing Wave 3 counters.
+- common/reward_pack/reward_pack.py: random_stuff_list draws one entry per
+  weighted pool. Keep encoded bound IDs, aggregate equal stacks, apply fixed
+  and level-range extra items. SERVER_DRAFT_POLICY: no server-step, auction,
+  premium or time-limited promotion inferred from ancillary reward metadata.
+  fuben_rewards[2084].boss_jingpai_rate_mode references auction rows (139).
+  No evidence that fuben_reward_rate_with_avatar_num alters ordinary rolls.
+- refresh_config[1].default_refresh_time=(5,0,0). SERVER_DRAFT_POLICY:
+  use day_play's Taiwan clock and week boundary for the drop counters too.
+- task_service.py:1632-1651 distinguishes temporarily leaving (apply_quit_space)
+  from simultaneously leaving the team (apply_exit_from_team_dungeon).
 - `fuben_emails[1]` (title, content {instance}{level}, sender, sender_npc, remind_day) via
   `mail.mail_service.send_mail` for bag-full fallback and clear commemorative mail.
 - `hexm/common/consts/vote.py`: VOTE_AGREE='a', VOTE_REJECT='r'; ROLL 'n' > 'g' > 'b'.
@@ -24,15 +41,17 @@ All `flush_owner` calls run inside `async with movement_delivery(session):`.
 """
 import asyncio
 from dataclasses import dataclass, field
-import random
+from datetime import datetime, timedelta
 import math
+import random
 import time
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, default_instance_data
 from hjyy.sync.schema import View
-from . import battle_effects as buffs, mail
+from . import battle_effects as buffs, day_play, mail, p10_fuben_shop
+from .team_contract import Event
 from .battle_math import monster_attrs
 from . import boss_ai
 from . import dungeon_flow
@@ -50,6 +69,9 @@ ERR_ENTER_SPACE_OF_VOTE_FAIL = 10415
 ERR_ENTER_SPACE_OF_VOTE_TIMEOUT = 10416
 ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN = 10426
 ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD = 10446
+ERR_ENTER_SPACE_TEAM_TYPE_ERROR_XIAODUI = 109390
+ERR_ENTER_SPACE_TEAM_TYPE_ERROR_TUAN = 104011
+ERR_ENTER_SPACE_MAP_NOT_DOWNLOAD = 108700
 
 VOTE_AGREE = 'a'
 VOTE_REJECT = 'r'
@@ -58,12 +80,114 @@ ROLL_GREED = 'g'
 ROLL_ABSTAIN = 'b'
 ROLL_ORDER = {ROLL_NEED: 3, ROLL_GREED: 2, ROLL_ABSTAIN: 1}
 
-ENTRY_VOTE_TIMEOUT = 30.0
 ROLL_TIMEOUT = 30.0
 EMPTY_GRACE_SECONDS = 30.0
 LOOP_INTERVAL = 0.1
-# First-wave team dungeons explicitly enabled in Spec section 4.2 (2040/2041/2050).
-SUPPORTED_SPACENOS = frozenset({2040, 2041, 2050})
+LEGACY_SPACENOS = frozenset({2040, 2041, 2050})
+FIVE_PERSON = LEGACY_SPACENOS | {2042, 2060, 2070, 2085, 2090, 2091, 2092}
+TEN_PERSON = frozenset({2081, 2082, 2084, 2126, 2127})
+SUPPORTED_SPACENOS = FIVE_PERSON | TEN_PERSON
+
+
+# instance_guide.all_boss_id -> fuben_rewards.boss_no -> monsters.prototype_id
+# -> proto_monsters.posi_skill. Names/P1..P3 and transitions are from skill;
+# boss_stage_change_tips_info[56001] explicitly adds 探梅踏雪 at P2.
+# SERVER_DRAFT_POLICY: the server FSM scripts are absent. Use the existing
+# boss_ai two/three-stage HP bands and cooldowns, and only reviewed attacks.
+# Skip missing rows (e.g. 103613), scripted failures, negative-damage heals
+# and variants named 绝境 in the 侠士-only 2126 roster.
+_REUSED_BOSSES = {
+    18500: 18017, 18501: 22007,                         # 2042
+    18300: 18027, 18301: 18016, 18302: 18028,          # 2060
+    18600: 18027, 18601: 18016, 18602: 18028,          # 2070
+}
+
+
+def _rotation(basic, *stages, transitions=()):
+    return dict(basic=basic, thresholds=(0.5,) if len(stages) == 2 else (0.70, 0.35),
+                unlock=stages, transition=dict(transitions))
+
+
+_BOSS_ROTATIONS = {
+    # 雪岭疑踪 2081/2082/2084
+    28014: _rotation((300201,), (300202,), (300301, 300305, 300306, 300308), (300203, 300204),
+                     transitions=((2, 300307), (3, 300203))),
+    28015: _rotation((300101,), (300102, 300103), (300104, 300105, 300106, 300107)),
+    28016: _rotation((300501,), (300502, 300503), (300505, 300506), (300508, 300509)),
+    # 明月山庄 2085
+    28035: _rotation((103601, 103602), (103603, 103604, 103605), (103606, 103611, 103612, 103615),
+                     transitions=((2, 103610),)),
+    56001: _rotation((5600101, 5600102), (5600103, 5600104, 5600105), (5600106, 5600108),
+                     transitions=((2, 5600106),)),
+    28036: _rotation((103701, 103702), (103704, 103705), (103706, 103708), (103710, 103712)),
+    # 无人谷 2090/2091/2092
+    19334: _rotation((307501,), (307502, 307503), (307504, 307505), (307506, 307507)),
+    19337: _rotation((307301,), (307302, 307303), (307304, 307305)),
+    19336: _rotation((302501, 302502, 302503), (302504, 302505), (302506, 302507), (302508,)),
+    # 风雷岛 2126
+    22121: _rotation((190001,), (190003, 190004, 190005), (190006, 190008, 190009)),
+    22123: _rotation((190201,), (190202, 190203), (190204, 190210), (190208, 190209)),
+    22124: _rotation((190301,), (190302, 190303), (190307, 190308)),
+    22125: _rotation((190401,), (190402, 190403), (190406, 190407, 190408)),
+    22126: _rotation((190501,), (190503, 190504), (190505, 190507), (190506, 190508, 190509, 190510)),
+    # 绝情探谷 2127
+    28057: _rotation((104101, 104102, 104103), (104104, 104105, 104106), (104107, 104108, 104109)),
+    28060: _rotation((104801, 104802), (104803, 104804), (104805, 104807, 104808)),
+    28061: _rotation((104901, 104902), (104903,), (104906,)),  # 2127 paired encounter
+    28062: _rotation((105001, 105002), (105003, 105004, 105005), (105006, 105007, 105013)),
+    28071: _rotation((104701, 104702), (104703, 104704), (104705, 104708), (104709, 104712),
+                     transitions=((2, 104710), (3, 104711))),
+    28073: _rotation((105101, 105102, 105103), (105105, 105106), (105107, 105108), (105111,)),
+}
+
+
+def boss_plan(boss_no):
+    """Fallback for boss_ai._plan. Never alter the original seven schedules."""
+    if boss_no in _REUSED_BOSSES:
+        return boss_ai.SERVER_DRAFT_FSM_SCHEDULE['bosses'][_REUSED_BOSSES[boss_no]]
+    return _BOSS_ROTATIONS.get(boss_no)
+
+
+_BOSS_SKILLS = frozenset(skill for plan in _BOSS_ROTATIONS.values()
+                         for group in (plan['basic'], plan['transition'].values(), *plan['unlock'])
+                         for skill in group)
+
+
+def verified_boss_hit(tw, skill, point):
+    """Only the original immutable TW rows may exceed the generic 1.0 cap.
+
+    formula_monster nodes 218/236/237/902 multiply HIT_DAMAGE_PCT by
+    SKILL_DAMAGE_PCT directly. E.g. 10510501 uses 4.0, not four percent.
+    These reviewed offensive points all have atk_type=SKILL_TYPE=1.
+    """
+    no = skill.get('id')
+    hit = point.get('hit_point')
+    if type(no) is not int or no not in _BOSS_SKILLS or type(hit) is not int:
+        return False
+    sid = f'{no}_1_{hit}'
+    return (tw.rows['skill'].get(f'{no}_1') is skill
+            and tw.rows['hit_points'].get(sid) is point
+            and point.get('sid') == sid and point.get('skill_id') == no
+            and skill.get('atk_type') == skill.get('SKILL_TYPE') == 1
+            and skill.get('type') in (1, 2, 3, 4)
+            and point.get('damage_pct', 0) > 1)
+
+
+# Reviewed magic_fields.use_skill_num with an area and pulse schedule. Some
+# other rows reuse a basic attack for unrelated damage (e.g. bone piles
+# referencing 103701); those must never run on every basic attack.
+_BOSS_FIELDS = {
+    300305: (10071,), 300308: (10064,),
+    5600103: (10132, 10142), 5600106: (10141,),
+    307302: (10473,), 307303: (10474,), 302504: (10096,), 302506: (10080,),
+    190004: (10172,), 190202: (10181,), 190204: (10185,), 190303: (10152,),
+    190402: (10210, 10163), 190407: (10165,), 190503: (10191,), 190504: (10192,),
+    190506: (10197,), 190508: (10196,),
+}
+
+
+def boss_fields(skill_id):
+    return _BOSS_FIELDS.get(skill_id, ())
 
 
 def clamp_monster_level(avg_level, bounds):
@@ -72,26 +196,34 @@ def clamp_monster_level(avg_level, bounds):
 
 
 def can_need_item(tw, stuff_no, school):
-    """School-bound equipment only allows Need ('n') for its own school."""
-    eq = tw.rows.get('equips', {}).get(stuff_no)
-    if not eq:
-        return True
-    req = eq.get('school_require', 0) or 0
-    return req in (0, school)
+    """dungeon_rolling_reward.py:35,460 checks base.school, never old_school.
+
+    Bound moulds use stuff_items.school_require tuples on the underlying
+    item; the button uses the first entry. Equipment uses an integer.
+    """
+    number, _ = day_play.split_bound(stuff_no, tw)
+    item = tw.rows['equips'].get(number) or tw.rows['stuff_items'].get(number)
+    if item is None:
+        return False
+    required = item.get('school_require')
+    if isinstance(required, tuple):
+        required = required[0] if required else None
+    return required is None or required == school
+
+
+def _reset_boundary(now):
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    base = local.replace(hour=5, minute=0, second=0, microsecond=0)
+    return base if local >= base else base - timedelta(days=1)
 
 
 def daily_reset_ts(now):
-    """Most recent local 05:00 boundary at or before `now`."""
-    lt = time.localtime(now)
-    base = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 5, 0, 0, 0, 0, -1))
-    return int(base if now >= base else base - 86400)
+    return int(_reset_boundary(now).timestamp())
 
 
 def weekly_reset_ts(now):
-    """Most recent Monday 05:00 local boundary."""
-    lt = time.localtime(now)
-    base = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 5, 0, 0, 0, 0, -1)) - lt.tm_wday * 86400
-    return int(base if now >= base else base - 7 * 86400)
+    base = _reset_boundary(now)
+    return int((base - timedelta(days=base.weekday())).timestamp())
 
 
 def period_start(hard_level, now):
@@ -128,18 +260,13 @@ def draw_pool(tw, pools, rng):
 
 
 def draw_team_items(tw, row, rng):
-    """Draw `reward_loop_lenth` (default 1) team roll drops weighted over pools."""
-    flat = [tuple(item[:3]) for pool in (row.get('random_stuff_list') or ()) for item in pool]
-    weights = [max(0, int(e[2])) for e in flat]
-    if not flat or not sum(weights):
-        return []
-    loops = row.get('reward_loop_lenth') or 1
-    loops = max(1, min(10, int(loops)))
-    result = []
-    for stuff_no, count, _ in rng.choices(flat, weights=weights, k=loops):
-        if stuff_no and count > 0:
-            result.append((int(stuff_no), int(count)))
-    return result
+    """Do not flatten independent pools or discard fixed team items."""
+    counts = draw_pool(tw, row.get('random_stuff_list'), rng)
+    for number, low, *high in row.get('fixed_stuff', ()):
+        count = rng.randint(low, high[0]) if high and high[0] != low else low
+        if number and count:
+            counts[number] = counts.get(number, 0) + count
+    return list(counts.items())
 
 
 def as_reward_pairs(counts):
@@ -165,12 +292,90 @@ def dungeon_point(tw, scene_no, serial, number, level, *, placement=None):
     row = placement if placement is not None else tw.get(f'spaces.s{scene_no}.monster', serial)
     xyz, yaw = row['position'], float(row.get('orientation') or 0.0)
     tpl = template if template.get('level') == level else dict(template, level=level)
+    if 'reservation_range' not in tpl:
+        # SERVER_DRAFT_POLICY: 2127 has no reservation rows. Keep its own
+        # sight leash on this spawn, never mutate the shared monster table.
+        tpl = dict(tpl, reservation_range=tpl.get('release_range') or tpl['sight_range'])
     proto = tw.get('proto_monsters', tpl['prototype_id'])
     innate = tuple(tw.get('buffs', f'{n}_1') for n in tpl.get('birth_buff', ()))
     return MonsterPoint(scene_no, serial, number, Stationary(xyz, yaw), tpl,
                         monster_attrs(tw, tpl), innate,
                         boss_ai.engage_attack(tw, number) or _attack(tw, proto),
                         proto.get('death_remain_time', 8), None)
+
+
+def _summon_position(inst, mob, point, target, index):
+    """combat_consts.CSW_CENTER_OWNER/TARGET/TARGET_MUL = 1/2/3.
+
+    SERVER_DRAFT_POLICY: choose the aggro target for multiple-target centres,
+    use an evenly spaced ring within the declared distances. Never invent a
+    coordinate outside the bossArea polygon for inside_airwall summons.
+    """
+    body = mob.body
+    reference = target.actor.body if point.get('csw_center') in (2, 3) else body
+    center = point.get('csw_position_center', reference.position)
+    x, y, z = center
+    if point.get('csw_boss_y'):
+        y = body.position[1]
+    offsets = point.get('csw_offset')
+    if offsets:
+        dx, dy, dz = offsets[index % len(offsets)]
+        c, s = math.cos(body.yaw), math.sin(body.yaw)
+        return x + dx * c + dz * s, y + dy, z + dz * c - dx * s
+    radius = point.get('leixing2_param', 0)
+    if point.get('leixing1_param'):
+        low, high = point['leixing1_param']
+        radius = (low + high) / 2
+    yaw = body.yaw + index * math.tau / point['csw_number']
+    return x + radius * math.cos(yaw), y, z + radius * math.sin(yaw)
+
+
+def summon_boss_wave(world, inst, mob, point, aggro):
+    """hit_points.csw_* and common/consts/combat_consts.CSW_TYPE_MONSTER=1.
+
+    SERVER_DRAFT_POLICY: at most one living wave per summon cue. Ghosts,
+    markers, absent types and danren (solo-only) variants are not monsters
+    for this team encounter. Dynamic actors cannot satisfy static quest IDs.
+    """
+    if (inst is None or inst.destroyed or inst.flow is None
+            or inst.spaceno in LEGACY_SPACENOS or inst.boss_actors.get(mob.template) is not mob
+            or mob.body.died is not None or point.get('csw_type') != 1
+            or not point.get('csw_number') or point.get('csw_no') in inst.boss_numbers):
+        return ()
+    number = point['csw_no']
+    template = world.tw.rows['monsters'].get(number)
+    if template is None or template.get('ai_SM', '').startswith('danren_'):
+        return ()
+    key = mob.guid, point['hit_point']
+    previous = inst.summons.get(key, ())
+    if any(actor.body.died is None and not actor.body.retired for actor in previous):
+        return ()
+    _retire_wave(inst, key)
+    wave = []
+    for index in range(point['csw_number']):
+        xyz = _summon_position(inst, mob, point, aggro, index)
+        if point.get('inside_airwall') and not boss_ai.in_boss_area(world.tw, inst.spaceno, mob.template, xyz):
+            xyz = mob.body.position
+            if not boss_ai.in_boss_area(world.tw, inst.spaceno, mob.template, xyz):
+                continue
+        serial = max((*inst.flow.monsters, *inst.by_serial, inst.last_summon_serial)) + 1
+        inst.last_summon_serial = serial
+        actor = dungeon_point(world.tw, inst.spaceno, serial, number, inst.flow.monster_level,
+                              placement={'position': tuple(xyz), 'orientation': mob.body.yaw}).create(world.app)
+        if actor.body.point.attack:
+            actor.body.hate[aggro.actor.guid] = 0
+            actor.body.last_step = time.time()
+        wave.append(actor)
+    if wave:
+        inst.summons[key] = tuple(wave)
+        inst.monsters.update((actor.guid, actor) for actor in wave)
+    return tuple(wave)
+
+
+def _retire_wave(inst, key):
+    for actor in inst.summons.pop(key, ()):
+        actor.body.retired = True
+        inst.monsters.pop(actor.guid, None)
 
 
 @dataclass(slots=True)
@@ -184,6 +389,8 @@ class EntryVote:
     votes: dict = field(default_factory=dict)   # pid(bytes) -> 'a' | 'r'
     team_id: object = None
     deciding: bool = False
+    notified: set = field(default_factory=set)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass(slots=True)
@@ -201,6 +408,8 @@ class RollSession:
     choices: dict = field(default_factory=dict)   # pid(bytes) -> (vote_type, point)
     vote_data: dict = field(default_factory=dict)
     settled: bool = False
+    timeout: int = int(ROLL_TIMEOUT)
+    recipients: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -240,6 +449,15 @@ class DungeonInstance:
     finish_at: float | None = None
     destroyed: bool = False
     flow: object | None = None
+    slots: tuple = ()
+    leader_pid: bytes = b''
+    arrivals: set = field(default_factory=set)
+    saved: dict = field(default_factory=dict)
+    settling: set = field(default_factory=set)
+    clear_pending: set = field(default_factory=set)
+    clear_time: int = 0
+    summons: dict = field(default_factory=dict)
+    last_summon_serial: int = 0
 
 
 class DungeonManager:
@@ -248,7 +466,8 @@ class DungeonManager:
         self.instances = {}            # wire space_id(bytes) -> DungeonInstance
         self.by_team = {}              # team_id.hex() -> wire space_id(bytes)
         self.pending_votes = {}        # vote_id(bytes) -> EntryVote
-        self._player_votes = {}        # pid(bytes) -> vote_id(bytes)
+        self._player_votes = {}        # (pid, difficulty) -> vote_id
+        self._entering = set()         # team IDs mid-transfer
         self._loop_task = None
         self._jobs = set()
         self._closed = False
@@ -258,10 +477,17 @@ class DungeonManager:
         if type(spaceno) is not int or self.world is None or spaceno not in SUPPORTED_SPACENOS:
             return False
         rows = self.world.tw.rows
-        return (spaceno in rows.get('fuben_rewards', {})
-                and spaceno in rows.get('instance_guide', {})
-                and f'spaces.s{spaceno}.monster' in rows
-                and rows.get('scene_info', {}).get(spaceno, {}).get('space_type') == 1)
+        guide = rows.get('instance_guide', {}).get(spaceno, {})
+        scene = rows.get('scene_info', {}).get(spaceno, {})
+        reward = rows.get('fuben_rewards', {}).get(spaceno, {})
+        capacity = 10 if spaceno in TEN_PERSON else 5
+        return (guide.get('member_limit') == capacity and guide.get('level_limit', 130) <= 129
+                and '修习一' not in guide.get('instance_name', '')
+                and scene.get('space_type') == 1
+                and scene.get('need_team_type', 0) == int(capacity == 10)
+                and bool(reward.get('boss_no'))
+                and len(reward['boss_no']) == len(guide.get('all_boss_id', ()))
+                and all(rows.get(f'spaces.s{spaceno}.{k}') for k in ('monster', 'event', 'quest')))
 
     def instance_for(self, space_id):
         if type(space_id) is str:
@@ -283,20 +509,23 @@ class DungeonManager:
         return None
 
     def instance_for_player(self, player):
-        if player is None or self.instance_for_player_scene(player) is None:
-            return
-        inst = self.instance_for_player_scene(player)
-        return None if inst.destroyed else inst
+        return self.instance_for_player_scene(player) if player is not None else None
+
+    def _in_copy(self, inst, player):
+        if player.actor.body.spaceno != inst.spaceno:
+            return False
+        raw = getattr(player, 'space_id', None)
+        return not raw or self.world.app.codec.wire(raw) == inst.space_id
 
     def instance_for_player_scene(self, player):
         scene_no = player.actor.body.spaceno
-        if scene_no not in (2040, 2041, 2050):
+        if scene_no not in SUPPORTED_SPACENOS:
             return None
         pid = player.session.entity.wire_id
         for inst in self.instances.values():
-            if inst.destroyed or inst.spaceno != scene_no:
+            if inst.destroyed or not self._in_copy(inst, player):
                 continue
-            if pid in inst.members and (pid in inst.members_in_space or pid not in inst.departed):
+            if pid in inst.members and pid not in getattr(inst, 'departed', ()):
                 return inst
         return None
 
@@ -308,6 +537,37 @@ class DungeonManager:
 
     def _team_of_pid(self, pid):
         return self.world.teams.by_member.get(pid)
+
+    def _sync_roster(self, inst):
+        """Keep the original two five-slot squads including holes and swaps."""
+        if inst.team_id is None:
+            return set(inst.members)
+        team = self.world.teams.groups.get(inst.team_id)
+        if team is None:
+            inst.slots = ()
+            inst.leader_pid = b''
+            return set()
+        inst.slots = tuple(team.slots)
+        inst.leader_pid = team.leader
+        return set(team.profiles)
+
+    async def _update_roster(self, inst):
+        """A kick, team_leave or disband can happen outside the dungeon RPC."""
+        missing = set(inst.members) - self._sync_roster(inst)
+        for pid in missing:
+            p = self._online_player(inst, pid)
+            if p is not None:
+                async with p.lock:
+                    if pid in self._sync_roster(inst):
+                        continue
+                    if self._in_copy(inst, p):
+                        try:
+                            await self._leave_instance_locked(p, inst)
+                        except (ConnectionError, OSError, TimeoutError, MoveError):
+                            continue
+            inst.members.pop(pid, None)
+            inst.members_in_space.discard(pid)
+            inst.departed.add(pid)
 
     def _owner_key_for_player(self, player):
         team = self._team_of_pid(player.session.entity.wire_id)
@@ -346,10 +606,15 @@ class DungeonManager:
         pid = player.session.entity.wire_id
         if team.leader != pid:
             return ERR_ENTER_SPACE_OF_NOT_IN_TEAM, []
+        if team.tid in self._entering:
+            return ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, []
         scene = self.world.tw.get('scene_info', spaceno)
         guide = self.world.tw.get('instance_guide', spaceno)
         member_limit = guide.get('member_limit') or 5
         team_min = scene.get('team_min_num') or 1
+        if len(team.slots) != member_limit:
+            return (ERR_ENTER_SPACE_TEAM_TYPE_ERROR_TUAN if member_limit == 10
+                    else ERR_ENTER_SPACE_TEAM_TYPE_ERROR_XIAODUI), []
         if not team_min <= len(member_pids) <= member_limit:
             return ERR_ENTER_SPACE_OF_NOT_IN_TEAM, []
         if self._level_error_for(player, spaceno):
@@ -360,6 +625,10 @@ class DungeonManager:
             target = self.world.teams.active(mpid)
             if target is None or target.pending or info.get('online', 1) == 0:
                 return ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD, []
+            if spaceno in target.session.missing_maps:
+                return ERR_ENTER_SPACE_MAP_NOT_DOWNLOAD, []
+            if target.combat.dead:
+                return ERR_ENTER_SPACE_OF_VOTE_FAIL, []
             other = self.instance_for_player(target)
             if other is not None and not other.destroyed:
                 if other.spaceno == spaceno and other.team_id == team.tid and other.boss_in_combat:
@@ -390,6 +659,9 @@ class DungeonManager:
                 or player.session.state != 'IN_GAME'):
             return False
         async with player.lock:
+            if (self.world.players.get(player.actor.guid) is not player
+                    or player.session.state != 'IN_GAME'):
+                return False
             await self._mutate_locked(player, operation, mutate)
             if not player.pending:
                 async with movement_delivery(player.session):
@@ -424,28 +696,19 @@ class DungeonManager:
         num_map[int(boss_no)] = num_map.get(int(boss_no), 0) + 1
         state['drop_ascrip_data']['refresh_ts'] = daily_reset_ts(now)
 
-    def _member_drop_entry(self, player):
-        props = player.actor.properties
-        try:
-            return props.snapshot_root('drop_ascrip_data', View.STORE)
-        except Exception:
-            return {'refresh_ts': 0, 'num_map': {}}
-
-    def _member_finished(self, player):
-        props = player.actor.properties
-        if not props.has_root('instance_data'):
-            return {}
-        return props.snapshot_root('instance_data', View.STORE).get('finished_inst_no', {})
-
     # ------------------------------------------------------------ entry flow
     async def apply_enter(self, session, spaceno, spaceid, cntl_info):
         world = self.world
         player = world.players.get(session.entity.guid)
         if player is None or player.session is not session or session.state != 'IN_GAME':
             return
-        if type(spaceno) is not int:
-            await self._fail(session, int(spaceno) if str(spaceno).isdigit() else 0,
-                             ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+        # imp_space.apply_enter_space:321 normalizes None to '' and {}, and
+        # instance_service:372 passes None for the private space ID.
+        if type(spaceno) is not int or not 0 < spaceno < 2**31:
+            await self._fail(session, 0, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+            return
+        if spaceid not in ('', b'') or type(cntl_info) is not dict:
+            await self._fail(session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
             return
         async with player.lock:
             code, players = self._validate_entry_locked(player, spaceno)
@@ -470,38 +733,43 @@ class DungeonManager:
             await self._create_and_dispatch(player, spaceno)
             return
 
-        # 2..5 players: create entry confirmation vote.
+        # Duplicate clicks must not create a second vote for this difficulty.
+        # Distinct difficulty choices must be revalidated upon confirmation.
+        if any((p.session.entity.wire_id, spaceno) in self._player_votes for p in players):
+            return
         vote_id = new_id()
         now = time.monotonic()
         team = self._team_of_pid(session.entity.wire_id)
         vote = EntryVote(
             vote_id=vote_id, spaceno=spaceno, leader_pid=session.entity.wire_id,
             members=list(players), started_at=now,
-            deadline=now + ENTRY_VOTE_TIMEOUT,
+            deadline=now + world.tw.get('fuben_confirm_data', 1)['queren_zhuangtai_chixu_shijian'],
             votes={session.entity.wire_id: VOTE_AGREE},
             team_id=team.tid if team is not None else None,
         )
         self.pending_votes[vote_id] = vote
         self.ensure_loop()
         for p in players:
-            self._player_votes[p.session.entity.wire_id] = vote_id
+            self._player_votes[p.session.entity.wire_id, spaceno] = vote_id
         ts = int(time.time())
         for p in players:
             if self.world.players.get(p.actor.guid) is not p or p.session.state != 'IN_GAME':
                 continue
             try:
                 async with p.lock:
+                    if vote.deciding:
+                        break
                     def write(state, vid=vote_id, sp=spaceno, ld=session.entity.wire_id, stamp=ts):
                         self._ensure_roots(state)
                         state['votes'][vid] = {
-                            'votes': {ld: VOTE_AGREE},
+                            'votes': dict(vote.votes),
                             'extra': {'spaceno': sp, 'leader_id': ld}, 'ts': stamp,
                         }
                         return b'dungeon_vote'
                     await self._mutate_locked(p, f'dungeon:vote:create:{vote_id.hex()}', write)
                     async with movement_delivery(p.session):
-                        await p.session.reply('rpc_start_fuben_vote', vote_id)
                         await self.world.flush_owner(p)
+                        await p.session.reply('rpc_start_fuben_vote', vote_id)
             except (ConnectionError, OSError, TimeoutError, MoveError):
                 continue
 
@@ -521,7 +789,7 @@ class DungeonManager:
         return None
 
     def _member_belongs(self, inst, pid, players):
-        return pid in inst.members or any(p.session.entity.wire_id in inst.members for p in players)
+        return pid in inst.members and all(p.session.entity.wire_id in inst.members for p in players)
 
     async def _fail(self, session, spaceno, code):
         async with movement_delivery(session):
@@ -533,17 +801,33 @@ class DungeonManager:
             return
         if type(vote_id) is str:
             vote_id = vote_id.encode('utf-8')
+        if type(vote_id) is not bytes:
+            return
         if type(result) is bytes:
-            result = result.decode('utf-8', 'ignore')
+            result = {b'a': VOTE_AGREE, b'r': VOTE_REJECT}.get(result)
         if result not in (VOTE_AGREE, VOTE_REJECT):
             return
+        vote = self.pending_votes.get(vote_id)
+        if vote is None:
+            return
+        async with vote.lock:
+            await self._apply_vote(player, session, vote, result)
+
+    async def _apply_vote(self, player, session, vote, result):
+        vote_id = vote.vote_id
+        if vote.deciding or self.pending_votes.get(vote_id) is not vote:
+            return
+        if time.monotonic() >= vote.deadline:
+            vote.deciding = True
+            await self._expire_vote(vote)
+            return
         async with player.lock:
-            vote = self.pending_votes.get(vote_id)
-            if vote is None or vote.deciding:
+            if vote.deciding or self.world.players.get(player.actor.guid) is not player:
                 return
             pid = session.entity.wire_id
-            if pid not in {m.session.entity.wire_id for m in vote.members}:
+            if pid in vote.notified or not any(m is player for m in vote.members):
                 return
+            vote.notified.add(pid)
             vote.votes[pid] = result
             if result == VOTE_REJECT:
                 vote.deciding = True
@@ -561,12 +845,20 @@ class DungeonManager:
                 await self._record_vote_entry(vote, m, pid)
             return
 
-        # Cancel/complete: remove from pending synchronously so timeout tick won't race.
+        # Keep the per-member reservation through the last transfer or refusal.
         self.pending_votes.pop(vote_id, None)
-        for m in vote.members:
-            if self._player_votes.get(m.session.entity.wire_id) == vote_id:
-                self._player_votes.pop(m.session.entity.wire_id, None)
+        try:
+            await self._finish_vote(vote, pid, outcome)
+        finally:
+            self._release_vote(vote)
 
+    def _release_vote(self, vote):
+        for member in vote.members:
+            key = member.session.entity.wire_id, vote.spaceno
+            if self._player_votes.get(key) == vote.vote_id:
+                self._player_votes.pop(key)
+
+    async def _finish_vote(self, vote, pid, outcome):
         spaceno = vote.spaceno
         if outcome == 'agree':
             # Write all 'a' votes then end_fuben_vote and teleport.
@@ -586,7 +878,7 @@ class DungeonManager:
 
     async def _record_vote_entry(self, vote, member, pid):
         p = self.world.players.get(member.actor.guid)
-        if p is None or p.session.state != 'IN_GAME':
+        if p is not member or p.session.state != 'IN_GAME':
             return
         votes_snapshot = dict(vote.votes)
         try:
@@ -600,8 +892,8 @@ class DungeonManager:
                 if p.actor.properties.has_root('votes'):
                     await self._mutate_locked(p, f'dungeon:vote:{vote.vote_id.hex()}:{uuid4().hex}', write)
                 async with movement_delivery(p.session):
-                    await p.session.reply('rpc_notify_fuben_vote', vote.vote_id, pid)
                     await self.world.flush_owner(p)
+                    await p.session.reply('rpc_notify_fuben_vote', vote.vote_id, pid)
         except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
             pass
 
@@ -657,7 +949,8 @@ class DungeonManager:
             team = self._team_of_pid(leader.session.entity.wire_id)
             # A smaller team can still meet team_min_num. Only the original
             # team and the sessions that voted may use this confirmation.
-            if code == ERR_OK and self.instance_for_player(leader) is not None:
+            if code == ERR_OK and (self.instance_for_player(leader) is not None
+                                   or self._team_live_instance(players_checked, spaceno) is not None):
                 code = ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN
             if code == ERR_OK and vote is not None:
                 if (team is None or team.tid != vote.team_id
@@ -697,8 +990,11 @@ class DungeonManager:
             inst.member_guids[pid] = p.actor.guid
             inst.member_online[pid] = True
         inst.flow = dungeon_flow.DungeonFlow.for_instance(self.world, inst)
-        if inst.flow is not None:
-            inst.flow.start(self.world, inst, time.monotonic())
+        if inst.flow is None:
+            await self._fail(leader.session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+            return None
+        self._sync_roster(inst)
+        inst.flow.start(self.world, inst, time.monotonic())
         self._build_monsters(inst)
         self.instances[wire_space_id] = inst
         if inst.team_id is not None:
@@ -710,6 +1006,15 @@ class DungeonManager:
         return inst
 
     async def _enter_group(self, inst, players):
+        if inst.team_id in self._entering:
+            return
+        self._entering.add(inst.team_id)
+        try:
+            await self._transfer_members(inst, players)
+        finally:
+            self._entering.discard(inst.team_id)
+
+    async def _transfer_members(self, inst, players):
         for p in players:
             if self.world.players.get(p.actor.guid) is not p or p.session.state != 'IN_GAME':
                 continue
@@ -721,32 +1026,50 @@ class DungeonManager:
 
     async def _enter_player_locked(self, inst, player):
         """Caller holds player.lock."""
+        pid = player.session.entity.wire_id
+        team = self._team_of_pid(pid)
+        if (inst.destroyed or player.pending or player.session.state != 'IN_GAME'
+                or self.world.players.get(player.actor.guid) is not player
+                or pid not in inst.members or team is None or team.tid != inst.team_id
+                or len(team.slots) != self.world.tw.get('instance_guide', inst.spaceno)['member_limit']):
+            return
         if inst.boss_in_combat:
             await self._fail(player.session, inst.spaceno, ERR_ENTER_SPACE_OF_SPACE_IN_BOSS_BATTLE)
             return
-        pid = player.session.entity.wire_id
-        inst.departed.discard(pid)
-        inst.members_in_space.add(pid)
-        inst.empty_since = None
-        inst.member_online[pid] = True
-        if pid not in inst.members:
-            inst.members[pid] = (self.world.scene['id'], tuple(self.world.scene['spawn']), 0.0)
-            inst.member_guids[pid] = player.actor.guid
-            inst.member_online[pid] = True
+        if self.world.visits.is_dungeon(player.actor.body.spaceno):
+            if self.instance_for_player(player) is inst:
+                await inst.flow.send_snapshot_locked(self.world, inst, player)
+            else:
+                await self._fail(player.session, inst.spaceno, ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN)
+            return
+        if self._level_error_for(player, inst.spaceno) or player.combat.dead:
+            await self._fail(player.session, inst.spaceno, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT)
+            return
+        self._sync_roster(inst)
+        pos, yaw = inst.entrance, inst.orientation
+        if pid in inst.arrivals:
+            pos, yaw = inst.flow.spawn_point(inst, reenter=True)
         # Ensure roots exist & clear stale entry votes before transfer.
         def prep(state):
             self._ensure_roots(state)
             state['votes'] = {}
             return b'dungeon_enter'
         await self._mutate_locked(player, f'dungeon:enter:{inst.space_id.hex()}:{uuid4().hex}', prep)
+        if inst.destroyed or self._team_of_pid(pid) is not team:
+            return
         await self.world.visits.dungeon_transfer(
-            player, inst.spaceno, inst.space_id, inst.entrance, inst.orientation, 'dungeon_enter')
-        flow = getattr(inst, 'flow', None)
-        if flow is not None:
-            await flow.send_snapshot_locked(self.world, inst, player)
+            player, inst.spaceno, inst.space_id, pos, yaw, 'dungeon_enter')
+        inst.departed.discard(pid)
+        inst.arrivals.add(pid)
+        inst.members_in_space.add(pid)
+        inst.empty_since = None
+        inst.member_online[pid] = True
+        inst.member_guids[pid] = player.actor.guid
+        await inst.flow.send_snapshot_locked(self.world, inst, player)
+        await self._restore_rolls_locked(inst, player)
         # NOTE: never call visits.landed here; client position packet confirms arrival.
 
-    async def exit_player(self, session, *, reason='dungeon_exit'):
+    async def exit_player(self, session, *, reason='dungeon_exit', leave_team=False):
         world = self.world
         player = world.players.get(session.entity.guid)
         if player is None or player.session is not session or session.state != 'IN_GAME':
@@ -759,7 +1082,55 @@ class DungeonManager:
             if inst is None:
                 return
             await self._leave_instance_locked(player, inst, reason=reason)
+            pid = session.entity.wire_id
+            if leave_team:
+                team = self._team_of_pid(pid)
+                if team is not None and team.tid == inst.team_id:
+                    world.teams.leave(team, pid, Event.LEAVE)
+                inst.members.pop(pid, None)
+                self._sync_roster(inst)
+            elif inst.flow and not inst.destroyed:
+                await inst.flow.send_return_info_locked(world, inst, player)
         self._schedule_maintenance(inst)
+
+    async def sync_checkpoint(self, inst, present):
+        """Save exactly the quest activated by this instance, once per member."""
+        marker = inst.flow.checkpoint
+        for pid in sorted(present):
+            if inst.saved.get(pid) == marker['save_point_no']:
+                continue
+            p = self._online_player(inst, pid)
+            if p is None:
+                continue
+            try:
+                async with p.lock:
+                    if (inst.flow.checkpoint is not marker or self.instance_for_player(p) is not inst
+                            or p.pending or inst.saved.get(pid) == marker['save_point_no']):
+                        continue
+                    def save(state):
+                        self._ensure_roots(state)
+                        if p10_fuben_shop.ROOT in state:
+                            p10_fuben_shop.refresh(state, self.world.tw, time.time())
+                        state['instance_data']['save_points'][inst.spaceno] = dict(
+                            marker, pos=list(marker['pos']))
+                        return b'dungeon_save'
+                    await self._mutate_locked(
+                        p, f'dungeon:save:{inst.space_id.hex()}:{marker["save_point_no"]}', save)
+                    inst.saved[pid] = marker['save_point_no']
+                    async with movement_delivery(p.session):
+                        await self.world.flush_owner(p)
+            except (ConnectionError, OSError, TimeoutError, MoveError):
+                continue
+
+    async def remove_save(self, session, scene):
+        """InstanceService.rm_save_point:63. No client-supplied pose or quest."""
+        player = self.world.players.get(session.entity.guid)
+        if not self.supported(scene) or player is None or player.session is not session:
+            return
+        def remove(state):
+            state['instance_data']['save_points'].pop(scene, None)
+            return b'dungeon_rm_save'
+        await self._edit_player(player, f'dungeon:rm_save:{uuid4().hex}', remove)
 
     # ------------------------------------------------------- monster entrance
     def finish_enter_action(self, session, entity_id, position, yaw):
@@ -836,7 +1207,7 @@ class DungeonManager:
             if inst is None or inst.destroyed or inst.expires_at < time.time():
                 return
             pid = session.entity.wire_id
-            if pid not in inst.members:
+            if pid not in inst.members or player.pending:
                 return
             await self._enter_player_locked(inst, player)
 
@@ -869,15 +1240,20 @@ class DungeonManager:
         inst = self.instance_for_player_scene(player)
         if inst is None or inst.destroyed:
             inst = self.instance_for_pid(pid)
+        if inst is None:
+            inst = next((i for i in self.instances.values() if pid in i.departed and pid in i.members
+                         and not i.destroyed and i.expires_at > time.time()), None)
         if inst is None or inst.destroyed:
             return
-        if pid not in inst.members or pid in inst.departed:
+        team = self._team_of_pid(pid)
+        if (pid not in inst.members or team is None or team.tid != inst.team_id
+                or inst.expires_at <= time.time()):
             return
 
         async def restore():
             inst.member_guids[pid] = player.actor.guid
             inst.member_online[pid] = True
-            in_instance = (player.actor.body.spaceno == inst.spaceno
+            in_instance = (self._in_copy(inst, player) and pid not in inst.departed
                            and not getattr(player, 'pending', False))
             if in_instance:
                 inst.members_in_space.add(pid)
@@ -885,6 +1261,7 @@ class DungeonManager:
             if flow is not None:
                 if in_instance:
                     await flow.send_snapshot_locked(self.world, inst, player)
+                    await self._restore_rolls_locked(inst, player)
                 else:
                     await flow.send_return_info_locked(self.world, inst, player)
 
@@ -896,27 +1273,51 @@ class DungeonManager:
                 await restore()
 
     # -------------------------------------------------------------- roll RPC
+    async def set_reward_mode(self, session, mode, scene, pids):
+        """InstanceService:383, imp_instance:271. Success continues to the vote.
+
+        SERVER_DRAFT_POLICY: only MODE_NORMAL (1), with no designated novices.
+        Errors are from common/consts/instance_reward_consts.py.
+        """
+        player = self.world.players.get(session.entity.guid)
+        if (player is None or player.session is not session or session.state != 'IN_GAME'
+                or type(mode) is not int or not self.supported(scene) or type(pids) is not list):
+            return
+        async with player.lock:
+            pid = session.entity.wire_id
+            if self.world.players.get(session.entity.guid) is not player or player.pending:
+                return
+            team = self._team_of_pid(pid)
+            error = 0
+            if team is None or team.leader != pid:
+                error = 104632
+            elif self.instance_for_player(player) is not None:
+                error = 104633
+            elif mode != 1 or pids:
+                error = 104636
+            async with movement_delivery(session):
+                await session.reply('rpc_instance_team_reward_mode_notify', 'set_mode', error,
+                                    {'mode': mode, 'spaceno': scene, 'pids': []})
+
     async def roll_vote(self, session, vote_id, vote_type):
         player = self.world.players.get(session.entity.guid)
         if player is None or player.session is not session or session.state != 'IN_GAME':
             return
         if type(vote_id) is str:
             vote_id = vote_id.encode('utf-8')
-        if type(vote_type) is bytes:
-            vote_type = vote_type.decode('utf-8', 'ignore')
-        if vote_type not in (ROLL_NEED, ROLL_GREED, ROLL_ABSTAIN):
+        if vote_type in (b'n', b'g', b'b'):
+            vote_type = vote_type.decode('ascii')
+        if type(vote_id) is not bytes or vote_type not in (ROLL_NEED, ROLL_GREED, ROLL_ABSTAIN):
             return
-        rs = inst = None
-        finish_now = False
         async with player.lock:
             pid = session.entity.wire_id
-            inst = self.instance_for_pid(pid)
-            if inst is None:
-                inst = self._instance_with_roll(vote_id)
-            if inst is None:
+            inst = self.instance_for_player(player)
+            if (inst is None or self.world.players.get(session.entity.guid) is not player
+                    or pid not in self._sync_roster(inst)):
                 return
             rs = inst.active_rolls.get(vote_id)
-            if rs is None or rs.settled or pid not in rs.vote_pids or pid in rs.choices:
+            if (rs is None or rs.settled or pid not in rs.vote_pids or pid in rs.choices
+                    or time.monotonic() >= rs.timeout_at):
                 return
             school = player.actor.properties.snapshot_root('base', View.OWNER)['school']
             rs.schools[pid] = school
@@ -928,127 +1329,165 @@ class DungeonManager:
             point = 0 if vote_type == ROLL_ABSTAIN else random.randint(1, 100)
             rs.choices[pid] = (vote_type, point)
             rs.vote_data[pid] = {'roll_num': point, 'timestamp': float(time.time()), 'vote_type': vote_type}
-            entry = rs.vote_data[pid]
-            def record_roll(state, vid=vote_id, m_pid=pid, ent=entry, session_rs=rs):
-                self._write_roll_vote(state, vid, m_pid, ent, session_rs)
+            def record_roll(state):
+                state['roll_votes'][vote_id] = self._roll_snapshot(rs)
                 return b'dungeon_roll'
-            await self._mutate_locked(
-                player, f'dungeon:roll:vote:{vote_id.hex()}:{uuid4().hex}', record_roll)
-            async with movement_delivery(session):
-                await session.reply('rpc_roll_stuff_point', vote_id, vote_type, point)
-                await self.world.flush_owner(player)
-            if set(rs.vote_pids).issubset(rs.choices.keys()):
-                finish_now = True
-
-        if finish_now and inst is not None and rs is not None:
+            await self._mutate_locked(player, f'dungeon:roll:vote:{vote_id.hex()}', record_roll)
+            try:
+                async with movement_delivery(session):
+                    await self.world.flush_owner(player)
+                    await session.reply('rpc_roll_stuff_point', vote_id, vote_type, point)
+            except (ConnectionError, OSError, TimeoutError, MoveError):
+                pass
+        if set(rs.vote_pids).issubset(rs.choices):
             await self._settle_roll(inst, rs, timeout=False)
 
-    def _instance_with_roll(self, vote_id):
-        for inst in self.instances.values():
-            if vote_id in inst.active_rolls:
-                return inst
-        return None
-
     @staticmethod
-    def _write_roll_vote(state, vote_id, pid, entry, rs):
-        if not isinstance(state.get('roll_votes'), dict):
-            state['roll_votes'] = {}
-        slot = state['roll_votes'].setdefault(vote_id, {
-            'votes': {},
+    def _roll_snapshot(rs):
+        # roll_votes.py:108 suppresses expired and already answered offers.
+        return {
+            'votes': {pid: dict(entry) for pid, entry in rs.vote_data.items()},
             'extra': {'stuff_no': rs.stuff_no, 'count': rs.count,
                       'boss_no': rs.boss_no, 'spaceno': rs.spaceno},
-            'ts': int(rs.started_at if rs.started_at > 1e9 else time.time()),
+            'ts': int(rs.started_at),
             'vote_pids': list(rs.vote_pids),
-            'vote_timeout': int(ROLL_TIMEOUT),
+            'vote_timeout': rs.timeout,
             'vote_weights': [],
-        })
-        slot['votes'][pid] = dict(entry)
+        }
+
+    async def _restore_rolls_locked(self, inst, player):
+        pid = player.session.entity.wire_id
+        pending = [rs for rs in inst.active_rolls.values()
+                   if not rs.settled and pid in rs.vote_pids and rs.timeout_at > time.monotonic()]
+        if not pending:
+            return
+        def restore(state):
+            state['roll_votes'] = {rs.vote_id: self._roll_snapshot(rs) for rs in pending}
+            return b'dungeon_roll'
+        await self._mutate_locked(player, f'dungeon:roll:restore:{uuid4().hex}', restore)
+        async with movement_delivery(player.session):
+            await self.world.flush_owner(player)
+            for rs in pending:
+                if not rs.settled and pid not in rs.choices:
+                    await player.session.reply('rpc_start_roll_stuff', rs.vote_id)
 
     async def start_roll(self, inst, boss_no, stuff_no, count, eligible_pids, *, stuff_rid=0, timeout=ROLL_TIMEOUT):
-        """Open a team roll session on a specific real table item. Public for tests."""
-        vote_id = new_id()
+        rolls = await self._open_rolls(inst, boss_no, [(stuff_no, count)], eligible_pids,
+                                       stuff_rid=stuff_rid, timeout=timeout)
+        return rolls[0]
+
+    async def _open_rolls(self, inst, boss_no, items, eligible_pids, *, stuff_rid, timeout=ROLL_TIMEOUT):
+        """Publish all offers for a kill in one property transaction per member."""
         now = time.monotonic()
-        vote_pids = [pid for pid in eligible_pids if self._online_player(inst, pid) is not None]
-        schools = {}
-        for pid in vote_pids:
-            p = self._online_player(inst, pid)
-            schools[pid] = p.actor.properties.snapshot_root('base', View.OWNER)['school']
-        rs = RollSession(
-            vote_id=vote_id, stuff_no=stuff_no, count=count, boss_no=boss_no,
+        # The eligible list is frozen at death. A player may be waiting for a
+        # teleport acknowledgement by the time their offer is delivered.
+        present = (set(inst.members) - inst.departed) & self._sync_roster(inst)
+        players = {pid: p for pid in eligible_pids if pid in present
+                   and (p := self._online_player(inst, pid)) is not None}
+        vote_pids = list(players)
+        schools = {pid: p.actor.properties.snapshot_root('base', View.OWNER)['school']
+                   for pid, p in players.items()}
+        rolls = [RollSession(
+            vote_id=new_id(), stuff_no=number, count=count, boss_no=boss_no,
             spaceno=inst.spaceno, stuff_rid=stuff_rid, vote_pids=vote_pids,
-            schools=schools, started_at=now, timeout_at=now + timeout,
-        )
-        inst.active_rolls[vote_id] = rs
-        ts = int(time.time())
+            schools=schools, started_at=time.time(), timeout_at=now + timeout,
+            timeout=math.ceil(timeout), recipients={pid: p.session.char.id for pid, p in players.items()},
+        ) for number, count in items]
+        if len(vote_pids) < 2:
+            return rolls
+        inst.active_rolls.update({rs.vote_id: rs for rs in rolls})
         for pid in vote_pids:
             p = self._online_player(inst, pid)
             if p is None:
                 continue
             try:
                 async with p.lock:
-                    def write(state, vid=vote_id, rs=rs, stamp=ts):
+                    if self.instance_for_player(p) is not inst:
+                        continue
+                    def write(state):
                         self._ensure_roots(state)
-                        state['roll_votes'][vid] = {
-                            'votes': {},
-                            'extra': {'stuff_no': rs.stuff_no, 'count': rs.count,
-                                      'boss_no': rs.boss_no, 'spaceno': rs.spaceno},
-                            'ts': stamp, 'vote_pids': list(rs.vote_pids),
-                            'vote_timeout': int(ROLL_TIMEOUT), 'vote_weights': [],
-                        }
+                        for rs in rolls:
+                            if not rs.settled:
+                                state['roll_votes'][rs.vote_id] = self._roll_snapshot(rs)
                         return b'dungeon_roll'
-                    await self._mutate_locked(p, f'dungeon:roll:start:{vote_id.hex()}:{pid.hex()}', write)
+                    await self._mutate_locked(p, f'dungeon:roll:start:{rolls[0].vote_id.hex()}', write)
                     async with movement_delivery(p.session):
-                        await p.session.reply('rpc_start_roll_stuff', vote_id)
+                        # dungeon_rolling_reward.py:1482 reads roll_votes on this RPC.
                         await self.world.flush_owner(p)
+                        for rs in rolls:
+                            if not rs.settled:
+                                await p.session.reply('rpc_start_roll_stuff', rs.vote_id)
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
                 continue
-        return rs
+        return rolls
 
     async def _settle_roll(self, inst, rs, *, timeout=False):
-        if rs.settled:
+        await self._settle_rolls(inst, [rs], timeout=timeout)
+
+    async def _settle_rolls(self, inst, rolls, *, timeout):
+        """Reserve each result synchronously and close simultaneous offers together.
+
+        A single raid boss can drop dozens of stacks. Removing all expired
+        offers in one commit per member keeps the instance tick responsive.
+        """
+        winners, by_member = {}, {}
+        for rs in rolls:
+            if rs.settled or inst.active_rolls.get(rs.vote_id) is not rs:
+                continue
+            rs.settled = True
+            for pid in rs.vote_pids:
+                rs.choices.setdefault(pid, (ROLL_ABSTAIN, 0))
+                by_member.setdefault(pid, []).append(rs.vote_id)
+            winners[rs.vote_id] = resolve_roll_winner(rs.choices)
+        if not winners:
             return
-        rs.settled = True
-        inst.active_rolls.pop(rs.vote_id, None)
-        for pid in rs.vote_pids:
-            rs.choices.setdefault(pid, (ROLL_ABSTAIN, 0))
-        winner_pid, winner_point = resolve_roll_winner(rs.choices)
 
         # Clear roll_votes and notify timeout if applicable (one player lock at a time).
-        for pid in rs.vote_pids:
+        for pid, ids in by_member.items():
             p = self._online_player(inst, pid)
             if p is None:
                 continue
             try:
                 async with p.lock:
-                    def clear(state, vid=rs.vote_id):
-                        state.get('roll_votes', {}).pop(vid, None)
+                    if self._online_player(inst, pid) is not p:
+                        continue
+                    def clear(state):
+                        for vid in ids:
+                            state.get('roll_votes', {}).pop(vid, None)
                         return b'dungeon_roll'
-                    await self._mutate_locked(p, f'dungeon:roll:close:{rs.vote_id.hex()}:{pid.hex()}', clear)
+                    await self._mutate_locked(p, f'dungeon:roll:close:{ids[0].hex()}:{pid.hex()}', clear)
                     async with movement_delivery(p.session):
                         if timeout:
-                            await p.session.reply('rpc_roll_stuff_timeout', rs.vote_id)
+                            for vid in ids:
+                                await p.session.reply('rpc_roll_stuff_timeout', vid)
                         await self.world.flush_owner(p)
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
                 continue
 
-        # Winner receives the item (bag full -> mail fallback).
-        if winner_pid:
-            wp = self._online_player(inst, winner_pid)
-            if wp is not None:
-                await self._grant_with_mail(
-                    wp, inst, rs.boss_no, {'stuffs': [[rs.stuff_no, rs.count]]},
-                    increment=False, tag=f'roll_{rs.vote_id.hex()}')
+        for vid, (winner_pid, _) in winners.items():
+            rs = inst.active_rolls[vid]
+            if winner_pid:
+                wp = self._online_player(inst, winner_pid)
+                reward = {'stuffs': [[rs.stuff_no, rs.count]]}
+                if wp is not None:
+                    await self._grant_with_mail(wp, inst, rs.boss_no, reward,
+                                                increment=False, tag=f'roll_{vid.hex()}')
+                elif winner_pid in rs.recipients:
+                    await self._send_dungeon_mail(None, inst, reward=reward,
+                                                  tag=f'roll_{vid.hex()}', character_id=rs.recipients[winner_pid])
+            inst.active_rolls.pop(vid, None)
 
         # Broadcast settlement result (imp_space.rpc_notify_vote_result expects flat list).
-        for pid in rs.vote_pids:
+        for pid, ids in by_member.items():
             p = self._online_player(inst, pid)
             if p is None:
                 continue
             try:
                 async with p.lock:
                     async with movement_delivery(p.session):
-                        await p.session.reply('rpc_notify_vote_result',
-                                              [winner_pid, rs.vote_id, winner_point])
+                        for vid in ids:
+                            winner_pid, point = winners[vid]
+                            await p.session.reply('rpc_notify_vote_result', [winner_pid, vid, point])
             except (ConnectionError, OSError, TimeoutError, MoveError):
                 continue
 
@@ -1075,7 +1514,7 @@ class DungeonManager:
         flow = getattr(inst, 'flow', None)
         if flow is not None:
             flow.record_kill(self.world, inst, actor)
-        if actor.template not in inst.boss_numbers:
+        if actor.template not in inst.boss_actors:
             return
         self._schedule_coro(self._settle_boss_death(inst, actor))
 
@@ -1091,17 +1530,54 @@ class DungeonManager:
             await self._advance_flow(inst)
 
     async def _settle_boss_death(self, inst, actor):
-        number = actor.template
-        if (inst.destroyed or number not in inst.boss_numbers or number in inst.settled_bosses
-                or inst.boss_actors.get(number) is not actor or actor.body.died is None):
+        # s2127[80] releases 2+3 (乐生、乐心). [81] waits for ONE real
+        # death, then [68] pays the single 28060 encounter, in either order.
+        paired = inst.spaceno == 2127 and actor.template in (28060, 28061) and inst.flow is not None
+        if paired:
+            wait, reward = inst.flow.events[81], inst.flow.events[68]
+            if (wait.get('number_killed') != 1 or actor.placement not in wait['monsters_id_detected']
+                    or 68 not in wait['next_event'] or inst.by_serial.get(actor.placement) is not actor):
+                return
+        number = reward['corresponding_boss_id'] if paired else actor.template
+        if (inst.destroyed or number not in inst.boss_numbers or number in inst.settling
+                or number in inst.settled_bosses
+                or inst.boss_actors.get(actor.template) is not actor or actor.body.died is None):
             return
+        # The combat callback, polling and OVER can coincide. Reserve before
+        # awaiting any character and mark settled only after all the drops.
+        inst.settling.add(number)
+        try:
+            if paired:
+                # SERVER_DRAFT_POLICY: withdraw the survivor, never record a
+                # second death or leave a hostile actor beyond the closed gate.
+                for serial in wait['monsters_id_detected']:
+                    twin = inst.by_serial.get(serial)
+                    if twin is not None and twin is not actor:
+                        boss_ai.reset(twin.body)
+                        twin.body.retired = True
+                        inst.flow.quit_boss_battle(twin.template)
+            await self._pay_boss(inst, actor, number)
+            inst.settled_bosses.add(number)
+            inst.killed_bosses.append(number)
+        finally:
+            inst.settling.discard(number)
+        await self.on_flow_over(inst)
+
+    def _counter_key(self, inst, number):
+        if inst.spaceno in LEGACY_SPACENOS:
+            return number
+        guide = self.world.tw.get('instance_guide', inst.spaceno)
+        return guide['all_boss_id'][inst.boss_numbers.index(number)]
+
+    async def _pay_boss(self, inst, actor, number):
         flow = getattr(inst, 'flow', None)
         if flow is not None:
             flow.record_kill(self.world, inst, actor)
             flow.on_boss_settled(inst, actor)
         boss_ai.reset(actor.body)
-        inst.settled_bosses.add(number)
-        inst.killed_bosses.append(number)
+        for key in list(inst.summons):
+            if key[0] == actor.guid:
+                _retire_wave(inst, key)
         inst.boss_in_combat = False
         boss_idx = inst.boss_numbers.index(number)
         inst.stage_index = max(inst.stage_index, boss_idx + 1)
@@ -1115,7 +1591,7 @@ class DungeonManager:
             p = self._online_player(inst, pid)
             if p is None:
                 continue
-            count = self._reward_count(p, number, inst.hard_level)
+            count = self._reward_count(p, self._counter_key(inst, number), inst.hard_level)
             if count >= inst.reward_limit:
                 full_list.append((pid, p))
             else:
@@ -1126,13 +1602,15 @@ class DungeonManager:
             await self._send_rpc(p, 'rpc_instance_boss_reward_full', (number,))
 
         # 2) Personal reward (boss_bonus_individual) for eligible members.
-        personal = self._reward_payload(ind_rid)
         for _, p in eligible:
-            await self._grant_with_mail(p, inst, number, personal, increment=True, tag=f'drop_{number}')
+            level = p.actor.properties.snapshot_root('base', View.OWNER)['level']
+            personal = self._reward_payload(ind_rid, level)
+            await self._grant_with_mail(p, inst, number, personal, increment=True,
+                                        tag=f'drop_{number}', boss_index=boss_idx)
 
         # 3) Team roll rewards (boss_bonus_team random_stuff_list).
         team_items = []
-        if team_rid and team_rid in tw.rows.get('rewards', {}):
+        if eligible and team_rid and team_rid in tw.rows.get('rewards', {}):
             trow = tw.get('rewards', team_rid)
             team_items = draw_team_items(tw, trow, random)
             team_items = [(no, cnt) for no, cnt in team_items if self._is_rollable(no)]
@@ -1140,145 +1618,114 @@ class DungeonManager:
             for _, p in eligible:
                 if team_rid:
                     await self._send_rpc(p, 'rpc_fuben_roll_empty', (number,))
-        else:
+            return
+        if len(eligible) > 1:
+            rolls = await self._open_rolls(inst, number, team_items, [pid for pid, _ in eligible],
+                                           stuff_rid=team_rid)
+            if len(rolls[0].vote_pids) != 1:
+                return
+            eligible = [(pid, p) for pid, p in eligible if pid in rolls[0].vote_pids]
+        if eligible:
+            _, p = eligible[0]
             for index, (no, cnt) in enumerate(team_items):
-                if not eligible:
-                    break
-                if len(eligible) == 1:
-                    _, p = eligible[0]
-                    await self._grant_with_mail(
-                        p, inst, number, {'stuffs': [[no, cnt]]},
-                        increment=False, tag=f'team_{number}_{index}')
-                else:
-                    # Start one RollSession per item (sequential or concurrent; per-item vote_id).
-                    rs = await self.start_roll(inst, number, no, cnt, [pid for pid, _ in eligible],
-                                               stuff_rid=team_rid)
-                    if len(rs.vote_pids) < 2:
-                        inst.active_rolls.pop(rs.vote_id, None)
-                        if rs.vote_pids:
-                            p = self._online_player(inst, rs.vote_pids[0])
-                            if p is not None:
-                                await self._grant_with_mail(
-                                    p, inst, number, {'stuffs': [[rs.stuff_no, rs.count]]},
-                                    increment=False, tag=f'roll_{rs.vote_id.hex()}')
-
-        # Either the last boss or the OVER countdown may arrive first.
-        if ((flow is None or flow.ready_for_clear())
-                and all(b in inst.killed_bosses for b in inst.boss_numbers)):
-            await self._finish_dungeon(inst)
+                await self._grant_with_mail(p, inst, number, {'stuffs': [[no, cnt]]},
+                                            increment=False, tag=f'team_{number}_{index}')
 
     def _is_rollable(self, stuff_no):
         try:
-            return mail.item_kind(self.world.tw, stuff_no) in ('equip', 'normal', 'diamond', 'task')
-        except Exception:
+            number, _ = day_play.split_bound(stuff_no, self.world.tw)
+            return mail.item_kind(self.world.tw, number) in ('equip', 'normal', 'diamond', 'task')
+        except (mail.MailError, day_play.Unsupported):
             return False
 
-    def _reward_payload(self, rid):
+    def _reward_payload(self, rid, level):
         tw = self.world.tw
         if not rid or rid not in tw.rows.get('rewards', {}):
             return {'stuffs': []}
         row = tw.get('rewards', rid)
-        counts = {}
-        for item in row.get('fixed_stuff') or ():
-            no, count = item[0], item[1]
-            if no and count > 0:
-                counts[int(no)] = counts.get(int(no), 0) + int(count)
-        for no, cnt in draw_pool(tw, row.get('random_stuff_list'), random).items():
-            counts[no] = counts.get(no, 0) + cnt
+        counts = dict(draw_team_items(tw, row, random))
+        for (low, high), ids in zip(row.get('reward_level_limit', ()), row.get('extra_reward_list', ())):
+            if low <= level <= high:
+                for extra in ids:
+                    day_play.roll(tw, extra, level, random, into=counts)
         return {'stuffs': as_reward_pairs(counts)}
 
     def _reward_count(self, player, boss_no, hard_level, now=None):
-        entry = self._member_drop_entry(player)
+        entry = player.actor.properties.snapshot_root('drop_ascrip_data', View.STORE)
         return boss_reward_count(entry, boss_no, hard_level, time.time() if now is None else now)
 
-    async def _grant_with_mail(self, player, inst, boss_no, reward, *, increment, tag):
-        """Grant atomically into bag + bump num_map; fall back to mail on bag full."""
-        hard_level = inst.hard_level
-        stuffs = reward.get('stuffs') or []
-        if not stuffs:
-            if increment:
-                await self._bump_drop_count(player, boss_no, hard_level)
-            return False
-        delivered = False
-        if (self.world.players.get(player.actor.guid) is player
-                and player.session.state == 'IN_GAME'):
-            try:
-                async with player.lock:
-                    def mutate(state):
-                        mail.apply_reward(self.world, state, reward)
-                        if increment:
-                            self._bump_num_map(state, boss_no, hard_level, time.time())
-                        self._ensure_roots(state)
-                        return b'dungeon_reward'
-                    await self._mutate_locked(player, f'dungeon:drop:{boss_no}:{uuid4().hex}', mutate)
-                    async with movement_delivery(player.session):
-                        await self.world.flush_owner(player)
-                    delivered = True
-            except (FieldError, mail.MailError, ValueError, KeyError):
-                delivered = False
-            except (ConnectionError, OSError):
-                delivered = False
-        if delivered:
-            return True
-        # Full bag (or offline during commit): fallback to Wave 2B mail (never lose drops).
-        if increment and player.actor.properties.entity_id is not None:
-            await self._bump_drop_count(player, boss_no, hard_level)
-        await self._send_dungeon_mail(player, inst, reward=reward, tag=tag)
-        return False
-
-    async def _bump_drop_count(self, player, boss_no, hard_level):
-        if (self.world.players.get(player.actor.guid) is player
-                and player.session.state == 'IN_GAME'):
-            try:
-                async with player.lock:
-                    def mutate(state):
-                        self._bump_num_map(state, boss_no, hard_level, time.time())
-                        return b'dungeon_count'
-                    await self._mutate_locked(player, f'dungeon:cnt:{boss_no}:{uuid4().hex}', mutate)
-                    async with movement_delivery(player.session):
-                        await self.world.flush_owner(player)
-                return
-            except (ConnectionError, OSError, ValueError):
-                return
-
-    async def _grant_first_clear(self, player, inst, reward):
-        spaceno = inst.spaceno
-        granted = False
-        if (self.world.players.get(player.actor.guid) is player
-                and player.session.state == 'IN_GAME'):
-            try:
-                async with player.lock:
-                    def mutate(state):
-                        mail.apply_reward(self.world, state, reward)
-                        self._ensure_roots(state)
-                        fin = state['instance_data']['finished_inst_no']
-                        fin[spaceno] = fin.get(spaceno, 0) + 1
-                        return b'dungeon_first'
-                    await self._mutate_locked(player, f'dungeon:first:{inst.space_id.hex()}:{spaceno}', mutate)
-                    async with movement_delivery(player.session):
-                        await self.world.flush_owner(player)
-                    granted = True
-            except (FieldError, mail.MailError, ValueError, KeyError, ConnectionError, OSError):
-                granted = False
-        if not granted:
-            # Full bag fallback: mail first-clear items and still record first clear once.
-            await self._bump_finished_only(player, inst)
-            if reward.get('stuffs'):
-                await self._send_dungeon_mail(player, inst, reward=reward, tag='first_bonus')
-        inst.rewarded_once.add(player.session.entity.wire_id)
-
-    async def _bump_finished_only(self, player, inst):
-        spaceno = inst.spaceno
+    def _award_items(self, state, reward):
+        """mail.apply_reward preflights *all* bags before publishing any stack."""
+        if not reward.get('stuffs'):
+            return b'dungeon_empty'
         try:
-            async with player.lock:
-                def mutate(state):
-                    self._ensure_roots(state)
-                    fin = state['instance_data']['finished_inst_no']
-                    fin[spaceno] = fin.get(spaceno, 0) + 1
-                    return b'dungeon_first_mail'
-                await self._mutate_locked(player, f'dungeon:firstcnt:{inst.space_id.hex()}:{spaceno}', mutate)
-        except Exception:
+            mail.apply_reward(self.world, state, reward)
+            return b'dungeon_reward'
+        except (FieldError, mail.MailError):
+            return b'dungeon_mail'
+
+    async def _flush_reward_locked(self, player):
+        # A disconnect after commit must never send another copy via mail.
+        try:
+            async with movement_delivery(player.session):
+                await self.world.flush_owner(player)
+        except (ConnectionError, OSError, TimeoutError, MoveError):
             pass
+
+    async def _grant_with_mail(self, player, inst, boss_no, reward, *, increment, tag,
+                               boss_index=None):
+        """Atomically grant items, mark the period and credit self-reliant tokens."""
+        now = int(time.time())
+        def mutate(state):
+            if increment:
+                key = self._counter_key(inst, boss_no)
+                if boss_reward_count(state['drop_ascrip_data'], key, inst.hard_level, now) >= inst.reward_limit:
+                    return b'dungeon_exhausted'
+                self._bump_num_map(state, key, inst.hard_level, now)
+            if boss_index is not None:
+                p10_fuben_shop.credit_boss(state, self.world.tw, inst.spaceno, boss_index, now)
+            return self._award_items(state, reward)
+
+        result = b'dungeon_mail'
+        async with player.lock:
+            if (self.world.players.get(player.actor.guid) is player
+                    and player.session.state == 'IN_GAME'):
+                kind = 'boss' if boss_index is not None else 'grant'
+                receipt = await self._mutate_locked(
+                    player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate)
+                result = receipt.result
+                await self._flush_reward_locked(player)
+        if result == b'dungeon_mail' and reward.get('stuffs'):
+            await self._send_dungeon_mail(player, inst, reward=reward, tag=tag)
+        return result == b'dungeon_reward'
+
+    async def _commit_clear(self, player, inst):
+        """First and repeat clears both count once. Legacy 1 means already cleared."""
+        pid = player.session.entity.wire_id
+        tw, scene, now = self.world.tw, inst.spaceno, inst.clear_time
+        async with player.lock:
+            if (pid not in inst.clear_pending or self.world.players.get(player.actor.guid) is not player
+                    or player.session.state != 'IN_GAME'):
+                return
+            level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
+            reward = self._reward_payload(inst.one_time_bonus, level)
+            def mutate(state):
+                self._ensure_roots(state)
+                finished = state['instance_data']['finished_inst_no']
+                first = not finished.get(scene)
+                finished[scene] = max(now, finished.get(scene, 0))
+                play = tw.rows['play_index'].get(37)
+                if play and scene in play.get('instance_no', ()) and day_play.DAY_PLAY in state:
+                    day_play.credit(state, tw, play['no'], now)
+                return self._award_items(state, reward) if first else b'dungeon_repeat'
+            receipt = await self._mutate_locked(player, f'dungeon:clear:{inst.space_id.hex()}', mutate)
+            inst.clear_pending.remove(pid)
+            inst.rewarded_once.add(pid)
+            await self._flush_reward_locked(player)
+        if receipt.result == b'dungeon_mail':
+            await self._send_dungeon_mail(player, inst, reward=reward, tag='first_bonus')
+        await self._send_dungeon_mail(player, inst, reward=None, tag='clear')
+        await self._send_rpc(player, 'rpc_instance_get_email_reward', (scene,))
 
     async def on_flow_over(self, inst):
         """The flow reached its OVER countdown. Require the real boss settlements too."""
@@ -1330,33 +1777,32 @@ class DungeonManager:
             pass
 
     async def _finish_dungeon(self, inst):
-        if inst.finish_at is not None or inst.destroyed:
+        if (inst.destroyed or inst.flow is None or not inst.flow.ready_for_clear()
+                or not inst.boss_numbers or not set(inst.boss_numbers) <= inst.settled_bosses):
             return
-        guide = self.world.tw.get('instance_guide', inst.spaceno)
-        countdown = guide.get('reward_finish_count_down') or 120
         if inst.finish_at is None:
+            guide = self.world.tw.get('instance_guide', inst.spaceno)
+            countdown = guide.get('reward_finish_count_down')
+            if countdown is None:
+                # Higher difficulties use the actual delayed OVER event.
+                countdown = min((max(0, due - inst.flow.last_now)
+                                 for due, _, i in inst.flow.scheduled
+                                 if inst.flow.events[i]['No'] == dungeon_flow.OVER), default=0)
             inst.finish_at = time.monotonic() + countdown
-        present = self._present_members(inst)
-        for pid in list(present):
-            p = self._online_player(inst, pid)
-            if p is None:
-                continue
-            fin = self._member_finished(p)
-            already_first = fin.get(inst.spaceno, 0) > 0 or pid in inst.rewarded_once
-            if not already_first and inst.one_time_bonus:
-                await self._grant_first_clear(p, inst, self._reward_payload(inst.one_time_bonus))
-            else:
-                inst.rewarded_once.add(pid)
-            # Clear commemorative mail + right-bottom congratulation dialog.
-            await self._send_dungeon_mail(p, inst, reward=None, tag='clear')
-            await self._send_rpc(p, 'rpc_instance_get_email_reward', (inst.spaceno,))
+            inst.clear_time = int(time.time())
+            # Eligibility is frozen at the actual clear, including reconnects
+            # during distribution. Late arrivals never receive a free clear.
+            inst.clear_pending = self._present_members(inst)
+        for pid in sorted(inst.clear_pending):
+            player = self._online_player(inst, pid)
+            if player is not None:
+                await self._commit_clear(player, inst)
 
-    async def _send_dungeon_mail(self, player, inst, *, reward, tag):
-        tpl = self.world.tw.rows.get('fuben_emails', {}).get(1)
+    async def _send_dungeon_mail(self, player, inst, *, reward, tag, character_id=None):
+        tpl = self.world.tw.get('fuben_emails', 1)
         guide = self.world.tw.get('instance_guide', inst.spaceno)
-        if tpl is None:
-            tpl = {'title': '系统邮件', 'content': '{instance}', 'sender': '系统管理员',
-                   'sender_npc': 8007, 'remind_day': 30}
+        if character_id is None:
+            character_id = player.session.char.id
         try:
             content = str(tpl['content']).format(
                 instance=guide.get('instance_name', ''), level=guide.get('level_limit', 0))
@@ -1365,12 +1811,12 @@ class DungeonManager:
         try:
             # Must go through mail.mail_service.send_mail (Wave 2B facade, patchable in tests).
             await mail.mail_service.send_mail(
-                self.world.app, player.session.char.id,
+                self.world.app, character_id,
                 etype=mail.SYS_EMAIL, title=tpl['title'], content=content,
                 sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
                 template_no=tpl.get('id', 1), reward=reward,
                 expire_days=tpl.get('remind_day', 30), source='dungeon',
-                idempotency_key=f'dungeon:{inst.space_id.hex()}:{player.session.char.id.hex()}:{tag}')
+                idempotency_key=f'dungeon:{inst.space_id.hex()}:{character_id.hex()}:{tag}')
         except Exception as exc:
             if hasattr(self.world.app, 'gaps'):
                 self.world.app.gaps.error(exc)
@@ -1380,13 +1826,9 @@ class DungeonManager:
                 or self.world.players.get(player.actor.guid) is not player):
             return
         try:
-            if player.lock.locked():
+            async with player.lock:
                 async with movement_delivery(player.session):
                     await player.session.reply(rpc_name, *args)
-            else:
-                async with player.lock:
-                    async with movement_delivery(player.session):
-                        await player.session.reply(rpc_name, *args)
         except (ConnectionError, OSError, TimeoutError, MoveError):
             pass
 
@@ -1405,8 +1847,14 @@ class DungeonManager:
                 target = self._online_player(inst, member_pid) if inst is not None else player
                 if target is None:
                     continue
-                num_map = self._member_drop_entry(target).get('num_map', {})
-                boss_reward[world.app.codec.text(member_pid)] = {str(k): v for k, v in num_map.items() if k > 0}
+                # Never expose server-only period stamps or unrelated kill counters.
+                counts = {}
+                if inst is not None:
+                    for no in inst.boss_numbers:
+                        count = self._reward_count(target, self._counter_key(inst, no), inst.hard_level)
+                        if count:
+                            counts[str(no)] = count
+                boss_reward[world.app.codec.text(target.session.char.id)] = counts
             data = {'spaceno': inst.spaceno if inst is not None else 0, 'boss_reward': boss_reward}
             async with movement_delivery(session):
                 await session.reply('rpc_instance_team_reward_mode_notify', 'reward_num', 0, data)
@@ -1478,12 +1926,16 @@ class DungeonManager:
         for inst in list(self.instances.values()):
             if inst.destroyed:
                 continue
+            if inst.members:
+                await self._update_roster(inst)
+            if inst.clear_pending:
+                await self._finish_dungeon(inst)
             # Roll timeouts.
-            for vid, rs in list(inst.active_rolls.items()):
-                if not rs.settled and now_mono >= rs.timeout_at:
-                    await self._settle_roll(inst, rs, timeout=True)
+            expired = [rs for rs in inst.active_rolls.values() if not rs.settled and now_mono >= rs.timeout_at]
+            if expired:
+                await self._settle_rolls(inst, expired, timeout=True)
             # Instance duration expiry.
-            if now_wall >= inst.expires_at and not inst.active_rolls:
+            if now_wall >= inst.expires_at and not inst.active_rolls and not inst.settling:
                 await self._destroy_instance(inst, notify=True)
                 continue
 
@@ -1491,7 +1943,7 @@ class DungeonManager:
             for actor in inst.monsters.values():
                 body = actor.body
                 if (body.died is not None and not body.resolving and not body.retired
-                        and actor.template not in inst.boss_numbers
+                        and actor.template not in inst.boss_actors
                         and now_wall >= body.died + body.point.corpse_time):
                     body.retired = True
 
@@ -1524,34 +1976,23 @@ class DungeonManager:
             if not present:
                 if inst.empty_since is None:
                     inst.empty_since = now_mono
-                elif now_mono - inst.empty_since >= EMPTY_GRACE_SECONDS and not inst.active_rolls:
+                elif (now_mono - inst.empty_since >= EMPTY_GRACE_SECONDS
+                      and not inst.active_rolls and not inst.settling):
                     await self._destroy_instance(inst, notify=True)
             else:
                 inst.empty_since = None
 
     async def _expire_vote(self, vote):
-        self.pending_votes.pop(vote.vote_id, None)
-        for m in vote.members:
-            if self._player_votes.get(m.session.entity.wire_id) == vote.vote_id:
-                self._player_votes.pop(m.session.entity.wire_id, None)
-        for m in vote.members:
-            await self._close_vote_for(vote, m)
-        for m in vote.members:
-            p = self.world.players.get(m.actor.guid)
-            if p is not None and p.session.state == 'IN_GAME':
-                try:
-                    async with p.lock:
-                        await self._fail(p.session, vote.spaceno, ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
-                except (ConnectionError, OSError, TimeoutError, MoveError):
-                    pass
+        await self._cancel_entry_vote(vote, ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
 
     def _present_members(self, inst):
         present = set()
+        roster = self._sync_roster(inst) if inst.members else set()
         for pid in inst.members:
-            if pid in inst.departed or not inst.member_online.get(pid, True):
+            if pid in inst.departed or pid not in roster or not inst.member_online.get(pid, True):
                 continue
             p = self._online_player(inst, pid)
-            if p is None or p.pending or p.actor.body.spaceno != inst.spaceno:
+            if p is None or p.pending or not self._in_copy(inst, p):
                 continue
             present.add(pid)
         inst.members_in_space = set(present)
@@ -1561,6 +2002,8 @@ class DungeonManager:
         alive_bosses = []
         in_combat = False
         for no, actor in inst.boss_actors.items():
+            if actor.body.retired:
+                continue
             # Do not let the polling fallback settle a kill before combat finishes.
             if actor.body.resolving and actor.body.died is not None:
                 continue
@@ -1588,7 +2031,7 @@ class DungeonManager:
                                              (no, False, stage))
         inst.boss_in_combat = bool(in_combat and alive_bosses)
 
-        if inst.wipe_in_progress or not present or not alive_bosses:
+        if inst.wipe_in_progress or not present or inst.finish_at is not None:
             return
         players = [p for pid in present if (p := self._online_player(inst, pid)) is not None]
         if players and all(p.combat.dead for p in players):
@@ -1599,9 +2042,11 @@ class DungeonManager:
         """Reset surviving bosses to full HP and revive all members at entrance/save point."""
         try:
             xyz, yaw = self._wipe_spawn_point(inst)
+            for key in list(inst.summons):
+                _retire_wave(inst, key)
             for actor in inst.monsters.values():
                 body = actor.body
-                if body.died is not None:
+                if body.died is not None or body.retired:
                     continue
                 body.attrs['HP'] = body.attrs['HP_MAX']
                 body.hate.clear()
@@ -1616,14 +2061,14 @@ class DungeonManager:
                 body.publish(actor)
             inst.boss_in_combat = False
 
-            pids = list(inst.members.keys())
+            pids = self._present_members(inst)
             for pid in pids:
                 p = self._online_player(inst, pid)
                 if p is None or p.session.state != 'IN_GAME':
                     continue
                 try:
                     async with p.lock:
-                        if not p.combat.dead:
+                        if not p.combat.dead or p.pending or self.instance_for_player(p) is not inst:
                             continue
                         await self._revive_at_point_locked(p, xyz, yaw)
                         inst.departed.discard(p.session.entity.wire_id)
@@ -1634,20 +2079,8 @@ class DungeonManager:
             inst.wipe_in_progress = False
 
     def _wipe_spawn_point(self, inst):
-        # Prefer latest save_point if unlocked for the instance members, else entrance.
-        if inst.members:
-            first_pid = next(iter(inst.members))
-            p = self._online_player(inst, first_pid)
-            if p is not None:
-                try:
-                    sp = p.actor.properties.snapshot_root('instance_data', View.OWNER).get('save_points', {})
-                    if sp:
-                        entry = sp[sorted(sp)[-1]]
-                        if entry.get('pos') and entry['pos'] != [0.0, 0.0, 0.0]:
-                            return tuple(float(v) for v in entry['pos']), float(entry.get('yaw', inst.orientation))
-                except Exception:
-                    pass
-        return inst.entrance, inst.orientation
+        # Never use stale saves from a different scene, member or private copy.
+        return inst.flow.spawn_point(inst) if inst.flow else (inst.entrance, inst.orientation)
 
     async def _revive_at_point_locked(self, player, xyz, yaw):
         """Caller holds player.lock. Also used by tests/GM to revive at entrance."""
@@ -1685,10 +2118,9 @@ class DungeonManager:
     # ------------------------------------------------------ leave/offline hooks
     def on_player_offline(self, player):
         pid = player.session.entity.wire_id
-        vote_id = self._player_votes.pop(pid, None)
-        if vote_id and vote_id in self.pending_votes:
-            vote = self.pending_votes[vote_id]
-            if not vote.deciding:
+        for (member, _), vote_id in list(self._player_votes.items()):
+            vote = self.pending_votes.get(vote_id)
+            if member == pid and vote is not None and not vote.deciding:
                 vote.deciding = True
                 self._schedule_coro(self._cancel_entry_vote(vote, ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD))
         for inst in self.instances.values():
@@ -1703,15 +2135,13 @@ class DungeonManager:
 
     async def _cancel_entry_vote(self, vote, code):
         self.pending_votes.pop(vote.vote_id, None)
-        for m in vote.members:
-            if self._player_votes.get(m.session.entity.wire_id) == vote.vote_id:
-                self._player_votes.pop(m.session.entity.wire_id, None)
+        self._release_vote(vote)
         for m in vote.members:
             await self._close_vote_for(vote, m)
+        for m in vote.members:
             p = self.world.players.get(m.actor.guid)
-            if p is not None and p.session.state == 'IN_GAME' and code:
-                async with p.lock:
-                    await self._fail(p.session, vote.spaceno, code)
+            if p is m and code:
+                await self._send_rpc(p, 'rpc_enter_space_back', (vote.spaceno, code, {}))
 
     async def _destroy_instance(self, inst, *, notify=False):
         if inst.destroyed:
@@ -1726,7 +2156,7 @@ class DungeonManager:
                 continue
             try:
                 async with p.lock:
-                    if p.actor.body.spaceno == inst.spaceno:
+                    if self._in_copy(inst, p):
                         await self._leave_instance_locked(p, inst, reason='dungeon_destroy')
                     if notify:
                         async with movement_delivery(p.session):
@@ -1741,6 +2171,7 @@ class DungeonManager:
         for actor in inst.boss_actors.values():
             boss_ai.reset(actor.body)
         inst.monsters.clear()
+        inst.summons.clear()
         inst.by_serial.clear()
         inst.boss_actors.clear()
         inst.active_rolls.clear()
@@ -1753,7 +2184,7 @@ class DungeonManager:
         result = {actor.guid: actor for actor in inst.monsters.values() if not actor.body.retired}
         for other in self.world.players.values():
             if (other is not player and not other.pending
-                    and other.actor.body.spaceno == inst.spaceno
+                    and self._in_copy(inst, other)
                     and other.session.entity.wire_id in inst.members
                     and other.session.entity.wire_id not in inst.departed
                     and other.session.entity.wire_id in inst.members_in_space):
