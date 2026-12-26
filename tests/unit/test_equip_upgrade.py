@@ -294,6 +294,39 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(gems.combine(*args, **opts), (chamber.LACK, {}))
         self.assertEqual(self.state, old)
 
+    def test_quick_compound_rounds_up_last_selected_gem_only(self):
+        self.state['base']['level'] = 40
+        self.gems.grant(self.state, 303002, 4)
+        self.gems.grant(self.state, 303020, 2)
+        before = deepcopy(self.state)
+        opts = dict(quick=True, now=1600000000)
+        args = self.state, self.tw, 303038
+        for count, source in ((2, {303002: 4, 303020: 2}),
+                              (1, {303002: 2, 303020: 2}),
+                              (1, {303002: 5, 303020: 0})):
+            self.assertEqual(gems.combine(*args, count, source, {}, **opts), (upgrade.INVALID, {}))
+            self.assertEqual(self.state, before)
+        # The selector takes one grade 1 and ceil((4 - 1) / 2) grade 2 stones.
+        self.assertEqual(gems.combine(*args, 1, {303002: 1, 303020: 2}, {}, **opts),
+                         (0, dict(des_No=303038, des_count=1)))
+        self.assertEqual({v['No']: v['wrap_count'] for _, v in item_entries(self.state[diamonds.BAG])},
+                         {303002: 3, 303038: 1})
+
+    def test_grade_six_unlock_and_shop_shortfall(self):
+        self.gems.grant(self.state, 303074, 1)
+        self.state['base'].update(level=89, gold=960000)
+        args = self.state, self.tw, 303092, 1, {303002: 0, 303074: 1}, {303038: 4}
+        opts = dict(quick=True, now=1600000000)
+        self.assertEqual(self.tw.get('stuff_items', 303092)['unlock_level'], 90)
+        before = deepcopy(self.state)
+        self.assertEqual(gems.combine(*args, **opts), (112018, {}))
+        self.assertEqual(self.state, before)
+        self.state['base']['level'] = 90
+        self.assertEqual(gems.combine(*args, **opts), (0, dict(des_No=303092, des_count=1)))
+        self.assertEqual(self.state['base']['gold'], 0)
+        self.assertEqual(self.state[chamber.BOOK]['303038']['buy_count_day'], 4)
+        self.assertEqual([v['No'] for _, v in item_entries(self.state[diamonds.BAG])], [303092])
+
     def test_compound_rejects_malformed_inputs_special_gems_and_locked_recipes(self):
         self.gems.grant(self.state, 303002, 5)
         self.state['base']['level'] = 160

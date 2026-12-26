@@ -1,6 +1,7 @@
 """TW equipment growth requests, client projections and temporary SQLite saves."""
 from copy import deepcopy
 from dataclasses import replace
+import json
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
@@ -196,6 +197,37 @@ class Upgrade(WorldCase):
             self.assertEqual(a.properties['base']['max_xiuwei'], 3014)
             self.assertEqual(change[GEM_BAG]['count'], 2)
             self.assertEqual(await self.reply(a, 'rpc_take_off_diamond_back'), [112026, 112026, 1, iid, 303020])
+
+    async def test_quick_compound_rounding_and_rejection_diagnostics(self):
+        await self.start()
+        async with self.client() as a:
+            owner, _ = await self.prepare(a, level=89, gold=100000)
+            for no, count in ((303002, 1), (303020, 2), (303074, 1)):
+                await self.admin.execute(f'@add {no} {count}', guid=owner.actor.guid)
+                await self.update(a)
+            rev = owner.actor.properties.revision
+            await a.call(1243092938, 303092, 1, {303074: 1}, {303038: 4})
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'), [112027, 112018, {}])
+            await a.call(1816558308, 303092, 1, 303074)
+            self.assertEqual(await self.reply(a, 'rpc_sym_diamond_back'), [112027, 112018, {}])
+            await a.call(1243092938, 303038, 1, {b'private-bad-key': 1}, {})
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'), [112027, 112021, {}])
+            self.assertEqual(owner.actor.properties.revision, rev)
+            await a.call(1243092938, 303038, 1, {303002: 1, 303020: 2}, {})
+            change = await self.update(a)
+            self.assertEqual(change[GEM_BAG]['count'], 2)
+            self.assertEqual(a.properties['base']['gold'], 100000)
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'),
+                             [112026, 112026, {'des_No': 303038, 'des_count': 1}])
+            log = (self.root / 'logs/protocol.jsonl').read_text()
+            self.assertNotIn('private-bad-key', log)
+            fields = ('rpc_name', 'level', 'No', 'count', 'source', 'purchases', 'err')
+            self.assertEqual([tuple(entry[k] for k in fields) for entry in map(json.loads, log.splitlines())
+                              if entry.get('event') == 'diamond_combine_rejected'], [
+                ('rpc_quick_sym_diamond', 89, 303092, 1, {'303074': 1}, {'303038': 4}, 112018),
+                ('rpc_sym_diamond', 89, 303092, 1, 303074, {}, 112018),
+                ('rpc_quick_sym_diamond', 89, 303038, 1, None, {}, 112021),
+            ])
 
     async def test_compound_inventory_and_auto_purchase_atomic_rejoin(self):
         await self.start()

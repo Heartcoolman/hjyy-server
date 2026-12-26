@@ -190,6 +190,8 @@ def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
     target = _gem(tw, no)
     if not target:
         return NOT_GEM, {}
+    # JewelCompoundFast._fast_compound:386–419 supplies literal 1. Only the
+    # ordinary panel accepts the 1–499 quantity selector.
     if not positive(count) or count > (1 if quick else 499):
         return INVALID, {}
     err, ingredients = _ingredients(tw, state['base'], target)
@@ -200,10 +202,19 @@ def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
         if (not _valid_amounts(source, ingredients, allow_zero=True)
                 or not _valid_amounts(purchases, ingredients)):
             return BAD_RECIPE, {}
-        total = sum(qty * ingredients[n] for group in (source, purchases) for n, qty in group.items())
+        # JewelCompoundFast:315,386,504 rounds up the last bag grade and
+        # stops further clicks once full. The two maps carry no click order.
+        total = largest = 0
+        for group in (source, purchases):
+            for n, qty in group.items():
+                if qty:
+                    total += qty * ingredients[n]
+                    largest = max(largest, ingredients[n])
         required = 2 ** (target['gem_level'] - 1)
-        if total != required:
-            return (NOT_ENOUGH if total < required else INVALID), {}
+        if total < required:
+            return NOT_ENOUGH, {}
+        if total - largest >= required:
+            return INVALID, {}
     else:
         if (not positive(source) or source not in ingredients
                 or tw.get('stuff_items', source)['syn_target_gem'] != no):
