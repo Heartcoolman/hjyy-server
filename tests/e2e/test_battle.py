@@ -467,6 +467,17 @@ class Battle(WorldCase):
             before, _, data = await self.event(client, 'sync_by_id', 9)
             hp = min(initial['HP_MAX'], initial['HP'] + data[2][1][0][0][4])
             self.assertTrue(self.has_hp(before, client.entity.guid, hp))
+            # P11/P12 publish combat statistics on the next owner tick. The
+            # first heal's statistics must be committed before taking the
+            # revision used to detect side effects of a duplicate hit.
+            def totals():
+                return player.actor.properties.snapshot_root('damage_stat_data', View.OWNER).get('xps', {})
+
+            async with asyncio.timeout(4):
+                while not totals().get('sum_heal'):
+                    await asyncio.sleep(self.config.tick_seconds)
+            restored = hp - initial['HP']
+            self.assertEqual((totals()['sum_heal'], totals()['sum_taken_heal']), (restored, restored))
             revision = player.actor.properties.revision
             await self.magic(client, 324, 324001, client.entity.id)
             await self.magic(client, 324, 324001, client.entity.id)
@@ -477,6 +488,8 @@ class Battle(WorldCase):
             await self.hit(client, 324, 1, b'324_1_32401', client.entity.id)
             await client.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
+            self.assertEqual(player.actor.properties.snapshot_root('attr', View.STORE)['HP'], hp)
+            self.assertEqual((totals()['sum_heal'], totals()['sum_taken_heal']), (restored, restored))
             self.assertEqual(player.combat.cast.points, {32401, '324001_1'})
             self.assertFalse(player.combat.fields)
             for reason in ('duplicate_magic_field', 'unavailable_magic_replacement', 'unmatched_magic_field',
