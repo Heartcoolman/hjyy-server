@@ -27,13 +27,15 @@ def _preference(tw, key, number):
     # Direct TW bin_table HD/bin_table/index33#50 (11 int keys). Row 1
     # is the default. Every other row excludes 1. The UI allows at most
     # three distinct entries, packed left-to-right in radix 100.
-    seen = set()
+    stamps, seen = tw.rows['grow_data_yinzhang'], set()
     while number:
         number, idx = divmod(number, 100)
-        if idx not in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12) or idx in seen:
+        if idx not in stamps or idx in seen:
             return None
         seen.add(idx)
-    return 'yinzhang' if 1 not in seen or len(seen) == 1 else None
+    if any(seen.intersection(stamps[idx].get('exclusion', ())) for idx in seen):
+        return None
+    return 'yinzhang'
 
 
 def _visible_face(world, viewer, wire):
