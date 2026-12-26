@@ -618,6 +618,26 @@ class SQLiteAndProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await realm.call(GIFT, WIRE, KEY, 1))
         self.assertEqual(realm.state(), saved)
 
+    async def test_passive_jiangnan_and_jinling_events_keep_distance_and_date_checks(self):
+        realm = self.realm(player())
+        before = realm.state()
+        realm.session.log = events = unittest.mock.Mock()
+        realm.place(witness(7, 102004))
+        self.assertFalse(await realm.delegated('rpc_bigjianghu_enter_space', 7))
+        self.assertEqual(events.call_args.kwargs['reason'], 'no_eligible_world_process')
+        realm.place(witness(5, 406006, distance=2.126))
+        self.assertFalse(await realm.delegated('rpc_bigjianghu_enter_range', WIRE, 2))
+        self.assertEqual(realm.gaps[-1][-1], 'distant_npc')
+        self.assertEqual(events.call_args.kwargs['distance'], 2.126)
+        realm.place(witness(5, 406006, distance=1.538))
+        self.assertFalse(await realm.delegated('rpc_bigjianghu_enter_range', WIRE, 2))
+        self.assertEqual(events.call_args.kwargs['reason'], 'no_eligible_world_process')
+        self.assertEqual(events.call_args.kwargs['template'], 406006)
+        self.assertEqual(len(realm.gaps), 1)
+        self.assertFalse(await realm.delegated('rpc_bigjianghu_enter_range', WIRE, 5))
+        self.assertEqual(len(realm.gaps), 2)
+        self.assertEqual(realm.state(), before)
+
     async def test_real_local_range_without_matching_server_spawn_and_relog(self):
         realm = self.realm(player())
         seen = replace(witness(7, 300186), actors={}, dialog_id=None)

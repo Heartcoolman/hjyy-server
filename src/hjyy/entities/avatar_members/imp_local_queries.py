@@ -166,6 +166,14 @@ async def sync(session, name, args):
         return
     if len(fields['data']) != 1 or type(fields['data'][0]) is not dict:
         return
+    if event == sync_event('Levelup'):
+        # growth.levelup publishes the effect only on a committed level change.
+        data = fields['data'][0]
+        if type(data.get('No')) is int and data == {'No': 44}:
+            session.log('protocol', event='levelup_client_echo', sync=event)
+        else:
+            session.log('protocol', event='observer_sync_rejected', reason='levelup_payload', sync=event)
+        return
     if event == sync_event('Gesture'):
         return await _gesture(session, fields['data'][0], b'special_idle')
     if event == sync_event('Emotion'):
