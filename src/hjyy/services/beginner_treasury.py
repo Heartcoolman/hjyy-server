@@ -212,6 +212,28 @@ def get_token_reward(data, tw, reward_id, *, bound):
 
 def _progress(data, cond):
     """Only inspect data that already exists on this server."""
+    # guider_activity_task_complete: condition IDs 1,8,15,37,52,58 require
+    # an exact scene. finished_inst_no contains a clear stamp (legacy value 1),
+    # not the number of runs. A boss drop or practice room alone cannot count.
+    if 'instance_jh_fin' in cond:
+        _, scene = cond['instance_jh_fin']
+        return int(bool(data.get('instance_data', {}).get('finished_inst_no', {}).get(scene)))
+    # SERVER_DRAFT_POLICY: old committed totals count towards permanent tasks.
+    # Group 9 explicitly lists the four professions, whereas 19 names 烽火/逐鹿.
+    totals = data.get(day_play.DAY_PLAY, {}).get('total_play_times', {})
+    if 'hd_fin' in cond:
+        return sum(totals.get(play, 0) >= count for play, count in cond['hd_fin'])
+    if 'boss_num' in cond:
+        return totals.get(7, 0)
+    if 'zch_num' in cond:
+        return totals.get(25, 0) + totals.get(272, 0)
+    if 'bq_num' in cond:
+        return totals.get(14, 0)
+    if 'mentor_num' in cond:
+        mentor = data.get('mentor', {})
+        return int(bool(mentor.get('my_master') or mentor.get('my_students')))
+    if 'jieyi_num' in cond:
+        return int(bool(data.get('jieyi_data', {}).get('jid')))
     if 'join_job' in cond:
         return int(bool(data.get('identity', {}).get('new_identity')))
     if 'join_gang' in cond:
@@ -225,12 +247,14 @@ def _progress(data, cond):
         _, number = cond['improve_gangskill_lv']
         skills = data.get('guild', {}).get('guild_skill_level', {})
         return skills.get(number, 0) if number else max(skills.values(), default=0)
-    if 'equip_strengthen_num' in cond or 'equip_gem_num' in cond:
+    if 'equip_strengthen_num' in cond or 'equip_gem_num' in cond or 'quip_xl_num' in cond:
         equipment = [item for key in ('equips_data', 'equip_stuffs_data')
                      for item in data.get(key, {}).values() if isinstance(item, dict)]
         if 'equip_strengthen_num' in cond:
             _, level = cond['equip_strengthen_num']
             return sum(item.get('enhance_level', 0) >= level for item in equipment)
+        if 'quip_xl_num' in cond:
+            return sum(bool(item.get('refine_info')) for item in equipment)
         return sum(any(item.get('diamond_info', {}).values()) for item in equipment)
     return 0
 
@@ -240,7 +264,22 @@ def _unlocked(data, tab):
             and data.get(LOGIN, {}).get('login_days', 0) >= tab['days_login'])
 
 
-def refresh_green_hand(data, tw):
+def record_action(data, tw, event):
+    """One trusted server action inside the owning character transaction.
+
+    guider_activity_task_complete[4/5/7/11/14/49] are action counters,
+    not a snapshot of gold, inventory, or number of logged-in clients.
+    SERVER_DRAFT_POLICY: count one successful operation, never a quoted
+    price, failed attempt, unchanged socket, or individual material consumed.
+    """
+    if GREEN_HAND not in data or event not in (
+            'strengthen_num', 'set_gem_num', 'message_world_times',
+            'task_gang_num', 'chat_num', 'equip_upgrade'):
+        return
+    refresh_green_hand(data, tw, event=event)
+
+
+def refresh_green_hand(data, tw, *, event=None):
     """Recompute progress from authoritative state. Never relock a claimed reward."""
     green = data[GREEN_HAND]
     for number, tab in tw.rows['guider_activity_tab'].items():
@@ -258,7 +297,8 @@ def refresh_green_hand(data, tw):
                 record['status'] = CLAIMED
             if record['status'] < FINISHED:
                 cond = tw.get('guider_activity_task_complete', task['task_finish_condition'])
-                progress = max(record['exec_progress'], _progress(data, cond))
+                count = record['exec_progress'] + int(event is not None and event in cond)
+                progress = max(count, _progress(data, cond))
                 record['exec_progress'] = min(target, progress)
                 if progress >= target:
                     record['status'] = FINISHED

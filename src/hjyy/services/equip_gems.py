@@ -122,6 +122,9 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
         slots[slot] = no
     state[diamonds.BAG] = trial[diamonds.BAG]
     item['diamond_info'] = slots
+    if not remove:
+        from .beginner_treasury import record_action
+        record_action(state, tw, 'set_gem_num')
     return OK, extra
 
 

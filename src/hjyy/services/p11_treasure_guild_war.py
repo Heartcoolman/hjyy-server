@@ -26,7 +26,7 @@ from hjyy.sync.adventure import COLLECTED
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
-from . import day_play, guild
+from . import day_play, guild, p11_schedule
 from .chapter import instance_key
 from .equip_upgrade import pay
 from .movement import movement_delivery
@@ -99,12 +99,7 @@ def activity_open(tw, play, now):
         row = tw.get('guild_force_battle_base', 1)
         hm = local.strftime('%H-%M')
         return local.isoweekday() in row['open_day'] and row['start_time'] <= hm < row['end_time']
-    row = tw.get('play_index', play)
-    for weekday, (hour, minute) in zip(row['require_open_date'], row['require_open_time']):
-        if weekday == local.isoweekday():
-            start = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            return 0 <= (local - start).total_seconds() < row['require_duration'] * 3600
-    return False
+    return p11_schedule.active_window(tw, play, now) is not None
 
 
 def _query(db, query, args=()):

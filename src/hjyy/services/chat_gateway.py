@@ -204,9 +204,14 @@ async def handle(session, name, args):
             # An old receipt leaves the live revision unchanged, even after restart.
             state = owner.actor.properties
             before = state.revision
+            def send_world(draft):
+                paid = debit_world_chat(draft, tariff)
+                if 'green_hand' in draft:
+                    from .beginner_treasury import record_action
+                    record_action(draft, world.tw, 'message_world_times')
+                return paid
             try:
-                receipt = await world.change_locked(
-                    owner, _operation(key), lambda draft: debit_world_chat(draft, tariff))
+                receipt = await world.change_locked(owner, _operation(key), send_world)
             except TariffRejected as exc:
                 return await _reject_send(session, str(exc), args[0])
             except (sqlite3.Error, Conflict, OSError):
@@ -215,6 +220,26 @@ async def handle(session, name, args):
                 return await _feedback(session, 'duplicate')
             world.chat.accept(result.message, key)
             session.log('protocol', event='world_chat_debited', revision=state.revision)
+        if (result.message.channel == 'personal' and world.chat.persistent
+                and session.app.config.catalog_items and owner.actor.properties.has_root('green_hand')):
+            # The chat row has committed. A pending application, stranger or
+            # repeated request cannot satisfy the Jianghu Road friend objective.
+            from hjyy.storage.friends import are_friends
+            from . import beginner_treasury as treasury
+            progress = owner.actor.properties.snapshot_root('green_hand', View.OWNER)
+            record = progress.get('task_stage', {}).get(2, {}).get('task', {}).get(14)
+            if record and record['status'] == treasury.ACCEPTED:
+                def count_friend(draft):
+                    treasury.record_action(draft, world.tw, 'chat_num')
+                    return b'friend-chat'
+                try:
+                    if await session.app.db.chat(are_friends, char.id, result.message.target.pid):
+                        receipt = await world.change_locked(
+                            owner, 'chat.personal.' + _operation(key), count_friend)
+                except (sqlite3.Error, Conflict, OSError):
+                    # The private message was already accepted, so delivery
+                    # must not fail or repeat on a progress write error.
+                    world.app.gaps.record('green_hand', name, 'friend_progress', session=session)
         session.log('protocol', event='chat_accepted', channel=result.message.channel,
                     recipients=len(result.recipients))
     # Release the sender lock before acquiring any recipient lock, including

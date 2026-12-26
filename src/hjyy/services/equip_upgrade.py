@@ -125,4 +125,6 @@ def enhance(state, tw, raw_id, material, count, *, multi=False):
         return err
     power = min(curve[-1], power + added)
     item.update(power=power, enhance_level=bisect_right(curve, power))
+    from .beginner_treasury import record_action
+    record_action(state, tw, 'strengthen_num')
     return OK

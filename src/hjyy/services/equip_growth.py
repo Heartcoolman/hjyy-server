@@ -430,6 +430,8 @@ def upgrade(state, tw, raw_id):
     if err:
         return err
     _commit(state, trial)
+    from .beginner_treasury import record_action
+    record_action(state, tw, 'equip_upgrade')
     return OK
 
 

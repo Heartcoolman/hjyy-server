@@ -31,7 +31,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
 from . import battle_effects, battle_math, day_play, lunjian, lunjian_battle
-from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure
+from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
 from .monsters import MonsterPoint
 from .movement import MoveError, movement_delivery
 from .p11_fair_lunjian import Reject, require
@@ -334,8 +334,7 @@ def _window(tw, key, size, now):
     if key == CHIJI:
         start, end = tw.get(GROUND, 1)['close_time'][:3], tw.get(GROUND, 1)['close_time'][3:]
         return not start <= (local.hour, local.minute, local.second) < end
-    day = tw.get('play_index', PLAY[key])
-    if local.isoweekday() not in day['require_open_date']:
+    if not p11_schedule.active_window(tw, PLAY[key], now):
         return False
     cfg = tw.get(NEW if key == MOBA else key, 1)
     # SERVER_DRAFT_POLICY: use the common battlefield clock for local 逐鹿.
@@ -363,9 +362,9 @@ def _check(world, key, group, peers, now, *, queued=False):
         require(key == fair.SINGLE or group is not None, fair.NO_TEAM)
         fair.check_entry(tw, key, bases, now)
     else:
-        day = tw.get('play_index', PLAY[key])
-        require(all(max(day['require_level'], day['open_level']) <= b['level'] <= 129 for b in bases),
-                fair.LOW)
+        for base in bases:
+            reason = p11_schedule.admission(tw, {'base': base}, PLAY[key], now, party_size=len(peers))
+            require(not reason, fair.LOW if reason == 'level' else fair.CLOSED)
         limit = GROUND_SIZE if key == CHIJI else tw.get(
             (NEW if key == MOBA else key) + '_space', 1)['team_match_max']
         require(1 <= len(peers) <= limit, fair.TEAM_SIZE)
