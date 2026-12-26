@@ -180,7 +180,7 @@ class Statistics:
         cleared = self.cleared.get(pid)
 
         def update(state):
-            state['team_nostub_data'] = counters
+            state['team_nostub_data'].update(counters)
             stats = state['damage_stat_data']
             stats.update(details, xps=xps)
             if cleared is not None:

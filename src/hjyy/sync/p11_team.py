@@ -40,8 +40,6 @@ TEAM_STAT_FIELDS = (*METRICS, *('stat_' + k + '_ac' for k in METRICS),
                     *('stat_cumu_' + k for k in METRICS), 'stat_ts', 'stat_cumu_time',
                     'stat_ts_ac', 'stat_cumu_time_ac', 'stat_hide_self')
 ROOTS = {
-    'team_nostub_data': Rule(dict, PRIVATE | Flag.SOUL_NEED, children={
-        k: Rule(dict, PRIVATE, keys=(bytes,), item=Rule(int, PRIVATE)) for k in TEAM_STAT_FIELDS}),
     'pvp_state': Rule(dict, _SOUL, children={k: Rule(type(v), _OWNER) for k, v in PVP.items()}),
     'safe_area': Rule(dict, _SOUL, children={
         k: Rule(type(v), PRIVATE if k != 'leave_time' else _OWNER) for k, v in SAFE.items()}),
@@ -121,7 +119,8 @@ def restore(data):
     qiecuo.setdefault('cd_dict', {})
     qiecuo.update(is_in_qiecuo=False, battle_ids={})
     data['dummy_stat_data'] = training()
-    data['team_nostub_data'] = {k: {} for k in TEAM_STAT_FIELDS}
+    # The trial and damage panels share the dynamic owner bag introduced by p11_dmj_pve.
+    data.setdefault('team_nostub_data', {}).update({k: {} for k in TEAM_STAT_FIELDS})
     stats = data.setdefault('damage_stat_data', {})
     for field, rule in DAMAGE_CHILDREN.items():
         stats.setdefault(field, rule.kind())

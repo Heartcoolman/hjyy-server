@@ -864,7 +864,7 @@ class Instances:
             async with p.lock:
                 if live(world, p):
                     await commit(world, p, f'choose:{new_id().hex()}',
-                                 lambda state, letters: state.update({ROSTER: roster}))
+                                 lambda state, letters: state[ROSTER].update(roster))
                     await send(p, 'team_start_choose_level_by_leader_notify')
 
     async def _ask(self, vote):

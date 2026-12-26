@@ -418,6 +418,20 @@ class Sparring(Case):
 
 
 class Stats(Case):
+    async def test_trial_roster_and_damage_totals_coexist(self):
+        player = await self.character(109)
+        await self.party(player)
+        actor = dummy._point(TW, 814)[1].create(self.world.app)
+        self.manager.hit(player, actor, 20, 101)
+        await self.tick(player)
+        await self.call(player, 'rpc_start_choose_level_by_leader')
+        self.assertEqual(root(player, 'team_nostub_data')['damage'], {pid(player): 20})
+        self.manager.hit(player, actor, 5, 101)
+        await self.tick(player)
+        shared = root(player, 'team_nostub_data')
+        self.assertEqual(shared['trial_week_max_level'], {pid(player): 0})
+        self.assertEqual(shared['damage'], {pid(player): 25})
+
     async def test_real_deltas_and_team_leader_clear_without_client_amounts(self):
         first, second = await self.character(), await self.character(number=2)
         await self.party(first, second)
