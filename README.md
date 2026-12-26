@@ -7,7 +7,7 @@ Python 3.14 编写的本地测试服，默认从玄沙舵开局。台服 `63.1.1
 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，在终端执行以下命令。也可以下载 [ZIP](https://github.com/Heartcoolman/hjyy-server/archive/refs/heads/main.zip)，解压后在项目根目录执行最后一行。
 
 ```sh
-git clone --depth 1 https://github.com/Heartcoolman/hjyy-server.git
+git clone https://github.com/Heartcoolman/hjyy-server.git
 cd hjyy-server
 uv run --locked start.py
 ```
@@ -51,6 +51,12 @@ python3.14 -m venv .venv
 ```
 
 Windows 下使用 `py -3.14 -m venv .venv`，并把后两行的 `.venv/bin/python` 换成 `.venv\Scripts\python.exe`。依赖装好后，可以离线使用虚拟环境里的 Python 执行 `start.py`。
+
+## 开发历史
+
+使用上面的 `git clone` 命令即可获取开发历史。运行 `git log --all --graph --oneline` 可以查看所有分支的提交和合并关系。ZIP 只包含当前版本文件。
+
+首次发布保留了原有 700 条提交。公开副本移除了内部看板、私人邮箱和本机地址，旧提交编号的对应关系见[提交对照表](docs/commit-map.txt)。旧分支和历史标签保留当时的工程结构，需要直接开服时请使用 `main` 或 `v0.1.0`。
 
 ## 范围与许可
 
