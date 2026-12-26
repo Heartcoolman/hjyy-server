@@ -171,7 +171,12 @@ _POOL = Rule(dict, _OWN, children={
     'exchanged_stuffs': _int_map(),
     'theme_collection': _THEME,
     'total_draw_times_reward': _BAODI,
-    'xy_lottery': _XY_LOTTERY,
+    # RwzXyLotteryProp.VALUE_TYPE (renwuzhi_draw_card_xy.py:130–136).
+    # Accept the old flattened keys for STORE validation before repair only.
+    'xy_lottery': Rule(dict, _OWN, keys=(int,), item=_XY_LOTTERY, children={
+        'pool_index': Rule(int, KEEP), 'reward_pool_inited': Rule(int, KEEP),
+        'reward_pool': _int_map(KEEP), 'reward_records': _int_map(KEEP),
+    }),
     'draw_reset_day': Rule(int, _HIDDEN),
 })
 
@@ -281,18 +286,59 @@ def defaults():
 
 
 def _fill(target, preset):
+    changed = False
     for name, value in preset.items():
         if isinstance(value, dict):
             node = target.get(name)
             if not isinstance(node, dict):
                 node = {}
                 target[name] = node
-            _fill(node, value)
+                changed = True
+            changed |= _fill(node, value)
         elif isinstance(value, list):
             if not isinstance(target.get(name), list):
                 target[name] = copy.deepcopy(value)
-        else:
-            target.setdefault(name, value)
+                changed = True
+        elif name not in target:
+            target[name] = value
+            changed = True
+    return changed
+
+
+def fill_draw_pool(pool, index, *, xy=False):
+    # CardPool:216–234 and BaodiReward:25–33. Preserve the counters when
+    # restoring an older pool, including a previously claimed reward.
+    changed = _fill(pool, {
+        'pool_index': index, 'draw_times_today': 0, 'no_rarity_times': 0,
+        'rarity_extra_reward': 0, 'rarity_extra_reward_ls': [],
+        'monthly_rewards': {'pool_index': index, 'draw_times': 0, 'refresh_id': 0, 'group_id': 0},
+        'exchanged_stuffs': {}, 'theme_collection': {'cards': {}, 'rewards': {}},
+        'total_draw_times_reward': {
+            'pool_index': index, 'draw_times': 0, 'ts': 0, 'received': 0,
+            'selected_stuffs': {}, 'rewards': {}, 'selects': {}, 'fanli_reward': {}, 'ck_cnt': 0,
+        },
+        'xy_lottery': {},
+    })
+    # CardPool.check_and_update:270–271; persona_xy_lottery.py:101
+    # directly indexes lottery 1 for type 5 pools.
+    lottery = pool['xy_lottery']
+    legacy = {key: lottery.pop(key) for key in _XY_LOTTERY.children if key in lottery}
+    if xy or legacy.keys() - {'pool_index'}:
+        changed |= _fill(lottery, {1: legacy})
+        changed |= _fill(lottery, {1: dict(pool_index=index, reward_pool_inited=0,
+                                          reward_pool={}, reward_records={})})
+    return changed or bool(legacy)
+
+
+def restore_draw_pools(data, rows):
+    # RenWuZhiDrawCardProp.update_card_pool:1005–1010 visits all indices,
+    # independently of event opening dates. See persona_drawcard_main.py:
+    # 608, 627 and 1811 (direct subscripts into the owner's CustomMapType).
+    pools = data.setdefault(DRAW_ROOT, {})
+    changed = False
+    for index, row in rows.items():
+        changed |= fill_draw_pool(pools.setdefault(index, {}), index, xy=row.get('type') == 5)
+    return changed
 
 
 def restore(data):

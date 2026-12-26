@@ -716,7 +716,7 @@ async def _declaration_reply(world, player, action, code, info):
         await guild._send_locked(world, player, WAR_PREFIX + action + '_back', code, info)
     elif action in ('choose_revive_place', 'use_avoid_war_stuff'):
         if code:
-            await pvp._push(world, player, ('rpc_show_client_tip', {'text_id': code}))
+            await pvp._push(world, player, pvp.client_tip(code))
         elif action == 'use_avoid_war_stuff':
             await guild._send_locked(world, player, 'rpc_notify_guild_syn_data', 0, info)
     else:
@@ -853,7 +853,7 @@ async def add_enemy(session, name, args):
                 # FriendService.is_enemy_full reads the authoritative map directly.
                 await chat_social.refresh(session)
             else:
-                await pvp._push(world, player, ('rpc_show_client_tip', {'text_id': exc.code}))
+                await pvp._push(world, player, pvp.client_tip(exc.code))
             return
         await chat_social.refresh(session)
         if profile:
@@ -874,7 +874,7 @@ async def sit_limit(session, name, args):
         if (type(limit) is not int or not 0 <= limit <= 30
                 or player.actor.body.spaceno != world.tw.get('guild_sit_config', 588)['map_id']
                 or not await world.app.db.chat(store.membership, session.char.id)):
-            await pvp._push(world, player, ('rpc_show_client_tip', {'text_id': guild.PARA}))
+            await pvp._push(world, player, pvp.client_tip(guild.PARA))
             return
         player.view.guild_sit_limit = limit
         await world.flush_owner(player)
@@ -1198,7 +1198,7 @@ async def _force_error(world, player, action, code):
         # imp_delivery_guild_battle:15-20 reads e_c, not errcode.
         message = ('rpc_delivery_guild_battle_do_event', {'e_c': code, 'data': {}})
     else:
-        message = ('rpc_show_client_tip', {'text_id': code})
+        message = pvp.client_tip(code)
     await pvp._push(world, player, message)
 
 
@@ -1809,4 +1809,4 @@ async def battle(session, name, args):
         except fair.Reject as exc:
             if name == 'rpc_chiji_gauanzhan_equips':
                 await pvp._push(world, player, ('rpc_chiji_get_avatar_equips_back', {}))
-            await pvp._push(world, player, ('rpc_show_client_tip', {'text_id': exc.code}))
+            await pvp._push(world, player, pvp.client_tip(exc.code))

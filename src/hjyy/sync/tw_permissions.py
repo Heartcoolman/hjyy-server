@@ -13,6 +13,7 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'valentine': ('avatar/valentine.ValentineProp',),
     'emotion': ('avatar/emotion.EmotionProp',),
     'chat': ('avatar/chat.Chat',),
     'pvp_level': ('avatar/pvp_level.PVP_Level_Prop',),

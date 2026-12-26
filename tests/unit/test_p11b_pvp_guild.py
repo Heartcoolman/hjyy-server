@@ -636,7 +636,7 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
         await self.rpc(self.a, 'rpc_check_cross_pvp_rank', b'lunjian')
         self.assertEqual(self.a.session.sent[-2:], [
             ('rpc_check_cross_pvp_rank_back', b'lunjian', False),
-            ('rpc_show_client_tip', {'text_id': fair.CLOSED})])
+            ('rpc_show_client_tip', {'text_id': fair.CLOSED, 'hint_time': 5.0})])
         a = await self.rpc(self.a, 'school_pvp_get_select_schools')
         b = await self.rpc(self.b, 'school_pvp_get_select_schools')
         self.assertEqual(a, b)

@@ -635,7 +635,7 @@ class World:
                     lunjian.refresh_day(data[duel_props.ROOT], tw, time.time())
                     data['team'] = empty_team()
                     if schema is CATALOG:
-                        restore_p8(data)
+                        repaired |= restore_p8(data, tw)
                         # MoveProp listeners need an incremental run_mode change on the first tap.
                         data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())

@@ -407,6 +407,27 @@ class Root(unittest.TestCase):
         with self.assertRaises(TypeError):
             p8.restore([])
 
+    def test_restore_pool_indices_lottery_and_progress_are_idempotent(self):
+        from hjyy.sync.live import CATALOG, restore_p8
+        data = {p8.DRAW_ROOT: {
+            7: dict(total_draw_times_reward=dict(draw_times=500, received=NOW)),
+            8: dict(xy_lottery=dict(pool_index=8, reward_records={1: NOW})),
+        }, 'valentine': {'pre_task_finished': True}}
+        CATALOG.validate(data)
+        self.assertTrue(restore_p8(data, self.tw))
+        stored = CATALOG.project(data, View.STORE)
+        self.assertFalse(restore_p8(data, self.tw))
+        self.assertEqual(stored, CATALOG.project(data, View.STORE))
+        owner = CATALOG.project(data, View.OWNER)
+        self.assertIs(owner['valentine']['pre_task_finished'], True)
+        pools = owner[p8.DRAW_ROOT]
+        self.assertEqual(set(pools), set(self.tw.rows[p8.DRAW_ROOT]))
+        self.assertEqual(pools[7]['total_draw_times_reward']['received'], NOW)
+        self.assertEqual(pools[7]['total_draw_times_reward']['draw_times'], 500)
+        self.assertEqual(pools[8]['xy_lottery'], {1: dict(reward_records={1: NOW}, reward_pool={})})
+        self.assertEqual(pools[13]['xy_lottery'][1]['reward_records'], {})
+        self.assertFalse({p8.DRAW_ROOT, 'valentine'} & CATALOG.project(data, View.OBSERVER).keys())
+
     def test_properties_projection_hides_server_only_bookkeeping(self):
         state = {'base': {'level': 160, 'gold': 0}}
         p8.restore(state)
@@ -834,8 +855,9 @@ class DrawRules(unittest.TestCase):
         self.assertEqual(pool['monthly_rewards']['pool_index'], 1)
         self.assertEqual(pool['monthly_rewards']['draw_times'], 1)
         self.assertEqual(pool['theme_collection'], {'cards': {}, 'rewards': {}})
-        self.assertEqual(pool['total_draw_times_reward'], {'pool_index': 1})
-        self.assertEqual(pool['xy_lottery'], {'pool_index': 1})
+        total = pool['total_draw_times_reward']
+        self.assertEqual((total['pool_index'], total['draw_times'], total['received']), (1, 0, 0))
+        self.assertEqual(pool['xy_lottery'], {})
         self.assertEqual(pool['draw_reset_day'], rw.day_index(NOW))
         for number in (3154012, 3154013, 3154014):
             self.assertEqual(bag_count(state, number), 4)
@@ -1385,7 +1407,7 @@ class DrawRules(unittest.TestCase):
         pool = state[p8.DRAW_ROOT][7]
         self.assertEqual(pool['theme_collection']['cards'], {card_no: 1})
         self.assertEqual(pool['total_draw_times_reward']['draw_times'], 1)
-        self.assertNotIn('ts', pool['total_draw_times_reward'])
+        self.assertEqual(pool['total_draw_times_reward']['ts'], 0)
         state, items = fresh_state(tw, {3169164: 10})
         payload, informs = rw.draw_ten_times(
             state, tw, items, 7, None, NOW, random.Random(5))

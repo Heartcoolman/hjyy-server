@@ -249,7 +249,13 @@ _TASK_ITEM = replace(_TASKS.item, children={
 # TW avatar/__init__.py:480-481,659,1009,1176,1311. These collections are
 # private to the owner. Book reward claims are distinct from acquired books.
 _UNLOCKS = Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP))
+# avatar/__init__.py:1358 and avatar/valentine.py:17–24 (mask 10).
+# valentine_service.py:66–68 reads pre_task_finished on world load.
+_VALENTINE = dict(joined=False, send_ts=0, connect_ts=0, connected_ts=0,
+                  send_count=0, receive_count=0, pre_task_finished=False, send_stuff_id='')
 R2_ROOTS = {
+    'valentine': Rule(dict, PRIVATE | KEEP, children={
+        key: Rule(type(value), PRIVATE | KEEP) for key, value in _VALENTINE.items()}),
     'emotion': Rule(dict, PRIVATE | KEEP, children={'unlock_emotions': _UNLOCKS}),
     'chat': Rule(dict, PRIVATE | KEEP, children={
         'custom_show_expire_ts': Rule(dict, PRIVATE | KEEP, children={'touxiang': _UNLOCKS}),
@@ -270,17 +276,23 @@ R2_ROOTS = {
 def restore_r2(data):
     for key in R2_ROOTS:
         data.setdefault(key, {})
+    for key, value in _VALENTINE.items():
+        data['valentine'].setdefault(key, value)
     data['emotion'].setdefault('unlock_emotions', {})
     data['chat'].setdefault('custom_show_expire_ts', {})
     data['activity_info'].setdefault('small_gift', {})
     data['pvp_level'].setdefault('battle_pass_zixuan_reward', [])
 
 
-def restore_p8(data):
+def restore_p8(data, tw=None):
     """Restore TW defaults after checkpoint loading, preserving earlier unlocks."""
+    repair = not _VALENTINE.keys() <= data.get('valentine', {}).keys()
     restore_r2(data)
     for module in P8_MODULES:
         module.restore(data)
+    if tw is not None:
+        repair |= p8_xingzhen.restore_draw_pools(data, tw.rows[p8_xingzhen.DRAW_ROOT])
+    return repair
 
 
 def restore_p9p11(data):

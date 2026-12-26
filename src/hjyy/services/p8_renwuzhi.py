@@ -82,7 +82,7 @@ from datetime import datetime
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.sync.p8_xingzhen import (
-    CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT,
+    CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT, fill_draw_pool,
 )
 
 DAY_RESET_HOURS = 5
@@ -431,21 +431,7 @@ def _merge_cards(*dicts):
 
 def normalize_pool(pool, pool_index, now):
     work = copy.deepcopy(pool) if isinstance(pool, dict) else {}
-    work.setdefault('pool_index', pool_index)
-    work.setdefault('draw_times_today', 0)
-    work.setdefault('no_rarity_times', 0)
-    work.setdefault('rarity_extra_reward', 0)
-    work.setdefault('rarity_extra_reward_ls', [])
-    monthly = work.setdefault('monthly_rewards', {})
-    monthly.setdefault('pool_index', pool_index)
-    monthly.setdefault('draw_times', 0)
-    work.setdefault('exchanged_stuffs', {})
-    theme = work.setdefault('theme_collection', {})
-    theme.setdefault('cards', {})
-    theme.setdefault('rewards', {})
-    total = work.setdefault('total_draw_times_reward', {})
-    total.setdefault('pool_index', pool_index)
-    work.setdefault('xy_lottery', {'pool_index': pool_index})
+    fill_draw_pool(work, pool_index)
     day = day_index(now)
     if work.get('draw_reset_day') != day:
         work['draw_reset_day'] = day
@@ -799,10 +785,13 @@ def receive_rarity_extra_reward(state, tw, items, pool_index, now=0, rng=None):
     return payload, informs
 
 
+# persona_base_card_float.py:327–338, persona_base_card_main.py:254 and
+# persona_collect_reel.py:501,524 pass integer selection and reward keys.
+# Check before any map lookup or storage in BaodiReward (notably fanli_reward).
 def _receive_total_times_reward(work, tw, items, pool_index, selected_stuff_no,
                                 now, rng, informs):
     event = EVENT_RECEIVE_TOTAL_TIMES_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(selected_stuff_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
@@ -852,7 +841,7 @@ def receive_total_times_reward(state, tw, items, pool_index, selected_stuff_no,
 def _receive_total_times_reward_new(work, tw, items, pool_index, draw_count,
                                     selected_stuff_no, now, rng, informs):
     event = EVENT_RECEIVE_TOTAL_TIMES_REWARD_NEW
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(selected_stuff_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
@@ -922,7 +911,7 @@ def receive_total_times_reward_new(state, tw, items, pool_index, draw_count,
 def _receive_fanli_reward(work, tw, items, pool_index, fanli_id, choose_index,
                           now, rng, informs):
     event = EVENT_RECEIVE_FANLI_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(fanli_id) is not int or type(choose_index) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
@@ -932,7 +921,7 @@ def _receive_fanli_reward(work, tw, items, pool_index, fanli_id, choose_index,
         return _err(event, ERR_INVALID_PARA), informs, False
     options = fanli.get('reward_stuff') or ()
     if options:
-        if type(choose_index) is not int or not 0 <= choose_index < len(options):
+        if not 0 <= choose_index < len(options):
             return _err(event, ERR_INVALID_PARA), informs, False
     pool = _pool_for(work, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
@@ -978,7 +967,7 @@ def receive_fanli_reward(state, tw, items, pool_index, fanli_id, choose_index,
 def _receive_monthly_baodi_reward(work, tw, items, pool_index, reward_id,
                                   selected_stuff, now, rng, informs):
     event = EVENT_RECEIVE_MONTHLY_BAODI_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(reward_id) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
@@ -1012,7 +1001,7 @@ def receive_monthly_baodi_reward(state, tw, items, pool_index, reward_id,
 def _receive_theme_collection_reward(work, tw, items, pool_index, reward_no,
                                      now, rng, informs):
     event = EVENT_RECEIVE_THEME_COLLECTION_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(reward_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None or row.get('type') != 4:

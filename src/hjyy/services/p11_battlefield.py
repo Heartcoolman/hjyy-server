@@ -444,6 +444,16 @@ def _match_event(tw, key, phase, error=0, **data):
     return _event(key, phase, data, error)
 
 
+def client_tip(code):
+    """imp_bumper_boats.py:21–24 forwards this dict to E_DUNGEON_EVENT_TIP.
+
+    slide_heading_tip_manager.py:36 maps hint_time to length, then
+    boss_skill_tip.py:66–68,53 passes it to cc.DelayTime. Use the same
+    event's five seconds from hp_bar_handler.py:201–204 for offline tips.
+    """
+    return 'rpc_show_client_tip', {'text_id': code, 'hint_time': 5.0}
+
+
 async def _push(world, player, *frames):
     if _live(world, player):
         async with movement_delivery(player.session):
@@ -2497,7 +2507,7 @@ async def _recover_results(world, player):
             apply(player.actor.properties.snapshot(View.STORE))
         except (FieldError, day_play.Unsupported):
             # Same pack remains claimable after clearing space; no second score.
-            await _push(world, player, ('rpc_show_client_tip', {'text_id': fair.FULL}))
+            await _push(world, player, client_tip(fair.FULL))
             continue
         await _write(world, player, apply, operation=f'p11:pack:{battle}:{pid.hex()}', extra=mark)
     return True
@@ -2702,7 +2712,7 @@ def _key(name):
 
 def _failure(tw, name, key, code):
     if name == 'common_play_do_event':
-        return 'rpc_show_client_tip', {'text_id': code}
+        return client_tip(code)
     if name in fair.TEAM_EVENTS:
         return 'battle_team_event', fair.TEAM_EVENTS[name], code, dict(battle_team_type=fair.TEAM)
     if name in GEAR:
@@ -2716,7 +2726,7 @@ def _failure(tw, name, key, code):
     if name.endswith('_match'):
         return _match_event(tw, key, 2 if 'remove' in name else 1, code)
     if name == 'rpc_check_cross_pvp_rank':
-        return 'rpc_show_client_tip', {'text_id': code}
+        return client_tip(code)
     action = {'fair_lunjian_collect_teji': 5, 'fair_lunjian_reward': 4,
               'battlefield_fire_fire': 14, 'battlefield_collect_lose_fire': 15,
               'chiji_leave_feiting': 1, 'chiji_leave_space': 7,
@@ -2736,7 +2746,7 @@ async def _personal(world, player, name, args, now):
         # rank_main._check_cross_pvp_rank_back:270 removes an unavailable tab.
         # Offline only. Do not dispatch a cross-server query or fabricate a list.
         await _push(world, player, ('rpc_check_cross_pvp_rank_back', rank, False),
-                    ('rpc_show_client_tip', {'text_id': fair.CLOSED}))
+                    client_tip(fair.CLOSED))
     elif name == 'chiji_remove_first_season_level':
         # BattleFieldMatchNew.show_battle_battle_grounds_score:872 clears
         # the first-promotion tip. No independent success RPC exists.
