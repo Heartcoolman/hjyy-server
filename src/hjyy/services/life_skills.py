@@ -24,8 +24,9 @@ Client contract (TW 63.1.1.79 archive):
   the client GUI reads data['data']. Returns (0, {'data': {}}).
 - life_attr_hum_modify_water_level(lv), no reply; lv in WATER_LEVELS.
 - rpc_life_equips_open_suit_fangan() -> _back(e_c). The client opens
-  suit_no = life_equip_suit_open + 1 up to 6; cost row life_suit_unlock_cost
-  is not in the TW export. Codes 109507 NO_EXISTS, 109508 LIMIT, 109509 NO_GOLD.
+  suit_no = life_equip_suit_open + 1 up to 6. life_equip_panel.py:257–272 reads
+  life_suit_unlock_cost[suit_no].fee. Only row 1 omits the fee.
+  Codes 109507 NO_EXISTS, 109508 LIMIT, 109509 NO_GOLD.
 - rpc_life_equips_equip_stuff(equip_id, suit_no) -> _back(e_c). The client
   checks equip_stuffs_data, level_require and has_repeat_life_equip: another
   life equip of the same suit_type (suit//100) and part (type) in a different
@@ -47,7 +48,7 @@ SERVER_DRAFT_POLICY (no client/server evidence, draft choices):
   Level-up rewards come from collect_skill_level_reward.add_exp and are added
   to base.exp. com_collect_skill.reward is rolled with day_play.roll; rows
   whose rewards table has unsupported columns (55074..55079) drop nothing.
-- life_equip_suit_open starts at 0 and life_suit_unlock_cost missing means fee 0.
+- life_equip_suit_open starts at 0 for an uninitialized character.
 - Life bag capacity defaults to 30 (stuff_config[1].initial_num); bag indexes
   start at 0 like services/equipment._free.
 - Water level is mirrored into life_attr_data.hum_suffer and persisted in
@@ -532,9 +533,11 @@ def open_suit_fangan(state, tw):
     if opened >= FANGAN_MAX:
         return FANGAN_LIMIT
     cost = _table(tw, 'life_suit_unlock_cost').get(opened + 1)
-    fee = _int_or(cost.get('fee')) if isinstance(cost, Mapping) else 0
-    if fee < 0:
-        fee = 0
+    if not isinstance(cost, Mapping) or cost.get('id') != opened + 1:
+        return FANGAN_NO_EXISTS
+    fee = 0 if opened == 0 else cost.get('fee')
+    if opened and not _positive_int(fee):
+        return FANGAN_NO_EXISTS
     gold = _int_or(_dict(state.get('base')).get('gold'))
     if gold < fee:
         return FANGAN_NO_GOLD
