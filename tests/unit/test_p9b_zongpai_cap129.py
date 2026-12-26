@@ -523,7 +523,12 @@ class Rules(unittest.TestCase):
         for level in (120, 129):
             state = avatar(level=level)
             self.assertEqual(z.armory_access(state, tw), 0)
-            self.assertEqual(z.armory_home(state, tw), z.B_NO_HOME)
+            self.assertEqual(z.armory_home(state, tw), z.OK)
+            self.assertEqual(z.armory_home(state, tw, ring=2), z.B_BREAK1)
+            self.assertEqual(z.armory_home(state, tw, ring=3), z.B_BREAK2)
+            from unittest.mock import patch
+            with patch('hjyy.services.p13_frozen_fallback.HOME_FROZEN', False):
+                self.assertEqual(z.armory_home(state, tw), z.B_NO_HOME)
             self.assertEqual(z.armory_access(state, tw, ring=2), z.B_BREAK1)
             self.assertEqual(z.armory_access(state, tw, ring=3), z.B_BREAK2)
             self.assertEqual(z.armory_request(state, tw, 'rpc_bqk_wujian', (10, 1001, 1)),
@@ -640,8 +645,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             ('zongpai_shenru_rpc_back', {'e_c': 127552, 'event': 'e_zongpai_skill_shenru'}),
             ('zongpai_shenru_rpc_back', {'e_c': 127535, 'event': 'e_zongpai_skill_shenru_select'})])
         for name, args, code in (
-                ('rpc_bqk_canwu', ([],), z.B_NO_HOME),
-                ('rpc_bqk_unlock_jianpu', (10, 1001, 1), z.B_NO_HOME),
+                ('rpc_bqk_canwu', ([],), z.B_CLOSED),
+                ('rpc_bqk_unlock_jianpu', (10, 1001, 0), z.NO_STUFF),
                 ('rpc_bqk_unlock_point', (10, 1001, 2, 1001201), z.B_BREAK1),
                 ('rpc_bqk_open_pinjian', (10, 1001, 3), z.B_BREAK2),
                 ('rpc_bqk_wujian', (10, 1001, 1), z.B_CLOSED)):

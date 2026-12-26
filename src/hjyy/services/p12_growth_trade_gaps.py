@@ -943,7 +943,7 @@ def weapon_ring(state, tw, book, ring):
             require(node['weapon_id'] == book and node['c_names'] == ring, INVALID)
             result[point] = dict(cost=node.get('cost', ()), type=node['point_type'],
                                  unlocked=bool(current.get(point, {}).get('unlocked')))
-    return dict(points=result, gate=p9_zongpai.armory_home(state, tw),
+    return dict(points=result, gate=p9_zongpai.armory_home(state, tw, ring=ring),
                 unlocked=bool(equipped.get('unlocked')))
 
 
