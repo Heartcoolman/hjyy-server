@@ -115,6 +115,12 @@ B1_SKILLS_WUXUE = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-skills-wuxue'
 B1_EQUIP_COMBAT = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-equip-combat'
 B1_BAG_DAILY = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-bag-daily'
 B1_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-pyc'
+B3_JIANGHU_STORY = ROOT / 'runtime/HJYY-Dev/tw-typed-b3-jianghu-story'
+B3_COLLECT_LOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-b3-collect-look'
+B3_SCENE_INTERACT = ROOT / 'runtime/HJYY-Dev/tw-typed-b3-scene-interact'
+B3_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-b3-pyc'
+B4_DUMMY_TEAM = ROOT / 'runtime/HJYY-Dev/tw-typed-b4-dummy-team'
+B4_STORY_SCENES = ROOT / 'runtime/HJYY-Dev/tw-typed-b4-story-scenes'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -159,7 +165,9 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
                P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2,
                P9_WORLD_BUTTONS: 1, P12_FESTIVAL: 42, P12_CORE_GAPS: 52, P12_CORE_PYC: 4,
-               B1_SKILLS_WUXUE: 32, B1_EQUIP_COMBAT: 36, B1_BAG_DAILY: 59, B1_PYC: 11}
+               B1_SKILLS_WUXUE: 32, B1_EQUIP_COMBAT: 36, B1_BAG_DAILY: 59, B1_PYC: 11,
+               B3_JIANGHU_STORY: 66, B3_COLLECT_LOOK: 42, B3_SCENE_INTERACT: 24, B3_PYC: 5,
+               B4_STORY_SCENES: 107, B4_DUMMY_TEAM: 36}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -167,18 +175,21 @@ INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQ
                   P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
                   P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD,
                   P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES,
-                  P10_SHENBING_CORE, P10_P11_ENTRANCES, P9_WORLD_BUTTONS}
+                  P10_SHENBING_CORE, P10_P11_ENTRANCES, P9_WORLD_BUTTONS, B4_STORY_SCENES}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
                P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple'),
-               P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple')}
+               P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple'),
+               B3_PYC: ('int', 'str', 'tuple')}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in
                     ('fair_lunjian_equip', 'fair_lunjian_diamond')}
 MIXED_KEY_TABLES[B1_PYC, 'character_core_attr2prop'] = ('int', 'str')
-SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
+SCRIPT_FORMATS = {(B3_PYC, 'collect_main_task_story_npc_dialogs'): 'pyc_static:dict_data',
+                  (B3_PYC, 'connected_spaces'): 'pyc_static:columns_index_table',
+                  (ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
                   (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table',
                   (P12_CORE_PYC, 'main_task_chains'): 'pyc_static:dict_data',
                   (P12_CORE_PYC, 'rewards_switch_index'): 'pyc_static:module_vars',
