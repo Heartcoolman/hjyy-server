@@ -102,6 +102,8 @@ P9_WORLD_TRIGGERS = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-world-triggers'
 P9_CORE_DEPENDENCIES = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-dependencies'
 P9_CORE_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-pyc'
 P10_CORE_DEPENDENCIES = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-core-dependencies'
+P10_SHENBING_CORE = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-shenbing-core'
+P10_P11_ENTRANCES = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-p11-entrances'
 P11_LOCAL_PLAY = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-play'
 P11_FORCE_VAULT = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-force-vault'
 P11_LOCAL_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-pyc'
@@ -147,14 +149,15 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P11_DMJ_PVE: 152, P11_DMJ_PYC: 2, P11_PVP_GUILD: 46,
                P9_CORE_DEPENDENCIES: 16, P9_CORE_PYC: 2, P10_CORE_DEPENDENCIES: 24,
                P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
-               P9_ADVENTURE_ENTRANCES: 2}
+               P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
                   P7_PVE, P7_FENXI, MONEY_EXCHANGE,
                   P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
                   P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD,
-                  P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES}
+                  P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES,
+                  P10_SHENBING_CORE, P10_P11_ENTRANCES}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),

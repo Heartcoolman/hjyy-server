@@ -13284,6 +13284,73 @@
         "sha256": "0f8a14fe678a6c79f9c2527e296b3032e12e8e262d7df487790eb8f79668c491",
         "file_sha256": "1092939e1032b1106bc736bab26c4ce43b3b7d525490ffb648cdae962adb906d"
       }
+    },
+    "tw-typed-p10-shenbing-core": {
+      "longshouyu_npc_shop": {
+        "source_ref": "HD/bin_table/index130#110",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 8,
+        "bytes": 672,
+        "sha256": "43cb6719b3073cf6514522436fa9a7191228ec31b9ade6bc9d3d8c40c2e99bbd",
+        "file_sha256": "87bd0c26e54493db354a31e01b3a185f6c50113634ab9c4eb408032a845368e7"
+      },
+      "longshouyu_npc_shop_misc": {
+        "source_ref": "HD/bin_table/index100#60",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 2,
+        "bytes": 345,
+        "sha256": "2f2c2d1ec95526edaa5d9ac6d596c87880aba8874a51c967f1e0a8ada5517cc0",
+        "file_sha256": "e2ec239fc1849bd7a724a7fee449c43b92104885cebe9d8b53dc125c3ced23bf"
+      },
+      "longshouyu_skill_change": {
+        "source_ref": "HD/bin_table/index173#2",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 2,
+        "bytes": 567,
+        "sha256": "5f287c8c22a4afd7121669c12891f7d5acb780f19386cffeb64014d0f2881d7c",
+        "file_sha256": "3103b1c5272504ba439f0215ffbe911eba711363b12bfdc30dad17bf08d4565e"
+      },
+      "longshouyu_skill_decompos": {
+        "source_ref": "HD/bin_table/index55#70",
+        "key_type": "int",
+        "row_count": 4,
+        "col_count": 3,
+        "bytes": 730,
+        "sha256": "f5064b356411a5d797d6ad1a3151d68f3416e3c279828ecceeea2d314fa5a62a",
+        "file_sha256": "872fae82bad0bafc40762383c6cdc95a277f8c34cc5e3cbede12458b4f95ffcd"
+      },
+      "school_change_dragon_diamond_cost": {
+        "source_ref": "HD/bin_table/index140#16",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 6,
+        "bytes": 558,
+        "sha256": "8f2bf37ca31f6fca863832a90f116144c5103f6f9ff20c82297faa8e93876d53",
+        "file_sha256": "b4d4bccd1949c3d91d7047607a504b3fd45f410c1afa4fad4440cb3f1e0f9faf"
+      }
+    },
+    "tw-typed-p10-p11-entrances": {
+      "common_plays": {
+        "source_ref": "HD/bin_table/index95#50",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 12,
+        "bytes": 6339,
+        "sha256": "ae07652f16dbe9890550fedb49dfc612d27e01f2df6219e2a396f99ccc30c7f4",
+        "file_sha256": "98bfaf078ea479f3c41b790f23c34522b80b0b3aefd4cc87db30af7e20431d2f"
+      },
+      "longshouyu_npc_shop_item": {
+        "source_ref": "HD/bin_table/index15#110",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 5,
+        "bytes": 1206,
+        "sha256": "011de24e05e5246b21312ad424d63b6c19177f830a2d3127a5347019bd570987",
+        "file_sha256": "82a1835bf5b6c2a1fc7500c83d23d43e552c335990c052de109522626225946c"
+      }
     }
   }
 }

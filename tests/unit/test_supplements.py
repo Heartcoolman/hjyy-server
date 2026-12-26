@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=92, tables=1451, rows=324028,
-                                      bytes=107144133, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=94, tables=1458, rows=324089,
+                                      bytes=107154550, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1451)
+        self.assertEqual(len(rows), 73 + 1458)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1546)
+        self.assertEqual(len(rows), 1553)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -275,7 +275,8 @@ class SupplementTests(unittest.TestCase):
                        tw_export.P9_STORY_129, tw_export.P10_DUNGEONS_129,
                        tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD,
                        tw_export.P9_CORE_DEPENDENCIES, tw_export.P11_LOCAL_PLAY,
-                       tw_export.P9_WORLD_TRIGGERS, tw_export.P9_ADVENTURE_ENTRANCES):
+                       tw_export.P9_WORLD_TRIGGERS, tw_export.P9_ADVENTURE_ENTRANCES,
+                       tw_export.P10_SHENBING_CORE, tw_export.P10_P11_ENTRANCES):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):
@@ -289,6 +290,17 @@ class SupplementTests(unittest.TestCase):
         t = tw_export
         rows = t.ExportRows(extra=t.SUPPLEMENTS, m2=True)
         self.assertEqual(len(rows['world_common_trigger_info']), 887)
+        self.assertEqual(rows['longshouyu_npc_shop_misc'][1]['open_level'], 109)
+        self.assertEqual(set(rows['longshouyu_npc_shop']), {1, 2})
+        # artifact_daily_shop_item:114,134 and net/entities/common_play:28.
+        self.assertEqual({(r['kind'], r['get_num']) for r in rows['longshouyu_npc_shop_item'].values()},
+                         {(slot, 1) for slot in range(1, 9)})
+        self.assertEqual(rows['common_plays'][25]['sheet_name'], '逐鹿雁门关')
+        for skill, pair in rows['longshouyu_skill_change'].items():
+            self.assertEqual(rows['longshouyu_skill_change'][pair['id_B']]['id_B'], skill)
+        for row in rows['longshouyu_skill_decompos'].values():
+            self.assertEqual(row['use_item'], rows['school_change_dragon_diamond_cost'][1]['skill_item'])
+            self.assertIn(row['get_item'][1], rows['stuff_items'])
         for scene, task in ((12, 14727), (30, 41119)):
             zone = rows[f'spaces.s{scene}.trap'][1]
             self.assertEqual((zone['type'], zone['news_no']), (2, task))
