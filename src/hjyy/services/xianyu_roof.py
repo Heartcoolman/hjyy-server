@@ -1,4 +1,4 @@
-"""TW 63.1.1.79 Xianyu roof crossings. See docs/tw_mobility.md (R5)."""
+"""TW 63.1.1.79 Xianyu roofs and Wanjie entrance. See docs/tw_mobility.md."""
 from collections.abc import Mapping
 from dataclasses import dataclass
 import math
@@ -8,7 +8,8 @@ from .movement import ARRIVAL_RADIUS, MoveError
 from .tables import position
 from .world_traps import inside
 
-SCENES = (2040, 2041)
+WANJIE = (2050, 2060, 2070)
+SCENES = (2040, 2041, *WANJIE)
 
 
 def _flow(player):
@@ -44,6 +45,9 @@ class Route:
         if player.view.epoch != self.epoch or player.space_id != self.space_id:
             return False
         flow = _flow(player)
+        if self.nav == 223:
+            return bool(flow and flow.quest == 1 and 1 in flow.created_traps
+                        and 1 not in flow.triggered_traps and 1 not in flow.deleted_traps)
         return bool(flow and (flow.quest == 34 or (flow.quest == 32 and self.nav == 50)))
 
     def near(self, pos, extra=0.):
@@ -52,12 +56,27 @@ class Route:
                      or math.dist(pos[::2], self.dest[::2]) <= self.radius + extra))
 
 
-def route(player, *, relaunch=False):
+def route(player, *, relaunch=False, scripted=False):
     """The first roof remains accessible to a teammate after trap 1 fires."""
     flow = _flow(player)
-    if not flow or flow.quest not in (32, 34):
+    if not flow:
         return None
     origin = player.actor.body.position
+    if player.actor.body.spaceno in WANJIE:
+        # spaces.s{2050,2060,2070}.quest[1].trap_id=(1,); navipoint[223]
+        # lands exactly on that trap. Never extend manual jump permissions.
+        if not scripted or flow.quest != 1:
+            return None
+        row, trap = flow.navipoints.get(223), flow.traps.get(1)
+        if (not row or not trap or flow.quests[1].get('trap_id') != (1,)
+                or row.get('No') != 2 or row.get('qinggong_coordinate') != trap['position']
+                or math.dist(origin, row['position']) > trap['radius']):
+            return None
+        path = Route(player.view.epoch, player.space_id, 223, origin, trap['position'],
+                     trap, row['qinggong_choice'])
+        return path if path.valid(player) else None
+    if flow.quest not in (32, 34):
+        return None
     for nav, quest, trap in ((50, 32, 1), (51, 34, 20)):
         if nav == 51 and flow.quest != 34:
             continue
@@ -68,8 +87,12 @@ def route(player, *, relaunch=False):
                 or not inside(flow.traps[trap], dest)):
             continue
         radius = flow.traps[trap]['radius']
+        # R6 protocol:16509 is 2.148 m from nav 50, 102 ms before
+        # start_local_move; the first airborne sample is already inside.
+        extra = ARRIVAL_RADIUS if scripted and nav == 50 else 0.
         # A paid second jump may follow movement along the pitched first roof.
-        extra = player.travel.limits.burst if relaunch and nav == 51 else 0.
+        if relaunch and nav == 51:
+            extra = player.travel.limits.burst
         if math.dist(origin, row['position']) <= radius + extra:
             return Route(player.view.epoch, player.space_id, nav, origin, dest,
                          flow.traps[trap], row['qinggong_choice'])
@@ -87,7 +110,12 @@ class ScriptedJump:
 
     def valid(self, player, now):
         from .airborne import FLIGHT_TIMEOUT
-        return (0 <= now - self.start < FLIGHT_TIMEOUT and not player.air.active
+        timeout = FLIGHT_TIMEOUT
+        # R6 protocol:17763, Wanjie sends stop_local_move after 5.608 s.
+        # Bound the longer animation by one extra route traversal at max speed.
+        if self.path.nav == 223 and player.travel:
+            timeout += math.dist(self.path.origin, self.path.dest) / player.travel.limits.max_speed
+        return (0 <= now - self.start < timeout and not player.air.active
                 and self.path.origin == player.actor.body.position and self.path.valid(player))
 
     def arm(self, player, data):
@@ -150,9 +178,9 @@ async def local_locked(world, player, start, args, now):
     air = player.air
     jump, air.scripted = air.scripted, None
     if start:
-        path = route(player)
+        path = route(player, scripted=True)
         if path and not air.active and args[0] == world.app.codec.wire(path.space_id):
             air.scripted = ScriptedJump(path, now)
     elif jump and jump.arrived(player, args, now):
         await world.transform_locked(player, jump.path.dest, player.actor.body.yaw,
-                                     source='xianyu_roof')
+                                     source='wanjie_wall' if jump.path.nav == 223 else 'xianyu_roof')

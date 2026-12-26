@@ -23,7 +23,7 @@ class RoofCrossings(OfflineTest):
         super().setUp()
         self.config = replace(self.config, framework=True, travel_checks=True, id_format='base64')
 
-    async def cross(self, peer, player, inst, serial):
+    async def cross(self, peer, player, inst, serial, *, seconds=1.5, samples=()):
         now = self.clock
         clock = SimpleNamespace(monotonic=lambda: now)
         point = inst.flow.navipoints[serial]
@@ -45,18 +45,23 @@ class RoofCrossings(OfflineTest):
             last = player.actor.stream.events[-1]
             self.assertEqual((last.number, last.data, last.owner, last.observers),
                              (sync_event('JumpDes'), data, False, True))
-            now += .75
+            for elapsed, pos in samples:
+                now = self.clock + elapsed
+                await peer.raw.send(peer.raw.movement(*pos))
+                await peer.wait_for(lambda: player.air.scripted.last is not None
+                                    and player.air.scripted.last[0] == pos[0], desc='R6 takeoff')
+            now = self.clock + seconds / 2
             await peer.raw.send(peer.raw.movement(*middle, speed=0))
             await peer.wait_for(lambda: player.air.scripted.passed, desc='intermediate sample')
             self.assertEqual(player.actor.body.position, origin)
-            now += .75
+            now = self.clock + seconds
             await peer.raw.send(peer.raw.movement(*dest, speed=0))
             await self.keyword_call(peer, 'stop_local_move', pos=list(dest), b=True)
             await peer.call('jump_change_land_state', 1)
             await peer.wait_for(lambda: player.air.on_land, desc='contact')
             self.assertEqual(player.actor.body.position, dest)
             self.assertIsNone(player.air.scripted)
-        await self.step(1.5)
+        await self.step(seconds)
 
     async def run_crossings(self, scene):
         self.routes = self.server.avatar_members.current
@@ -64,7 +69,15 @@ class RoofCrossings(OfflineTest):
         await self.press_trap(peer, player, inst, 50)
         await self.step(5.)
         self.assertEqual(inst.flow.quest, 32)
-        await self.cross(peer, player, inst, 50)
+        # R6 protocol:16509,16510,16521,16534. Only the takeoff frame
+        # survived, so use the table endpoint and an interpolated midpoint.
+        if scene == 2040:
+            self.move(player, (321.18109130859375, -217.75668334960938, 593.6092529296875))
+            self.assertIsNone(xianyu_roof.route(player))  # regular paid jump stays strict
+            frames = ((.126, (320.74066162109375, -217.38462829589844, 592.6485595703125)),)
+            await self.cross(peer, player, inst, 50, seconds=1.518, samples=frames)
+        else:
+            await self.cross(peer, player, inst, 50)
         self.assertEqual(inst.flow.quest, 34)
         await self.cross(peer, player, inst, 51)
         prompt, _ = await peer.wait_rpc('rpc_trigger_interactive_trap', lambda a: a[1] == '20')
@@ -81,3 +94,21 @@ class RoofCrossings(OfflineTest):
 
     async def test_adept(self):
         await self.run_crossings(2041)
+
+    async def test_wanjie_r6_navigation_over_wall(self):
+        self.routes = self.server.avatar_members.current
+        peer, player, inst = await self.enter(2050, level=80)
+        self.assertEqual(inst.flow.quest, 1)
+        self.assertIsNone(xianyu_roof.route(player, scripted=True))
+        # R6 protocol:17762–17770. The server rejected subsequent frames;
+        # replace those only with the midpoint and the archive endpoint.
+        self.move(player, (1036.865234375, -169.49993896484375, 892.0175170898438))
+        frames = ((.159, (1038.2789306640625, -166.78163146972656, 892.4081420898438)),
+                  (.402, (1039.837158203125, -163.16232299804688, 892.2195434570312)),
+                  (.635, (1041.369384765625, -163.15045166015625, 892.0340576171875)))
+        self.assertIsNone(xianyu_roof.route(player))
+        await self.cross(peer, player, inst, 223, seconds=5.608, samples=frames)
+        self.assertIn(1, inst.flow.triggered_traps)
+        self.assertFalse(self.server.counters['rejected_moves'])
+        self.move(player, inst.flow.navipoints[223]['position'])
+        self.assertIsNone(xianyu_roof.route(player, scripted=True))

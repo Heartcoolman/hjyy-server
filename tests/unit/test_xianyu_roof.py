@@ -143,6 +143,25 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await p.air.tick(p, p.air.deadline))
         self.assertEqual(self.home.position, self.origin)
 
+    def test_wanjie_routes_require_the_live_matching_first_trap(self):
+        for scene in (2050, 2060, 2070):
+            with self.subTest(scene=scene):
+                flow = self.inst.flow = SimpleNamespace(
+                    quest=1, ended=False, created_traps={1}, triggered_traps=set(), deleted_traps=set(),
+                    navipoints=self.tw.rows[f'spaces.s{scene}.navipoint'],
+                    quests=self.tw.rows[f'spaces.s{scene}.quest'],
+                    traps=self.tw.rows[f'spaces.s{scene}.trap'])
+                self.home.spaceno = scene
+                self.home.position = flow.navipoints[223]['position']
+                path = xianyu_roof.route(self.p, scripted=True)
+                self.assertEqual(path.dest, flow.traps[1]['position'])
+                self.assertIsNone(xianyu_roof.route(self.p))
+                for key, value in (('quest', 2), ('created_traps', set()),
+                                   ('triggered_traps', {1}), ('deleted_traps', {1})):
+                    with patch.object(flow, key, value):
+                        self.assertIsNone(xianyu_roof.route(self.p, scripted=True))
+                        self.assertFalse(path.valid(self.p))
+
     async def test_script_needs_current_copy_authorized_graph_and_real_motion(self):
         p, world = self.p, self.world
         end = self.flow.navipoints[50]['qinggong_coordinate']

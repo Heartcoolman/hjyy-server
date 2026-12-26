@@ -61,3 +61,12 @@
 - 台服 63.1.1.79 的 stuff_items[206099,206102] 均指向 horse_change=82，后者 effect_time=72。mounts_data.has_mounts 记录永久或到期时间，判断同一坐骑时不以物品编号区分。
 - 永久重复激活按 stuff_consts.E_ERROR_MOUNT_HAS_UNLOCK 和 text_msg[108618]，用 imp_stuffs.py:14 的 rpc_stuff_operation_back(1,108618,{No}) 回应，StuffService.rpc_callback:219 显示原始文案。
 - 限时重复激活用 imp_notice.py:15 的 rpc_notice_pop(Int, List) 经 common/gui_service.py:12 和 common/errcode.py:5803 格式化 text_msg[152216] 的 `{0}`。本地服仅向本人说明已拥有或暂不支持续期，不扣物、不更改到期时间。限时转永久沿用原规则。
+
+## R6 骑乘、车夫与导航飞跃（server-only draft）
+
+- R6 存档的 has_mounts 只有永久逍遥游 82，未装槽。ride_data[82].riding_type=(2,) 只支持水上。ride_mainplayer.py:95–107、153、179 按地形选槽，空槽检查缺省陆地，长途导航会静默请求骑乘。mount_service.py:205、241 以手动选装为准。
+- protocol.jsonl 的 9 次请求在 world.jsonl 均有本人事件 41。sync/common/sync_ride.py:23 遇到 e_c 非零只记录错误并结束，新增 imp_notice.py:15 的本人提示，使用 text_msg[152216]。原日志未保存 e_c。
+- local_npc_manager.py:525、583、784 和 world/entity/entity_manager.py:1086 在客户端创建车夫。R6 对话前在金陵长乐巷车夫（spaces.s7.transportation_npc[8]）附近，旧日志无目标编号。仅在服务端确认的车夫位置按本地 ID 配对通知，不授予战斗、传送或任务权限。
+- task_navigate.py:178、state_navigating.py:1389、1440、sync_main_player.py:42、51、69 给出飞跃选择、起止和旁观消息。羡鱼港导航点 50 的最后地面采样离起点 2.148 米，旧半径 2 米。仅自动飞跃起点加现有 0.5 米抵达容差。
+- 万劫山庄 2050、2060、2070 的 navipoint[223].qinggong_coordinate 等于 quest[1].trap_id 对应机关 1 的位置。R6 首次停报在 5.608 秒，超过普通 4 秒动作窗口。仅该路线按路程除以最大速度补足时间，仍校验当前副本、有效机关、动画、目标、中段和结束采样。上述容差与时限属本地策略。
+- 2040、2050 的 TCP 回放沿用 R6 已接收起飞帧。旧日志未保存越限坐标，中段按两端插值，终点取导航表。切图前后 7 次抵达坐标拒绝均在 0.13 秒内收到有效抵达，保留验证。

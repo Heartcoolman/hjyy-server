@@ -277,7 +277,8 @@ async def _publish(session, event, payload):
             jump = player.air.scripted
             payload = jump.arm(player, payload) if jump else None
             if payload is None:
-                session.log('protocol', event='observer_sync_rejected', reason='jump_destination', sync=event)
+                session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
+                            sync=event, scene=actor.body.spaceno, nav=jump.path.nav if jump else None)
                 return
         actor.sync(event, payload, owner=False)
 

@@ -9,7 +9,10 @@ from .registry import Method
 
 async def loading(session, name, args):
     if not isinstance(args[0], dict):
-        raise ValueError('Expected loading information')
+        # WorldManager.__all_load_complete:1050 builds a map. Reject
+        # malformed hints before consuming the per-transfer pose resend.
+        session.app.gaps.record('movement', name, 'invalid_loading_info', session=session)
+        return
     if world := session.app.world:
         player = world.players[session.entity.guid]
         async with player.lock:
