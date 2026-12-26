@@ -74,7 +74,43 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1187, 660, 48))
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1396, 660, 48))
+
+    def test_wave_b2_reviewed_scope_and_all_wire_forms(self):
+        # Compare against the independent 302-call archive scan, including keyword order.
+        def digest(values):
+            return sha256(''.join(v + '\n' for v in sorted(values)).encode()).hexdigest()
+
+        groups = {g[12:]: entries for g, entries in tw_export.supplement_lock().items()
+                  if g.startswith('tw-typed-b2-')}
+        self.assertEqual({k: len(v) for k, v in groups.items()}, {
+            'guild-force': 45, 'xingdang-jail': 32, 'zongmen': 28, 'pvp-social': 34, 'pyc': 1})
+        tables = {n: v for entries in groups.values() for n, v in entries.items()}
+        self.assertEqual(digest(tables), '99bb84fc2d468f8dc3cfd94d4b65f61106a879669e14a17a78dd803630091098')
+        self.assertEqual(set(groups['pyc']), {'disciple_book_exp'})
+        self.assertEqual(tables['disciple_book_exp']['key_type'], 'tuple')
+        self.assertEqual(tw_export.SCRIPT_KEYS[tw_export.B2_PYC], ('tuple',))
+        binary = [v['key_type'] for v in tables.values() if 'source' not in v]
+        self.assertEqual((binary.count('int'), binary.count('str')), (129, 10))
+        catalog = RpcCatalog.load(tw_export.EXPORT)
+        names = load_rpc_names(ROOT / 'data/rpc_names.json')
+        live = Registry(names, catalog=catalog).current
+        owners = {k: v for k, v in live.modules.items() if k.startswith('imp_b2_')}
+        self.assertEqual({k: len(v) for k, v in owners.items()}, {
+            'imp_b2_guild_force': 77, 'imp_b2_xingdang_jail': 40,
+            'imp_b2_zongmen': 28, 'imp_b2_pvp_social': 64})
+        routes = {n: m for methods in owners.values() for n, m in methods.items()}
+        self.assertEqual(digest(routes), '382a09d67017f5740da505308704889d51b35fdb6cbedc15a2bb994ef9c60076')
+        forms = []
+        for name, method in routes.items():
+            row = catalog.get(name)
+            self.assertEqual(names[row.index], name)
+            self.assertEqual(method.requires, 'catalog', name)
+            self.assertIsNot(method.handler, frozen.reject)
+            self.assertEqual(method.signatures, set(row.sampled_arities), name)
+            forms.extend(f"{name} {n}:{','.join(keys)}" for n, keys in method.wire_signatures)
+        self.assertEqual(len(forms), 210)
+        self.assertEqual(digest(forms), '5896d83900981e9be2c15757c250f3ef3aa870560ea560b99303c99947c1c5c7')
 
     def test_wave_b1_exact_scope_and_wire_signatures(self):
         # Independently frozen from the structural audit, not the registry.
