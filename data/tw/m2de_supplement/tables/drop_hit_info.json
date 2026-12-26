@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"drop_hit_info","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index141#130","row_count":1,"key_types":["int"],"columns":["two_hit_time","one_hit_num","id"],"sha256":"b44716e692fb906e745fdff9e78d7e8f0ad3c92119c94244a64e5a7b00a244ec","rows":[{"key":1,"key_type":"int","data":{"two_hit_time":0.0,"one_hit_num":5,"id":1}}]}

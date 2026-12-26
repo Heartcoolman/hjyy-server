@@ -1,0 +1,397 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T21:41:54+0800",
+  "exported_count": 32,
+  "failed_count": 0,
+  "total_rows": 1379,
+  "total_bytes": 186743,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "business_life_cultivate_level",
+      "file": "tables/business_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6362,
+      "sha256": "6edbef243480bcbe9b1d03b6ca41b7d83f114f536095d71797b20a3bfeb91caf"
+    },
+    {
+      "table": "chivalrous_data",
+      "file": "tables/chivalrous_data.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 881,
+      "sha256": "93156f69a155d642e1a30403767deb44600007629a6fcc5e86f2cde87b7acfe2"
+    },
+    {
+      "table": "collect_accelerate_conf",
+      "file": "tables/collect_accelerate_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 491,
+      "sha256": "170cf7231fbf6cadee83b11400d39f6141d3341300149ef437369acf5aae5b6a"
+    },
+    {
+      "table": "collection_tools",
+      "file": "tables/collection_tools.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2010,
+      "sha256": "78c0b240bbca304ee6bd0f0a6593dff3a9d13921a2eb3f1941df906bfedd99ef"
+    },
+    {
+      "table": "courier_data",
+      "file": "tables/courier_data.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13082,
+      "sha256": "f7722d0831dd5dfdd996b756c6dd39d8bc3a6fdabeab6eab70585a1c421c0bb1"
+    },
+    {
+      "table": "craftsman_life_cultivate_level",
+      "file": "tables/craftsman_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6679,
+      "sha256": "02048259155cd995a809511a0b38bdf52e20287604b52fbe8057cc307f5d02a2"
+    },
+    {
+      "table": "identity_attr_atk_sf",
+      "file": "tables/identity_attr_atk_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5346,
+      "sha256": "e400d05f7bbf44642f1a0fa48eb131dacfb7606c155b87eff731e3f40567a607"
+    },
+    {
+      "table": "identity_attr_base",
+      "file": "tables/identity_attr_base.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 367,
+      "sha256": "189cd4aeea89412cd385e498d8655f46e697f901a454bfc9169ac370a8808f42"
+    },
+    {
+      "table": "identity_attr_cri_re_sf",
+      "file": "tables/identity_attr_cri_re_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5457,
+      "sha256": "6cf51adbb4de2111aad7fbb28083bffb40905d47b265351a762a330e09910573"
+    },
+    {
+      "table": "identity_attr_cri_sf",
+      "file": "tables/identity_attr_cri_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5332,
+      "sha256": "688c494bb525619b9c7a3e0fdb6d725b1661f909bb85719873630e5632d37310"
+    },
+    {
+      "table": "identity_attr_hit_re_sf",
+      "file": "tables/identity_attr_hit_re_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5459,
+      "sha256": "7327a2d23ee0ccc0820878ce9b17acbd7a4ac727b94977a8ebabf54ac700bc0b"
+    },
+    {
+      "table": "identity_attr_hit_sf",
+      "file": "tables/identity_attr_hit_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5333,
+      "sha256": "206136bc07b8a7030d5c7dd93ba20d734332fbe3f96beef74b2e75fbcdc81e76"
+    },
+    {
+      "table": "identity_attr_hp_max_sf",
+      "file": "tables/identity_attr_hp_max_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5602,
+      "sha256": "ef278c24cb3971310d1e82e03a48215706ec8db921a924270967be6298cc94fc"
+    },
+    {
+      "table": "identity_attr_m_def_sf",
+      "file": "tables/identity_attr_m_def_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5411,
+      "sha256": "21a05c01cc0dcb8cd0bdbd7f49ca364bdaf3ecfa11bd5e089237f7597b3077ae"
+    },
+    {
+      "table": "identity_attr_p_def_sf",
+      "file": "tables/identity_attr_p_def_sf.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5410,
+      "sha256": "67e122d2d17db2378757ffc9922c3a8c18dd0432aa65d2eb85d8f65288bf9a87"
+    },
+    {
+      "table": "identity_choose",
+      "file": "tables/identity_choose.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5584,
+      "sha256": "567aefbbb35b773ec2b4e5762ccd9f5203afee0225c647de91cd1f960f579ec1"
+    },
+    {
+      "table": "identity_choose_percent",
+      "file": "tables/identity_choose_percent.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1425,
+      "sha256": "159077aa497219a3b9487ba244c30d6b9518d4fc3958f2142443e55383274bcb"
+    },
+    {
+      "table": "identity_clear",
+      "file": "tables/identity_clear.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 521,
+      "sha256": "56c51417d16d39bb7492b54af36f404d1a5b400550a9f33de7302e947bc58bea"
+    },
+    {
+      "table": "jail_data",
+      "file": "tables/jail_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 39,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3533,
+      "sha256": "c5d95813709a6bd72cf10545b23350357d0bd2d525667d22525ee6ad1764eb7a"
+    },
+    {
+      "table": "jail_data_gameplay",
+      "file": "tables/jail_data_gameplay.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 557,
+      "sha256": "7a1306e2e4ccae0bf091b14bc9afacd6dd4385b43373ebb9c6dcd3bdc3ea95ae"
+    },
+    {
+      "table": "jail_red_kill_base",
+      "file": "tables/jail_red_kill_base.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 723,
+      "sha256": "391c6486987fb93679d466f2ab0f83a54d0c6ec2bb9927bebe21a3c5b6f78247"
+    },
+    {
+      "table": "jieyu_data",
+      "file": "tables/jieyu_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2719,
+      "sha256": "19ab65ba5efff91599fc7d599935dcad7ab9d2974db3b109ddfaa65c093baf7c"
+    },
+    {
+      "table": "life_attr_temp_config",
+      "file": "tables/life_attr_temp_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1186,
+      "sha256": "c10ade11b3d36a8eb6abda528e575ba6a757578e6ef3e7181e5e6bf937090521"
+    },
+    {
+      "table": "offline_work_place_data",
+      "file": "tables/offline_work_place_data.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 873,
+      "sha256": "548a5dcfafa18aa9a917e28eb120b8bd1b907b606eb46462535478253905f401"
+    },
+    {
+      "table": "offline_work_shishe",
+      "file": "tables/offline_work_shishe.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 947,
+      "sha256": "a28001ad2f0b9f3f04b6540f937c1d2dd69f5129fbe4ae28f7654472e1465abc"
+    },
+    {
+      "table": "online_begging_config",
+      "file": "tables/online_begging_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 39,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2067,
+      "sha256": "b2ffe1aa4a30b00952e4bcb8cdc9f897758b19cb83080283242afea67675fc10"
+    },
+    {
+      "table": "online_begging_events",
+      "file": "tables/online_begging_events.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1202,
+      "sha256": "234af8e1211601d69d37c85f62d82ee270ecc815d857bd248ef4ad9c408cadc8"
+    },
+    {
+      "table": "online_begging_kidnap_event",
+      "file": "tables/online_begging_kidnap_event.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1659,
+      "sha256": "ac0b1f284d4a87ebb6f1b2f2083f825e50bc58120952472dea84e4a7b3feb8ea"
+    },
+    {
+      "table": "painter_life_cultivate_level",
+      "file": "tables/painter_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6605,
+      "sha256": "104a2890fa2caed2cb9fc34f377df89014dcb169af04fbc0932943c8f64c1841"
+    },
+    {
+      "table": "paoshang_price_base",
+      "file": "tables/paoshang_price_base.json",
+      "source": "bin_table",
+      "row_count": 900,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 77019,
+      "sha256": "243e504a2bcc3f92ee72271d86298fd6444e6e48b45be69974390d3aa336568b"
+    },
+    {
+      "table": "police_life_cultivate_level",
+      "file": "tables/police_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6486,
+      "sha256": "4ef301813f20aa2c7a5041750712939b2772cf23b2d1c700e8dc74259a42794b"
+    },
+    {
+      "table": "wanted_config",
+      "file": "tables/wanted_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 415,
+      "sha256": "2c5e57550de824129672168a2e4e5a9826313efb061884cc1731638a02c21c0e"
+    }
+  ],
+  "failures": []
+}

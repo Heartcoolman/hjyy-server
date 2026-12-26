@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T19:03:26+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 4863,
+  "total_bytes": 1691683,
+  "elapsed_sec": 0.06,
+  "exported": [
+    {
+      "table": "stuff_config",
+      "file": "tables/stuff_config.json",
+      "source": "bin_table",
+      "row_count": 37,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5383,
+      "sha256": "4ffb551c23503359daf3e0110bf5d504ad5b6d1ad33b2cc1782fd27187e6ffd0"
+    },
+    {
+      "table": "move_speed",
+      "file": "tables/move_speed.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 591,
+      "sha256": "1d6eacbe702f54e6a11cd511f6638fc51dc4c2a77652c108ad477cc42ae3f079"
+    },
+    {
+      "table": "equip_views_keys",
+      "file": "tables/equip_views_keys.json",
+      "source": "bin_table",
+      "row_count": 3306,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 177361,
+      "sha256": "709b54a63666e8879093f53abdacd69ff506f05df714463003f11356f8ec2404"
+    },
+    {
+      "table": "equip_view_change_data",
+      "file": "tables/equip_view_change_data.json",
+      "source": "bin_table",
+      "row_count": 1519,
+      "col_count": 45,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1508348,
+      "sha256": "30201488af88a7d61bc4e301b51cedb8c22eb8d9f1f0c6502daa1f1ab872ea02"
+    }
+  ],
+  "failures": []
+}

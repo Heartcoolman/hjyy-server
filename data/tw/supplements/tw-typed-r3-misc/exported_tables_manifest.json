@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T00:31:30+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1,
+  "total_bytes": 366,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "new_attr_unlock",
+      "file": "tables/new_attr_unlock.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 366,
+      "sha256": "b0474bd2a7cdad6a06783a8a86332729d9afdaeff25cdabe6ee1c2d0b541919a"
+    }
+  ],
+  "failures": []
+}

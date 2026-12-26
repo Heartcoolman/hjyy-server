@@ -1,0 +1,121 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T10:51:09+0800",
+  "exported_count": 9,
+  "failed_count": 0,
+  "total_rows": 604,
+  "total_bytes": 114978,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "mall_items_normal",
+      "file": "tables/mall_items_normal.json",
+      "source": "bin_table",
+      "row_count": 154,
+      "col_count": 28,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34325,
+      "sha256": "a30d78f74905f88516591683313bd2652b525e85598fdaf4d53aff40c447263c"
+    },
+    {
+      "table": "mall_items_material",
+      "file": "tables/mall_items_material.json",
+      "source": "bin_table",
+      "row_count": 33,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5973,
+      "sha256": "6abce71e3cfbcc56f643b5826572722b11d09daf298b4aa059daafe4f828f9a4"
+    },
+    {
+      "table": "mall_items_discount",
+      "file": "tables/mall_items_discount.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7927,
+      "sha256": "97c43ea8a1301a13e7ae4bba096d24f31a562475704c62bcf6a97133e8893aba"
+    },
+    {
+      "table": "mall_items_view",
+      "file": "tables/mall_items_view.json",
+      "source": "bin_table",
+      "row_count": 90,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16868,
+      "sha256": "bce918a84288a20ba5ae8293fb6bd65074572285f92e6ec7279c6f315be2f26f"
+    },
+    {
+      "table": "mall_items_horse",
+      "file": "tables/mall_items_horse.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3230,
+      "sha256": "9549b9ebfd7ca3a10c30bfaa18eb56bd164d6ac65771cf80e369490f999c88d5"
+    },
+    {
+      "table": "mall_items_makeup",
+      "file": "tables/mall_items_makeup.json",
+      "source": "bin_table",
+      "row_count": 227,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 35672,
+      "sha256": "acaf5cfa75ffcdad9af7906bcec2c4e8307d73aa506bc69926b4ae7e1d6e7f9f"
+    },
+    {
+      "table": "mall_items_super_value",
+      "file": "tables/mall_items_super_value.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8358,
+      "sha256": "9f20d28d5b35d8316a261ba93a7932bcd9e49289e01d1a0aaa37d29003b5b0a3"
+    },
+    {
+      "table": "mall_stuff_types",
+      "file": "tables/mall_stuff_types.json",
+      "source": "bin_table",
+      "row_count": 23,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1898,
+      "sha256": "2222eabff28ae1844e6535f75dd03ced2c44c682d8c182bc4944a4db6ffb328d"
+    },
+    {
+      "table": "mall_tab_show_table",
+      "file": "tables/mall_tab_show_table.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 727,
+      "sha256": "ea49d51ab1392a0888476a029eeec8aec4f08ac870fa64edb5343adff550803b"
+    }
+  ],
+  "failures": []
+}

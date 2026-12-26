@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"chef_base_data","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index113#26","row_count":1,"key_types":["int"],"columns":["endurance_fee","id"],"sha256":"f1015b72d30c399cc948fe062bd8d3697d6491db0ae1921a14c21b91c49e5b47","rows":[{"key":1,"key_type":"int","data":{"endurance_fee":1,"id":1}}]}

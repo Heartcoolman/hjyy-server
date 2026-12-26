@@ -1,0 +1,541 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:37+0800",
+  "exported_count": 44,
+  "failed_count": 0,
+  "total_rows": 1169,
+  "total_bytes": 267230,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "attr_en_name_consts",
+      "file": "tables/attr_en_name_consts.json",
+      "source": "bin_table",
+      "row_count": 133,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 16309,
+      "sha256": "742d5df2a11132af4cd918f37328f6325e14abb22bdf90e311cc770e18d796fa"
+    },
+    {
+      "table": "guild_activity",
+      "file": "tables/guild_activity.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3640,
+      "sha256": "5b246d39fc6520e506eba3d770f5faa758790a457c7caef2f8420a5851e54214"
+    },
+    {
+      "table": "guild_base",
+      "file": "tables/guild_base.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 55,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3214,
+      "sha256": "253d83e46db082297c002324b9b32365524be7a6b5eafc43d652ef1cff740c17"
+    },
+    {
+      "table": "guild_build_to_item",
+      "file": "tables/guild_build_to_item.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 956,
+      "sha256": "cd1e7fa768dcbc27ce2a405d485c5530ca67d2354b60bb8ff13e543b60baa334"
+    },
+    {
+      "table": "guild_dkp_pursue_factor",
+      "file": "tables/guild_dkp_pursue_factor.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1544,
+      "sha256": "c6041e44e424f9a316fd19807afd917dc787b4b61de16b780d282b0d88958292"
+    },
+    {
+      "table": "guild_donate_info",
+      "file": "tables/guild_donate_info.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1290,
+      "sha256": "01c7c74b2423ed310c14474373fd30ea3bf656ed872a3a9c2591ebf755c43b85"
+    },
+    {
+      "table": "guild_estate_data",
+      "file": "tables/guild_estate_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 848,
+      "sha256": "3408e81f6e1dc7a03eaa7d85d49b4b9b176cbaf2268a33243ef3ef98f190ef7e"
+    },
+    {
+      "table": "guild_estate_skill",
+      "file": "tables/guild_estate_skill.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3289,
+      "sha256": "591cd56c15c856a724931ca718825a700c1a3c64eddc4df50229d8f3219235f9"
+    },
+    {
+      "table": "guild_estate_unlock",
+      "file": "tables/guild_estate_unlock.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 29,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9820,
+      "sha256": "747a4c585f8bbe54955775f61576035b6ffe7b420e1c9b49725798f951b941c6"
+    },
+    {
+      "table": "guild_force_info",
+      "file": "tables/guild_force_info.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 637,
+      "sha256": "8b2ab234e79dd8554440a5021be3cc0cf0349d3b116d42ecfa8ca13b01fd3207"
+    },
+    {
+      "table": "guild_force_level",
+      "file": "tables/guild_force_level.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 928,
+      "sha256": "9520b1c75d90a61a95b809c9dc394eabf12799e27cdcb7822834c38f6b6a845d"
+    },
+    {
+      "table": "guild_huoyuedu",
+      "file": "tables/guild_huoyuedu.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1806,
+      "sha256": "878267715a11860651640c2e03052e7a275adb4d3619ca040c039fe2ad68225a"
+    },
+    {
+      "table": "guild_level",
+      "file": "tables/guild_level.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 36,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5697,
+      "sha256": "6a3d1f5a20eacab8d9fbfb3bf496d57d0adea2064b62c1d0d178c0c2d76ea224"
+    },
+    {
+      "table": "guild_new_skill_attr_upgrade",
+      "file": "tables/guild_new_skill_attr_upgrade.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6886,
+      "sha256": "eb8acb1e404e35a3c1b24cfc46b8a71a7e50531a07ac43063ceb5b3a57b930e7"
+    },
+    {
+      "table": "guild_new_skill_building_score_cost",
+      "file": "tables/guild_new_skill_building_score_cost.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7920,
+      "sha256": "8c867917a904575019882f4fafadc67027a9d4388cb8d5cde42adc16083915ef"
+    },
+    {
+      "table": "guild_new_skill_dkp_cost",
+      "file": "tables/guild_new_skill_dkp_cost.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8266,
+      "sha256": "d3181c6ee5607ef8017ff981b629cfee3a6401c7ec1b97d0debc8e726b162142"
+    },
+    {
+      "table": "guild_new_skill_gold_cost",
+      "file": "tables/guild_new_skill_gold_cost.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9071,
+      "sha256": "6aeff675d8b7048da2c928ed56022d373bd278f5fce2699d17e81a457d3e5514"
+    },
+    {
+      "table": "guild_op_permission",
+      "file": "tables/guild_op_permission.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 53,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13702,
+      "sha256": "b2db5853e79d609bf12e5d7d0712ff3fef60be6c2aad4ff4d798e5096f7ea70d"
+    },
+    {
+      "table": "guild_player_level",
+      "file": "tables/guild_player_level.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15015,
+      "sha256": "58f0d75dfb5166306b42ffc07c40b78a56430f82f522873131362b18632733d8"
+    },
+    {
+      "table": "guild_reward",
+      "file": "tables/guild_reward.json",
+      "source": "bin_table",
+      "row_count": 53,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6615,
+      "sha256": "5051b31022c1f117f5f5a9c54f65b52e5db8f5546d45317d072772f4767e665e"
+    },
+    {
+      "table": "guild_sit_chuangong_config",
+      "file": "tables/guild_sit_chuangong_config.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4239,
+      "sha256": "4dfc7785b34c9b4f20fb85f0c1959c09140b2b70ccfea80946aa9e920fc381fe"
+    },
+    {
+      "table": "guild_sit_cloth_school",
+      "file": "tables/guild_sit_cloth_school.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1065,
+      "sha256": "262482ee0e8266606528182345c4eeb62fd1c91c777a8e71a42e16749a3252fd"
+    },
+    {
+      "table": "guild_sit_config",
+      "file": "tables/guild_sit_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 75,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3956,
+      "sha256": "7d999475faf4a8a0f771ccf12ca1dd50eeb2d42bc8b913d4d626c2280f7261cf"
+    },
+    {
+      "table": "guild_sit_help_dunwu_action",
+      "file": "tables/guild_sit_help_dunwu_action.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1620,
+      "sha256": "3b29ac72d675f31a3b12637e99730889b98749d449c7fafe3bd80ad64b18b26c"
+    },
+    {
+      "table": "guild_sit_help_dunwu_effect",
+      "file": "tables/guild_sit_help_dunwu_effect.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 855,
+      "sha256": "19bfbae57306753835bd33aedb617f86f51f4f4e279d2c07345c6660eaea380e"
+    },
+    {
+      "table": "guild_sit_pass_ball_effect",
+      "file": "tables/guild_sit_pass_ball_effect.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 773,
+      "sha256": "d12e5bd89b08126342a60769d1b5d48344c3f3e7c001ca6c91845d00b746a7a6"
+    },
+    {
+      "table": "guild_sit_performance_config",
+      "file": "tables/guild_sit_performance_config.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1047,
+      "sha256": "fa1d68e201ae7de0f39c59ed95ed55d2581865b55c8d0b2eaf91fc3c36ee7c5c"
+    },
+    {
+      "table": "guild_sit_position",
+      "file": "tables/guild_sit_position.json",
+      "source": "bin_table",
+      "row_count": 300,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 44756,
+      "sha256": "4906fa460b9628e59760138a005604553d89ade03c0304d11465180b0355a6a3"
+    },
+    {
+      "table": "guild_sit_qte_position",
+      "file": "tables/guild_sit_qte_position.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 771,
+      "sha256": "235d3e19127e2c8fdcb291e42524516cae0dccc12b26ad380915ea58ed7596f6"
+    },
+    {
+      "table": "guild_skill_config",
+      "file": "tables/guild_skill_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 374,
+      "sha256": "6e14435f1f115e7436bc5b066ee9c968a18545725c548d54e43a24bc40fe0b9f"
+    },
+    {
+      "table": "guild_skill_cost",
+      "file": "tables/guild_skill_cost.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6664,
+      "sha256": "668ca15b123733ce828b12bd11110c16b4fc9cdb4b25bc134bb9d490a0a5aa48"
+    },
+    {
+      "table": "guild_skill_data",
+      "file": "tables/guild_skill_data.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7383,
+      "sha256": "34d9ecbde2d92137cb909c382c7d8671f55db8d3ed308f28212c3316169d50ab"
+    },
+    {
+      "table": "guild_special_skill",
+      "file": "tables/guild_special_skill.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 964,
+      "sha256": "a7307e460e89afd6e6701cfa04a5daa20014e0ac35e2a8e5e4d64d3df147c39c"
+    },
+    {
+      "table": "guild_task",
+      "file": "tables/guild_task.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3000,
+      "sha256": "cc87de09d689f31bfd63f9d8c99a969297684646602a106f864803af8cf2d60e"
+    },
+    {
+      "table": "guild_yanwu_level",
+      "file": "tables/guild_yanwu_level.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 657,
+      "sha256": "bd97b8befe7ae26354a97fa02d53350dc0b002608bcf27218417b0c425a5089f"
+    },
+    {
+      "table": "spaces.s10001.dynamic_airwall",
+      "file": "tables/spaces.s10001.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6756,
+      "sha256": "79e1716477253586364178b83ac907f42365a55ad9ced44184dbc6591d742b39"
+    },
+    {
+      "table": "spaces.s10001.interactAreaStuff",
+      "file": "tables/spaces.s10001.interactAreaStuff.json",
+      "source": "bin_table",
+      "row_count": 45,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 38154,
+      "sha256": "fbb0f3f05597dd4f5a8ab25c8e85058e6ef856bbece2a86353e8efeb01c0b4b5"
+    },
+    {
+      "table": "spaces.s10001.interactPointStuff",
+      "file": "tables/spaces.s10001.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3775,
+      "sha256": "b648f8d97127f8a6b6b896ca89df1f5166c49db06e340722f2496859699a1c74"
+    },
+    {
+      "table": "spaces.s10001.navipoint",
+      "file": "tables/spaces.s10001.navipoint.json",
+      "source": "bin_table",
+      "row_count": 38,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5958,
+      "sha256": "590e127e7b49cfaa636e4f40df0896a70c0a38b337cd9c58e852404803b374e2"
+    },
+    {
+      "table": "spaces.s10001.npc",
+      "file": "tables/spaces.s10001.npc.json",
+      "source": "bin_table",
+      "row_count": 44,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10797,
+      "sha256": "41cafe7effa7cd5a4dd5b1734739ec98e40337a12ea97ee80b047d2114901984"
+    },
+    {
+      "table": "spaces.s10001.overmap_point",
+      "file": "tables/spaces.s10001.overmap_point.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 684,
+      "sha256": "8abaede3d27c4091ecb91af43d083aae3ffa165a284fbd9f197b8fa1f5a5c1d4"
+    },
+    {
+      "table": "spaces.s10001.region",
+      "file": "tables/spaces.s10001.region.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1831,
+      "sha256": "6ed7cb4f9768f6bc02d2f1756a5f3f3c840e1e5382b0b7b6d99336b59d1088c7"
+    },
+    {
+      "table": "spaces.s10001.transportation_npc",
+      "file": "tables/spaces.s10001.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 572,
+      "sha256": "6c5a65d33b88a83f84195b0fea39345432c5eba9b19650a9777c9c6edef58daf"
+    },
+    {
+      "table": "spaces.s10001.trap",
+      "file": "tables/spaces.s10001.trap.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3126,
+      "sha256": "ae4cf33f7932959407c12b99fc0c91d966a8b5121e049b7ca89c0bcfc32a366e"
+    }
+  ],
+  "failures": []
+}

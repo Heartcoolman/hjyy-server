@@ -1,0 +1,253 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:36+0800",
+  "exported_count": 20,
+  "failed_count": 0,
+  "total_rows": 1461,
+  "total_bytes": 396896,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "day_play_reward",
+      "file": "tables/day_play_reward.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1166,
+      "sha256": "d6520085dfcb3f0ed9fa8cdec46ae977c78180676730403cc05acc94f2722bb5"
+    },
+    {
+      "table": "leader_ratio",
+      "file": "tables/leader_ratio.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1946,
+      "sha256": "13a58a862e905466e15dc2529770a1355796d21160f3d090c2bc5df4eda283f3"
+    },
+    {
+      "table": "login_reward",
+      "file": "tables/login_reward.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 328,
+      "sha256": "1b16a117b5d6e1612d2b580878673c239dbd05b0642ac8334ea53e9976f1fce8"
+    },
+    {
+      "table": "loop_ratio",
+      "file": "tables/loop_ratio.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6785,
+      "sha256": "7feff062babbf8cd7948eb4f35367d1f3197acda4f9a847c294cf153af2f5762"
+    },
+    {
+      "table": "loop_task",
+      "file": "tables/loop_task.json",
+      "source": "bin_table",
+      "row_count": 293,
+      "col_count": 53,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 115198,
+      "sha256": "788f9fbddbc4fc77b1dc309e2ffa0f0e93db3c31da18c66dedc6032daedf5b67"
+    },
+    {
+      "table": "loop_task_sequence",
+      "file": "tables/loop_task_sequence.json",
+      "source": "bin_table",
+      "row_count": 545,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 142712,
+      "sha256": "4304f56cb8f927142e6a4fe62be59bcf058edd5562b41c347be7d5f47cb79341"
+    },
+    {
+      "table": "menpai_wanfa_reward",
+      "file": "tables/menpai_wanfa_reward.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4034,
+      "sha256": "ded6ce1a92311db5f334d979d01c0f791869d0f532e95250cb28ac2f4ed30bc9"
+    },
+    {
+      "table": "play_index_tab2no",
+      "file": "tables/play_index_tab2no.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2775,
+      "sha256": "3fc82f11a31abe32a9eee22c022497b29f121b23fe3a83f40c864f99cdde5202"
+    },
+    {
+      "table": "play_index_task_reward",
+      "file": "tables/play_index_task_reward.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1696,
+      "sha256": "5fd3760d7fedc97144d60ca114b25e2a0ebc667496ce20efe001fd4252abf493"
+    },
+    {
+      "table": "play_index_to_score_refresh_time",
+      "file": "tables/play_index_to_score_refresh_time.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 732,
+      "sha256": "3cd38ab825230714c9633977181e7f13c951dd4b23282b5e1e8836a9a9f0eb1a"
+    },
+    {
+      "table": "play_special_open_rule",
+      "file": "tables/play_special_open_rule.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1666,
+      "sha256": "a7653e3086a2704ce8c3fbb8f03445bba3c2ea692b99f64fb2d2feae82f61478"
+    },
+    {
+      "table": "round_ratio",
+      "file": "tables/round_ratio.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 51,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6372,
+      "sha256": "9f60d8ff714aa2a2496c3530418a77bb5bdc98dbb78bbd8965e1573f5aba4a7c"
+    },
+    {
+      "table": "schedule_bubble",
+      "file": "tables/schedule_bubble.json",
+      "source": "bin_table",
+      "row_count": 38,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 20717,
+      "sha256": "22007faf503809f61ffbc51f156e4254f63b4eb3e9b42d60ab94b9b8df0e59e2"
+    },
+    {
+      "table": "schedule_tab_info",
+      "file": "tables/schedule_tab_info.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1274,
+      "sha256": "dcfafe994979baf014bb8e9e6fa55af56756e27bb41ed14a2cf5fb50f97a535f"
+    },
+    {
+      "table": "signin",
+      "file": "tables/signin.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1225,
+      "sha256": "c5d1445c1d25971f86a5a32b592efeb1bfb5493b34f74c3fddaac7a468bd0835"
+    },
+    {
+      "table": "signin_continue",
+      "file": "tables/signin_continue.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2053,
+      "sha256": "353c2e3b2798ebc391b8d94e2755ca4d1aec9f5f13daa42e43c18091839e18a9"
+    },
+    {
+      "table": "signin_reward",
+      "file": "tables/signin_reward.json",
+      "source": "bin_table",
+      "row_count": 366,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 49746,
+      "sha256": "62ebeccc51932aca63b1066d77d2c4ba9721cd4a58708756f1aac9cbd8912f1e"
+    },
+    {
+      "table": "signin_week",
+      "file": "tables/signin_week.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 823,
+      "sha256": "7af8fa768908741b3657a96f7ef70b8dfb5d020d643909076d8dac670cfd7f8f"
+    },
+    {
+      "table": "team_number_ratio",
+      "file": "tables/team_number_ratio.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1180,
+      "sha256": "0489fd641172f3b38ee97732946f584177b672162a563309ec78f104e57f8801"
+    },
+    {
+      "table": "time_play_index",
+      "file": "tables/time_play_index.json",
+      "source": "bin_table",
+      "row_count": 94,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34468,
+      "sha256": "16b2a5b639f4458160e17d273612b962b5c12118878d6ce311f438ef9512d455"
+    }
+  ],
+  "failures": []
+}

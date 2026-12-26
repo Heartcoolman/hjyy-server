@@ -1,0 +1,169 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:50+0800",
+  "exported_count": 13,
+  "failed_count": 0,
+  "total_rows": 16537,
+  "total_bytes": 4002487,
+  "elapsed_sec": 0.28,
+  "exported": [
+    {
+      "table": "zongpai_base_config",
+      "file": "tables/zongpai_base_config.json",
+      "source": "pyc_static:tagged",
+      "row_count": 20,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 6605,
+      "sha256": "680a8985da6de551b045269a2f17ec8a78ff7e6e0c1858d98e7eb1c0db1f9d18"
+    },
+    {
+      "table": "zongpai_buffs",
+      "file": "tables/zongpai_buffs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 277,
+      "col_count": 941,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 290866,
+      "sha256": "2c4e4fbe324d356777e7fadf177d17191fecec2f483042009673b38070577419"
+    },
+    {
+      "table": "zongpai_decipher_costs",
+      "file": "tables/zongpai_decipher_costs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 160,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 17313,
+      "sha256": "27452f78590497772f58a5efa18b3cd27ab880b4acfa4a8801bad6f000a16b65"
+    },
+    {
+      "table": "zongpai_hit_points",
+      "file": "tables/zongpai_hit_points.json",
+      "source": "pyc_static:tagged",
+      "row_count": 120,
+      "col_count": 103,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 81916,
+      "sha256": "dc55b67e2943dce87f83bd13f04a21458d60e851e0aa4465212602e84199873f"
+    },
+    {
+      "table": "zongpai_magic_fields",
+      "file": "tables/zongpai_magic_fields.json",
+      "source": "pyc_static:tagged",
+      "row_count": 28,
+      "col_count": 292,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 33111,
+      "sha256": "84a6611e2bb11cfb4951b5c5a785793ac0ff38525f7669bc0df89204a969d668"
+    },
+    {
+      "table": "zongpai_memory_plan",
+      "file": "tables/zongpai_memory_plan.json",
+      "source": "pyc_static:tagged",
+      "row_count": 2,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 589,
+      "sha256": "8f6e04c8713337e9207febb29d2a7b5d5f4654c5439d36d5cad2e681c955b38b"
+    },
+    {
+      "table": "zongpai_replace_buff",
+      "file": "tables/zongpai_replace_buff.json",
+      "source": "pyc_static:tagged",
+      "row_count": 11,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 1473,
+      "sha256": "e50f1ae5b7966fd8b08c3f5d71440c4547017aff3510679cca432c4c0c068875"
+    },
+    {
+      "table": "zongpai_replace_hp",
+      "file": "tables/zongpai_replace_hp.json",
+      "source": "pyc_static:tagged",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 445,
+      "sha256": "83ffe8f14d5519d8cad567944eb16b41ded2ed20f5274276eab5c9742933e7ce"
+    },
+    {
+      "table": "zongpai_replace_mf",
+      "file": "tables/zongpai_replace_mf.json",
+      "source": "pyc_static:tagged",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 644,
+      "sha256": "4d9970a86da22a4f9c706761e9a1d83f9a118feee7121461540392d7a47b54e9"
+    },
+    {
+      "table": "zongpai_replace_skills",
+      "file": "tables/zongpai_replace_skills.json",
+      "source": "pyc_static:tagged",
+      "row_count": 105,
+      "col_count": 161,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 191289,
+      "sha256": "c2ece88d69ca1652ab5c3019210db9d1a7edf723aeb9cb5fa3327a57cf2e3588"
+    },
+    {
+      "table": "zongpai_shenru_costs",
+      "file": "tables/zongpai_shenru_costs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 160,
+      "col_count": 3,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 14922,
+      "sha256": "efed816a7ed0939948a6bc1b90fee0e152e4e7298ca8cf07fa96fa8b37af6a1f"
+    },
+    {
+      "table": "zongpai_skill_dmg",
+      "file": "tables/zongpai_skill_dmg.json",
+      "source": "pyc_static:tagged",
+      "row_count": 800,
+      "col_count": 33,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 195534,
+      "sha256": "2c58118b37f801e27de3ae8462822b7266bc54a295df446f63892a4a33766d8a"
+    },
+    {
+      "table": "bingqiku_attr",
+      "file": "tables/bingqiku_attr.json",
+      "source": "pyc_static:tagged",
+      "row_count": 14850,
+      "col_count": 4,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 3167780,
+      "sha256": "b5fbc69d2f5bace23be486988185c259993d2a04915e2d25b5b3ad6569284617"
+    }
+  ],
+  "failures": []
+}

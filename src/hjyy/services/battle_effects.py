@@ -1,0 +1,265 @@
+"""Timed, exclusive and stacking effects used by the TW combat service."""
+import logging
+from typing import NamedTuple
+
+from hjyy.sync.battle import PUBLIC_COUNTERS
+from hjyy.sync.growth import STATS
+from .formula import evaluate
+from .tables import TableError, positive
+
+_LOG = logging.getLogger(__name__)
+_RATE_KEYS = ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'M_DMG_RATE_UP',
+              'P_DMG_RATE_UP', 'BEHEAL_RATE_UP', 'boss_dmg_re_rate',
+              'boss_dmg_increase_rate', 'rate_re_final_no_gp', 'REDUCE_GP_DAMAGE')
+_TS_BASE = 1561910400  # common/consts/buff_consts.TS_BASE
+# scene_info.entre_add_buff on the two reviewed maps. Both are hidden
+# (buff_service.is_show:200 compares show with buff_consts.BUFF_SHOW=1).
+_ENTRY = {31188, 30321}
+
+
+class Effect(NamedTuple):
+    row: object
+    start: float
+    scene: int
+    duration: float
+    stacks: int
+    source_guid: int | None = None
+
+
+def fields(effects, innate=()):
+    # battle_members/imp_common:7 and buff_item2:35,74,78 use tenths.
+    result = {}
+    for no, effect in effects.items():
+        row, start, duration, stacks = effect.row, effect.start, effect.duration, effect.stacks
+        if no in _ENTRY:
+            continue
+        level = row.get('level')
+        if type(level) is not int:
+            level = 1
+        data = dict(No=no, level=level, duration=round(duration * 10) if duration else 999999,
+                    start_ts=int((start - _TS_BASE) * 10))
+        if row.get('buff_level_coefficient'):
+            data['charge_level'] = stacks
+        result[str(no)] = data
+    rows = [*innate, *(effect.row for effect in effects.values())]
+    return {'oc_buffs': result, **{k: sum(int(row.get(k) or 0) for row in rows)
+                                  for k in PUBLIC_COUNTERS}}
+
+
+def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=(), source_guid=None,
+          zongpai_no=-1):
+    rows = tw.rows.get('buffs', {})
+    if zongpai_no > 0:
+        from .p9_zongpai import effect_row
+        row = effect_row(tw, 'buffs', no, zongpai_no, level=level)
+        if row:
+            no = row['No']
+    else:
+        row = rows.get(f'{no}_{level}')
+    if (row is None or row.get('No') != no
+            or row.get('level') not in (None, level)):
+        _LOG.warning('buff row unavailable: %s_%s', no, level)
+        return
+    if row.get('add_buff_must_when_battle') and not battle:
+        return
+    existing = [*innate, *(effect.row for effect in effects.values())]
+    if any(no in buff.get('immune_buff_no', ()) or
+           row.get('type') in buff.get('immune_buff_type', ())
+           and no not in buff.get('ignore_immune_buff_no', ()) for buff in existing):
+        return
+    if type(duration) not in (int, float) or isinstance(duration, bool) or duration <= 0:
+        rm_param = row.get('rm_param')
+        if (type(rm_param) in (int, float) and not isinstance(rm_param, bool)
+                and rm_param > 0):
+            duration = float(rm_param)
+        elif row.get('rm_cond') == 1 and rm_param is None:
+            duration = 5.0
+        else:
+            duration = 0.0
+    stacks = 1
+    if no in effects and row.get('buff_level_coefficient'):
+        stacks = min(effects[no].stacks + 1, len(row['buff_level_coefficient']))
+    for number, old in list(effects.items()):
+        if (row.get('group') and row['group'] == old.row.get('group')
+                or number in row.get('remove_buff_no', ())
+                or old.row.get('type') in row.get('remove_buff_type', ())):
+            del effects[number]
+    effects[no] = Effect(row, now, scene, duration, stacks, source_guid)
+
+
+def enter_scene(effects, tw, scene, now, *, dead):
+    """Build the hidden entry effects without projecting or persisting them."""
+    result = {no: fx for no, fx in effects.items() if no not in _ENTRY}
+    for no in tw.get('scene_info', scene).get('entre_add_buff', ()):
+        if no not in _ENTRY:
+            continue
+        row = tw.get('buffs', f'{no}_1')
+        if row.get('show') != 2 or not row.get('change_space_delete') or row.get('rm_cond') != 3:
+            raise TableError('buffs', no, reason='invalid_scene_effect')
+        if not dead or not row.get('die_delete', 1):
+            apply(result, tw, no, now, scene)
+    return result
+
+
+def active(effects, now, scene, *, battle, death=False, casting=False):
+    return {no: fx for no, fx in effects.items()
+            if not ((fx.duration and now >= fx.start + fx.duration)
+                    or fx.row.get('change_space_delete') and scene != fx.scene
+                    or death and fx.row.get('die_delete', 1)
+                    or casting and fx.row.get('rm_cond') in (7, 8)
+                    or not battle and fx.row.get('rm_cond') == 21)}
+
+
+def purge_control(effects):
+    """Remove removable control effects when a decontrol skill is cast."""
+    return {no: fx for no, fx in effects.items()
+            if not ((fx.row.get('control') or fx.row.get('fb_skill') or fx.row.get('fb_move'))
+                    and fx.row.get('No') not in _ENTRY)}
+
+
+def _number(value):
+    return value if (type(value) in (int, float) and not isinstance(value, bool)
+                     and value > 0) else 0
+
+
+def prune_shields(effects, shields, gp_shields):
+    for pool in (shields, gp_shields):
+        for no in pool.keys() - effects.keys():
+            del pool[no]
+
+
+def init_shields(effects, attrs, shields, gp_shields, spent_gp=()):
+    """Create remaining shield pools for newly active buffs and prune stale ones."""
+    prune_shields(effects, shields, gp_shields)
+    hp_max = _number(attrs.get('HP_MAX'))
+    for no, effect in effects.items():
+        row = effect.row
+        if no not in shields:
+            total = (_number(row.get('hp_shield'))
+                     + (_number(row.get('hp_per_shield'))
+                        + _number(row.get('self_hp_per_shield'))) * hp_max)
+            if total > 0:
+                shields[no] = total
+        if no not in gp_shields and (no, effect.start) not in spent_gp:
+            gp = _number(row.get('GP_shield'))
+            if gp > 0:
+                gp_shields[no] = gp
+
+
+def pending_shields(effects, shields, gp_shields, spent_gp=()):
+    """Whether effects contain shield pools that still need synchronization."""
+    if any(no not in effects for no in shields):
+        return True
+    if any(no not in effects for no in gp_shields):
+        return True
+    for no, effect in effects.items():
+        row = effect.row
+        if no not in shields and (_number(row.get('hp_shield'))
+                                  or _number(row.get('hp_per_shield'))
+                                  or _number(row.get('self_hp_per_shield'))):
+            return True
+        if (no not in gp_shields and (no, effect.start) not in spent_gp
+                and _number(row.get('GP_shield'))):
+            return True
+    return False
+
+
+def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True):
+    """Absorb damage with HP shields, break depleted buffs, return overflow."""
+    remaining = amount if amount and amount > 0 else 0
+    broken = []
+    if remaining <= 0:
+        return remaining, broken
+    for no in list(shields):
+        if remaining <= 0:
+            break
+        if no not in effects:
+            del shields[no]
+            continue
+        value = shields.get(no, 0)
+        if value <= 0:
+            del shields[no]
+            continue
+        if remaining < value:
+            shields[no] = value - remaining
+            remaining = 0
+            break
+        remaining -= value
+        del shields[no]
+        effect = effects.pop(no, None)
+        broken.append(no)
+        if effect is None:
+            continue
+        row = effect.row
+        ids = row.get('shield_break_buff_id') or ()
+        if type(ids) not in (tuple, list):
+            ids = (ids,)
+        times = row.get('shield_break_buff_time') or ()
+        if type(times) not in (tuple, list):
+            times = (times,)
+        for index, number in enumerate(ids):
+            if not positive(number):
+                continue
+            duration = times[index] if index < len(times) else None
+            apply(effects, tw, number, now, scene, duration=duration, battle=battle)
+    return remaining, broken
+
+
+def has(effects, key):
+    return any(effect.row.get(key) for effect in effects.values())
+
+
+def modifier(effects, key):
+    value = 0
+    for effect in effects.values():
+        row = effect.row
+        if key in row.get('buff_level_coefficient_name', ()):
+            column = row['buff_level_coefficient_name'].index(key)
+            value += row['buff_level_coefficient'][effect.stacks - 1][column]
+        else:
+            value += row.get(key) or 0
+    return value
+
+
+def adjust(attrs, effects, *, player_tw=None):
+    if not effects:
+        return attrs
+    result = dict(attrs)
+    for key, rates in (
+            ('M_DEF', ('M_DEF_RATE',)), ('P_DEF', ('P_DEF_RATE',)),
+            ('P_ATK_MIN', ('P_ATK_RATE', 'P_ATK_MIN_RATE')),
+            ('P_ATK_MAX', ('P_ATK_RATE', 'P_ATK_MAX_RATE')),
+            ('M_ATK_MIN', ('M_ATK_RATE', 'M_ATK_MIN_RATE')),
+            ('M_ATK_MAX', ('M_ATK_RATE', 'M_ATK_MAX_RATE'))):
+        rate = sum(modifier(effects, name) for name in rates)
+        result[key] = result.get(key, 0) * max(0.0, 1 + rate)
+    for key in _RATE_KEYS:
+        result[key] = attrs.get(key, 0) + modifier(effects, key)
+    for key in STATS:
+        if key in ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'RATE_UP_FINAL'):
+            continue
+        bonus = modifier(effects, key)
+        if bonus:
+            result[key] = result.get(key, 0) + bonus
+    base, bonus = attrs.get('RATE_UP_FINAL', 0), modifier(effects, 'RATE_UP_FINAL')
+    if player_tw is not None and bonus:
+        # The saved growth projection already accounts for school and gear.
+        # Reuse the player cap without applying it to monster templates.
+        result.update(evaluate(player_tw, 'player', ('RATE_UP_FINAL',), {
+            'STEADY_RATE_UP_FINAL': base, 'BUFF_RATE_UP_FINAL': bonus,
+        }))
+    else:
+        result['RATE_UP_FINAL'] = base + bonus
+    return result
+
+
+def against(tw, attrs, effects, template):
+    result = adjust(attrs, effects, player_tw=tw)
+    if template.get('base_type') != 'BOSS':
+        return result
+    # skill[324_1].des_show: each 破敌 layer adds the greater of 8% water
+    # attack and 10% healing to magic attack against bosses only.
+    power = max(attrs.get('PRO_ATK_E', 0) * .08, attrs.get('PRO_ATK_F', 0) * .10)
+    bonus = power * modifier(effects, 'YM_MATK')
+    return dict(result, RATE_UP_CRI=result['RATE_UP_CRI'] + modifier(effects, 'BOSS_RATE_UP_CRI'),
+                M_ATK_MIN=result['M_ATK_MIN'] + bonus, M_ATK_MAX=result['M_ATK_MAX'] + bonus)

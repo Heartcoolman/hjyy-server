@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS p11_teams(
+    tid BLOB PRIMARY KEY, name TEXT UNIQUE NOT NULL, leader BLOB NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS p11_arena_members(
+    pid BLOB PRIMARY KEY, tid BLOB NOT NULL REFERENCES p11_teams(tid) ON DELETE CASCADE,
+    nickname TEXT NOT NULL, school INTEGER NOT NULL, level INTEGER NOT NULL,
+    body_type INTEGER NOT NULL, hostnum INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS p11_arena_members_team ON p11_arena_members(tid);

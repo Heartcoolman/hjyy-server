@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T04:32:55+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1,
+  "total_bytes": 362,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "juexue_enhance_items",
+      "file": "tables/juexue_enhance_items.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 362,
+      "sha256": "4849200bbeeb7cb3dc41045dd0dd2ec4423484fb9e92b8063fc60bcdfadb564a"
+    }
+  ],
+  "failures": []
+}

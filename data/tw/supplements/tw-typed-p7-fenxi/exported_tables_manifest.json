@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T13:01:47+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 421,
+  "total_bytes": 55439,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "fenxi_chapter_unlock_system",
+      "file": "tables/fenxi_chapter_unlock_system.json",
+      "source": "bin_table",
+      "row_count": 44,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16509,
+      "sha256": "aa6b13cc85a90912a113d2949e8b9cd36b980cfbabae04cb3d0bc446c47e67ac"
+    },
+    {
+      "table": "fenxi_config",
+      "file": "tables/fenxi_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 499,
+      "sha256": "5685c131c57d3920d4d5649d499a36f8e8ff835dcbffd5eb08ed117e8a6a3f00"
+    },
+    {
+      "table": "fenxi_role_play_order",
+      "file": "tables/fenxi_role_play_order.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2638,
+      "sha256": "2ff2d32fc91b2bab952fb051d734c1ed8ae2edcccc15b60fa3748d72a6aa7369"
+    },
+    {
+      "table": "fenxi_tasks",
+      "file": "tables/fenxi_tasks.json",
+      "source": "bin_table",
+      "row_count": 370,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 35793,
+      "sha256": "dda1af070f9231595efda6769d20e5fcefbf38b2dd94466802b1c3b5fb10b172"
+    }
+  ],
+  "failures": []
+}

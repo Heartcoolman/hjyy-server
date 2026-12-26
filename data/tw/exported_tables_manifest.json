@@ -1,0 +1,883 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T20:23:02+0800",
+  "exported_count": 73,
+  "failed_count": 0,
+  "total_rows": 162163,
+  "total_bytes": 87184658,
+  "elapsed_sec": 3.68,
+  "exported": [
+    {
+      "table": "scene_info",
+      "file": "tables/scene_info.json",
+      "source": "bin_table",
+      "row_count": 1182,
+      "col_count": 299,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1065697,
+      "sha256": "da8f0c5f2cf62642a2c0fec3afe09538a88052eec854891ad75b1a0f956047b9"
+    },
+    {
+      "table": "map",
+      "file": "tables/map.json",
+      "source": "bin_table",
+      "row_count": 92,
+      "col_count": 33,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 28585,
+      "sha256": "90c066beae65d98d31b3d989fc492f3e0074f3399b7af6a2b315f697aba73206"
+    },
+    {
+      "table": "scene_teleport_list",
+      "file": "tables/scene_teleport_list.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 511,
+      "sha256": "e516782c3decbc813c9648478fad9aaf5c81d0540a2a53baaf02729b45d12448"
+    },
+    {
+      "table": "teleport_info",
+      "file": "tables/teleport_info.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 950,
+      "sha256": "cc0701a8b1620fc4b2fdb8c5b94edc10f625d72518dad465fc4ce41884acf93d"
+    },
+    {
+      "table": "map_location_infos",
+      "file": "tables/map_location_infos.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 656,
+      "sha256": "980191dfe964866eb8d8e77b04d6330f504ea9cd843dd46a078452df9e750246"
+    },
+    {
+      "table": "map_no_to_world_space",
+      "file": "tables/map_no_to_world_space.json",
+      "source": "bin_table",
+      "row_count": 41,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2715,
+      "sha256": "d3e90fcd510c848939d3eea91c891c40a5f0b0e016eeceefd28ea545fd39e7d0"
+    },
+    {
+      "table": "spaces.s74.npc",
+      "file": "tables/spaces.s74.npc.json",
+      "source": "bin_table",
+      "row_count": 88,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16575,
+      "sha256": "d8be0391c7d027648aa580cf15d7c1cafaf1394e5e156ebf4a222188db0f827f"
+    },
+    {
+      "table": "spaces.s74.monster",
+      "file": "tables/spaces.s74.monster.json",
+      "source": "pyc_static:tagged",
+      "row_count": 0,
+      "col_count": 29,
+      "key_types": [],
+      "bytes": 786,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "table": "spaces.s74.trap",
+      "file": "tables/spaces.s74.trap.json",
+      "source": "bin_table",
+      "row_count": 29,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6672,
+      "sha256": "0db95e0a9039aba6c13def63831f596bbd006476a28888a088025c48ba9492f2"
+    },
+    {
+      "table": "spaces.s74.region",
+      "file": "tables/spaces.s74.region.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1522,
+      "sha256": "a419274a680ee0b615408cf89fe0e2748f74e3e27096c09c329e6b20420d0a1b"
+    },
+    {
+      "table": "spaces.s74.navipoint",
+      "file": "tables/spaces.s74.navipoint.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9882,
+      "sha256": "68fd2e354db8e7a006b96dde273cf6c51f053db474bfb47fb448e55a75683671"
+    },
+    {
+      "table": "spaces.s74.event",
+      "file": "tables/spaces.s74.event.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2268,
+      "sha256": "8f4c6837c6c282821008f683811cfd6c68553b2c4d1e4a8c8b6f20c294ada04e"
+    },
+    {
+      "table": "spaces.s74.dialog",
+      "file": "tables/spaces.s74.dialog.json",
+      "source": "pyc_static:tagged",
+      "row_count": 0,
+      "col_count": 32,
+      "key_types": [],
+      "bytes": 678,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "table": "spaces.s2104.npc",
+      "file": "tables/spaces.s2104.npc.json",
+      "source": "bin_table",
+      "row_count": 128,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 26616,
+      "sha256": "6d3f57029592428ed7ec92fd275643190c153364305824720b73c18717d1e6bf"
+    },
+    {
+      "table": "spaces.s2104.monster",
+      "file": "tables/spaces.s2104.monster.json",
+      "source": "bin_table",
+      "row_count": 63,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11616,
+      "sha256": "c55c3aabbf1c1041f3b8bd4405b1b690bba91bf9e6e74a51aa3bc66b516a667b"
+    },
+    {
+      "table": "spaces.s2104.trap",
+      "file": "tables/spaces.s2104.trap.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6273,
+      "sha256": "50379e90ecde822d3990d9e5450adc3a3c7dc2de61e5dc2c72a073a149291a3a"
+    },
+    {
+      "table": "spaces.s2104.region",
+      "file": "tables/spaces.s2104.region.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3998,
+      "sha256": "46fe060f73b5799addc3ce8a08d463a605ba030300b534346215cff20b79d4fa"
+    },
+    {
+      "table": "spaces.s2104.navipoint",
+      "file": "tables/spaces.s2104.navipoint.json",
+      "source": "bin_table",
+      "row_count": 752,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 119082,
+      "sha256": "23e336dc3783043d38e77868220f38dcbfe9a8a56d77e71e4472d44b4ac9c275"
+    },
+    {
+      "table": "spaces.s2104.event",
+      "file": "tables/spaces.s2104.event.json",
+      "source": "bin_table",
+      "row_count": 78,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12996,
+      "sha256": "4d9f5848b310cc5741957cacf0a5f41bfbc58c5f0fe165a8d9056cb8170d0982"
+    },
+    {
+      "table": "spaces.s5.npc",
+      "file": "tables/spaces.s5.npc.json",
+      "source": "bin_table",
+      "row_count": 2093,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 429885,
+      "sha256": "4efc835fba4f44e7877fe3f3204e6657a298346931967024a2708f142c232cf6"
+    },
+    {
+      "table": "spaces.s7.npc",
+      "file": "tables/spaces.s7.npc.json",
+      "source": "bin_table",
+      "row_count": 1980,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 418700,
+      "sha256": "bf6db48ebe008f3d3b2f6fc52417c4866f24bf9a2ede41d211786d8a5464b00f"
+    },
+    {
+      "table": "spaces.s11.npc",
+      "file": "tables/spaces.s11.npc.json",
+      "source": "bin_table",
+      "row_count": 354,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 71990,
+      "sha256": "b790084495e8cd049d4a562420ec1774774d368f9baa733dd3a1eea83b39fb5e"
+    },
+    {
+      "table": "spaces.s2001.npc",
+      "file": "tables/spaces.s2001.npc.json",
+      "source": "pyc_static:tagged",
+      "row_count": 0,
+      "col_count": 20,
+      "key_types": [],
+      "bytes": 637,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "table": "school_show",
+      "file": "tables/school_show.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6940,
+      "sha256": "1919c536acd79009b8062ea3e8a5af82194bba1f0563ccef4ccb90aff11d0490"
+    },
+    {
+      "table": "player_exp_level",
+      "file": "tables/player_exp_level.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 63376,
+      "sha256": "ca00f5b554cc4f9421a764f7e13d2abdcfd1f73dc63557a83443c2052f6719f8"
+    },
+    {
+      "table": "chat_channel_params",
+      "file": "tables/chat_channel_params.json",
+      "source": "bin_table",
+      "row_count": 44,
+      "col_count": 29,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 17773,
+      "sha256": "d56704b100ff952ec6f89a956fb16c570c4f6f6bd6e7d10c4ed2e4ed57a9478c"
+    },
+    {
+      "table": "chat_config_table",
+      "file": "tables/chat_config_table.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 697,
+      "sha256": "21c26aec528d61d1d9953c24f018e31e903fdce2cefd19aee901fa04d71e90e8"
+    },
+    {
+      "table": "bag_rule",
+      "file": "tables/bag_rule.json",
+      "source": "pyc_static:columns_index_table",
+      "row_count": 4,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1040,
+      "sha256": "8f977b6922fea92ffcc2cc226e33f122f6db1d43457b7a8c980d3fe06a5ccdbe"
+    },
+    {
+      "table": "stuff_conf_expand",
+      "file": "tables/stuff_conf_expand.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 23263,
+      "sha256": "0344bd7c6bed3cb309acdc89a1356eef6fa5082705209c04ecd3e960ae429150"
+    },
+    {
+      "table": "stuff_items",
+      "file": "tables/stuff_items.json",
+      "source": "bin_table",
+      "row_count": 29427,
+      "col_count": 423,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16465289,
+      "sha256": "3843ac51c5fbb6254540f1a22e75fe7749d575db8f81fd23fa9ce03b4244ea10"
+    },
+    {
+      "table": "toy_items",
+      "file": "tables/toy_items.json",
+      "source": "bin_table",
+      "row_count": 984,
+      "col_count": 66,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 637835,
+      "sha256": "1947bca273988b246b9347bc6a5e03b024c4e4d2c6cea33741cd76cb069cff8c"
+    },
+    {
+      "table": "task_stuffs",
+      "file": "tables/task_stuffs.json",
+      "source": "bin_table",
+      "row_count": 319,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 74737,
+      "sha256": "34d0e56784640f8708638d8f1c22e5f852677f6be869b931fad17624fb2dd782"
+    },
+    {
+      "table": "equips",
+      "file": "tables/equips.json",
+      "source": "bin_table",
+      "row_count": 8688,
+      "col_count": 199,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12925140,
+      "sha256": "b5297efbfeca75e7003d1609b5b32dc0ff804a5ca0876ae31021928070bcfe91"
+    },
+    {
+      "table": "equip_type_name",
+      "file": "tables/equip_type_name.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1863,
+      "sha256": "47589271034123bf319b3c5aad4f51a71f30d5f87d229fcd49df93668f1f7baf"
+    },
+    {
+      "table": "equip_repair_cost",
+      "file": "tables/equip_repair_cost.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12446,
+      "sha256": "d9ab048ba9d0af48cc7994c676ebe042eb2c8a70ed7edb7e1bf991c6b43cca29"
+    },
+    {
+      "table": "equip_views",
+      "file": "tables/equip_views.json",
+      "source": "bin_table",
+      "row_count": 3306,
+      "col_count": 139,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3087186,
+      "sha256": "8945bab95747342d5e8cc88c1d8856d12795e4b609013afdf00ecce70e2e29ae"
+    },
+    {
+      "table": "equip_view_suits",
+      "file": "tables/equip_view_suits.json",
+      "source": "bin_table",
+      "row_count": 543,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 145223,
+      "sha256": "8c0a3bdad274bcb1913bc90464e3e9fcb6495322c35c057c2f81282effe8e3e5"
+    },
+    {
+      "table": "equip_view_to_items",
+      "file": "tables/equip_view_to_items.json",
+      "source": "bin_table",
+      "row_count": 3327,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 300338,
+      "sha256": "d42f9e9b1d0a37ff0b9ece20ed36aa8d3594b361a2d54a8601c1fc0c4308ca7d"
+    },
+    {
+      "table": "cloth_classify",
+      "file": "tables/cloth_classify.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3651,
+      "sha256": "2b885c33cba5c41b1aaa0b67cfd104e238cc6194aba43d882b60bcd075de5e47"
+    },
+    {
+      "table": "cloth3_color",
+      "file": "tables/cloth3_color.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1199,
+      "sha256": "ce6f30d22a24b143bcdf1e1e1887b557c02d3e24d4a7523b972fdcac7b3e3128"
+    },
+    {
+      "table": "cloakroom_hair_dyeing",
+      "file": "tables/cloakroom_hair_dyeing.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 821,
+      "sha256": "dfc9f83eed24422e066ccad541d75d14fd1ff20ff35af611b92657dd57beec11"
+    },
+    {
+      "table": "mount_stuffs",
+      "file": "tables/mount_stuffs.json",
+      "source": "bin_table",
+      "row_count": 124,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10980,
+      "sha256": "f16c666ff5836dfca50bfd7304a6383708c456f1a4ee17a69404900753a935e8"
+    },
+    {
+      "table": "npcs",
+      "file": "tables/npcs.json",
+      "source": "bin_table",
+      "row_count": 22184,
+      "col_count": 301,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6445273,
+      "sha256": "b918b6b070b1758b4a14aa6d5b11935206d6dfbf46af6ef3dc14c7df950ae4bf"
+    },
+    {
+      "table": "npcs_show",
+      "file": "tables/npcs_show.json",
+      "source": "bin_table",
+      "row_count": 20881,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4560311,
+      "sha256": "f1c4db95fc22b1baf39925fb9edaac3b460633c367fcf1013eef089836968b47"
+    },
+    {
+      "table": "npcs_fight_template",
+      "file": "tables/npcs_fight_template.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 89,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 38349,
+      "sha256": "552c35be99f2f226f36c9c1dfe498bd1698c3279f1c7cb1298068bbe3a24f278"
+    },
+    {
+      "table": "npcs_fight_faction",
+      "file": "tables/npcs_fight_faction.json",
+      "source": "bin_table",
+      "row_count": 38,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4036,
+      "sha256": "74f0901d5c56e5b3acfa026cde0bc76d871bbac37c8c9921e55a0ec4f838d418"
+    },
+    {
+      "table": "monsters",
+      "file": "tables/monsters.json",
+      "source": "bin_table",
+      "row_count": 2895,
+      "col_count": 227,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4632934,
+      "sha256": "87cd3ce919a9588d4eb63ef2b25e9819d4c404b51bed1b5fa62e1d2207117c7a"
+    },
+    {
+      "table": "monsters_show",
+      "file": "tables/monsters_show.json",
+      "source": "bin_table",
+      "row_count": 2891,
+      "col_count": 52,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 477422,
+      "sha256": "9a2679bb847b7434d148122b2be10299edb7dc87987fc4b6c85383cf6a62fe39"
+    },
+    {
+      "table": "proto_monsters",
+      "file": "tables/proto_monsters.json",
+      "source": "bin_table",
+      "row_count": 488,
+      "col_count": 72,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 572930,
+      "sha256": "33ea725ae0bd299a77a71f95bfe9ce8d212d9b6889c0642f2a5ecda38bc51ec1"
+    },
+    {
+      "table": "monster_attrs",
+      "file": "tables/monster_attrs.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 68,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 211431,
+      "sha256": "4697f5501413a9e9cdbb00a1958f16f94fff6d9cd30fddbb43f0a9e979a7a588"
+    },
+    {
+      "table": "skill",
+      "file": "tables/skill.json",
+      "source": "bin_table",
+      "row_count": 2790,
+      "col_count": 278,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2235166,
+      "sha256": "f5457b775891ab584f8301dfbbf7fba4a65c338aced7de8e98bc5abc55ba43ca"
+    },
+    {
+      "table": "skill_all",
+      "file": "tables/skill_all.json",
+      "source": "bin_table",
+      "row_count": 2790,
+      "col_count": 278,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2235169,
+      "sha256": "f5457b775891ab584f8301dfbbf7fba4a65c338aced7de8e98bc5abc55ba43ca"
+    },
+    {
+      "table": "avatar_skill_base",
+      "file": "tables/avatar_skill_base.json",
+      "source": "bin_table",
+      "row_count": 652,
+      "col_count": 187,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 661782,
+      "sha256": "48d0519c96d4fd4e7b1952f6a96e2878b107753ca43338176b2f09845efe7111"
+    },
+    {
+      "table": "skill_panel",
+      "file": "tables/skill_panel.json",
+      "source": "pyc_static:tagged",
+      "row_count": 151,
+      "col_count": 8,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 28693,
+      "sha256": "8ebdd90ea2739c75502dc32ad1357159af92227e13d18c5fa7331b4d4f3d235e"
+    },
+    {
+      "table": "operation_config",
+      "file": "tables/operation_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 535,
+      "sha256": "031568f8cf2fb694730b509d01c343e0367a76868ae25b93fa41292cc6395e30"
+    },
+    {
+      "table": "buffs",
+      "file": "tables/buffs.json",
+      "source": "bin_table",
+      "row_count": 22273,
+      "col_count": 845,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 15024034,
+      "sha256": "ede95ad486f72f0585eee0423896497de55e07f5390e1a58fbb8f76431029138"
+    },
+    {
+      "table": "buff_setting",
+      "file": "tables/buff_setting.json",
+      "source": "bin_table",
+      "row_count": 278,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 20071,
+      "sha256": "a58011900a9241c4d3d854e6f27b3691aa7d7256f8dff7d090f8068ba4353a63"
+    },
+    {
+      "table": "buff_interact",
+      "file": "tables/buff_interact.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2083,
+      "sha256": "f3c947ca177c86f8dd6fbe92a2a27c7a618d1ad3223307f09c1624600d0eb7b8"
+    },
+    {
+      "table": "jump_operation",
+      "file": "tables/jump_operation.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3619,
+      "sha256": "c855b93aae26166a3247eb1716a3fcc1b85cacd26181ded0aee6b86a1a3775f3"
+    },
+    {
+      "table": "jump_cost",
+      "file": "tables/jump_cost.json",
+      "source": "bin_table",
+      "row_count": 172,
+      "col_count": 85,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 142406,
+      "sha256": "a1062cf4f5a6018a90d84f670ba63226ff3959ecd3c5321132eda504746fe4c8"
+    },
+    {
+      "table": "jump_cues",
+      "file": "tables/jump_cues.json",
+      "source": "pyc_static:tagged",
+      "row_count": 50,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 4841,
+      "sha256": "fba17d99f6fa50bb1d54c560f5346a703f2b6fdbe04cf6f0c38582be6bd98323"
+    },
+    {
+      "table": "tasks",
+      "file": "tables/tasks.json",
+      "source": "bin_table",
+      "row_count": 17346,
+      "col_count": 408,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11595575,
+      "sha256": "54bef21d0c47f499fdf74ccc5918492a6da561680ee2a6b18bfbbd8fcac4ad42"
+    },
+    {
+      "table": "branch_task_data",
+      "file": "tables/branch_task_data.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2319,
+      "sha256": "73d32f62ecd2db642fe81fbeaedbadedd30f189fbc067567480a794ed5ed5ddd"
+    },
+    {
+      "table": "chapter_task_end_no",
+      "file": "tables/chapter_task_end_no.json",
+      "source": "bin_table",
+      "row_count": 69,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11761,
+      "sha256": "de629f8ef5682d9368b2f666bba01f0741da96f6b70b20ce7b1e9be9068c9643"
+    },
+    {
+      "table": "task_create_npcs",
+      "file": "tables/task_create_npcs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 741,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 57576,
+      "sha256": "7703b9a166f688745a6d3c1fab653032d6be168160cbbe42d2cd3879072302b6"
+    },
+    {
+      "table": "npc_talk_event",
+      "file": "tables/npc_talk_event.json",
+      "source": "bin_table",
+      "row_count": 31,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2913,
+      "sha256": "97d7cf7c2ac99ff1771406291db373382b936ab9329ddf7a314c70f8366cb953"
+    },
+    {
+      "table": "task_to_end_id",
+      "file": "tables/task_to_end_id.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2962,
+      "sha256": "04a753888248dc396aa6a39794a0ad78e107796aa2d572f188f1e17e0a05d421"
+    },
+    {
+      "table": "task_end_info",
+      "file": "tables/task_end_info.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7175,
+      "sha256": "e1af3751e1f0e964c83b2682edfd3924a76b1ebe740c20b2464f3db6ace36c39"
+    },
+    {
+      "table": "npcshop_items",
+      "file": "tables/npcshop_items.json",
+      "source": "bin_table",
+      "row_count": 8398,
+      "col_count": 83,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1644025,
+      "sha256": "af099ae2dc98125a7f4f8506527220015e3e8d30983c8461e2b62ea5bf253dac"
+    },
+    {
+      "table": "wealth_token_definition",
+      "file": "tables/wealth_token_definition.json",
+      "source": "bin_table",
+      "row_count": 1747,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 300723,
+      "sha256": "24ae7131c2a9ecaf81d51afed469568347eda0f2edb7ea5bac0e1e5ce0f076fe"
+    },
+    {
+      "table": "tlshop_items",
+      "file": "tables/tlshop_items.json",
+      "source": "bin_table",
+      "row_count": 765,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 229098,
+      "sha256": "628f5c7ca90cec0d1c7bdb6500550106546b14551f8fc01701d78da70023cfbc"
+    },
+    {
+      "table": "zongmen_npc_shop_items",
+      "file": "tables/zongmen_npc_shop_items.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6749,
+      "sha256": "5b1c193b3f8066776ff159978960ed7a50b5ea193c9770fcb8158ea456656ac5"
+    },
+    {
+      "table": "daibi_exchange_list",
+      "file": "tables/daibi_exchange_list.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3610,
+      "sha256": "1d16df6669de86d324dc9f6954f37e4a027e063f72c427f3f4f971e42b2ffa59"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"new_identity_init_skill","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index56#0","row_count":1,"key_types":["int"],"columns":["init_id_skill","business"],"sha256":"04b79b529da090dd5de3a7fad2d7b27f285dc9524d581d21750e1734717a4be9","rows":[{"key":1,"key_type":"int","data":{"init_id_skill":{"$tuple":[1,5]},"business":1}}]}

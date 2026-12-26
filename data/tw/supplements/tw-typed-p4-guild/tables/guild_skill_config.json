@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"guild_skill_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index182#108","row_count":1,"key_types":["int"],"columns":["price_type","price","id","cd"],"sha256":"6e14435f1f115e7436bc5b066ee9c968a18545725c548d54e43a24bc40fe0b9f","rows":[{"key":1,"key_type":"int","data":{"price_type":3,"price":1000000,"id":1,"cd":7}}]}

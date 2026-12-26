@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T14:54:51+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 6922,
+  "total_bytes": 2435911,
+  "elapsed_sec": 0.09,
+  "exported": [
+    {
+      "table": "goto_btn_config",
+      "file": "tables/goto_btn_config.json",
+      "source": "bin_table",
+      "row_count": 6922,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2435911,
+      "sha256": "4cd083af70c4869de075ac778ffc75d57649b390e4a003ea2d66cb91543abf68"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"longshouyu_npc_shop_misc","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index100#60","row_count":1,"key_types":["int"],"columns":["open_level","No"],"sha256":"2f2c2d1ec95526edaa5d9ac6d596c87880aba8874a51c967f1e0a8ada5517cc0","rows":[{"key":1,"key_type":"int","data":{"open_level":109,"No":1}}]}

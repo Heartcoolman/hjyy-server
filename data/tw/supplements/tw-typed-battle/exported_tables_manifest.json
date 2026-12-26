@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T22:44:42+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 2184,
+  "total_bytes": 1477588,
+  "elapsed_sec": 0.08,
+  "exported": [
+    {
+      "table": "battle_params",
+      "file": "tables/battle_params.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 60630,
+      "sha256": "d475334cd7946d5c34abecac68648ca26502bb01b6c7e26a9c6cf1c480853eff"
+    },
+    {
+      "table": "magic_fields",
+      "file": "tables/magic_fields.json",
+      "source": "bin_table",
+      "row_count": 1984,
+      "col_count": 296,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1416958,
+      "sha256": "32796555b6bb1e30d4eb533e1b18202ccca0760ce14d3c8cbbf83d9e99b51c9e"
+    }
+  ],
+  "failures": []
+}

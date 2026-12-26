@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"juexue_enhance_items","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index179#50","row_count":1,"key_types":["int"],"columns":["num","id","name"],"sha256":"4849200bbeeb7cb3dc41045dd0dd2ec4423484fb9e92b8063fc60bcdfadb564a","rows":[{"key":324001,"key_type":"int","data":{"num":10,"id":324001,"name":"心得丹"}}]}

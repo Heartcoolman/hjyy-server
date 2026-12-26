@@ -1,0 +1,18 @@
+{
+  "common.proto": {
+    "sha256": "ae55e38daf809ddf39fac1f7d7ce1fd2de2241bf9ff0e906971dfb25b1a7f74f",
+    "empty_bytes_defaults": 7
+  },
+  "server_common.proto": {
+    "sha256": "85133d568eb4fed71ef93a011399a7f729d72594901a6b9c888f762bfcb97ead",
+    "empty_bytes_defaults": 8
+  },
+  "gate_game.proto": {
+    "sha256": "8f89d9ced79f37bc7a39d5724bf79420201563bbf565ff4736a7f9199315c1ff",
+    "empty_bytes_defaults": 2
+  },
+  "client_gate.proto": {
+    "sha256": "3b7d4fab16f39084cf0a9dbe1373ebbb4c0c3d601d41f6b18a2610faa5278f77",
+    "empty_bytes_defaults": 0
+  }
+}

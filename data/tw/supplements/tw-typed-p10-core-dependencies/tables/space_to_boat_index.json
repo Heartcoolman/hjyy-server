@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"space_to_boat_index","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index144#2","row_count":1,"key_types":["int"],"columns":["instance_id","boat_id"],"sha256":"591466d5d79b81b0929f6fb82fa9ec35d1cf90a9b01c513c5fca7952555865fb","rows":[{"key":34,"key_type":"int","data":{"instance_id":34,"boat_id":1}}]}

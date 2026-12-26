@@ -1,0 +1,15 @@
+{
+  "build": "63.1.1.79",
+  "schools": [
+    {"school": 1, "bodytype": [1, 0], "model_id_login": [1500, 1506]},
+    {"school": 2, "bodytype": [1, 3], "model_id_login": [1501, 1505]},
+    {"school": 3, "bodytype": [0, 2], "model_id_login": [1502, 1510]},
+    {"school": 4, "bodytype": [1, 3], "model_id_login": [1503, 1509]},
+    {"school": 5, "bodytype": [1, 0], "model_id_login": [1507, 1504]},
+    {"school": 6, "bodytype": [2, 0], "model_id_login": [1508, 1513]},
+    {"school": 7, "bodytype": [2, 1], "model_id_login": [1511, 1512]},
+    {"school": 8, "bodytype": [0, 1], "model_id_login": [1514, 1515]},
+    {"school": 9, "bodytype": [0, 3], "model_id_login": [1518, 1519]},
+    {"school": 10, "bodytype": [1, 0, 2, 3], "model_id_login": [1520, 1521, 1522, 1523]}
+  ]
+}

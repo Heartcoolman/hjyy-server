@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T08:46:35+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 5,
+  "total_bytes": 1354,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "equip_repair",
+      "file": "tables/equip_repair.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 774,
+      "sha256": "ea5a3f8ac4cc7dcb6f0fd32216434b58a16066027e32aea373c56d2c88dd2d6d"
+    },
+    {
+      "table": "stuff_batch_decompose_config",
+      "file": "tables/stuff_batch_decompose_config.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 580,
+      "sha256": "07c3d87112179f8a00188e4c3077c214927821c067578a430f97a753f59fe01a"
+    }
+  ],
+  "failures": []
+}

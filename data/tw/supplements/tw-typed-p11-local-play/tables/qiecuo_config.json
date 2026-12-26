@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"qiecuo_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index59#26","row_count":1,"key_types":["int"],"columns":["is_black","max_num","id","cd"],"sha256":"6b01c32ffca8b4acec65c814b8d000e9cd2bdb09115a622cc98bee1ee043fc32","rows":[{"key":1,"key_type":"int","data":{"is_black":1,"max_num":10,"id":1,"cd":90}}]}

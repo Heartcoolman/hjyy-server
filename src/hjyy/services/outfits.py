@@ -1,0 +1,356 @@
+"""TW appearance eligibility, use and wear on detached character state."""
+from collections.abc import Mapping, Set
+from dataclasses import dataclass
+from uuid import uuid4
+
+from hjyy.sync.schema import View
+from . import p9_equip_deep
+from .tables import positive
+from .task_items import NORMAL_BAG
+
+# Hair, clothing and weapon appearances are linked by both item indices. The subtype
+# describes the source item, not an instance ID, a view number, or a suit ID.
+_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2}
+
+
+class OutfitError(ValueError):
+    """A stable reason without character data, resources or request payloads."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
+def _require(ok, reason):
+    if not ok:
+        raise OutfitError(reason)
+
+
+def _body(n):
+    return type(n) is int and 0 <= n <= 3
+
+
+def _numbers(row, name, check=positive):
+    if name not in row:
+        return ()
+    values = row[name]
+    _require(type(values) is tuple and values and all(map(check, values))
+             and len(set(values)) == len(values), 'invalid_table')
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class OutfitInfo:
+    view_no: int
+    view_type: int
+    view_suit_id: tuple[int, ...]
+    school_require: tuple[int, ...]
+    body_require: tuple[int, ...]
+    exclusion_category_id: tuple[int, ...]
+    unlock_stuff_no: tuple[int, ...]
+    mapped_items: tuple[int, ...]
+    verified_items: tuple[int, ...]
+    meshes_valid: bool
+    preview_blocked: bool
+
+    def allows(self, school, body):
+        return ((not self.school_require or school in self.school_require)
+                and (not self.body_require or body in self.body_require))
+
+    def conflicts(self, other):
+        return (self.view_type == other.view_type
+                or self.view_type in other.exclusion_category_id
+                or other.view_type in self.exclusion_category_id)
+
+
+class Outfits:
+    """Use one immutable TwData generation for all eligibility checks."""
+
+    def __init__(self, tw):
+        self.tw = tw
+
+    def _row(self, table, number, reason):
+        _require(positive(number), reason)
+        row = self.tw.rows.get(table, {}).get(number)
+        _require(isinstance(row, Mapping), reason)
+        return row
+
+    def info(self, view_no):
+        """Return numeric evidence for a view, including unsupported categories."""
+        row = self._row('equip_views', view_no, 'unknown_view')
+        slot = row.get('view_type')
+        _require(positive(row.get('view_no')) and row['view_no'] == view_no
+                 and positive(slot), 'invalid_table')
+        category = self.tw.rows.get('cloth_classify', {}).get(slot)
+        if category is not None:
+            _require(isinstance(category, Mapping) and positive(category.get('category_id'))
+                     and category['category_id'] == slot, 'invalid_table')
+        mapping = self.tw.rows.get('equip_view_to_items', {}).get(view_no)
+        if mapping is not None:
+            _require(isinstance(mapping, Mapping) and positive(mapping.get('no'))
+                     and mapping['no'] == view_no, 'invalid_table')
+        direct = _numbers(row, 'unlock_stuff_no')
+        mapped = _numbers(mapping or {}, 'unlock_stuff_no')
+        # Cross-gender variants can share a broad reverse index. Neither index
+        # alone proves that an item is the source of this particular appearance.
+        verified = []
+        for number in direct:
+            if number in mapped:
+                item = self.tw.rows.get('stuff_items', {}).get(number)
+                if (isinstance(item, Mapping) and positive(item.get('no'))
+                        and item['no'] == number):
+                    verified.append(number)
+        meshes = row.get('meshes')
+        valid = (type(meshes) is tuple and bool(meshes)
+                 and all(type(ref) is str and ref.strip() for ref in meshes))
+        return OutfitInfo(
+            view_no, slot, _numbers(row, 'view_suit_id'), _numbers(row, 'school_require'),
+            _numbers(row, 'body_require', _body), _numbers(category or {}, 'exclusion_category_id'),
+            direct, mapped, tuple(verified), valid,
+            bool(row.get('forbid_yulan') or row.get('festival_only')),
+        )
+
+    def _identity(self, base):
+        _require(isinstance(base, Mapping), 'invalid_base')
+        school, body = base.get('school'), base.get('body_type')
+        row = self._row('school_show', school, 'invalid_school')
+        # M1 §2.1 maps body types 0/2 to female and 1/3 to male. The school's
+        # single "sex" value must not reject a body enabled by its bodytype list.
+        _require(_body(body) and body in _numbers(row, 'bodytype', _body), 'invalid_body')
+        return school, body
+
+    def suit(self, suit_id, *, base=None):
+        """List members in source order. Select eligible variants only when given a base."""
+        row = self._row('equip_view_suits', suit_id, 'unknown_suit')
+        _require(positive(row.get('view_suit_id')) and row['view_suit_id'] == suit_id,
+                 'invalid_table')
+        members = _numbers(row, 'item_ids')
+        styles = [self.info(number) for number in members]
+        _require(styles and all(suit_id in s.view_suit_id for s in styles), 'invalid_suit')
+        if base is None:
+            return members
+        identity = self._identity(base)
+        matched = [s for s in styles if s.allows(*identity)]
+        _require({s.view_type for s in matched} == {s.view_type for s in styles}, 'ineligible')
+        self._compatible(matched)
+        return tuple(s.view_no for s in matched)
+
+    @staticmethod
+    def _compatible(styles):
+        for i, style in enumerate(styles):
+            _require(not any(style.conflicts(other) for other in styles[:i]), 'slot_conflict')
+
+    def _headwear(self, base, style, school, body):
+        # cloth_utility_const.Cloth_Type_ss_ts=24. The 20 two-position
+        # variants have no direct unlock_stuff_no or cloth_classify row.
+        # Match equip_view_to_items both ways against the item's actual shape.
+        row = self.tw.rows['equip_views'][style.view_no]
+        attachment = self._row('attach_info', row.get('accessory_id'), 'unsupported_slot')
+        self._row('attach_info', attachment.get('multi_state_id'), 'unsupported_slot')
+        _require(style.allows(school, body), 'ineligible')
+        sources = []
+        for number in style.mapped_items:
+            item = self._row('stuff_items', number, 'invalid_item')
+            if (item.get('type') == 2 and item.get('subtype') == 21 and item.get('unlock_mode') == 2
+                    and item.get('level_require', 1) <= base.get('level', 1)
+                    and dict(item.get('shape_meshes_list', ())).get(body) == style.view_no
+                    and not item.get('school_require') and not item.get('body_require')):
+                sources.append(number)
+        _require(sources and not style.preview_blocked, 'unverified_item')
+        return tuple(sources)
+
+    def _sources(self, base, style, owned=None):
+        school, body = self._identity(base)
+        if style.view_type == 24:
+            return self._headwear(base, style, school, body)
+        _require(style.view_type in _SUBTYPES, 'unsupported_slot')
+        self._row('cloth_classify', style.view_type, 'missing_category')
+        _require(style.allows(school, body), 'ineligible')
+        row = self.tw.rows['equip_views'][style.view_no]
+        # 3061/3306 TW equip_views rows (incl. mall_items_view 110-113) omit meshes
+        # and unlock_stuff_no while keeping equip_view_to_items + stuff_items.meshes.
+        # Keep rejecting explicit empty/malformed meshes, forbid_yulan, festival_only.
+        _require(not style.preview_blocked and ('meshes' not in row or style.meshes_valid),
+                 'unverified_preview')
+        level = base.get('level', 1)
+        _require(positive(level), 'invalid_level')
+        # cloth_upgrade[root].cloth_id must refer back to the precise upgraded
+        # view. Its parent is a prerequisite, never a direct item grant.
+        parent = row.get('update_id')
+        if positive(parent) and isinstance(owned, Mapping) and owned.get(parent) == -1:
+            upgrades = self.tw.rows.get('cloth_upgrade', {}).get(parent, {})
+            root = self.info(parent)
+            if (root.view_type == style.view_type and style.view_no in upgrades.get('cloth_id', ())
+                    and row.get('if_upgrade') and not self.tw.get('equip_views', parent).get('update_id')):
+                return self._sources(base, root)
+        candidates = style.mapped_items if 'unlock_stuff_no' not in row else style.verified_items
+        result = []
+        for number in candidates:
+            item = self._row('stuff_items', number, 'invalid_item')
+            resolved = (dict(item.get('shape_meshes_list', ())).get(body)
+                        or dict(item.get('meshes_list', ())).get(school) or item.get('meshes'))
+            schools = _numbers(item, 'school_require')
+            bodies = _numbers(item, 'body_require', _body)
+            minimum = item.get('level_require', 1)
+            if (positive(item.get('type')) and item['type'] == 2
+                    and positive(item.get('subtype'))
+                    and item['subtype'] == _SUBTYPES[style.view_type]
+                    and ('unlock_stuff_no' in row or resolved == style.view_no)
+                    and positive(minimum) and level >= minimum
+                    and (not schools or school in schools) and (not bodies or body in bodies)):
+                result.append(number)
+        _require(result, 'unverified_item')
+        return tuple(result)
+
+    def eligible_items(self, base, view_no):
+        """Candidate source items for a lab grant. This never establishes ownership."""
+        return self._sources(base, self.info(view_no))
+
+    def _selected(self, base, owned, numbers):
+        styles = []
+        for number in numbers:
+            style = self.info(number)
+            _require(number in owned, 'locked')
+            self._sources(base, style, owned)
+            styles.append(style)
+        self._compatible(styles)
+        return styles
+
+    def _current(self, base, owned, worn):
+        self._identity(base)
+        _require(isinstance(owned, (Mapping, Set, tuple, list))
+                 and all(map(positive, owned)), 'invalid_ownership')
+        _require(isinstance(worn, Mapping) and len(worn) <= len(_SUBTYPES) + 1, 'invalid_worn')
+        links = {no for no in worn if positive(no) and p9_equip_deep.is_mingzhui_view(self.tw, no)}
+        _require(len(links) <= 1 and len(worn) - len(links) <= len(_SUBTYPES), 'invalid_worn')
+        for no in links:
+            index = self.tw.get('mingzhui_misc', 1)['mingzhui_view_type']
+            _require(no not in owned and worn[no] == {'index': index}, 'invalid_worn')
+        current = self._selected(base, owned, (no for no in worn if no not in links))
+        for style in current:
+            entry = worn[style.view_no]
+            _require(isinstance(entry, Mapping) and entry.keys() == {'index'}
+                     and positive(entry['index']) and entry['index'] == style.view_type,
+                     'invalid_worn')
+        return current
+
+    def validate(self, base, owned, worn):
+        """Check an existing character's local trial state before publication."""
+        self._current(base, owned, worn)
+
+    def plan(self, base, owned, worn, nos, *, take_off=False):
+        """Propose a complete dress_views replacement, without touching any input.
+
+        owned is the server's per-character set of granted view numbers. Never
+        use client arguments, item numbers or a whole table as authorization.
+        The internal index records view_type. snapshot.outfit_fields handles the wire.
+        """
+        _require(type(take_off) is bool and type(nos) in (tuple, list)
+                 and 0 < len(nos) <= len(_SUBTYPES) and all(map(positive, nos))
+                 and len(set(nos)) == len(nos), 'arguments')
+        current = self._current(base, owned, worn)
+        requested = self._selected(base, owned, nos)
+        if take_off:
+            _require(all(number in worn for number in nos), 'not_worn')
+            result = [s for s in current if s.view_no not in nos]
+        else:
+            result = [s for s in current if not any(s.conflicts(n) for n in requested)]
+            result.extend(requested)
+        updated = {style.view_no: {'index': style.view_type} for style in result}
+        updated.update((no, dict(entry)) for no, entry in worn.items()
+                       if p9_equip_deep.is_mingzhui_view(self.tw, no))
+        return updated
+
+    def validate_live(self, state):
+        equip = state['equip_views']
+        _require({'has_views', 'dress_pos', 'dress_views'} <= equip.keys(), 'invalid_wardrobe')
+        owned = equip['has_views']
+        for no, end in owned.items():
+            _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
+            self._sources(state['base'], self.info(no), owned)
+        from . import b3_collect_look, dyeing
+        dyeing.validate(self.tw, state)
+        self.validate(state['base'], owned, self.slots(state))
+        for no, item in equip['dress_views'].items():
+            if p9_equip_deep.is_mingzhui_view(self.tw, no):
+                _require(p9_equip_deep.mingzhui_view(state, self.tw) == no, 'invalid_projection')
+            plan = equip.get('dyeing', {}).get(no)
+            public = dyeing.projection(self.tw, state['base'], no, plan)
+            public.update(b3_collect_look.public_view(equip, no))
+            _require(item == dict(index=item['index'], **public), 'invalid_projection')
+        for no, pos in equip['dress_pos'].items():
+            _require(no in owned and self.info(no).view_type == 24
+                     and type(pos) is int and pos in (0, 1), 'invalid_attachment')
+
+    @staticmethod
+    def slots(state):
+        return {no: {'index': item['index']}
+                for no, item in state['equip_views']['dress_views'].items()}
+
+    def restore_live(self, state, now):
+        from . import dyeing
+        equip = state['equip_views']
+        if not {'has_views', 'dress_views', 'dress_pos'}.intersection(equip):
+            equip.update(has_views={}, dress_views={}, dress_pos={})
+        if any(k in equip for k in ('dyeing', 'hair_dyeing', 'attach_offset')):
+            dyeing.refresh(self.tw, state)
+        self.validate_live(state)
+        for no, end in tuple(equip['has_views'].items()):
+            if end != -1 and end <= now:
+                equip['has_views'].pop(no)
+                equip['dress_views'].pop(no, None)
+                equip['dress_pos'].pop(no, None)
+                equip.get('dyeing', {}).pop(no, None)
+
+    async def expire(self, world, player, now):
+        """Called with the character lock. Persist the removal before broadcasting."""
+        equip = player.actor.properties.snapshot_root('equip_views', View.OWNER)
+        if not any(end != -1 and end <= now for end in equip['has_views'].values()):
+            return
+
+        def remove(state):
+            self.restore_live(state, now)
+            return b'expire'
+
+        receipt = await world.change_locked(player, uuid4().hex, remove)
+        await world.app.db.delivered(receipt)
+
+    def unlock(self, state, key, now):
+        """StuffService.use_stuff(ID) selects one stack unit. Never trust a client No."""
+        bag = state[NORMAL_BAG]
+        _require(type(key) is str and key in bag and key != 'capacity', 'not_owned')
+        item = bag[key]
+        source = item['No']
+        row = self._row('stuff_items', source, 'unknown_item')
+        school, body = self._identity(state['base'])
+        # common/misc.py:get_view_no_by_stuff_no:3998, in this precedence.
+        no = (dict(row.get('shape_meshes_list', ())).get(body)
+              or dict(row.get('meshes_list', ())).get(school) or row.get('meshes'))
+        _require(source in self.eligible_items(state['base'], no), 'unverified_item')
+        owned = state['equip_views']['has_views']
+        # cloth_utility.get_stuff_unlock_time:2835 and cloth_util.get_left_time:393.
+        # No shared pool, extension, freeze or replacement of an existing right.
+        _require(no not in owned, 'already_unlocked')
+        mode = row.get('unlock_mode')
+        if mode == 2:
+            end = -1
+        else:
+            style = self.tw.rows['equip_views'][no]
+            days = row.get('add_time_num')
+            # cloth_utility:924 skips is_show rows. Lines 1727–1732 only
+            # consult the shared clock for a sentinel of 1 plus is_independent.
+            # Direct weapon variants have neither. Their view_set grants no peers.
+            timed_weapon = (style['view_type'] == 4 and row.get('meshes') == no
+                            and not style.get('is_show') and not style.get('is_independent')
+                            and not any(k in style for k in ('show_time', 'vanish_time', 'channel',
+                                                            'if_upgrade', 'view_suit_id')))
+            _require(mode == 1 and positive(days)
+                     and (style.get('is_independent') == 1 or timed_weapon),
+                     'unsupported_duration')
+            end = now + days * 86400
+        if item['wrap_count'] == 1:
+            del bag[key]
+        else:
+            item['wrap_count'] -= 1
+        owned[no] = end
+        return no

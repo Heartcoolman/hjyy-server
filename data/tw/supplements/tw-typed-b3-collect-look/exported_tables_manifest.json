@@ -1,0 +1,517 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T22:02:32+0800",
+  "exported_count": 42,
+  "failed_count": 0,
+  "total_rows": 2646,
+  "total_bytes": 697227,
+  "elapsed_sec": 0.09,
+  "exported": [
+    {
+      "table": "avatar_birth",
+      "file": "tables/avatar_birth.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 497,
+      "sha256": "e00733334853cfb06d3576df118fa6c82e1b3099a681c2f3d20cdf7b97477f81"
+    },
+    {
+      "table": "books",
+      "file": "tables/books.json",
+      "source": "bin_table",
+      "row_count": 440,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 261270,
+      "sha256": "d6e7a5904d9762a2de6faa4c707b1b7fd2651ac306c9a12a07549762479f23f0"
+    },
+    {
+      "table": "change_body_type_data",
+      "file": "tables/change_body_type_data.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12668,
+      "sha256": "e80479d114923db9949730d33af9bde604d748d7630e4ce250e741db359b87b3"
+    },
+    {
+      "table": "cloth_upgrade",
+      "file": "tables/cloth_upgrade.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1608,
+      "sha256": "5065c2971a439b3556e272814e91cd2cec90416564618fa6500cd537c1f303a4"
+    },
+    {
+      "table": "clothes_collect",
+      "file": "tables/clothes_collect.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2666,
+      "sha256": "5dd19102edac6aadcae32a537d8a4f122c3a658379a9ca7f3927d291eb4cd3dd"
+    },
+    {
+      "table": "clothes_collect_basic",
+      "file": "tables/clothes_collect_basic.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 357,
+      "sha256": "a4b78634cc3a97e8cb37a2fb220d5d5c2faf04b5142e852bf9a8cc5d166944de"
+    },
+    {
+      "table": "clothes_collect_item",
+      "file": "tables/clothes_collect_item.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7210,
+      "sha256": "a482f40c216bddd77c11f683110e956a39c71bcd18b9cc08933d930c7309fed3"
+    },
+    {
+      "table": "clothes_collect_main_reverse_index",
+      "file": "tables/clothes_collect_main_reverse_index.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 590,
+      "sha256": "a1b6179a09a059613ad83ede9cbe17ad1394ef2bd0f3c27fd56f94bf7869f914"
+    },
+    {
+      "table": "clothes_collect_second_reverse_index",
+      "file": "tables/clothes_collect_second_reverse_index.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 704,
+      "sha256": "a0f133ef39f8c993055e185c3ffb8b21c07412e85e35cabb4c91af82400ac0de"
+    },
+    {
+      "table": "clothes_collect_series",
+      "file": "tables/clothes_collect_series.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2517,
+      "sha256": "d6bcf685cabd58bb73b43ae5194d540ab5d17cada79506b74f3bae1b9753fbf2"
+    },
+    {
+      "table": "collect_items",
+      "file": "tables/collect_items.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7363,
+      "sha256": "2216e54cdb4061c67a75b845894b5a1aa6e533f4012d4bbf7e7a86f4c584ad38"
+    },
+    {
+      "table": "collect_type_items",
+      "file": "tables/collect_type_items.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 395,
+      "sha256": "54a730c5af6d44c30f0d1e6af9bae7c87b73154d1e5f1a9e47c8cbfd6174864e"
+    },
+    {
+      "table": "haircut_stall_param",
+      "file": "tables/haircut_stall_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1711,
+      "sha256": "4c012ce24db042ee1e940976986e3a56ede185141d379542758169f59959f7e9"
+    },
+    {
+      "table": "makeup_groups",
+      "file": "tables/makeup_groups.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1303,
+      "sha256": "e0a4b37d2ade519427b3fb96d2955cba67c45f964f2218485e02a73562473560"
+    },
+    {
+      "table": "makeup_id2group",
+      "file": "tables/makeup_id2group.json",
+      "source": "bin_table",
+      "row_count": 125,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8609,
+      "sha256": "8e217331491e72728f05e163c7433e2afa34ebbb044910df57f81ae51d6bd1fd"
+    },
+    {
+      "table": "makeup_mode",
+      "file": "tables/makeup_mode.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 604,
+      "sha256": "03242dd1acc178cd2ee64fa9676d8219a713b4e9c2f0255d8affe1c209810d3a"
+    },
+    {
+      "table": "makeup_unlock_data",
+      "file": "tables/makeup_unlock_data.json",
+      "source": "bin_table",
+      "row_count": 202,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 42706,
+      "sha256": "ef8f34ca9e4b4394b75f1ba7d9ee81cacdc17ff73f0808473e9ec0af30fd35c4"
+    },
+    {
+      "table": "makeup_unlock_items",
+      "file": "tables/makeup_unlock_items.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1394,
+      "sha256": "1a050c66c66dbbf2773b6a3d77eb03402024e93fbf4d0dfe866facda1ea39380"
+    },
+    {
+      "table": "name_block",
+      "file": "tables/name_block.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2170,
+      "sha256": "62eae625a6930a8ec3d92eadb29f9369880cb374f7441eb8caab8898d324800b"
+    },
+    {
+      "table": "nickname_change_config",
+      "file": "tables/nickname_change_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 415,
+      "sha256": "4723acc0621109bb64a3f419d67b6f9b91b2e77475b4da7faa0703030e63cf99"
+    },
+    {
+      "table": "renwuzhi_base_card_refresh",
+      "file": "tables/renwuzhi_base_card_refresh.json",
+      "source": "bin_table",
+      "row_count": 64,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10126,
+      "sha256": "656392009feeb80570c02fe991da54586b87164e75bcc10fd5ca2f0c44d0df8e"
+    },
+    {
+      "table": "renwuzhi_base_card_reward",
+      "file": "tables/renwuzhi_base_card_reward.json",
+      "source": "bin_table",
+      "row_count": 98,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 77119,
+      "sha256": "44ada6b41d8a69ac47043ff2ff6d66e76117bb207edf3a8f736b57b1bb24635b"
+    },
+    {
+      "table": "renwuzhi_card_entry1_list",
+      "file": "tables/renwuzhi_card_entry1_list.json",
+      "source": "bin_table",
+      "row_count": 28,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1882,
+      "sha256": "cac2547e5fe2675df6c0a4b41cedf2b1d329f5a606eb8a545287549f39339cd9"
+    },
+    {
+      "table": "renwuzhi_card_miaowu_mapping",
+      "file": "tables/renwuzhi_card_miaowu_mapping.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 378,
+      "sha256": "4b4aa005ff558e2abc219fe37f567956d5ee91f6f48359d876439930b550ca6a"
+    },
+    {
+      "table": "renwuzhi_custom_goldcard",
+      "file": "tables/renwuzhi_custom_goldcard.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 58,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2792,
+      "sha256": "c9ceca91430bfef416c270739456038cd41f5f012d234df844995eb10c568d7e"
+    },
+    {
+      "table": "renwuzhi_fuben_data",
+      "file": "tables/renwuzhi_fuben_data.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2411,
+      "sha256": "76a6398044e72b025f59a47257945502fd9f90cb448dbaaaa351482fe56df85a"
+    },
+    {
+      "table": "renwuzhi_goods_price",
+      "file": "tables/renwuzhi_goods_price.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1939,
+      "sha256": "683665607e37be96f6124727c75c9d848b036ed9956bdc1e5d328060c133a83f"
+    },
+    {
+      "table": "renwuzhi_story_task_data",
+      "file": "tables/renwuzhi_story_task_data.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3749,
+      "sha256": "6c520dc98a13af65cc4b54555b7fd1e19207a6343102ad202f4dbb1090b46278"
+    },
+    {
+      "table": "rwz_card_to_stuff",
+      "file": "tables/rwz_card_to_stuff.json",
+      "source": "bin_table",
+      "row_count": 422,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 29528,
+      "sha256": "81d01335f2bb1f8f54d570868e9df9f21332c1c22a5fab234963b7a32bd6f94d"
+    },
+    {
+      "table": "stuff_unlock_makeups",
+      "file": "tables/stuff_unlock_makeups.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1367,
+      "sha256": "97b00fa1c04e92946dcd390d149981dc8e821a2789b0f570c8dec49448163fb7"
+    },
+    {
+      "table": "tianjige_ming_sheng_clue_data",
+      "file": "tables/tianjige_ming_sheng_clue_data.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6593,
+      "sha256": "8821a9aab5a4dbeb6c70af2f18f407e8882d5bb94acb4a9f6ce299459fa13a2c"
+    },
+    {
+      "table": "tianjige_ming_sheng_clue_type",
+      "file": "tables/tianjige_ming_sheng_clue_type.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 562,
+      "sha256": "624ec687aa6961819dc9b6c394320355a3d846e182c3b43d0a5b40ad9f8f5f85"
+    },
+    {
+      "table": "tianjige_ming_sheng_config",
+      "file": "tables/tianjige_ming_sheng_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 586,
+      "sha256": "6b6ef8ce82c3b5560339731cdf812139f70bfe40b0e88d006a25e215515e02a3"
+    },
+    {
+      "table": "tianjige_ming_sheng_data",
+      "file": "tables/tianjige_ming_sheng_data.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3272,
+      "sha256": "e7922b474f5e5e7d730bc5ad27ed4013a59468ebd887ea7c2d91f6743b6eaa01"
+    },
+    {
+      "table": "tianjige_ming_sheng_event_to_clue_data",
+      "file": "tables/tianjige_ming_sheng_event_to_clue_data.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1966,
+      "sha256": "94d32529239ed479afaa3fdef56b8fa906088e67e06aac7b476576f36f59ab2c"
+    },
+    {
+      "table": "tianjige_scenery",
+      "file": "tables/tianjige_scenery.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9474,
+      "sha256": "b8b85ecfd47d38ebb2d7f2dba0b8d0d5a5d2fa2e1d6f7f7dcf9bbeab77c02d06"
+    },
+    {
+      "table": "tianjige_scenery_clue",
+      "file": "tables/tianjige_scenery_clue.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 44812,
+      "sha256": "d420b4d775f61f016a80629491c8339b9abb5dd7011072ec2848af919ec9f357"
+    },
+    {
+      "table": "tianjige_scenery_require",
+      "file": "tables/tianjige_scenery_require.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1271,
+      "sha256": "24b58c8f9af58c93abcfd984e397759fcffa6295ffd8c60bec68cc4f68e6a866"
+    },
+    {
+      "table": "tianjimilu_collect_reward",
+      "file": "tables/tianjimilu_collect_reward.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 3879,
+      "sha256": "3e7a849ba61855b8c8fd42bb8731cf54b464b8607b5f8bb6954996c921a65ec3"
+    },
+    {
+      "table": "tianjimilu_miwen_boss",
+      "file": "tables/tianjimilu_miwen_boss.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1979,
+      "sha256": "f4486e5dc603abc517b37bd858bb1b572bb6a238605e3206c1cc18babeb83eba"
+    },
+    {
+      "table": "tianjimilu_miwen_dialog",
+      "file": "tables/tianjimilu_miwen_dialog.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8288,
+      "sha256": "6b0a450b77bac8e57a0b9d2c7e1594c651664517b726a3bfe1014324c7d83382"
+    },
+    {
+      "table": "tianjimilu_story_flow_node_map",
+      "file": "tables/tianjimilu_story_flow_node_map.json",
+      "source": "bin_table",
+      "row_count": 863,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 126497,
+      "sha256": "5253b74c32e05a397ad025cb5efc43c2cfe124bbd5c9fc615c6175b9ebcfcd28"
+    }
+  ],
+  "failures": []
+}

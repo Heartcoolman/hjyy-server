@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T04:27:10+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 571,
+  "total_bytes": 275834,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "tianjimilu_miwen_condition",
+      "file": "tables/tianjimilu_miwen_condition.json",
+      "source": "bin_table",
+      "row_count": 85,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22962,
+      "sha256": "4d66126b0b6c974ea78322e76eee8738fa1930897024536df7523222a9fbafd4"
+    },
+    {
+      "table": "tianjimilu_miwen_base",
+      "file": "tables/tianjimilu_miwen_base.json",
+      "source": "bin_table",
+      "row_count": 259,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 172543,
+      "sha256": "a17d84db7c364e3e65edea57b5e643a40dd7d4efd2070d942f9abccd58b3c367"
+    },
+    {
+      "table": "tianjimilu_miwen_stuff",
+      "file": "tables/tianjimilu_miwen_stuff.json",
+      "source": "bin_table",
+      "row_count": 227,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 80329,
+      "sha256": "981f6047a4bf5ec59214935bbcdab34689b57a39ef28afd3391b9eadc901179e"
+    }
+  ],
+  "failures": []
+}

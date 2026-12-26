@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:45:45+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 14,
+  "total_bytes": 3661,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "spaces.s12.trap",
+      "file": "tables/spaces.s12.trap.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3106,
+      "sha256": "c87a49e57da8c008e0c035944cda4c7d1922aed9abe9cb315115a68097d2a226"
+    },
+    {
+      "table": "spaces.s30.trap",
+      "file": "tables/spaces.s30.trap.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 555,
+      "sha256": "0f8a14fe678a6c79f9c2527e296b3032e12e8e262d7df487790eb8f79668c491"
+    }
+  ],
+  "failures": []
+}

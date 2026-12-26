@@ -1,0 +1,721 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T19:43:45+0800",
+  "exported_count": 59,
+  "failed_count": 0,
+  "total_rows": 6044,
+  "total_bytes": 1773835,
+  "elapsed_sec": 0.1,
+  "exported": [
+    {
+      "table": "collection_shop_items",
+      "file": "tables/collection_shop_items.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 690,
+      "sha256": "e57c404b3b5a6f95281156f847f67d67aab1def66dc2753a294b60c2f959588a"
+    },
+    {
+      "table": "collection_stuffs_multi",
+      "file": "tables/collection_stuffs_multi.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 523,
+      "sha256": "dc3661d4e8be8df36ad6d63649ccfd556e6797a70387e944d9e8c8bf4a614839"
+    },
+    {
+      "table": "com_composing_table",
+      "file": "tables/com_composing_table.json",
+      "source": "bin_table",
+      "row_count": 68,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16982,
+      "sha256": "8b9239b180fa79a6c51128f49061bdc8344bde9d195c7d90b35564204b067abe"
+    },
+    {
+      "table": "com_formula",
+      "file": "tables/com_formula.json",
+      "source": "bin_table",
+      "row_count": 1005,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 549604,
+      "sha256": "921fbcc1e2ee8176679b93c9b57a485d040a9d137452b8023aff0493185740a9"
+    },
+    {
+      "table": "composing_item_vs_component_mapping",
+      "file": "tables/composing_item_vs_component_mapping.json",
+      "source": "bin_table",
+      "row_count": 78,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 7007,
+      "sha256": "cb2b945e455e9d994d5ca5fb4ca5bfed300c1fd5eee190f0f7ebd91642ce1f5e"
+    },
+    {
+      "table": "coupon_id2stuff",
+      "file": "tables/coupon_id2stuff.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 674,
+      "sha256": "8459bcf513f5211f84ae421ad0025192d0fdd682241cc382b4599f0c6c46b865"
+    },
+    {
+      "table": "daibi_exchange_data",
+      "file": "tables/daibi_exchange_data.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 14825,
+      "sha256": "8ae618c2e3dd6b29a2b8c6acee24a615c1a9d547116d2f1cca1bb98ba741cfe4"
+    },
+    {
+      "table": "daibi_exchange_npc",
+      "file": "tables/daibi_exchange_npc.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2577,
+      "sha256": "4f9dfa9dc9b470159d464d371281479dd4cfef0eb40bb9bccb55e24fdf524232"
+    },
+    {
+      "table": "effect_change_stuff",
+      "file": "tables/effect_change_stuff.json",
+      "source": "bin_table",
+      "row_count": 23,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10278,
+      "sha256": "b131d99412adef5a946473d9dc3123346e10cd56dcd957890ea03b3c68168fb8"
+    },
+    {
+      "table": "email_send_equips",
+      "file": "tables/email_send_equips.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7950,
+      "sha256": "3c6988d01c16e3ea8fc27a5b4ff6cd61aa6c929d301e54ccdf2f82648aa463a4"
+    },
+    {
+      "table": "email_send_stuffs",
+      "file": "tables/email_send_stuffs.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19367,
+      "sha256": "b0d28934893e05c669357f18f95242c04552a5a01ef3c67998e8601e3956d77b"
+    },
+    {
+      "table": "formula_id_vs_item_mapping",
+      "file": "tables/formula_id_vs_item_mapping.json",
+      "source": "bin_table",
+      "row_count": 373,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 27817,
+      "sha256": "79ed48e79c56a4a690fa9a27a0ccbe3dce9237fbe7aa096a5c10f0c0e8d6f89e"
+    },
+    {
+      "table": "gadget_no2stuff",
+      "file": "tables/gadget_no2stuff.json",
+      "source": "bin_table",
+      "row_count": 743,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 53403,
+      "sha256": "19cfcc0d8407cafa8fd0702b28ee557d1b8ad8e23487c1cecc4f84f625afc2c8"
+    },
+    {
+      "table": "gift_bag",
+      "file": "tables/gift_bag.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5069,
+      "sha256": "713986d353886a3fdc8a2913b8d0a6e77f3ad57739df5834a5b64b63ab00e90b"
+    },
+    {
+      "table": "gift_stuffs",
+      "file": "tables/gift_stuffs.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 679,
+      "sha256": "fcb875cdd69d47a374a6b11fc54c4a79ef1fa7cd14c00b2ff9502c66e9e8eba8"
+    },
+    {
+      "table": "mapping_from_item_to_requirment_info",
+      "file": "tables/mapping_from_item_to_requirment_info.json",
+      "source": "bin_table",
+      "row_count": 89,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 20071,
+      "sha256": "9725a2221664e8c08d12e6cb0ec62f701b2a8111e301c6a9e66400c42c76a46b"
+    },
+    {
+      "table": "mapping_from_item_to_sending_info",
+      "file": "tables/mapping_from_item_to_sending_info.json",
+      "source": "bin_table",
+      "row_count": 89,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15399,
+      "sha256": "c4b5bcb0119ba45598e063ebae5c8043a6146c4abe1826fa296a5cfd2a1044c0"
+    },
+    {
+      "table": "mark_stuffs",
+      "file": "tables/mark_stuffs.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 618,
+      "sha256": "bebdf179d534419bce9e411112b96eedcd4b0e4df8e06d5eaa79fc6f7b04d8e6"
+    },
+    {
+      "table": "money_recycle_conf2",
+      "file": "tables/money_recycle_conf2.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 701,
+      "sha256": "2533a63122ed098a11369c23463dae22efbd34f7d48bdf74ed711379da6986b4"
+    },
+    {
+      "table": "npcshop_parent_types",
+      "file": "tables/npcshop_parent_types.json",
+      "source": "bin_table",
+      "row_count": 355,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 137055,
+      "sha256": "64e2c03f730991c45584f24ffc960a35d794a765df83a38518bb87700f969bf2"
+    },
+    {
+      "table": "npcshop_sub_types",
+      "file": "tables/npcshop_sub_types.json",
+      "source": "bin_table",
+      "row_count": 508,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 209077,
+      "sha256": "bbf4a3ba50ba74f85721a9cce57642e655654a19fded9b62aec74d6df0c67e66"
+    },
+    {
+      "table": "npcshop_type_other_info",
+      "file": "tables/npcshop_type_other_info.json",
+      "source": "bin_table",
+      "row_count": 508,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34758,
+      "sha256": "16c64ab2676d99f64270ba4311ebd608653f2db7b5feb5539f168e9850ec725a"
+    },
+    {
+      "table": "present_config",
+      "file": "tables/present_config.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1358,
+      "sha256": "38f599699286f9b720e14e61bdbc7b7c5807d0df3a6b2fdddfa24318ca2b70f0"
+    },
+    {
+      "table": "present_receive_score",
+      "file": "tables/present_receive_score.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 727,
+      "sha256": "7b2167e12f798d0d98127dcde3b80e61ea8ea54bc1428590f9c0375f52d46539"
+    },
+    {
+      "table": "present_type_config",
+      "file": "tables/present_type_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 804,
+      "sha256": "e33bd65f008f1efe873ceb27c029727db5de8ee73de37941b0fd8c4dd871a0df"
+    },
+    {
+      "table": "present_types",
+      "file": "tables/present_types.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 716,
+      "sha256": "c0c965092f816e8a4b32b5b2f5dc24104307c6f2254f57afb1c9bb81d49962bc"
+    },
+    {
+      "table": "recipe_to_stuff_no",
+      "file": "tables/recipe_to_stuff_no.json",
+      "source": "bin_table",
+      "row_count": 373,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 25192,
+      "sha256": "cc76e30f8f143e2c1a1b54e6a57d59f1f6a3be0088715a006ba332665571d716"
+    },
+    {
+      "table": "recycle_stuff_items",
+      "file": "tables/recycle_stuff_items.json",
+      "source": "bin_table",
+      "row_count": 868,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 321676,
+      "sha256": "81e56c46ce87b225259b0282dd691a2bee4b227462230a03be2a942a86f33cb4"
+    },
+    {
+      "table": "recycle_stuff_items_condition",
+      "file": "tables/recycle_stuff_items_condition.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1500,
+      "sha256": "d600d7c8a7ffc959a7efaad179b720f18940825e82eb0dd84d642b0542e7faec"
+    },
+    {
+      "table": "recycle_stuff_items_type",
+      "file": "tables/recycle_stuff_items_type.json",
+      "source": "bin_table",
+      "row_count": 22,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 8511,
+      "sha256": "89849a677f739bc507a699404f6559e45915724f91be7bd458a7828dd6d68566"
+    },
+    {
+      "table": "shop_buy_sell_delay",
+      "file": "tables/shop_buy_sell_delay.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 418,
+      "sha256": "e37ed0c9294a55019d764c5a3aedd0cb89ab18b9ef7307b5b4507acafc3f0d9c"
+    },
+    {
+      "table": "shopping_cart_cheap_gift",
+      "file": "tables/shopping_cart_cheap_gift.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 594,
+      "sha256": "0a6d25d2042f71adf0f3b7b86626380af0ac79b3130e470a72977c1a6800ae29"
+    },
+    {
+      "table": "stall_items",
+      "file": "tables/stall_items.json",
+      "source": "bin_table",
+      "row_count": 313,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 87585,
+      "sha256": "8d3e7bc7744905b5817849f144e965d45941e2c01a53257851bcf4d88a9e75c0"
+    },
+    {
+      "table": "stall_type_info",
+      "file": "tables/stall_type_info.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 27,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2187,
+      "sha256": "e55899ecfae97e3f48812b947796a9d777a6499edf2bfcf3264e605f363a5ba9"
+    },
+    {
+      "table": "stuff_exchange_shop_type",
+      "file": "tables/stuff_exchange_shop_type.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 449,
+      "sha256": "525dbf9240d2f933ff84800a482de942b8fb473a84e63d00abd5a11704cf5edd"
+    },
+    {
+      "table": "stuff_item_request_config",
+      "file": "tables/stuff_item_request_config.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4799,
+      "sha256": "ed8e8a02cad12cf310b3c83eefcba818e490df129d9ef3c67df91059fc67229e"
+    },
+    {
+      "table": "stuff_item_send_config",
+      "file": "tables/stuff_item_send_config.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4151,
+      "sha256": "498ffbd4b0c4ad5e5ceb5dfbed561b4e22d3bececa07ab919ec2a11920475939"
+    },
+    {
+      "table": "stuff_star_rule",
+      "file": "tables/stuff_star_rule.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 625,
+      "sha256": "dc8022ca3bc5f104df658080e86cd26c7f8e56a0c751cc8c3c2e2bc59079f59f"
+    },
+    {
+      "table": "tlshop_exchange_data",
+      "file": "tables/tlshop_exchange_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 483,
+      "sha256": "5e4afdb855162d20d121c1f1e94a453f7039086564666ffd5c7bed5cb54b2dcd"
+    },
+    {
+      "table": "tlshop_reward_stage",
+      "file": "tables/tlshop_reward_stage.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 713,
+      "sha256": "ca166d5bb219fba90abfa42fb348fa1355f58daf2571605a54b8cd13a3f3817e"
+    },
+    {
+      "table": "tlshop_settings",
+      "file": "tables/tlshop_settings.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1196,
+      "sha256": "880790aed820a1de0cb7c28cb39ca29cf6610449a50ae03d5e0f5a253d8a44a9"
+    },
+    {
+      "table": "top_limit",
+      "file": "tables/top_limit.json",
+      "source": "bin_table",
+      "row_count": 53,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6435,
+      "sha256": "b01270b44c559c119657284e5370df8689131a4b3466ed046c991f2667b6a6fd"
+    },
+    {
+      "table": "view_exchange_data",
+      "file": "tables/view_exchange_data.json",
+      "source": "bin_table",
+      "row_count": 121,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 69607,
+      "sha256": "1d9e7043bf7bec2e0389a434c14cb50d74224fc55ee45f016cdb85f19d540cac"
+    },
+    {
+      "table": "afk_config",
+      "file": "tables/afk_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 790,
+      "sha256": "06e84b8a89e459b71b33344d5ee04ed81975f3f88632b1bbe96c57df7c3aa6fb"
+    },
+    {
+      "table": "afk_day_reward",
+      "file": "tables/afk_day_reward.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1254,
+      "sha256": "fe1ab62453bc82db7e078e27768da2b9118b78ca4f4a9f04158c36253ec064f7"
+    },
+    {
+      "table": "afk_day_to_point",
+      "file": "tables/afk_day_to_point.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 879,
+      "sha256": "23ff947b6c65a1da85ffca9417d8ff0b440e55e63e4c6866ffbce6a29af8d4a3"
+    },
+    {
+      "table": "afk_points",
+      "file": "tables/afk_points.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1238,
+      "sha256": "14ec945594d69d8a98319c3699d5f145e71e9b9636cb17e68c9a9ef21bc6b51f"
+    },
+    {
+      "table": "common_cost_play",
+      "file": "tables/common_cost_play.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 568,
+      "sha256": "18ec596b4f7592f47905d6178f1b3ecc2c8809528f13ab31e7a713eadcfc322b"
+    },
+    {
+      "table": "guider_activity_config",
+      "file": "tables/guider_activity_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 690,
+      "sha256": "fa912fdd88e1de87fbdad150229980e5b280ec2003b7178af1cccc6b5c203647"
+    },
+    {
+      "table": "jifen_reward",
+      "file": "tables/jifen_reward.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 538,
+      "sha256": "f5882ae8f4f30e2d76dd9a7c1d3fd3c159783bfd9c8704b619a4649877443eec"
+    },
+    {
+      "table": "keju_config",
+      "file": "tables/keju_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 83,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5007,
+      "sha256": "e0d573d322faf5f723619e3f26544055ecb1e3767e623d6fa7229a1a37ec4382"
+    },
+    {
+      "table": "keju_point",
+      "file": "tables/keju_point.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3374,
+      "sha256": "e3d5e6cfeaf044306534193b4298e66ba192300d22a02f79319768500974dcb7"
+    },
+    {
+      "table": "offline_work_reward_back_mode",
+      "file": "tables/offline_work_reward_back_mode.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1887,
+      "sha256": "ac47c933e1b596f203bbfd365f2db7c58790d994c0eb8c67e80675c0ff01c6b4"
+    },
+    {
+      "table": "pve_box",
+      "file": "tables/pve_box.json",
+      "source": "bin_table",
+      "row_count": 94,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8276,
+      "sha256": "16efdf99153f6b1915eee7729887ba5e47b7d6ff7b57699e64eb8321eeaf69f7"
+    },
+    {
+      "table": "pve_task",
+      "file": "tables/pve_task.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 58374,
+      "sha256": "1adf719e5a7974b43e987ccfa306bccd86ebd873bb0f33d1a9c949d237cd5ad2"
+    },
+    {
+      "table": "resident_afk_conf",
+      "file": "tables/resident_afk_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3045,
+      "sha256": "3b0704daee3818f01157d9ffdb0fc80bf6f86dda4989c9fad423a0744ecb1a64"
+    },
+    {
+      "table": "resident_finish_condition",
+      "file": "tables/resident_finish_condition.json",
+      "source": "bin_table",
+      "row_count": 39,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3786,
+      "sha256": "c666c2f33c5bdf2b1734473b8fed7713f69bc5059f5e46dd3087aa804b28c336"
+    },
+    {
+      "table": "resident_task_sysd",
+      "file": "tables/resident_task_sysd.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8773,
+      "sha256": "40a8b560225aa4f9cc34bb93365553a8ab7acd3e45f000e0a64bb1ed8051dd93"
+    },
+    {
+      "table": "yueli_pursue_common",
+      "file": "tables/yueli_pursue_common.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 506,
+      "sha256": "f67ffe6b46d04c7d4cf0b42de5ae7a63aa1fd8206bd201275adb981d4bd0d8ba"
+    }
+  ],
+  "failures": []
+}

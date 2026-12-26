@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:44:02+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 93,
+  "total_bytes": 36269,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "baoku_data",
+      "file": "tables/baoku_data.json",
+      "source": "bin_table",
+      "row_count": 25,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2335,
+      "sha256": "a4752dbe7a4b6433c03e4bd83d0fc7e0e56468e9a9706c8e5220dddfc612217d"
+    },
+    {
+      "table": "guild_force_battle_interact",
+      "file": "tables/guild_force_battle_interact.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 746,
+      "sha256": "a32596adda3847ddb70921eb41c9e25aee7d6fc4f2ea078c0ecf84812d50b857"
+    },
+    {
+      "table": "guild_force_battle_secret_treasure",
+      "file": "tables/guild_force_battle_secret_treasure.json",
+      "source": "bin_table",
+      "row_count": 61,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33188,
+      "sha256": "a341c8696a6e7955b7f6c034c0b3af82f2348c046ce1cf9986ede95fb1ae899a"
+    }
+  ],
+  "failures": []
+}

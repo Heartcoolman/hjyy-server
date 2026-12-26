@@ -1,0 +1,290 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T21:54:05+0800",
+  "exported_count": 23,
+  "failed_count": 0,
+  "total_rows": 46799,
+  "total_bytes": 14534239,
+  "elapsed_sec": 0.73,
+  "exported": [
+    {
+      "table": "hit_points",
+      "file": "tables/hit_points.json",
+      "source": "pyc_static:tagged",
+      "row_count": 3663,
+      "col_count": 195,
+      "key_types": [
+        "int",
+        "str"
+      ],
+      "bytes": 1852219,
+      "sha256": "d160b200b818505ec089ae1726c1c7c1c68106a157850dd0dbf3548612e97eb8"
+    },
+    {
+      "table": "hit_points_int",
+      "file": "tables/hit_points_int.json",
+      "source": "bin_table",
+      "row_count": 63,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24122,
+      "sha256": "0a28546a7d16f1edfe4faeb94358805b10436334eeb6fe610e5565ac707859ef"
+    },
+    {
+      "table": "hit_points_str",
+      "file": "tables/hit_points_str.json",
+      "source": "bin_table",
+      "row_count": 3600,
+      "col_count": 174,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1747869,
+      "sha256": "34e976bd724df788ccc1e4e5d79b211723db55e698ccba143f7e82690c534347"
+    },
+    {
+      "table": "skill_dmg",
+      "file": "tables/skill_dmg.json",
+      "source": "bin_table",
+      "row_count": 36606,
+      "col_count": 34,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 7175084,
+      "sha256": "3bee9be35a89eb8e2d005c685b074bfdb2188f5a6a72423a03ff9579dc4b61a2"
+    },
+    {
+      "table": "dead_revive",
+      "file": "tables/dead_revive.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4154,
+      "sha256": "7d230c5fc46c7e7dd1d3de79846e05309e8b51599443087cb0a4e5896c8b9a1c"
+    },
+    {
+      "table": "drop_hit_info",
+      "file": "tables/drop_hit_info.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 369,
+      "sha256": "b44716e692fb906e745fdff9e78d7e8f0ad3c92119c94244a64e5a7b00a244ec"
+    },
+    {
+      "table": "school_attrs",
+      "file": "tables/school_attrs.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3355,
+      "sha256": "934be865bc9ac062ff038e2c2b521c789e5f543b8b2dc62bd512c61e7f2aac2b"
+    },
+    {
+      "table": "avatar_attrs",
+      "file": "tables/avatar_attrs.json",
+      "source": "bin_table",
+      "row_count": 2200,
+      "col_count": 104,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 3511243,
+      "sha256": "f00a6af02e20b80bdd556ec9756274d742d2ee45715c43b8b3afa1f2f9e07156"
+    },
+    {
+      "table": "move_speed",
+      "file": "tables/move_speed.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 591,
+      "sha256": "1d6eacbe702f54e6a11cd511f6638fc51dc4c2a77652c108ad477cc42ae3f079"
+    },
+    {
+      "table": "equip_attr_name",
+      "file": "tables/equip_attr_name.json",
+      "source": "pyc_static:columns_index_table",
+      "row_count": 34,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3828,
+      "sha256": "45963d9d67b32fdfe90989f3afe0b9abe9beea43ad296c50632612e99e57a96e"
+    },
+    {
+      "table": "equip_attribute_order",
+      "file": "tables/equip_attribute_order.json",
+      "source": "bin_table",
+      "row_count": 42,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3836,
+      "sha256": "af4d62cf7d253f37d013f9660bd7539da0a0c9b7f96fc35e5f22cad47fba7871"
+    },
+    {
+      "table": "jingmai_graph",
+      "file": "tables/jingmai_graph.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 43109,
+      "sha256": "4fbe5c6268b111845cf09abbc357801455080cae2a2f7221582473c9decb76c7"
+    },
+    {
+      "table": "jingmai_data",
+      "file": "tables/jingmai_data.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2515,
+      "sha256": "25ef0145e2c98ec1242db9ca2c00e504832297448cd70ca4073029233eb9c6eb"
+    },
+    {
+      "table": "ride_data",
+      "file": "tables/ride_data.json",
+      "source": "bin_table",
+      "row_count": 140,
+      "col_count": 136,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 103651,
+      "sha256": "c5a619563d41dc75ec815921d581e91b0db5f152a79901da13f975d209e9e728"
+    },
+    {
+      "table": "ride_setting",
+      "file": "tables/ride_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 339,
+      "sha256": "ed84db0bf08ce53f7a12d021cd2756311450c6b85d37db578b07149258129f0a"
+    },
+    {
+      "table": "ride_camera_offset",
+      "file": "tables/ride_camera_offset.json",
+      "source": "bin_table",
+      "row_count": 275,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 47484,
+      "sha256": "3abfb9beef4b742aab12c5ee2d4c3b316605c812ff250fc2ba134f90d7ec5d91"
+    },
+    {
+      "table": "couple_ride_offset",
+      "file": "tables/couple_ride_offset.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 825,
+      "sha256": "50d6ee8a0633f8328136230ce1d5267b8925c928b02f1f3226909b1d4e3ed686"
+    },
+    {
+      "table": "jump_resume",
+      "file": "tables/jump_resume.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4622,
+      "sha256": "e268b6dd9d032f897fc744933941fa9d91bdf3703fe0f6586ed1edf6a925cd27"
+    },
+    {
+      "table": "jump_space_limit",
+      "file": "tables/jump_space_limit.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1134,
+      "sha256": "bcbf13222d28932b0cb5ceb1d35993e00d0d78b2c9068aa8d4851e7eec68f61c"
+    },
+    {
+      "table": "double_jump_data",
+      "file": "tables/double_jump_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 707,
+      "sha256": "ac13f006b4d3dfae68ee80263fa1f5d325295e053e41990fa6d73b91b4561bed"
+    },
+    {
+      "table": "school_to_jump_skill",
+      "file": "tables/school_to_jump_skill.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 919,
+      "sha256": "2b4864726dd041bb9ad8614452b7946b9bd30fc6f362dfa72cfb493c6ac95ec2"
+    },
+    {
+      "table": "friends",
+      "file": "tables/friends.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 33,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1801,
+      "sha256": "3a87713ac37ee5e98f07b622082152ae8c388dc327a455af47074a1874520d69"
+    },
+    {
+      "table": "chat_forbid_basic",
+      "file": "tables/chat_forbid_basic.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 463,
+      "sha256": "22f9df0629b8d15310af3a0831c64f6f994bbfc09a7721f73c1f34aabb437a5d"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T03:03:39+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 149,
+  "total_bytes": 18465,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "attr_name_consts",
+      "file": "tables/attr_name_consts.json",
+      "source": "bin_table",
+      "row_count": 133,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16337,
+      "sha256": "9f768e5191c597146ea84bd1f28d3de4fc5795164183d3ef9c9bedf70315f889"
+    },
+    {
+      "table": "banshu_refine_limit",
+      "file": "tables/banshu_refine_limit.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 380,
+      "sha256": "76ca4ca5b015f807ed08f65735ab897ad085a8b422c6c1a8686f428827abd159"
+    },
+    {
+      "table": "banshu_times_config",
+      "file": "tables/banshu_times_config.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1748,
+      "sha256": "49031a11623bf4533927fc7c6344f1d80615aba8728924858701f88b7b0277cd"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T23:24:14+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 33409,
+  "total_bytes": 11946102,
+  "elapsed_sec": 0.69,
+  "exported": [
+    {
+      "table": "xinshou_info",
+      "file": "tables/xinshou_info.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19148,
+      "sha256": "6d95f5e69ddfef241173e6d8919fa40a592078cfb5fd0520923815033a6ebc20"
+    },
+    {
+      "table": "rewards",
+      "file": "tables/rewards.json",
+      "source": "bin_table",
+      "row_count": 32684,
+      "col_count": 102,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11726354,
+      "sha256": "39e1fac36e6e2b019a92b6d87bc39d3ea6b0bbf8e50635889000ffb898f11cc6"
+    },
+    {
+      "table": "guider_section",
+      "file": "tables/guider_section.json",
+      "source": "bin_table",
+      "row_count": 176,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 27636,
+      "sha256": "2613a3e141820d9b31002fb94b9c9bead4b71f08e91e0a2e45959284f570c670"
+    },
+    {
+      "table": "guider_task",
+      "file": "tables/guider_task.json",
+      "source": "bin_table",
+      "row_count": 540,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 172964,
+      "sha256": "8fc513b1f02c5dd072a0f66e35894edefe4ccc24bfe358df2f14bf1e3ff12305"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,805 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T22:02:32+0800",
+  "exported_count": 66,
+  "failed_count": 0,
+  "total_rows": 10673,
+  "total_bytes": 3069722,
+  "elapsed_sec": 0.18,
+  "exported": [
+    {
+      "table": "adventure_dialogs",
+      "file": "tables/adventure_dialogs.json",
+      "source": "bin_table",
+      "row_count": 261,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 169190,
+      "sha256": "b1b345008e1c4f0c847361ff7475a173a3043e9df7a70fd359d4f2915ec50a9b"
+    },
+    {
+      "table": "adventure_yiwen_index",
+      "file": "tables/adventure_yiwen_index.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 476,
+      "sha256": "0e5606189195c377b8c1c7b82a7d1a3c2d80ac6392af9f648e6ba983790ab7e5"
+    },
+    {
+      "table": "collect_story",
+      "file": "tables/collect_story.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11762,
+      "sha256": "7f34267d9116e01b79b199728f969e84c745b242063f86f94827abd83829bc01"
+    },
+    {
+      "table": "com_initiative",
+      "file": "tables/com_initiative.json",
+      "source": "bin_table",
+      "row_count": 1092,
+      "col_count": 172,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 390098,
+      "sha256": "06ce502806ed5a160540f995fcf5af28d26cb689aa9beff73f91a780f044790d"
+    },
+    {
+      "table": "com_interact_npc",
+      "file": "tables/com_interact_npc.json",
+      "source": "bin_table",
+      "row_count": 114,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33732,
+      "sha256": "8a09f4ea03a46ecdf6967ea76393541bab60efe488edbda6fe1331a893ceb744"
+    },
+    {
+      "table": "evil_task",
+      "file": "tables/evil_task.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1283,
+      "sha256": "61059633faa29d37b5dc0e453eaf03847af2e505df497b47a831ad49cf8d1a3d"
+    },
+    {
+      "table": "group_to_end_id",
+      "file": "tables/group_to_end_id.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1618,
+      "sha256": "bef871fcc271340c4a6ead78164ea9d3e2b675adf7607cbcbc2dca41574e1944"
+    },
+    {
+      "table": "guider_activity_task_type",
+      "file": "tables/guider_activity_task_type.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 641,
+      "sha256": "ad1298a81b015859c110549836b3b27737312b22b2bca6630b611aeaf91e3e79"
+    },
+    {
+      "table": "haoxia_npc_interact",
+      "file": "tables/haoxia_npc_interact.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 553,
+      "sha256": "77e860f43e3ebd9e8aaee0e4d3e4ad363828918f519d036c29a282df0a030546"
+    },
+    {
+      "table": "init_guider_task",
+      "file": "tables/init_guider_task.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1053,
+      "sha256": "186d240da311832f929340ddafe290655d281d2da03931bad5f922639d5b8ec3"
+    },
+    {
+      "table": "mood_state",
+      "file": "tables/mood_state.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1909,
+      "sha256": "7f1a92e5fed10078856eb99dab819a2e74684bac7ca8c0d0f4dd52f64c1cb949"
+    },
+    {
+      "table": "npc_alarm_clock",
+      "file": "tables/npc_alarm_clock.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 656,
+      "sha256": "9016d0b038f34225fcbefbdaf1c85a9e8e8d89a4bd8518141812349de447ce1e"
+    },
+    {
+      "table": "npc_chat_collection",
+      "file": "tables/npc_chat_collection.json",
+      "source": "bin_table",
+      "row_count": 168,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 27328,
+      "sha256": "74e4236099b69366dc9225585c6e9c65453efc83ccc8f7ac0535134569c09bdf"
+    },
+    {
+      "table": "npc_chat_dialog",
+      "file": "tables/npc_chat_dialog.json",
+      "source": "bin_table",
+      "row_count": 4061,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 866742,
+      "sha256": "6b793d431a561e1054b5e2d414041987bab7cb5a7d4c1897cf523e064eaa0392"
+    },
+    {
+      "table": "npc_chat_topic",
+      "file": "tables/npc_chat_topic.json",
+      "source": "bin_table",
+      "row_count": 168,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 30001,
+      "sha256": "11874334e38c2d9592e652525a573313cada1f863379ae3a410ad216896c0a67"
+    },
+    {
+      "table": "npc_chat_topic_level_trigger",
+      "file": "tables/npc_chat_topic_level_trigger.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1785,
+      "sha256": "14a5caa34a8b90c63564ff1b6c25988439a36aa8abcecd798cf7750a345032fd"
+    },
+    {
+      "table": "npc_chat_topic_token_trigger",
+      "file": "tables/npc_chat_topic_token_trigger.json",
+      "source": "bin_table",
+      "row_count": 147,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 11070,
+      "sha256": "f07919989058e51c9166e802463586b4d746b4f21cf31fd7e2aa290650dac33d"
+    },
+    {
+      "table": "npc_cloth",
+      "file": "tables/npc_cloth.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 638,
+      "sha256": "0c1d5bb33d4999a4e6d036e1f3d5125380373156c253e888c40ca80769b681e4"
+    },
+    {
+      "table": "npc_cloth_view",
+      "file": "tables/npc_cloth_view.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5336,
+      "sha256": "fc1311959611bef702721595b4fd0989fd8cba05a4a5b7946ad3ccf5eedc6361"
+    },
+    {
+      "table": "npc_collision_config",
+      "file": "tables/npc_collision_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 371,
+      "sha256": "a9b78788f21e2a57a7f0cecebaecf1fdfa677fa742f47735831f5a11a56f7309"
+    },
+    {
+      "table": "npc_collision_library",
+      "file": "tables/npc_collision_library.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1249,
+      "sha256": "7c5584fe6c07555cb33102c9714a7ba1aec97a312a3ac6d4bb2090bd1d03aff5"
+    },
+    {
+      "table": "npc_expression_collection",
+      "file": "tables/npc_expression_collection.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6593,
+      "sha256": "cfe9a576d93f38249686aa3d9d42b902f89ae56500e549d0483146d41eee7896"
+    },
+    {
+      "table": "npc_follow_config",
+      "file": "tables/npc_follow_config.json",
+      "source": "bin_table",
+      "row_count": 104,
+      "col_count": 114,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 171360,
+      "sha256": "0f9cbfd2111b6003493b380baed514aa77fc03c0156f70120a8ae09f3c43bda0"
+    },
+    {
+      "table": "npc_move_info",
+      "file": "tables/npc_move_info.json",
+      "source": "bin_table",
+      "row_count": 146,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 43983,
+      "sha256": "d19f77fa07f972ba3d8953fdaca73279773177a84c856b76519066c8551aa7d4"
+    },
+    {
+      "table": "npc_pattern2no",
+      "file": "tables/npc_pattern2no.json",
+      "source": "bin_table",
+      "row_count": 1472,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 133787,
+      "sha256": "8294c11f844ce8d0230fe2d92fe3b18a32db947aadfb2a44cbd2ef364edd3182"
+    },
+    {
+      "table": "npc_picture_collection",
+      "file": "tables/npc_picture_collection.json",
+      "source": "bin_table",
+      "row_count": 22,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10121,
+      "sha256": "d5e4fef5232788222b7011920ccc5c7d238aaf8ac577aed10213af061120ba65"
+    },
+    {
+      "table": "npc_plot_collection",
+      "file": "tables/npc_plot_collection.json",
+      "source": "bin_table",
+      "row_count": 36,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 18219,
+      "sha256": "4016373f345e8942886db47e344f679b6958e0bc23300cf4640fd8b6d3d57be4"
+    },
+    {
+      "table": "npc_qingyi_config",
+      "file": "tables/npc_qingyi_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 359,
+      "sha256": "3e48b53dee6da40561f577947ea37debc8857c22655c1f3563d02a9171202de9"
+    },
+    {
+      "table": "npc_qingyi_level",
+      "file": "tables/npc_qingyi_level.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2365,
+      "sha256": "3211682374c5f2e159dbf7a5fe4b2ea3474fbfa622421ada7d8b6528f67da0db"
+    },
+    {
+      "table": "npc_random_pos",
+      "file": "tables/npc_random_pos.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 701,
+      "sha256": "aa1bf5144cc21dab2e62054fc0fa128cf4d38e83489922c36e03ab3e40901994"
+    },
+    {
+      "table": "npc_recycle_data",
+      "file": "tables/npc_recycle_data.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4040,
+      "sha256": "d099959ba22e149aae3c0284ed3b0d12f19a0c96c0122181c4e9d45e02c0c73c"
+    },
+    {
+      "table": "npc_refresh_rule",
+      "file": "tables/npc_refresh_rule.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2652,
+      "sha256": "a46d51e6253e0603b3e20cb1c81771e3a407180f802c06326ae955ad84c16f11"
+    },
+    {
+      "table": "npc_to_chat_collection",
+      "file": "tables/npc_to_chat_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1446,
+      "sha256": "4fe316a23202490fe68f2856e9d0f3140a301b829e4fd86ecde7cb1281aebeab"
+    },
+    {
+      "table": "npc_to_expression_collection",
+      "file": "tables/npc_to_expression_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 985,
+      "sha256": "0d4c36582e97ed34c3362cb9d79342f472350de5ecefc29647467a0dc6a11cd3"
+    },
+    {
+      "table": "npc_to_mail_collection",
+      "file": "tables/npc_to_mail_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1364,
+      "sha256": "1107c3ad17c0d4b416d3d419eeaf202656b83c4e13bb360665c39b6ced1a6f16"
+    },
+    {
+      "table": "npc_to_picture_collection",
+      "file": "tables/npc_to_picture_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 944,
+      "sha256": "0c51a3947477db69c53901c21b6eba1f4ef93419c55e2198011ff920f5dd69be"
+    },
+    {
+      "table": "npc_to_story_collection",
+      "file": "tables/npc_to_story_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 984,
+      "sha256": "73732217c0df1f388dbbe30a38fb0e0725a488712e528349b476be9911b8003b"
+    },
+    {
+      "table": "npc_to_voice_collection",
+      "file": "tables/npc_to_voice_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1185,
+      "sha256": "59df1df3397b2f60af5a67d3d683f4c17b098ef849438c6b18b291daf31b0272"
+    },
+    {
+      "table": "npc_to_zone_collection",
+      "file": "tables/npc_to_zone_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1383,
+      "sha256": "61c3c61b0aec45ac7f6fe047a7fe200b5edd332ccf8e48c0bbb66c094f5e0dc4"
+    },
+    {
+      "table": "npc_token",
+      "file": "tables/npc_token.json",
+      "source": "bin_table",
+      "row_count": 49,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 55435,
+      "sha256": "a0d954a5e01b2e7b711e0f3323703a52bc79e37e9e4b3033f212207b88e5bcbf"
+    },
+    {
+      "table": "npc_token_level_mode",
+      "file": "tables/npc_token_level_mode.json",
+      "source": "bin_table",
+      "row_count": 59,
+      "col_count": 99,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 240526,
+      "sha256": "f1df7698e1408914e24ee722c537028dff71eb2c508ba863ac0fd622c1e89d0e"
+    },
+    {
+      "table": "npc_token_map",
+      "file": "tables/npc_token_map.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 948,
+      "sha256": "9dcdb6bc18617ba74e96d668bc2cd79d67d1c95ab6af10084d2c6cf979a6ba41"
+    },
+    {
+      "table": "npc_token_star_mode",
+      "file": "tables/npc_token_star_mode.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 99,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22796,
+      "sha256": "95865ad66fded6f2c507f61f50d2a23af931743d261caf70df077aea9ad9bcc1"
+    },
+    {
+      "table": "npc_token_vistit",
+      "file": "tables/npc_token_vistit.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2651,
+      "sha256": "60ae8e335cecf1a517ecdbc256023dbfd777087cf243b9cbfa529163839242e7"
+    },
+    {
+      "table": "npc_total_collection",
+      "file": "tables/npc_total_collection.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1154,
+      "sha256": "f142d011258f3c1712327600023833f6f3f5f8f777ab5b7e693aa0ddc4f6d1d7"
+    },
+    {
+      "table": "npcs_fight_special",
+      "file": "tables/npcs_fight_special.json",
+      "source": "bin_table",
+      "row_count": 105,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5717,
+      "sha256": "5e4550abc23a905537097f527921ab8931ab4db09b55907a952d9b3b09a08268"
+    },
+    {
+      "table": "npcs_fliter",
+      "file": "tables/npcs_fliter.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 51741,
+      "sha256": "bdc2055dc13d11c7a0569e8f3c3f7e41d0e65c0871fed616439ad047e353a9c1"
+    },
+    {
+      "table": "player_favor",
+      "file": "tables/player_favor.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2407,
+      "sha256": "2d65fd42722fa424e51c5e65bcfc1ee9a0126e3770d2fc4bf8b8e04648accc93"
+    },
+    {
+      "table": "qiyu_miehuo_config",
+      "file": "tables/qiyu_miehuo_config.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1791,
+      "sha256": "49610253fc87c703eb9913500b33a58c57e7a25a2108d78522674f902655aa31"
+    },
+    {
+      "table": "quest_data",
+      "file": "tables/quest_data.json",
+      "source": "bin_table",
+      "row_count": 1978,
+      "col_count": 30,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 634637,
+      "sha256": "c2f2801b782b399ddfc2c3def62bb3fe60979d84e4f42df284f7cab45ef3f53e"
+    },
+    {
+      "table": "sneak_config",
+      "file": "tables/sneak_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 741,
+      "sha256": "750bd67eeab022ab0b6b1fc3110ab8f1a4d1e740af4bc8036ea9ef5f242b27ac"
+    },
+    {
+      "table": "sneak_enemies",
+      "file": "tables/sneak_enemies.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 347,
+      "sha256": "dc74bcbf3ab3dc0fd2ed4d6bff9d99c92b3c95fc1175d70487106ba11d0c16b9"
+    },
+    {
+      "table": "story_collect",
+      "file": "tables/story_collect.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13370,
+      "sha256": "a9ca2239152ca649a112785cd18873ff2bbff6468f6d815d2d85cda2d8988894"
+    },
+    {
+      "table": "task_order",
+      "file": "tables/task_order.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 995,
+      "sha256": "f6612f1e768a4aeed8737a5a62edbffabbc2b1b53c94413a359ea6ee6ed18ce3"
+    },
+    {
+      "table": "task_retrospection",
+      "file": "tables/task_retrospection.json",
+      "source": "bin_table",
+      "row_count": 59,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19218,
+      "sha256": "815d25e2732e2aaa1c19b08ccefd2f2a4d226a0292380eefed4283b70580891a"
+    },
+    {
+      "table": "tasks_npc_come",
+      "file": "tables/tasks_npc_come.json",
+      "source": "bin_table",
+      "row_count": 61,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5612,
+      "sha256": "f28d5f25466a80b9087265dce6c179098be3981eea9350ffc67646816b2cdd5f"
+    },
+    {
+      "table": "world_common_dialog_options",
+      "file": "tables/world_common_dialog_options.json",
+      "source": "bin_table",
+      "row_count": 90,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 17423,
+      "sha256": "c98daf3bbd3621a87324f34ddd5da232b9dc3aed2bbb3f8e01b9c6fd77fbb7c3"
+    },
+    {
+      "table": "world_common_dialog_weight",
+      "file": "tables/world_common_dialog_weight.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1255,
+      "sha256": "f80c6371b795716b18157c91dbffa8d97b3bf9223eda1f9eabbb77018d022536"
+    },
+    {
+      "table": "world_track_tasks",
+      "file": "tables/world_track_tasks.json",
+      "source": "bin_table",
+      "row_count": 28,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3949,
+      "sha256": "e7166b3816e7a9c6370e68b2ebb81a724b6d687a34ee42d39286e60dfd18669c"
+    },
+    {
+      "table": "xiayi_clue",
+      "file": "tables/xiayi_clue.json",
+      "source": "bin_table",
+      "row_count": 29,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 18040,
+      "sha256": "7202cf4d620cbef28d6e69af47d9807d06205c12d2987244f11ddfc90131e372"
+    },
+    {
+      "table": "xiayi_config",
+      "file": "tables/xiayi_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 773,
+      "sha256": "31b755ceee55d3384f411ad3c42f97c20c8724bc8325e0d18d4557c2fb4c6c2c"
+    },
+    {
+      "table": "xiayi_npc",
+      "file": "tables/xiayi_npc.json",
+      "source": "bin_table",
+      "row_count": 42,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4071,
+      "sha256": "4caac64cb64a7f542ea4523004fbf5e02ab1ba0fb8dc60dd8cf0372b2a185e4a"
+    },
+    {
+      "table": "xiayi_rescue",
+      "file": "tables/xiayi_rescue.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1282,
+      "sha256": "33be147638c3ed9fc596f5a81dc14e7e583f1e6529e497bc01d04bec530af8c0"
+    },
+    {
+      "table": "xiayi_value",
+      "file": "tables/xiayi_value.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 892,
+      "sha256": "d6f9138d25d7ca4d3e3f0c3eaa77597751a167fa52b59fd361a6ee34f91b567e"
+    },
+    {
+      "table": "xingge_npc_event",
+      "file": "tables/xingge_npc_event.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1020,
+      "sha256": "215e36e35a4374607a9794c4c6e380474643b3ce3a03fe9c88e1941d6e5f9530"
+    },
+    {
+      "table": "zhuxian_jieyu",
+      "file": "tables/zhuxian_jieyu.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 969,
+      "sha256": "165ee3a3e58d01d25c08835a2ff816ce2c59a2fdc125b483f2e984267ce15a41"
+    }
+  ],
+  "failures": []
+}

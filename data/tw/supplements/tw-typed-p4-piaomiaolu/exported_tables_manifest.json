@@ -1,0 +1,325 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:37+0800",
+  "exported_count": 26,
+  "failed_count": 0,
+  "total_rows": 80,
+  "total_bytes": 35094,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "piaomiaolu_boss",
+      "file": "tables/piaomiaolu_boss.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11425,
+      "sha256": "eff749c24b633dfa6bcc26826ef1cf472f4befe6a278c131bc02f475dbd0321f"
+    },
+    {
+      "table": "piaomiaolu_config",
+      "file": "tables/piaomiaolu_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 439,
+      "sha256": "5a9052ba73ceb82da24b8a208ac456de79cbd98bea091d1c03919a4419c71afd"
+    },
+    {
+      "table": "piaomiaolu_huoyuedu",
+      "file": "tables/piaomiaolu_huoyuedu.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 408,
+      "sha256": "afd353cf18f7909c4d945654c3581cfcbd5068ca867321f1fd8e0e25c0dc1f3d"
+    },
+    {
+      "table": "spaces.s7001.dialog",
+      "file": "tables/spaces.s7001.dialog.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 512,
+      "sha256": "320d0fc33c391fcdb78cc75888f842c641b80ca1f5d83b6c61e335dc37237388"
+    },
+    {
+      "table": "spaces.s7001.event",
+      "file": "tables/spaces.s7001.event.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1302,
+      "sha256": "374361b8f8ae3882cf8697d35306ac70c3a53c77d4ba7c88b50b36c60a89f9c0"
+    },
+    {
+      "table": "spaces.s7001.monster",
+      "file": "tables/spaces.s7001.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 500,
+      "sha256": "3f6818ded882ea337b49e98f07a4fb5f463449647f6a066452776550c159862c"
+    },
+    {
+      "table": "spaces.s7001.navipoint",
+      "file": "tables/spaces.s7001.navipoint.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 570,
+      "sha256": "095ad1cdbcd48c741e5d8eaafcdc151fb45d5c99262cf69a2789392668813cec"
+    },
+    {
+      "table": "spaces.s7001.quest",
+      "file": "tables/spaces.s7001.quest.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 840,
+      "sha256": "2ce7d458784d903ae651fec30603e136e56fcc94eb53b405c1a37cd8a136181a"
+    },
+    {
+      "table": "spaces.s7002.bossArea",
+      "file": "tables/spaces.s7002.bossArea.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 834,
+      "sha256": "ee3a9c10bc665af06a72d622d459442bfa9768ad30e9d80e4f69b1da0b861387"
+    },
+    {
+      "table": "spaces.s7002.dialog",
+      "file": "tables/spaces.s7002.dialog.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 502,
+      "sha256": "c32ea036b1f69cfb3e6fe46b2d7d5edd62fbac2426a045e8fcc71482beb958c0"
+    },
+    {
+      "table": "spaces.s7002.dynamic_airwall",
+      "file": "tables/spaces.s7002.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2376,
+      "sha256": "9988a310a2f12c724828235f626f4ae83854e707231670083835b8a3aa32bdd4"
+    },
+    {
+      "table": "spaces.s7002.event",
+      "file": "tables/spaces.s7002.event.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1330,
+      "sha256": "a8f0236480270741809a9ecbeea2059cf20bae7deed1e2d83bb7933e42e6061d"
+    },
+    {
+      "table": "spaces.s7002.monster",
+      "file": "tables/spaces.s7002.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 772,
+      "sha256": "70b06bdbd43dce06ef010722442f1430b11e6f830af4a6e989613f2316245c2f"
+    },
+    {
+      "table": "spaces.s7002.navipoint",
+      "file": "tables/spaces.s7002.navipoint.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 525,
+      "sha256": "d81856625287bbcb8fa14977eaa176abc4571d6c88c12f10e0af664c82badc80"
+    },
+    {
+      "table": "spaces.s7002.quest",
+      "file": "tables/spaces.s7002.quest.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 932,
+      "sha256": "d3866b1d914d836519e17c6dada04fe2c78e6451e758e59698ecdeb86d0374c3"
+    },
+    {
+      "table": "spaces.s7102.dialog",
+      "file": "tables/spaces.s7102.dialog.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 673,
+      "sha256": "fdedc69b29eb9c2850b96477b3c961c522d6257bee419467a261db78b9aa44cf"
+    },
+    {
+      "table": "spaces.s7102.event",
+      "file": "tables/spaces.s7102.event.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1240,
+      "sha256": "61761e8004d50409feafd8cfac1e3f1a16dcef5602a6557e3685e16406c94c19"
+    },
+    {
+      "table": "spaces.s7102.monster",
+      "file": "tables/spaces.s7102.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 510,
+      "sha256": "65fae8d406c74e4e0455935512318dc4496e55811e9af0feb68697fabd30a0a0"
+    },
+    {
+      "table": "spaces.s7102.navipoint",
+      "file": "tables/spaces.s7102.navipoint.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 618,
+      "sha256": "dc7a9f1973fa90cf4bd593c867f34e327a8cb0ca9285b212a28f2ebda054f2a1"
+    },
+    {
+      "table": "spaces.s7102.quest",
+      "file": "tables/spaces.s7102.quest.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 940,
+      "sha256": "52c7b6504d07623095ab4e8fcf7b6167031b035a495a91761a97336c25691da4"
+    },
+    {
+      "table": "spaces.s7103.dialog",
+      "file": "tables/spaces.s7103.dialog.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 644,
+      "sha256": "c4d7f6e6405207db88fe90813a219b059ff093ac05092547ea3ad8626f319cd3"
+    },
+    {
+      "table": "spaces.s7103.event",
+      "file": "tables/spaces.s7103.event.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1555,
+      "sha256": "417baec5d6ce6f10c8944ad42500f42eb24969ee896c2b2d65da483883276f88"
+    },
+    {
+      "table": "spaces.s7103.monster",
+      "file": "tables/spaces.s7103.monster.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3388,
+      "sha256": "405f7204a311df26d17f83db3da58c14736ba6b7697d56ce861bc8828e2a204a"
+    },
+    {
+      "table": "spaces.s7103.navipoint",
+      "file": "tables/spaces.s7103.navipoint.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 718,
+      "sha256": "c14010f3299a4198a7270a538071d9cf72b863e2f2f42f5d05c4b1368c2a81d2"
+    },
+    {
+      "table": "spaces.s7103.npc",
+      "file": "tables/spaces.s7103.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 487,
+      "sha256": "7175b6db6b47b7301ed61e2c6151eee0b75bf9c649865c0b99f0ff320ed08ee2"
+    },
+    {
+      "table": "spaces.s7103.quest",
+      "file": "tables/spaces.s7103.quest.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1054,
+      "sha256": "725ebed67daee151c70ce52f61773138d209a13fc879ee93f7bbfe119ec71bf2"
+    }
+  ],
+  "failures": []
+}

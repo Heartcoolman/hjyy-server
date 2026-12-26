@@ -1,0 +1,565 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:53+0800",
+  "exported_count": 46,
+  "failed_count": 0,
+  "total_rows": 3971,
+  "total_bytes": 730685,
+  "elapsed_sec": 0.05,
+  "exported": [
+    {
+      "table": "battle_grounds_config",
+      "file": "tables/battle_grounds_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 60,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2912,
+      "sha256": "89bcc0412f051de111cd939757cc76b91aec7b691e296daae7f0695762ed7b93"
+    },
+    {
+      "table": "battlefield",
+      "file": "tables/battlefield.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 41,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1754,
+      "sha256": "270c28b50ebd0941188ece82d5ed9caa7b768d9911934f66dc0645a933ebc157"
+    },
+    {
+      "table": "battlefield_boss",
+      "file": "tables/battlefield_boss.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1032,
+      "sha256": "2e72fd6479cb60766dde0db3f71e134cf4f23a8687e3890fd8a70b6913416d0f"
+    },
+    {
+      "table": "battlefield_buffs",
+      "file": "tables/battlefield_buffs.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 910,
+      "sha256": "9d5c645ecf8bc6f729183c25a7381f5b98ae3bc4ce2f9e2f3a635c5277becdd7"
+    },
+    {
+      "table": "battlefield_effects",
+      "file": "tables/battlefield_effects.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1797,
+      "sha256": "9df21b59501dc9f2ef6b7bb076c4af45af11087b778773b86948e86d26bda222"
+    },
+    {
+      "table": "battlefield_level_map",
+      "file": "tables/battlefield_level_map.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 887,
+      "sha256": "eed5978aeeba525eaabd1912b439791c8c90ebf676c6b3881e25893ddf30cff2"
+    },
+    {
+      "table": "battlefield_map",
+      "file": "tables/battlefield_map.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1862,
+      "sha256": "f5ee807b4e7238929048fc72599292d4c0dec3daa39b3e307bf93770dd1c2812"
+    },
+    {
+      "table": "battlefield_new",
+      "file": "tables/battlefield_new.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 46,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2029,
+      "sha256": "9cdef1bf7abefe18f8c18bcaa56f5b1906bfce0268e09bc097e5202bc39a9bfe"
+    },
+    {
+      "table": "battlefield_new_boss",
+      "file": "tables/battlefield_new_boss.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1037,
+      "sha256": "2e72fd6479cb60766dde0db3f71e134cf4f23a8687e3890fd8a70b6913416d0f"
+    },
+    {
+      "table": "battlefield_new_buffs",
+      "file": "tables/battlefield_new_buffs.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1609,
+      "sha256": "8ac7d3267aeb687aabbb3d74a46b9c00417c0076c32e9e2e67dda559270dd155"
+    },
+    {
+      "table": "battlefield_new_effects",
+      "file": "tables/battlefield_new_effects.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4157,
+      "sha256": "ca84c97824a1689090d3685c4c24695246057bb5df80b6af98a2456a63a046c9"
+    },
+    {
+      "table": "battlefield_new_space",
+      "file": "tables/battlefield_new_space.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1409,
+      "sha256": "8e5f5722ec35ace97d6f82dc44b53104ca4d26e89b0a89c596f08aa23ba513bd"
+    },
+    {
+      "table": "battlefield_score",
+      "file": "tables/battlefield_score.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1433,
+      "sha256": "7af09dc3ed1f7b2551849806ce3c66a3f8b9314c77f99d9de79af9908aa039b1"
+    },
+    {
+      "table": "battlefield_space",
+      "file": "tables/battlefield_space.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 29,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1365,
+      "sha256": "c727dc3ad8f5e5c022452a86780427cadec22e4e44dc938ef83836dfcba1ee14"
+    },
+    {
+      "table": "chiji_bag_config",
+      "file": "tables/chiji_bag_config.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 813,
+      "sha256": "6e0fc5f5981f4a62b7a1df65b65f645c11f8b8b5e6520a6ad8f0febecf72f31d"
+    },
+    {
+      "table": "chiji_season",
+      "file": "tables/chiji_season.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 653,
+      "sha256": "d7fc72483d1879809b0b8a43ff2421b2dfb07e99aca2842636bc3eb6d43a7735"
+    },
+    {
+      "table": "chiji_season_level",
+      "file": "tables/chiji_season_level.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2891,
+      "sha256": "dfe3a7dc4971cebf34992e20cab84244136bfde896c7b3a746fa120801ddd351"
+    },
+    {
+      "table": "fair_lunjian",
+      "file": "tables/fair_lunjian.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2682,
+      "sha256": "69b03f9b8855b714e94393606f71f92ae655fbe52eaee77e2c5be95e82ef533f"
+    },
+    {
+      "table": "fair_lunjian_stage",
+      "file": "tables/fair_lunjian_stage.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1009,
+      "sha256": "8908da120293655d117c864fde0ac8e0228a394862166753c196265efd505022"
+    },
+    {
+      "table": "fair_lunjian_sub_stage",
+      "file": "tables/fair_lunjian_sub_stage.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 446,
+      "sha256": "a63cf9196c8e754752a29a4312248ad20c1dc8de554bd93726b2507421a7acc9"
+    },
+    {
+      "table": "fair_lunjian_teji",
+      "file": "tables/fair_lunjian_teji.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3013,
+      "sha256": "2a80964a90071885170028280159f9cbc20177ef9440e77c457bb14b22f8cfba"
+    },
+    {
+      "table": "fair_lunjian_teji_effect",
+      "file": "tables/fair_lunjian_teji_effect.json",
+      "source": "bin_table",
+      "row_count": 86,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7609,
+      "sha256": "56828bc866dbf1df55b960ae07490cb5e5a775163ade4b784a97a0ad3165d2f7"
+    },
+    {
+      "table": "guild_declare_war",
+      "file": "tables/guild_declare_war.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 112,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4973,
+      "sha256": "032434cbb67a7e4d28e9a93e3401805d5c11807a664ffd812144c2d277c82629"
+    },
+    {
+      "table": "guild_declare_war_cost_ratio",
+      "file": "tables/guild_declare_war_cost_ratio.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 766,
+      "sha256": "ab68dd6a225a051f6b4caf7cd1fd2b4a2756eeb4b2373374a84e485c1c659bd1"
+    },
+    {
+      "table": "guild_force_battle_base",
+      "file": "tables/guild_force_battle_base.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 47,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2351,
+      "sha256": "d518dd0ea93bc51fc78ccbf6849181ad0ed12d9b80759b8ef49bf866233dc1ce"
+    },
+    {
+      "table": "spaces.s35.dialog",
+      "file": "tables/spaces.s35.dialog.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1577,
+      "sha256": "8c0fd08635b0e07b516babbf737b3249b24134bcc048361c52ccb9393de750f3"
+    },
+    {
+      "table": "spaces.s35.interactPointStuff",
+      "file": "tables/spaces.s35.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2645,
+      "sha256": "f74bfec5626ce49dd54bf9605079861d4e6c706fbb7cb4588a69ab83a232b488"
+    },
+    {
+      "table": "spaces.s35.monster",
+      "file": "tables/spaces.s35.monster.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1882,
+      "sha256": "b22babce696a11d6371a542f6c0df8bf798f5b8f5f16ad6dc2ba9a9584f5436a"
+    },
+    {
+      "table": "spaces.s35.navipoint",
+      "file": "tables/spaces.s35.navipoint.json",
+      "source": "bin_table",
+      "row_count": 2991,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 515733,
+      "sha256": "2d024e5091dab12dd15299817a8a663f5cec04ea20b133eaf4f9981df42cbf13"
+    },
+    {
+      "table": "spaces.s35.npc",
+      "file": "tables/spaces.s35.npc.json",
+      "source": "bin_table",
+      "row_count": 426,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 84467,
+      "sha256": "880c66a6db57c087adcbfd7ab5b5e746b7acc8b9a952a2dd24755817a8f545c6"
+    },
+    {
+      "table": "spaces.s35.region",
+      "file": "tables/spaces.s35.region.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11813,
+      "sha256": "7ce276a98d89ed1d65040810279213d9d41731dc1925dddb4a9f6ce2e05807cd"
+    },
+    {
+      "table": "spaces.s35.trap",
+      "file": "tables/spaces.s35.trap.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1185,
+      "sha256": "e599c6d3307868080da4dbf291e8b58f86239c0e365bdd745d572ecb88fd3016"
+    },
+    {
+      "table": "spaces.s4001.dynamic_airwall",
+      "file": "tables/spaces.s4001.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3162,
+      "sha256": "c6121345e7274a7bb55b707cabea04c734449685167d7d2559a715e9bf44f8ec"
+    },
+    {
+      "table": "spaces.s4001.interactPointStuff",
+      "file": "tables/spaces.s4001.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 488,
+      "sha256": "979671a5cf1cca8c339cd54407c884a9ac115f48701788c5d60d31d04da03ad5"
+    },
+    {
+      "table": "spaces.s4001.navipoint",
+      "file": "tables/spaces.s4001.navipoint.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3483,
+      "sha256": "c708867371611676200b311409ee0da78b71f940e2863bece7a259d376a3abbf"
+    },
+    {
+      "table": "spaces.s4006.interactPointStuff",
+      "file": "tables/spaces.s4006.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 118,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24287,
+      "sha256": "ff5db63e5eaaf30d308f3fbee96b12c7222158a35e0f0996fa71bd27fccdb42c"
+    },
+    {
+      "table": "spaces.s4006.monster",
+      "file": "tables/spaces.s4006.monster.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3221,
+      "sha256": "89226a39f8af94e2ee75a561c55e67b459e97463898f879241ce38506cc8dfe0"
+    },
+    {
+      "table": "spaces.s4006.navipoint",
+      "file": "tables/spaces.s4006.navipoint.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1250,
+      "sha256": "eadcb34b4caaed85d919052b9099f16278cc08e07222e43d1b0fe9eb3d7bb3a7"
+    },
+    {
+      "table": "spaces.s4006.npc",
+      "file": "tables/spaces.s4006.npc.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9251,
+      "sha256": "e8fbd9e2de211b26d266101e411629827c038f93bc5acb5fd65e24c00b77af98"
+    },
+    {
+      "table": "spaces.s4006.region",
+      "file": "tables/spaces.s4006.region.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1135,
+      "sha256": "6f204babeb7604a0a22cbc4e9103f3fd08dd3e7002f4c5f70cecab906e62be77"
+    },
+    {
+      "table": "spaces.s4007.dynamic_airwall",
+      "file": "tables/spaces.s4007.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3162,
+      "sha256": "c6121345e7274a7bb55b707cabea04c734449685167d7d2559a715e9bf44f8ec"
+    },
+    {
+      "table": "spaces.s4007.navipoint",
+      "file": "tables/spaces.s4007.navipoint.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3483,
+      "sha256": "c708867371611676200b311409ee0da78b71f940e2863bece7a259d376a3abbf"
+    },
+    {
+      "table": "spaces.s9.transportation_npc",
+      "file": "tables/spaces.s9.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 623,
+      "sha256": "62eb8f9b3f115289e300ba5af5173b9481d98175edb1573b67753a0113572a06"
+    },
+    {
+      "table": "treasure_cave",
+      "file": "tables/treasure_cave.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1755,
+      "sha256": "1e3f06350bba0932c3e7facf92f4e82ad5ab49576ae1053378fa250e20a353b1"
+    },
+    {
+      "table": "treasure_hunting",
+      "file": "tables/treasure_hunting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1782,
+      "sha256": "ddd7197c33e69db3bd8b12228e468f742c7c0bfaed2d62c69804cdc5b58ff551"
+    },
+    {
+      "table": "treasure_hunting_text",
+      "file": "tables/treasure_hunting_text.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2902,
+      "sha256": "19bc813dcc2de297908877fc9613ab2bd17fbed0771bf9a042fcdf9ac5c44d0f"
+    }
+  ],
+  "failures": []
+}

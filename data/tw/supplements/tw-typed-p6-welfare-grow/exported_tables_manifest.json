@@ -1,0 +1,325 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T10:51:09+0800",
+  "exported_count": 26,
+  "failed_count": 0,
+  "total_rows": 357,
+  "total_bytes": 76867,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "level_gift_conf",
+      "file": "tables/level_gift_conf.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2053,
+      "sha256": "713ed5b164fc524e819ba7e49a41b7b38e23243f547cacedbaa69085205b5caf"
+    },
+    {
+      "table": "welfare_gifts",
+      "file": "tables/welfare_gifts.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1437,
+      "sha256": "f187cf9f500e8f9fe5be930cc7f3d600d3eb2dcb7e2793339c781b028504fcab"
+    },
+    {
+      "table": "resident_benefit_detail",
+      "file": "tables/resident_benefit_detail.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6701,
+      "sha256": "54d3b6a088f906f84946ce2ba628a4f7136ec51d3f84db3ffbe6a981ca330771"
+    },
+    {
+      "table": "resident_benefit_show",
+      "file": "tables/resident_benefit_show.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2796,
+      "sha256": "0c818574201d648e495a8875551a66f2558837a7b6166336b1aa940e4fce4949"
+    },
+    {
+      "table": "fund",
+      "file": "tables/fund.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 755,
+      "sha256": "3493e4cc88afc7a7cc9036910f90badc79d5943541047631e35dbeef10c4232c"
+    },
+    {
+      "table": "fund_condition",
+      "file": "tables/fund_condition.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 517,
+      "sha256": "6970b54f4ae88b3740127e984a04b15f91e4306ba31d71af4dffe81018e42484"
+    },
+    {
+      "table": "fund_desc",
+      "file": "tables/fund_desc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 900,
+      "sha256": "5b9f4919c62fcbbc62e4d88fc57efb560f8a44f18d66a964cafab21dca8788b1"
+    },
+    {
+      "table": "fund_email",
+      "file": "tables/fund_email.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4862,
+      "sha256": "49781e219e71d6364c341829d082f9de6a9a03ce6744559eb0f45efff3feca2d"
+    },
+    {
+      "table": "fund_return",
+      "file": "tables/fund_return.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2114,
+      "sha256": "c747c4854512bb572b1fd9f11b894fcb3668a6162d6099c309cac2dbe693dbc5"
+    },
+    {
+      "table": "login_fund",
+      "file": "tables/login_fund.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1939,
+      "sha256": "28fd07725e0a77f9069d77eada5260f71f219870996316fd46e73efa5d515874"
+    },
+    {
+      "table": "login_fund_return",
+      "file": "tables/login_fund_return.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 965,
+      "sha256": "3689c190a697f17cbfe3b32834cff3796aadc43cdf9c3d8e9407bd66df4e4542"
+    },
+    {
+      "table": "silver_bank_setting",
+      "file": "tables/silver_bank_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 361,
+      "sha256": "3a84fdbff8e253be6fc202e92c166459f0c6afed06df0008a9b228cf34cb3e0b"
+    },
+    {
+      "table": "jieyuan_fund",
+      "file": "tables/jieyuan_fund.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 692,
+      "sha256": "7c97ddb2fbfbcc5912d626bb22f95767b3219f3503712dd6c9ed660bbfdaea49"
+    },
+    {
+      "table": "growup_items",
+      "file": "tables/growup_items.json",
+      "source": "bin_table",
+      "row_count": 33,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11260,
+      "sha256": "7df760699a6ba9f24c3323b5ed2d539756195e6531247d8729a4b77757b30ae5"
+    },
+    {
+      "table": "growup_quick_exchange_switch",
+      "file": "tables/growup_quick_exchange_switch.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 441,
+      "sha256": "3e24d1aadeb93d1a17b34fec6ae822cb12dc2d2e2e5459241a3f56073dac2661"
+    },
+    {
+      "table": "growup_rank_progress",
+      "file": "tables/growup_rank_progress.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 837,
+      "sha256": "5cdf753646ec18e00952148627176f7034a8739369fa469382b6bae7777c71f8"
+    },
+    {
+      "table": "growup_rank_stage",
+      "file": "tables/growup_rank_stage.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1082,
+      "sha256": "624e45704705534f5be4241d068b83d49f080f257960654b55c40b4c8eb9e447"
+    },
+    {
+      "table": "growup_types",
+      "file": "tables/growup_types.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5262,
+      "sha256": "acc8a47434d9d21dbf1ded82d5f6c403b4944627f62b5d5df02ee0366bf8ecad"
+    },
+    {
+      "table": "beginner_treasury_classify",
+      "file": "tables/beginner_treasury_classify.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1065,
+      "sha256": "5e1027859948cebec87cf8ec600c12607121482ee15a85d41150108fec6390c9"
+    },
+    {
+      "table": "beginner_treasury_classify_info",
+      "file": "tables/beginner_treasury_classify_info.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 823,
+      "sha256": "b2f48917c9011083b8c2b26563d76660496cef64e9d846a47e455633c8dcb733"
+    },
+    {
+      "table": "beginner_treasury_common",
+      "file": "tables/beginner_treasury_common.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 439,
+      "sha256": "41d2ef4e17c3e1b500b533e69e5ea8a1b9de2d5259643b381edb88e2bf56fcd9"
+    },
+    {
+      "table": "beginner_treasury_group",
+      "file": "tables/beginner_treasury_group.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 493,
+      "sha256": "5c38ba4bab1e5ebe029474975e1948864e8d59dd8f53a548e0f582607715f466"
+    },
+    {
+      "table": "beginner_treasury_reward",
+      "file": "tables/beginner_treasury_reward.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 810,
+      "sha256": "ae8d545e2c94de0005ead4f417d76278fd96eb868427064d28c47271eeea52b5"
+    },
+    {
+      "table": "beginner_treasury_system",
+      "file": "tables/beginner_treasury_system.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8015,
+      "sha256": "313068d065aee0c30bbbbdedf042f9488f562d9f65008138685199c5a5ef8d7b"
+    },
+    {
+      "table": "beginner_treasury_task",
+      "file": "tables/beginner_treasury_task.json",
+      "source": "bin_table",
+      "row_count": 47,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 14696,
+      "sha256": "dfdc746482da60f110d88fb1b819ae02cc5997c80bd318e0f1231573362045a9"
+    },
+    {
+      "table": "beginner_treasury_task_index",
+      "file": "tables/beginner_treasury_task_index.json",
+      "source": "bin_table",
+      "row_count": 84,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5552,
+      "sha256": "4b2a2ad50374e97428ba1bbc97e2c89a6a3eab9c612ab7a75158d61f029f2c16"
+    }
+  ],
+  "failures": []
+}

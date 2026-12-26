@@ -1,0 +1,127 @@
+"""Team dungeon entry, vote, roll and reward-count C2S handlers (TW 63.1.1.79).
+
+Client evidence:
+- `hexm/client/net/entities/avatar_members/imp_space.py` / `imp_instance.py` C2S sites,
+  verified arities from `RpcCatalog` (all positional, zero keyword arguments):
+  apply_enter_space(spaceno, spaceid, cntl_info), rpc_fuben_vote_result(vote_id, result),
+  apply_exit_from_team_dungeon(), apply_back_to_fuben_space(space_id),
+  rpc_roll_vote_result(vote_id, vote_type), instance_team_get_teammate_boss_reward_num().
+- TaskService.jump_out_from_dungeon:1647 exits and disbands membership, :1651
+  temporarily leaves via apply_quit_space(). InstanceService:63 removes a
+  saved quest by scene, :383 chooses the team's normal reward mode.
+- apply_enter_space also carries coach travel between open-world maps (services/coach.py).
+"""
+from hjyy.services import coach, p11_treasure_guild_war as wars, visits
+
+from .registry import Method
+
+
+def _manager(session):
+    world = getattr(session.app, 'world', None)
+    return getattr(world, 'dungeons', None) if world is not None else None
+
+
+async def handle(session, name, args):
+    manager = _manager(session)
+    if manager is None:
+        return
+    world = session.app.world
+    if hasattr(world, 'p11_team') and await world.p11_team.dummy.intercept(session, name, args):
+        return
+    if hasattr(world, 'p11_pve') and await world.p11_pve.intercept(session, name, args):
+        return
+    if name == 'apply_enter_space':
+        spaceno, spaceid, cntl_info = args
+        solo = session.app.world.piaomiaolu
+        if type(spaceno) is not int or type(cntl_info) is not dict:
+            return
+        if spaceno == wars.CAVE_SPACE:
+            player = world.players.get(session.entity.guid)
+            if player and player.session is session and not spaceid:
+                async with player.lock:
+                    if (world.players.get(session.entity.guid) is player and session.state == 'IN_GAME'
+                            and not world.visits.is_dungeon(player.actor.body.spaceno)
+                            and not visits.occupied(world, player)):
+                        await wars.enter_cave_locked(world, player)
+        elif spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
+            await _guild_enter(world, session, spaceno, spaceid)
+        elif coach.supported(world.tw, spaceno):
+            await coach.enter(world, session, spaceno, spaceid, cntl_info)
+        elif type(spaceno) is int and solo.supported(spaceno):
+            if spaceid or not isinstance(cntl_info, dict):
+                return
+            await solo.enter_space(session, spaceno)
+        else:
+            await manager.apply_enter(session, spaceno, spaceid, cntl_info)
+    elif name in ('apply_exit_space', 'apply_quit_space'):
+        # common_leave_wanfa.confirm_leave_dungeon:209 calls without arguments.
+        if not await world.piaomiaolu.exit_player(session):
+            player = world.players.get(session.entity.guid)
+            if player and player.session is session:
+                if manager.instance_for_player(player) is not None:
+                    await manager.exit_player(session)
+                    return
+                async with player.lock:
+                    if (world.players.get(session.entity.guid) is player and not player.pending
+                            and player.actor.body.spaceno in (
+                                wars.CAVE_SPACE, wars.FORCE_SPACE,
+                                world.tw.get('guild_sit_config', 588)['map_id'],
+                                world.tw.get('zongmen_scene_birth_conf', 1)['space_no'])):
+                        await world.visits.change(player, world.visits.home, reason='private_exit')
+    elif name == 'rpc_fuben_vote_result':
+        vote_id, result = args
+        await manager.fuben_vote(session, vote_id, result)
+    elif name == 'apply_exit_from_team_dungeon':
+        await manager.exit_player(session, leave_team=True)
+    elif name == 'instance_rm_save_point':
+        await manager.remove_save(session, args[0])
+    elif name == 'rpc_instance_set_team_reward_mode':
+        await manager.set_reward_mode(session, *args)
+    elif name == 'apply_back_to_fuben_space':
+        space_id, = args
+        await manager.back_to_space(session, space_id)
+    elif name == 'rpc_roll_vote_result':
+        vote_id, vote_type = args
+        await manager.roll_vote(session, vote_id, vote_type)
+    elif name == 'instance_team_get_teammate_boss_reward_num':
+        await manager.teammate_boss_reward_num(session)
+    elif name == 'space_wanfa_yesu_get_house_status':
+        await manager.yesu(session)
+    elif name == 'space_wanfa_yesu_try_enter_house':
+        await manager.yesu(session, choose=True, room=args[0])
+
+
+async def _guild_enter(world, session, scene, space_id):
+    # guild_activity_handler._navigate_to_guild_task_npc:1122 sends the guild id.
+    from hjyy.services import guild
+    from hjyy.storage import guild as store
+    player = world.players.get(session.entity.guid)
+    if player is None or player.session is not session:
+        return
+    async with guild.guild_lock(world), player.lock:
+        member = await world.app.db.chat(store.membership, session.char.id)
+        if (not member or world.app.codec.wire(member[0]) != space_id
+                or not guild.present(world, player) or player.pending or player.combat.dead
+                or not player.travel or scene in session.missing_maps
+                or world.visits.is_dungeon(player.actor.body.spaceno)
+                or player.actor.body.spaceno == scene):
+            return
+        entry = world.scenes.entrance(scene)
+        await world.visits.story_transfer(player, scene, entry['entrance'], float(entry['yaw'] or 0.0),
+                                          'guild_enter', space_id=space_id)
+
+
+ROUTES = {
+    'apply_exit_space': Method(handle, (0,), 'catalog'),
+    'apply_quit_space': Method(handle, (0,), 'catalog'),
+    'instance_rm_save_point': Method(handle, (1,), 'catalog'),
+    'rpc_instance_set_team_reward_mode': Method(handle, (3,), 'catalog'),
+    'apply_enter_space': Method(handle, (3,), 'catalog'),
+    'rpc_fuben_vote_result': Method(handle, (2,), 'catalog'),
+    'apply_exit_from_team_dungeon': Method(handle, (0,), 'catalog'),
+    'apply_back_to_fuben_space': Method(handle, (1,), 'catalog'),
+    'rpc_roll_vote_result': Method(handle, (2,), 'catalog'),
+    'instance_team_get_teammate_boss_reward_num': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_get_house_status': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_try_enter_house': Method(handle, (1,), 'catalog'),
+}

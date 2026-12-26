@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T03:02:41+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 7,
+  "total_bytes": 171242,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "stuff_subtype_map",
+      "file": "tables/stuff_subtype_map.json",
+      "source": "pyc_static:tagged",
+      "row_count": 7,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 171242,
+      "sha256": "f028dad338b8199f89e5de71e4833271f16b7e7fac6bc7a286a78f1764170efa"
+    }
+  ],
+  "failures": []
+}

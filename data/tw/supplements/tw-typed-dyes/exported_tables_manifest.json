@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T23:07:35+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 2263,
+  "total_bytes": 1895059,
+  "elapsed_sec": 0.12,
+  "exported": [
+    {
+      "table": "cloth_color",
+      "file": "tables/cloth_color.json",
+      "source": "bin_table",
+      "row_count": 478,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1167399,
+      "sha256": "87da9cefecbbc24a0ea54dd45fa3facb6c4598203c3b770b37bc815d18782fab"
+    },
+    {
+      "table": "cloth_color_plan_cost",
+      "file": "tables/cloth_color_plan_cost.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 578,
+      "sha256": "aee9c01ece6d87011b7d9b608a5fdc49cc11a2474ae9a3ef765ea29ba3094f61"
+    },
+    {
+      "table": "cloth2_color",
+      "file": "tables/cloth2_color.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1656,
+      "sha256": "d2c330723c0fc3867b38d55019d24b0debb040375f04ee9e2ab7b450732897e4"
+    },
+    {
+      "table": "part_info",
+      "file": "tables/part_info.json",
+      "source": "bin_table",
+      "row_count": 1778,
+      "col_count": 177,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 725426,
+      "sha256": "8563662e3f822baf563e3bdee2cd3fdb323475420c329c57afe8a7cb44bd9d49"
+    }
+  ],
+  "failures": []
+}

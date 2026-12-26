@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T21:41:55+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 185,
+  "total_bytes": 57598,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "disciple_book_exp",
+      "file": "tables/disciple_book_exp.json",
+      "source": "pyc_static:tagged",
+      "row_count": 185,
+      "col_count": 19,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 57598,
+      "sha256": "5d204471e1c197f423ea346cc0132543dc2400aa64069d3f3a039927ceed8937"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,145 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:50+0800",
+  "exported_count": 11,
+  "failed_count": 0,
+  "total_rows": 691,
+  "total_bytes": 286361,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "bingqiku",
+      "file": "tables/bingqiku.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 832,
+      "sha256": "f99bd8410923fd037b64d05e1d10444cd4a3936a6415c75e5b8ea517908392af"
+    },
+    {
+      "table": "school_change_data",
+      "file": "tables/school_change_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5097,
+      "sha256": "913c08970dbb75479bde4a28f0d8d613e36116c5d2ecc7cc7a170baad8609efe"
+    },
+    {
+      "table": "server_level_data",
+      "file": "tables/server_level_data.json",
+      "source": "bin_table",
+      "row_count": 130,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 54024,
+      "sha256": "f8be951305efd2cd083969bbb12e65af80c4b6c9e5032eaf3b0f0813fc5d4d5e"
+    },
+    {
+      "table": "server_level_unlock",
+      "file": "tables/server_level_unlock.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 161,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15383,
+      "sha256": "1f9c7abd1bc4f0810efcb8e51cec31e9dbe0bfb5d4a796569066b630a9990b21"
+    },
+    {
+      "table": "zongpai_base",
+      "file": "tables/zongpai_base.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5974,
+      "sha256": "27f91b2b109c6721b18b520b47c620ba54a99070eef345787b7971762d8b81b9"
+    },
+    {
+      "table": "zongpai_skill_base",
+      "file": "tables/zongpai_skill_base.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4201,
+      "sha256": "0f67d78bf1c650945f5e95d0ce3caa24d41a7a41b702bd356d4f66d75b9f45f7"
+    },
+    {
+      "table": "zongpai_skill_stuff",
+      "file": "tables/zongpai_skill_stuff.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34958,
+      "sha256": "09b6af7d1ff5460ccbafe0db269a7b26a3e17768504a0be1e0c4f08e75226f7c"
+    },
+    {
+      "table": "zongpai_skills",
+      "file": "tables/zongpai_skills.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33777,
+      "sha256": "8e9d0c762c8e81d1bf92ba807ec5d1f83e61fc20c5a1e628c0a33594e6226556"
+    },
+    {
+      "table": "zongpai_skills_dec",
+      "file": "tables/zongpai_skills_dec.json",
+      "source": "bin_table",
+      "row_count": 180,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 129733,
+      "sha256": "61756dcc767de0024c1b8446350dcd64d83fa402914e1dcd9ebe6718bb556d8c"
+    },
+    {
+      "table": "zongpai_switch_cost",
+      "file": "tables/zongpai_switch_cost.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 984,
+      "sha256": "13a2a4416847884c4b5372897f2a288afb406219329505bfb49eae4e633a5fdc"
+    },
+    {
+      "table": "zongpai_task_base",
+      "file": "tables/zongpai_task_base.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1398,
+      "sha256": "df3b2abc2d2d4d3f3148df042ca6ba0a9ba205d9bb801fdf0c78273f57383ba4"
+    }
+  ],
+  "failures": []
+}

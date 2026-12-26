@@ -1,0 +1,2289 @@
+{
+  "build": "63.1.1.79",
+  "base": 0,
+  "count": 190,
+  "by_name": {
+    "ChangePos": {
+      "id": 0,
+      "name": "ChangePos",
+      "event": "change_pos",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "CombatEffect": {
+      "id": 1,
+      "name": "CombatEffect",
+      "event": "combat_effect",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "MFEffect": {
+      "id": 2,
+      "name": "MFEffect",
+      "event": "mf_effect",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Anim": {
+      "id": 3,
+      "name": "Anim",
+      "event": "anim",
+      "flags": "FLAG_ALL"
+    },
+    "AnimVariables": {
+      "id": 4,
+      "name": "AnimVariables",
+      "event": "anim.variables",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "AnimVariablesAll": {
+      "id": 5,
+      "name": "AnimVariablesAll",
+      "event": "anim.variables_all",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "AnimEnd": {
+      "id": 6,
+      "name": "AnimEnd",
+      "event": "anim.end",
+      "flags": "FLAG_ALL|FLAG_SYNC_FINISH"
+    },
+    "ClimbLadder": {
+      "id": 7,
+      "name": "ClimbLadder",
+      "event": "climb_ladder",
+      "flags": "FLAG_ALL"
+    },
+    "Behit": {
+      "id": 8,
+      "name": "Behit",
+      "event": "behit",
+      "flags": "FLAG_ALL"
+    },
+    "BehitPacked": {
+      "id": 9,
+      "name": "BehitPacked",
+      "event": "behitpacked",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "Die": {
+      "id": 10,
+      "name": "Die",
+      "event": "die",
+      "flags": "FLAG_ALL"
+    },
+    "Revive": {
+      "id": 11,
+      "name": "Revive",
+      "event": "revive",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_BATTLE_NPC"
+    },
+    "Skill": {
+      "id": 12,
+      "name": "Skill",
+      "event": "skill",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "SkillAnimVariables": {
+      "id": 13,
+      "name": "SkillAnimVariables",
+      "event": "skill.anim_variables",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "ServerSkill": {
+      "id": 14,
+      "name": "ServerSkill",
+      "event": "server_skill",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "SkillEnd": {
+      "id": 15,
+      "name": "SkillEnd",
+      "event": "skill.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_SYNC_FINISH|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "Run": {
+      "id": 16,
+      "name": "Run",
+      "event": "run",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RunStop": {
+      "id": 17,
+      "name": "RunStop",
+      "event": "run.stop",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Jump": {
+      "id": 18,
+      "name": "Jump",
+      "event": "jump",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "JumpContinue": {
+      "id": 19,
+      "name": "JumpContinue",
+      "event": "jump.continue",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "JumpDes": {
+      "id": 20,
+      "name": "JumpDes",
+      "event": "jump.destination",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "JumpEnd": {
+      "id": 21,
+      "name": "JumpEnd",
+      "event": "jump.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Screenshot": {
+      "id": 22,
+      "name": "Screenshot",
+      "event": "screenshot",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "JumpFollowStart": {
+      "id": 23,
+      "name": "JumpFollowStart",
+      "event": "jump_follow",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    "JumpFollowContinue": {
+      "id": 24,
+      "name": "JumpFollowContinue",
+      "event": "jump_follow.continue",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    "JumpFollowEnd": {
+      "id": 25,
+      "name": "JumpFollowEnd",
+      "event": "jump_follow.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    "HomelandDance": {
+      "id": 26,
+      "name": "HomelandDance",
+      "event": "homeland_dance",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "HomelandDanceEnd": {
+      "id": 27,
+      "name": "HomelandDanceEnd",
+      "event": "homeland_dance.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Mining": {
+      "id": 28,
+      "name": "Mining",
+      "event": "mining",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "MiningEnd": {
+      "id": 29,
+      "name": "MiningEnd",
+      "event": "mining.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Gesture": {
+      "id": 30,
+      "name": "Gesture",
+      "event": "gesture",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GestureEnd": {
+      "id": 31,
+      "name": "GestureEnd",
+      "event": "gesture.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Emotion": {
+      "id": 32,
+      "name": "Emotion",
+      "event": "emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "EmotionEnd": {
+      "id": 33,
+      "name": "EmotionEnd",
+      "event": "emotion.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "BillboardAllServer": {
+      "id": 34,
+      "name": "BillboardAllServer",
+      "event": "billboard_all_server",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "ExactEmotion": {
+      "id": 35,
+      "name": "ExactEmotion",
+      "event": "exact_emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ExactEmotionRun": {
+      "id": 36,
+      "name": "ExactEmotionRun",
+      "event": "exact_emotion.run",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "ExactEmotionStop": {
+      "id": 37,
+      "name": "ExactEmotionStop",
+      "event": "exact_emotion.stop",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "ExactEmotionEnd": {
+      "id": 38,
+      "name": "ExactEmotionEnd",
+      "event": "exact_emotion.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Levelup": {
+      "id": 39,
+      "name": "Levelup",
+      "event": "levelup",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "WorldEffect": {
+      "id": 40,
+      "name": "WorldEffect",
+      "event": "world_effect",
+      "flags": "FLAG_MONSTER|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Ride": {
+      "id": 41,
+      "name": "Ride",
+      "event": "ride",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "RideCollide": {
+      "id": 42,
+      "name": "RideCollide",
+      "event": "ride.collide",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "RideDown": {
+      "id": 43,
+      "name": "RideDown",
+      "event": "ride.down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "RideModeChange": {
+      "id": 44,
+      "name": "RideModeChange",
+      "event": "ride.mode_change",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "RideFollow": {
+      "id": 45,
+      "name": "RideFollow",
+      "event": "ride.follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RideFollowLeave": {
+      "id": 46,
+      "name": "RideFollowLeave",
+      "event": "ride.follow_leave",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RideFollowHorseChangeMode": {
+      "id": 47,
+      "name": "RideFollowHorseChangeMode",
+      "event": "ride.follow_mode_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "Move2d": {
+      "id": 48,
+      "name": "Move2d",
+      "event": "move2d",
+      "flags": "FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "Move2dEnd": {
+      "id": 49,
+      "name": "Move2dEnd",
+      "event": "move2d.end",
+      "flags": "FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_INSTANT|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    "Popo": {
+      "id": 50,
+      "name": "Popo",
+      "event": "popo",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    "Dazuo": {
+      "id": 51,
+      "name": "Dazuo",
+      "event": "dazuo",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "DazuoEnd": {
+      "id": 52,
+      "name": "DazuoEnd",
+      "event": "dazuo.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "BoatChangeYaw": {
+      "id": 53,
+      "name": "BoatChangeYaw",
+      "event": "boat.change_yaw",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "Bath": {
+      "id": 54,
+      "name": "Bath",
+      "event": "bath",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "BathEnd": {
+      "id": 55,
+      "name": "BathEnd",
+      "event": "bath.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "Chuangong": {
+      "id": 56,
+      "name": "Chuangong",
+      "event": "chuangong",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ChuangongEnd": {
+      "id": 57,
+      "name": "ChuangongEnd",
+      "event": "chuangong.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Couple": {
+      "id": 58,
+      "name": "Couple",
+      "event": "couple.start",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CoupleEnd": {
+      "id": 59,
+      "name": "CoupleEnd",
+      "event": "couple.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CoupleRide": {
+      "id": 60,
+      "name": "CoupleRide",
+      "event": "couple_ride",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "CoupleRideDown": {
+      "id": 61,
+      "name": "CoupleRideDown",
+      "event": "couple_ride.down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "CoupleRidePos": {
+      "id": 62,
+      "name": "CoupleRidePos",
+      "event": "couple_ride.refresh_seat",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "CoupleRideFishAnim": {
+      "id": 63,
+      "name": "CoupleRideFishAnim",
+      "event": "couple_ride.fish_anim",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "RideFlyUp": {
+      "id": 64,
+      "name": "RideFlyUp",
+      "event": "ride.fly_up",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "RideFlyDown": {
+      "id": 65,
+      "name": "RideFlyDown",
+      "event": "ride.fly_down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "RideAttachAdd": {
+      "id": 66,
+      "name": "RideAttachAdd",
+      "event": "ride.attach_add",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "RideAttachDelete": {
+      "id": 67,
+      "name": "RideAttachDelete",
+      "event": "ride.attach_delete",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "Sound": {
+      "id": 68,
+      "name": "Sound",
+      "event": "sound",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CoupleJump": {
+      "id": 69,
+      "name": "CoupleJump",
+      "event": "couple_jump",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "CoupleJumpReady": {
+      "id": 70,
+      "name": "CoupleJumpReady",
+      "event": "couple_jump.ready",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CoupleJumpEnd": {
+      "id": 71,
+      "name": "CoupleJumpEnd",
+      "event": "couple_jump.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "CoupleJumpChangeParameters": {
+      "id": 72,
+      "name": "CoupleJumpChangeParameters",
+      "event": "couple_jump.change_parameters",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "CoupleJumpPassive": {
+      "id": 73,
+      "name": "CoupleJumpPassive",
+      "event": "couple_jump.passive",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "PetInteraction": {
+      "id": 74,
+      "name": "PetInteraction",
+      "event": "pet_interaction",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "PetInteractionEnd": {
+      "id": 75,
+      "name": "PetInteractionEnd",
+      "event": "pet_interaction.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "PetInteractionFail": {
+      "id": 76,
+      "name": "PetInteractionFail",
+      "event": "pet_interaction.fail",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "Chengzhong": {
+      "id": 77,
+      "name": "Chengzhong",
+      "event": "chengzhong",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CollideBoat": {
+      "id": 78,
+      "name": "CollideBoat",
+      "event": "collide_boat",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    "Begging": {
+      "id": 79,
+      "name": "Begging",
+      "event": "begging",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "BeggingEnd": {
+      "id": 80,
+      "name": "BeggingEnd",
+      "event": "begging.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "BeggingEmotion": {
+      "id": 81,
+      "name": "BeggingEmotion",
+      "event": "begging.emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CockFight": {
+      "id": 82,
+      "name": "CockFight",
+      "event": "cock_fight",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CockFightEnd": {
+      "id": 83,
+      "name": "CockFightEnd",
+      "event": "cock_fight.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "ChefCook": {
+      "id": 84,
+      "name": "ChefCook",
+      "event": "chef_cook",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ChefCookEnd": {
+      "id": 85,
+      "name": "ChefCookEnd",
+      "event": "chef_cook.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "ArtifactForge": {
+      "id": 86,
+      "name": "ArtifactForge",
+      "event": "artifact_forge",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ArtifactForgeEnd": {
+      "id": 87,
+      "name": "ArtifactForgeEnd",
+      "event": "artifact_forge.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "CallDragon": {
+      "id": 88,
+      "name": "CallDragon",
+      "event": "call_dragon",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CallDragonEnd": {
+      "id": 89,
+      "name": "CallDragonEnd",
+      "event": "call_dragon.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "QteDance": {
+      "id": 90,
+      "name": "QteDance",
+      "event": "qte_dance",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "QteDanceEnd": {
+      "id": 91,
+      "name": "QteDanceEnd",
+      "event": "qte_dance.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "DanceFailed": {
+      "id": 92,
+      "name": "DanceFailed",
+      "event": "dance_failed",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "DanceFailedChange": {
+      "id": 93,
+      "name": "DanceFailedChange",
+      "event": "dance_failed.change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "DanceFailedEnd": {
+      "id": 94,
+      "name": "DanceFailedEnd",
+      "event": "dance_failed.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "FollowByOffset": {
+      "id": 95,
+      "name": "FollowByOffset",
+      "event": "follow_by_offset",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "FollowByOffsetStartFollow": {
+      "id": 96,
+      "name": "FollowByOffsetStartFollow",
+      "event": "follow_by_offset.start_follow",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "FollowByOffsetChangeAnim": {
+      "id": 97,
+      "name": "FollowByOffsetChangeAnim",
+      "event": "follow_by_offset.change_anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "FollowByOffsetEnd": {
+      "id": 98,
+      "name": "FollowByOffsetEnd",
+      "event": "follow_by_offset.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Fart": {
+      "id": 99,
+      "name": "Fart",
+      "event": "fart",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "FartChangeState": {
+      "id": 100,
+      "name": "FartChangeState",
+      "event": "fart.change_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "FartEnd": {
+      "id": 101,
+      "name": "FartEnd",
+      "event": "fart.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Tickle": {
+      "id": 102,
+      "name": "Tickle",
+      "event": "tickle",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TickleEnd": {
+      "id": 103,
+      "name": "TickleEnd",
+      "event": "tickle.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "ClimbPyramid": {
+      "id": 104,
+      "name": "ClimbPyramid",
+      "event": "climb_pyramid",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ClimbPyramidEnd": {
+      "id": 105,
+      "name": "ClimbPyramidEnd",
+      "event": "climb_pyramid.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "AttachPyramid": {
+      "id": 106,
+      "name": "AttachPyramid",
+      "event": "attach_pyramid",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachPyramidChangeState": {
+      "id": 107,
+      "name": "AttachPyramidChangeState",
+      "event": "attach_pyramid.change_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachPyramidEnd": {
+      "id": 108,
+      "name": "AttachPyramidEnd",
+      "event": "attach_pyramid.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "Gliding": {
+      "id": 109,
+      "name": "Gliding",
+      "event": "gliding",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingTick": {
+      "id": 110,
+      "name": "GlidingTick",
+      "event": "gliding.tick_tune",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingUmb": {
+      "id": 111,
+      "name": "GlidingUmb",
+      "event": "gliding.destroy_umbrella",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingDrop": {
+      "id": 112,
+      "name": "GlidingDrop",
+      "event": "gliding.to_drop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingOff": {
+      "id": 113,
+      "name": "GlidingOff",
+      "event": "gliding.to_idle",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingPostDrop": {
+      "id": 114,
+      "name": "GlidingPostDrop",
+      "event": "gliding.to_post_drop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingPostDrop2": {
+      "id": 115,
+      "name": "GlidingPostDrop2",
+      "event": "gliding.to_post_drop2",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingLand": {
+      "id": 116,
+      "name": "GlidingLand",
+      "event": "gliding.to_land",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingCollideFall": {
+      "id": 117,
+      "name": "GlidingCollideFall",
+      "event": "gliding.to_collide_fall",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingCyclone": {
+      "id": 118,
+      "name": "GlidingCyclone",
+      "event": "gliding.to_cyclone",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingSpeedChange": {
+      "id": 119,
+      "name": "GlidingSpeedChange",
+      "event": "gliding.to_speed_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "GlidingShift": {
+      "id": 120,
+      "name": "GlidingShift",
+      "event": "gliding.to_shift",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachPlay": {
+      "id": 121,
+      "name": "AttachPlay",
+      "event": "attach_play",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachPlayAnim": {
+      "id": 122,
+      "name": "AttachPlayAnim",
+      "event": "attach_play.anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachPlayMesh": {
+      "id": 123,
+      "name": "AttachPlayMesh",
+      "event": "attach_play.mesh",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachState": {
+      "id": 124,
+      "name": "AttachState",
+      "event": "attach_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AttachStateHideHair": {
+      "id": 125,
+      "name": "AttachStateHideHair",
+      "event": "attach_state.hide_hair",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "Tumbler": {
+      "id": 126,
+      "name": "Tumbler",
+      "event": "tumbler",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TumblerWalk": {
+      "id": 127,
+      "name": "TumblerWalk",
+      "event": "tumbler.walk",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TumblerShake": {
+      "id": 128,
+      "name": "TumblerShake",
+      "event": "tumbler.shake",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TumblerShakeShake": {
+      "id": 129,
+      "name": "TumblerShakeShake",
+      "event": "tumbler.shake_shake",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TumblerIdle": {
+      "id": 130,
+      "name": "TumblerIdle",
+      "event": "tumbler.walk_stop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "InteractBind": {
+      "id": 131,
+      "name": "InteractBind",
+      "event": "interact.bind_player",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "InteractUnbind": {
+      "id": 132,
+      "name": "InteractUnbind",
+      "event": "interact.unbind_player",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "InteractPutDown": {
+      "id": 133,
+      "name": "InteractPutDown",
+      "event": "interact.put_down",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "MovieEffect": {
+      "id": 134,
+      "name": "MovieEffect",
+      "event": "movie.effect",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_INSTANT"
+    },
+    "Bengchuang": {
+      "id": 135,
+      "name": "Bengchuang",
+      "event": "bengchuang",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "BengchuangAnim": {
+      "id": 136,
+      "name": "BengchuangAnim",
+      "event": "bengchuang.anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Footprint": {
+      "id": 137,
+      "name": "Footprint",
+      "event": "footprint",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Mf": {
+      "id": 138,
+      "name": "Mf",
+      "event": "mf",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Fushen": {
+      "id": 139,
+      "name": "Fushen",
+      "event": "fushen",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "CoupleAttachAction": {
+      "id": 140,
+      "name": "CoupleAttachAction",
+      "event": "couple_attach_action",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "CoupleAttachActionEnd": {
+      "id": 141,
+      "name": "CoupleAttachActionEnd",
+      "event": "couple_attach_action.end",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "EnterWaterSpace": {
+      "id": 142,
+      "name": "EnterWaterSpace",
+      "event": "water_space",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "QuitWaterSpace": {
+      "id": 143,
+      "name": "QuitWaterSpace",
+      "event": "water_space.quit",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "TiandengFollow": {
+      "id": 144,
+      "name": "TiandengFollow",
+      "event": "tiandeng_follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TiandengFollowEnd": {
+      "id": 145,
+      "name": "TiandengFollowEnd",
+      "event": "tiandeng_follow.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "TiandengFly": {
+      "id": 146,
+      "name": "TiandengFly",
+      "event": "tiandeng_fly",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "TiandengFlyEnd": {
+      "id": 147,
+      "name": "TiandengFlyEnd",
+      "event": "tiandeng_fly.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "EnterDance": {
+      "id": 148,
+      "name": "EnterDance",
+      "event": "dance",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "QuitDance": {
+      "id": 149,
+      "name": "QuitDance",
+      "event": "dance.quit",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "SandGliding": {
+      "id": 150,
+      "name": "SandGliding",
+      "event": "sand_gliding",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SandGlidingTick": {
+      "id": 151,
+      "name": "SandGlidingTick",
+      "event": "sand_gliding.tick",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SandGlidingStateChange": {
+      "id": 152,
+      "name": "SandGlidingStateChange",
+      "event": "sand_gliding.state_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SandGlidingOff": {
+      "id": 153,
+      "name": "SandGlidingOff",
+      "event": "sand_gliding.off",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SandGlidingSync": {
+      "id": 154,
+      "name": "SandGlidingSync",
+      "event": "sand_gliding.sync_anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RocketBullet": {
+      "id": 155,
+      "name": "RocketBullet",
+      "event": "rocket_bullet",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RocketBulletShoot": {
+      "id": 156,
+      "name": "RocketBulletShoot",
+      "event": "rocket_bullet.shoot",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "RocketBulletExplode": {
+      "id": 157,
+      "name": "RocketBulletExplode",
+      "event": "rocket_bullet.explode",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ForceNoMoveAnim": {
+      "id": 158,
+      "name": "ForceNoMoveAnim",
+      "event": "force_no_move_anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ModelEffect": {
+      "id": 159,
+      "name": "ModelEffect",
+      "event": "model_effect",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "ModelEffectEnd": {
+      "id": 160,
+      "name": "ModelEffectEnd",
+      "event": "model_effect.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "MultiRob": {
+      "id": 161,
+      "name": "MultiRob",
+      "event": "multi_rob",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "MultiRobEntityAnim": {
+      "id": 162,
+      "name": "MultiRobEntityAnim",
+      "event": "multi_rob.entity_anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "MultiRobLineEffect": {
+      "id": 163,
+      "name": "MultiRobLineEffect",
+      "event": "multi_rob.line_effect",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "MiaohuiNianshouCreateRocket": {
+      "id": 164,
+      "name": "MiaohuiNianshouCreateRocket",
+      "event": "miaohui_nianshou.create_rocket",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "MiaohuiNianshouRemoveRocket": {
+      "id": 165,
+      "name": "MiaohuiNianshouRemoveRocket",
+      "event": "miaohui_nianshou.remove_rocket",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "AnimAddChild": {
+      "id": 166,
+      "name": "AnimAddChild",
+      "event": "anim_add_child",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AnimRemoveChild": {
+      "id": 167,
+      "name": "AnimRemoveChild",
+      "event": "anim_add_child.anim_remove_child",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SyncBusinessTouchTortoise": {
+      "id": 168,
+      "name": "SyncBusinessTouchTortoise",
+      "event": "business_touch_tortoise",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SyncBusinessTouchTortoiseEnd": {
+      "id": 169,
+      "name": "SyncBusinessTouchTortoiseEnd",
+      "event": "business_touch_tortoise.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "Hook": {
+      "id": 170,
+      "name": "Hook",
+      "event": "hook",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CombatPlatform": {
+      "id": 171,
+      "name": "CombatPlatform",
+      "event": "combat_platform",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CombatPlatformAnim": {
+      "id": 172,
+      "name": "CombatPlatformAnim",
+      "event": "combat_platform.anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CombatPlatformLeave": {
+      "id": 173,
+      "name": "CombatPlatformLeave",
+      "event": "combat_platform.leave",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CombatPlatformNpc": {
+      "id": 174,
+      "name": "CombatPlatformNpc",
+      "event": "combat_platform.npc",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "CombatPlatformNpcFollow": {
+      "id": 175,
+      "name": "CombatPlatformNpcFollow",
+      "event": "combat_platform.npc_follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "HomelandPortalFollowChange": {
+      "id": 176,
+      "name": "HomelandPortalFollowChange",
+      "event": "homeland_portal.follow_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "HomelandPortalMovePortal": {
+      "id": 177,
+      "name": "HomelandPortalMovePortal",
+      "event": "homeland_portal.move_portal",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "HomelandPortalLeave": {
+      "id": 178,
+      "name": "HomelandPortalLeave",
+      "event": "homeland_portal.leave",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    "SkiingStart": {
+      "id": 179,
+      "name": "SkiingStart",
+      "event": "as_ski.start",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SkiingEnd": {
+      "id": 180,
+      "name": "SkiingEnd",
+      "event": "as_ski.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AirCraftReady": {
+      "id": 181,
+      "name": "AirCraftReady",
+      "event": "air_craft.ready",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "AirCraftAnim": {
+      "id": 182,
+      "name": "AirCraftAnim",
+      "event": "air_craft.anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "SyncGuildSit": {
+      "id": 183,
+      "name": "SyncGuildSit",
+      "event": "guild_sit",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    "SyncGuildDunwuResult": {
+      "id": 184,
+      "name": "SyncGuildDunwuResult",
+      "event": "guild_sit.dunwu_result",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "SyncGuildReward": {
+      "id": 185,
+      "name": "SyncGuildReward",
+      "event": "guild_sit.reward",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "SyncGuildStartPassBall": {
+      "id": 186,
+      "name": "SyncGuildStartPassBall",
+      "event": "guild_sit.start_pass_ball",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "VoiceFileSyncStart": {
+      "id": 187,
+      "name": "VoiceFileSyncStart",
+      "event": "voice_change.start",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    "RedBeanCollide": {
+      "id": 188,
+      "name": "RedBeanCollide",
+      "event": "red_bean.collide",
+      "flags": "FLAG_PLAYER_MAIN"
+    },
+    "RedBeanCollideEnd": {
+      "id": 189,
+      "name": "RedBeanCollideEnd",
+      "event": "red_bean.collide_end",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_SYNC_FINISH"
+    }
+  },
+  "events": [
+    {
+      "id": 0,
+      "name": "ChangePos",
+      "event": "change_pos",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 1,
+      "name": "CombatEffect",
+      "event": "combat_effect",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 2,
+      "name": "MFEffect",
+      "event": "mf_effect",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 3,
+      "name": "Anim",
+      "event": "anim",
+      "flags": "FLAG_ALL"
+    },
+    {
+      "id": 4,
+      "name": "AnimVariables",
+      "event": "anim.variables",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 5,
+      "name": "AnimVariablesAll",
+      "event": "anim.variables_all",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 6,
+      "name": "AnimEnd",
+      "event": "anim.end",
+      "flags": "FLAG_ALL|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 7,
+      "name": "ClimbLadder",
+      "event": "climb_ladder",
+      "flags": "FLAG_ALL"
+    },
+    {
+      "id": 8,
+      "name": "Behit",
+      "event": "behit",
+      "flags": "FLAG_ALL"
+    },
+    {
+      "id": 9,
+      "name": "BehitPacked",
+      "event": "behitpacked",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 10,
+      "name": "Die",
+      "event": "die",
+      "flags": "FLAG_ALL"
+    },
+    {
+      "id": 11,
+      "name": "Revive",
+      "event": "revive",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_BATTLE_NPC"
+    },
+    {
+      "id": 12,
+      "name": "Skill",
+      "event": "skill",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 13,
+      "name": "SkillAnimVariables",
+      "event": "skill.anim_variables",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 14,
+      "name": "ServerSkill",
+      "event": "server_skill",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 15,
+      "name": "SkillEnd",
+      "event": "skill.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_SYNC_FINISH|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 16,
+      "name": "Run",
+      "event": "run",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 17,
+      "name": "RunStop",
+      "event": "run.stop",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 18,
+      "name": "Jump",
+      "event": "jump",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 19,
+      "name": "JumpContinue",
+      "event": "jump.continue",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 20,
+      "name": "JumpDes",
+      "event": "jump.destination",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 21,
+      "name": "JumpEnd",
+      "event": "jump.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 22,
+      "name": "Screenshot",
+      "event": "screenshot",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 23,
+      "name": "JumpFollowStart",
+      "event": "jump_follow",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    {
+      "id": 24,
+      "name": "JumpFollowContinue",
+      "event": "jump_follow.continue",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    {
+      "id": 25,
+      "name": "JumpFollowEnd",
+      "event": "jump_follow.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_PLAYER_MAIN"
+    },
+    {
+      "id": 26,
+      "name": "HomelandDance",
+      "event": "homeland_dance",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 27,
+      "name": "HomelandDanceEnd",
+      "event": "homeland_dance.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 28,
+      "name": "Mining",
+      "event": "mining",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 29,
+      "name": "MiningEnd",
+      "event": "mining.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 30,
+      "name": "Gesture",
+      "event": "gesture",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 31,
+      "name": "GestureEnd",
+      "event": "gesture.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 32,
+      "name": "Emotion",
+      "event": "emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 33,
+      "name": "EmotionEnd",
+      "event": "emotion.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 34,
+      "name": "BillboardAllServer",
+      "event": "billboard_all_server",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 35,
+      "name": "ExactEmotion",
+      "event": "exact_emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 36,
+      "name": "ExactEmotionRun",
+      "event": "exact_emotion.run",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 37,
+      "name": "ExactEmotionStop",
+      "event": "exact_emotion.stop",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 38,
+      "name": "ExactEmotionEnd",
+      "event": "exact_emotion.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 39,
+      "name": "Levelup",
+      "event": "levelup",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 40,
+      "name": "WorldEffect",
+      "event": "world_effect",
+      "flags": "FLAG_MONSTER|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 41,
+      "name": "Ride",
+      "event": "ride",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 42,
+      "name": "RideCollide",
+      "event": "ride.collide",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 43,
+      "name": "RideDown",
+      "event": "ride.down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 44,
+      "name": "RideModeChange",
+      "event": "ride.mode_change",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 45,
+      "name": "RideFollow",
+      "event": "ride.follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 46,
+      "name": "RideFollowLeave",
+      "event": "ride.follow_leave",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 47,
+      "name": "RideFollowHorseChangeMode",
+      "event": "ride.follow_mode_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 48,
+      "name": "Move2d",
+      "event": "move2d",
+      "flags": "FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 49,
+      "name": "Move2dEnd",
+      "event": "move2d.end",
+      "flags": "FLAG_MONSTER|FLAG_BATTLE_NPC|FLAG_INSTANT|FLAG_PET_MAIN|FLAG_PET_OTHER"
+    },
+    {
+      "id": 50,
+      "name": "Popo",
+      "event": "popo",
+      "flags": "FLAG_ALL|FLAG_INSTANT"
+    },
+    {
+      "id": 51,
+      "name": "Dazuo",
+      "event": "dazuo",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 52,
+      "name": "DazuoEnd",
+      "event": "dazuo.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 53,
+      "name": "BoatChangeYaw",
+      "event": "boat.change_yaw",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 54,
+      "name": "Bath",
+      "event": "bath",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 55,
+      "name": "BathEnd",
+      "event": "bath.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 56,
+      "name": "Chuangong",
+      "event": "chuangong",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 57,
+      "name": "ChuangongEnd",
+      "event": "chuangong.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 58,
+      "name": "Couple",
+      "event": "couple.start",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 59,
+      "name": "CoupleEnd",
+      "event": "couple.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 60,
+      "name": "CoupleRide",
+      "event": "couple_ride",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 61,
+      "name": "CoupleRideDown",
+      "event": "couple_ride.down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 62,
+      "name": "CoupleRidePos",
+      "event": "couple_ride.refresh_seat",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 63,
+      "name": "CoupleRideFishAnim",
+      "event": "couple_ride.fish_anim",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 64,
+      "name": "RideFlyUp",
+      "event": "ride.fly_up",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 65,
+      "name": "RideFlyDown",
+      "event": "ride.fly_down",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 66,
+      "name": "RideAttachAdd",
+      "event": "ride.attach_add",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 67,
+      "name": "RideAttachDelete",
+      "event": "ride.attach_delete",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 68,
+      "name": "Sound",
+      "event": "sound",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 69,
+      "name": "CoupleJump",
+      "event": "couple_jump",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 70,
+      "name": "CoupleJumpReady",
+      "event": "couple_jump.ready",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 71,
+      "name": "CoupleJumpEnd",
+      "event": "couple_jump.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 72,
+      "name": "CoupleJumpChangeParameters",
+      "event": "couple_jump.change_parameters",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 73,
+      "name": "CoupleJumpPassive",
+      "event": "couple_jump.passive",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 74,
+      "name": "PetInteraction",
+      "event": "pet_interaction",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 75,
+      "name": "PetInteractionEnd",
+      "event": "pet_interaction.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 76,
+      "name": "PetInteractionFail",
+      "event": "pet_interaction.fail",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 77,
+      "name": "Chengzhong",
+      "event": "chengzhong",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 78,
+      "name": "CollideBoat",
+      "event": "collide_boat",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 79,
+      "name": "Begging",
+      "event": "begging",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 80,
+      "name": "BeggingEnd",
+      "event": "begging.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 81,
+      "name": "BeggingEmotion",
+      "event": "begging.emotion",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 82,
+      "name": "CockFight",
+      "event": "cock_fight",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 83,
+      "name": "CockFightEnd",
+      "event": "cock_fight.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 84,
+      "name": "ChefCook",
+      "event": "chef_cook",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 85,
+      "name": "ChefCookEnd",
+      "event": "chef_cook.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 86,
+      "name": "ArtifactForge",
+      "event": "artifact_forge",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 87,
+      "name": "ArtifactForgeEnd",
+      "event": "artifact_forge.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 88,
+      "name": "CallDragon",
+      "event": "call_dragon",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 89,
+      "name": "CallDragonEnd",
+      "event": "call_dragon.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 90,
+      "name": "QteDance",
+      "event": "qte_dance",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 91,
+      "name": "QteDanceEnd",
+      "event": "qte_dance.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 92,
+      "name": "DanceFailed",
+      "event": "dance_failed",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 93,
+      "name": "DanceFailedChange",
+      "event": "dance_failed.change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 94,
+      "name": "DanceFailedEnd",
+      "event": "dance_failed.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 95,
+      "name": "FollowByOffset",
+      "event": "follow_by_offset",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 96,
+      "name": "FollowByOffsetStartFollow",
+      "event": "follow_by_offset.start_follow",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 97,
+      "name": "FollowByOffsetChangeAnim",
+      "event": "follow_by_offset.change_anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 98,
+      "name": "FollowByOffsetEnd",
+      "event": "follow_by_offset.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 99,
+      "name": "Fart",
+      "event": "fart",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 100,
+      "name": "FartChangeState",
+      "event": "fart.change_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 101,
+      "name": "FartEnd",
+      "event": "fart.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 102,
+      "name": "Tickle",
+      "event": "tickle",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 103,
+      "name": "TickleEnd",
+      "event": "tickle.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 104,
+      "name": "ClimbPyramid",
+      "event": "climb_pyramid",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 105,
+      "name": "ClimbPyramidEnd",
+      "event": "climb_pyramid.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 106,
+      "name": "AttachPyramid",
+      "event": "attach_pyramid",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 107,
+      "name": "AttachPyramidChangeState",
+      "event": "attach_pyramid.change_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 108,
+      "name": "AttachPyramidEnd",
+      "event": "attach_pyramid.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 109,
+      "name": "Gliding",
+      "event": "gliding",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 110,
+      "name": "GlidingTick",
+      "event": "gliding.tick_tune",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 111,
+      "name": "GlidingUmb",
+      "event": "gliding.destroy_umbrella",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 112,
+      "name": "GlidingDrop",
+      "event": "gliding.to_drop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 113,
+      "name": "GlidingOff",
+      "event": "gliding.to_idle",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 114,
+      "name": "GlidingPostDrop",
+      "event": "gliding.to_post_drop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 115,
+      "name": "GlidingPostDrop2",
+      "event": "gliding.to_post_drop2",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 116,
+      "name": "GlidingLand",
+      "event": "gliding.to_land",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 117,
+      "name": "GlidingCollideFall",
+      "event": "gliding.to_collide_fall",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 118,
+      "name": "GlidingCyclone",
+      "event": "gliding.to_cyclone",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 119,
+      "name": "GlidingSpeedChange",
+      "event": "gliding.to_speed_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 120,
+      "name": "GlidingShift",
+      "event": "gliding.to_shift",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 121,
+      "name": "AttachPlay",
+      "event": "attach_play",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 122,
+      "name": "AttachPlayAnim",
+      "event": "attach_play.anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 123,
+      "name": "AttachPlayMesh",
+      "event": "attach_play.mesh",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 124,
+      "name": "AttachState",
+      "event": "attach_state",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 125,
+      "name": "AttachStateHideHair",
+      "event": "attach_state.hide_hair",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 126,
+      "name": "Tumbler",
+      "event": "tumbler",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 127,
+      "name": "TumblerWalk",
+      "event": "tumbler.walk",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 128,
+      "name": "TumblerShake",
+      "event": "tumbler.shake",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 129,
+      "name": "TumblerShakeShake",
+      "event": "tumbler.shake_shake",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 130,
+      "name": "TumblerIdle",
+      "event": "tumbler.walk_stop",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 131,
+      "name": "InteractBind",
+      "event": "interact.bind_player",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 132,
+      "name": "InteractUnbind",
+      "event": "interact.unbind_player",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 133,
+      "name": "InteractPutDown",
+      "event": "interact.put_down",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 134,
+      "name": "MovieEffect",
+      "event": "movie.effect",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_INSTANT"
+    },
+    {
+      "id": 135,
+      "name": "Bengchuang",
+      "event": "bengchuang",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 136,
+      "name": "BengchuangAnim",
+      "event": "bengchuang.anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 137,
+      "name": "Footprint",
+      "event": "footprint",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 138,
+      "name": "Mf",
+      "event": "mf",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 139,
+      "name": "Fushen",
+      "event": "fushen",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 140,
+      "name": "CoupleAttachAction",
+      "event": "couple_attach_action",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 141,
+      "name": "CoupleAttachActionEnd",
+      "event": "couple_attach_action.end",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 142,
+      "name": "EnterWaterSpace",
+      "event": "water_space",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 143,
+      "name": "QuitWaterSpace",
+      "event": "water_space.quit",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 144,
+      "name": "TiandengFollow",
+      "event": "tiandeng_follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 145,
+      "name": "TiandengFollowEnd",
+      "event": "tiandeng_follow.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 146,
+      "name": "TiandengFly",
+      "event": "tiandeng_fly",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 147,
+      "name": "TiandengFlyEnd",
+      "event": "tiandeng_fly.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 148,
+      "name": "EnterDance",
+      "event": "dance",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 149,
+      "name": "QuitDance",
+      "event": "dance.quit",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 150,
+      "name": "SandGliding",
+      "event": "sand_gliding",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 151,
+      "name": "SandGlidingTick",
+      "event": "sand_gliding.tick",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 152,
+      "name": "SandGlidingStateChange",
+      "event": "sand_gliding.state_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 153,
+      "name": "SandGlidingOff",
+      "event": "sand_gliding.off",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 154,
+      "name": "SandGlidingSync",
+      "event": "sand_gliding.sync_anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 155,
+      "name": "RocketBullet",
+      "event": "rocket_bullet",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 156,
+      "name": "RocketBulletShoot",
+      "event": "rocket_bullet.shoot",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 157,
+      "name": "RocketBulletExplode",
+      "event": "rocket_bullet.explode",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 158,
+      "name": "ForceNoMoveAnim",
+      "event": "force_no_move_anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 159,
+      "name": "ModelEffect",
+      "event": "model_effect",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 160,
+      "name": "ModelEffectEnd",
+      "event": "model_effect.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 161,
+      "name": "MultiRob",
+      "event": "multi_rob",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 162,
+      "name": "MultiRobEntityAnim",
+      "event": "multi_rob.entity_anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 163,
+      "name": "MultiRobLineEffect",
+      "event": "multi_rob.line_effect",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 164,
+      "name": "MiaohuiNianshouCreateRocket",
+      "event": "miaohui_nianshou.create_rocket",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 165,
+      "name": "MiaohuiNianshouRemoveRocket",
+      "event": "miaohui_nianshou.remove_rocket",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 166,
+      "name": "AnimAddChild",
+      "event": "anim_add_child",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 167,
+      "name": "AnimRemoveChild",
+      "event": "anim_add_child.anim_remove_child",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 168,
+      "name": "SyncBusinessTouchTortoise",
+      "event": "business_touch_tortoise",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 169,
+      "name": "SyncBusinessTouchTortoiseEnd",
+      "event": "business_touch_tortoise.end",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 170,
+      "name": "Hook",
+      "event": "hook",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 171,
+      "name": "CombatPlatform",
+      "event": "combat_platform",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 172,
+      "name": "CombatPlatformAnim",
+      "event": "combat_platform.anim",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 173,
+      "name": "CombatPlatformLeave",
+      "event": "combat_platform.leave",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 174,
+      "name": "CombatPlatformNpc",
+      "event": "combat_platform.npc",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 175,
+      "name": "CombatPlatformNpcFollow",
+      "event": "combat_platform.npc_follow",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 176,
+      "name": "HomelandPortalFollowChange",
+      "event": "homeland_portal.follow_change",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 177,
+      "name": "HomelandPortalMovePortal",
+      "event": "homeland_portal.move_portal",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 178,
+      "name": "HomelandPortalLeave",
+      "event": "homeland_portal.leave",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_SYNC_FINISH"
+    },
+    {
+      "id": 179,
+      "name": "SkiingStart",
+      "event": "as_ski.start",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 180,
+      "name": "SkiingEnd",
+      "event": "as_ski.end",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 181,
+      "name": "AirCraftReady",
+      "event": "air_craft.ready",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 182,
+      "name": "AirCraftAnim",
+      "event": "air_craft.anim",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 183,
+      "name": "SyncGuildSit",
+      "event": "guild_sit",
+      "flags": "FLAG_PLAYER_OTHER"
+    },
+    {
+      "id": 184,
+      "name": "SyncGuildDunwuResult",
+      "event": "guild_sit.dunwu_result",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 185,
+      "name": "SyncGuildReward",
+      "event": "guild_sit.reward",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 186,
+      "name": "SyncGuildStartPassBall",
+      "event": "guild_sit.start_pass_ball",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 187,
+      "name": "VoiceFileSyncStart",
+      "event": "voice_change.start",
+      "flags": "FLAG_PLAYER_OTHER|FLAG_INSTANT"
+    },
+    {
+      "id": 188,
+      "name": "RedBeanCollide",
+      "event": "red_bean.collide",
+      "flags": "FLAG_PLAYER_MAIN"
+    },
+    {
+      "id": 189,
+      "name": "RedBeanCollideEnd",
+      "event": "red_bean.collide_end",
+      "flags": "FLAG_PLAYER_MAIN|FLAG_SYNC_FINISH"
+    }
+  ]
+}

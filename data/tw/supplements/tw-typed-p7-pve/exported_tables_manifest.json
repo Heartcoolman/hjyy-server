@@ -1,0 +1,181 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T13:00:27+0800",
+  "exported_count": 14,
+  "failed_count": 0,
+  "total_rows": 51,
+  "total_bytes": 19958,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "bandit_boss_config",
+      "file": "tables/bandit_boss_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 779,
+      "sha256": "0e89a95ed9510964fcd5dae82809688b7bf22505ea059b13b7da6100c2d85449"
+    },
+    {
+      "table": "bandit_boss_junior",
+      "file": "tables/bandit_boss_junior.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2410,
+      "sha256": "33262bd0917616b1832da72912d47b32ec395a2665efc835f52ebe2c07f75463"
+    },
+    {
+      "table": "bandit_boss_power",
+      "file": "tables/bandit_boss_power.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1361,
+      "sha256": "14b9e763f523320bc39e651dcc2d82866dbe0647771e6925e4f759b7ca7ca427"
+    },
+    {
+      "table": "bandit_boss_reward",
+      "file": "tables/bandit_boss_reward.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1001,
+      "sha256": "adccf9b88423719d5a102fdedf7f6bda2dc2334cb51897f91c46c214123014f5"
+    },
+    {
+      "table": "bandit_boss_rjunior",
+      "file": "tables/bandit_boss_rjunior.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2387,
+      "sha256": "5bb34692bd67ad5d531d01d59a480756151a1f835e9a8d09d067074e936aa8ed"
+    },
+    {
+      "table": "bandit_boss_rsenior",
+      "file": "tables/bandit_boss_rsenior.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1237,
+      "sha256": "96884281a529b7b23a6f1a7b8e0168c2f5b8173f93df0d599b496c8f0f41af5f"
+    },
+    {
+      "table": "bandit_boss_senior",
+      "file": "tables/bandit_boss_senior.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1240,
+      "sha256": "2779166851de833584928028f5ead4dafae75b1b9dc67b0dd297d620d9e31d64"
+    },
+    {
+      "table": "world_boss",
+      "file": "tables/world_boss.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1798,
+      "sha256": "983bd7abdf87784f16b8d7231b3e2bc27ab4c51e579cdf09584f0be91a601567"
+    },
+    {
+      "table": "world_boss_auction",
+      "file": "tables/world_boss_auction.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3999,
+      "sha256": "17bb3742f8fcedc65f6f9a59d756e03733bf3dabe889d0feab7ff1ee3caa41e6"
+    },
+    {
+      "table": "world_boss_auction_ex",
+      "file": "tables/world_boss_auction_ex.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 669,
+      "sha256": "44f66fed9626fc50ab038bb491fae445a7729163425d978f06f89ff1b7c93cb4"
+    },
+    {
+      "table": "world_boss_auction_misc",
+      "file": "tables/world_boss_auction_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 701,
+      "sha256": "7bd7f62c2c6f8e2814f6dbe2ed657750bd3ec7b686c8e0fcb1dc422f6ff5c484"
+    },
+    {
+      "table": "worldboss_xbb_config",
+      "file": "tables/worldboss_xbb_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 446,
+      "sha256": "8902349eaf11ab860470ddb1194519c0b86776f9e3feb0f6cfd9f3951a5eeef6"
+    },
+    {
+      "table": "worldboss_xbb_finish",
+      "file": "tables/worldboss_xbb_finish.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 530,
+      "sha256": "7a1e899ba2c76939411f1c24891ff42486ed44fc01e7aae7362e3ba62136f7a5"
+    },
+    {
+      "table": "worldboss_xbb_show",
+      "file": "tables/worldboss_xbb_show.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1400,
+      "sha256": "53036ccb010955dc0acf89f61d3073ad7cfb2e6d56b59cee713861afea1b151f"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:39:38+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 36,
+  "total_bytes": 15345,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "npc_extra_email",
+      "file": "tables/npc_extra_email.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 434,
+      "sha256": "4e7db4b572fa6911e65498c69c87c5b9558c5da20d3b6eed893b4af00c173792"
+    },
+    {
+      "table": "spaces.s7.region",
+      "file": "tables/spaces.s7.region.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 14911,
+      "sha256": "db1e783ed1e495049a10d64e691dc23a279dadf93a03b2093aca1ffd038f5a08"
+    }
+  ],
+  "failures": []
+}

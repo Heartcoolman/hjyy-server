@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"team_target_require","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index156#98","row_count":1,"key_types":["int"],"columns":["team_one_guild","condition_id"],"sha256":"8910c18818b4be5fc346a52546caa45c401af43ee344f0f51c5d34bdab21999f","rows":[{"key":1,"key_type":"int","data":{"team_one_guild":1,"condition_id":1}}]}

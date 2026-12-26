@@ -1,0 +1,145 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T12:45:44+0800",
+  "exported_count": 11,
+  "failed_count": 0,
+  "total_rows": 780,
+  "total_bytes": 227456,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "secret_book",
+      "file": "tables/secret_book.json",
+      "source": "bin_table",
+      "row_count": 123,
+      "col_count": 74,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 130156,
+      "sha256": "5de13241a38c5c86033a30dd44f2e0c30370e5599f7b14ffb07046cda05cab57"
+    },
+    {
+      "table": "secret_book_enhance",
+      "file": "tables/secret_book_enhance.json",
+      "source": "bin_table",
+      "row_count": 495,
+      "col_count": 31,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 48391,
+      "sha256": "e6819fb247cd82a64089c5518373c481ddd54c21d17d1b90da2fbdc9a8979517"
+    },
+    {
+      "table": "secret_book_enhance_level_limit",
+      "file": "tables/secret_book_enhance_level_limit.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 613,
+      "sha256": "43b08351af3eff076d46c45494dfda20668c71b869cf1355d4ff84a31c557c70"
+    },
+    {
+      "table": "secret_book_level_stuff",
+      "file": "tables/secret_book_level_stuff.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4943,
+      "sha256": "28073c4680e9c0460a9e42571ea1a89eafac489417155a568d370f5b85879965"
+    },
+    {
+      "table": "secret_book_money",
+      "file": "tables/secret_book_money.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5277,
+      "sha256": "7f66789e2ad3e00c79cc723f66fa45b641dd12c4f7fa50fd7bc5aae894f980bc"
+    },
+    {
+      "table": "secret_book_yueli",
+      "file": "tables/secret_book_yueli.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4230,
+      "sha256": "104c50d5ce116a553082afba055ade73878773fdfcf573448c906467e6b82b0b"
+    },
+    {
+      "table": "secret_book_star",
+      "file": "tables/secret_book_star.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1464,
+      "sha256": "c3e4dbcbdab878569e717318d78a195649390b3a1269c738e35769e8ddc6f635"
+    },
+    {
+      "table": "secret_book_group",
+      "file": "tables/secret_book_group.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2977,
+      "sha256": "1bf5e5b6539c27677dbada2478fcb368247ba1ccc928ddca973e74ee08772346"
+    },
+    {
+      "table": "secret_book_plan_config",
+      "file": "tables/secret_book_plan_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 339,
+      "sha256": "bfff2f1f0abce95f3d4da2473d316596e400fa8c4ea490d5ef18c5b9a681accd"
+    },
+    {
+      "table": "secret_book_lock",
+      "file": "tables/secret_book_lock.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 652,
+      "sha256": "fc54c5a78fbb2841204652a54f12b850aee2b288c2cdde35fda979b54a58865f"
+    },
+    {
+      "table": "secret_book_piece_points",
+      "file": "tables/secret_book_piece_points.json",
+      "source": "bin_table",
+      "row_count": 123,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 28414,
+      "sha256": "066d726bb6a99a34eabb1892b3e70d9864cb77f031648b2f58ec61490394ea77"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,142 @@
+"""TW skill_helper, imp_combat and main_player revival RPCs."""
+from contextlib import AsyncExitStack
+import time
+
+from hjyy.services import battle_fields, battle_hits
+from hjyy.services.combat import finish, valid_party, visible, visible_dead_ally
+from hjyy.services.revive import revive
+from hjyy.services.tables import TableError
+from .registry import Method
+
+
+def _participants(world, player, name, args):
+    """A multi-target heal or friendly buff locks all owners before rechecking."""
+    cast = player.combat.cast
+    if name != 'combat_hit' or cast is None:
+        return (player,)
+    data = args[1] if len(args) > 1 else None
+    if type(data) is not list or len(data) != 6 or type(data[4]) is not list:
+        return (player,)
+    row = cast.row
+    owners = {player.actor.guid: player}
+    for entry in data[4]:
+        if type(entry) is not list or not entry or type(entry[-1]) is not bytes:
+            continue
+        target = visible(world, player, entry[-1])
+        if target is None and row.get('target_type') == 3:
+            target = visible_dead_ally(world, player, entry[-1])
+        if target is None or target is player.actor or target.entity.kind != 'Avatar':
+            continue
+        owner = world.players.get(target.guid)
+        if owner is None:
+            continue
+        if row.get('type') == 6 or valid_party(player, target, row):
+            owners[owner.actor.guid] = owner
+    if len(owners) == 1:
+        return (player,)
+    return tuple(sorted(owners.values(), key=lambda p: p.actor.guid))
+
+
+def _rejected_cue(session, state, name, args, reason):
+    """Diagnose cue timing and optional targets without storing payloads or entity IDs."""
+    if name not in ('combat_skill_begin', 'combat_hit', 'combat_magic_field', 'rpc_combat_skill_end',
+                    'combat_skill_start_cd', 'combat_change_target'):
+        return
+    cast = state.cast
+    details = dict(active=bool(cast), pending=bool(state.pending_cd))
+    if cast:
+        details['skill'] = cast.row['id']
+    data = args[int(name == 'combat_hit')]
+    if type(data) is list:
+        details['arity'] = len(data)
+        details['types'] = [type(v).__name__ for v in data[:15]]
+        if name == 'combat_skill_begin' and len(data) == 13 and type(data[8]) is int:
+            details['requested_skill'] = data[8]
+        if name == 'rpc_combat_skill_end' and len(data) == 3 and cast:
+            details.update(same_skill=data[0] in (cast.main, cast.row['id']),
+                           same_sequence=data[2] == cast.tid + 1)
+        if name in ('combat_hit', 'combat_magic_field'):
+            slot = 5 if name == 'combat_hit' else 8
+            if len(data) > slot:
+                details['empty_selection'] = not data[slot]
+    else:
+        details['types'] = [type(data).__name__]
+    session.log('protocol', event='combat_cue_rejected', rpc_name=name, reason=reason, **details)
+
+
+async def combat(session, name, args):
+    world, guid = session.app.world, session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    async with AsyncExitStack() as locks:
+        participants = _participants(world, player, name, args)
+        for owner in participants:
+            await locks.enter_async_context(owner.lock)
+        if any(world.players.get(owner.actor.guid) is not owner
+               or owner.session.state != 'IN_GAME' or owner.pending for owner in participants):
+            return
+        now, state = time.time(), player.combat
+        reason = None
+        try:
+            if name == 'combat_skill_start_cd':
+                reason = state.start_cd(args[0], now)
+            elif name == 'rpc_combat_skill_end':
+                reason = state.end(player, args[0], now)
+            elif name == 'rpc_report_manual_combat':
+                # Boolean RPC values use PropValue.ivalue on this wire.
+                flag, = args
+                if type(flag) is not int or flag not in (0, 1) or flag and state.dead:
+                    reason = 'invalid_manual_mode'
+                else:
+                    receipt = await state.commit(world, player, manual=bool(flag))
+                    if receipt:
+                        await finish(world, player, receipt)
+            elif name == 'combat_change_target':
+                target, = args
+                selected = visible(world, player, target, selection=True) if target and not state.dead else None
+                if type(target) is not bytes or (target and selected is None):
+                    reason = 'invalid_target'
+                elif selected is not None and selected.entity.kind == 'Npc':
+                    # SelectTargetService._show_select:313 also runs for dialogue.
+                    # Only chat_with_npc_begin may actually open that dialogue.
+                    session.log('protocol', event='npc_selected', template=selected.template,
+                                scene=player.actor.body.spaceno)
+                else:
+                    receipt = await state.commit(world, player, target=target)
+                    await finish(world, player, receipt)
+            elif name == 'combat_magic_field':
+                reason = battle_fields.create(world, player, args[0], now)
+            elif name == 'combat_hit':
+                reason = await battle_hits.report(world, player, args, now)
+            elif name.startswith('revive_'):
+                reason = await revive(world, player, name, now)
+            else:
+                reason = await state.begin(world, player, args[0], now)
+        except TableError as exc:
+            reason = exc.reason
+        if name == 'combat_skill_begin':
+            if reason == 'cooldown':
+                await session.reply('rpc_combat_skill_begin_report_in_cd', dict(skill_id=args[0][8], ts=now))
+            elif reason:
+                await session.reply('rpc_combat_skill_begin_error', {})
+            else:
+                if state.cast.row.get('mode') == 'drop' and state.cast.main != args[0][8]:
+                    player.air.confirm_drop()
+                session.log('protocol', event='skill_begin', skill=args[0][8], effects=sorted(state.effects))
+        if reason:
+            _rejected_cue(session, state, name, args, reason)
+            session.app.gaps.record('combat', name, reason, session=session)
+
+
+ROUTES = {
+    'combat_skill_begin': Method(combat, (1,), 'catalog'),
+    'combat_skill_start_cd': Method(combat, (0,), 'catalog', ('skill_id',)),
+    'rpc_combat_skill_end': Method(combat, (1,), 'catalog'),
+    'rpc_report_manual_combat': Method(combat, (1,), 'catalog'),
+    'combat_change_target': Method(combat, (1,), 'catalog'),
+    'combat_hit': Method(combat, (3,), 'catalog'),
+    'combat_magic_field': Method(combat, (1,), 'catalog'),
+    'revive_inplace': Method(combat, (0,), 'catalog'),
+    'revive_nearest_place': Method(combat, (0,), 'catalog'),
+}

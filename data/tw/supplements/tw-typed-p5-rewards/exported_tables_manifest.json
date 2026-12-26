@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T22:19:26+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 7445,
+  "total_bytes": 709835,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "reward_group_limit",
+      "file": "tables/reward_group_limit.json",
+      "source": "bin_table",
+      "row_count": 2793,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 360473,
+      "sha256": "b6ecfd4d086b826fa320acf1cef541b8b43ae1fb5d73e6c8ce2627c23b2aff9a"
+    },
+    {
+      "table": "reward_no_group",
+      "file": "tables/reward_no_group.json",
+      "source": "bin_table",
+      "row_count": 4615,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 345883,
+      "sha256": "7e5be7879d5dbcfb9dceba1d9e05baabccb37a7058ea8ee5661b1793f6ffde0a"
+    },
+    {
+      "table": "zongmen_miji_mapping",
+      "file": "tables/zongmen_miji_mapping.json",
+      "source": "bin_table",
+      "row_count": 37,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3479,
+      "sha256": "3458ac2d22d18cf08a400fc38f191713ce364a134ed02645cf4ab75432e4670b"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,277 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T00:31:29+0800",
+  "exported_count": 22,
+  "failed_count": 0,
+  "total_rows": 8641,
+  "total_bytes": 3417625,
+  "elapsed_sec": 0.16,
+  "exported": [
+    {
+      "table": "achievement",
+      "file": "tables/achievement.json",
+      "source": "bin_table",
+      "row_count": 2721,
+      "col_count": 573,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1099113,
+      "sha256": "1a0e0e09a4b7836cf093c31f551139482f0af2f7509b3c64f32343cafe648b70"
+    },
+    {
+      "table": "achievement_all",
+      "file": "tables/achievement_all.json",
+      "source": "bin_table",
+      "row_count": 2721,
+      "col_count": 573,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1099116,
+      "sha256": "1a0e0e09a4b7836cf093c31f551139482f0af2f7509b3c64f32343cafe648b70"
+    },
+    {
+      "table": "achievement_filter_sort_priority",
+      "file": "tables/achievement_filter_sort_priority.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1755,
+      "sha256": "8baac05a2e3edde0216b8fe3b5e3105b403737fbe0e5c206720cea891fa0c42c"
+    },
+    {
+      "table": "achievement_groups",
+      "file": "tables/achievement_groups.json",
+      "source": "bin_table",
+      "row_count": 428,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 81348,
+      "sha256": "3cd60cfedf37204e319e22c9e42fc6dd59715b9ad78af5b6fcefa97e596c3112"
+    },
+    {
+      "table": "achievement_to_biography",
+      "file": "tables/achievement_to_biography.json",
+      "source": "bin_table",
+      "row_count": 306,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 36485,
+      "sha256": "e35bc5b0aaf610f542ef4dd15b0df64ea1705c559855086cc6dc3592c6efb899"
+    },
+    {
+      "table": "book_types",
+      "file": "tables/book_types.json",
+      "source": "bin_table",
+      "row_count": 39,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6166,
+      "sha256": "60b6151ec0d28efa8d92cf336ff42e2126738207878dcb11302c9579dcccf7dd"
+    },
+    {
+      "table": "grow_data_luokuan",
+      "file": "tables/grow_data_luokuan.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2545,
+      "sha256": "fb67418d25d52444123e8c4f4d6dd16c840f1337af59cb74e7fedecf06149d41"
+    },
+    {
+      "table": "chat_custom_char_bg_color",
+      "file": "tables/chat_custom_char_bg_color.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5281,
+      "sha256": "0b7ddf3fca81f339044eea237de1080dc5143eee1414d7d3002434954d21fd7b"
+    },
+    {
+      "table": "chat_custom_stuffs",
+      "file": "tables/chat_custom_stuffs.json",
+      "source": "bin_table",
+      "row_count": 201,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 25747,
+      "sha256": "3e04e3facd0fedf36568babd4bfde69f6cd23b7b872e43e8364d129656cb357e"
+    },
+    {
+      "table": "chat_custom_touxiang",
+      "file": "tables/chat_custom_touxiang.json",
+      "source": "bin_table",
+      "row_count": 192,
+      "col_count": 44,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 53917,
+      "sha256": "40e8f5d9a513135bd2629a622b3ec0086bc88f4a534d50aa30210deba9da44ac"
+    },
+    {
+      "table": "yayun_achievement",
+      "file": "tables/yayun_achievement.json",
+      "source": "bin_table",
+      "row_count": 1835,
+      "col_count": 43,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 974212,
+      "sha256": "8cd784873fa892674be6f7c585907ee62749d1d8b840fdbcf2cce5d4d9a53b0b"
+    },
+    {
+      "table": "yayun_class_range",
+      "file": "tables/yayun_class_range.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 505,
+      "sha256": "59179d59c81f1d4af3c946d6fd23f19b5091109e75e8aa59d7c0ebba5a7e88fc"
+    },
+    {
+      "table": "yayun_collect_book_class",
+      "file": "tables/yayun_collect_book_class.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1885,
+      "sha256": "e65b1b229862c08a3b2f5688771d01ce7a1fd554a8dbbc1a4be58d4243b6fb79"
+    },
+    {
+      "table": "yayun_collect_book_class_item",
+      "file": "tables/yayun_collect_book_class_item.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9117,
+      "sha256": "ef2b5352f03f9982f88662eabc746df1cdf442a9aeb60540b11828b2996e96b7"
+    },
+    {
+      "table": "yayun_info_data",
+      "file": "tables/yayun_info_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 722,
+      "sha256": "724b84d1b95d3e97159a6c9b4ab30c88bb8a4f4f347b6f2c85af67182b1a6e9c"
+    },
+    {
+      "table": "yayun_jfx_item_index",
+      "file": "tables/yayun_jfx_item_index.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 685,
+      "sha256": "3514811d3bbe02dc8b476c504cf83b747feb4a1c232af374678108c5040866e6"
+    },
+    {
+      "table": "yayun_rank_data",
+      "file": "tables/yayun_rank_data.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3765,
+      "sha256": "4d011e7b5aaac5189d8f8218b33591f875daa8bf9859a36e354987cd6cbeaf32"
+    },
+    {
+      "table": "yayun_rank_reward",
+      "file": "tables/yayun_rank_reward.json",
+      "source": "bin_table",
+      "row_count": 65,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7505,
+      "sha256": "7e835c586ee9e662a7d54799bdc0a48f9f506604d57c9dc7ef8a4cfdffd9bff6"
+    },
+    {
+      "table": "yayun_rank_sub_info",
+      "file": "tables/yayun_rank_sub_info.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3769,
+      "sha256": "4d011e7b5aaac5189d8f8218b33591f875daa8bf9859a36e354987cd6cbeaf32"
+    },
+    {
+      "table": "yayun_reback_index_themes",
+      "file": "tables/yayun_reback_index_themes.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 380,
+      "sha256": "e5f43f7b10b13bdf5fb3288376a4c3e985659e39890dbefb907ffdc1258a14be"
+    },
+    {
+      "table": "yayun_reback_open_index",
+      "file": "tables/yayun_reback_open_index.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 483,
+      "sha256": "246464a604e94aa9ebbdf44da305f1aac91d5b3dc0164567185e1a572fdf7641"
+    },
+    {
+      "table": "yayun_score_class",
+      "file": "tables/yayun_score_class.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3124,
+      "sha256": "316b7849f4254cc4ef1f2b587533dd023d923494a005b50f34a05dba5161af00"
+    }
+  ],
+  "failures": []
+}

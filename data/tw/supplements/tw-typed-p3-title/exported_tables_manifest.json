@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T08:46:35+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 2522,
+  "total_bytes": 863317,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "title",
+      "file": "tables/title.json",
+      "source": "bin_table",
+      "row_count": 2224,
+      "col_count": 50,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 836352,
+      "sha256": "101848b21cc144396c48cb6e0a248e793e6163b29c30ed69718a2566439a1c51"
+    },
+    {
+      "table": "title_class",
+      "file": "tables/title_class.json",
+      "source": "bin_table",
+      "row_count": 31,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2558,
+      "sha256": "507b8d83e1f7ac13990561a54602d51cc59b1fa422bc7c8b83030ad1396757d4"
+    },
+    {
+      "table": "title_class_second",
+      "file": "tables/title_class_second.json",
+      "source": "bin_table",
+      "row_count": 256,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 23434,
+      "sha256": "9a52db6ae4a7bdbea217e860ebd031ac2da46bea80f2ea0e4aaf09921978ad05"
+    },
+    {
+      "table": "title_change_school",
+      "file": "tables/title_change_school.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 973,
+      "sha256": "17dd11a33a854b527befaee9536a41efa52a7aed9ea08afaf3bd3ac388789047"
+    }
+  ],
+  "failures": []
+}

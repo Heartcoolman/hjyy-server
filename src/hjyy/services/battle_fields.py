@@ -1,0 +1,585 @@
+"""TW magic fields (法阵). See docs/tw_magic_fields.md."""
+from dataclasses import dataclass
+import math
+import random
+
+from hjyy.sync.schema import View
+from . import battle_effects
+from .battle_math import within
+from .battle_range import collision_radius, in_area
+from .combat import Cast, _visible_target, finish, visible, visible_dead_ally
+from .tables import positive
+
+
+# zongpai_skills_dec[324201,323201,323101].mf_replace. An ordinary cast
+# gets only the placeholder. The client cannot choose a specialization.
+_PLACEHOLDERS = {324001: 324, 323004: 323}
+_REPLACEMENTS = {324002, 323005, 323006}
+_FOLLOW_OWNER = (3, 4)
+_FOLLOW_TARGET = (2, 6, 14, 16)
+_BUFF_TARGETS = (1, 2, 3, 8, 9, 12, 13)
+
+
+@dataclass(slots=True)
+class Field:
+    cast: Cast
+    row: object
+    center: tuple
+    start: float
+    timers: tuple
+    index: int = 0
+    reduced: bool = False
+    target_id: bytes = b''
+    yaw: float = 0.0
+
+
+def _number(value):
+    return type(value) in (int, float) and not isinstance(value, bool)
+
+
+def _positive_number(value):
+    return _number(value) and value > 0
+
+
+def create(world, player, data, now):
+    if type(data) is not list or len(data) != 15 or type(data[8]) is not bytes:
+        return 'invalid_magic_field'
+    number = data[1]
+    if type(number) is bytes and number.endswith(b'_1') and len(number) <= 12 and number[:-2].isdigit():
+        number = int(number[:-2])
+    if not positive(number):
+        return 'invalid_magic_number'
+    branch = getattr(getattr(player.combat, 'cast', None), 'zongpai_no', -1)
+    if branch > 0:
+        from .p9_zongpai import effect_row
+        row = effect_row(world.tw, 'magic_fields', number, branch)
+        if row:
+            number = row['no']
+    else:
+        row = world.tw.rows['magic_fields'].get(f'{number}_1')
+    if not row or row.get('no') != number:
+        return 'unknown_magic_field'
+    error = _register(world, player, row, data, now)
+    if error:
+        # Log catalog numbers only. Never record arbitrary IDs, coordinates or raw requests.
+        player.session.log('protocol', event='magic_field_rejected', field_no=row['no'], reason=error)
+    return error
+
+
+def _has_buffs(row):
+    for buff in row.get('buffs') or ():
+        if hasattr(buff, 'get') and buff.get('no') not in (None, 0):
+            return True
+    return False
+
+
+def _is_active(row):
+    if row.get('damage_calc_type') not in (1, 2, 3, 6):
+        return False
+    usn = row.get('use_skill_num')
+    per = row.get('use_skill_num_per')
+    power = row.get('SKILL_POWER')
+    return (positive(usn) and _positive_number(per)) or _positive_number(power)
+
+
+def _attributed(tw, row, cast):
+    """Reject a field that belongs to an unrelated skill on the same school."""
+    usn = row.get('use_skill_num')
+    if not positive(usn):
+        return True
+    rows = tw.rows.get('skill', {})
+    cast_ids = set()
+    for value in (cast.row.get('id'), cast.main):
+        if positive(value):
+            cast_ids.add(value)
+    if usn in cast_ids:
+        return True
+    # Cross-ID references such as 325001 -> 307 and 327001 -> 313 keep the
+    # shared skill line name. Fields numbered from their skill (605001 -> 605)
+    # also match their leading identifier.
+    number = row.get('no')
+    if type(number) is int and any(str(number).startswith(str(value)) for value in cast_ids):
+        return True
+    main_row = rows.get(f'{cast.main}_1') if positive(cast.main) else None
+    names = {value for value in (cast.row.get('name'),
+                                 main_row.get('name') if main_row else None) if value}
+    skill_row = rows.get(f'{usn}_1')
+    if skill_row is not None:
+        if skill_row.get('name') and skill_row.get('name') in names:
+            return True
+        if skill_row.get('main_skill') in cast_ids or skill_row.get('combo') in cast_ids:
+            return True
+    if positive(cast.row.get('combo')) and cast.row.get('combo') == usn:
+        return True
+    if main_row and positive(main_row.get('combo')) and main_row.get('combo') == usn:
+        return True
+    return False
+
+
+def _offset_center(row, base, yaw):
+    x, y, z = base
+    offset = row.get('magic_offset')
+    if (type(offset) in (tuple, list) and len(offset) == 3
+            and all(_number(value) for value in offset)):
+        right, up, forward = offset
+        c, s = math.cos(yaw), math.sin(yaw)
+        return (x + right * c + forward * s, y + up, z + forward * c - right * s)
+    return (x, y, z)
+
+
+def _initial_center(world, player, row, cast, data):
+    """Resolve the area origin from the server-side caster and target only."""
+    anchor = player.actor.body.position
+    yaw = player.actor.body.yaw
+    if row.get('center') == 2:
+        target_id = data[8] or cast.target
+        if not target_id:
+            return 'invalid_magic_target'
+        if not _visible_target(world, player, target_id, cast.row):
+            return 'invalid_magic_target'
+        if cast.row.get('target_type') == 3:
+            actor = visible_dead_ally(world, player, target_id)
+        else:
+            actor = visible(world, player, target_id)
+        if actor is None:
+            return 'invalid_magic_target'
+        anchor = actor.body.position
+        yaw = player.actor.body.yaw
+    return _offset_center(row, anchor, yaw)
+
+
+def _build_timers(row):
+    lifetime = float(row.get('lifetime') or 0)
+    if lifetime <= 0:
+        return ()
+    js_type = row.get('js_type')
+    if js_type == 0:
+        return (0.0,)
+    if js_type == 1:
+        interval = row.get('interval')
+        if _positive_number(interval):
+            return tuple(i * interval for i in range(math.ceil(lifetime / interval)))
+        return (0.0,)
+    if js_type == 2:
+        return (0.2,) if 0.2 < lifetime else (0.0,)
+    if js_type == 3:
+        intervals = row.get('interval_list') or ()
+        if type(intervals) not in (tuple, list):
+            return ()
+        return tuple(float(value) for value in intervals
+                     if _number(value) and 0 <= value < lifetime)
+    return ()
+
+
+def _register(world, player, row, data, now):
+    combat = player.combat
+    cast = combat.cast
+    if not cast or combat.dead or cast.epoch != player.view.epoch or now >= cast.expiry:
+        return 'inactive_magic_cast'
+    if type(data[2]) is not int or data[2] != 1 or row.get('level') != 1:
+        return 'invalid_magic_level'
+    if not positive(data[13]) or data[13] != cast.row['id']:
+        return 'invalid_magic_combo'
+    number = row['no']
+    manager = getattr(world, 'p11_team', None)
+    if ((row.get('fromer_skill_trigger') or row.get('trigger_mf_id'))
+            and hasattr(manager, 'register_manual_field')):
+        return manager.register_manual_field(player, row, data, now)
+    if number in _REPLACEMENTS:
+        return 'unavailable_magic_replacement'
+    if row['id'] in cast.points:
+        return 'duplicate_magic_field'
+    if data[8] and cast.target and cast.target != data[8]:
+        return 'invalid_magic_target'
+    if number in _PLACEHOLDERS:
+        if (cast.row['id'] != _PLACEHOLDERS[number] or row.get('use_skill_num')
+                or row.get('buffs') or row.get('damage_calc_type')):
+            return 'unmatched_magic_field'
+        # E.g. 324 heals only at hit point 32401. Never schedule a second heal.
+        cast.points.add(row['id'])
+        return
+    school = row.get('school')
+    professional = type(school) is int and 1 <= school <= 10
+    if professional and school != player.actor.body.school:
+        return 'unmatched_magic_field'
+    if professional and not _attributed(world.tw, row, cast):
+        return 'unmatched_magic_field'
+    if not _is_active(row) and not _has_buffs(row):
+        # Visual or empty-trigger fields are legal dedup markers only.
+        cast.points.add(row['id'])
+        return
+    timers = _build_timers(row)
+    if not timers:
+        cast.points.add(row['id'])
+        return
+    center = _initial_center(world, player, row, cast, data)
+    if isinstance(center, str):
+        return center
+    target_id = b''
+    if row.get('center') == 2 or row.get('movement') in _FOLLOW_TARGET:
+        target_id = data[8] or cast.target or b''
+    cast.points.add(row['id'])
+    combat.fields.append(Field(cast, row, center, now, timers,
+                               target_id=target_id, yaw=player.actor.body.yaw))
+    if hasattr(manager, 'remember_field'):
+        manager.remember_field(player, combat.fields[-1], data)
+
+
+def _inside(world, field, actor):
+    row = field.row
+    width, length = row.get('width'), row.get('length')
+    if _positive_number(width) and _positive_number(length):
+        point = dict(area_type=3, width=width, length=length,
+                     height=row.get('height') or (10.0, -10.0))
+        return in_area(world.tw, field.center, field.yaw, point, actor)
+    radius = row.get('radius') or 0
+    if not _positive_number(radius):
+        return False
+    height = row.get('height') or (10.0, -10.0)
+    return within(field.center, actor.body.position,
+                  radius + collision_radius(world.tw, actor), height)
+
+
+def _skill_level(player, usn, main):
+    try:
+        skills = player.actor.properties.snapshot_root('skills', View.OWNER)
+    except Exception:
+        skills = {}
+    if isinstance(skills, dict):
+        for key in (usn, main):
+            item = skills.get(key)
+            if isinstance(item, dict) and positive(item.get('_level')):
+                return item['_level']
+    return 1
+
+
+def _resolve_cast(tw, player, cast, row, field=None):
+    """Build the damage/heal context for this field pulse, or None."""
+    dct = row.get('damage_calc_type')
+    if dct not in (1, 2, 3, 6):
+        return None
+    usn = row.get('use_skill_num')
+    per = row.get('use_skill_num_per')
+    power = row.get('SKILL_POWER')
+    yaw = field.yaw if field is not None else cast.yaw
+    point_buffs = row.get('buffs') or ()
+    if positive(usn) and _positive_number(per):
+        point = dict(skill_id=usn, field=row, sid=row['id'],
+                     damage_pct=min(1.0, float(per)), buffs=point_buffs)
+        if usn == cast.row.get('id') and cast.growth is not None:
+            return cast, point
+        level = _skill_level(player, usn, cast.main)
+        skill_rows = tw.rows.get('skill', {})
+        growth_rows = tw.rows.get('skill_dmg', {})
+        skill = skill_rows.get(f'{usn}_1')
+        growth = growth_rows.get(f'{usn}_{level}') or growth_rows.get(f'{usn}_1')
+        if skill is None or growth is None:
+            return None
+        # 327001 borrows the type-7 skill 313 for scaling, but is a heal.
+        if dct == 6 and skill.get('type') != dct:
+            skill = dict(skill, type=dct)
+        sub_cast = Cast(skill, growth, usn, cast.tid, cast.epoch, cast.target,
+                        cast.expiry, yaw=yaw)
+        return sub_cast, point
+    if _positive_number(power):
+        sub_row = dict(row)
+        sub_row['id'] = row['no']
+        sub_row['atk_type'] = row.get('atk_type') or 1
+        sub_row['type'] = 6 if dct == 6 else row.get('type', 2)
+        sub_row.pop('main_skill', None)
+        sub_cast = Cast(sub_row, sub_row, row['no'], cast.tid, cast.epoch,
+                        cast.target, cast.expiry, yaw=yaw)
+        point = dict(skill_id=row['no'], field=row, sid=row['id'],
+                     damage_pct=1.0, buffs=point_buffs)
+        return sub_cast, point
+    return None
+
+
+def _field_mobs(world, player, field):
+    targets = []
+    for member in player.view.members.values():
+        mob = getattr(member, 'actor', member)
+        if (mob.entity.kind == 'Monster' and not mob.body.resolving
+                and visible(world, player, mob.entity.wire_id) is mob
+                and _inside(world, field, mob)):
+            targets.append(mob)
+    # target_checker.sort_targets:16 puts the locked target first.
+    targets.sort(key=lambda mob: mob.entity.wire_id != field.cast.target)
+    max_num = field.row.get('max_num')
+    if type(max_num) is int and max_num > 0:
+        targets = targets[:max_num]
+    return targets
+
+
+def _friendly_targets(world, player, field, *, include_self, include_others):
+    result = []
+    if include_self and not player.combat.dead and _inside(world, field, player.actor):
+        result.append(player)
+    if include_others:
+        players = getattr(world, 'players', {})
+        seen = set()
+        others = []
+        for member in player.view.members.values():
+            actor = getattr(member, 'actor', member)
+            if actor is player.actor or actor.entity.kind != 'Avatar':
+                continue
+            if visible(world, player, actor.entity.wire_id) is not actor:
+                continue
+            if not _inside(world, field, actor):
+                continue
+            ally = players.get(actor.guid) if hasattr(players, 'get') else None
+            if ally is None or ally is player or actor.guid in seen:
+                continue
+            seen.add(actor.guid)
+            others.append(ally)
+        others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
+        result.extend(others)
+    return result
+
+
+def _buff_targets(world, player, field, code, party):
+    if code == 1:
+        return [('ally', player)]
+    if code == 12:
+        return [('ally', player)] if _inside(world, field, player.actor) else []
+    if code == 8:
+        return [('mob', mob) for mob in _field_mobs(world, player, field)]
+    if code in (3, 13):
+        allies = _friendly_targets(
+            world, player, field, include_self=True,
+            include_others=(1 in party or 3 in party))
+        return [('ally', ally) for ally in allies]
+    if code == 9:
+        allies = _friendly_targets(
+            world, player, field, include_self=False,
+            include_others=(1 in party or 3 in party))
+        return [('ally', ally) for ally in allies]
+    if code == 2:
+        targets = []
+        if 0 in party:
+            targets.extend(('mob', mob) for mob in _field_mobs(world, player, field))
+        if any(value in party for value in (1, 3, 4)):
+            allies = _friendly_targets(
+                world, player, field,
+                include_self=any(value in party for value in (1, 3, 4)),
+                include_others=(1 in party or 3 in party))
+            targets.extend(('ally', ally) for ally in allies)
+        return targets
+    return []
+
+
+def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=()):
+    no = buff.get('no')
+    if no is None or no == 0:
+        return
+    if buff.get('req') or buff.get('req_list'):
+        return
+    target_num = buff.get('target_num')
+    if target_num is not None and index >= target_num:
+        return
+    percent = buff.get('percent')
+    if percent is None:
+        percent = 10000
+    if random.randrange(10000) >= percent:
+        return
+    level = buff.get('level')
+    if type(level) is not int or level <= 0:
+        level = 1
+    numbers = no if type(no) in (tuple, list) else (no,)
+    durations = buff.get('duration')
+    for slot, number in enumerate(numbers):
+        if not positive(number):
+            continue
+        if type(durations) in (tuple, list):
+            duration = durations[slot] if slot < len(durations) else None
+        else:
+            duration = durations
+        battle_effects.apply(effects, tw, number, now, scene, level=level,
+                             duration=duration, battle=battle, innate=innate)
+
+
+async def _apply_ally_buff(world, player, ally, buff, index, now):
+    if ally is player:
+        effects = ally.combat.effects.copy()
+        _apply_one_buff(world.tw, effects, buff, index, now,
+                        ally.actor.body.spaceno, ally.combat.in_battle)
+        if effects != ally.combat.effects:
+            receipt = await ally.combat.commit(world, ally, effects=effects)
+            if receipt:
+                await finish(world, ally, receipt)
+        return
+    if ally.lock.locked():
+        return
+    async with ally.lock:
+        if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
+            return
+        effects = ally.combat.effects.copy()
+        _apply_one_buff(world.tw, effects, buff, index, now,
+                        ally.actor.body.spaceno, ally.combat.in_battle)
+        if effects != ally.combat.effects:
+            receipt = await ally.combat.commit(world, ally, effects=effects)
+            if receipt:
+                await finish(world, ally, receipt)
+
+
+async def _apply_mob_buff(world, mob, buff, index, now):
+    body = mob.body
+    applied = body.effects.copy()
+    _apply_one_buff(world.tw, applied, buff, index, now,
+                    body.point.scene, True, body.point.innate)
+    if applied != body.effects:
+        body.effects = applied
+        body.publish(mob)
+
+
+async def _dispatch_buffs(world, player, field, now, codes=None, *, after_strike=False):
+    row = field.row
+    buffs = row.get('buffs') or ()
+    if not buffs:
+        return
+    party = tuple(row.get('target_party') or ())
+    for buff in buffs:
+        if not hasattr(buff, 'get'):
+            continue
+        code = buff.get('target')
+        if code not in _BUFF_TARGETS:
+            continue
+        if codes is not None and code not in codes:
+            continue
+        no = buff.get('no')
+        if no is None or no == 0 or buff.get('req') or buff.get('req_list'):
+            continue
+        # strike already applied target 2 to mobs. Target 8 still needs mobs.
+        parties = party
+        if after_strike and code == 2:
+            parties = tuple(value for value in party if value in (1, 3, 4))
+        for index, (kind, target) in enumerate(_buff_targets(world, player, field, code, parties)):
+            if kind == 'mob':
+                await _apply_mob_buff(world, target, buff, index, now)
+            else:
+                await _apply_ally_buff(world, player, target, buff, index, now)
+
+
+async def _heal_field(world, player, field, sub_cast, point, row, now):
+    from .battle_hits import _heal_many
+    party = tuple(row.get('target_party') or ())
+    friends = []
+    if any(code in party for code in (1, 3, 4)) and not player.combat.dead:
+        if _inside(world, field, player.actor):
+            friends.append(player)
+    if 1 in party or 3 in party:
+        players = getattr(world, 'players', {})
+        seen = set()
+        others = []
+        for member in player.view.members.values():
+            actor = getattr(member, 'actor', member)
+            if actor is player.actor or actor.entity.kind != 'Avatar':
+                continue
+            if visible(world, player, actor.entity.wire_id) is not actor:
+                continue
+            if not _inside(world, field, actor):
+                continue
+            ally = players.get(actor.guid) if hasattr(players, 'get') else None
+            if ally is None or ally is player or actor.guid in seen:
+                continue
+            seen.add(actor.guid)
+            others.append(ally)
+        others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
+        friends.extend(others)
+    for ally in friends:
+        if ally is player:
+            await _heal_many(world, player, [player], sub_cast, point, now, hate_skill=field.cast.row)
+            continue
+        if ally.lock.locked():
+            continue
+        async with ally.lock:
+            if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
+                continue
+            await _heal_many(world, player, [ally], sub_cast, point, now, hate_skill=field.cast.row)
+
+
+def _reduce_cooldown(player, field, targets):
+    combat = player.combat
+    row = field.row
+    main = field.cast.main
+    if field.reduced:
+        return
+    skills = row.get('reduce_cd_skill') or ()
+    times = row.get('reduce_cd_time') or ()
+    if type(skills) not in (tuple, list) or main not in skills:
+        return
+    index = skills.index(main)
+    if type(times) not in (tuple, list) or index >= len(times):
+        return
+    reduction = times[index]
+    if not _positive_number(reduction) or not any(
+            m.body.point.template.get('base_type') == 'BOSS' for m in targets):
+        return
+    field.reduced = True
+    reduction = float(reduction)
+    if combat.pending_cd == main:
+        combat.duration = max(0, combat.duration - reduction)
+    elif main in combat.deadlines:
+        combat.deadlines[main] -= reduction
+
+
+async def _fire(world, player, field, now):
+    from . import p11_battlefield
+    if p11_battlefield.resolve_field(world, player, field, now):
+        return
+    from .battle_hits import strike
+    row = field.row
+    resolved = _resolve_cast(world.tw, player, field.cast, row, field)
+    if resolved is None:
+        await _dispatch_buffs(world, player, field, now)
+        return
+    sub_cast, point = resolved
+    dct = row.get('damage_calc_type')
+    party = tuple(row.get('target_party') or ())
+    if dct in (1, 2, 3):
+        targets = _field_mobs(world, player, field) if 0 in party else []
+        if not targets:
+            await _dispatch_buffs(world, player, field, now, codes=_BUFF_TARGETS)
+            return
+        result = await strike(world, player, targets, sub_cast, point, now)
+        if not result:
+            _reduce_cooldown(player, field, targets)
+        await _dispatch_buffs(world, player, field, now, codes=(2, 3, 8, 9, 12, 13),
+                              after_strike=True)
+    elif dct == 6:
+        await _heal_field(world, player, field, sub_cast, point, row, now)
+        await _dispatch_buffs(world, player, field, now, codes=(3, 8, 9, 12, 13))
+
+
+def _update_movement(world, player, field):
+    row = field.row
+    movement = row.get('movement')
+    if movement in _FOLLOW_OWNER:
+        body = player.actor.body
+        field.yaw = body.yaw
+        field.center = _offset_center(row, body.position, body.yaw)
+    elif movement in _FOLLOW_TARGET and field.target_id:
+        actor = visible(world, player, field.target_id)
+        if actor is not None:
+            field.center = tuple(actor.body.position)
+
+
+async def tick(world, player, now):
+    combat = player.combat
+    for field in list(combat.fields):
+        row, cast = field.row, field.cast
+        elapsed = now - field.start
+        lifetime = float(row.get('lifetime') or 0)
+        if combat.dead or cast.epoch != player.view.epoch or elapsed >= lifetime:
+            combat.fields.remove(field)
+            continue
+        _update_movement(world, player, field)
+        timers = field.timers
+        while (field.index < len(timers)
+               and elapsed + 1e-9 >= timers[field.index]):
+            # magic_field/component/trigger.py:457 schedules the difference
+            # between consecutive entries, not the sum of the delays.
+            field.index += 1
+            await _fire(world, player, field, now)
+        if field.index == len(timers):
+            combat.fields.remove(field)

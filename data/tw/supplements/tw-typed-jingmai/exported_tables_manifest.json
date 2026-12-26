@@ -1,0 +1,97 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T12:45:45+0800",
+  "exported_count": 7,
+  "failed_count": 0,
+  "total_rows": 6797,
+  "total_bytes": 1709799,
+  "elapsed_sec": 0.1,
+  "exported": [
+    {
+      "table": "jingmai_point",
+      "file": "tables/jingmai_point.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 35887,
+      "sha256": "b3f44835afb41eb01b12944d80970b8cd543b2854bf808b4591772e47673ff6c"
+    },
+    {
+      "table": "jingmai_line_exp",
+      "file": "tables/jingmai_line_exp.json",
+      "source": "bin_table",
+      "row_count": 90,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8274,
+      "sha256": "b986beaead3268778e6ad75cf997de5c3d5eb5a1d5bb3415948deacbffe5f9d8"
+    },
+    {
+      "table": "jingmai_lvup_cost",
+      "file": "tables/jingmai_lvup_cost.json",
+      "source": "bin_table",
+      "row_count": 89,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 64337,
+      "sha256": "6f5f40ad484552e5159ffedf62b2f9796268e83301d75b546b2b9bfcaa28b8fb"
+    },
+    {
+      "table": "jingmai_lvup_effect",
+      "file": "tables/jingmai_lvup_effect.json",
+      "source": "bin_table",
+      "row_count": 6514,
+      "col_count": 45,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1599904,
+      "sha256": "c5ee1243f737b64e428cf1673eca7d55105d65231082c25d15d3219d513860f8"
+    },
+    {
+      "table": "jingmai_setting",
+      "file": "tables/jingmai_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 441,
+      "sha256": "787f857e77945ca4d3dc197dae847f7a6c154a8b8cc5e7f1a8c438d4e4080cb2"
+    },
+    {
+      "table": "jingmai_unlock_group",
+      "file": "tables/jingmai_unlock_group.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 515,
+      "sha256": "2a679a232ba963c6e265c4eeef700c83cdccf3dfd34e6222739a771b68b72bfe"
+    },
+    {
+      "table": "jingmai_upgrade_cost",
+      "file": "tables/jingmai_upgrade_cost.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 441,
+      "sha256": "646adb2dbc4147e263b8543b688d2ed59036214ee6a0b68285171c5187e7f81e"
+    }
+  ],
+  "failures": []
+}

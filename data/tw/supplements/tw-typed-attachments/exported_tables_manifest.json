@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T21:11:31+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1725,
+  "total_bytes": 550496,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "attach_info",
+      "file": "tables/attach_info.json",
+      "source": "bin_table",
+      "row_count": 1725,
+      "col_count": 46,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 550496,
+      "sha256": "ea816e866662560b1ce0e5999fda975576ce6d0519e4eaac00df704f4d61d89b"
+    }
+  ],
+  "failures": []
+}

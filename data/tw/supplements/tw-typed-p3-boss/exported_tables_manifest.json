@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T08:46:35+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 528,
+  "total_bytes": 106142,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "boss_skill_tips_info",
+      "file": "tables/boss_skill_tips_info.json",
+      "source": "bin_table",
+      "row_count": 514,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 99145,
+      "sha256": "9aa406dbc975c3543bacc301c77aaa59ac64c61271bf69a06c6ae54407a0db2b"
+    },
+    {
+      "table": "boss_stage_change_tips_info",
+      "file": "tables/boss_stage_change_tips_info.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2860,
+      "sha256": "1c1f8f2efaf68aed57c275098294c741aba137f11f3ab2826815af95a51092c5"
+    },
+    {
+      "table": "spaces.s2040.bossArea",
+      "file": "tables/spaces.s2040.bossArea.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1356,
+      "sha256": "7d6dc367c8fa6894041d715e3b9f04a83644d7d300e25dd35c52d015148cbd9e"
+    },
+    {
+      "table": "spaces.s2041.bossArea",
+      "file": "tables/spaces.s2041.bossArea.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1355,
+      "sha256": "043711e3ab87f36c273e46ac04a25d7effd385b559d22a04e6e22ba2b77ddb7e"
+    },
+    {
+      "table": "spaces.s2050.bossArea",
+      "file": "tables/spaces.s2050.bossArea.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1426,
+      "sha256": "c479fd9880ec2ffd5e512b37f1b66a52ee9b4e037c58060953a16c29f24a4e03"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,544 @@
+"""Private one player scenes for 江湖缥缈录 (TW 63.1.1.79).
+
+Android verified: scholar dialogue and entry into 7103 (docs/wave_android.md).
+Other paths remain server-only draft.
+
+Evidence, TW archive only:
+- scene_info 7001/7002/7102/7103: space_type 20, duration 600, no team needed, entrance
+  and orientation. 7103 adjusts monster level inside monster_level_min_max; the others
+  carry a fixed level (template level is a placeholder). No client code reads
+  monster_level_adjust_mode, so that reading of it is an inference.
+- spaces.s*.event: No is the event type (1 start, 2 over, 9 cutscene, 10 dialog, 23 wait
+  for monsters_id_detected to die, 24 release monster_id_released). next_event_delay is
+  parallel to next_event. spaces.s*.monster rows are all is_loaded=0: nothing exists
+  until a type 24 event releases it. 7001 serial 1 is monster 8006.
+- imp_space_event._on_set_space_data: 'quest_no' is the quest serial, 'monster_target'
+  is {monster_no: [killed, goal]}. SpaceEventHandlerManager reads 'space_events_<serial>':
+  type 2 and 10 ignore the value, type 9 needs {'No': anim_id, 'id': callback}.
+- tasks 9008/9006/9001/9002 carry instance_abandon_as_failed=1 (leaving fails the task)
+  and is_instance_over_as_complete=1 (the over event completes it).
+
+Gaps: the server does not wait for cutscenes; event 10 of 7103 is missing from the
+table and the unreferenced events (7103 #3/#8, 7002 #5) are never fired;
+trap_no_created is ignored; monsters only fight back, as in team dungeons; a restart
+loses the run, not the accepted task.
+"""
+import asyncio
+from dataclasses import dataclass, field
+import time
+
+from generated import common_pb2 as pb
+from hjyy.protocol.entity_id import new_id
+from hjyy.protocol.methods import GATE_CLIENT
+from hjyy.protocol.prop_codec import encode
+from hjyy.sync.engine import Properties
+from hjyy.sync.live import LIVE_VERSION, NPC
+from hjyy.sync.piaomiaolu import ROOT
+from hjyy.sync.schema import View
+from . import mail, piaomiaolu as rules_of
+from .dungeon import (ERR_ENTER_SPACE_OF_INVALID_SPACENO, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT,
+                      ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, dungeon_point)
+from .movement import MoveError, movement_delivery
+from .tables import TableError
+from .visibility import Actor, Stationary
+
+LOOP_INTERVAL = 0.2
+RETRY_DELAY = 5.0
+START, OVER, CUTSCENE, DIALOG, WAIT_KILL, RELEASE = 1, 2, 9, 10, 23, 24
+_NETWORK = (ConnectionError, OSError, TimeoutError, MoveError)
+ENTRANCE_SCENE = 5
+
+
+def entrance_actor(app, scenes):
+    """TW play_index[15] leads to 小小书生. The client supplies the 前去打探 button."""
+    tw = scenes.tw
+    point = scenes.point(ENTRANCE_SCENE, 17)
+    spawn = tw.get('spaces.s5.npc', 17)
+    npc = tw.get('npcs', 9007)
+    # This loaded point has a respawn policy, not a time-limited appearance.
+    # Never relax SceneCatalog.placement for unrelated timed or local actors.
+    if (tw.get('play_index', rules_of.PLAY_INDEX)['npc_id'] != 9007 or point['npc'] != 9007
+            or point['blocked'] != ('is_loaded', 'timed_spawn', 'battle_type')
+            or spawn.get('rebirth_type') != 1 or any(k in spawn for k in ('load_time', 'destroy_time', 'lifelong_time'))
+            or npc.get('is_battle_type') != 1 or 9007 in tw.rows['local_npc_with_task']
+            or npc.get('button_1_function') != 14 or npc.get('button_1_params') != (61,)):
+        raise TableError('spaces.s5.npc', 17, reason='unverified_piaomiaolu_entrance')
+    entity = app.entity('BattleNpc', new_id())
+    # TW npc_talk.py:1147 only lists positive avail_chat_options for BattleNpc.
+    # npcs[9007] button 1 -> npc_func.py:533 (14); the UI checks the level.
+    props = {'No': point['npc'], 'serial_id': point['serial'],
+             'chat': {'avail_chat_options': {1: 1}}}
+    return Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, props),
+                 Stationary(point['position'], point['yaw']), point['serial'], point['npc'])
+
+
+@dataclass(slots=True, eq=False)
+class Run:
+    char_id: bytes
+    number: int                 # tasks row
+    tid: str                    # tasks_data instance
+    idx: int                    # boss * 100 + stage, 0 for the boss run
+    scene: int
+    space_id: bytes
+    expires_at: float
+    events: dict
+    points: dict                # monster serial -> MonsterPoint
+    home: tuple = (None, None, None)    # visits.return_point fallback
+    owner: object = None        # PlayerRuntime that is inside
+    epoch: int | None = None
+    started: bool = False
+    resend: bool = False
+    fired: set = field(default_factory=set)
+    armed: dict = field(default_factory=dict)       # event serial -> kill event row
+    scheduled: list = field(default_factory=list)   # (due, event serial)
+    monsters: dict = field(default_factory=dict)    # actor guid -> Actor
+    killed: set = field(default_factory=set)        # monster serials
+    reported: int = 0                               # kills already sent
+    quest: int = 0
+    finished_at: float | None = None
+    reward: tuple | None = None                     # (payload or None, fragments)
+    retry_at: float = 0.0
+    blocked: bool = False                           # settlement refusal already logged
+    settled: bool = False
+    boss_in_combat: bool = False                    # revive.py reads this on instances
+
+    @property
+    def finished(self):
+        return self.finished_at is not None
+
+
+def monster_level(scene, info, level):
+    mode = info.get('monster_level_adjust_mode')
+    if mode == 1:
+        low, high = info['monster_level_min_max']
+        return min(max(level, low), high)
+    if mode != 0:
+        raise TableError('scene_info', scene, 'monster_level_adjust_mode', reason='unsupported')
+    return info['level']
+
+
+class Instances:
+    """world.piaomiaolu. Runs are keyed by (character, task)."""
+
+    def __init__(self, world, *, auto=True):
+        self.world, self.auto = world, auto
+        self.clock = time.time
+        self.runs = {}
+        self._guides = {}
+        self._guide_tables = None
+        self._task = None
+        self._closed = False
+
+    # ------------------------------------------------------------ combat/AOI hooks
+    def supported(self, spaceno):
+        return spaceno in rules_of.SCENE_TASKS
+
+    def task_entrance(self, player, scene):
+        # TW task_manager.py:653 resolves the instance through task_entrance_npc_no.
+        # npc_func.py button function 6 uses button_1_params. These are task
+        # positions, not permanent space placements and have no placement serial.
+        props = player.actor.properties
+        if player.actor.body.spaceno != scene or not props.has_root(ROOT):
+            return None
+        root = props.snapshot_root(ROOT, View.OWNER)
+        stage = root['task_ins'] - rules_of.BOSS * 100
+        if root['task_boss_id']:
+            number = rules_of.BOSS_TASK
+        elif root['task_ins_id'] and 0 <= stage < len(rules_of.STAGE_TASKS):
+            number = rules_of.STAGE_TASKS[stage]
+        else:
+            return None
+        tw = self.world.tw
+        task = tw.get('tasks', number)
+        if task['task_npc_world'] != scene or self._entry_code(player, number)[0]:
+            return None
+        if tw is not self._guide_tables:
+            self._guides.clear()
+            self._guide_tables = tw
+        if number not in self._guides:
+            no = task['task_entrance_npc_no']
+            npc = tw.get('npcs', no)
+            if (npc.get('is_battle_type') or no in tw.rows['local_npc_with_task']
+                    or npc.get('button_1_function') != 6
+                    or npc.get('button_1_params') != (npc['instance_id'],)):
+                raise TableError('npcs', no, reason='unverified_task_entrance')
+            entity = self.world.app.entity('Npc', new_id())
+            data = {'No': no, 'base': {'GraphParameters': {}}}
+            self._guides[number] = Actor(
+                entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                Stationary(task['task_npc_pos'], task['task_npc_yaw']), template=no)
+        return self._guides[number]
+
+    def instance_for_player(self, player):
+        number = rules_of.SCENE_TASKS.get(player.actor.body.spaceno)
+        if number is None:
+            return None
+        run = self.runs.get((player.session.char.id, number))
+        if run is None or run.owner is not player or not self._current(player, run.scene):
+            return None
+        if run.epoch is not None and player.view.epoch != run.epoch:
+            return None
+        return run
+
+    def candidates_for(self, player):
+        run = self.instance_for_player(player)
+        if run is None:
+            return None
+        return {guid: actor for guid, actor in run.monsters.items() if not actor.body.retired}
+
+    def private_monster_pool(self, run):
+        return list(run.monsters.values())
+
+    def notify_monster_dead(self, run, actor):
+        """Count a kill only for the run that owns this very actor."""
+        if run.monsters.get(actor.guid) is actor and actor.body.died is not None:
+            run.killed.add(actor.placement)
+
+    def on_player_offline(self, player):
+        char_id = player.session.char.id
+        for key, run in list(self.runs.items()):
+            if key[0] == char_id and run.owner is player:
+                run.owner = None
+                if run.settled:
+                    self._discard(run)
+
+    # ------------------------------------------------------------ entry and exit
+    def _player(self, char_id):
+        return next((p for p in self.world.players.values()
+                     if p.session.char.id == char_id and p.session.state == 'IN_GAME'), None)
+
+    def _current(self, player, spaceno):
+        return (self.world.players.get(player.actor.guid) is player
+                and player.session.state == 'IN_GAME' and player.actor.body.spaceno == spaceno)
+
+    def _entry_code(self, player, number):
+        """(code, tid, idx) from the persisted pointers only."""
+        props = player.actor.properties
+        if not props.has_root(ROOT):
+            return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
+        root = props.snapshot_root(ROOT, View.OWNER)
+        if number == rules_of.BOSS_TASK:
+            tid, idx = root['task_boss_id'], 0
+        else:
+            tid = root['task_ins_id']
+            idx = rules_of.BOSS * 100 + rules_of.STAGE_TASKS.index(number)
+            if root['task_ins'] != idx:
+                tid = ''
+        entry = props.snapshot_root('tasks_data', View.OWNER).get(tid) if tid else None
+        if not entry or entry['No'] != number or entry['state'] != rules_of.DOING:
+            return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
+        level = props.snapshot_root('base', View.OWNER)['level']
+        if level < rules_of.load_rules(self.world.tw).open_level:
+            return ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT, '', 0
+        return 0, tid, idx
+
+    def _create(self, player, number, tid, idx, scene, now):
+        tw = self.world.tw
+        info = tw.get('scene_info', scene)
+        level = monster_level(scene, info, player.actor.body.level)
+        events = dict(tw.rows[f'spaces.s{scene}.event'])
+        rows = tw.rows[f'spaces.s{scene}.monster']
+        points = {serial: dungeon_point(tw, scene, serial, row['monster_no'], level)
+                  for serial, row in rows.items()}
+        for serial, row in events.items():
+            if row['No'] == WAIT_KILL and (row['number_killed'] != len(row['monsters_id_detected'])
+                                           or not set(row['monsters_id_detected']) <= points.keys()):
+                raise TableError(f'spaces.s{scene}.event', serial, 'number_killed',
+                                 reason='unsupported')
+            if row['No'] == RELEASE and not set(row['monster_id_released']) <= points.keys():
+                raise TableError(f'spaces.s{scene}.event', serial, 'monster_id_released',
+                                 reason='invalid_reference')
+        if sum(row['No'] == START for row in events.values()) != 1:
+            raise TableError(f'spaces.s{scene}.event', field='No', reason='start')
+        return Run(player.session.char.id, number, tid, idx, scene,
+                   self.world.app.codec.wire(new_id()), now + info['duration'], events, points)
+
+    async def _refuse(self, session, spaceno, code):
+        async with movement_delivery(session):
+            await session.reply('rpc_enter_space_back', int(spaceno), int(code), {})
+
+    async def enter_space(self, session, spaceno, *, expected_tid=None):
+        """apply_enter_space for the four scenes. Also resumes after a disconnect."""
+        world = self.world
+        player = world.players.get(session.entity.guid)
+        if (player is None or player.session is not session or session.state != 'IN_GAME'
+                or type(spaceno) is not int or not self.supported(spaceno)):
+            return
+        number = rules_of.SCENE_TASKS[spaceno]
+        async with player.lock:
+            if (world.players.get(session.entity.guid) is not player or player.session is not session
+                    or player.pending or session.state != 'IN_GAME'):
+                return
+            dungeons = getattr(world, 'dungeons', None)
+            from .visits import occupied
+            if occupied(world, player):
+                await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN)
+                return
+            if (self.instance_for_player(player) is not None
+                    or dungeons is not None and dungeons.instance_for_player(player) is not None):
+                if player.actor.body.spaceno != spaceno:
+                    await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN)
+                return
+            if (player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0
+                    or spaceno in getattr(session, 'missing_maps', ())
+                    or (hasattr(world.visits, 'is_dungeon')
+                        and world.visits.is_dungeon(player.actor.body.spaceno))):
+                await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
+                return
+            code, tid, idx = self._entry_code(player, number)
+            if expected_tid is not None and tid != expected_tid:
+                return
+            if code:
+                await self._refuse(session, spaceno, code)
+                return
+            now = self.clock()
+            key = player.session.char.id, number
+            run = self.runs.get(key)
+            if run is None or run.tid != tid or not run.finished and now >= run.expires_at:
+                run = self._create(player, number, tid, idx, spaceno, now)
+            body = player.actor.body
+            if not self.supported(body.spaceno):
+                run.home = body.spaceno, tuple(body.position), float(body.yaw)
+            info = world.tw.get('scene_info', spaceno)
+            await world.visits.dungeon_transfer(
+                player, spaceno, run.space_id, tuple(float(v) for v in info['entrance']),
+                float(info['orientation']), 'piaomiaolu_enter')
+            run.owner, run.resend = player, run.started
+            run.epoch = getattr(getattr(player, "view", None), "epoch", None)
+            self.runs[key] = run
+        self.ensure_loop()
+
+    async def exit_player(self, session, *, reason='piaomiaolu_exit'):
+        """apply_exit_space. False when the caller is not inside one of these runs."""
+        player = self.world.players.get(session.entity.guid)
+        if player is None or player.session is not session or session.state != 'IN_GAME':
+            return False
+        async with player.lock:
+            if (self.world.players.get(session.entity.guid) is not player
+                    or player.session is not session or session.state != 'IN_GAME' or player.pending):
+                return False
+            run = self.instance_for_player(player)
+            if run is None:
+                return False
+            if not run.finished:
+                await self._fail(run, player)
+            await self._leave(run, player, reason)
+        return True
+
+    async def _leave(self, run, player, reason):
+        run.owner = None
+        if run.settled:
+            self._discard(run)
+        if self._current(player, run.scene):
+            scene, xyz, yaw = self.world.visits.return_point(player, run.home)
+            await self.world.visits.story_transfer(player, scene, xyz, yaw, reason)
+
+    def _discard(self, run):
+        if self.runs.get((run.char_id, run.number)) is run:
+            del self.runs[run.char_id, run.number]
+        run.owner = None
+        run.monsters.clear()
+
+    async def _fail(self, run, player):
+        """Caller holds player.lock. The accepted task fails; chips and clears stay."""
+        state = player.actor.properties.snapshot(View.STORE)
+        live = rules_of.is_live(state, run.number, run.tid, run.idx)
+        if live:
+            def mutate(state):
+                rules_of.fail_task(state, run.number, run.tid)
+                return b'fail'
+            await rules_of.commit(self.world, player, f'piaomiaolu:fail:{run.tid}', mutate)
+        self.runs.pop((run.char_id, run.number), None)
+        if live and run.number == rules_of.BOSS_TASK:
+            # chip is still 6, which the client reports as a loss.
+            await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
+
+    # ------------------------------------------------------------ script
+    async def _space_data(self, session, key, value):
+        message = pb.SpaceData(key=encode(key), value=encode(value))
+        async with movement_delivery(session):
+            await session.conn.send(GATE_CLIENT['set_space_data'], message.SerializeToString())
+        session.log('protocol', event='send', rpc_name='set_space_data', key=key)
+
+    async def _targets(self, run, session):
+        progress = {}
+        for row in run.armed.values():
+            for serial in row['monsters_id_detected']:
+                entry = progress.setdefault(run.points[serial].number, [0, 0])
+                entry[0] += serial in run.killed
+                entry[1] += 1
+        if progress:
+            await self._space_data(session, 'monster_target', progress)
+
+    async def _advance_script(self, run, session, row, now):
+        """Quest stage and successors of an event that just completed."""
+        if row.get('is_quest_updated'):
+            run.quest = row['is_quest_updated']
+            await self._space_data(session, 'quest_no', run.quest)
+        delays = row.get('next_event_delay') or ()
+        for i, successor in enumerate(row.get('next_event') or ()):
+            run.scheduled.append((now + (delays[i] if i < len(delays) else 0), successor))
+
+    async def _fire(self, run, player, number, now):
+        session, row = player.session, run.events.get(number)
+        if number in run.fired:
+            return
+        if row is None:
+            session.app.gaps.record('piaomiaolu', f'spaces.s{run.scene}.event.{number}',
+                                    'missing_event', session=session)
+            return
+        run.fired.add(number)
+        kind = row['No']
+        if kind == WAIT_KILL:
+            run.armed[number] = row
+            await self._targets(run, session)
+            return
+        if kind == RELEASE:
+            for serial in row['monster_id_released']:
+                actor = run.points[serial].create(self.world.app)
+                run.monsters[actor.guid] = actor
+        elif kind == CUTSCENE:
+            await self._space_data(session, f'space_events_{number}',
+                                   {'No': row['anim_id'], 'id': number})
+        elif kind in (DIALOG, OVER):
+            await self._space_data(session, f'space_events_{number}', number)
+            if kind == OVER:
+                run.finished_at = now
+        await self._advance_script(run, session, row, now)
+
+    async def _play(self, run, player, now):
+        if not run.started:
+            run.started = True
+            start = next(n for n, row in run.events.items() if row['No'] == START)
+            await self._fire(run, player, start, now)
+        elif run.resend:
+            run.resend = False
+            if run.quest:
+                await self._space_data(player.session, 'quest_no', run.quest)
+            await self._targets(run, player.session)
+        for number, row in list(run.armed.items()):
+            if len(run.killed.intersection(row['monsters_id_detected'])) >= row['number_killed']:
+                await self._targets(run, player.session)   # final count, still armed
+                run.reported = len(run.killed)
+                del run.armed[number]
+                await self._advance_script(run, player.session, row, now)
+        if len(run.killed) != run.reported:
+            run.reported = len(run.killed)
+            await self._targets(run, player.session)
+        while True:
+            due = [item for item in run.scheduled if item[0] <= now]
+            if not due:
+                break
+            for item in due:
+                run.scheduled.remove(item)
+                await self._fire(run, player, item[1], now)
+
+    async def _settle(self, run, player, now):
+        world = self.world
+        state = player.actor.properties.snapshot(View.STORE)
+        if not rules_of.is_live(state, run.number, run.tid, run.idx):
+            run.settled = True
+            return
+        try:
+            if run.reward is None:
+                rules = rules_of.load_rules(world.tw)
+                row, fragments = rules_of.owed(rules, state, run.number, run.idx, run.finished_at)
+                level = state['base']['level']
+                run.reward = (rules_of.roll(world.tw, row, level) if row else None), fragments
+            payload, fragments = run.reward
+            if payload:
+                mail.apply_reward(world, state, payload)   # preview on the copy
+
+            def mutate(state):
+                rules_of.settle(world, state, run.number, run.tid, run.idx, payload,
+                                fragments, int(run.finished_at))
+                return b'settle'
+            await rules_of.commit(world, player, f'piaomiaolu:settle:{run.tid}', mutate)
+        except ValueError as exc:
+            # Usually a full bag. Nothing changed; keep the finished run and retry.
+            run.retry_at = now + RETRY_DELAY
+            if not run.blocked:
+                run.blocked = True
+                player.session.app.gaps.error(exc, player.session)
+            return
+        run.settled = True
+        if fragments:
+            await rules_of.send_event(player.session, rules_of.E_REWARD,
+                                      data={'num': fragments, 'task_ins': run.idx})
+        if run.number == rules_of.BOSS_TASK:
+            await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
+        else:
+            await rules_of.send_event(player.session, rules_of.E_INS_RESULT,
+                                      data={'task_ins': run.idx})
+
+    async def _step(self, run, player, now):
+        """Caller holds player.lock."""
+        if run.owner is not None and run.owner is not player:
+            run.owner = None                      # a new login replaced the session
+        inside = run.owner is player
+        if inside and self.instance_for_player(player) is not run:
+            run.owner, inside = None, False       # left by some other road
+            # A map that never arrived is returned home by visits: no penalty.
+            if run.started and not run.finished:
+                await self._fail(run, player)
+                return
+        if inside and not run.finished and now >= run.expires_at:
+            await self._fail(run, player)
+            await self._leave(run, player, 'piaomiaolu_timeout')
+            return
+        if inside and not player.pending:
+            for actor in run.monsters.values():
+                body = actor.body
+                if body.died is not None and now >= body.died + body.point.corpse_time:
+                    body.retired = True
+            await self._play(run, player, now)
+        if run.finished and not run.settled and not player.pending and now >= run.retry_at:
+            await self._settle(run, player, now)
+        if run.settled:
+            if run.owner is None:
+                self._discard(run)
+            elif now >= run.expires_at:
+                await self._leave(run, player, 'piaomiaolu_timeout')
+
+    async def tick(self, now=None):
+        now = self.clock() if now is None else now
+        for key, run in list(self.runs.items()):
+            if self.runs.get(key) is not run:
+                continue
+            player = self._player(run.char_id)
+            if player is None:
+                run.owner = None
+                if run.settled or not run.finished and now >= run.expires_at:
+                    self._discard(run)
+                continue
+            try:
+                async with player.lock:
+                    if self.runs.get(key) is not run:
+                        continue
+                    if run.owner is None and not run.finished and now >= run.expires_at:
+                        self._discard(run)        # expired while away: no penalty
+                    elif self.world.players.get(player.actor.guid) is player:
+                        await self._step(run, player, now)
+            except _NETWORK:
+                continue
+            except Exception as exc:
+                run.retry_at = now + RETRY_DELAY
+                self.world.app.gaps.error(exc, player.session)
+
+    # ------------------------------------------------------------ lifecycle
+    def ensure_loop(self):
+        if not self.auto or self._closed or self._task is not None and not self._task.done():
+            return
+        self._task = asyncio.create_task(self._loop(), name='piaomiaolu-loop')
+
+    async def _loop(self):
+        while self.runs:
+            await asyncio.sleep(LOOP_INTERVAL)
+            await self.tick()
+
+    async def shutdown(self):
+        self._closed = True
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        self._task = None

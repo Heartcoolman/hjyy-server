@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T04:28:50+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1,
+  "total_bytes": 492,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "spaces.s2096.monster",
+      "file": "tables/spaces.s2096.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 492,
+      "sha256": "c8525a7a740df52aca6cff15db2092d6bb7586fe191da2043f4f934887061f98"
+    }
+  ],
+  "failures": []
+}

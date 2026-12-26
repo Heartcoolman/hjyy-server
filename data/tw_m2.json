@@ -1,0 +1,31 @@
+{
+  "build": "63.1.1.79",
+  "tw_sync_events.json": "8c3e84840f744f0710b095104693431c00d97ec3022d02e33b18cd9fe153aaca",
+  "tw_property_schema_full.json": "4664ff26d53428e8a454291d2f2e42c25874afc8d78c04b7c21964b30f074138",
+  "m2de_supplement/exported_tables_manifest.json": "164513137aaa0eb15eae1b5b7c05bc04042e920a2b56f01e5add11f73966a3a0",
+  "tables": {
+    "avatar_attrs": "7f78e7b618b27496d139ba3538d591ca7492186d560dbb41f0476956fb281bcc",
+    "chat_forbid_basic": "0b0bde4d8fe41fe4e9ae19c5ff8b5d39cf71c21b15ad32fbc91da7893c0075ae",
+    "couple_ride_offset": "66e9104e10da822412dc4ffb93ba1ceadc667f70521847c802aa08f8c7368b07",
+    "dead_revive": "05994655365082eeed5278f0d9f5955a8c3050b77dec87c00e29f2fdb5ab40ea",
+    "double_jump_data": "05c910067aab3f1ccf86820df619630315ecb1cf85f3f8e724252999404d5ab6",
+    "drop_hit_info": "70568b9fb137e62fb7f9241707e908eb96d5c8343df57dbd6628e3dbc2eb5b81",
+    "equip_attr_name": "76cd4189d9a356b3548be4583c9a656f84ffc5f15be48f3039f5ab4f96396dcb",
+    "equip_attribute_order": "b32df3ae241229cd31223e2c485e61688ed9eb884bffd18f0f3c333d810043a9",
+    "friends": "ab69ed75f0345c4ce5d2bb4b119df4132e3aa0bcb5c37a51301c969e898faae8",
+    "hit_points": "351a3709ec45e5f5b8d1a9883bbc46fee504012c8a9661ab907a74c484271bc4",
+    "hit_points_int": "5ff3cb9f4245fde0671fc1049f6bfef41c18ef2b32e443870417258a739c6493",
+    "hit_points_str": "83ee584eca5f13abaf51ef386ed8810b482d0174cd6b532da2105a4cce565d74",
+    "jingmai_data": "64681b925938b5b8d45d5478becbd84b110c8c9d04f72684ea7c350abed32689",
+    "jingmai_graph": "b22b187f58caf2a5573ddcdcce742682bb9d83df79e436d370b1fcfa5ca99fa6",
+    "jump_resume": "afb595d3a000921ea189893d07023be5a9e734e274733a5f11c552de1a0845d2",
+    "jump_space_limit": "09d6e075839d8dc717946da46a850ae3ac37e73bd14ed2d64b95134973a5ed4c",
+    "move_speed": "646272b0014930f3252263674d560e85a821304e74b2c0ac315ed2d058f085cd",
+    "ride_camera_offset": "8e95afbf2f9347a929bf9201bd3b51f29f6ab7003cbe2c1c94c20b3c57aa41f5",
+    "ride_data": "34dde3e3199b355256acd9f1b4c2fa212cb996ffc65ab0f245c251ff0b1a9a52",
+    "ride_setting": "a7c00458b799c8ef9f35d6f4dd8a5b2276ea0e7252ea33d84da7c2bc5c7f68ea",
+    "school_attrs": "5e0a0c2b2f394d866bc2123bff1d7b8e979d172c2e01c07e972fd7576aeee51a",
+    "school_to_jump_skill": "792e2eca69c6218ae6388628dd141744d9e8b056ddfd78ba7683a95831f87ffc",
+    "skill_dmg": "c2eab81e1cc62d14dd205906e175e6280193adb0e6588351874399f31f8ce8de"
+  }
+}

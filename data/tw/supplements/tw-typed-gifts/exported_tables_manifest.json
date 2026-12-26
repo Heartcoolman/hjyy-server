@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T20:18:18+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 11,
+  "total_bytes": 2534,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "mall_items_gift",
+      "file": "tables/mall_items_gift.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1763,
+      "sha256": "6e8f52c3df81bd181e240b370ace9e3e84169edeb48d93a1699060aecea138e0"
+    },
+    {
+      "table": "online_gifts",
+      "file": "tables/online_gifts.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 771,
+      "sha256": "22e6204c99cb1233c4480b64786a56f35d90f08d0778ad54a575ead920bed123"
+    }
+  ],
+  "failures": []
+}

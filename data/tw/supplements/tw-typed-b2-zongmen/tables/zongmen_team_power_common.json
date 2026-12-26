@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"zongmen_team_power_common","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index173#116","row_count":1,"key_types":["int"],"columns":["id","tili_up_para"],"sha256":"4f4df74b7a773e595bee9da727607dfcf11f0aa053d8a5b09dc14d9bd7937f51","rows":[{"key":1,"key_type":"int","data":{"id":1,"tili_up_para":1.0}}]}

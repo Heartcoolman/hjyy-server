@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T21:22:33+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 509,
+  "total_bytes": 37285,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "npcshop_open_time",
+      "file": "tables/npcshop_open_time.json",
+      "source": "bin_table",
+      "row_count": 508,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 36915,
+      "sha256": "a940745e2abe47c93febefeb33e302088324723c52fbd4841312e58a1cca5100"
+    },
+    {
+      "table": "refresh_config",
+      "file": "tables/refresh_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 370,
+      "sha256": "db103f84e0baba4fb3381c32ae373e15cb07d7a5fdce8c73c4fcaf67f0724267"
+    }
+  ],
+  "failures": []
+}

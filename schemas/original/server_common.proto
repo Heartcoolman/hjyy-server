@@ -1,0 +1,119 @@
+syntax = "proto2";
+// Extracted from libGame.so @ 0x26bcb4c (1757 bytes)
+package mobile.server;
+
+message AsioDBOperator {
+  enum TYPE {
+    NORMAL = 0;
+    SAVE_ENTITY = 1;
+    LOAD_ENTITY = 2;
+    REPLY_ENTITY = 3;
+  }
+  optional .mobile.server.AsioDBOperator.TYPE type = 1 [default = NORMAL];
+  optional bytes entityid = 2;
+  optional int32 callback_id = 3 [default = -1];
+  optional bytes method = 4 [default = ];
+  optional uint32 no = 5 [default = 0];
+  optional bool unreliable = 6 [default = false];
+}
+
+message AsioFindDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+  optional bytes result = 3;
+}
+
+message AsioUpdateDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+}
+
+message AsioFindAndModifyDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+  optional bytes result = 3;
+}
+
+message AsioCountDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+  required int32 count = 3;
+}
+
+message AsioInsertDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+}
+
+message AsioOperIndexReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+}
+
+message AsioDeleteDocReply {
+  required .mobile.server.AsioDBOperator oper = 1;
+  optional bytes msg = 2 [default = ];
+}
+
+message AsioCreateCollectionReply {
+  enum Status {
+    CREATE_SUCC = 0;
+    ALREADY_EXISTED = 1;
+    CREATE_FAILED = 2;
+  }
+  required .mobile.server.AsioDBOperator oper = 1;
+  required .mobile.server.AsioCreateCollectionReply.Status status = 2;
+}
+
+message AreaDBRequest {
+  required uint32 no = 1;
+  required bytes dip = 2;
+  required int32 dport = 3;
+  optional bytes method = 4;
+}
+
+message AreaDBRequestInfo {
+  required uint32 no = 1;
+  repeated .mobile.server.AreaDBRequest request = 2;
+}
+
+message AreaDBQueryItem {
+  required bytes dip = 1;
+  required int32 dport = 2;
+}
+
+message AreaDBQuery {
+  required bytes id = 1;
+  required bytes eip = 2;
+  required int32 eport = 3;
+  repeated .mobile.server.AreaDBQueryItem dbs = 4;
+  required uint64 stamp = 5;
+}
+
+message AreaDBReply {
+  required bytes id = 1;
+  required int32 status = 2;
+  optional bytes dip = 3;
+  optional int32 dport = 4;
+  optional bytes eip = 5;
+  optional int32 eport = 6;
+  required uint64 stamp = 7;
+}
+
+message AreaDBQueryDB {
+  required bytes id = 1;
+  optional bytes dip = 2;
+  optional int32 dport = 3;
+  optional bytes eip = 4;
+  optional int32 eport = 5;
+  required uint64 stamp = 6;
+}
+
+message GroupInfo {
+  required uint32 sid = 1;
+  required bytes ip = 2;
+  required uint32 port = 3;
+  required uint32 grp = 4;
+  optional uint32 term = 5 [default = 0];
+  optional uint32 delay = 6 [default = 0];
+}

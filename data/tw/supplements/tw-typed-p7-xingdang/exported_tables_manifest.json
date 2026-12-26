@@ -1,0 +1,925 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T13:01:18+0800",
+  "exported_count": 76,
+  "failed_count": 0,
+  "total_rows": 3604,
+  "total_bytes": 696921,
+  "elapsed_sec": 0.09,
+  "exported": [
+    {
+      "table": "new_identity_attr",
+      "file": "tables/new_identity_attr.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 14,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 15804,
+      "sha256": "c6046dba87f72f33ec426060228bfac52115181e0f23fbf25fc5138d1845946d"
+    },
+    {
+      "table": "new_identity_attr_point",
+      "file": "tables/new_identity_attr_point.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 450,
+      "sha256": "67c259ae7264e93c709c8214c7044b52527fb1bcd05b832df624fe999ef9baf0"
+    },
+    {
+      "table": "new_identity_detail_skill",
+      "file": "tables/new_identity_detail_skill.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 40662,
+      "sha256": "8d8e0d467a92af5205f30ab2460a49a48ba94045fa506f634d46d6fdc9af3191"
+    },
+    {
+      "table": "new_identity_info",
+      "file": "tables/new_identity_info.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 482,
+      "sha256": "b3b59be5e1d4daeb886f587bfbd4f9d0f13ea3bb8b5d74d7a05868d8595be00d"
+    },
+    {
+      "table": "new_identity_init_skill",
+      "file": "tables/new_identity_init_skill.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 373,
+      "sha256": "04b79b529da090dd5de3a7fad2d7b27f285dc9524d581d21750e1734717a4be9"
+    },
+    {
+      "table": "new_identity_skill",
+      "file": "tables/new_identity_skill.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 39,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 41925,
+      "sha256": "7a038bc063e7f47cc8a274488ef70c1d253dd1177964482db7145fe9d0cfb09b"
+    },
+    {
+      "table": "new_identity_to_skill",
+      "file": "tables/new_identity_to_skill.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 402,
+      "sha256": "c0618d8492c0d051fa59890e3f392f380638f2eae9707cc659ddc4e75ee31a21"
+    },
+    {
+      "table": "level_to_identity_life_cultivate_level",
+      "file": "tables/level_to_identity_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10378,
+      "sha256": "3e10c5e7f7efc830ebe3b56ee9a5d8f49ff24a8c3711c1bc7b09c2360a2a3020"
+    },
+    {
+      "table": "assassin_life_cultivate_level",
+      "file": "tables/assassin_life_cultivate_level.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5605,
+      "sha256": "0edae8bd983413d58f5330142a89b2571da998ece294b66223313ae30c185ab5"
+    },
+    {
+      "table": "identity_craft_level",
+      "file": "tables/identity_craft_level.json",
+      "source": "bin_table",
+      "row_count": 35,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9891,
+      "sha256": "6ed61a9f05f39f96bf1ef2a1c48c930f5953281b8b6d9b75bc2985358daa1173"
+    },
+    {
+      "table": "identity_craft_play_data",
+      "file": "tables/identity_craft_play_data.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1053,
+      "sha256": "00b36cf0604a3e58a4ce5b5d312a6ec4c9a1df08f676e63d65ac4e6e1d7b4d4f"
+    },
+    {
+      "table": "identity_craft_skill_data",
+      "file": "tables/identity_craft_skill_data.json",
+      "source": "bin_table",
+      "row_count": 57,
+      "col_count": 41,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 21747,
+      "sha256": "2b216d9bf73c96af898e8f058a8d56b993acf293ae92f22ed6cbb53f76ce8efd"
+    },
+    {
+      "table": "identity_life_cultivate_cost",
+      "file": "tables/identity_life_cultivate_cost.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24399,
+      "sha256": "9a87320628551e90af58496ff4b0e3265d3f7497a8d8b9ea687568ec2969273e"
+    },
+    {
+      "table": "identity_life_huoli_use",
+      "file": "tables/identity_life_huoli_use.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1327,
+      "sha256": "c345f2d4da0b56997e896d7985eb996edc352ed780cb431e4d7861d826dcb224"
+    },
+    {
+      "table": "assassination",
+      "file": "tables/assassination.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 971,
+      "sha256": "dd2bfe1525162688fc87b0208d154a18cdcd6f0bd714229ab71c01605e44cfea"
+    },
+    {
+      "table": "assassination_baibang_base",
+      "file": "tables/assassination_baibang_base.json",
+      "source": "bin_table",
+      "row_count": 45,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15263,
+      "sha256": "099ad5ff31b2f1644c2a0936816235a7ef09a4ef991f98b28dbdd625b00a0c4b"
+    },
+    {
+      "table": "assassination_bee_skill",
+      "file": "tables/assassination_bee_skill.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 633,
+      "sha256": "07bd053b32a88144b68725985217af455332cd3dfb329ccdfa9f6b120548a9a0"
+    },
+    {
+      "table": "assassination_effect",
+      "file": "tables/assassination_effect.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 483,
+      "sha256": "9cfe3d5ae95d2e1749f3e96721d46525cdccc3ce9caad2e6e11d813bd57dc9ef"
+    },
+    {
+      "table": "assassination_init",
+      "file": "tables/assassination_init.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 641,
+      "sha256": "b368b632082b136d8b4a386a93ab737a2dc697571529c8f8fc1d4a0df112803e"
+    },
+    {
+      "table": "assassination_level_tian_price",
+      "file": "tables/assassination_level_tian_price.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1076,
+      "sha256": "c524c1518c5071b2bb6b776dff050bfda1aec1d641743b4789ac9c32fef9409d"
+    },
+    {
+      "table": "assassination_pvp",
+      "file": "tables/assassination_pvp.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2764,
+      "sha256": "0cf11c49a26a3cbadbe4543f6b7217022f042ba72ce55388984afdcddb201e37"
+    },
+    {
+      "table": "assassination_send_flower_config",
+      "file": "tables/assassination_send_flower_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 395,
+      "sha256": "b44951e6e1c1c8dc1062260577d0026c3f5bd17f94c0d683e2dec1d9a13c5196"
+    },
+    {
+      "table": "assassination_task_time",
+      "file": "tables/assassination_task_time.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5124,
+      "sha256": "1dc8bd0543df4049b4267c6dded236f3bd132fbf9f7fb27d5935cc3558457033"
+    },
+    {
+      "table": "common_play_catch_assassin",
+      "file": "tables/common_play_catch_assassin.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1590,
+      "sha256": "cdc2132ae07bc54e2541c102efa31653b8f9f83d04b6dddcf87dbaa45e8dbe55"
+    },
+    {
+      "table": "xingshang_advance_config",
+      "file": "tables/xingshang_advance_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1512,
+      "sha256": "e3f9a1ee1a56f9fc95ec9e345eda939c2c7f01029c992e2445e6ebe1f6d092ee"
+    },
+    {
+      "table": "xingshang_config",
+      "file": "tables/xingshang_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 28,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1831,
+      "sha256": "7625512d97985034411ee7ecca0647a972d84d401ce252b626fbec28576674d8"
+    },
+    {
+      "table": "xingshang_jiechi_count",
+      "file": "tables/xingshang_jiechi_count.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2185,
+      "sha256": "993bd1216e7e5a8dd435c0da8751db7bd8c41f70f954e883b80b3be60e521bb7"
+    },
+    {
+      "table": "xingshang_jiechi_space",
+      "file": "tables/xingshang_jiechi_space.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 895,
+      "sha256": "de3f43fb06553ad974507421a498efdddff17691342e36ab2c3b80e85220410c"
+    },
+    {
+      "table": "xingshang_npc",
+      "file": "tables/xingshang_npc.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 8,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2926,
+      "sha256": "617e85b81e51f9011ab3278f11a8132a631b54ee32719e7a928a53a18467907a"
+    },
+    {
+      "table": "xingshang_npc_space",
+      "file": "tables/xingshang_npc_space.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2520,
+      "sha256": "48bcc6fecf3c347ba363fe13ef11e816ffd4fbce81d02b876857308ee2bcec04"
+    },
+    {
+      "table": "xingshang_price_base",
+      "file": "tables/xingshang_price_base.json",
+      "source": "bin_table",
+      "row_count": 900,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 77205,
+      "sha256": "c9d21580f07e5bbb1bc60257526e96726f90a5a74c4bc0053d1da9bdb725a8db"
+    },
+    {
+      "table": "xingshang_space_to_huolang",
+      "file": "tables/xingshang_space_to_huolang.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 709,
+      "sha256": "3bd7597462210a1985f136e98a5f580109a10e9d17bacd2da8910e4af9e894fd"
+    },
+    {
+      "table": "yabiao_config",
+      "file": "tables/yabiao_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 537,
+      "sha256": "3f16f037d11cd9d19da5b56394b89bd36aa6d1aaed0dabd6580cef1fb0f1eb29"
+    },
+    {
+      "table": "yabiao_mache_normal",
+      "file": "tables/yabiao_mache_normal.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1180,
+      "sha256": "c7e1157ae9d44609937bb5f9b0b98363c7832ae031514fcd0c227080035927d7"
+    },
+    {
+      "table": "antique_data",
+      "file": "tables/antique_data.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2897,
+      "sha256": "0b01a6c3ebe9b2ed8b302362062e4aabdb11bbce7780710baf584954eae696af"
+    },
+    {
+      "table": "antique_dunhuang_config",
+      "file": "tables/antique_dunhuang_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 963,
+      "sha256": "eb4632ae373df674b2cff4ea51dcbca4fd44c00f267b75233cac9380ae7c9c8e"
+    },
+    {
+      "table": "antique_dunhuang_navi_param",
+      "file": "tables/antique_dunhuang_navi_param.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1444,
+      "sha256": "90fc09c8bbdc5e566d917ddc7a5748a28ae3d023350f9066aa8b11d3311691e7"
+    },
+    {
+      "table": "antique_play_config",
+      "file": "tables/antique_play_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 27,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1423,
+      "sha256": "482820f915f00c54a38f128d34854ed06213df034385c9ba484212c24f378367"
+    },
+    {
+      "table": "antique_rewards",
+      "file": "tables/antique_rewards.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1630,
+      "sha256": "4e999c1202b441e800e800db069b6941abd885a389fd40b1a94a84e51d3518a4"
+    },
+    {
+      "table": "mojin_antique_apreciate",
+      "file": "tables/mojin_antique_apreciate.json",
+      "source": "bin_table",
+      "row_count": 48,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34492,
+      "sha256": "49ec11a254bcb60711d0ed0d970352fff2b227b818339f2fa9a7331a8bf58de1"
+    },
+    {
+      "table": "mojin_antique_collection_data",
+      "file": "tables/mojin_antique_collection_data.json",
+      "source": "bin_table",
+      "row_count": 152,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 75158,
+      "sha256": "acc368e0758d6e4eec8d1182f8ccf9221b193fb00c77b078ab7eb04d761c8c14"
+    },
+    {
+      "table": "mojin_antique_config",
+      "file": "tables/mojin_antique_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1736,
+      "sha256": "e669562810557d08ac23c6c8d3b200a11b51d3c9509747b1dcc3274209e0919f"
+    },
+    {
+      "table": "mojin_antique_product",
+      "file": "tables/mojin_antique_product.json",
+      "source": "bin_table",
+      "row_count": 152,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 75150,
+      "sha256": "acc368e0758d6e4eec8d1182f8ccf9221b193fb00c77b078ab7eb04d761c8c14"
+    },
+    {
+      "table": "mojin_antique_s2p",
+      "file": "tables/mojin_antique_s2p.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3613,
+      "sha256": "00529b4679b74da79a81b33b40eeff94acefeb7500039916ba18b5551c39c9ce"
+    },
+    {
+      "table": "mojin_antique_stuff",
+      "file": "tables/mojin_antique_stuff.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9319,
+      "sha256": "cec09625fca7607771d1c3e8c9a8d12bd24f5f71b433c27a55f6c1da340f4c54"
+    },
+    {
+      "table": "mojin_antique_touch",
+      "file": "tables/mojin_antique_touch.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1984,
+      "sha256": "f3f325814c54f1674642b56ad5ee0cb2238e306fe9392caf810c23643b0107e2"
+    },
+    {
+      "table": "chef_base_data",
+      "file": "tables/chef_base_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 339,
+      "sha256": "f1015b72d30c399cc948fe062bd8d3697d6491db0ae1921a14c21b91c49e5b47"
+    },
+    {
+      "table": "chef_commerce_shop_goods",
+      "file": "tables/chef_commerce_shop_goods.json",
+      "source": "bin_table",
+      "row_count": 47,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12086,
+      "sha256": "ffaeadaf151bce9f6b45cdb96c2b08eb692915a58bdc380b142b33046d5a58f6"
+    },
+    {
+      "table": "chef_commerce_shop_setting",
+      "file": "tables/chef_commerce_shop_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 990,
+      "sha256": "3421205ff0e4d3a590d81844dd06525e09b8bec6f385b489a1dc48cc802f0c88"
+    },
+    {
+      "table": "chef_cook_stuffs",
+      "file": "tables/chef_cook_stuffs.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2441,
+      "sha256": "720d574d55ea8fbe4673c224778548004da74dfce29e6d07ca58b12212fb0fe6"
+    },
+    {
+      "table": "chef_reborn_base_data",
+      "file": "tables/chef_reborn_base_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 25,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1352,
+      "sha256": "c0b36f2e956aca82a2ec48504e7d3112ca3c559db98f08591db75b9d5ad68de5"
+    },
+    {
+      "table": "chef_reborn_menu_group",
+      "file": "tables/chef_reborn_menu_group.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 543,
+      "sha256": "be1f8ae5ff975838840eb0430525ffd02e6d2ea12ef3ef06852bcc390fb0c174"
+    },
+    {
+      "table": "chef_shop_flavour",
+      "file": "tables/chef_shop_flavour.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1749,
+      "sha256": "e3f618318cab8c0656a76fcfc3583f1eecb2df65a7fcaec058e68e8ac81ec96b"
+    },
+    {
+      "table": "trader_stock_config",
+      "file": "tables/trader_stock_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 38,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1865,
+      "sha256": "437b3b5ea562a559ad938cc72692e60afed76116346b8f276ec12ee641875dda"
+    },
+    {
+      "table": "trader_stock_event_delay",
+      "file": "tables/trader_stock_event_delay.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 822,
+      "sha256": "869a01cabc506489a7177d96cc7973742613847957655454e495ec046295e561"
+    },
+    {
+      "table": "trader_stock_info",
+      "file": "tables/trader_stock_info.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3435,
+      "sha256": "f5ae8213ace9cb7a48c32cbc2c0732244ac7012d5927273dca6c2a4c83a1a744"
+    },
+    {
+      "table": "trader_stock_random_event",
+      "file": "tables/trader_stock_random_event.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24185,
+      "sha256": "fff7d2d786af9ef16682e60db67eef4ecc55cb4709e694cb3a59fd9fd12ffc32"
+    },
+    {
+      "table": "trader_stock_trigger_gap",
+      "file": "tables/trader_stock_trigger_gap.json",
+      "source": "bin_table",
+      "row_count": 1000,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 57919,
+      "sha256": "b16e4272bb7f27eb7c6570131b43e9b0f8297cf3784b23ece5442bceae8f9707"
+    },
+    {
+      "table": "trader_stock_up_down_coef",
+      "file": "tables/trader_stock_up_down_coef.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16726,
+      "sha256": "cf1a6d40eb1a2fdd31045a71a0d51b15bc1326c209e7f4a80ea0e504c4882396"
+    },
+    {
+      "table": "trader_stock_up_down_pool",
+      "file": "tables/trader_stock_up_down_pool.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 589,
+      "sha256": "d2edf7b9d32a5de601599ee5c9b2be10ca57017c38516f3cc37ca20ae3d4c6ba"
+    },
+    {
+      "table": "trader_tortoise_config",
+      "file": "tables/trader_tortoise_config.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2275,
+      "sha256": "ed44ed613686abb5eb2c0c948e3588bd1aa44c2a85a9cd321ffcac0096f1835c"
+    },
+    {
+      "table": "trader_turtle_level",
+      "file": "tables/trader_turtle_level.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3348,
+      "sha256": "cc737d450b9acbcb273579ab1f65cfdb5d2185d3ca63da1f41a46be988d9d18f"
+    },
+    {
+      "table": "trader_turtle_mesh",
+      "file": "tables/trader_turtle_mesh.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1694,
+      "sha256": "adf757f089705d982629a8a0bc27fda8f41c11241dbf8855e264920eef7ca2be"
+    },
+    {
+      "table": "trader_upgrade",
+      "file": "tables/trader_upgrade.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8158,
+      "sha256": "89c65deb7381244aaf3ba0ecef08ed2f278caab6d3ee6f68e0d59e1e8c6ae16a"
+    },
+    {
+      "table": "haoxia_bet_config",
+      "file": "tables/haoxia_bet_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 545,
+      "sha256": "a73946eb99ffaf7dfa6a1d51017ea39d49d62c5019323151f36aafb289bd3b5c"
+    },
+    {
+      "table": "haoxia_config",
+      "file": "tables/haoxia_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 60,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3311,
+      "sha256": "a6d19183dc4669a62575debcf41f17718aa6d237dad9c2281b0f58ba1d324463"
+    },
+    {
+      "table": "haoxia_critical_chance",
+      "file": "tables/haoxia_critical_chance.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1384,
+      "sha256": "19ab546ae7a77655521b420f1f86c43f628932f5c9a0adaec9b83db355e570da"
+    },
+    {
+      "table": "haoxia_cultivate",
+      "file": "tables/haoxia_cultivate.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13354,
+      "sha256": "ea4581513db197c986bcd43ca69be7e69da0b7ba04bd31d2540b93e7e3b6bff6"
+    },
+    {
+      "table": "haoxia_huafu",
+      "file": "tables/haoxia_huafu.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 847,
+      "sha256": "5747a094319970c5a0f538796be4f72111f360d39ca9b8ea4301efcdef23f807"
+    },
+    {
+      "table": "haoxia_huafu_config",
+      "file": "tables/haoxia_huafu_config.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 960,
+      "sha256": "7cb3dda73577bee06c7b909e9d075eee74632312521f375fa8f30f42f2477cc7"
+    },
+    {
+      "table": "haoxia_huafu_quest",
+      "file": "tables/haoxia_huafu_quest.json",
+      "source": "bin_table",
+      "row_count": 25,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2745,
+      "sha256": "117d16966ff73b256b53501a5df919e761ec596fcf4f79cbb4668664a29702c2"
+    },
+    {
+      "table": "haoxia_huafu_result",
+      "file": "tables/haoxia_huafu_result.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5225,
+      "sha256": "400fee2966a98c2138023eacf9b916e88c0124c109b6fb90e33f0f68187b0c83"
+    },
+    {
+      "table": "haoxia_npc_config",
+      "file": "tables/haoxia_npc_config.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19380,
+      "sha256": "16537745de1b667f93e989d78b63e849525465860dd934ecd40b80f34b9aaa64"
+    },
+    {
+      "table": "haoxia_npc_evil_info",
+      "file": "tables/haoxia_npc_evil_info.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 482,
+      "sha256": "ec170e8b40148a543e498b785cbcb3e2734869a1b19a3a2e5dd526bc612988bc"
+    },
+    {
+      "table": "haoxia_punch_config",
+      "file": "tables/haoxia_punch_config.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2037,
+      "sha256": "df09f6c42bbad8caa04df035ea4f871fd54ee1360e337174fa9ca7a731fa70e2"
+    },
+    {
+      "table": "xuanshang_config",
+      "file": "tables/xuanshang_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1388,
+      "sha256": "de7d82489dfb3a96d4051d371c25a34debc5ed0be0f520cf34830b9344b17981"
+    }
+  ],
+  "failures": []
+}

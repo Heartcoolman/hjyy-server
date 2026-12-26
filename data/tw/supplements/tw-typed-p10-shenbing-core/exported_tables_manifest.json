@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T13:08:32+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 12,
+  "total_bytes": 2872,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "longshouyu_npc_shop",
+      "file": "tables/longshouyu_npc_shop.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 672,
+      "sha256": "43cb6719b3073cf6514522436fa9a7191228ec31b9ade6bc9d3d8c40c2e99bbd"
+    },
+    {
+      "table": "longshouyu_npc_shop_misc",
+      "file": "tables/longshouyu_npc_shop_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 345,
+      "sha256": "2f2c2d1ec95526edaa5d9ac6d596c87880aba8874a51c967f1e0a8ada5517cc0"
+    },
+    {
+      "table": "longshouyu_skill_change",
+      "file": "tables/longshouyu_skill_change.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 567,
+      "sha256": "5f287c8c22a4afd7121669c12891f7d5acb780f19386cffeb64014d0f2881d7c"
+    },
+    {
+      "table": "longshouyu_skill_decompos",
+      "file": "tables/longshouyu_skill_decompos.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 730,
+      "sha256": "f5064b356411a5d797d6ad1a3151d68f3416e3c279828ecceeea2d314fa5a62a"
+    },
+    {
+      "table": "school_change_dragon_diamond_cost",
+      "file": "tables/school_change_dragon_diamond_cost.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 558,
+      "sha256": "8f2bf37ca31f6fca863832a90f116144c5103f6f9ff20c82297faa8e93876d53"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "test_only": true,
+  "bag": {"kind": 2, "capacity": 15},
+  "items": [
+    {"id": 91001, "max_stack": 5},
+    {"id": 91002, "max_stack": 5},
+    {"id": 91003, "max_stack": 5},
+    {"id": 91004, "max_stack": 5}
+  ],
+  "colors": [
+    {"id": 1, "rgb": [31, 113, 119]},
+    {"id": 2, "rgb": [170, 64, 59]}
+  ],
+  "views": [
+    {"id": 92001, "slot": "outfit", "ticket": 91001, "colors": [1, 2]},
+    {"id": 92002, "slot": "hair", "ticket": 91002, "colors": [1]},
+    {"id": 92003, "slot": "accessory", "ticket": 91003, "colors": []},
+    {"id": 92004, "slot": "hair", "ticket": 91004, "colors": [2]}
+  ]
+}

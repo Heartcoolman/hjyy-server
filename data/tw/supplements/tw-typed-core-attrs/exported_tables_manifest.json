@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T00:27:19+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 20,
+  "total_bytes": 5323,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "character_core_attr",
+      "file": "tables/character_core_attr.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 11,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 5323,
+      "sha256": "b7cb79cdbddfba147cf4d1814a1cd002fac3bd2950f1f07296ce9a2570281f42"
+    }
+  ],
+  "failures": []
+}

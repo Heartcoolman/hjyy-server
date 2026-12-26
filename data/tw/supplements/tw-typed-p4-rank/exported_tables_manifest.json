@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:38+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 899,
+  "total_bytes": 440836,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "rank_data",
+      "file": "tables/rank_data.json",
+      "source": "bin_table",
+      "row_count": 170,
+      "col_count": 49,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 62010,
+      "sha256": "13f37de31d44821db997db6bdcbb4aa5610e9f73926c9235c51966113a44e411"
+    },
+    {
+      "table": "rank_name_to_config",
+      "file": "tables/rank_name_to_config.json",
+      "source": "bin_table",
+      "row_count": 430,
+      "col_count": 54,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 323225,
+      "sha256": "53039c551bfa8dd74498e7c5d10f350c58234874416a0bc533224f485eb77ce8"
+    },
+    {
+      "table": "rank_reward_mode_config",
+      "file": "tables/rank_reward_mode_config.json",
+      "source": "bin_table",
+      "row_count": 203,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 41313,
+      "sha256": "dda7fe4e9a51a776a3afad88826d51b9c3548a3297b5aeafb0325d06f499182f"
+    },
+    {
+      "table": "rank_right_title_name",
+      "file": "tables/rank_right_title_name.json",
+      "source": "bin_table",
+      "row_count": 92,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 13561,
+      "sha256": "00d01e9ee8a12084e5cab63e5ccb1f8026d8a7601db746ca822f0a83a5a5b9ff"
+    },
+    {
+      "table": "sub_rank_config",
+      "file": "tables/sub_rank_config.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 727,
+      "sha256": "4d67d09a3030911418887b095ba18f5c44d01b22b6fe54d303518a5fb4f8ca17"
+    }
+  ],
+  "failures": []
+}

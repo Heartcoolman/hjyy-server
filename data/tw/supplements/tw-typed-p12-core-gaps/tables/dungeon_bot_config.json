@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"dungeon_bot_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index193#112","row_count":1,"key_types":["int"],"columns":["zhandouhuifu_shijian","id"],"sha256":"2bee2d5ac601f50e4dd3d89c4ee292bbf1cec1144f0df9613186527183340850","rows":[{"key":1,"key_type":"int","data":{"zhandouhuifu_shijian":5,"id":1}}]}

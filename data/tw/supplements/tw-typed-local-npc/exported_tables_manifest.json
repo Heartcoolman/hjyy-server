@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T23:46:12+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 7863,
+  "total_bytes": 490937,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "local_npc_with_task",
+      "file": "tables/local_npc_with_task.json",
+      "source": "pyc_static:tagged",
+      "row_count": 5606,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 315397,
+      "sha256": "5b88e30b45366f8680cfa982515175b68bd977e311f44aa637bf74097b75d766"
+    },
+    {
+      "table": "task_hide_npcs",
+      "file": "tables/task_hide_npcs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 757,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 59019,
+      "sha256": "5055cd051a87552978739357f9d53ba65a671a814ea00d80058ba0168545bbec"
+    },
+    {
+      "table": "task_show_npcs",
+      "file": "tables/task_show_npcs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 760,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 58785,
+      "sha256": "53e78e9cb90241f2e601f7f0ac0e0dc4557fc0b258702f7f84e1fb90318f7cf6"
+    },
+    {
+      "table": "task_delete_npcs",
+      "file": "tables/task_delete_npcs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 740,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 57736,
+      "sha256": "4dcd39f3dae0912adc376d2f464d8aa63150a698dfcf36eeed721ffb8906edc9"
+    }
+  ],
+  "failures": []
+}

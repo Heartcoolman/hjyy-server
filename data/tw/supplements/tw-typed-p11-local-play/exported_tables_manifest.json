@@ -1,0 +1,661 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:27:29+0800",
+  "exported_count": 54,
+  "failed_count": 0,
+  "total_rows": 867,
+  "total_bytes": 471071,
+  "elapsed_sec": 0.05,
+  "exported": [
+    {
+      "table": "arena",
+      "file": "tables/arena.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 31,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2097,
+      "sha256": "d9566056bfb1d5d503c388f4b6deb52cf3ed7f4ebb5c2987d4b0b75f288120e5"
+    },
+    {
+      "table": "battle_grounds_landing",
+      "file": "tables/battle_grounds_landing.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2094,
+      "sha256": "eb34c5c99a79e424c4997e06283108168e2957eaa2af0fb2219cf90b5dfe8b8e"
+    },
+    {
+      "table": "battle_team_config",
+      "file": "tables/battle_team_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 732,
+      "sha256": "1f5dbd7f329249d47df958416aec934c69b9303104871f749a4c7a230dc3bad8"
+    },
+    {
+      "table": "chiji_season_level_param",
+      "file": "tables/chiji_season_level_param.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2384,
+      "sha256": "9a94d0518d936a1dc291b4efc162c7944898cf9c562840f339a496526aaa159b"
+    },
+    {
+      "table": "chiji_season_param",
+      "file": "tables/chiji_season_param.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12360,
+      "sha256": "c8730c0abbc573027b4e2844aba56321cd9b168bed6d705921e7db4ead62d787"
+    },
+    {
+      "table": "dummy_npcs",
+      "file": "tables/dummy_npcs.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2017,
+      "sha256": "5579b3bc5df35df2451f8783e8e840c2168a056908c8d2f3c06d46b11606f112"
+    },
+    {
+      "table": "guild_force_battle_rewards",
+      "file": "tables/guild_force_battle_rewards.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1222,
+      "sha256": "d8e578ee818faa3a0d6c4287c7eab77ff4058592445fc8d57235c751aba748a4"
+    },
+    {
+      "table": "guild_force_battle_stronghold_position",
+      "file": "tables/guild_force_battle_stronghold_position.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2068,
+      "sha256": "13fa995f95e78727e1834bc770019f64f59939653f1d3a8494786ceaf929affc"
+    },
+    {
+      "table": "guild_force_battle_treasure",
+      "file": "tables/guild_force_battle_treasure.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1473,
+      "sha256": "9d9de638e2f45359d4ce9870b3dec57c51ec218c08bcaca60adac94ebf65d487"
+    },
+    {
+      "table": "leitai",
+      "file": "tables/leitai.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 925,
+      "sha256": "e941fcb53c71bd1a58aea071467796f517f70c96d2d653804b8c0f578dbc5308"
+    },
+    {
+      "table": "match_param",
+      "file": "tables/match_param.json",
+      "source": "bin_table",
+      "row_count": 61,
+      "col_count": 53,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 28109,
+      "sha256": "e9c506fb7b545602dba568d95a2a57d6d52d0627d5553699168a37beb163ede1"
+    },
+    {
+      "table": "qiecuo_config",
+      "file": "tables/qiecuo_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 363,
+      "sha256": "6b01c32ffca8b4acec65c814b8d000e9cd2bdb09115a622cc98bee1ee043fc32"
+    },
+    {
+      "table": "safe_area",
+      "file": "tables/safe_area.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4208,
+      "sha256": "8831009a6e63e7bea82787c068afeb3aa46346c2afe2c63df2c0bd692fea736c"
+    },
+    {
+      "table": "safe_area_config",
+      "file": "tables/safe_area_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 497,
+      "sha256": "58d89c8a6d695dd72f286351a63adec6381723a25cec7ccc44223148b815d243"
+    },
+    {
+      "table": "school_pvp",
+      "file": "tables/school_pvp.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1175,
+      "sha256": "ab72799922d984cc72edbe11e185dc75a0588511b4e8ae98fb85a1d32f479fd5"
+    },
+    {
+      "table": "spaces.s10004.dialog",
+      "file": "tables/spaces.s10004.dialog.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1854,
+      "sha256": "874e3eec49288def679702f5ba9c5c74730fa8902b683e24e4c5d020437ee029"
+    },
+    {
+      "table": "spaces.s10004.dynamic_airwall",
+      "file": "tables/spaces.s10004.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2154,
+      "sha256": "eaafe9cb6e344f3ecb3f4e55aad9fb0270c14819c8dc3b71c230259688502939"
+    },
+    {
+      "table": "spaces.s10004.event",
+      "file": "tables/spaces.s10004.event.json",
+      "source": "bin_table",
+      "row_count": 43,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8858,
+      "sha256": "c84ca0a350cfb8640f50c95e6f096cf207454dda7574b69278619331e55420db"
+    },
+    {
+      "table": "spaces.s10004.interactAreaStuff",
+      "file": "tables/spaces.s10004.interactAreaStuff.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10571,
+      "sha256": "3d491ac29464b3f14c3ee48b874c879d6102c7763ad2703fe276f56eced82c25"
+    },
+    {
+      "table": "spaces.s10004.monster",
+      "file": "tables/spaces.s10004.monster.json",
+      "source": "bin_table",
+      "row_count": 108,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 112740,
+      "sha256": "b032baef4cb01ba0829e719610fe6f9304e6d65d731a539ee7cf61415452cf00"
+    },
+    {
+      "table": "spaces.s10004.navipoint",
+      "file": "tables/spaces.s10004.navipoint.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2739,
+      "sha256": "e76e5e220719dac0b04e3fb0ce4527c419d35a9148ca19e1072ea2a1d7f7007e"
+    },
+    {
+      "table": "spaces.s10004.quest",
+      "file": "tables/spaces.s10004.quest.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 520,
+      "sha256": "71a1ecb5df3b24d018b2e85a86821afd311adc4b197c4dfc9d46fdc210fd4930"
+    },
+    {
+      "table": "spaces.s10004.region",
+      "file": "tables/spaces.s10004.region.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7245,
+      "sha256": "d8cb0b575e24e5a83b77441f852cc6174127839ec210958b5e1faa9495808784"
+    },
+    {
+      "table": "spaces.s1070.monster",
+      "file": "tables/spaces.s1070.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 500,
+      "sha256": "f832f29e17a6456e873361c50ac8115e2d65e89e7e64f593b2d45a60bbf1db41"
+    },
+    {
+      "table": "spaces.s11000.dialog",
+      "file": "tables/spaces.s11000.dialog.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1131,
+      "sha256": "4b6c3c2d06671f940f69d503152411593fdd2469153c6b507798ac07caac225f"
+    },
+    {
+      "table": "spaces.s11000.event",
+      "file": "tables/spaces.s11000.event.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2769,
+      "sha256": "a9d3f2a51a11530764cf40e4b36e93adb164831eae2b439bea92c135b5544880"
+    },
+    {
+      "table": "spaces.s11000.monster",
+      "file": "tables/spaces.s11000.monster.json",
+      "source": "bin_table",
+      "row_count": 38,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12539,
+      "sha256": "759cdebbfef246b05259234b1bb26eefd153c44cdd52daa669c27cda58f763de"
+    },
+    {
+      "table": "spaces.s11000.navipoint",
+      "file": "tables/spaces.s11000.navipoint.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2662,
+      "sha256": "3ae8e2d8a5cdaa05bf21eb1a48e060e829cf158f34ba7bd0dc7ca2a05250ddd0"
+    },
+    {
+      "table": "spaces.s11000.overmap_point",
+      "file": "tables/spaces.s11000.overmap_point.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 867,
+      "sha256": "d60bc01d1188420999717c2b634e849dafb36ed6d0c1d8a2801ec08f4bc373a7"
+    },
+    {
+      "table": "spaces.s11000.quest",
+      "file": "tables/spaces.s11000.quest.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1452,
+      "sha256": "b2cf99a736c15eaf6eb21c2d35d5a2f71b9ae1292f93daea84fdc2afcddf10cb"
+    },
+    {
+      "table": "spaces.s11000.region",
+      "file": "tables/spaces.s11000.region.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7246,
+      "sha256": "54e72bd5df303cfc383f38e0f3ff6d455981264850b5e9d383f6887311a0e7d4"
+    },
+    {
+      "table": "spaces.s11000.trap",
+      "file": "tables/spaces.s11000.trap.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1329,
+      "sha256": "b66120d545f95ca0898d73cd7ee101547d8c7060d18543bc54928931613a2274"
+    },
+    {
+      "table": "spaces.s24001.navipoint",
+      "file": "tables/spaces.s24001.navipoint.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 748,
+      "sha256": "994235ba4a874dccd6335128d8f078875ef4360df983b68108db53f61dd0fef2"
+    },
+    {
+      "table": "spaces.s4001.collection_stuffs",
+      "file": "tables/spaces.s4001.collection_stuffs.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2125,
+      "sha256": "89f2429ae745da76400010ab29379d1c6b3c4dd1ab33909f5cba3c3f820dbbac"
+    },
+    {
+      "table": "spaces.s4006.interactAreaStuff",
+      "file": "tables/spaces.s4006.interactAreaStuff.json",
+      "source": "bin_table",
+      "row_count": 314,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 207996,
+      "sha256": "0a20cb0414d122adc2368e89e3b5de0d1e99ffac28a7f45794293331fe48b17a"
+    },
+    {
+      "table": "spaces.s4007.collection_stuffs",
+      "file": "tables/spaces.s4007.collection_stuffs.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2286,
+      "sha256": "18c9f31622ddf466dc1b32bc3f894502a09f978c1080173b06667228457d9041"
+    },
+    {
+      "table": "spaces.s810.monster",
+      "file": "tables/spaces.s810.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 534,
+      "sha256": "e1aecc2cc047f7057121cc7ddf9e28943a930bcdf55da213eb10983ebde92f42"
+    },
+    {
+      "table": "spaces.s811.monster",
+      "file": "tables/spaces.s811.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 489,
+      "sha256": "a0e476d2b34b9b60fc50497f9e48e1481074aa8bc91d215aecfcc8942c3a3ba5"
+    },
+    {
+      "table": "spaces.s812.monster",
+      "file": "tables/spaces.s812.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 489,
+      "sha256": "28ece6c927e88322ca466bad30dce8c793d7edbd49eb46c86fbf719936b480b5"
+    },
+    {
+      "table": "spaces.s813.monster",
+      "file": "tables/spaces.s813.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 517,
+      "sha256": "f30875197166ffb4570c07c62588dbab69ab1d09191f2a57bdb68f16c7cfa0da"
+    },
+    {
+      "table": "spaces.s814.monster",
+      "file": "tables/spaces.s814.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 515,
+      "sha256": "e0ef8538173f99a4f11a16d7f70fb70a1e138fc624bb8a2867311e23151ea413"
+    },
+    {
+      "table": "spaces.s815.monster",
+      "file": "tables/spaces.s815.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 526,
+      "sha256": "fd82814a695bf41b23fbf81966d3f69b58e08ef519e68c1ba00535db37b9d0ff"
+    },
+    {
+      "table": "spaces.s816.monster",
+      "file": "tables/spaces.s816.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 532,
+      "sha256": "56d5abadad782276520e14c2a33cd022d5f5e85293ac7ee2c5a8db131e8ad1c1"
+    },
+    {
+      "table": "spaces.s817.monster",
+      "file": "tables/spaces.s817.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 520,
+      "sha256": "87ce4cc32e9c74924a2a66c82b2f04a051215f79067aed2e077f45b9fb667f7a"
+    },
+    {
+      "table": "spaces.s818.monster",
+      "file": "tables/spaces.s818.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 530,
+      "sha256": "84b37f316f7f8322016e13e7e6ab561c37ba4bc0a7e23eee96edd80bcfbf49e8"
+    },
+    {
+      "table": "spaces.s819.monster",
+      "file": "tables/spaces.s819.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 497,
+      "sha256": "58eb11ddd9024b44a03431453eb75273444c850212424df9c48094bb00c0b3e3"
+    },
+    {
+      "table": "special_follow",
+      "file": "tables/special_follow.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 927,
+      "sha256": "95a24651342a229358cf9c5a3f70172bff679dbd10a6f3366dd7ac3d0fa49b8c"
+    },
+    {
+      "table": "zhulu_damage_conf",
+      "file": "tables/zhulu_damage_conf.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 730,
+      "sha256": "57f92be7c0073694f9fcf0975013c2420bc1b323c834686b578712d2ad2580a4"
+    },
+    {
+      "table": "zhulu_pingfen",
+      "file": "tables/zhulu_pingfen.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 833,
+      "sha256": "a9050e30f3deda35c2d8b9382e4a2a38c557c3ea35d269d7205ab07455390515"
+    },
+    {
+      "table": "zhulu_position",
+      "file": "tables/zhulu_position.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 49,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2916,
+      "sha256": "f3f5fea799222591152cfd2a0744d65a903f5754f338cff1423813f9cf522ff6"
+    },
+    {
+      "table": "zhulu_reborn_param",
+      "file": "tables/zhulu_reborn_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 44,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2253,
+      "sha256": "f9de699f9f4a62d60ec5bee445141c8563939973438d5cc31cacfdd9371271e0"
+    },
+    {
+      "table": "zhulu_soldier_line",
+      "file": "tables/zhulu_soldier_line.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3419,
+      "sha256": "0ddabd27810179f753c894020a37aebea61abfc83a79753851558ef0bdcf7957"
+    },
+    {
+      "table": "zhulu_time",
+      "file": "tables/zhulu_time.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 34,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1768,
+      "sha256": "3930fd8aaa51420fddb9e13406df519d8f964fff0c33d200334c1dc1ccd409a4"
+    },
+    {
+      "table": "zhulu_warcraft",
+      "file": "tables/zhulu_warcraft.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1021,
+      "sha256": "5956b7b758e43c7ad386327009d5d41fb1a85f0ffa80605d093b07ac36bc45e1"
+    }
+  ],
+  "failures": []
+}

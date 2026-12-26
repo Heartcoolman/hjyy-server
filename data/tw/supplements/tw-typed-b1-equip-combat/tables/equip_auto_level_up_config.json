@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"equip_auto_level_up_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index59#60","row_count":1,"key_types":["int"],"columns":["token","id"],"sha256":"5aa811370fb0217a272de8cf69e6c8dbd9ef73ca2789a85bea34e949dd43dd4d","rows":[{"key":1,"key_type":"int","data":{"token":{"$tuple":[3,2000000]},"id":1}}]}

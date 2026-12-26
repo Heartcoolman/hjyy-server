@@ -1,0 +1,260 @@
+"""Short, reversible trips. The persistent character never leaves its home map."""
+from dataclasses import replace
+import time
+
+from hjyy.protocol.entity_id import new_id
+from hjyy.sync.schema import View
+from . import chapter, chapter_rules, mounts, qinggong
+from .airborne import Airborne
+from .movement import Limits, MoveError, Travel, movement_delivery
+from .tables import _freeze
+from .visibility import Actor
+
+ARRIVAL_TIMEOUT = 25.0
+
+
+def occupied(world, player, owner=None):
+    """SERVER_DRAFT_POLICY: an accepted vote or a live queue reserves a player.
+
+    Also check at dispatch, as other members can move between voting and entry.
+    Managers use wire ids for teams, character ids for arenas, and actor ids
+    for the original duel. Do not compare one kind of id to another.
+    """
+    from . import lunjian_battle, p11_battlefield as pvp
+    pid = player.session.entity.wire_id
+    raid = getattr(world, 'dungeons', None)
+    if raid and owner is not raid:
+        if any(member == pid for member, _ in getattr(raid, '_player_votes', ())):
+            return True
+        team = getattr(getattr(world, 'teams', None), 'by_member', {}).get(pid)
+        if team and team.tid in getattr(raid, '_entering', ()):
+            return True
+    trial = getattr(world, 'p11_pve', None)
+    if trial and owner is not trial and (pid in trial.pending or pid in trial.by_pid):
+        return True
+    team = getattr(world, 'p11_team', None)
+    if team and (pid in team.spar.battles or pid in team.dummy.rooms):
+        return True
+    if owner != 'arena' and pvp.busy(world, player):
+        return True
+    duel = lunjian_battle.peek(world)
+    guid = player.actor.guid
+    return bool(duel and owner is not duel and (guid in duel.queue or guid in duel.by_guid))
+
+
+class Visits:
+    def __init__(self, world):
+        self.world = world
+        home = world.app.space
+        self.home = home.number
+        self.instances = {home.number: home.id}
+
+    def routes(self, tables):
+        return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
+                for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
+
+    def is_solo_or_duel(self, number):
+        if not self.world.app.config.catalog_items:
+            return False
+        from . import lunjian, p11_battlefield
+        return (self.world.piaomiaolu.supported(number) or number in lunjian.arenas(self.world.tw)
+                or p11_battlefield.supported(self.world.tw, number)
+                or self.world.p11_team.dummy.supported(number)
+                or self.world.p11_pve.supported(number))
+
+    def is_dungeon(self, number):
+        from . import p11_treasure_guild_war as wars
+        return (self.is_solo_or_duel(number)
+                or self.world.app.config.catalog_items and number in (wars.CAVE_SPACE, wars.FORCE_SPACE)
+                or self.world.dungeons is not None and self.world.dungeons.supported(number))
+
+    def limits_for(self, number):
+        """Reuse verified movement limits; never mutate the frozen Tables."""
+        tables = self.world.tables
+        if number in tables.rows.get('movement', {}):
+            return Limits.from_row(tables.get('movement', number))
+        if self.is_dungeon(number):
+            row = self.world.tw.get('move_speed', 1)
+            speeds = [row[k] for k in ('run', 'swim', 'crash', 'riding_run', 'riding_crash',
+                                       'boat_speed_normal', 'water_crash')]
+            burst = self.world.limits.burst if self.world.limits else 4.0
+            return Limits((-3.4e38,) * 3, (3.4e38,) * 3, max(speeds), burst)
+        return Limits.from_row(tables.get('movement', self.home))
+
+    def scene(self, number):
+        """Resolve story maps without adding diagnostic routes or changing the table generation."""
+        world = self.world
+        if number in world.tables.rows['scenes'] or not world.app.config.catalog_items:
+            return world.tables.get('scenes', number)
+        entry = world.scenes.entrance(number)
+        if self.is_dungeon(number):
+            # Instances are large PvE rooms; keep the whole entrance hall visible
+            # to its own subscribers while candidates remain instance-scoped.
+            return _freeze(dict(id=number, map_no=entry['map_no'], spawn=entry['entrance'],
+                                yaw=entry['yaw'] or 0.0, enter=600.0, leave=650.0))
+        return _freeze(dict(id=number, map_no=entry['map_no'], spawn=entry['entrance'],
+                            yaw=entry['yaw'] or 0.0, enter=world.scene['enter'], leave=world.scene['leave']))
+
+    async def story_transfer(self, player, dest, xyz, yaw, reason, *, space_id=None):
+        # catalog_world uses the same verified move_speed and transport limits
+        # for all TW maps. Prefer explicit per-scene limits where present.
+        limits = self.limits_for(dest)
+        body = replace(player.session.char, spaceno=dest, position=xyz, yaw=yaw)
+        return await self._transfer(player, body, limits, reason, space_id=space_id)
+
+    async def dungeon_transfer(self, player, spaceno, space_id, xyz, yaw, reason):
+        return await self.story_transfer(player, spaceno, xyz, yaw, reason, space_id=space_id)
+
+    def return_point(self, player, fallback=(5, None, None)):
+        """Choose a safe world return outside team dungeons."""
+        scene_no, xyz, yaw = fallback
+        for number in (scene_no, 5, self.home):
+            info = self.world.tw.rows.get('scene_info', {}).get(number, {})
+            if not number or self.is_dungeon(number) or info.get('space_type') == 1:
+                continue
+            if xyz is None:
+                entry = self.world.scenes.entrance(number)
+                xyz, yaw = entry['entrance'], entry['yaw'] or 0.0
+            try:
+                self.limits_for(number).destination(xyz, float(yaw or 0.0))
+            except Exception:
+                continue
+            return int(number), tuple(float(v) for v in xyz), float(yaw or 0.0)
+        return self.home, tuple(self.world.scene['spawn']), float(self.world.scene['yaw'])
+
+    def _completed_landing(self, player):
+        exits = self.world.tables.rows.get('chapter_exits')
+        if not exits:
+            return None
+        props = player.actor.properties
+        done = props.snapshot_root(chapter.FINISHED, View.OWNER)
+        if not done.get(chapter_rules.END):
+            return None
+        school = props.snapshot_root('base', View.OWNER)['school']
+        if school in exits and all(done.get(n) is True
+                                   for n in chapter_rules.route(self.world.tw, school)):
+            return exits[school]
+        return None
+
+    async def leave_ship(self, player):
+        """Once on login or after the final hand-in, never from a movement hint."""
+        session, actor = player.session, player.actor
+        # Both Android traces finish the task before the final movie starts.
+        if (actor.body.spaceno != chapter_rules.SHIP or not player.travel or player.pending
+                or (player.story_movie and player.story_movie.number == chapter_rules.END)
+                or session.state != 'IN_GAME' or self.world.players.get(actor.guid) is not player
+                or player.combat.dead or actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
+            return
+        landing = self._completed_landing(player)
+        if not landing:
+            return
+        dest = landing['scene']
+        if dest in session.missing_maps:
+            session.log('protocol', event='chapter_exit_unavailable', dest=dest)
+            return
+        scene = self.world.tables.get('scenes', dest)
+        body = replace(session.char, spaceno=dest, position=landing['position'], yaw=scene['yaw'])
+        limits = Limits.from_row(self.world.tables.get('movement', dest))
+        await self._transfer(player, body, limits, 'chapter_exit')
+
+    def _destination(self, player, dest):
+        world, session = self.world, player.session
+        if (not player.travel or session.state != 'IN_GAME'
+                or world.players.get(player.actor.guid) is not player):
+            raise MoveError('visits_unavailable')
+        source = player.actor.body.spaceno
+        if source == dest:
+            raise MoveError('already_here')
+        if dest == self.home:
+            # session.char is reserved throughout. Periodic saves and teardown
+            # persist that same object's last safe pose, never guest coordinates.
+            return session.char, world.limits
+        if player.pending:
+            raise MoveError('awaiting_arrival')
+        # A completed character can start the same diagnostic trips from the
+        # school's landing map. Other guest maps still require a return home.
+        if dest not in self.routes(world.tables):
+            raise MoveError('unknown_route')
+        if source != self.home and source != (self._completed_landing(player) or {}).get('scene'):
+            raise MoveError('unknown_route')
+        if dest in session.missing_maps:
+            raise MoveError('map_unavailable')
+        scene = world.tables.get('scenes', dest)
+        limits = Limits.from_row(world.tables.get('movement', dest))
+        return replace(session.char, spaceno=dest, position=scene['spawn'], yaw=scene['yaw']), limits
+
+    async def change(self, player, dest, *, reason='console'):
+        """The caller holds the player lock, including through the ordered send."""
+        if type(dest) is not int:
+            raise MoveError('unknown_route')
+        body, limits = self._destination(player, dest)
+        return await self._transfer(player, body, limits, reason)
+
+    async def _transfer(self, player, body, limits, reason, *, space_id=None):
+        dest = body.spaceno
+        limits.destination(body.position, body.yaw)
+        actor, session, world = player.actor, player.session, self.world
+        source = actor.body.spaceno
+        if space_id is None:
+            if dest not in self.instances:
+                self.instances[dest] = new_id()
+            space_id = world.app.codec.wire(self.instances[dest])
+        batch = [session.entity.rpc('on_teleport_out', dest),
+                 session.entity.rpc('on_teleport_in', dest, space_id,
+                                    list(map(float, body.position)), float(body.yaw))]
+        if world.app.config.catalog_items:
+            await qinggong.tick_locked(world, player, time.monotonic(), interrupted=True, reset_water=True)
+            if world.tw.get('scene_info', dest).get('fb_riding'):
+                await mounts.dismount_locked(world, player)
+            else:
+                await mounts.check_ground_locked(world, player)
+        async with movement_delivery(session):
+            await player.view.depart(next(world.epochs))
+            await session.conn.send_batch(batch)
+        if session.state != 'IN_GAME' or world.players.get(actor.guid) is not player:
+            raise MoveError('expired_player')
+        now = time.monotonic()
+        player.air.cancel(player, now)
+        player.air = Airborne()  # A late-height guard only makes sense in its original scene.
+        player.story_movie = None
+        # The scene number alone cannot distinguish two private copies.
+        player.space_id = world.app.codec.parse(space_id)
+        replacement = Actor(actor.entity, actor.properties, body)
+        replacement.stop_run(now, landing=True)
+        player.view.owner.actor = replacement
+        player.view.owner.motion = replacement.motion(now)
+        player.view.owner.action_cursor = replacement.activity.seq
+        player.view.owner.sync_cursor = replacement.stream.cursor
+        if world.app.config.catalog_items:
+            player.combat.enter_scene(world.tw, dest)
+        player.travel = Travel.start(limits, now)
+        player.return_unconfirmed = False
+        player.arrival_deadline = now + ARRIVAL_TIMEOUT
+        session.last_move_stamp = None
+        session.log('protocol', event='map_change', source=source, dest=dest, cause=reason,
+                    epoch=player.view.epoch, position=body.position, yaw=body.yaw)
+        return dict(source=source, destination=dest, waiting_for_position=True)
+
+    async def failed(self, player, reason):
+        """At most one automatic return. Never start a second trip in a loop."""
+        if not player.travel or not player.arrival_deadline:
+            return
+        if player.actor.body.spaceno != self.home:
+            await self.change(player, self.home, reason=reason)
+        else:
+            # A duplicate failure may still refer to the away scene. One
+            # home correction is enough. Only a good sample can make the
+            # avatar visible again or permit another outbound trip.
+            player.arrival_deadline = 0.0
+            player.return_unconfirmed = True
+            body = player.session.char
+            async with movement_delivery(player.session):
+                await player.session.reply('on_transform_updated', list(body.position), body.yaw)
+            player.session.log('protocol', event='map_return_unconfirmed', cause=reason)
+
+    def landed(self, player):
+        player.arrival_deadline = 0.0
+        player.return_unconfirmed = False
+        body = player.actor.body
+        player.session.log('protocol', event='map_arrival', scene=body.spaceno,
+                           position=body.position, yaw=body.yaw, epoch=player.view.epoch)

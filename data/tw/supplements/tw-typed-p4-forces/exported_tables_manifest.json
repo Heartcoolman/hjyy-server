@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T15:16:22+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 21,
+  "total_bytes": 49276,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "force_const_config",
+      "file": "tables/force_const_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 85,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6454,
+      "sha256": "74e069447a338d2ab6a9dc5457f7df8b12e9e6eeab23dd15ed5ef27b6c05b044"
+    },
+    {
+      "table": "forces_info",
+      "file": "tables/forces_info.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 78,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 42822,
+      "sha256": "01fdb713a2969c76989b7b492f0afd87b94ed4cf9dc8615d6dfeb693c73f2377"
+    }
+  ],
+  "failures": []
+}

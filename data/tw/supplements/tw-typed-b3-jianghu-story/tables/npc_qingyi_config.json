@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"npc_qingyi_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index114#42","row_count":1,"key_types":["int"],"columns":["sense_transform_para","id"],"sha256":"3e48b53dee6da40561f577947ea37debc8857c22655c1f3563d02a9171202de9","rows":[{"key":1,"key_type":"int","data":{"sense_transform_para":0.01,"id":1}}]}

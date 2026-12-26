@@ -1,0 +1,517 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T16:19:27+0800",
+  "exported_count": 42,
+  "failed_count": 0,
+  "total_rows": 19861,
+  "total_bytes": 5316883,
+  "elapsed_sec": 0.23,
+  "exported": [
+    {
+      "table": "activity_npc_refresh_area",
+      "file": "tables/activity_npc_refresh_area.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6061,
+      "sha256": "61fefe2f469bd1a39c078d19a51345834133ea05563759c683258aa7c625f2ed"
+    },
+    {
+      "table": "activity_npc_refresh_area_data",
+      "file": "tables/activity_npc_refresh_area_data.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 804,
+      "sha256": "51618fe374c20a19b1389a4e1dce2649ab3fb1bb088464360fca133cd4159473"
+    },
+    {
+      "table": "activity_npc_refresh_npc",
+      "file": "tables/activity_npc_refresh_npc.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2863,
+      "sha256": "c74b7f3e6442f42b12befe6406faf0fcf8dbbc03a1ac9387c2d6ea92bfc76156"
+    },
+    {
+      "table": "activity_npc_refresh_npc_batch",
+      "file": "tables/activity_npc_refresh_npc_batch.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 509,
+      "sha256": "c967d4cbf0e8f58756a0c0793aac7540566c957991a5c3bf83771656712d9116"
+    },
+    {
+      "table": "activity_npc_refresh_pos",
+      "file": "tables/activity_npc_refresh_pos.json",
+      "source": "bin_table",
+      "row_count": 72,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12489,
+      "sha256": "ef7ea607d516888b61ee0222cda71059cb15908d85b0083d487aaf28989529c8"
+    },
+    {
+      "table": "cloth_lottery_config",
+      "file": "tables/cloth_lottery_config.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8074,
+      "sha256": "ef1a2ada15f00a5b3c13197ad816bfb8b29733d403d7bf42330dad8970571a11"
+    },
+    {
+      "table": "cloth_lottery_open_index",
+      "file": "tables/cloth_lottery_open_index.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 343,
+      "sha256": "f4b51c5b27b16c32f991ae132fd69eccb120e3d0830857c19f35908cff229be8"
+    },
+    {
+      "table": "cloth_lottery_rewards",
+      "file": "tables/cloth_lottery_rewards.json",
+      "source": "bin_table",
+      "row_count": 98,
+      "col_count": 36,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 37679,
+      "sha256": "c81694ccb11afa3d1ddacdc82aca63bba40aa9b9f2188e542f47829f8b43d903"
+    },
+    {
+      "table": "exchange_activity",
+      "file": "tables/exchange_activity.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1738,
+      "sha256": "71f0c58fe6b08734c2686ac8f34cd162b06e19e1734757b3236c4c6210454901"
+    },
+    {
+      "table": "festival_activity_entrance_config",
+      "file": "tables/festival_activity_entrance_config.json",
+      "source": "bin_table",
+      "row_count": 114,
+      "col_count": 36,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 166658,
+      "sha256": "18a5d119ef300ba29b8868db03896658a1d664d50913c94cf02e6d674c358bb5"
+    },
+    {
+      "table": "festival_activity_extra_entrance",
+      "file": "tables/festival_activity_extra_entrance.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1106,
+      "sha256": "fed2258538e13bac123b98acf81d4a0722315fd4738976f9c8348a03fe3ca8a4"
+    },
+    {
+      "table": "festival_activity_give",
+      "file": "tables/festival_activity_give.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1059,
+      "sha256": "6f1ffb0887db789a67c3b5956c6e53423877f7f8fb0f5f53a9aba0e085ea50a2"
+    },
+    {
+      "table": "festival_activity_give_fkey",
+      "file": "tables/festival_activity_give_fkey.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1066,
+      "sha256": "c441a52bacaf5a8f0f66407403983a45ba2224fdbf8ea066f1638050675d8d5b"
+    },
+    {
+      "table": "festival_activity_signin_reward",
+      "file": "tables/festival_activity_signin_reward.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10790,
+      "sha256": "77241832871e31399199e0434e156179a5386b57f55c36f1770d36cae1094b8a"
+    },
+    {
+      "table": "festival_activity_table",
+      "file": "tables/festival_activity_table.json",
+      "source": "bin_table",
+      "row_count": 1195,
+      "col_count": 57,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 521186,
+      "sha256": "13584d6c22ea5b3680c510dd5508caa29496447e474c7228bd9f0a6e9390187c"
+    },
+    {
+      "table": "festival_box_data",
+      "file": "tables/festival_box_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 601,
+      "sha256": "f6061bff8848818b6c92c4095bde6d7cee17c3d69281cf991f858617f38d8b0b"
+    },
+    {
+      "table": "festival_box_drop_preview",
+      "file": "tables/festival_box_drop_preview.json",
+      "source": "bin_table",
+      "row_count": 900,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 150718,
+      "sha256": "3ec979af8f8c4c9e391c2459bd6992340768a3d6438b2b40ca7e7af0162776f1"
+    },
+    {
+      "table": "festival_box_drop_preview_index",
+      "file": "tables/festival_box_drop_preview_index.json",
+      "source": "bin_table",
+      "row_count": 69,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10472,
+      "sha256": "ca41448be0341ced4ea5f33dfd0cd0daa80f16ee6d2681f2011474a9642260e0"
+    },
+    {
+      "table": "festival_circle_exchange",
+      "file": "tables/festival_circle_exchange.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1352,
+      "sha256": "d71ae87a2250665367f6cc1d354a10575bf98d5c6fdad1aa7669562d6468225e"
+    },
+    {
+      "table": "festival_commit",
+      "file": "tables/festival_commit.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2350,
+      "sha256": "16af74b0202d026bce8d7162591733e1849e65bd0bc5059cdf9f32a482c52f06"
+    },
+    {
+      "table": "festival_commit_mode",
+      "file": "tables/festival_commit_mode.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4226,
+      "sha256": "ffd0c21f5379042965b86763e4e558a740488f84bea7d10280c7f5a08098ba09"
+    },
+    {
+      "table": "festival_common_compose_config",
+      "file": "tables/festival_common_compose_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2544,
+      "sha256": "ea63ec9b2104f039f129df4e99dd77b1d4b7833008201632398a4d2016a51036"
+    },
+    {
+      "table": "festival_compose_stuff",
+      "file": "tables/festival_compose_stuff.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2252,
+      "sha256": "d50de34f829b44fef7d23970952169a19e17d2161d8267aaff68914b2ab93059"
+    },
+    {
+      "table": "festival_high_token_rebate",
+      "file": "tables/festival_high_token_rebate.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9729,
+      "sha256": "86bd6b6acdaf73cffbad85f85263b6bf337c7aed80b00cf83385fed5345042a2"
+    },
+    {
+      "table": "festival_multi_box",
+      "file": "tables/festival_multi_box.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 28,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3039,
+      "sha256": "115e4752e4dcb9ff966bd603d6e062b8714482547d6c0c55df0ad5c845ffeddb"
+    },
+    {
+      "table": "festival_no_2_twid",
+      "file": "tables/festival_no_2_twid.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2328,
+      "sha256": "c63e163f0e6e152d99e02c222828151e3dec94b3e71a16faa9e59e5ef92f30ec"
+    },
+    {
+      "table": "festival_online_reward",
+      "file": "tables/festival_online_reward.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1828,
+      "sha256": "36fe5d1d63688df19876b932a53406d47b1313e120ca6d70139914d5f65ad9ae"
+    },
+    {
+      "table": "festival_precious_token_list",
+      "file": "tables/festival_precious_token_list.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2174,
+      "sha256": "96d1c05483ca5bed7c8fd3388440a747aeef77516789c5c86944677bd1f910ea"
+    },
+    {
+      "table": "festival_rebate",
+      "file": "tables/festival_rebate.json",
+      "source": "bin_table",
+      "row_count": 166,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 43488,
+      "sha256": "ea903c7614e96ba5b9ebc3fc6b5812b8360fa0dce41cdd6ea29b404de1c0745a"
+    },
+    {
+      "table": "festival_rebate_data_index",
+      "file": "tables/festival_rebate_data_index.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2235,
+      "sha256": "a9b4cdb10add196eaf182d78e49868faeaa12db807c4a787e05d23cf803d3a11"
+    },
+    {
+      "table": "festival_rebate_intro",
+      "file": "tables/festival_rebate_intro.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3014,
+      "sha256": "9f2ac8b76ffbeb401fa189f58988e2dee2014e2fdd74aadac562b7c1c5538ad8"
+    },
+    {
+      "table": "festival_rebate_token_declare",
+      "file": "tables/festival_rebate_token_declare.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1371,
+      "sha256": "1aef496d7f0a67b91c817d36039ccc390a2e32b36d5e76e94761a645e916315c"
+    },
+    {
+      "table": "festival_sale",
+      "file": "tables/festival_sale.json",
+      "source": "bin_table",
+      "row_count": 16405,
+      "col_count": 70,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4082289,
+      "sha256": "afeeb31071d0c91f2c37a762f45a03f42d88d9c8cee4fbcdfd16a7a588d233cc"
+    },
+    {
+      "table": "festival_sale_data_index",
+      "file": "tables/festival_sale_data_index.json",
+      "source": "bin_table",
+      "row_count": 224,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 129141,
+      "sha256": "b5ab2768a28e72b0dd49fc51e9e053d1aceb27ac4bc793ffb21e58624719d912"
+    },
+    {
+      "table": "festival_shop",
+      "file": "tables/festival_shop.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 49,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33896,
+      "sha256": "4a9b4ac9e18493d96bf4b19fe8f6e7106d1d33c4b085696d78bb5c35bb5091aa"
+    },
+    {
+      "table": "festival_shop_data_activity2index",
+      "file": "tables/festival_shop_data_activity2index.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4928,
+      "sha256": "119f7388529f809289de0fb6dd97050f8c9d497b054cb5aac802e26c4d02f464"
+    },
+    {
+      "table": "festival_shop_data_idx2activity",
+      "file": "tables/festival_shop_data_idx2activity.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4876,
+      "sha256": "7fc882facaca35a6945005b98d4c623ceb44d6bcac7d11fd517faa9177530016"
+    },
+    {
+      "table": "festival_shop_open",
+      "file": "tables/festival_shop_open.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1017,
+      "sha256": "13b5a8a0dcf8a995ca5e789c8a783a91614b764fcfaca254c2cd61eec334e484"
+    },
+    {
+      "table": "festival_shop_ui_to_activity",
+      "file": "tables/festival_shop_ui_to_activity.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1676,
+      "sha256": "f5696a3ced7760831ec8796e9ce42ecf80aa749e60e5ac9badb6a81514f7d91b"
+    },
+    {
+      "table": "festival_tab_list",
+      "file": "tables/festival_tab_list.json",
+      "source": "bin_table",
+      "row_count": 222,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 39802,
+      "sha256": "7723e44f645c08dbefd146ca8bd442780176cc145e28b32b3b58440ef21c84e8"
+    },
+    {
+      "table": "token_exchange_reward",
+      "file": "tables/token_exchange_reward.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1327,
+      "sha256": "44b4399e088b1aa1ff28ddef3376cba1ca939b0940ecbd72b812d981df4bb8ef"
+    },
+    {
+      "table": "token_exchange_setting",
+      "file": "tables/token_exchange_setting.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1785,
+      "sha256": "cd66ce1e5a0b3245147f8c60c795b05af4f8f990cc24215dafa75efc6970dc37"
+    }
+  ],
+  "failures": []
+}

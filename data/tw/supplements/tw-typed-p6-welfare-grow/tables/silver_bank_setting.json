@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"silver_bank_setting","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index182#156","row_count":1,"key_types":["int"],"columns":["APR","no","day_limit"],"sha256":"3a84fdbff8e253be6fc202e92c166459f0c6afed06df0008a9b228cf34cb3e0b","rows":[{"key":1,"key_type":"int","data":{"APR":3.0,"no":1,"day_limit":100000000}}]}

@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T18:11:06+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 183,
+  "total_bytes": 108898,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "sys_emails",
+      "file": "tables/sys_emails.json",
+      "source": "bin_table",
+      "row_count": 170,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 104855,
+      "sha256": "6ecaf558bda4594fa85d25edec9e2724c98b2111f3bad6ccb2d86b93e50dbe03"
+    },
+    {
+      "table": "fuben_emails",
+      "file": "tables/fuben_emails.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 910,
+      "sha256": "76868009d0491e9e13786bcae6dec9767e7181be6d52f33ad2eab2f0a3b4483e"
+    },
+    {
+      "table": "tran_emails",
+      "file": "tables/tran_emails.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3133,
+      "sha256": "c1f26ee730e55ea48c373dbd22089b0fefd3cd92c1ab828c885e8d107620731a"
+    }
+  ],
+  "failures": []
+}

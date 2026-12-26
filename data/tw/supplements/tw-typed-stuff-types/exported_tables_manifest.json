@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T01:34:32+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 38437,
+  "total_bytes": 2879618,
+  "elapsed_sec": 0.23,
+  "exported": [
+    {
+      "table": "stuff_item_no_to_type",
+      "file": "tables/stuff_item_no_to_type.json",
+      "source": "pyc_static:tagged",
+      "row_count": 38437,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2879618,
+      "sha256": "be75b914810f58f8f6caaf57c40e36ed6557b8534d1db74b2fedec8261b60621"
+    }
+  ],
+  "failures": []
+}

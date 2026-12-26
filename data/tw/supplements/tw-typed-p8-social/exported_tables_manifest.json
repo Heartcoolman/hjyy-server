@@ -1,0 +1,457 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T00:31:30+0800",
+  "exported_count": 37,
+  "failed_count": 0,
+  "total_rows": 352,
+  "total_bytes": 99354,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "mentor_activity",
+      "file": "tables/mentor_activity.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1486,
+      "sha256": "1a5656767a81d9c5d59ce826ea64e5d48922c1f6c48bf0d3d15187b727890eb9"
+    },
+    {
+      "table": "mentor_basic",
+      "file": "tables/mentor_basic.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2734,
+      "sha256": "f292dbca554ed17f6de92f88347e801eeb3f0dca3001416978c8a490107e6551"
+    },
+    {
+      "table": "mentor_chuangong",
+      "file": "tables/mentor_chuangong.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 664,
+      "sha256": "3c88f4f0a057215921f426697c9fd773f9318f0c881433deaf3beeeb33d0ddf2"
+    },
+    {
+      "table": "mentor_chuangong_effect",
+      "file": "tables/mentor_chuangong_effect.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2132,
+      "sha256": "f81bf1f3fc0a54884203b99b398ac142e95e278c362281a29c4ff4274e955490"
+    },
+    {
+      "table": "mentor_huoyuedu_reward",
+      "file": "tables/mentor_huoyuedu_reward.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 698,
+      "sha256": "3bd2b56cc56f0f17d5c9c70b6b12b88ec70c7c6c9fbcd97948a00df5bd55af2f"
+    },
+    {
+      "table": "mentor_level_reward",
+      "file": "tables/mentor_level_reward.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1249,
+      "sha256": "76defd4a1c59f3f7da006eeaf5d22793841a26cb945552aeb38a595c4d4ef37a"
+    },
+    {
+      "table": "mentor_master_level",
+      "file": "tables/mentor_master_level.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3100,
+      "sha256": "60f0d87d9d4172e05e37e2438c3c9ad983eb1a221449bf0b637ccdf91a82814f"
+    },
+    {
+      "table": "mentor_model_data",
+      "file": "tables/mentor_model_data.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1402,
+      "sha256": "d5416a599151f6d9ff68564d1c3dde0297c62784108a19410c7253e0c40e1b4c"
+    },
+    {
+      "table": "mentor_record_config",
+      "file": "tables/mentor_record_config.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1526,
+      "sha256": "768c30972a483885d8d1fd3e452a856e8a70edb2ddd52a10dfebcabbfcf6a7ca"
+    },
+    {
+      "table": "mentor_reward_show",
+      "file": "tables/mentor_reward_show.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1384,
+      "sha256": "2ee745982d4ca6e940a971ae38266bc07d3a089e14223baf7c7f372a69cc520b"
+    },
+    {
+      "table": "mentor_skills",
+      "file": "tables/mentor_skills.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1842,
+      "sha256": "e1817fe86c8c4c995d87b63fb780a5d17419b821d170d772469685219b7dcbc6"
+    },
+    {
+      "table": "mentor_task_data",
+      "file": "tables/mentor_task_data.json",
+      "source": "bin_table",
+      "row_count": 54,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 14437,
+      "sha256": "96d56427af812f1cde4af6df8184161a9c7c4a9642579b928bb0cb4441a2e55d"
+    },
+    {
+      "table": "mentor_wanfa_reward",
+      "file": "tables/mentor_wanfa_reward.json",
+      "source": "bin_table",
+      "row_count": 95,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24870,
+      "sha256": "83abb3d80aa6378a5a2df46511901f717b93ab502e2b23a04715dcf838048cb8"
+    },
+    {
+      "table": "mentor_liuyi_answer",
+      "file": "tables/mentor_liuyi_answer.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1152,
+      "sha256": "0563c3c4d61be6ac19a2ee1e4a995aed66027bfd95669119027ad663008a3596"
+    },
+    {
+      "table": "mentor_liuyi_draw",
+      "file": "tables/mentor_liuyi_draw.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 686,
+      "sha256": "793ac8c80102fe118e5e54a9bc98b49736c8d9977854082f8f34e4ba53d98086"
+    },
+    {
+      "table": "mentor_liuyi_reward",
+      "file": "tables/mentor_liuyi_reward.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 992,
+      "sha256": "b1b55bd6a0c5707ef335ed88158a5ea04a6e0e8e56f8fa790a34b66d27393495"
+    },
+    {
+      "table": "jieyi_accelerate_task",
+      "file": "tables/jieyi_accelerate_task.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3046,
+      "sha256": "5515e74af47c0b7180db6fc7ce651c16a66874dfec95e6e130b42789cffcedf3"
+    },
+    {
+      "table": "jieyi_achievement",
+      "file": "tables/jieyi_achievement.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6804,
+      "sha256": "76edf67ed737322f572e340dcd264292105d02df73a4f7e9c6f45dbce65d4c32"
+    },
+    {
+      "table": "jieyi_achievement_activity_info",
+      "file": "tables/jieyi_achievement_activity_info.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 862,
+      "sha256": "4d2361eaf3e144ae4f07fa420e428c26cac24da6c0770f3a85a5ad944ab4955d"
+    },
+    {
+      "table": "jieyi_achievement_by_sub_type",
+      "file": "tables/jieyi_achievement_by_sub_type.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 605,
+      "sha256": "3e3c455e1d9c2563c79056200284a3b488932cd3231e1900d8d4b7bff83e51d2"
+    },
+    {
+      "table": "jieyi_achievement_game_id_list",
+      "file": "tables/jieyi_achievement_game_id_list.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 474,
+      "sha256": "26637801c5dd2910c03ee62fa9490d9079f7873e2c56da6c4b0312dfb961c4f9"
+    },
+    {
+      "table": "jieyi_achievement_group_id_map",
+      "file": "tables/jieyi_achievement_group_id_map.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1367,
+      "sha256": "9dfa679b10e70ada0bb739e85af57579877e988760128e211a0e6d30dde15386"
+    },
+    {
+      "table": "jieyi_achievement_season",
+      "file": "tables/jieyi_achievement_season.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 517,
+      "sha256": "7ecd69b58ee8fa66b0b58fe663a0fedf5e33e034b23f2f41d51bfffb62bbca21"
+    },
+    {
+      "table": "jieyi_activity_game_name",
+      "file": "tables/jieyi_activity_game_name.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1671,
+      "sha256": "fe6c62c88ebb4d7e1124ed26c02e826c48cd54c996776f4d83a322575b391c01"
+    },
+    {
+      "table": "jieyi_config",
+      "file": "tables/jieyi_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 41,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5433,
+      "sha256": "668974ab0e1ccbc19392736834357fdd62985170c62c83fe687ea0f93b723f7e"
+    },
+    {
+      "table": "jieyi_gameplay",
+      "file": "tables/jieyi_gameplay.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 484,
+      "sha256": "4a8af6e729096f059b01a9f478b9891aa29e05acba2f1a75303724984f2794d5"
+    },
+    {
+      "table": "jieyi_mount_sysd",
+      "file": "tables/jieyi_mount_sysd.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 610,
+      "sha256": "3264c1a8895d433784b6a93e33522dc16d000bd6db7d3d08dfa4e51dba269bf1"
+    },
+    {
+      "table": "jieyi_new_member_bonus",
+      "file": "tables/jieyi_new_member_bonus.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 835,
+      "sha256": "358d316589b7f9b076dbb59928948c694c0a553e7bfc0b1c832ec8884e4961e9"
+    },
+    {
+      "table": "jieyi_new_player_bonus",
+      "file": "tables/jieyi_new_player_bonus.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 835,
+      "sha256": "358d316589b7f9b076dbb59928948c694c0a553e7bfc0b1c832ec8884e4961e9"
+    },
+    {
+      "table": "jieyi_people",
+      "file": "tables/jieyi_people.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1148,
+      "sha256": "3223d8b53351abbb985eb5be561c6fed7bae04d975395fd4e4da0812cc7cb095"
+    },
+    {
+      "table": "jieyi_province",
+      "file": "tables/jieyi_province.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 572,
+      "sha256": "59edca8c94a0a3fcfd4377c4eabae166b7fb3ce04292f219ef9b5772fdfdf74e"
+    },
+    {
+      "table": "jieyi_score",
+      "file": "tables/jieyi_score.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2560,
+      "sha256": "38f5f418a5180faea70e9852427f43711f0dca131f60b754e90729c0de88a64c"
+    },
+    {
+      "table": "jieyi_season_reward",
+      "file": "tables/jieyi_season_reward.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 387,
+      "sha256": "8dbd98f13a9db040f2c605da017ada58ce030d63ee4a34a6a73330d8299e7149"
+    },
+    {
+      "table": "jieyi_skill_data",
+      "file": "tables/jieyi_skill_data.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5284,
+      "sha256": "6fee5892ed512b4faaa63e28527e487275d491e3d8cf4facdde1f3ed7389f7d4"
+    },
+    {
+      "table": "jieyi_stage_skill",
+      "file": "tables/jieyi_stage_skill.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 938,
+      "sha256": "f62329e5faf3cda07aa903b0464c637ca633312fb02f9e8a7755b2185ae09d4d"
+    },
+    {
+      "table": "jieyi_task_activity",
+      "file": "tables/jieyi_task_activity.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3721,
+      "sha256": "c70e4ba782d65f3e5947d0d6e056503af054d6f0892927baa70cb0edf9b4c941"
+    },
+    {
+      "table": "jieyi_team",
+      "file": "tables/jieyi_team.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 847,
+      "sha256": "4e59c791263457df6eaec9a4216a913c6f92cae82444235b6f7da76758bc5eb8"
+    }
+  ],
+  "failures": []
+}

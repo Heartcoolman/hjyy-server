@@ -1,0 +1,301 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:27:29+0800",
+  "exported_count": 24,
+  "failed_count": 0,
+  "total_rows": 5454,
+  "total_bytes": 2686547,
+  "elapsed_sec": 0.12,
+  "exported": [
+    {
+      "table": "action_infos",
+      "file": "tables/action_infos.json",
+      "source": "bin_table",
+      "row_count": 751,
+      "col_count": 97,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 295175,
+      "sha256": "5e15ffecb29faa33ca63ebcdee55702fc1691987cf4c8baddbd5651bfd9a1306"
+    },
+    {
+      "table": "boats",
+      "file": "tables/boats.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 60,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9107,
+      "sha256": "8285a5e97455239ffa30d29462f2288a5c80c188bf6ed2b094ab32a41a44fe65"
+    },
+    {
+      "table": "components",
+      "file": "tables/components.json",
+      "source": "bin_table",
+      "row_count": 4225,
+      "col_count": 462,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2152046,
+      "sha256": "6c48d9beb0537cdd8e588e5f02176afc94d76e33678943344b319923bd0d58c6"
+    },
+    {
+      "table": "fall_config",
+      "file": "tables/fall_config.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2066,
+      "sha256": "61bbdb8d78b760d8271269f6f9f220364780990411a292aab2d097bc2ca768cc"
+    },
+    {
+      "table": "public_boat_data",
+      "file": "tables/public_boat_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 31,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1890,
+      "sha256": "efef47b69238ced471c94b6a263f8b8571c601b2862522ad8ef5c50667a5902f"
+    },
+    {
+      "table": "saddle_items",
+      "file": "tables/saddle_items.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4444,
+      "sha256": "a971e7e66d011fc62ce3a6427dd17a38c877560e6f8a20d50e5229498577dc88"
+    },
+    {
+      "table": "shoot",
+      "file": "tables/shoot.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1785,
+      "sha256": "e618276c068a4ec5c91c0fd8e00c710733f1165dc6de5e2a7b421a0609e6d938"
+    },
+    {
+      "table": "shopping_cart_conf",
+      "file": "tables/shopping_cart_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1177,
+      "sha256": "f027daadbb6ae4c49f3d347d182bfb162b9b4317bc21621c35eaddaae76302ca"
+    },
+    {
+      "table": "shopping_cart_rebate",
+      "file": "tables/shopping_cart_rebate.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 802,
+      "sha256": "21d549bc442dbbaa7a0b92c2128db37aa7e979ec7a9e07efcde22943b604b8fc"
+    },
+    {
+      "table": "shopping_cart_sales",
+      "file": "tables/shopping_cart_sales.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1985,
+      "sha256": "fbe0d5fec68bfe02e2df2567df58d0847df536d85c544d89e4ecd27b2c8b3661"
+    },
+    {
+      "table": "space_to_boat_index",
+      "file": "tables/space_to_boat_index.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 351,
+      "sha256": "591466d5d79b81b0929f6fb82fa9ec35d1cf90a9b01c513c5fca7952555865fb"
+    },
+    {
+      "table": "spaces.s2051.interactPointStuff",
+      "file": "tables/spaces.s2051.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 763,
+      "sha256": "cd70ee3cedc82e59dcbbb4f9c454f8f5cf40605e358120c83a84a02082f253b2"
+    },
+    {
+      "table": "spaces.s2051.monster",
+      "file": "tables/spaces.s2051.monster.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1241,
+      "sha256": "c63597926300dbc66a2de742b276d067a7fb36c3b19db07fde348df1f6906523"
+    },
+    {
+      "table": "spaces.s2051.npc",
+      "file": "tables/spaces.s2051.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 504,
+      "sha256": "befc75095f537f6c4103d6427ace7b7ae24fb54bec895a93235aa65c65f0da07"
+    },
+    {
+      "table": "spaces.s2052.monster",
+      "file": "tables/spaces.s2052.monster.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1241,
+      "sha256": "8187136c2ffe8d9c9a025ce2809823e883300445baa9913c981a0978c5b4091f"
+    },
+    {
+      "table": "spaces.s2052.npc",
+      "file": "tables/spaces.s2052.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 503,
+      "sha256": "0b9493c91c06ff6dc21bb6c15fef568ab29dd2724c2aed9d6da51d4a5f883e7a"
+    },
+    {
+      "table": "spaces.s2053.monster",
+      "file": "tables/spaces.s2053.monster.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1242,
+      "sha256": "f5fb24175a694530b27047706285ad2a77e6cdc9767939b0fed316bd34b5ba21"
+    },
+    {
+      "table": "spaces.s2053.npc",
+      "file": "tables/spaces.s2053.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 506,
+      "sha256": "9e24e9c7753b82ef3b4409aaf19814bd26821861bb6b3e8051718bf480f6a0b3"
+    },
+    {
+      "table": "spaces.s2054.monster",
+      "file": "tables/spaces.s2054.monster.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1241,
+      "sha256": "844d479321b9810cac19e32b6eb29f7eb2084a503e3f49dddc200cff9cf0a1c0"
+    },
+    {
+      "table": "spaces.s2054.npc",
+      "file": "tables/spaces.s2054.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 505,
+      "sha256": "75ed0dbb7f9c83c90fb360529bc61bba966c51ac626eeab351e3f50b3f36a6df"
+    },
+    {
+      "table": "spaces.s2055.monster",
+      "file": "tables/spaces.s2055.monster.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1241,
+      "sha256": "095bf53b18ab93f73e5a731866931e3f843ae0bc856a0466a4f7508fdb656217"
+    },
+    {
+      "table": "spaces.s2055.npc",
+      "file": "tables/spaces.s2055.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 505,
+      "sha256": "75ed0dbb7f9c83c90fb360529bc61bba966c51ac626eeab351e3f50b3f36a6df"
+    },
+    {
+      "table": "subspace_options",
+      "file": "tables/subspace_options.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 999,
+      "sha256": "31dd3da4317f64031c14a9cf0a405865130cffa6986a8072869b0984d7b3f915"
+    },
+    {
+      "table": "weather_info",
+      "file": "tables/weather_info.json",
+      "source": "bin_table",
+      "row_count": 399,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 205228,
+      "sha256": "c3241705d654f39b484169abb31829574474ffa78901244f744831782fd4e364"
+    }
+  ],
+  "failures": []
+}

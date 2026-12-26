@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T22:02:33+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 926,
+  "total_bytes": 341765,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "collect_main_task_story_npc_dialogs",
+      "file": "tables/collect_main_task_story_npc_dialogs.json",
+      "source": "pyc_static:dict_data",
+      "row_count": 594,
+      "col_count": 0,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 254341,
+      "sha256": "cb78f048f6cbf487dd0b7705f82a5a714b6d0b0f96562188d64e8b233b52a451"
+    },
+    {
+      "table": "connected_spaces",
+      "file": "tables/connected_spaces.json",
+      "source": "pyc_static:columns_index_table",
+      "row_count": 42,
+      "col_count": 43,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 45523,
+      "sha256": "d25b4361a2df4d2845933a2620a26c6d4669efa83d26fbce443f8612b9de6308"
+    },
+    {
+      "table": "makeup_school",
+      "file": "tables/makeup_school.json",
+      "source": "pyc_static:tagged",
+      "row_count": 32,
+      "col_count": 7,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 4576,
+      "sha256": "a6b8a37eb13602f5ca985bf0a8744284318a88322eb0d502c3c606e58e9a3379"
+    },
+    {
+      "table": "renwuzhi_card_link_reverse",
+      "file": "tables/renwuzhi_card_link_reverse.json",
+      "source": "pyc_static:tagged",
+      "row_count": 188,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 26999,
+      "sha256": "92524252d71ac23cc3f9a6b90739334338af6d17b5b82af961686153241e1bb9"
+    },
+    {
+      "table": "renwuzhi_card_miaowu_link_reverse",
+      "file": "tables/renwuzhi_card_miaowu_link_reverse.json",
+      "source": "pyc_static:tagged",
+      "row_count": 70,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 10326,
+      "sha256": "bb476f9e01f58fb372d47fd61a256a4b441937d49e9dd5a6f21e6738a003912d"
+    }
+  ],
+  "failures": []
+}

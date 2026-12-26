@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T11:01:45+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 105,
+  "total_bytes": 58996,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "disciple_attrs",
+      "file": "tables/disciple_attrs.json",
+      "source": "bin_table",
+      "row_count": 101,
+      "col_count": 36,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 56621,
+      "sha256": "3c9e0c20c17b8d081a36988c8ef3b434e22a5da80c43c881e5edde5686f39588"
+    },
+    {
+      "table": "disciple_prop_misc",
+      "file": "tables/disciple_prop_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1799,
+      "sha256": "3a05bd19b20151d5b4004fda40d2a675137e41e66f8a47b2a71603118d8fe32c"
+    },
+    {
+      "table": "disciple_transfer_rule",
+      "file": "tables/disciple_transfer_rule.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 576,
+      "sha256": "a935bf850e920b9cab428bc885dfde278572d6c6f5e6a11f7352729dcbb7d625"
+    }
+  ],
+  "failures": []
+}

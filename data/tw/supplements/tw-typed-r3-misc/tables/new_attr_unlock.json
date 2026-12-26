@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"new_attr_unlock","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index95#54","row_count":1,"key_types":["int"],"columns":["item","no","email","level"],"sha256":"b0474bd2a7cdad6a06783a8a86332729d9afdaeff25cdabe6ee1c2d0b541919a","rows":[{"key":1,"key_type":"int","data":{"item":3169117,"no":1,"email":128,"level":19}}]}

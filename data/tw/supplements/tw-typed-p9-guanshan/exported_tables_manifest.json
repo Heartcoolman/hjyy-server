@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:51+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 1548,
+  "total_bytes": 158723,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "equip_to_guanshan",
+      "file": "tables/equip_to_guanshan.json",
+      "source": "bin_table",
+      "row_count": 1532,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 154449,
+      "sha256": "303eb54773a57fd380efe518efdbf41f6a4aaeda27faec8c653693fe77d33672"
+    },
+    {
+      "table": "second_school_enhance",
+      "file": "tables/second_school_enhance.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 9,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2052,
+      "sha256": "935f8429adae16303689cc3fafc0c3e3a23cb68ca35d067594af0fdb66ee0c79"
+    },
+    {
+      "table": "second_school_skills",
+      "file": "tables/second_school_skills.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2222,
+      "sha256": "0e458c664ebd3bdaa0df6ca3ebf8b110cff80ceea21b88ff1a3fed0eba1d30a1"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"renwuzhi_card_miaowu_mapping","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index220#26","row_count":1,"key_types":["int"],"columns":["miaowu_mapping","no"],"sha256":"4b4aa005ff558e2abc219fe37f567956d5ee91f6f48359d876439930b550ca6a","rows":[{"key":1,"key_type":"int","data":{"miaowu_mapping":{"$tuple":[1,4,7,10,13]},"no":1}}]}

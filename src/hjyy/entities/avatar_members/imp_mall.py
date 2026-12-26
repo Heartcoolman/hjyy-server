@@ -1,0 +1,86 @@
+"""TW 63.1.1.79 mall RPC handlers (mall_buy, rpc_shop_buy). server-only draft.
+
+Client contract (TW archive 63.1.1.79)
+- hexm/client/service/mall/mall_service.py:122 sends mall_buy(type_no, No,
+  count); :125 coupon_buy sends rpc_shop_buy(SHOP_TYPE_BIND_DIAMOND, item_id,
+  count). Both have three positional int arguments in the rpc catalog.
+- S2C rpc_mall(event: Str, err: Int, d: Dict) -> MallService.on_server_event
+  -> rpc_buy(err, d), which assigns d['errcode'] = err, so every reply here
+  carries a dict, even on errors.
+- S2C rpc_shop_buy(err: Int, shop_no: Int, ldata: List). The bind_diamond_item
+  table is not in the export, so the handler refuses without granting.
+
+mall_fetch_gift and mall_try_refresh already live in imp_gifts.py and are
+never redeclared here.
+"""
+import time
+
+from hjyy.services import day_play, mall
+from hjyy.sync.daily import supports_bound_items
+from hjyy.sync.gifts import MALL
+from .registry import Method
+
+
+async def handle_buy(session, name, args):
+    """mall_buy: refresh and purchase succeed or roll back together."""
+    async with day_play.owner(session, MALL, name) as player:
+        if player is None:
+            return
+        tw, now = session.app.world.tw, int(time.time())
+        bound = supports_bound_items(player.actor.properties.schema)
+        seen, payload = [], {}
+
+        def operate(data):
+            if len(args) != 3:
+                seen.append('invalid_argument')
+                return mall.INVALID
+            code, result = mall.buy(data, tw, args[0], args[1], args[2], now,
+                                    bound=bound, gaps=seen)
+            payload.update(result)
+            return code
+
+        def replies(code, state):
+            return [('rpc_mall', 'buy', code, dict(payload) if code == mall.OK else {})]
+
+        await day_play.transact(session, player, name, lambda _: None, operate, replies)
+        for reason in seen:
+            day_play.gap(session, name, reason)
+
+
+async def handle_shop_buy(session, name, args):
+    """rpc_shop_buy: refuse type 10 / SHOP_TYPE_BIND_DIAMOND rows safely."""
+    from . import imp_p10_fuben_shop
+    if args and type(args[0]) is int and args[0] == imp_p10_fuben_shop.shop.SHOP:
+        return await imp_p10_fuben_shop.buy(session, name, args)
+    async with day_play.owner(session, MALL, name) as player:
+        if player is None:
+            return
+        shop_no = args[0] if args and type(args[0]) is int and 0 <= args[0] < 2**31 else 0
+        valid = (len(args) == 3 and all(type(value) is int for value in args)
+                 and 0 <= args[0] < 2**31 and 0 < args[1] < 2**31 and 1 <= args[2] <= 999)
+        seen = []
+
+        def prepare(data):
+            pass
+
+        def operate(data):
+            if not valid:
+                seen.append('invalid_argument')
+                return mall.INVALID
+            rows = getattr(session.app.world.tw, 'rows', {})
+            seen.append('bind_diamond_item_not_locked' if 'bind_diamond_item' not in rows
+                        else 'bind_diamond_shop_not_integrated')
+            return mall.FORBIDDEN
+
+        def replies(code, state):
+            return [('rpc_shop_buy', code, shop_no, [])]
+
+        await day_play.transact(session, player, name, prepare, operate, replies)
+        for reason in seen:
+            day_play.gap(session, name, reason)
+
+
+ROUTES = {
+    'mall_buy': Method(handle_buy, (3,), 'catalog'),
+    'rpc_shop_buy': Method(handle_shop_buy, (3,), 'catalog'),
+}

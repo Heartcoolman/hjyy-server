@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"banshu_refine_limit","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index10#10","row_count":1,"key_types":["int"],"columns":["times_max","time_final","id","time"],"sha256":"76ca4ca5b015f807ed08f65735ab897ad085a8b422c6c1a8686f428827abd159","rows":[{"key":1,"key_type":"int","data":{"times_max":30,"time_final":7,"id":1,"time":3}}]}

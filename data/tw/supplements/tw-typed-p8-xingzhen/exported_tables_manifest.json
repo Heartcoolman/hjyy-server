@@ -1,0 +1,517 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T00:31:29+0800",
+  "exported_count": 42,
+  "failed_count": 0,
+  "total_rows": 7689,
+  "total_bytes": 4202303,
+  "elapsed_sec": 0.24,
+  "exported": [
+    {
+      "table": "ziwei_break_inner_limit",
+      "file": "tables/ziwei_break_inner_limit.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2665,
+      "sha256": "c17100d8a152feb8491f21cf5010fd5d9a7b55b94a5ee9d3fd3ed89bf610d1ca"
+    },
+    {
+      "table": "ziwei_break_limit",
+      "file": "tables/ziwei_break_limit.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1521,
+      "sha256": "6ebc02fc6a7ad7e164f080bbb982eb404438f95fb4ce617ebd3c25cba671ea21"
+    },
+    {
+      "table": "ziwei_level_factor",
+      "file": "tables/ziwei_level_factor.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13221,
+      "sha256": "56d6cf0301c943b8d915cf6cda572f0b2a152a734506c2fa893d3303b0a2166b"
+    },
+    {
+      "table": "ziwei_mingpan_data",
+      "file": "tables/ziwei_mingpan_data.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2676,
+      "sha256": "cf6cf38f64c5ade86baa7f893771d5fec3d1af0fa053b28111b5d34242bc6c93"
+    },
+    {
+      "table": "ziwei_skill_data",
+      "file": "tables/ziwei_skill_data.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 617,
+      "sha256": "0b8c5fd8e1f713a06e27d59be8a0eb8232b6d4c725ccd304ba961e00c42e6a5a"
+    },
+    {
+      "table": "ziwei_upgrade_base",
+      "file": "tables/ziwei_upgrade_base.json",
+      "source": "bin_table",
+      "row_count": 36,
+      "col_count": 31,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 24983,
+      "sha256": "afa865a93165144b111ba720bd3292dad328fbf494a23c16a7df91b7d45d16bc"
+    },
+    {
+      "table": "ziwei_upgrade_cost",
+      "file": "tables/ziwei_upgrade_cost.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 809,
+      "sha256": "e52a105e603921445ab8a654b733116449687aedc2ced3a39d9387f0c2a88fd7"
+    },
+    {
+      "table": "ziwei_upgrade_exp_cost",
+      "file": "tables/ziwei_upgrade_exp_cost.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5001,
+      "sha256": "bfa461d7d2dcbed77a801d12ccaa4034bfd411796e47785a3d43aa8b5b26718d"
+    },
+    {
+      "table": "ziwei_upgrade_limit",
+      "file": "tables/ziwei_upgrade_limit.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 690,
+      "sha256": "7ac6e7c3a8883e68d39e0a0f23835186374860e7df9c6b6b470608c6ad86c135"
+    },
+    {
+      "table": "ziwei_upgrade_prop_add",
+      "file": "tables/ziwei_upgrade_prop_add.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 62,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19674,
+      "sha256": "45c98a9d33d55c83edb0cfadf2c36c7d3a7640e88ede97e38c027a7f40542fdd"
+    },
+    {
+      "table": "renwuzhi_card",
+      "file": "tables/renwuzhi_card.json",
+      "source": "bin_table",
+      "row_count": 457,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 366583,
+      "sha256": "3c2e00e51f63b00572c5e73104a774a5369b7a8bad48b36e350c2d8bad803b75"
+    },
+    {
+      "table": "renwuzhi_card_enhance",
+      "file": "tables/renwuzhi_card_enhance.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 990,
+      "sha256": "17e9357ced32c561667728ed8ecb212aa2537bbb059df17108ae31d384bb2f19"
+    },
+    {
+      "table": "renwuzhi_card_enhance_exp",
+      "file": "tables/renwuzhi_card_enhance_exp.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 77,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6053,
+      "sha256": "89a96cfa628b34b0dfc1194978fa25226d19662dedfaee4c671a6daf5c263d6c"
+    },
+    {
+      "table": "renwuzhi_card_keys",
+      "file": "tables/renwuzhi_card_keys.json",
+      "source": "bin_table",
+      "row_count": 457,
+      "col_count": 1,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24201,
+      "sha256": "fa23a3f34843d9383b584f13a70c559efc06eb17bbc2c33c53ec229da497c34c"
+    },
+    {
+      "table": "renwuzhi_card_link",
+      "file": "tables/renwuzhi_card_link.json",
+      "source": "bin_table",
+      "row_count": 110,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 50899,
+      "sha256": "8c443bfb419f47a5bf477fff4d3a0d68b89e7fa5e43ef7733a894bb296c7554e"
+    },
+    {
+      "table": "renwuzhi_card_link_score",
+      "file": "tables/renwuzhi_card_link_score.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 861,
+      "sha256": "cdbf7aaad40a1867ff8ffaf9f2f30a104ac0c44ee36ab3ab027de1ee48a14c5c"
+    },
+    {
+      "table": "renwuzhi_card_misc",
+      "file": "tables/renwuzhi_card_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 40,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2319,
+      "sha256": "8b011b6c7715fb529ab866e96619dc8538ff4f49e82af88e16b75f0a80741369"
+    },
+    {
+      "table": "renwuzhi_card_numeric",
+      "file": "tables/renwuzhi_card_numeric.json",
+      "source": "bin_table",
+      "row_count": 5474,
+      "col_count": 36,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 3424326,
+      "sha256": "970529611513a7e8608eea7438fed8530c12fddb3471ed12f2faac2b7a285af7"
+    },
+    {
+      "table": "renwuzhi_card_numeric_factor",
+      "file": "tables/renwuzhi_card_numeric_factor.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 21962,
+      "sha256": "dfd9b6ccc0fe9e42a5aad84eca0311bc6ed34fb19db7cf649b11d27492d1cebf"
+    },
+    {
+      "table": "renwuzhi_card_rankup",
+      "file": "tables/renwuzhi_card_rankup.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2377,
+      "sha256": "2832a5e5272ec12d18398852089dcaaa6347f617c7975ee69767148863b7878b"
+    },
+    {
+      "table": "renwuzhi_card_special_link",
+      "file": "tables/renwuzhi_card_special_link.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 395,
+      "sha256": "8a39ea8d079af83eb7af0fe47a689ffa9ec08f100ffe1d3c9c7d3598b66e3d70"
+    },
+    {
+      "table": "renwuzhi_collect_config",
+      "file": "tables/renwuzhi_collect_config.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9460,
+      "sha256": "e92ef38d4dabb85e59813cc910b3da457fa7393e1aacbb4c6830a8c6be2e6237"
+    },
+    {
+      "table": "renwuzhi_collect_effect",
+      "file": "tables/renwuzhi_collect_effect.json",
+      "source": "bin_table",
+      "row_count": 68,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6196,
+      "sha256": "be9dad3615b08729d00b1693b812e216b737e118bf1cc8c8d2d112954da86c7a"
+    },
+    {
+      "table": "renwuzhi_consts",
+      "file": "tables/renwuzhi_consts.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2219,
+      "sha256": "f76429addaf3b69aaf2ef05769576291d64c43a42812cc09684f5a87d632045e"
+    },
+    {
+      "table": "renwuzhi_draw_card",
+      "file": "tables/renwuzhi_draw_card.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 56,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34133,
+      "sha256": "2600f7193207ddec5d315bcdbac5a53767f7a8e83c317fc3e1823df18776fc19"
+    },
+    {
+      "table": "renwuzhi_draw_card_mult_reward_data",
+      "file": "tables/renwuzhi_draw_card_mult_reward_data.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 921,
+      "sha256": "5c2af6195233f5ed6edd4f2edb27171c8c5963ed1847547e78225c7d6cf45719"
+    },
+    {
+      "table": "renwuzhi_draw_card_theme_colletion_card_book",
+      "file": "tables/renwuzhi_draw_card_theme_colletion_card_book.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 759,
+      "sha256": "765a23da84a406af63c189ce1a0ad373053039ee8e41df626d418fb7c5cff5cc"
+    },
+    {
+      "table": "renwuzhi_draw_card_theme_colletion_reward",
+      "file": "tables/renwuzhi_draw_card_theme_colletion_reward.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8438,
+      "sha256": "5d1ebe5245f3503b9467a157bfaf0658fe4abed3857bd9911265929b58b0eae6"
+    },
+    {
+      "table": "renwuzhi_bichu_param",
+      "file": "tables/renwuzhi_bichu_param.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 800,
+      "sha256": "30e001cb3955646b9f19174b2bb14e14e747721f54cb6aed3439d04976a3b6fb"
+    },
+    {
+      "table": "renwuzhi_multi_baodi",
+      "file": "tables/renwuzhi_multi_baodi.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 906,
+      "sha256": "5c2af6195233f5ed6edd4f2edb27171c8c5963ed1847547e78225c7d6cf45719"
+    },
+    {
+      "table": "renwuzhi_multi_fanli",
+      "file": "tables/renwuzhi_multi_fanli.json",
+      "source": "bin_table",
+      "row_count": 25,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6067,
+      "sha256": "5097bfc9e37eea1af838c1cb1c0d5630603c8751a27e8bef0bc9366be40c5084"
+    },
+    {
+      "table": "renwuzhi_prop_key",
+      "file": "tables/renwuzhi_prop_key.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1622,
+      "sha256": "3407d4d9b853df63acb3b97689d82e98690cc3be4cf991888c25a49cc4701377"
+    },
+    {
+      "table": "renwuzhi_refine",
+      "file": "tables/renwuzhi_refine.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 9,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1766,
+      "sha256": "ba97e990fe992e14cae0d37bbf86cecbd8ace14c7affb8b46be32a1fc168c5b0"
+    },
+    {
+      "table": "renwuzhi_refine_attr",
+      "file": "tables/renwuzhi_refine_attr.json",
+      "source": "bin_table",
+      "row_count": 39,
+      "col_count": 28,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6427,
+      "sha256": "934ed95754cdef604a84ae10f0055a7d77ecf1cc6470947a5fefcc838d3ed257"
+    },
+    {
+      "table": "renwuzhi_refine_attr_weight",
+      "file": "tables/renwuzhi_refine_attr_weight.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1315,
+      "sha256": "f88b9d23c9174a5f94edbd96a8da8226c4c54c056f4abb60fff57e9b5ddf063a"
+    },
+    {
+      "table": "renwuzhi_refine_misc",
+      "file": "tables/renwuzhi_refine_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 932,
+      "sha256": "785b35cc7710bd0b233845abb4c44471e4e2b43631e9acc9dd20078bf1d8c84e"
+    },
+    {
+      "table": "renwuzhi_refine_quality",
+      "file": "tables/renwuzhi_refine_quality.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 7,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2649,
+      "sha256": "2132d22bdc0ff85240f5366c09ff198e3e61b0932bc475c3c481efc95b3d9df9"
+    },
+    {
+      "table": "renwuzhi_refine_quality_weight",
+      "file": "tables/renwuzhi_refine_quality_weight.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 897,
+      "sha256": "a69e557f3df9e18a65fb89dd0bb20ac2921983fee2a10998c3471163056a61f8"
+    },
+    {
+      "table": "renwuzhi_poker_config",
+      "file": "tables/renwuzhi_poker_config.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1753,
+      "sha256": "44732c12930b78dfce2f6caf89cc99076f8101a6b717aeb7dc1f1aa7454b5454"
+    },
+    {
+      "table": "renwuzhi_poker_param",
+      "file": "tables/renwuzhi_poker_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1493,
+      "sha256": "4ee0d8cf1bf85ab0ab1a85fe1c0f5b922b01e28d789f3733a641ac870ea9940d"
+    },
+    {
+      "table": "renwuzhi_task_story",
+      "file": "tables/renwuzhi_task_story.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8986,
+      "sha256": "5b21f4cd7b5980c9e385374efc1a6fb08c8a8f41509567f846d1525123fa7195"
+    },
+    {
+      "table": "renwuzhi_task_story_node",
+      "file": "tables/renwuzhi_task_story_node.json",
+      "source": "bin_table",
+      "row_count": 495,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 131741,
+      "sha256": "6991e33ffc54e157cccd99de27db64df670d2cc591a7fc26cf7666ca7113fa93"
+    }
+  ],
+  "failures": []
+}

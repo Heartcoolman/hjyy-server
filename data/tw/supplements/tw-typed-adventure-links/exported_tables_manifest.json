@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T00:29:35+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 3095,
+  "total_bytes": 245172,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "adventure_tasks",
+      "file": "tables/adventure_tasks.json",
+      "source": "pyc_static:tagged",
+      "row_count": 193,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33872,
+      "sha256": "b4fd776036c4c41f3e40cc5434ded70a3f482f7cf6dd3dfad907c12f179dbfbc"
+    },
+    {
+      "table": "adventure_reverse_tasks",
+      "file": "tables/adventure_reverse_tasks.json",
+      "source": "pyc_static:tagged",
+      "row_count": 2638,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 189664,
+      "sha256": "f2af391a5531f745ec4b7e21c2ef59c1bcf757154881d2b54c7e81b69d813e87"
+    },
+    {
+      "table": "adventure_finish",
+      "file": "tables/adventure_finish.json",
+      "source": "pyc_static:columns_index_table",
+      "row_count": 264,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 21636,
+      "sha256": "60432409db71196d28f0e45906b8d4088f635ff5e128517d8e1c91005086c866"
+    }
+  ],
+  "failures": []
+}

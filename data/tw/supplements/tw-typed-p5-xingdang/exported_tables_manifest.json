@@ -1,0 +1,97 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T22:19:26+0800",
+  "exported_count": 7,
+  "failed_count": 0,
+  "total_rows": 169,
+  "total_bytes": 68003,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "fuyuan_divine_npc",
+      "file": "tables/fuyuan_divine_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 467,
+      "sha256": "a18be2ea9802d94ae91e8c91516503050b76d24e5f2f44fa2a5a270dcac36a5b"
+    },
+    {
+      "table": "fuyuan_divine_price",
+      "file": "tables/fuyuan_divine_price.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 929,
+      "sha256": "8c2d021e33fb7742cae4e06dec54bd04d9d1f99ba77291c3b8301ff78b9721a0"
+    },
+    {
+      "table": "fuyuan_divine_settings",
+      "file": "tables/fuyuan_divine_settings.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 49213,
+      "sha256": "e7ea3f15db47210f16716079f46d86662c6743b2e25722f8e93d48d9c6630ec4"
+    },
+    {
+      "table": "fuyuan_draw_param",
+      "file": "tables/fuyuan_draw_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1233,
+      "sha256": "1fb65e32b2df03a273e98e8b3e17353ea6134ed3f8e15a8214cc4e136c257d21"
+    },
+    {
+      "table": "new_identity_select",
+      "file": "tables/new_identity_select.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3520,
+      "sha256": "408d06d5317964b2a5d4c12a9c6d24da496e03e016a823cb0e0cd723dccb4af5"
+    },
+    {
+      "table": "identity_new_choose",
+      "file": "tables/identity_new_choose.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2192,
+      "sha256": "ad93fb3f02733808e3e2ea124d699d802377fb38ccaa228941f918c67696d098"
+    },
+    {
+      "table": "spaces.s230018.npc",
+      "file": "tables/spaces.s230018.npc.json",
+      "source": "bin_table",
+      "row_count": 55,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10449,
+      "sha256": "6f72dd99aed42f9c864de3432868699f190c68ecc18c430f12c1d7138f973913"
+    }
+  ],
+  "failures": []
+}

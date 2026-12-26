@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"guild_force_follower_stuff_exp","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index33#82","row_count":1,"key_types":["int"],"columns":["id","menke_exp"],"sha256":"f76a2ca9a55e249d6674578baacab1f594e9a0c426381dd56417dc7808ddb9c3","rows":[{"key":336001,"key_type":"int","data":{"id":336001,"menke_exp":10}}]}

@@ -1,0 +1,85 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T19:18:35+0800",
+  "exported_count": 6,
+  "failed_count": 0,
+  "total_rows": 2033,
+  "total_bytes": 400567,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "stuff_mp_hp_food",
+      "file": "tables/stuff_mp_hp_food.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 656,
+      "sha256": "2c7def506a949f3cdfe3ae5da60a4272793ab911a93aa4755c04e5d3b772cdb9"
+    },
+    {
+      "table": "stuff_classify_config",
+      "file": "tables/stuff_classify_config.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2587,
+      "sha256": "7430692ff71eeefa10963e5e0d226296db4f26b1f16315615d6bc3416360318a"
+    },
+    {
+      "table": "stuff_classify_type",
+      "file": "tables/stuff_classify_type.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 615,
+      "sha256": "c8898407e58a3b4412c89bd977d97bd6d6f9eed9ac4077a24236f7d78f427c16"
+    },
+    {
+      "table": "stuff_classify_subtype",
+      "file": "tables/stuff_classify_subtype.json",
+      "source": "bin_table",
+      "row_count": 33,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2870,
+      "sha256": "84b09a9b93e687fd7a3ba6dbc82529cd715e513b1ab858242a216ac17ee7be0a"
+    },
+    {
+      "table": "stuff_subtype_name",
+      "file": "tables/stuff_subtype_name.json",
+      "source": "bin_table",
+      "row_count": 179,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15706,
+      "sha256": "8da2c42f5c336992ef36d99fe5d8adc0816d45057ca22ea8f66923941428b81b"
+    },
+    {
+      "table": "stuff_button_config",
+      "file": "tables/stuff_button_config.json",
+      "source": "bin_table",
+      "row_count": 1806,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 378133,
+      "sha256": "693402d11e2e1703bec5b5c0dc641a005f67be42b49bfc2edfcf6274cf08957e"
+    }
+  ],
+  "failures": []
+}

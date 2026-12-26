@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"sneak_enemies","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index24#84","row_count":1,"key_types":["int"],"columns":["sneak_id","enemy_no"],"sha256":"dc74bcbf3ab3dc0fd2ed4d6bff9d99c92b3c95fc1175d70487106ba11d0c16b9","rows":[{"key":81002,"key_type":"int","data":{"sneak_id":1,"enemy_no":81002}}]}

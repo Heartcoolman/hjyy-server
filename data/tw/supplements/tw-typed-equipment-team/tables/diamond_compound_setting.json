@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"diamond_compound_setting","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index146#142","row_count":1,"key_types":["int"],"columns":["special_stuff_no","id"],"sha256":"24b9b6dce9bf9b84cb78d5779482aa7671fedecdd594bc28b5c606b64f5b4461","rows":[{"key":1,"key_type":"int","data":{"special_stuff_no":301010,"id":1}}]}

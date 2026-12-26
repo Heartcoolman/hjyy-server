@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T16:19:28+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 14,
+  "total_bytes": 244852,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "main_task_chains",
+      "file": "tables/main_task_chains.json",
+      "source": "pyc_static:dict_data",
+      "row_count": 10,
+      "col_count": 0,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 221073,
+      "sha256": "029f9036c790e2308b5fd393f6779f2b6cc7fba99d493af0b5530cb74ae8ebef"
+    },
+    {
+      "table": "npc_task_blackboard",
+      "file": "tables/npc_task_blackboard.json",
+      "source": "pyc_static:tagged",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 542,
+      "sha256": "4be762c09f0586819785d3861bcd500e1e4e556bee93f346ea6f017ad839b8c7"
+    },
+    {
+      "table": "rewards_switch_index",
+      "file": "tables/rewards_switch_index.json",
+      "source": "pyc_static:module_vars",
+      "row_count": 1,
+      "col_count": 1,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 22839,
+      "sha256": "3ece4813f4a7c3d955931207bd690a76c62ea8d2ce44d54c1710bf92ed03a353"
+    },
+    {
+      "table": "world_common_new_status_state",
+      "file": "tables/world_common_new_status_state.json",
+      "source": "pyc_static:dict_table",
+      "row_count": 1,
+      "col_count": 0,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 398,
+      "sha256": "d8acdc111b007abf4ffcc047829d8d2be88017179bd04684a4f3aa7243c9dc8a"
+    }
+  ],
+  "failures": []
+}

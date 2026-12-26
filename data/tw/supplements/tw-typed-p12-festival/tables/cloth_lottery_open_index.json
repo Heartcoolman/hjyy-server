@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"cloth_lottery_open_index","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index189#78","row_count":1,"key_types":["int"],"columns":["data_index","id"],"sha256":"f4b51c5b27b16c32f991ae132fd69eccb120e3d0830857c19f35908cff229be8","rows":[{"key":1,"key_type":"int","data":{"data_index":7,"id":1}}]}

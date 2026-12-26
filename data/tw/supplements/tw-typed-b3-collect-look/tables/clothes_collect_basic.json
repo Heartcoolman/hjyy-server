@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"clothes_collect_basic","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index161#118","row_count":1,"key_types":["int"],"columns":["id","site_new"],"sha256":"a4b78634cc3a97e8cb37a2fb220d5d5c2faf04b5142e852bf9a8cc5d166944de","rows":[{"key":1,"key_type":"int","data":{"id":1,"site_new":{"$tuple":[0.2,0.08]}}}]}

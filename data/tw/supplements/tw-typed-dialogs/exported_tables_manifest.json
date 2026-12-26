@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T23:27:48+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 13494,
+  "total_bytes": 19319622,
+  "elapsed_sec": 0.8,
+  "exported": [
+    {
+      "table": "npc_navigate",
+      "file": "tables/npc_navigate.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 538,
+      "sha256": "de44ac52575fa7522a4384835f3d6d43eb78d78887362eab70c0ff4425d7a97a"
+    },
+    {
+      "table": "slide_task_dialogs",
+      "file": "tables/slide_task_dialogs.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15481,
+      "sha256": "ce6ec8ac4517d8575a6697bc4c67d13c29298fb911119c2a8348ceb6295a4d92"
+    },
+    {
+      "table": "pre_task_dialogs",
+      "file": "tables/pre_task_dialogs.json",
+      "source": "bin_table",
+      "row_count": 1462,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1028776,
+      "sha256": "7bfdc86f586edc912a5e64b9b2ddf4fb7b16d4f46aca9455d1c415a84bdafa8c"
+    },
+    {
+      "table": "finish_task_dialogs",
+      "file": "tables/finish_task_dialogs.json",
+      "source": "bin_table",
+      "row_count": 12004,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 18274827,
+      "sha256": "4c9f036283606598eb3dc8e8a756b99e2117e35c3b04318c2ff2fd71515168fe"
+    }
+  ],
+  "failures": []
+}

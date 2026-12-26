@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:27:28+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 1124,
+  "total_bytes": 87162,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "adventure_branch_tasks",
+      "file": "tables/adventure_branch_tasks.json",
+      "source": "pyc_static:tagged",
+      "row_count": 1109,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 77816,
+      "sha256": "e89896b37aef321bece9367d6c4946f547436a8f51437fba5ea0c6a170474373"
+    },
+    {
+      "table": "world_common_new_trigger_info",
+      "file": "tables/world_common_new_trigger_info.json",
+      "source": "pyc_static:tagged",
+      "row_count": 15,
+      "col_count": 0,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 9346,
+      "sha256": "3c17e7fe0d37b8d82ff9717e4bf1af6fe4e1f5cc3ed40261e7fcc48d96abf358"
+    }
+  ],
+  "failures": []
+}

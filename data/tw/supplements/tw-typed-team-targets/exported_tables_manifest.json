@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T03:03:58+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 137,
+  "total_bytes": 46648,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "team_task",
+      "file": "tables/team_task.json",
+      "source": "bin_table",
+      "row_count": 136,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 46282,
+      "sha256": "bb16eabe95b5e6400a9918963cb71db24bbf5b158508b3c66e10826240cc9d90"
+    },
+    {
+      "table": "team_target_require",
+      "file": "tables/team_target_require.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 366,
+      "sha256": "8910c18818b4be5fc346a52546caa45c401af43ee344f0f51c5d34bdab21999f"
+    }
+  ],
+  "failures": []
+}

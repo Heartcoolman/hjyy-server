@@ -1,0 +1,63 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T12:27:30+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 46,
+  "total_bytes": 19075,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "dummy_stat_spaces",
+      "file": "tables/dummy_stat_spaces.json",
+      "source": "pyc_static:tagged",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 438,
+      "sha256": "83612d2f25a57199bd3adb8c01f4dbe9c4f989e6810a7da41610b66cab14cb82"
+    },
+    {
+      "table": "fair_lunjian_diamond",
+      "file": "tables/fair_lunjian_diamond.json",
+      "source": "pyc_static:tagged",
+      "row_count": 18,
+      "col_count": 14,
+      "key_types": [
+        "int",
+        "tuple"
+      ],
+      "bytes": 10525,
+      "sha256": "dab4c5df4740165491e4781fe3156b441cca7ba02b38a59715e55adcda700bd3"
+    },
+    {
+      "table": "fair_lunjian_equip",
+      "file": "tables/fair_lunjian_equip.json",
+      "source": "pyc_static:tagged",
+      "row_count": 18,
+      "col_count": 14,
+      "key_types": [
+        "int",
+        "tuple"
+      ],
+      "bytes": 5473,
+      "sha256": "8b381b9430110ffc82aa316170dc313c7f29edd25d20f4ab43f933248ad98fac"
+    },
+    {
+      "table": "zhulu_buffs_value",
+      "file": "tables/zhulu_buffs_value.json",
+      "source": "pyc_static:tagged",
+      "row_count": 9,
+      "col_count": 4,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 2639,
+      "sha256": "700c417f335042e23083b27377cf0906a8caf7f354533c46067a1310776ecbb6"
+    }
+  ],
+  "failures": []
+}

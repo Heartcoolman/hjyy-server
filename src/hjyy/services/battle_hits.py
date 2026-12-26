@@ -1,0 +1,973 @@
+"""Verified TW skill cues and packed hits shared by avatars and monsters."""
+import asyncio
+from dataclasses import dataclass
+import math
+import random
+import time
+
+from hjyy.sync.schema import View
+from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
+from . import equip_repair, equipment
+from .battle_math import Hit, calculate, player_attrs
+from .battle_range import in_area, in_reach
+from .combat import (Cast, monster_manager, avatar_death, dismount, finish, valid_party, visible,
+                     visible_dead_ally)
+from .combat_effect import combat_effect
+from .qinggong import cancel_flight_locked
+from .tables import TableError, positive
+from .tw_contracts import sync_event
+
+
+def _attack(actor, point, yaw=None):
+    return [point['skill_id'], point['sid'], actor.entity.wire_id,
+            list(actor.body.position), actor.body.yaw if yaw is None else yaw, 0, 0, None]
+
+
+def _behit(actor, hit, skill):
+    # hit_server.py:43-150. An immune target may still show damage without
+    # running the hit animation. Packed hits trigger skill VFX even then.
+    flinch = not hit.heal
+    if actor.entity.kind == 'Monster':
+        innate = actor.body.point.innate
+        flinch &= not any(row.get('pt_hit') or row.get('pt_normal_hit') for row in innate)
+    flags = int(flinch) | (hit.blocked << 3) | (hit.heal << 5) | (hit.critical << 6)
+    if skill.get('atk_type') == 2:
+        flags |= 128
+    return [actor.entity.wire_id, list(actor.body.position), actor.body.yaw,
+            int(hit.blocked), hit.amount, 0, 0, flags]
+
+
+def _packed(actor, attack, victims, *, owner=True, observers=True):
+    # hit_server.py:652-722 expects an arbiter pair per target.
+    actor.sync(sync_event('BehitPacked'), [attack, [[entry, [0, []]] for entry in victims]],
+               owner=owner, observers=observers)
+
+
+def _apply(tw, effects, point, side, index, now, scene, battle, innate=(), *, source_guid=None):
+    for buff in point.get('buffs', ()) or ():
+        if not hasattr(buff, 'get'):
+            continue
+        no = buff.get('no')
+        if no is None:
+            continue
+        if buff.get('target') != side or buff.get('req'):
+            continue
+        target_num = buff.get('target_num')
+        if target_num is not None and index >= target_num:
+            continue
+        percent = buff.get('percent')
+        if percent is None:
+            percent = 10000
+        if random.randrange(10000) >= percent:
+            continue
+        level = buff.get('level')
+        if type(level) is not int or level <= 0:
+            level = 1
+        numbers = no if type(no) in (tuple, list) else (no,)
+        durations = buff.get('duration')
+        for slot, number in enumerate(numbers):
+            if not positive(number):
+                continue
+            if type(durations) in (tuple, list):
+                duration = durations[slot] if slot < len(durations) else None
+            else:
+                duration = durations
+            buffs.apply(effects, tw, number, now, scene, level=level,
+                        duration=duration, battle=battle, innate=innate, source_guid=source_guid,
+                        zongpai_no=point.get('_zongpai_no', -1))
+
+
+def _rate(value):
+    return value if (type(value) in (int, float) and not isinstance(value, bool)
+                     and value > 0) else 0
+
+
+def _skill_gp_damage(cast, point):
+    for row in (cast.growth, cast.row, point):
+        if hasattr(row, 'get'):
+            value = _rate(row.get('SKILL_GP_DAMAGE'))
+            if value:
+                return value
+    return 0
+
+
+def _apply_taunt(world, body, player, applied, now):
+    previous = body.effects
+    body.effects = applied
+    for no, effect in applied.items():
+        if (effect.row.get('target_change') == 1 and previous.get(no) != effect
+                and effect.duration > 0):
+            if not body.target:
+                body.last_step = now
+            body.taunt_by = player.actor.guid
+            body.taunt_until = effect.start + effect.duration
+    if getattr(body, 'taunt_by', None) is not None:
+        body.select_target(world, now)
+
+
+def _healing_hate(world, player, ally, skill, restored, now, source_guid):
+    if restored <= 0:
+        return
+    healer = player if source_guid is None else world.players.get(source_guid)
+    if not healer or healer.actor.body.spaceno != ally.actor.body.spaceno:
+        return
+    from . import p11_guild_bandit_pve
+    if hasattr(world, 'p11_team'):
+        world.p11_team.heal(healer, ally, restored, skill.get('id', 0))
+    p11_guild_bandit_pve.record_support(world, healer, heal=restored)
+    if 'skill_hate_para' not in skill:
+        return
+    for member in healer.view.members.values():
+        mob = member.actor
+        if mob.entity.kind != 'Monster':
+            continue
+        body = mob.body
+        if (ally.actor.guid not in body.hate and ally.actor.entity.wire_id != body.target):
+            continue
+        if (body.died is not None or body.retired or body.returning or body.resolving
+                or visible(world, healer, mob.entity.wire_id) is not mob
+                or visible(world, ally, mob.entity.wire_id) is not mob
+                or not body._eligible(ally)):
+            continue
+        before = body.target
+        body.provoke(healer.actor, skill, restored, now, world)
+        if before != body.target:
+            body.publish(mob)
+
+
+def _point(tw, cast, key):
+    # The client uses either the full string SID or an integer cue. Resolve
+    # once against the actual combo, never against a client-provided level.
+    # hit_consts.hit_point_key fixes the cue level at one regardless of
+    # skill_dmg level. Dream variants can explicitly name the base skill.
+    if type(key) is bytes and key.isascii():
+        key = key.decode('ascii')
+    for combo in (cast.row['id'], cast.row.get('skill_id')):
+        if not positive(combo):
+            continue
+        prefix = f'{combo}_1_'
+        lookup = prefix + str(key) if positive(key) else key
+        if type(lookup) is not str or not lookup.startswith(prefix):
+            continue
+        point = tw.rows['hit_points'].get(lookup)
+        branch = getattr(cast, 'zongpai_no', -1)
+        if branch > 0 and lookup[len(prefix):].isdigit() and len(lookup) <= len(prefix) + 12:
+            from . import p9_zongpai
+            alt = p9_zongpai.effect_row(tw, 'hit_points', lookup, branch)
+            if alt and alt.get('skill_id') == combo:
+                # Keep the original client cue key for packing and replay rejection.
+                cue = int(lookup[len(prefix):])
+                if lookup == prefix + str(cue) and (point or alt.get('hit_point') == cue):
+                    return dict(alt, sid=lookup, hit_point=cue, _zongpai_no=branch)
+        if (point and point.get('sid') == lookup and point.get('skill_id') == combo
+                and lookup == prefix + str(point['hit_point'])):
+            return point
+
+
+def _targets(world, player, cast, point, rows, selected):
+    if type(rows) is not list or type(selected) is not bytes:
+        return 'invalid_hit_target'
+    single = point.get('attack_range') == 1
+    if len(rows) > len(player.view.members) + 1 or single and len(rows) > 1:
+        return 'hit_target_count'
+    # skill_helper.py:547,656 sends the locked ID even when an area misses it.
+    # Never use selected or the reported transforms to aim or centre a hit.
+    area = (not single and point.get('area_type') in (2, 3, 4, 5)
+            and point.get('center_type', 1) in (1, 2))
+    center = player.actor.body.position
+    if area and point.get('center_type') == 2 and cast.target:
+        anchor = visible(world, player, cast.target)
+        if anchor is None and cast.row.get('target_type') == 3:
+            anchor = visible_dead_ally(world, player, cast.target)
+        if anchor is None or (cast.row.get('target_type') != 3
+                              and not in_reach(world.tw, player.actor, anchor, cast.row)):
+            return 'hit_anchor_unavailable'
+        center = anchor.body.position
+    seen, found = set(), []
+    for entry in rows:
+        if type(entry) is not list or not entry or type(entry[-1]) is not bytes:
+            return 'invalid_hit_entry'
+        eid = entry[-1]  # Disregard the status prefix reported by the client.
+        if not eid or eid in seen:
+            return 'invalid_hit_id'
+        seen.add(eid)
+        actor = visible(world, player, eid)
+        dead_target = False
+        if actor is None and cast.row.get('target_type') == 3:
+            actor = visible_dead_ally(world, player, eid)
+            dead_target = actor is not None
+        if actor is None:
+            return 'hit_target_not_visible'
+        if not valid_party(player, actor, cast.row):
+            return 'hit_target_party'
+        if actor.entity.kind == 'Monster' and actor.body.resolving:
+            return 'hit_target_busy'
+        if actor.entity.kind == 'Monster':
+            from . import p11_guild_bandit_pve
+            if not p11_guild_bandit_pve.can_hit(world, player, actor):
+                return 'hit_target_unavailable'
+        if not dead_target:
+            if area:
+                if (not in_area(world.tw, center, cast.yaw, point, actor)
+                        and not (point.get('ignore_region') == 1 and eid == cast.target
+                                 and in_reach(world.tw, player.actor, actor, cast.row))):
+                    continue
+            elif not in_reach(world.tw, player.actor, actor, cast.row):
+                return 'hit_out_of_reach'
+        found.append(actor)
+    if selected and selected not in seen and (not area or selected != cast.target):
+        return 'hit_target_mismatch'
+    if single and cast.target and found and cast.target not in seen:
+        return 'hit_target_mismatch'
+    if rows and not found:
+        return 'hit_outside_area'
+    return found
+
+
+def _revive_duration(point):
+    for buff in point.get('buffs') or ():
+        if hasattr(buff, 'get') and buff.get('no') == 11:
+            duration = _rate(buff.get('duration'))
+            if duration and math.isfinite(duration):
+                return float(duration)
+    return 3.0
+
+
+async def report(world, player, args, now):
+    from . import p11_battlefield as pvp
+    state = player.combat
+    context = pvp.cast_context(world, player, now)
+    tid, data, extra = args
+    cast = state.cast
+    if (not cast or cast.epoch != player.view.epoch
+            or state.dead or now > cast.expiry or context and not context.enabled
+            or buffs.has(context.effects if context else state.effects, 'fb_skill')
+            or not positive(tid) or tid != cast.tid + 1 or type(extra) is not dict
+            or type(data) is not list or len(data) != 6 or not positive(data[0])
+            or data[0] != cast.row['id']):
+        return 'unmatched_hit'
+    point = _point(world.tw, cast, data[1])
+    # HD skill_cues[(4102, 1003/1009)] emits 210101, unlike skill.hitpoint.
+    # skill_helper.py:565–573 preserves the original key even on a local fallback.
+    if (not point and cast.main == 4101 and cast.row['id'] == 4102
+            and cast.row.get('mode') == 'drop' and cast.row.get('start') == cast.main
+            and cast.row.get('school') == 4):
+        if type(data[4]) is not list or type(data[5]) is not bytes:
+            return 'invalid_hit_target'
+        matches = data[1] == b'4102_1_210101'
+        player.session.log('protocol', event='drop_landing_cue', skill=4102,
+                           matches_animation=matches, target_count=len(data[4]),
+                           empty_selection=not data[5])
+        if not matches or 210101 in cast.points:
+            return 'invalid_hit_point'
+        if data[4] or data[5]:
+            return 'missing_drop_hit_definition'
+        cast.points.add(210101)
+        return
+    if not point or point['hit_point'] in cast.points:
+        return 'invalid_hit_point'
+    targets = _targets(world, player, cast, point, data[4], data[5])
+    if isinstance(targets, str):
+        return targets
+    cast.points.add(point['hit_point'])
+    if context:
+        return pvp.resolve_hit(world, player, targets, cast, point, now)
+    if (cast.row.get('type') == 7 and cast.row.get('target_type') == 3
+            and any(target.entity.kind == 'Avatar' for target in targets)):
+        from .revive import revive_ally_locked
+        inv_sec = _revive_duration(point)
+        remaining, revived = [], False
+        for target in targets:
+            if target.entity.kind != 'Avatar':
+                remaining.append(target)
+                continue
+            owner = world.players.get(target.guid)
+            if owner is None or not owner.combat.dead:
+                remaining.append(target)
+                continue
+            if (buffs.has(owner.combat.effects, 'fb_revive')
+                    or buffs.has(owner.combat.effects, 'cannot_revive')):
+                continue
+            if owner is not player and not owner.lock.locked():
+                return 'unlocked_heal_target'
+            if await revive_ally_locked(world, player, owner, now, invincible_sec=inv_sec):
+                revived = True
+        targets = remaining
+        if revived and not targets:
+            return await _functional_hit(world, player, [], cast, point, now)
+    if cast.row.get('type') == 6:
+        if not targets:
+            return 'invalid_heal_target'
+        allies = []
+        for target in targets:
+            if target.entity.kind != 'Avatar':
+                return 'invalid_heal_target'
+            ally = world.players.get(target.guid)
+            if ally is None:
+                return 'invalid_heal_target'
+            if not ally.lock.locked():
+                return 'unlocked_heal_target'
+            allies.append(ally)
+        if not point.get('damage_pct'):
+            return await _functional_hit(world, player, targets, cast, point, now)
+        if cast.growth is None:
+            return 'invalid_hit_point'
+        return await _heal_many(world, player, allies, cast, point, now)
+    if not point.get('damage_pct'):
+        return await _functional_hit(world, player, targets, cast, point, now)
+    if not targets:
+        return
+    if any(target.entity.kind != 'Monster' for target in targets):
+        from . import lunjian_battle, p11_spar
+        duel = lunjian_battle if lunjian_battle.battle_for(world, player) else p11_spar
+        if duel.battle_for(world, player) is not None and any(t is not player.actor for t in targets):
+            opponent = world.players.get(targets[0].guid)
+            if (len(targets) != 1 or opponent is None or opponent.actor is not targets[0]
+                    or cast.growth is None or not duel.can_damage(world, player, opponent)):
+                return 'invalid_duel_target'
+            # No await between validating the two arena sessions and recording damage.
+            source, victim = player.actor, opponent.actor
+            hit = calculate(world.tw, 'player', buffs.adjust(player_attrs(source), state.effects),
+                            buffs.adjust(player_attrs(victim), opponent.combat.effects),
+                            cast.row, cast.growth, point, pvp=True)
+            detail = (dict(skill_id=cast.row['id'], critical=hit.critical, blocked=hit.blocked)
+                      if duel is p11_spar else {})
+            if hit.amount and duel.apply_damage(world, player, opponent, hit.amount, **detail) is None:
+                return 'invalid_duel_target'
+            attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
+            _packed(source, attack, [packet])
+            return
+        if (0 in (cast.row.get('target_party') or (0,))
+                and any(t.entity.kind == 'Avatar' and t is not player.actor for t in targets)):
+            return await _guild_hits(world, player, targets, cast, point, now)
+        return await _functional_hit(world, player, targets, cast, point, now)
+    if cast.growth is None:
+        return 'invalid_hit_point'
+    return await strike(world, player, targets, cast, point, now)
+
+
+async def _guild_hits(world, player, targets, cast, point, now):
+    """A confirmed attack in a declared war. The RPC locked owners in guid order.
+
+    SERVER_DRAFT_POLICY: use the same hit formula as local duels, ordinary
+    avatar death and revival, and count each confirmed kill at most once.
+    No client score is accepted. No unverified created-skill name is sent.
+    """
+    from uuid import uuid4
+    from . import p11_treasure_guild_war as wars
+    source, tw = player.actor, world.tw
+    if cast.growth is None or not targets:
+        return 'invalid_war_target'
+    peers = []
+    for actor in targets:
+        peer = world.players.get(actor.guid)
+        if (peer is None or peer.actor is not actor or not peer.lock.locked()
+                or not wars.war_pair(world, player, peer)
+                or not await wars.opposed(world, player, peer)):
+            return 'invalid_war_target'
+        peers.append(peer)
+    base = source.properties.snapshot_root('base', View.OWNER)
+    attack = _attack(source, point, cast.yaw)
+    for peer in peers:
+        state, actor = peer.combat, peer.actor
+        if not wars.war_pair(world, player, peer):
+            return 'invalid_war_target'
+        if _invincible(state.effects):
+            continue
+        hit = calculate(tw, 'player', buffs.adjust(player_attrs(source), player.combat.effects),
+                        buffs.adjust(player_attrs(actor), state.effects), cast.row, cast.growth, point, pvp=True)
+        damage = min(hit.amount, player_attrs(actor)['HP'])
+        if damage <= 0:
+            continue
+        fatal = damage == player_attrs(actor)['HP']
+        effects = buffs.active(state.effects, now, actor.body.spaceno, battle=not fatal, death=fatal)
+        if fatal:
+            await cancel_flight_locked(world, peer)
+            await dismount(world, peer)
+
+        def hurt(data, amount=damage):
+            data['attr']['HP'] -= amount
+            if not data['attr']['HP']:
+                data['base']['dead_client_info'] = dict(
+                    is_monster=0, killer_id=source.entity.wire_id, player_name=base['nickname'],
+                    killer_name=base['nickname'], hostnum=base['server_hostnum'])
+
+        key = 'guild_hit:' + uuid4().hex
+        try:
+            receipt = await state.commit(
+                world, peer, effects=effects, battle=not fatal, target=b'' if fatal else None,
+                manual=False if fatal else None, edit=hurt, operation=key,
+                extra_commit=wars.hit_guard(world, player, peer, key, fatal))
+        except wars.WarEnded:
+            return 'invalid_war_target'
+        world.p11_team.hit(player, actor, damage, cast.row['id'],
+                           critical=hit.critical, blocked=hit.blocked)
+        world.p11_team.taken(peer, source, damage, cast.row['id'])
+        packet = _behit(actor, hit, cast.row)
+        _packed(source, attack, [packet])
+        if fatal:
+            state.dead = True
+            state.fields.clear()
+            state.stop(peer, now)
+            actor.activity.finish(cancelled=True)
+            actor.stop_run(time.monotonic(), landing=True)
+            actor.sync(sync_event('Die'), avatar_death([attack, packet]))
+        await finish(world, peer, receipt)
+    await finish(world, player)
+
+
+async def _functional_hit(world, player, targets, cast, point, now):
+    state, source, tw = player.combat, player.actor, world.tw
+    scene = source.body.spaceno
+    effects = state.effects.copy()
+    _apply(tw, effects, point, 1, 0, now, scene, state.in_battle)
+    monster_updates, ally_updates = [], []
+    for index, target in enumerate(targets):
+        if target.entity.kind == 'Monster':
+            body = target.body
+            battle_rewards.participation(world, player, target)
+            applied = body.effects.copy()
+            _apply(tw, applied, point, 2, index, now, body.point.scene, True,
+                   body.point.innate)
+            if applied != body.effects:
+                monster_updates.append((target, applied))
+        elif target.entity.kind == 'Avatar':
+            owner = player if target is source else world.players.get(target.guid)
+            if owner is None:
+                continue
+            if owner is player:
+                _apply(tw, effects, point, 2, index, now, scene, state.in_battle)
+                _apply(tw, effects, point, 4, index, now, scene, state.in_battle)
+            else:
+                if not owner.lock.locked():
+                    return 'unlocked_heal_target'
+                applied = owner.combat.effects.copy()
+                _apply(tw, applied, point, 2, index, now,
+                       owner.actor.body.spaceno, True, source_guid=source.guid)
+                _apply(tw, applied, point, 4, index, now,
+                       owner.actor.body.spaceno, True, source_guid=source.guid)
+                if applied != owner.combat.effects:
+                    ally_updates.append((owner, applied))
+    receipt = await state.commit(world, player, effects=effects)
+    ally_receipts = []
+    for owner, applied in ally_updates:
+        ally_receipt = await owner.combat.commit(world, owner, effects=applied)
+        ally_receipts.append((owner, ally_receipt))
+    for target, applied in monster_updates:
+        body = target.body
+        if body.died is None and not body.resolving:
+            _apply_taunt(world, body, player, applied, now)
+            body.publish(target)
+    await finish(world, player, receipt)
+    for owner, ally_receipt in ally_receipts:
+        await finish(world, owner, ally_receipt)
+
+
+async def strike(world, player, targets, cast, point, now):
+    from . import p11_guild_bandit_pve
+    if any(not p11_guild_bandit_pve.can_hit(world, player, actor) for actor in targets):
+        return 'hit_target_unavailable'
+    # No second viewer may consume an incarnation during the owner's commit.
+    for actor in targets:
+        actor.body.resolving = True
+    # A disconnect must not let a second player kill an incarnation while
+    # SQLite has committed the first kill but its in-memory HP is still live.
+    pending = asyncio.create_task(_strike(world, player, targets, cast, point, now))
+    cancelled = False
+    try:
+        while not pending.done():
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                cancelled = True
+        result = pending.result()
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
+    finally:
+        for actor in targets:
+            actor.body.resolving = False
+
+
+async def _heal(world, player, ally, cast, point, now):
+    return await _heal_many(world, player, [ally], cast, point, now)
+
+
+async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None, source_guid=None):
+    if hate_skill is None:
+        hate_skill = cast.row
+    src, tw = player.actor, world.tw
+    scene = src.body.spaceno
+    state = player.combat
+    effects = state.effects.copy()
+    _apply(tw, effects, point, 1, 0, now, scene, state.in_battle)
+    attacker = buffs.adjust(player_attrs(src), effects, player_tw=tw)
+    prepared = []
+    for index, ally in enumerate(allies):
+        dst = ally.actor
+        victim = buffs.adjust(player_attrs(dst), ally.combat.effects, player_tw=tw)
+        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point)
+        if 6 in ally.combat.effects or buffs.has(ally.combat.effects, 'fb_skill_heal'):
+            hit = Hit(0, hit.critical, hit.blocked, True)
+        if ally is player:
+            applied = effects
+            _apply(tw, applied, point, 2, index, now, scene, state.in_battle)
+            _apply(tw, applied, point, 4, index, now, scene, state.in_battle)
+        else:
+            if not ally.lock.locked():
+                return 'unlocked_heal_target'
+            applied = ally.combat.effects.copy()
+            _apply(tw, applied, point, 2, index, now, dst.body.spaceno, True, source_guid=src.guid)
+            _apply(tw, applied, point, 4, index, now, dst.body.spaceno, True, source_guid=src.guid)
+        prepared.append((ally, hit, applied))
+
+    receipts = []
+    for ally, hit, applied in prepared:
+        if ally is player:
+            continue
+
+        before = player_attrs(ally.actor)['HP']
+
+        def heal(state, amount=hit.amount):
+            attr = state['attr']
+            attr['HP'] = min(attr['HP_MAX'], attr['HP'] + amount)
+
+        receipt = await ally.combat.commit(world, ally, effects=applied, edit=heal)
+        _healing_hate(world, player, ally, hate_skill, player_attrs(ally.actor)['HP'] - before,
+                      now, source_guid)
+        battle_rewards.assisted(world, player, ally)
+        receipts.append((ally, receipt))
+    self_hit = next((hit for ally, hit, _ in prepared if ally is player), None)
+
+    def heal_self(state):
+        if self_hit is not None:
+            attr = state['attr']
+            attr['HP'] = min(attr['HP_MAX'], attr['HP'] + self_hit.amount)
+
+    if self_hit is not None:
+        before = player_attrs(src)['HP']
+    caster = await player.combat.commit(
+        world, player, effects=effects, edit=heal_self if self_hit is not None else None)
+    if self_hit is not None:
+        _healing_hate(world, player, player, hate_skill, player_attrs(src)['HP'] - before,
+                      now, source_guid)
+        battle_rewards.assisted(world, player, player)
+    _packed(src, _attack(src, point, cast.yaw),
+            [_behit(ally.actor, hit, cast.row) for ally, hit, _ in prepared])
+    for ally, receipt in receipts:
+        await finish(world, ally, receipt)
+    await finish(world, player, caster)
+
+
+@dataclass(slots=True)
+class Strike:
+    target: object
+    hit: Hit
+    health: int
+    effects: dict
+    packet: list
+
+
+def _wearable(player):
+    """Whether combat wear has anything to act on, so bare hits add no write."""
+    props = player.actor.properties
+    return (props.has_root(equipment.WORN)
+            and any(item.get('durability', 0) > 0
+                    for _, item in equipment.iter_items(props.snapshot_root(equipment.WORN, View.OWNER))))
+
+
+async def _strike(world, player, targets, cast, point, now):
+    from . import p11_guild_bandit_pve
+    state, source, tw = player.combat, player.actor, world.tw
+    scene = source.body.spaceno
+    effects = state.effects.copy()
+    attrs = player_attrs(source)
+    strikes = []
+    for index, target in enumerate(targets):
+        body = target.body
+        attacker = buffs.against(tw, attrs, effects, body.point.template)
+        victim = buffs.adjust(body.attrs, body.effects)
+        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
+                        boss=body.point.template.get('base_type') == 'BOSS')
+        health = max(0, body.attrs['HP'] - hit.amount)
+        health = p11_guild_bandit_pve.limit_health(world, player, target, health)
+        gp_damage = _skill_gp_damage(cast, point)
+        if gp_damage:
+            gp = body.attrs.get('GP')
+            if type(gp) in (int, float) and not isinstance(gp, bool) and gp > 0:
+                body.attrs['GP'] = max(0, gp - gp_damage)
+        applied = body.effects.copy()
+        if health:
+            _apply(tw, applied, point, 2, index, now, scene, True, body.point.innate)
+        strikes.append(Strike(target, hit, health, applied, _behit(target, hit, cast.row)))
+    _apply(tw, effects, point, 1, 0, now, scene, True)
+    defeated = [s.target for s in strikes if not s.health]
+    reward, item = battle_rewards.evaluate(world, player, strikes)
+    if reward == 'reward_capacity':
+        player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
+        return reward
+    drops = kill_rewards.prepare(world, player, defeated)
+    if drops is not None and drops.full:
+        player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
+        return 'reward_capacity'
+    # buffs[3003_1].description grants 20% life steal on basic attacks.
+    drain = 0
+    if 3003 in effects and cast.row.get('auto_attack'):
+        drain = min(attrs['HP_MAX'] - attrs['HP'], sum(s.hit.amount for s in strikes) // 5)
+    battle = state.in_battle or any(s.health for s in strikes)
+    target = state.target
+    if any(m.entity.wire_id == target for m in defeated):
+        target = b''
+    candidates = [(m.template, m.body.point.task_id, m.body.point.scene)
+                  for m in defeated if story_monsters.can_credit(player, m, now)]
+    credited = []
+    wear = bool(strikes) and _wearable(player)    # a swing that hits nothing wears nothing
+
+    def award(data):
+        if wear:
+            equip_repair.apply_combat_wear(data, tw)
+        if drain:
+            data['attr']['HP'] += drain
+        # Record only actual progress. Chapter rewards come at hand-in.
+        for number, tid, scene_no in candidates:
+            if chapter.on_kill(data, tw, number, task_id=tid, scene=scene_no):
+                credited.append(number)
+        if reward == 'grant':
+            world.normal_items.grant(data, item, 1)
+        if drops is not None:
+            drops.apply(data)
+
+    operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
+    receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
+                                 edit=award if drain or defeated or wear else None,
+                                 operation=operation, extra_commit=drops.commit if drops else None)
+    if reward:
+        player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
+    attack = _attack(source, point, cast.yaw)
+    public = [s.packet for s in strikes if not s.target.body.point.task_id]
+    private = len(public) != len(strikes)
+    _packed(source, attack, [s.packet for s in strikes], observers=not private)
+    if private and public:
+        _packed(source, attack, public, owner=False)
+    combat_effect(source, 'hp', drain)
+    for strike in strikes:
+        actor = strike.target
+        body = actor.body
+        actual = max(0, body.attrs['HP'] - strike.health)
+        if actual and hasattr(world, 'p11_team'):
+            world.p11_team.hit(player, actor, actual, cast.row.get('id', 0),
+                               critical=strike.hit.critical, blocked=strike.hit.blocked)
+        body.attrs['HP'] = strike.health
+        if strike.health:
+            _apply_taunt(world, body, player, strike.effects, now)
+            body.provoke(source, cast.row, strike.hit.amount, now, world)
+        else:
+            body.died = now
+            body.target = b''
+            body.hate.clear()
+            body.taunt_by, body.taunt_until = None, 0.0
+            body.effects.clear()
+            actor.sync(sync_event('Die'), [attack, strike.packet])
+            player.session.log('protocol', event='monster_killed', monster=actor.template,
+                               placement=actor.placement, guid=actor.guid)
+        body.publish(actor)
+        await p11_guild_bandit_pve.record_hit(world, player, actor, actual)
+    await finish(world, player, receipt)
+    await kill_rewards.deliver(world, player, drops)
+    manager = monster_manager(world, player) if defeated else None
+    if manager is not None:
+        inst = manager.instance_for_player(player)
+        if inst is not None:
+            for actor in defeated:
+                if inst.monsters.get(actor.guid) is actor:
+                    manager.notify_monster_dead(inst, actor)
+    if credited:
+        await chapter.notify_kills_locked(world, player, credited)
+
+
+async def monster_strike(world, player, mob, now):
+    body = mob.body
+    body.resolving = True
+    try:
+        if boss_ai.instance_of(world, player, mob) is not None:
+            await boss_ai.boss_strike(world, player, mob, now)
+        else:
+            await _monster_strike(world, player, mob, now)
+    finally:
+        body.resolving = False
+
+
+def _invincible(effects):
+    if 2015 in effects:
+        return True
+    for effect in effects.values():
+        row = effect.row
+        if (row.get('pt_no_die') and (row.get('pt_attack') or row.get('pt_hit')
+                                      or row.get('pt_skill'))
+                or row.get('pt_attack') and row.get('pt_hit') and row.get('pt_skill')):
+            return True
+    return False
+
+
+def _extra_skill_dmg(effects, skill_id):
+    """Buffs such as 10016 raise damage taken from the skills they name."""
+    return sum(rate for effect in effects.values()
+               for number, rate in effect.row.get('extra_skill_dmg') or ()
+               if number == skill_id)
+
+
+async def _monster_strike(world, player, mob, now):
+    body = mob.body
+    skill, point, _, delay = body.point.attack
+
+    def announce():
+        body.next_attack, body.sequence = now + delay, body.sequence + 1
+        # combat_net_info.SyncSkillBeginInfo: no client arbiter owns a server hit.
+        mob.sync(sync_event('ServerSkill'), [body.sequence, skill['id'], body.yaw,
+                                             [player.actor.entity.wire_id], [], 0,
+                                             list(body.position)])
+
+    await monster_hit(world, player, mob, skill, point, now, announce=announce)
+
+
+async def monster_hit(world, player, mob, skill, point, now, *, index=0, announce=None):
+    """Resolve one server-owned monster cue on a locked, living player."""
+    from . import p11_dmj, p11_guild_bandit_pve
+    actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
+    damaging = bool(point.get('damage_pct'))
+    attacker = buffs.adjust(body.attrs, body.effects)
+    attrs = buffs.adjust(player_attrs(actor), state.effects, player_tw=tw)
+    scene = actor.body.spaceno
+    effects = buffs.active(state.effects, now, scene, battle=True, death=False)
+    invincible = _invincible(effects)
+    if invincible or not damaging:
+        hit = Hit(0, False, False, False)
+    else:
+        hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point,
+                        boss=body.point.template.get('base_type') == 'BOSS')
+        bonus = _extra_skill_dmg(effects, skill['id'])
+        if bonus:
+            hit = Hit(int(hit.amount * (1 + bonus)), hit.critical, hit.blocked, hit.heal)
+    buffs.init_shields(effects, attrs, state.shields, state.gp_shields, state.spent_gp)
+    remaining, _broken = buffs.absorb_damage(effects, state.shields, hit.amount, tw,
+                                             now, scene, battle=True)
+    gp_after = None
+    if not invincible and damaging:
+        raw_gp = _rate(skill.get('SKILL_GP_DAMAGE')) or _rate(point.get('SKILL_GP_DAMAGE'))
+        if raw_gp:
+            reduce = buffs.modifier(effects, 'REDUCE_GP_DAMAGE')
+            gp_damage = raw_gp * max(0.0, 1.0 - reduce)
+            for no in list(state.gp_shields):
+                if gp_damage <= 0:
+                    break
+                if no not in effects:
+                    del state.gp_shields[no]
+                    continue
+                value = state.gp_shields[no]
+                if value <= 0:
+                    continue
+                if gp_damage >= value:
+                    gp_damage -= value
+                    del state.gp_shields[no]
+                    state.spent_gp.add((no, effects[no].start))
+                else:
+                    state.gp_shields[no] = value - gp_damage
+                    gp_damage = 0.0
+            if gp_damage > 0:
+                before = attrs.get('GP', 0)
+                if type(before) in (int, float) and not isinstance(before, bool):
+                    gp_after = max(0, int(before - gp_damage))
+    hp = max(0, int(attrs['HP'] - remaining))
+    if not hp and 80001 in effects:
+        # 伽蓝《无恋无厌》: consume the lethal-save buff and remain at 20% HP.
+        saved_row = effects[80001].row
+        hp = max(1, attrs['HP_MAX'] // 5)
+        effects.pop(80001, None)
+        delay_s = saved_row.get('revive_delay')
+        if (type(delay_s) not in (int, float) or isinstance(delay_s, bool)
+                or delay_s <= 0):
+            delay_s = 1.5
+        buffs.apply(effects, tw, 11, now, scene, duration=float(delay_s), battle=True)
+        dead_buff = saved_row.get('dead_buff')
+        if positive(dead_buff) and f'{dead_buff}_1' in tw.rows.get('buffs', {}):
+            buffs.apply(effects, tw, dead_buff, now, scene, battle=True)
+    if not hp:
+        effects = buffs.active(effects, now, scene, battle=False, death=True)
+        buffs.prune_shields(effects, state.shields, state.gp_shields)
+        await cancel_flight_locked(world, player)
+        await dismount(world, player)
+    else:
+        _apply(tw, effects, point, 2, index, now, scene, True)
+        if remaining > 0:
+            p11_dmj.on_monster_hit(world, player, mob, effects, now)
+    wear = damaging and not invincible and _wearable(player)
+
+    def hurt(data):
+        if wear:
+            equip_repair.apply_combat_wear(data, tw, died=not hp)
+        data['attr']['HP'] = hp
+        if gp_after is not None:
+            data['attr']['GP'] = gp_after
+        if not hp:
+            data['base']['dead_client_info'] = dict(is_monster=1, killer=mob.template,
+                                                    killer_id=mob.entity.wire_id)
+            state.resolve_killer(tw, data['base'])
+
+    receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
+                                 target=None if hp else b'', manual=None if hp else False, edit=hurt)
+    actual = max(0, attrs['HP'] - hp)
+    if actual and hasattr(world, 'p11_team'):
+        world.p11_team.taken(player, mob, actual, skill.get('id', 0))
+    p11_guild_bandit_pve.record_support(world, player, bear=actual)
+    if announce:
+        announce()
+    attack, behit = _attack(mob, point), _behit(actor, hit, skill)
+    if damaging:
+        _packed(mob, attack, [behit])
+    if not hp:
+        state.dead = True
+        state.fields.clear()
+        state.stop(player, now)
+        stamp = time.monotonic()
+        actor.activity.finish(cancelled=True)
+        actor.stop_run(stamp, landing=True)
+        actor.sync(sync_event('Die'), avatar_death([attack, behit]), observers=not body.point.task_id)
+        if body.point.task_id:
+            actor.sync(sync_event('Die'), avatar_death(), owner=False)
+        player.session.log('protocol', event='avatar_died', monster=mob.template)
+    elif buffs.has(effects, 'fb_skill'):
+        state.stop(player, now)
+    await finish(world, player, receipt)
+
+
+def _hit_points(tw):
+    from .tw_data import generation_index
+    return generation_index(tw, 'battle.hit_points', None, lambda: _index_hits(tw))
+
+
+def _index_hits(tw):
+    index = {}
+    for key, point in tw.rows.get('hit_points', {}).items():
+        if not hasattr(point, 'get'):
+            continue
+        number = point.get('hit_point')
+        if type(number) is not int:
+            sid = point.get('sid')
+            text = (sid if isinstance(sid, str) else str(key)).rsplit('_', 1)[-1]
+            number = int(text) if text.isdigit() else None
+        if type(number) is int and number > 0:
+            index.setdefault(number, point)
+    return index
+
+
+def _buff_targets(world, player, cast, skill):
+    locked = player.combat.target
+    if type(locked) is bytes and locked:
+        target = visible(world, player, locked)
+        if (target is not None and target.entity.kind == 'Monster'
+                and target.body.died is None and not target.body.resolving
+                and in_reach(world.tw, player.actor, target, skill)):
+            return [target]
+    scene = player.actor.body.spaceno
+    actors = {}
+    candidates = getattr(world, 'candidates', None)
+    if candidates is not None:
+        try:
+            actors.update(candidates(scene, simulator=getattr(
+                player.session, 'is_simulator', False)))
+        except TypeError:
+            actors.update(candidates(scene))
+    else:
+        actors.update(getattr(world, 'monsters', {}) or {})
+    for guid, mob in getattr(player.view, 'private_monsters', {}).items():
+        if isinstance(mob, (bytes, str)):
+            continue
+        actors.setdefault(guid, mob)
+    origin = player.actor.body.position
+    choices = []
+    for guid, actor in actors.items():
+        if actor.entity.kind != 'Monster' or actor.body.died is not None:
+            continue
+        if actor.body.resolving:
+            continue
+        if visible(world, player, actor.entity.wire_id) is not actor:
+            continue
+        if not in_reach(world.tw, player.actor, actor, skill):
+            continue
+        choices.append((math.dist(origin, actor.body.position), guid, actor))
+    if not choices:
+        return []
+    choices.sort(key=lambda entry: (entry[0], entry[1]))
+    return [choices[0][2]]
+
+
+async def _buff_hit(world, player, hit_id, hit_lv, now, source_guid=None):
+    tw = world.tw
+    point = _hit_points(tw).get(hit_id)
+    if point is None:
+        return
+    skill_no = point.get('skill_id')
+    if type(skill_no) is not int or skill_no <= 0:
+        return
+    skill = tw.rows.get('skill', {}).get(f'{skill_no}_1')
+    if not skill:
+        return
+    main = skill.get('main_skill') or skill['id']
+    growths = tw.rows.get('skill_dmg', {})
+    growth = growths.get(f'{main}_{hit_lv}') or growths.get(f'{main}_1')
+    if growth is None:
+        return
+    cast = Cast(skill, growth, main, 0, player.view.epoch, b'', now + 1.0)
+    if skill.get('type') == 6:
+        await _heal_many(world, player, [player], cast, point, now, source_guid=source_guid)
+        return
+    targets = _buff_targets(world, player, cast, skill)
+    if targets:
+        await strike(world, player, targets, cast, point, now)
+
+
+async def tick_buff_hits(world, player, now):
+    state = player.combat
+    if state.dead:
+        return
+    scene = player.actor.body.spaceno
+    current = buffs.active(state.effects, now, scene, battle=True)
+    active = {}
+    for no, effect in current.items():
+        times = effect.row.get('hit_start_times')
+        hits = effect.row.get('add_hit_ids')
+        if not times or not hits:
+            continue
+        if type(times) not in (tuple, list):
+            times = (times,)
+        if type(hits) not in (tuple, list):
+            hits = (hits,)
+        active[(no, effect.start)] = (effect, times, hits)
+    for key in list(state.buff_hit_progress):
+        if key not in active:
+            del state.buff_hit_progress[key]
+    for key, (effect, times, hits) in active.items():
+        idx = state.buff_hit_progress.get(key, 0)
+        while idx < len(times):
+            start_time = times[idx]
+            if (type(start_time) not in (int, float) or isinstance(start_time, bool)
+                    or now - effect.start < start_time):
+                break
+            entry = hits[min(idx, len(hits) - 1)]
+            idx += 1
+            state.buff_hit_progress[key] = idx
+            if type(entry) in (tuple, list):
+                if not entry:
+                    continue
+                hit_id = entry[0]
+                hit_lv = entry[1] if len(entry) > 1 else 1
+            else:
+                hit_id, hit_lv = entry, 1
+            if type(hit_id) is not int or hit_id <= 0:
+                continue
+            if type(hit_lv) is not int or hit_lv <= 0:
+                hit_lv = 1
+            try:
+                await _buff_hit(world, player, hit_id, hit_lv, now, effect.source_guid)
+            except TableError:
+                continue

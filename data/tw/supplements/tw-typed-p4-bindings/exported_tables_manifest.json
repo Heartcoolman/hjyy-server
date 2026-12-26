@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:37+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 5851,
+  "total_bytes": 620576,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "bind_items",
+      "file": "tables/bind_items.json",
+      "source": "pyc_static:tagged",
+      "row_count": 5851,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 620576,
+      "sha256": "3d12303f2de4332f8f4592f777ad7f8ae6ca8f785fea89b03c124e87cd385f76"
+    }
+  ],
+  "failures": []
+}

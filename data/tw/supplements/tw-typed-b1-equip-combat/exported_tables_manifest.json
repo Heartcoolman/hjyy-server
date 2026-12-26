@@ -1,0 +1,445 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T19:43:44+0800",
+  "exported_count": 36,
+  "failed_count": 0,
+  "total_rows": 1175,
+  "total_bytes": 180466,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "equip_auto_level_up_config",
+      "file": "tables/equip_auto_level_up_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 355,
+      "sha256": "5aa811370fb0217a272de8cf69e6c8dbd9ef73ca2789a85bea34e949dd43dd4d"
+    },
+    {
+      "table": "equip_auto_level_up_data",
+      "file": "tables/equip_auto_level_up_data.json",
+      "source": "bin_table",
+      "row_count": 286,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 21715,
+      "sha256": "b7ed49660062c29c1083cf5f724d230c9bacd891c43b883e83c8c7e639b4a8bf"
+    },
+    {
+      "table": "equip_auto_level_up_stuff",
+      "file": "tables/equip_auto_level_up_stuff.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 538,
+      "sha256": "92c58ecf328ceb4672159927fff9452a7f625bae09b830efc2db84a762d56961"
+    },
+    {
+      "table": "equip_auto_level_up_upgrade_stuff",
+      "file": "tables/equip_auto_level_up_upgrade_stuff.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1548,
+      "sha256": "bc95f04baeea364956e521bcd361a5385bc076e0bed7c7f923cde7e517e609dd"
+    },
+    {
+      "table": "equip_error_stuff",
+      "file": "tables/equip_error_stuff.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 364,
+      "sha256": "c05548da2b243fcfcfe2964e4d44e847b9b0dc48e7e05a564c51aef77f5dd298"
+    },
+    {
+      "table": "equip_kezi",
+      "file": "tables/equip_kezi.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1603,
+      "sha256": "6af2cbec6c4f75bbfe612b3cc0cbb67c00c885660513da309ab969c4c7c4e4c0"
+    },
+    {
+      "table": "equip_rebuild",
+      "file": "tables/equip_rebuild.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 682,
+      "sha256": "6f7ee22ac9c7072ab2dfde3e153d7b11e8574298d4f9d95f1ba261a4fdaa9b2f"
+    },
+    {
+      "table": "equip_star_standard",
+      "file": "tables/equip_star_standard.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 664,
+      "sha256": "2f97bca850035999f2918fc6ed7b8a534764c485f705e89d5ddbd7eab0f8f85c"
+    },
+    {
+      "table": "equip_suit_table",
+      "file": "tables/equip_suit_table.json",
+      "source": "bin_table",
+      "row_count": 85,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8209,
+      "sha256": "e4b1c85aa0e7fc5f1b77f5695d58b44cb3f7eaf2c9b79331f5144414f1d6f63b"
+    },
+    {
+      "table": "equip_suits_info",
+      "file": "tables/equip_suits_info.json",
+      "source": "bin_table",
+      "row_count": 120,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 54458,
+      "sha256": "3cd3df01617cd210202bb931c1079dbf276fc6d9f7f909670c5dbc700fb457e8"
+    },
+    {
+      "table": "equip_wenyang",
+      "file": "tables/equip_wenyang.json",
+      "source": "bin_table",
+      "row_count": 32,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2615,
+      "sha256": "564393cc257ef13374c2cb0f28864b8d27596f7b57f0c1412c67376ecf116601"
+    },
+    {
+      "table": "school_level_type_to_diamond",
+      "file": "tables/school_level_type_to_diamond.json",
+      "source": "bin_table",
+      "row_count": 54,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 5219,
+      "sha256": "42d603c4bb330327594269ae89c0b027b2076432ab978b9dccaf340dae8fdac2"
+    },
+    {
+      "table": "dragon_diamond_icon_star",
+      "file": "tables/dragon_diamond_icon_star.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 729,
+      "sha256": "51e6b45a82b120ae1fdb4b4cc0936b4ef69a894fafa574d6d4fe21f319f958ec"
+    },
+    {
+      "table": "longshouyu_newsys_baozhuxilian",
+      "file": "tables/longshouyu_newsys_baozhuxilian.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1387,
+      "sha256": "0828393e1ea89afb908f6a625b47a9b62df1c545ba00bd8a1d358c986d54cb9d"
+    },
+    {
+      "table": "longshouyu_newsys_chaijie",
+      "file": "tables/longshouyu_newsys_chaijie.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 618,
+      "sha256": "d2d1e496308c6eeeddc21edf0e577c6e5ad2e48549737bcc9ee47b5d070c36c8"
+    },
+    {
+      "table": "longshouyu_newsys_cuiling",
+      "file": "tables/longshouyu_newsys_cuiling.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 840,
+      "sha256": "4cb19bf6a06472b49ed66beb5883a33935444ffe01283e6620e1ef29f13fd022"
+    },
+    {
+      "table": "shenbing_auto_sell_stuff_nos",
+      "file": "tables/shenbing_auto_sell_stuff_nos.json",
+      "source": "bin_table",
+      "row_count": 32,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3411,
+      "sha256": "068ba4d2cff7ef773faa89c4093dcac16179f52ba86697af550fd5a21db73aac"
+    },
+    {
+      "table": "zlz_passive_skill",
+      "file": "tables/zlz_passive_skill.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1232,
+      "sha256": "b6dfac571a677578566b75a97bed3fb730c5df1d46d96cf8c7fe54bb8367928b"
+    },
+    {
+      "table": "zlz_prob_up",
+      "file": "tables/zlz_prob_up.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 452,
+      "sha256": "c86ee5c12c295f0e849ddc26dba28babbc622d29f603795b4f79eafb762bf0b0"
+    },
+    {
+      "table": "auto_play_condition",
+      "file": "tables/auto_play_condition.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1084,
+      "sha256": "dcd5890a02b0af9b56e62315e0d6189e0f99bc8938c41e4c8f07b29842fa88f5"
+    },
+    {
+      "table": "boss_rage_buff",
+      "file": "tables/boss_rage_buff.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1050,
+      "sha256": "12b7bcb5085b9ea557b02f6ba099979031027602afe7536581c3577996a3b7b0"
+    },
+    {
+      "table": "boss_stage",
+      "file": "tables/boss_stage.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4064,
+      "sha256": "39ed72b69efa4aa5f99150c7eb6d3098260dcf3380adc16b7067de268303a9f4"
+    },
+    {
+      "table": "buff_index",
+      "file": "tables/buff_index.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 831,
+      "sha256": "09504be0e246293b891b1c49cfe45fe5a5149d1c902b61eafd34792ce72a5884"
+    },
+    {
+      "table": "buff_info",
+      "file": "tables/buff_info.json",
+      "source": "bin_table",
+      "row_count": 226,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 23791,
+      "sha256": "163821c6843fc5d0dfdde8ca33159d4893ee930358fcbfcabab10daf9849ae81"
+    },
+    {
+      "table": "buff_info_by_id",
+      "file": "tables/buff_info_by_id.json",
+      "source": "bin_table",
+      "row_count": 226,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 24543,
+      "sha256": "3b86dc0c9768a7b37cdf070241d33a68c076604166cb7468563b3324e516d439"
+    },
+    {
+      "table": "common_cost_buff",
+      "file": "tables/common_cost_buff.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1041,
+      "sha256": "380e20a28e5667b9f6d555a4a46a5740a6825b54b871b39d9b64aba05506ee39"
+    },
+    {
+      "table": "hit_params",
+      "file": "tables/hit_params.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 408,
+      "sha256": "6cf4a8a1f64d7718d6a56f25bc444c4ec175251f510dffa611e7c475d6c53b9d"
+    },
+    {
+      "table": "hit_status_trans",
+      "file": "tables/hit_status_trans.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2056,
+      "sha256": "e99a6cbac11f2e630241c2c5b1ac1e7ec1ce6c917b36c2d6db1e6e9aae00c805"
+    },
+    {
+      "table": "fuben_double_client",
+      "file": "tables/fuben_double_client.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 489,
+      "sha256": "7a115894381f5202a3c1af1776c7faa99ea6a7e29a5f10748a2d6e1d79c1fd07"
+    },
+    {
+      "table": "hook_enhance",
+      "file": "tables/hook_enhance.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3443,
+      "sha256": "90d3a28ba876056b2d91d1b47eaf7f458a13390591941edffbe67dc04260318a"
+    },
+    {
+      "table": "hook_param",
+      "file": "tables/hook_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 956,
+      "sha256": "30e0e08c201f23b8cdddd644054fd95506adc8ba5abafc772f78c10c6166e478"
+    },
+    {
+      "table": "inst_all_leave_config",
+      "file": "tables/inst_all_leave_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 398,
+      "sha256": "cb0a19073ab82ea1d581e6d25811c523500b2dd3adc12d5588541578a2902a2a"
+    },
+    {
+      "table": "wanfa_bfd_jlz",
+      "file": "tables/wanfa_bfd_jlz.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 34,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4686,
+      "sha256": "74cd5df6c72fb25474e4b71275a937b05fc9bc15ee6046f5bcca70e449173b3c"
+    },
+    {
+      "table": "wanfa_jqg_funv",
+      "file": "tables/wanfa_jqg_funv.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2182,
+      "sha256": "4bcffc777ea9ba894afa55d436dbe46bca772f8b1199133ca489004bf8d2e856"
+    },
+    {
+      "table": "wanfa_jqg_lqh",
+      "file": "tables/wanfa_jqg_lqh.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1512,
+      "sha256": "1765ad7f357a5f2b239671d7263a3c80d2229eb234344e277d2361bd9d850444"
+    },
+    {
+      "table": "wanfa_jqg_zwg",
+      "file": "tables/wanfa_jqg_zwg.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1293,
+      "sha256": "7abbe2c6292346385346f49f9a1abd6b273aa0d0eddb59abae4c50a9d585cbde"
+    }
+  ],
+  "failures": []
+}

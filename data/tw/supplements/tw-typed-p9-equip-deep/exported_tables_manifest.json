@@ -1,0 +1,337 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:49+0800",
+  "exported_count": 27,
+  "failed_count": 0,
+  "total_rows": 3732,
+  "total_bytes": 519309,
+  "elapsed_sec": 0.06,
+  "exported": [
+    {
+      "table": "equip_chuanshi_data",
+      "file": "tables/equip_chuanshi_data.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34603,
+      "sha256": "2d5fa50212578ab7ce7a30392914fc02fde33a7eb80b2f7487634f3f26386de8"
+    },
+    {
+      "table": "equip_cs_target_nos",
+      "file": "tables/equip_cs_target_nos.json",
+      "source": "bin_table",
+      "row_count": 2134,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 150406,
+      "sha256": "b25cdcf80f595d713c46d154caade136f78f72d452739a701454dfa006959c2b"
+    },
+    {
+      "table": "equip_fumo_slot",
+      "file": "tables/equip_fumo_slot.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6180,
+      "sha256": "9350a30e9966ea61f0f19ebcc60b609ca51dec53d197e9da5450dd508107906b"
+    },
+    {
+      "table": "equip_purify_config",
+      "file": "tables/equip_purify_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 403,
+      "sha256": "503eeeaaf04074f7ff842e88ad992c6b5c957cbfaedc66555c3acf22953c3829"
+    },
+    {
+      "table": "equip_purify_enhance_mode",
+      "file": "tables/equip_purify_enhance_mode.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9530,
+      "sha256": "4a4551ae6dd3b385d1ee2d872ff7fea73178371d247ed60fb0bfdc45bab916f3"
+    },
+    {
+      "table": "equip_purify_mode",
+      "file": "tables/equip_purify_mode.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8906,
+      "sha256": "9c91f98650bac5a7de1c63ddf8b5554f4601287b3f385bf92ba33f38a8f85cd3"
+    },
+    {
+      "table": "equip_refine_enhance_config",
+      "file": "tables/equip_refine_enhance_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 409,
+      "sha256": "51d656caa34235222490f74c59aa8bf2e86f7b28cd57cb9e3ca54eea5c007fc0"
+    },
+    {
+      "table": "equip_refine_enhance_data",
+      "file": "tables/equip_refine_enhance_data.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6590,
+      "sha256": "9a91361de75cc7f6c2cef600c0a1dee12e5e1a991df1ff507ac4a3f527ab7c2f"
+    },
+    {
+      "table": "equip_refine_enhance_level",
+      "file": "tables/equip_refine_enhance_level.json",
+      "source": "bin_table",
+      "row_count": 192,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15409,
+      "sha256": "bb4d929dbc43a99c4ab61311bbafd4e36331f4c4d76453ecfc87cde603139426"
+    },
+    {
+      "table": "equip_skill",
+      "file": "tables/equip_skill.json",
+      "source": "bin_table",
+      "row_count": 88,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 90357,
+      "sha256": "8a0fb0666f9751a531291a6ae5052c147c2ec270096ddf8eac9c11b728bab44f"
+    },
+    {
+      "table": "equip_skill_attr_add",
+      "file": "tables/equip_skill_attr_add.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 34832,
+      "sha256": "27b9d55e6a66ac1a202f7405e8e9291a67629fbd90f30dedbe21827e4938d388"
+    },
+    {
+      "table": "equip_skill_store",
+      "file": "tables/equip_skill_store.json",
+      "source": "bin_table",
+      "row_count": 106,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 17203,
+      "sha256": "ab9fc20c88ea1655379aedd1ce3e1fd88304a3741621c7ae1ec9d1ceff7a113f"
+    },
+    {
+      "table": "mingzhui_buff",
+      "file": "tables/mingzhui_buff.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 707,
+      "sha256": "f0993a53fb4baac5c71a0dfbe6bac8a1a41bfbc8729d2202f31439023c26dacb"
+    },
+    {
+      "table": "mingzhui_color",
+      "file": "tables/mingzhui_color.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3522,
+      "sha256": "a7fcdfb15c129e09141324ee967f67a709708bb8f61b082d84c99baedb59d26e"
+    },
+    {
+      "table": "mingzhui_compose_mapping",
+      "file": "tables/mingzhui_compose_mapping.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1497,
+      "sha256": "255f0fd25c02eb8104ec3058adeb5486702adb478f20e63835d92ca9f3ce7f7f"
+    },
+    {
+      "table": "mingzhui_context",
+      "file": "tables/mingzhui_context.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3125,
+      "sha256": "45e445341f2f3d6e16d373c5f140ba5e95bfca8e1c89a81a491ef76c17bf498e"
+    },
+    {
+      "table": "mingzhui_level_side_reverse",
+      "file": "tables/mingzhui_level_side_reverse.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1880,
+      "sha256": "8e2d20c9c24989b616e5f8590efb19b7508d8df442b079f332ae60c7b35603d2"
+    },
+    {
+      "table": "mingzhui_link",
+      "file": "tables/mingzhui_link.json",
+      "source": "bin_table",
+      "row_count": 729,
+      "col_count": 8,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 101635,
+      "sha256": "61eaa461323908c2451fbd28224288b5346554238c66d346729485c8f91a6b13"
+    },
+    {
+      "table": "mingzhui_link_buff_level",
+      "file": "tables/mingzhui_link_buff_level.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1287,
+      "sha256": "7814a1e1ec6ae5e93e93741075b920de707a02cb8876fd92c1162a1413fad3ea"
+    },
+    {
+      "table": "mingzhui_link_buff_misc",
+      "file": "tables/mingzhui_link_buff_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 386,
+      "sha256": "38f23531a79bfca83a503cbb7d68109e67ce9711f871d053c17e71fad05159b4"
+    },
+    {
+      "table": "mingzhui_link_skill_new",
+      "file": "tables/mingzhui_link_skill_new.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 672,
+      "sha256": "e69c563105f6117059bd098d66a7d544da44c15514f0c0f978dbf6cb61adba6c"
+    },
+    {
+      "table": "mingzhui_misc",
+      "file": "tables/mingzhui_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1012,
+      "sha256": "e660597aeac2a120a5b209ffff94357f7a80d0332bffd8bc410e09e2d3f0d9d2"
+    },
+    {
+      "table": "mingzhui_numeric",
+      "file": "tables/mingzhui_numeric.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 21,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 17203,
+      "sha256": "d75941816908b44d51f78aa6bacbd53984426f018f341ff5f5deb8938eb5f014"
+    },
+    {
+      "table": "mingzhui_side_switch_cost",
+      "file": "tables/mingzhui_side_switch_cost.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1136,
+      "sha256": "e5e4c455753d076e3a7a3c907ef420ae6be2097fd82a7f6580dc8b1c1b35ae33"
+    },
+    {
+      "table": "mingzhui_skill_context",
+      "file": "tables/mingzhui_skill_context.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1398,
+      "sha256": "f2811bbe6ca9f5064c2ab483d3cb36e64618b1a9bf2b04091a190e427ea82c81"
+    },
+    {
+      "table": "refine_fate_stuffs",
+      "file": "tables/refine_fate_stuffs.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 745,
+      "sha256": "6d3bf9fd221e7b804a17a4596e19a115a5abe1c225c199ab7b85fbdf5f9cd388"
+    },
+    {
+      "table": "school_teji_exchange",
+      "file": "tables/school_teji_exchange.json",
+      "source": "bin_table",
+      "row_count": 66,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 8276,
+      "sha256": "2e808674344a4eea1832935b6eebe200ddab22626e253c8253dec78dab8e3a83"
+    }
+  ],
+  "failures": []
+}

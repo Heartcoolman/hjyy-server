@@ -1,0 +1,421 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:52+0800",
+  "exported_count": 34,
+  "failed_count": 0,
+  "total_rows": 1038,
+  "total_bytes": 215910,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "dragon_diamond_base",
+      "file": "tables/dragon_diamond_base.json",
+      "source": "bin_table",
+      "row_count": 32,
+      "col_count": 20,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 7675,
+      "sha256": "bad3269614d9e6f55029a9ccf6e6e7e3a5bc3ba46770869c6ae3714b072a0901"
+    },
+    {
+      "table": "dragon_diamond_base_score",
+      "file": "tables/dragon_diamond_base_score.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 600,
+      "sha256": "a98eb493bb1278bff1c8373ed4a5316a27a4dc72fdcd171d13552223c7cb769d"
+    },
+    {
+      "table": "dragon_diamond_build_prop",
+      "file": "tables/dragon_diamond_build_prop.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1264,
+      "sha256": "0f61404e9decf0eadb1627267de57ce82ca22f10745773f428e31d18cdab8b08"
+    },
+    {
+      "table": "dragon_diamond_decompose",
+      "file": "tables/dragon_diamond_decompose.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 561,
+      "sha256": "767c5bd345bac1843e503c400639e24b30146377e361d0d1c60917c0360eba9d"
+    },
+    {
+      "table": "dragon_diamond_enhance",
+      "file": "tables/dragon_diamond_enhance.json",
+      "source": "bin_table",
+      "row_count": 32,
+      "col_count": 19,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 6761,
+      "sha256": "70c6aeaada2e5ee09674189fc79e711f39db93c3f0244f8715849bcc63987593"
+    },
+    {
+      "table": "dragon_diamond_enhance_cost",
+      "file": "tables/dragon_diamond_enhance_cost.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 22926,
+      "sha256": "6f128bb62ffedfcc1bd4c5593ca3b2ff901353031d80b69ebc2d33b1b5b8b92f"
+    },
+    {
+      "table": "dragon_diamond_enhance_score",
+      "file": "tables/dragon_diamond_enhance_score.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 20612,
+      "sha256": "5d6d1f43fd6d6685d1ce17802580c8f3c20252402d3a6d2ce442899c133f0ac9"
+    },
+    {
+      "table": "dragon_diamond_forge",
+      "file": "tables/dragon_diamond_forge.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2054,
+      "sha256": "03bb64141867b5d206491857f73fd35ac1c6434041e76b909c8ee76d384b6c3b"
+    },
+    {
+      "table": "dragon_diamond_forge_config",
+      "file": "tables/dragon_diamond_forge_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 392,
+      "sha256": "cf7bed3e0da328847db9f7d97de41d66a329c584a7022ed61516abe5516e124c"
+    },
+    {
+      "table": "dragon_diamond_misc",
+      "file": "tables/dragon_diamond_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1354,
+      "sha256": "c356a8d0e9df3cbd700e6fdafc35400ea4c51a83221fe9f1b267350527cfb2d0"
+    },
+    {
+      "table": "dragon_diamond_refine",
+      "file": "tables/dragon_diamond_refine.json",
+      "source": "bin_table",
+      "row_count": 72,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 17550,
+      "sha256": "54e64d974017ee5e3e28fd1f818b8fde931cac9394896d4a9d3df8e8098489e6"
+    },
+    {
+      "table": "dragon_diamond_refine_same_score",
+      "file": "tables/dragon_diamond_refine_same_score.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 935,
+      "sha256": "9c8c70bc44b599572f2d834fec62295e3fa46db180071db841b1e657c49c9bff"
+    },
+    {
+      "table": "dragon_diamond_same_limit",
+      "file": "tables/dragon_diamond_same_limit.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 675,
+      "sha256": "92ff066a630e4e1344137a3dff0d529873f0d903cf11dfd6d76fccb6b61faa65"
+    },
+    {
+      "table": "dragon_diamond_skill_prop",
+      "file": "tables/dragon_diamond_skill_prop.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22659,
+      "sha256": "4a38b9caa5f7688ac1d0caa4d2bd379bf10959c830a149cc4d793aea445293b4"
+    },
+    {
+      "table": "dragon_diamond_skill_up",
+      "file": "tables/dragon_diamond_skill_up.json",
+      "source": "bin_table",
+      "row_count": 248,
+      "col_count": 20,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 72060,
+      "sha256": "cb6d4bc868fcc9291d0c0730db8cb633e9b718a38cfcafaffad690b51f6e0d3e"
+    },
+    {
+      "table": "dragon_diamond_xilian_score",
+      "file": "tables/dragon_diamond_xilian_score.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 723,
+      "sha256": "32ef6383df3579737d6d455313d20ec9e5a0761a3d76aee49e05f6864d7b1a25"
+    },
+    {
+      "table": "dragon_diamond_xilian_sym",
+      "file": "tables/dragon_diamond_xilian_sym.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3277,
+      "sha256": "554dd4373aa531a452c71df885fabf11abd27c533c54a2dcbecfd0328ab2bdb7"
+    },
+    {
+      "table": "shenbing_forge_stuffs",
+      "file": "tables/shenbing_forge_stuffs.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2379,
+      "sha256": "21b90251b9eba060a928ed124ae017617407b34dbfba0b72f5fdab554f3c4a99"
+    },
+    {
+      "table": "shenbing_grow_config",
+      "file": "tables/shenbing_grow_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3828,
+      "sha256": "25cea79b7c61c1d3703f21bde3275384eada5fd1099966a28204a68ad9932d79"
+    },
+    {
+      "table": "shenbing_gua_weight",
+      "file": "tables/shenbing_gua_weight.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1146,
+      "sha256": "1b3cdf03c894aae3b5d22f4d9d2552ebbfea753652c98f52a3f1ef82f7eef1e8"
+    },
+    {
+      "table": "shenbing_hole_config",
+      "file": "tables/shenbing_hole_config.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1528,
+      "sha256": "0af60afa6299af2b53cc903817bb4d234d92f6e3cc086de86d12c7a17d49a283"
+    },
+    {
+      "table": "shenbing_hole_open_upgrade",
+      "file": "tables/shenbing_hole_open_upgrade.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2792,
+      "sha256": "9861ec392226376e958a04c4e7c97eace6d851c6987242f143ff01f1a61bcc45"
+    },
+    {
+      "table": "shenbing_idx_kind2no",
+      "file": "tables/shenbing_idx_kind2no.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1035,
+      "sha256": "85a06f06a2813b92267d0524c5522763efd9681b9b5f57f59e064127f3b75935"
+    },
+    {
+      "table": "shenbing_idx_level2no",
+      "file": "tables/shenbing_idx_level2no.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 784,
+      "sha256": "67cecb719b0164c55bd5ccd86ac1a2baed306cb62547cba885e2733f6709af68"
+    },
+    {
+      "table": "shenbing_lingqi_stuff",
+      "file": "tables/shenbing_lingqi_stuff.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 698,
+      "sha256": "3d356450241980f25da73b3c21cf63453e8a2af0f9b2d04c66157db1d6c11e14"
+    },
+    {
+      "table": "shenbing_misc",
+      "file": "tables/shenbing_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 926,
+      "sha256": "b491d17aea38017e68306aa8dd6df60562903d68ba5034e787b0265d493675b1"
+    },
+    {
+      "table": "shenbing_outlook_config",
+      "file": "tables/shenbing_outlook_config.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3317,
+      "sha256": "8fcb88dfc8cc8865ce2d896bbbab715078f941da35f0e5ce3c33981ffc710b07"
+    },
+    {
+      "table": "shenbing_prob_up",
+      "file": "tables/shenbing_prob_up.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 676,
+      "sha256": "f52b0210db150784e0341c9a57ae963557e3adf65c90274d3f5b28a9cb94a01b"
+    },
+    {
+      "table": "shenbing_shop_config",
+      "file": "tables/shenbing_shop_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1130,
+      "sha256": "2c185198b9c05df2d55791ed2c589a15822032eb9778da5d36e283e7282f8bb3"
+    },
+    {
+      "table": "shenbing_shop_items",
+      "file": "tables/shenbing_shop_items.json",
+      "source": "bin_table",
+      "row_count": 36,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7966,
+      "sha256": "ac34e671586ed062482c3572f0ac7d0afc330dfeb982d221b9cda37ef46e94d9"
+    },
+    {
+      "table": "shenbing_shop_kinds",
+      "file": "tables/shenbing_shop_kinds.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1847,
+      "sha256": "defaf55581fb73c5d3603b7a98ab3c2aa2cfd39350863728d4e3b82bfe340c21"
+    },
+    {
+      "table": "shenbing_shop_parent_types",
+      "file": "tables/shenbing_shop_parent_types.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 589,
+      "sha256": "8787f24c504fe10d8b42dd8a42e930335d1bfa568f1f6651da8d9df92b966d9a"
+    },
+    {
+      "table": "shenbing_stuff_cfg",
+      "file": "tables/shenbing_stuff_cfg.json",
+      "source": "bin_table",
+      "row_count": 32,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2649,
+      "sha256": "652b527c60d50923eaef61ad062db4808b338817418950897597ad64f40f8d84"
+    },
+    {
+      "table": "shenbing_tujian_config",
+      "file": "tables/shenbing_tujian_config.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 542,
+      "sha256": "dd274ffcdc65b24194426ee775ecbbae721baa6be5b2cbbc4b91c70b0842e37d"
+    }
+  ],
+  "failures": []
+}

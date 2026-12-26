@@ -1,0 +1,325 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T10:51:10+0800",
+  "exported_count": 26,
+  "failed_count": 0,
+  "total_rows": 12649,
+  "total_bytes": 9268620,
+  "elapsed_sec": 0.4,
+  "exported": [
+    {
+      "table": "zongmen_draw_card",
+      "file": "tables/zongmen_draw_card.json",
+      "source": "bin_table",
+      "row_count": 31,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 4312,
+      "sha256": "bee9b8ec09fe65508d935bbf4978adfa91a37a3b2e35c37f4f691561ac14a610"
+    },
+    {
+      "table": "zongmen_draw_card_accumulative_reward",
+      "file": "tables/zongmen_draw_card_accumulative_reward.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2932,
+      "sha256": "3efd6451c3e947d7a2c408a8a4301bca3c2f431e83468c41de8e3033f3c05352"
+    },
+    {
+      "table": "zongmen_draw_card_part",
+      "file": "tables/zongmen_draw_card_part.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1211,
+      "sha256": "3baac7cee6cbd9fd1d4736660f09d6c366cc2744471a86a9c137a3d729e9a6f8"
+    },
+    {
+      "table": "zongmen_draw_card_season",
+      "file": "tables/zongmen_draw_card_season.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1668,
+      "sha256": "2f301a3e84a35f8cbe2511706eb519fdb6cc918e07796f5a823d52c86e1c6791"
+    },
+    {
+      "table": "zongmen_draw_card_shengxing_stuff",
+      "file": "tables/zongmen_draw_card_shengxing_stuff.json",
+      "source": "bin_table",
+      "row_count": 42,
+      "col_count": 7,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 7354,
+      "sha256": "9fe77487e858bec2164fa5ef99b34e8474b71a9cbb2f0f08d87aa946da868efd"
+    },
+    {
+      "table": "zongmen_draw_card_stuff",
+      "file": "tables/zongmen_draw_card_stuff.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2230,
+      "sha256": "ad71e79e71b1dc0ed36498871e538a7366277fbda6b7ba69f313106ed9673282"
+    },
+    {
+      "table": "zongmen_draw_card_stuff_to_id",
+      "file": "tables/zongmen_draw_card_stuff_to_id.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 636,
+      "sha256": "52aa092b0e0462f0f1508e9416712877c6edd46c3d0f09409594a1282063e5c0"
+    },
+    {
+      "table": "zongmen_draw_card_time",
+      "file": "tables/zongmen_draw_card_time.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 744,
+      "sha256": "5d65761a06de092dd357b5bc63a9fce88b8a66526ee63ee4ecf6de433dc13190"
+    },
+    {
+      "table": "zongmen_draw_card_upstar",
+      "file": "tables/zongmen_draw_card_upstar.json",
+      "source": "bin_table",
+      "row_count": 948,
+      "col_count": 20,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 570628,
+      "sha256": "b469255997a7e85a9aa348393afecc4a373f3c9ea5a4e5514c6fefbbedbaee40"
+    },
+    {
+      "table": "zongmen_draw_limit_card",
+      "file": "tables/zongmen_draw_limit_card.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1009,
+      "sha256": "520c86709c856667cfb0759b63cb4981f4fd501dde1a3772a1574b187b130582"
+    },
+    {
+      "table": "zongmen_draw_limit_card_data",
+      "file": "tables/zongmen_draw_limit_card_data.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1648,
+      "sha256": "28ac3ab8484d7665a8cac7876744643a099ddf7a07bb0d90ec0d076dd475f8d3"
+    },
+    {
+      "table": "zongmen_draw_limit_card_index",
+      "file": "tables/zongmen_draw_limit_card_index.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 574,
+      "sha256": "0d47a14871656573f74e31501003b60ded0174cc279993651512a6e8c816daf0"
+    },
+    {
+      "table": "disciples",
+      "file": "tables/disciples.json",
+      "source": "bin_table",
+      "row_count": 6803,
+      "col_count": 68,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5141722,
+      "sha256": "0b4d1770751dd37b37ac679645860c9e87382265d90f407bc928d57de59fa502"
+    },
+    {
+      "table": "disciple_upgrade_exp",
+      "file": "tables/disciple_upgrade_exp.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5447,
+      "sha256": "0f38f7a9b0979387427cb974c181e4496c54aafb4c19b074ad5ad8a85af9f691"
+    },
+    {
+      "table": "disciple_xingji_attrs",
+      "file": "tables/disciple_xingji_attrs.json",
+      "source": "bin_table",
+      "row_count": 948,
+      "col_count": 21,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 419101,
+      "sha256": "b4d3875829c4c97838fa6dbd98848aaf0522e4b57ae48aaceb9c4b37b704e077"
+    },
+    {
+      "table": "disciple_xingji_passive_pool_to_id",
+      "file": "tables/disciple_xingji_passive_pool_to_id.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 607,
+      "sha256": "63d99bea669add01e1467e5590482ffc5b0f270614127684158bea5aeab0fdb0"
+    },
+    {
+      "table": "disciple_xingji_passive_skills",
+      "file": "tables/disciple_xingji_passive_skills.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2241,
+      "sha256": "7edb9752e1732f262e8e1925b50b58b0320bb3e4b82788ff70ecc6a361f9c982"
+    },
+    {
+      "table": "disciple_skill_cues",
+      "file": "tables/disciple_skill_cues.json",
+      "source": "bin_table",
+      "row_count": 1783,
+      "col_count": 47,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1551619,
+      "sha256": "11c7c80ebea85ab3b89d3340cab9a015cd630a17859aed88f2712e4b99800767"
+    },
+    {
+      "table": "disciple_skill_misc",
+      "file": "tables/disciple_skill_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 651,
+      "sha256": "464fec00dad05c0fa6cde3b41789fa1cff8d94b488e435ff235327cea7e5ec21"
+    },
+    {
+      "table": "disciple_skill_upgrade",
+      "file": "tables/disciple_skill_upgrade.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1249,
+      "sha256": "9603394bf0caf49b5b0e8fc0e870e1daa1bac741d56162e4af098108d2cf91e7"
+    },
+    {
+      "table": "disciple_skill_weight",
+      "file": "tables/disciple_skill_weight.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2909,
+      "sha256": "25c2147c129b28e3a514bce1eac771e955b031286fc5322439ab9faf36207981"
+    },
+    {
+      "table": "zongmen_card_passive",
+      "file": "tables/zongmen_card_passive.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1156,
+      "sha256": "6e7b62b9eb9ec8e068a9005ba6e5047a6eb3227c7ab6d5d997a6a3d28d5f2fcb"
+    },
+    {
+      "table": "zongmen_collect_numeric_factor",
+      "file": "tables/zongmen_collect_numeric_factor.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12879,
+      "sha256": "ef18ca36cb266cf308dfa618060c58b6a5a74fce1d74e28767e34123186d2bef"
+    },
+    {
+      "table": "zongmen_initiative_skills",
+      "file": "tables/zongmen_initiative_skills.json",
+      "source": "bin_table",
+      "row_count": 1783,
+      "col_count": 46,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1532085,
+      "sha256": "da10db64c22aef3923ae4ad3ecc62e4c75f75688414c1359b7e7535e5b570a9c"
+    },
+    {
+      "table": "zongmen_skills_rarity_select",
+      "file": "tables/zongmen_skills_rarity_select.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1059,
+      "sha256": "bfc515591dd3d7c24a48d3bd2fd4411ea5bfce549890cb7998e8a8e49c9a1261"
+    },
+    {
+      "table": "zongmen_skills_type_select",
+      "file": "tables/zongmen_skills_type_select.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 949,
+      "sha256": "4505481fab2cb9f1fecc22bf01a38d7d771c103045dfb11af9a2f900a3f5a4cb"
+    }
+  ],
+  "failures": []
+}

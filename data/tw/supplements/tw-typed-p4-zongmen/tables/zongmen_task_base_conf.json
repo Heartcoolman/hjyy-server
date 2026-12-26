@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"zongmen_task_base_conf","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index191#38","row_count":1,"key_types":["int"],"columns":["week_re","day_re","id"],"sha256":"ee408212bfd6c7dae36f358b8e671e82dd600d6ed03eebb427c8aea62423c4ec","rows":[{"key":1,"key_type":"int","data":{"week_re":2,"day_re":2,"id":1}}]}

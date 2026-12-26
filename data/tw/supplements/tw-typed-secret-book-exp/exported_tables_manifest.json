@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T12:45:45+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 5,
+  "total_bytes": 5187,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "secret_book_exp",
+      "file": "tables/secret_book_exp.json",
+      "source": "pyc_static:columns_index_table",
+      "row_count": 5,
+      "col_count": 50,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5187,
+      "sha256": "c907f6749664474c293e53422fc667acd76cc5eee26efbc0017715c72b24db1e"
+    }
+  ],
+  "failures": []
+}

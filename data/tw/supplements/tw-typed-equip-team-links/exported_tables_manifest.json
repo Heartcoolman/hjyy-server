@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T03:11:37+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 848,
+  "total_bytes": 557897,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "refine_hudong",
+      "file": "tables/refine_hudong.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 34,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3227,
+      "sha256": "1cdb08c6d85fb81a42700819fbe31024940e873a4a8ea63e78839bf0577eaf6d"
+    },
+    {
+      "table": "jewel_type_level",
+      "file": "tables/jewel_type_level.json",
+      "source": "bin_table",
+      "row_count": 298,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 21452,
+      "sha256": "df255a488c178a3137faa99bb273e27916340abcf4679f702b520beaaa047573"
+    },
+    {
+      "table": "play_index",
+      "file": "tables/play_index.json",
+      "source": "bin_table",
+      "row_count": 549,
+      "col_count": 121,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 533218,
+      "sha256": "f6c8903887d34842c16b13f4a62d21a5e5d4682a6d570446b99556c191cd835f"
+    }
+  ],
+  "failures": []
+}

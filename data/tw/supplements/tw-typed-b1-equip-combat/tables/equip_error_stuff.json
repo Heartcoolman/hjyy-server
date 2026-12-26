@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"equip_error_stuff","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index126#0","row_count":1,"key_types":["int"],"columns":["equip_group","id"],"sha256":"c05548da2b243fcfcfe2964e4d44e847b9b0dc48e7e05a564c51aef77f5dd298","rows":[{"key":1,"key_type":"int","data":{"equip_group":{"$tuple":[1023251,1015232]},"id":1}}]}

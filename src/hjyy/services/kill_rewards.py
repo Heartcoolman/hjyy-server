@@ -1,0 +1,352 @@
+"""TW 63.1.1.79 open-world monster kill rewards. server-only draft.
+
+Archive evidence
+- dungeon_editor_npc_fields[27] related_drop_num is the reward row number and
+  [26] drop_ascription is 6 (the killer) or 3 (everyone currently fighting).
+- hexm/common/reward_pack/reward_pack.py: [min, max] is uniform, fixed stuff is
+  (item, min, max), each random pool yields one weighted entry (item 0 = none),
+  extra_reward_list is gated by reward_level_limit.
+- reward_no_group[reward].group_no -> reward_group_limit[group].limit. The
+  client refusal rpc_drop_ascription_reward_limit shows ERR_DROP_ASCRIPTION_LIMIT
+  (102046, 挑战获得奖励已达当日上限).
+
+Inference
+- The limit window is one game day (05:00 boundary).
+
+SERVER_DRAFT_POLICY (config/draft_rewards.json, never an official formula)
+- A resident open-world 小怪/精英怪 without related_drop_num pays the killer
+  level * exp_per_level and level * gold_per_level, daily_limit kills a day.
+
+Gaps
+- reward_exp/reward_gold curves (exp_id, gold_id) are not in the archive.
+- Other reward fields are not paid. TW text_msg[113001] and [109005] describe
+  ordinary award overflow. Each fighter fills their own temporary bag before
+  mailing the remainder. Carry limits and the unique secret keep their checks.
+- The server has no natural or weather spawner: only archive placements that
+  are spawned into world.monsters can pay. The 72002 reservation (s5 10035) has
+  no refresh_time, so the console loader refuses it.
+"""
+import asyncio
+from copy import deepcopy
+from dataclasses import dataclass, field
+import time
+
+from hjyy.sync import daily
+from hjyy.sync.live import FieldError
+from hjyy.sync.schema import View
+from . import day_play, draft_policy, level_cap, mail, p10_inventory
+from .movement import movement_delivery
+from .tables import TableError, positive
+
+ROOT = 'drop_ascrip_data'
+OWNER_KILLER, OWNER_ALL = 6, 3
+# drop_ascrip_data.num_map keys. The dungeon rules key by monster number, so
+# reward groups (from 1) and the draft counter (0) sit above any monster.
+# The matching negative key holds the game day of the count.
+COUNTERS = 1_000_000_000
+DRAFT_COUNTER = COUNTERS
+ORDINARY = ('小怪', '精英怪', '精英')
+_CURVES = ('exp_id', 'gold_id', 'silver_id', 'yueli_id')
+_PAID = frozenset(('exp', 'gold', 'silver', 'fixed_stuff', 'random_stuff_list',
+                   'extra_reward_list', 'reward_level_limit', 'sub_reward_list'))
+_META = frozenset(('id', 'skip', 'is_random', 'source_no'))
+# Denormalized copies of the two level lists, and broadcast settings.
+_COPIES = ('extra_reward_list_', 'reward_level_limit_', 'paomadeng_')
+
+
+@dataclass(slots=True)
+class Drop:
+    exp: int = 0
+    gold: int = 0
+    silver: int = 0
+    items: dict = field(default_factory=dict)
+
+
+def roll(tw, reward_id, level, rng, drop, gaps, depth=0):
+    """Add one rewards row to `drop`. Unpaid columns are named in `gaps`."""
+    row = tw.get('rewards', reward_id)
+    if depth > 3:
+        raise TableError('rewards', reward_id, reason='unsupported_reward')
+    for name in row:
+        if name in _CURVES:
+            gaps.add(f'reward_curve_missing.{name}')
+        elif name not in _PAID and name not in _META and not name.startswith(_COPIES):
+            gaps.add(f'unsupported_reward_field.{name}')
+
+    def add(number, count):
+        if number and count:
+            drop.items[number] = drop.items.get(number, 0) + count
+
+    for name in ('exp', 'gold', 'silver'):
+        if name in row:
+            setattr(drop, name, getattr(drop, name) + rng.randint(*row[name]))
+    for number, low, high in row.get('fixed_stuff', ()):
+        add(number, rng.randint(low, high))
+    for pool in row.get('random_stuff_list', ()):
+        number, count, _ = rng.choices(pool, weights=[entry[2] for entry in pool])[0]
+        add(number, count)
+    extras, limits = row.get('extra_reward_list', ()), row.get('reward_level_limit', ())
+    if len(extras) != len(limits):
+        raise TableError('rewards', reward_id, reason='unsupported_reward')
+    for (low, high), numbers in zip(limits, extras):
+        if low <= level <= high:
+            for number in numbers:
+                roll(tw, number, level, rng, drop, gaps, depth + 1)
+    for group in row.get('sub_reward_list', ()):
+        chosen = rng.choices(group, weights=[entry[1] for entry in group])[0][0]
+        if chosen:
+            roll(tw, chosen, level, rng, drop, gaps, depth + 1)
+
+
+def daily_group(tw, reward_id):
+    """(group number, daily limit) of one reward row, or None when unlimited."""
+    for name in ('reward_no_group', 'reward_group_limit'):
+        if name not in tw.rows:
+            raise TableError(name, reason='missing_table')
+    link = tw.rows['reward_no_group'].get(reward_id)
+    if link is None:
+        return None
+    number = link['group_no']
+    row = tw.get('reward_group_limit', number)
+    if (set(row) - {'id', 'reward', 'limit', 'limit_info'} or reward_id not in row['reward']
+            or not positive(row.get('limit'))):
+        raise TableError('reward_group_limit', number, reason='unsupported_limit')
+    return number, row['limit']
+
+
+def _source(world, actor):
+    """Reward row numbers, () for the draft rule, or None: this monster never pays."""
+    body = getattr(actor, 'body', None)
+    point = getattr(body, 'point', None)
+    monsters = getattr(world, 'monsters', None)
+    # Only the public incarnation: task copies and instance pools live elsewhere.
+    if (not monsters or point is None or point.task_id
+            or monsters.get(getattr(point, 'key', None)) is not actor
+            or world.tw.rows.get('scene_info', {}).get(point.scene, {}).get('space_type') != 0):
+        return None
+    row = point.template
+    if row.get('related_drop_num'):
+        return tuple(row['related_drop_num'])
+    if (not draft_policy.load()['monster_kill']['enabled'] or not point.watch
+            or row.get('base_type') not in ORDINARY or row.get('guishuquan') not in (None, '野怪')):
+        return None
+    return ()
+
+
+def _used(data, counter, day):
+    counts = data[ROOT]['num_map']
+    return counts.get(counter, 0) if counts.get(-counter, 0) == day else 0
+
+
+@dataclass(slots=True)
+class Award:
+    monster: int                # monsters row number
+    counter: int | None
+    limit: int
+    drop: Drop
+
+
+class Plan:
+    """What one character gets for the monsters of one strike."""
+
+    def __init__(self, world, player, operation):
+        self.tw = world.tw
+        self.cap = level_cap.realm_cap(world.tw, world.app.config)
+        self.bound = daily.supports_bound_items(player.actor.properties.schema)
+        now = int(time.time())
+        self.day = day_play.game_day(world.tw, now).toordinal()
+        self.awards = []
+        self.others = []            # (participant, monster actors)
+        self.operation = operation
+        self.overflow = None
+        if self.bound and player.actor.properties.has_root(p10_inventory.TEMP):
+            self.overflow = p10_inventory.Overflow(world, player.session.char.id, 'kill.' + operation, now)
+        self.limited = False
+        self.full = False
+
+    def _grant(self, data, award):
+        if award.counter is not None:
+            counts = data[ROOT]['num_map']
+            counts[award.counter] = _used(data, award.counter, self.day) + 1
+            counts[-award.counter] = self.day
+        drop, base = award.drop, data['base']
+        if drop.exp:
+            level_cap.grant_exp_capped(self.tw, base, drop.exp, self.cap)
+        for currency, amount in (('gold', drop.gold), ('silver', drop.silver)):
+            if amount:
+                base[currency] = base.get(currency, 0) + amount
+        if drop.items and self.overflow is not None:
+            self.overflow.apply(data, {'stuffs': drop.items})
+        elif drop.items:
+            day_play.grant(data, self.tw, drop.items, bound=self.bound)
+
+    def apply(self, data):
+        """Inside the character transaction, after the same steps passed preview."""
+        # A preview can produce attachments. Never commit a letter until the
+        # real bag mutation sees the final contents of the character draft.
+        if self.overflow is not None:
+            self.overflow.records.clear()
+        for award in self.awards:
+            self._grant(data, award)
+
+    def commit(self, db, entity, saved):
+        if self.overflow is not None:
+            self.overflow.commit(db, entity, saved)
+
+
+def _rolled(world, player, actor, reward_id, level):
+    """One roll per character, reward and incarnation: a refused kill keeps it."""
+    key = player.actor.guid, reward_id
+    cache = actor.body.drops
+    if key not in cache:
+        drop, gaps = Drop(), set()
+        roll(world.tw, reward_id, level, day_play.RANDOM, drop, gaps)
+        for reason in sorted(gaps):
+            world.app.gaps.record('kill_reward', f'rewards.{reward_id}', reason,
+                                  session=player.session)
+        cache[key] = drop
+    return cache[key]
+
+
+def _candidates(world, player, actor, numbers, level):
+    if numbers:
+        for reward_id in numbers:
+            group = daily_group(world.tw, reward_id)
+            yield Award(actor.template, COUNTERS + group[0] if group else None,
+                        group[1] if group else 0,
+                        _rolled(world, player, actor, reward_id, level))
+        return
+    rule = draft_policy.load()['monster_kill']
+    mob_level = actor.body.attrs['level']
+    yield Award(actor.template, DRAFT_COUNTER, rule['daily_limit'],
+                Drop(exp=mob_level * rule['exp_per_level'],
+                     gold=mob_level * rule['gold_per_level']))
+
+
+def _plan(world, player, kills, operation):
+    """Preview `kills` [(monster actor, reward numbers)] on a detached copy."""
+    plan = Plan(world, player, operation)
+    trial = player.actor.properties.snapshot(View.STORE)
+    level = player.actor.body.level
+    for actor, numbers in kills:
+        try:
+            for award in _candidates(world, player, actor, numbers, level):
+                if award.counter is not None and _used(trial, award.counter, plan.day) >= award.limit:
+                    plan.limited = True
+                    continue
+                attempt = deepcopy(trial)
+                try:
+                    plan._grant(attempt, award)
+                except FieldError as exc:
+                    if exc.reason not in ('bag_full', 'over_limit'):
+                        raise
+                    plan.full = True
+                    return plan
+                trial = attempt
+                plan.awards.append(award)
+        except (TableError, FieldError, day_play.Unsupported, mail.MailError) as exc:
+            world.app.gaps.record('kill_reward', f'monsters.{actor.template}',
+                                  getattr(exc, 'reason', None) or str(exc),
+                                  session=player.session)
+    return plan
+
+
+def _participants(world, player, actor):
+    """Others who added aggro and are still alive in the monster's scene."""
+    body = actor.body
+    return [other for guid, hate in body.hate.items() if hate > 0
+            and (other := world.players.get(guid)) is not None and other is not player
+            and other.actor.body.spaceno == body.point.scene and not other.combat.dead]
+
+
+def prepare(world, player, defeated):
+    """The killer's plan for the monsters this strike defeats, else None.
+
+    Call before the monsters' aggro tables are cleared. `plan.full` means the
+    strike must be refused.
+    """
+    kills, shared = [], {}
+    for actor in defeated:
+        numbers = _source(world, actor)
+        if numbers is None or not player.actor.properties.has_root(ROOT):
+            continue
+        if numbers:
+            owner = actor.body.point.template.get('drop_ascription')
+            if owner not in (OWNER_KILLER, OWNER_ALL):
+                world.app.gaps.record('kill_reward', f'monsters.{actor.template}',
+                                      'unsupported_drop_ascription', session=player.session)
+                continue
+            if owner == OWNER_ALL:
+                for other in _participants(world, player, actor):
+                    shared.setdefault(other.actor.guid, (other, []))[1].append((actor, numbers))
+        kills.append((actor, numbers))
+    if not kills:
+        return None
+    operation = ':'.join(sorted(actor.entity.wire_id.hex() for actor, _ in kills))
+    plan = _plan(world, player, kills, operation)
+    plan.others = list(shared.values())
+    return plan
+
+
+def _log(player, plan):
+    for award in plan.awards:
+        drop = award.drop
+        player.session.log('protocol', event='kill_reward', monster=award.monster, exp=drop.exp,
+                           gold=drop.gold, silver=drop.silver, items=dict(drop.items))
+
+
+async def _announce(player, plan):
+    messages = plan.overflow.messages() if plan.overflow else []
+    if plan.limited:
+        messages.append(('rpc_drop_ascription_reward_limit',))
+    if messages and not player.pending:
+        async with movement_delivery(player.session):
+            for message in messages:
+                await player.session.reply(*message)
+
+
+async def _share(world, player, kills, operation):
+    """Another fighter's own transaction. The killer's lock is never held here."""
+    try:
+        async with player.lock:
+            if (world.players.get(player.actor.guid) is not player
+                    or player.session.state != 'IN_GAME'):
+                return
+            plan = _plan(world, player, kills, operation)
+            if plan.full:
+                player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
+                return
+            if plan.awards:
+                def change(state):
+                    plan.apply(state)
+                    return b'kill_share'
+
+                receipt = await world.change_locked(player, 'kill_share:' + operation, change,
+                                                    extra_commit=plan.commit)
+                if not player.pending:
+                    async with movement_delivery(player.session):
+                        await world.flush_owner(player)
+                await world.app.db.delivered(receipt)
+                _log(player, plan)
+            await _announce(player, plan)
+    except Exception as exc:
+        world.app.gaps.error(exc, player.session)
+
+
+async def deliver(world, player, plan):
+    """After the killer's commit: tell the killer and pay the other fighters."""
+    if plan is None:
+        return
+    _log(player, plan)
+    for other, kills in plan.others:
+        task = asyncio.create_task(_share(world, other, kills, plan.operation),
+                                   name=f'kill-share-{other.actor.guid}')
+        world.reward_tasks.add(task)
+        task.add_done_callback(world.reward_tasks.discard)
+    await _announce(player, plan)
+
+
+async def drain(world):
+    """Wait for pending participant rewards (shutdown and tests)."""
+    while world.reward_tasks:
+        await asyncio.gather(*list(world.reward_tasks), return_exceptions=True)

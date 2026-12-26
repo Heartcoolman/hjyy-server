@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"npc_collision_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index35#2","row_count":1,"key_types":["int"],"columns":["duration","text_duration","no"],"sha256":"a9b78788f21e2a57a7f0cecebaecf1fdfa677fa742f47735831f5a11a56f7309","rows":[{"key":1,"key_type":"int","data":{"duration":2.0,"text_duration":4.0,"no":1}}]}

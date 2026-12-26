@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"identity_attr_base","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index113#102","row_count":1,"key_types":["int"],"columns":["yueli_fee","fee","id","exp"],"sha256":"189cd4aeea89412cd385e498d8655f46e697f901a454bfc9169ac370a8808f42","rows":[{"key":1,"key_type":"int","data":{"yueli_fee":5,"fee":3000,"id":1,"exp":1}}]}

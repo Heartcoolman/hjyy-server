@@ -1,0 +1,637 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T16:19:27+0800",
+  "exported_count": 52,
+  "failed_count": 0,
+  "total_rows": 19259,
+  "total_bytes": 2681091,
+  "elapsed_sec": 0.13,
+  "exported": [
+    {
+      "table": "bigjianghu_trigger_invert",
+      "file": "tables/bigjianghu_trigger_invert.json",
+      "source": "bin_table",
+      "row_count": 789,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 102866,
+      "sha256": "80e62e48568996c8cfa52588bd32497712fd633c76ba233ece4d8424c4d068d1"
+    },
+    {
+      "table": "bingqiku_points",
+      "file": "tables/bingqiku_points.json",
+      "source": "bin_table",
+      "row_count": 1620,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 596420,
+      "sha256": "622f86b5a6fb5d90ad7eb9d79e768d36b4ea321e008562fbeb49ca51f802d819"
+    },
+    {
+      "table": "bingqiku_weapons",
+      "file": "tables/bingqiku_weapons.json",
+      "source": "bin_table",
+      "row_count": 150,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 193161,
+      "sha256": "2be6d4cce65dd57e3d5e8aed9acab65cb7b4dfe285bf6329bc73fbfa03ee8db5"
+    },
+    {
+      "table": "damage_stat_conf",
+      "file": "tables/damage_stat_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 499,
+      "sha256": "77cbdebd18ec56c30efc6af4820a5e0e05fe1701932fa42e8762d98020cd8413"
+    },
+    {
+      "table": "damage_stat_spe",
+      "file": "tables/damage_stat_spe.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1039,
+      "sha256": "3da31e7165ffcfc87dcc47aeaf013a6f6f7db45b3bcff12654a39d2420712553"
+    },
+    {
+      "table": "damage_stat_spe_from_type",
+      "file": "tables/damage_stat_spe_from_type.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 957,
+      "sha256": "edc7a7c0d648ff54860b66cd2901edde066c62480d85d9fc668ab4a7eca3817a"
+    },
+    {
+      "table": "diamond_fangan",
+      "file": "tables/diamond_fangan.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 571,
+      "sha256": "fb0ddd89314a90cd1a5fefd6a143ef88b533c85269f26a5771266612df4db193"
+    },
+    {
+      "table": "dungeon_bot_config",
+      "file": "tables/dungeon_bot_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 358,
+      "sha256": "2bee2d5ac601f50e4dd3d89c4ee292bbf1cec1144f0df9613186527183340850"
+    },
+    {
+      "table": "equip_refine_plan_cost",
+      "file": "tables/equip_refine_plan_cost.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 443,
+      "sha256": "ae7975035a3cdc5f0502168946711087c5bcae18538e9a5685ab476c49d6a00a"
+    },
+    {
+      "table": "finish_task_emotion",
+      "file": "tables/finish_task_emotion.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1673,
+      "sha256": "95b236fc017954c320c2b3feacadd604d59633867a31f23e33dba93f9bf69674"
+    },
+    {
+      "table": "fuben_bot_roll_config",
+      "file": "tables/fuben_bot_roll_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 428,
+      "sha256": "df4cb363f1499dbfa63b0598ea08aae921432678a9549dc60b211fce87496d1c"
+    },
+    {
+      "table": "fuben_game_rule",
+      "file": "tables/fuben_game_rule.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 539,
+      "sha256": "c61122f36e8fbb04a5dbee1b0d94ca6bf883abad2ca6f0ebf12e2ddc561ccec5"
+    },
+    {
+      "table": "fuben_zhuzhan_config",
+      "file": "tables/fuben_zhuzhan_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 657,
+      "sha256": "e13638d6548839d03579af5112c1a28fcd3ef87880e8ae8ccfcefaf0e54bf63d"
+    },
+    {
+      "table": "guild_bank_conf",
+      "file": "tables/guild_bank_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 965,
+      "sha256": "338aacea50fd03bd712a0a27d9a4240d42d143b238ce18e21dbdef3415657a5e"
+    },
+    {
+      "table": "guild_bank_stuffs",
+      "file": "tables/guild_bank_stuffs.json",
+      "source": "bin_table",
+      "row_count": 248,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 18388,
+      "sha256": "4f3d38ac540378a3c7eb3aa97f3cd85a7c1c9f91d66bdd31e2d838fa6293d25f"
+    },
+    {
+      "table": "guild_bank_type_stuffs",
+      "file": "tables/guild_bank_type_stuffs.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2094,
+      "sha256": "91f319d9c9fdbc9cc97457878476b43d42a9d18cb303e6b798a5b1daae2b5e8c"
+    },
+    {
+      "table": "guild_battle2_base",
+      "file": "tables/guild_battle2_base.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 70,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3394,
+      "sha256": "0d5fde5e1c6fa54431853fc1554a568fae5346e9a670b02c34c8ad0baf76dd9f"
+    },
+    {
+      "table": "guild_battle2_rewards",
+      "file": "tables/guild_battle2_rewards.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7949,
+      "sha256": "25494f9fca889a0d1fc5d894dc892d25f73c37d8d8eb705e254df979b01a967b"
+    },
+    {
+      "table": "guild_force_battle_effect",
+      "file": "tables/guild_force_battle_effect.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 753,
+      "sha256": "57001af9af1af53ddf15b9c0c13e3d54152b1c0fb1662e0a9224817d971da9b2"
+    },
+    {
+      "table": "guild_force_battle_guest_buff",
+      "file": "tables/guild_force_battle_guest_buff.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 585,
+      "sha256": "006636588e45b4f541e3b50d7c97519ebb0abc9fc232fe43280aaf9645b57fca"
+    },
+    {
+      "table": "life_suit_unlock_cost",
+      "file": "tables/life_suit_unlock_cost.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 598,
+      "sha256": "1b8e95ca5f0102e0f657bbe031e505014abba6419dbe2f5216e4f05c09ef8ed7"
+    },
+    {
+      "table": "match_param_multi",
+      "file": "tables/match_param_multi.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4460,
+      "sha256": "0f401ae3287150bd24e885bcf08ba4aad8137f4a963540ebc4798ec7572acea3"
+    },
+    {
+      "table": "npcshop_no_index",
+      "file": "tables/npcshop_no_index.json",
+      "source": "bin_table",
+      "row_count": 5180,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 427284,
+      "sha256": "aec454b108a55751443d1c8cde4be34ef961a1429093a7d212235c32ba4df2a2"
+    },
+    {
+      "table": "npcshop_stuffs",
+      "file": "tables/npcshop_stuffs.json",
+      "source": "bin_table",
+      "row_count": 5180,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 486634,
+      "sha256": "3622fc6a97b095d6c953f48b7c08e75d60296fc376518cdf1cacf862c83443e9"
+    },
+    {
+      "table": "npcshop_type_items",
+      "file": "tables/npcshop_type_items.json",
+      "source": "bin_table",
+      "row_count": 499,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 83630,
+      "sha256": "e67bacfcb9c831c5a6b031cb623a855201176e5aa0a01f5e0101aeeb9dcb2096"
+    },
+    {
+      "table": "player_max_exp",
+      "file": "tables/player_max_exp.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 32674,
+      "sha256": "b13ebf3893435b4022336d3d8b4191e1f85b30f531dbd10c49e3be62fad25dd1"
+    },
+    {
+      "table": "player_pursue_exp_consts",
+      "file": "tables/player_pursue_exp_consts.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 492,
+      "sha256": "a2b7a442b0245e4e1af8bdd501c3097d8983c04261c4d34083c991fd8de2b640"
+    },
+    {
+      "table": "player_pursue_exp_factor",
+      "file": "tables/player_pursue_exp_factor.json",
+      "source": "bin_table",
+      "row_count": 3000,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 201779,
+      "sha256": "be793646b7e7392d62b55c2f0c27cac4c8709f651c467c68f74d40fda004a2b3"
+    },
+    {
+      "table": "rewards_switch",
+      "file": "tables/rewards_switch.json",
+      "source": "bin_table",
+      "row_count": 379,
+      "col_count": 18,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 144040,
+      "sha256": "2a39b5cd7838cdcc83a62cd4be051938a0fb575102ae9a196426530bf88f65cc"
+    },
+    {
+      "table": "sale_pub_purchase_misc",
+      "file": "tables/sale_pub_purchase_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 801,
+      "sha256": "8796902f38f1d0f11c6472defc616945b26cc8818d2a287fc176ec8493bc3b82"
+    },
+    {
+      "table": "school_change_diamond",
+      "file": "tables/school_change_diamond.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3761,
+      "sha256": "da5f35b0d76a34fe5c8ceeebad41e05706f610b13968063f122a909a201a823e"
+    },
+    {
+      "table": "school_change_dragon_diamond",
+      "file": "tables/school_change_dragon_diamond.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2763,
+      "sha256": "d9f43440143981dd248edf9b9d7c0c3fa5d5acfda3e9a374aec05d3f1fc354ba"
+    },
+    {
+      "table": "school_change_refine",
+      "file": "tables/school_change_refine.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1247,
+      "sha256": "5786aa3f41a5f91454e300ede3e9a947e948d17007000c723d82833dd52d6321"
+    },
+    {
+      "table": "school_change_secret",
+      "file": "tables/school_change_secret.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4366,
+      "sha256": "83b2a2af0e35539c95bd5db83b543a5e3c1f83c5932e190ef4ff17afa514ef71"
+    },
+    {
+      "table": "school_change_secret_book",
+      "file": "tables/school_change_secret_book.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 679,
+      "sha256": "9a28ae1ef8a3a0dda2a346244ecb1a5cadca04a1b992dc87607f8da95727c3f0"
+    },
+    {
+      "table": "school_change_secret_type_to_id",
+      "file": "tables/school_change_secret_type_to_id.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 4832,
+      "sha256": "8dc68d80c9cca29389418c465b5b6a1392fd48a8c4c4ae2514dd6533e6f56e1f"
+    },
+    {
+      "table": "secret_book_refine",
+      "file": "tables/secret_book_refine.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1493,
+      "sha256": "305c4de97584498c501200a09e0ff1174a1562a6b8e85661023f2e36cdc267a9"
+    },
+    {
+      "table": "shenbing_sale_items",
+      "file": "tables/shenbing_sale_items.json",
+      "source": "bin_table",
+      "row_count": 36,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7966,
+      "sha256": "ac34e671586ed062482c3572f0ac7d0afc330dfeb982d221b9cda37ef46e94d9"
+    },
+    {
+      "table": "shenbing_sale_setting",
+      "file": "tables/shenbing_sale_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1132,
+      "sha256": "2c185198b9c05df2d55791ed2c589a15822032eb9778da5d36e283e7282f8bb3"
+    },
+    {
+      "table": "shenbing_shop_stuffs",
+      "file": "tables/shenbing_shop_stuffs.json",
+      "source": "bin_table",
+      "row_count": 36,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7777,
+      "sha256": "e8dcc7a1c817cc05a6d8e16376d099190007803e9dd0c9001c21b044bd18998a"
+    },
+    {
+      "table": "spaces.s1035.region",
+      "file": "tables/spaces.s1035.region.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 669,
+      "sha256": "fb32ab2b982a30d72ffce157da4b196c6f56c5186648a76cb9d7c03a11123f24"
+    },
+    {
+      "table": "spaces.s1070.bossArea",
+      "file": "tables/spaces.s1070.bossArea.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 629,
+      "sha256": "233b3998b9f651959ca25d7b7026642a48da04fa99b06481a6d6696a5204a3b6"
+    },
+    {
+      "table": "spaces.s19286.monster",
+      "file": "tables/spaces.s19286.monster.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 494,
+      "sha256": "821ddb47aae77052752891e9188055747a507084ee61cb337920ea4fc6d2e585"
+    },
+    {
+      "table": "spaces.s24001.interactPointStuff",
+      "file": "tables/spaces.s24001.interactPointStuff.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 503,
+      "sha256": "dad385dd1941270cc4a0b15f0df100d6ade797a35cfba2d14f4f837fa5a80a8d"
+    },
+    {
+      "table": "spaces.s24001.trap",
+      "file": "tables/spaces.s24001.trap.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3351,
+      "sha256": "7d05189b3b3e96a874b3afa9c8877351baf88cd15632b106e9aa5ab4af70ee65"
+    },
+    {
+      "table": "spaces.s4902.event",
+      "file": "tables/spaces.s4902.event.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3287,
+      "sha256": "f8d2a58f190f4e7cfcb4bbee305d9a717608cbfd6457a23e60e5c5a5c879dfd1"
+    },
+    {
+      "table": "spaces.s4902.quest",
+      "file": "tables/spaces.s4902.quest.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2145,
+      "sha256": "3e58dcabcf2ad7c37a1329b0c5a398f316322f79cd393d50efbf2487600a34dd"
+    },
+    {
+      "table": "spaces.s4903.event",
+      "file": "tables/spaces.s4903.event.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2904,
+      "sha256": "fda9db750b0095c2342cbf9ff0479c285758924c54e9e6f048b9cf633c83ef53"
+    },
+    {
+      "table": "spaces.s4903.quest",
+      "file": "tables/spaces.s4903.quest.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3023,
+      "sha256": "44476ff6c5397a9a2de8c400c2d5854047f9bf79c7cc8ede43d583cd890178d1"
+    },
+    {
+      "table": "task_hide_server_npc",
+      "file": "tables/task_hide_server_npc.json",
+      "source": "bin_table",
+      "row_count": 46,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4240,
+      "sha256": "83edadd0d2ece950ae7915564f2d3b775c4d443b77f5e89a90270761b9d2c23a"
+    },
+    {
+      "table": "wanfa_common_events",
+      "file": "tables/wanfa_common_events.json",
+      "source": "bin_table",
+      "row_count": 309,
+      "col_count": 73,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 66642,
+      "sha256": "b47837cd002e3e398dd7d338381886a4d25c3d2e2f8da4576f8964bb6486f0b7"
+    },
+    {
+      "table": "wanfa_events",
+      "file": "tables/wanfa_events.json",
+      "source": "bin_table",
+      "row_count": 1293,
+      "col_count": 112,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 241057,
+      "sha256": "b5da7bcb8887e129691a859a838fccef473d830ca144defedd82eb0735d5780b"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,397 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T19:43:44+0800",
+  "exported_count": 32,
+  "failed_count": 0,
+  "total_rows": 43666,
+  "total_bytes": 14137308,
+  "elapsed_sec": 0.69,
+  "exported": [
+    {
+      "table": "acupoints",
+      "file": "tables/acupoints.json",
+      "source": "bin_table",
+      "row_count": 40,
+      "col_count": 31,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10625,
+      "sha256": "bc0961f256992755686a9ed410a5913b691321b3fc17dfc7f903c4210d91dec1"
+    },
+    {
+      "table": "anqis",
+      "file": "tables/anqis.json",
+      "source": "bin_table",
+      "row_count": 70,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11104,
+      "sha256": "b2dace255b1fd7b72c9d656cf0b3f81a25471c16b8b0fa498a2d0fab703039cd"
+    },
+    {
+      "table": "common_cost_skill",
+      "file": "tables/common_cost_skill.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1978,
+      "sha256": "7d4890b8f4820cafa41599e39ef4a239b85a6c929a9d9416da1d90a64591f031"
+    },
+    {
+      "table": "fly_skill_anxiang",
+      "file": "tables/fly_skill_anxiang.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 497,
+      "sha256": "8745026e20e508726c24c7a2103786891babe17d4ffca4d6db825365b476d497"
+    },
+    {
+      "table": "grow_data",
+      "file": "tables/grow_data.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 73032,
+      "sha256": "a3efda3cb55c23cd03ee28b4f47b33f43559023707c755711b130aa54324dbff"
+    },
+    {
+      "table": "grow_level_data",
+      "file": "tables/grow_level_data.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 937,
+      "sha256": "46ee5a4988c98c1786af66ceb6f3c56ebc64df52bd5bc6afc1de392c3b9eae5e"
+    },
+    {
+      "table": "grow_param_data",
+      "file": "tables/grow_param_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 698,
+      "sha256": "1b56ee3c120b7c160f06ec3fa7122d4cbaecf78b040622634e906cf8560b208e"
+    },
+    {
+      "table": "juexue_params",
+      "file": "tables/juexue_params.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 390,
+      "sha256": "f63775d3014163b584278746ec328f1648e3463d016dfb101506037c1c7337a8"
+    },
+    {
+      "table": "passive_719_skill_data",
+      "file": "tables/passive_719_skill_data.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 30478,
+      "sha256": "2f9d83b4779f9e97ad011afb397507296cc904eb4e7b70629818744052ceaae2"
+    },
+    {
+      "table": "passive_skills",
+      "file": "tables/passive_skills.json",
+      "source": "bin_table",
+      "row_count": 5724,
+      "col_count": 49,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2235845,
+      "sha256": "684f6e586bf60681e3275e4b9cc049fc4d060d918d6f65e4fe20ba4e9f90bf93"
+    },
+    {
+      "table": "school_atk_type",
+      "file": "tables/school_atk_type.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 511,
+      "sha256": "66d5b02d0a2ff0d44f09f57b337f82f5e6a1cb916c249fc2bf77bb9824cf9881"
+    },
+    {
+      "table": "school_juexue",
+      "file": "tables/school_juexue.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 836,
+      "sha256": "7f25e3f624e0a479b4fd32e187ec9f9a932face9478fa5e7def5621bc74ed19e"
+    },
+    {
+      "table": "school_skill",
+      "file": "tables/school_skill.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7773,
+      "sha256": "807e1b2e6c8cb7eb1780b5a114f2c64bc6578f1dc5b75f2d329d58c52e5e98af"
+    },
+    {
+      "table": "skill_cost_stuffs",
+      "file": "tables/skill_cost_stuffs.json",
+      "source": "bin_table",
+      "row_count": 170,
+      "col_count": 3,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 14258,
+      "sha256": "e30cf67a561ccb6e9090f4cfd443d7ee14ee2e7f2a8ce34344f43c9514ce8fcf"
+    },
+    {
+      "table": "skill_intensify_setting",
+      "file": "tables/skill_intensify_setting.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 857,
+      "sha256": "d46ef7a9747e726e0cce42bdaba9a813fa9e15e266b942c3a41b3ab38780e97d"
+    },
+    {
+      "table": "skill_relation",
+      "file": "tables/skill_relation.json",
+      "source": "bin_table",
+      "row_count": 2790,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 308998,
+      "sha256": "aa164aeef83b8649ab406fcb28bc8013b8f06b631e9002a0e01b0f15feea5c51"
+    },
+    {
+      "table": "skill_study_consume_table",
+      "file": "tables/skill_study_consume_table.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 764,
+      "sha256": "01ecf139c2d02a63d727e30f08ff8fa645cbe0a7697240aa51960438ff5bc90b"
+    },
+    {
+      "table": "bao_xia_bang_kai",
+      "file": "tables/bao_xia_bang_kai.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2239,
+      "sha256": "66f814812cb75bd9f4db56ba94fbd2923340072b1e64cab97d92bbeaf95b6dd8"
+    },
+    {
+      "table": "memory_skill_change_plan",
+      "file": "tables/memory_skill_change_plan.json",
+      "source": "bin_table",
+      "row_count": 416,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 316128,
+      "sha256": "0334f5a292bdd1fa30882f43e6e88baf2773fcb75eec4bca089260cb3c0d4dda"
+    },
+    {
+      "table": "memory_skill_change_plan_index",
+      "file": "tables/memory_skill_change_plan_index.json",
+      "source": "bin_table",
+      "row_count": 416,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 44384,
+      "sha256": "cedf8cd372fe4bee0417b5d96fc852dd0e983df7a53b9b28a334bfff4cf5eceb"
+    },
+    {
+      "table": "memory_wuxue_cost",
+      "file": "tables/memory_wuxue_cost.json",
+      "source": "bin_table",
+      "row_count": 940,
+      "col_count": 7,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 142601,
+      "sha256": "07bc493c4b26618971bce91dd6da21143bf22c25510f92f0f1682900dee0cf0c"
+    },
+    {
+      "table": "memory_wuxue_hole",
+      "file": "tables/memory_wuxue_hole.json",
+      "source": "bin_table",
+      "row_count": 500,
+      "col_count": 33,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 211340,
+      "sha256": "668d7d7b35828a66151773e850501e188a29134a8434dc4dfd63f075e3f81270"
+    },
+    {
+      "table": "memory_wuxue_hole_max_level",
+      "file": "tables/memory_wuxue_hole_max_level.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 6830,
+      "sha256": "6a0cb38b044c7d6b4b71ad7df72af9f9c841897d6d643c42dae1a718c521c5e0"
+    },
+    {
+      "table": "memory_wuxue_misc",
+      "file": "tables/memory_wuxue_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1535,
+      "sha256": "fcf5dd681e5154d75380f745753aa048befe2c069db9e4fb083724b37969e0a6"
+    },
+    {
+      "table": "memory_wuxue_prop",
+      "file": "tables/memory_wuxue_prop.json",
+      "source": "bin_table",
+      "row_count": 10340,
+      "col_count": 22,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1506676,
+      "sha256": "9c034d7e5d3d632d91a97b4e399619153423c25d1676ae72b36119588c1ce708"
+    },
+    {
+      "table": "memory_wuxue_prop_attr_total",
+      "file": "tables/memory_wuxue_prop_attr_total.json",
+      "source": "bin_table",
+      "row_count": 10340,
+      "col_count": 17,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 4163396,
+      "sha256": "546f480897c2c39c39ad4ce27ab0ff0938f3e222d45110e5eea36581260d0a49"
+    },
+    {
+      "table": "memory_wuxue_prop_max_step",
+      "file": "tables/memory_wuxue_prop_max_step.json",
+      "source": "bin_table",
+      "row_count": 220,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 15750,
+      "sha256": "7ffa331ff84e40908b13e8bcc66e85157a640a445c0990e24181db0968988ecd"
+    },
+    {
+      "table": "memory_wuxue_prop_v1",
+      "file": "tables/memory_wuxue_prop_v1.json",
+      "source": "bin_table",
+      "row_count": 10340,
+      "col_count": 23,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 4672699,
+      "sha256": "d06618407cfd15813d2ee86bb4e9de9ef216c08e9f91f5e5f545ec8c6d1bb186"
+    },
+    {
+      "table": "memory_wuxue_skill",
+      "file": "tables/memory_wuxue_skill.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 34002,
+      "sha256": "d51691f640621aca3b412ab3736a1f1220cdd7d92e90f885dfded569ea0950b0"
+    },
+    {
+      "table": "memory_wuxue_upgrade",
+      "file": "tables/memory_wuxue_upgrade.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 10,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 22487,
+      "sha256": "3862843c6be3874d63b63e41826b4f715ca40ebbc65bfd47e180b0b8b04c7538"
+    },
+    {
+      "table": "secret_book_dunwu",
+      "file": "tables/secret_book_dunwu.json",
+      "source": "bin_table",
+      "row_count": 486,
+      "col_count": 51,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 296536,
+      "sha256": "abf58fa92d9a73c68a0cbfe4fe9fa7e2a51af265cfffb8daf9f0ba9d3051c2b0"
+    },
+    {
+      "table": "secret_book_dunwu_collection",
+      "file": "tables/secret_book_dunwu_collection.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1124,
+      "sha256": "66ea674b3cedb396cdf44caf51b5957ccdb46320741828cc5956729caa522037"
+    }
+  ],
+  "failures": []
+}

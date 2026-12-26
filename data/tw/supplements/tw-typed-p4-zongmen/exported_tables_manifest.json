@@ -1,0 +1,553 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:36+0800",
+  "exported_count": 45,
+  "failed_count": 0,
+  "total_rows": 11733,
+  "total_bytes": 2155132,
+  "elapsed_sec": 0.14,
+  "exported": [
+    {
+      "table": "host_to_zongmeng_season_data_id",
+      "file": "tables/host_to_zongmeng_season_data_id.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2011,
+      "sha256": "e0c44625c87ef8d10615472153e736366b4838b88708fe01954f3e0080e315b9"
+    },
+    {
+      "table": "spaces.s90292.navipoint",
+      "file": "tables/spaces.s90292.navipoint.json",
+      "source": "bin_table",
+      "row_count": 161,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 26496,
+      "sha256": "ade649fda15e5ec52ab9391303831176ef28923cf14904c1071447f4f8209357"
+    },
+    {
+      "table": "spaces.s90292.npc",
+      "file": "tables/spaces.s90292.npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 485,
+      "sha256": "58273e15f8c33b4e49fab9112519da7d4fec04987c01595ff25a243c2c4b7f55"
+    },
+    {
+      "table": "spaces.s90292.patrol",
+      "file": "tables/spaces.s90292.patrol.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 25,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4162,
+      "sha256": "7abab7942c5a020287331b29a033c2f0dffed9240027541dd97af1ccc6f9593b"
+    },
+    {
+      "table": "spaces.s90292.region",
+      "file": "tables/spaces.s90292.region.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 809,
+      "sha256": "ed40c6b5c6b62ce629bdd29dd57c25ee3f6af212f1f896a05591ed62007102ef"
+    },
+    {
+      "table": "wumen_config",
+      "file": "tables/wumen_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1217,
+      "sha256": "76cbf0ff8957b39ac1fabe6c99affa36e132342d8f1fd1ba18c0784f972df48d"
+    },
+    {
+      "table": "zong_men_season_data",
+      "file": "tables/zong_men_season_data.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2831,
+      "sha256": "fac4657098da8d98e84321b2a09b96c6a3ea3868fad9b5678ef8c530eab1913d"
+    },
+    {
+      "table": "zongmen_book_people_config",
+      "file": "tables/zongmen_book_people_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 617,
+      "sha256": "05879b5e5dd6c501aec439665d45e2fac6b1beb64462cd19efe58f99f3cffb40"
+    },
+    {
+      "table": "zongmen_building_main",
+      "file": "tables/zongmen_building_main.json",
+      "source": "bin_table",
+      "row_count": 105,
+      "col_count": 35,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 66357,
+      "sha256": "c5d9f6df705dfe19b3095ca5c9f293813f3a787367d23aeca2d8599813226b43"
+    },
+    {
+      "table": "zongmen_building_mapping_points",
+      "file": "tables/zongmen_building_mapping_points.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 2472,
+      "sha256": "4daba524a9ad0eb396577d1c36b11b3b5d513623ef33f8c0ab3363c92ca01b0a"
+    },
+    {
+      "table": "zongmen_building_misc",
+      "file": "tables/zongmen_building_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 25,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1440,
+      "sha256": "4d432fedd0761e85b7c4a940af8907b5d611811f2694886cd3fc096fe6ffcfa7"
+    },
+    {
+      "table": "zongmen_building_place_model",
+      "file": "tables/zongmen_building_place_model.json",
+      "source": "bin_table",
+      "row_count": 308,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 53105,
+      "sha256": "8c06264d2c186f25022a2a05da830bb62cc782d02eba32886774f6c10157dc50"
+    },
+    {
+      "table": "zongmen_building_place_plan",
+      "file": "tables/zongmen_building_place_plan.json",
+      "source": "bin_table",
+      "row_count": 61,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11640,
+      "sha256": "f6efe1dddd9d5df204814b27f8ec1f57ae15d20c1178a21840be68512fb047b6"
+    },
+    {
+      "table": "zongmen_building_team_info",
+      "file": "tables/zongmen_building_team_info.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 632,
+      "sha256": "14a2e6bca78e126165d05d83b49039b51e4587ca0da6adbc60de2965b5755698"
+    },
+    {
+      "table": "zongmen_building_ui_info",
+      "file": "tables/zongmen_building_ui_info.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1562,
+      "sha256": "fe30ce36859f227edb2a126e18b6d451cba8e1a72dd56e0c852b887faf159faf"
+    },
+    {
+      "table": "zongmen_card",
+      "file": "tables/zongmen_card.json",
+      "source": "bin_table",
+      "row_count": 87,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 30465,
+      "sha256": "23c5bcd849b6ddba355498d4def5922e70bdc214da0baa36c7e37916f747fd62"
+    },
+    {
+      "table": "zongmen_card_level",
+      "file": "tables/zongmen_card_level.json",
+      "source": "bin_table",
+      "row_count": 540,
+      "col_count": 20,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 217654,
+      "sha256": "d88fc3c8155cae5a190225b2e81e070d5d0a05dcd3fdd03043a6cdca2d0673a0"
+    },
+    {
+      "table": "zongmen_card_misc",
+      "file": "tables/zongmen_card_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 29,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2173,
+      "sha256": "c2301aca584c3ee7dc06620a3792dcfa212ce89647e5021e76423c3193667ba0"
+    },
+    {
+      "table": "zongmen_card_no_to_item",
+      "file": "tables/zongmen_card_no_to_item.json",
+      "source": "bin_table",
+      "row_count": 102,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7634,
+      "sha256": "7835cd1c1e5d10d3a79b078536cd976195ef0499f6d21c1030df8b9eeac4263b"
+    },
+    {
+      "table": "zongmen_entity_interact_conf",
+      "file": "tables/zongmen_entity_interact_conf.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 28,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5921,
+      "sha256": "df5b1016a396fe4ce6ec8fbef0519e28a201da9a87bd31e5fc06ab56025b4653"
+    },
+    {
+      "table": "zongmen_entity_rule",
+      "file": "tables/zongmen_entity_rule.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 492,
+      "sha256": "77fbe62a7defe6f977f75dfb08710d331891b57abe3c2b7b7b68bf63d7f7c101"
+    },
+    {
+      "table": "zongmen_gongfa_book_items",
+      "file": "tables/zongmen_gongfa_book_items.json",
+      "source": "bin_table",
+      "row_count": 37,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15438,
+      "sha256": "bf48bf1e5e2275a6f27d0c9b42c87d3ca4f16ff0e8a3f150173ad529ae76d6b5"
+    },
+    {
+      "table": "zongmen_guider_auto_finish_data",
+      "file": "tables/zongmen_guider_auto_finish_data.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 739,
+      "sha256": "64caf41bd3db09f79cde7f60dcb18eea89c7d7189567a47f217c5a13a65543c7"
+    },
+    {
+      "table": "zongmen_map_birthplace",
+      "file": "tables/zongmen_map_birthplace.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6319,
+      "sha256": "17f10b21257d1e05bf4fbbffe3b045f10f3467ac9bdb47b3c301fcea710a3093"
+    },
+    {
+      "table": "zongmen_name_data",
+      "file": "tables/zongmen_name_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 546,
+      "sha256": "f90176fb1accb7cd151e03e206eee17bf229e78869d8a0eab834384d2369fa8c"
+    },
+    {
+      "table": "zongmen_scene_birth_conf",
+      "file": "tables/zongmen_scene_birth_conf.json",
+      "source": "bin_table",
+      "row_count": 7543,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 851369,
+      "sha256": "8d610e95f368af06bc9a8bf5702e710759e74b0ebee8cd04e1cde8dbe5a3da40"
+    },
+    {
+      "table": "zongmen_skill",
+      "file": "tables/zongmen_skill.json",
+      "source": "bin_table",
+      "row_count": 206,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 47424,
+      "sha256": "69c1756148f993c077505b4ce1ba2c41190b0502dacc3dd10b8fd6bc1ef67f9d"
+    },
+    {
+      "table": "zongmen_skill_level",
+      "file": "tables/zongmen_skill_level.json",
+      "source": "bin_table",
+      "row_count": 444,
+      "col_count": 22,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 216684,
+      "sha256": "92860aa7c5e8fd8e0a70f3886eb265c03a3310281acf682dceafe56811ba75fc"
+    },
+    {
+      "table": "zongmen_space_batch_spaceno",
+      "file": "tables/zongmen_space_batch_spaceno.json",
+      "source": "bin_table",
+      "row_count": 1258,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 281164,
+      "sha256": "276189b8e8582b1e8e600e784d8c3e2f031bc25776d8b49bc091ebe736b992b2"
+    },
+    {
+      "table": "zongmen_special_work_idx",
+      "file": "tables/zongmen_special_work_idx.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1011,
+      "sha256": "1d1d92843700652f8aa6497c4e83af8a35d208b31d4599ba4c353f038e719a1b"
+    },
+    {
+      "table": "zongmen_task_base_conf",
+      "file": "tables/zongmen_task_base_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 355,
+      "sha256": "ee408212bfd6c7dae36f358b8e671e82dd600d6ed03eebb427c8aea62423c4ec"
+    },
+    {
+      "table": "zongmen_task_no_to_phase",
+      "file": "tables/zongmen_task_no_to_phase.json",
+      "source": "bin_table",
+      "row_count": 133,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8845,
+      "sha256": "b212492466caaebcb2302d9b64504da4ddc30b6c4580e345298881acd9e31694"
+    },
+    {
+      "table": "zongmen_tasks_phase",
+      "file": "tables/zongmen_tasks_phase.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3029,
+      "sha256": "47bb231e787d7e9afb9fc31bdc284f2ed78aeab5a398253c3100a948f9ac127b"
+    },
+    {
+      "table": "zongmen_team_common",
+      "file": "tables/zongmen_team_common.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 885,
+      "sha256": "a284f3c3f354177e89b3a2ccaeebe4ec8180299e93a61c94d12f2b80daeab167"
+    },
+    {
+      "table": "zongmen_team_formation",
+      "file": "tables/zongmen_team_formation.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 828,
+      "sha256": "aa14c090ff32d04ea276c3c7aec6acb93077302ebac4c408eddb6f11d1c5132d"
+    },
+    {
+      "table": "zongmen_team_group",
+      "file": "tables/zongmen_team_group.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 390,
+      "sha256": "3227df3b5c23a075f7013c28f098d97620d49b044276346854c99014be5722aa"
+    },
+    {
+      "table": "zongmen_team_show_model",
+      "file": "tables/zongmen_team_show_model.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 30,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1957,
+      "sha256": "5a6a350ac91729c60e91c5898ead83afdb71329856db4f2b2a03cea0ed0307cb"
+    },
+    {
+      "table": "zongmen_tollgate_config",
+      "file": "tables/zongmen_tollgate_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 514,
+      "sha256": "2a3c9ceba10607ac6046a2788e752f058198532d1a056871690ceab7dc98474c"
+    },
+    {
+      "table": "zongmen_tollgate_tower_1",
+      "file": "tables/zongmen_tollgate_tower_1.json",
+      "source": "bin_table",
+      "row_count": 180,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 85408,
+      "sha256": "6fee3898917460374d79dadeab4d734ed36ff91e7f23b9fc2c3d895064a1911d"
+    },
+    {
+      "table": "zongmen_tollgate_tower_2",
+      "file": "tables/zongmen_tollgate_tower_2.json",
+      "source": "bin_table",
+      "row_count": 180,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 85408,
+      "sha256": "c776a4c168bd8c3bc184c21400cd32452c690f442c02d68f86c477a8f57b3f1e"
+    },
+    {
+      "table": "zongmen_tollgate_tower_3",
+      "file": "tables/zongmen_tollgate_tower_3.json",
+      "source": "bin_table",
+      "row_count": 180,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 85408,
+      "sha256": "05f00e0372343f30ba9f1ead72e92082d2cf2477a3cca355e3ac50150b48adde"
+    },
+    {
+      "table": "zongmen_work_content_conf",
+      "file": "tables/zongmen_work_content_conf.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19240,
+      "sha256": "b2a7e8e2f4022f4babaa10b5566ebeab22baec9f4d5acc7a7640150bd3f52502"
+    },
+    {
+      "table": "zongmen_work_need",
+      "file": "tables/zongmen_work_need.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 430,
+      "sha256": "9be9c1548f92113b13687076f75f25cf7f3ebc9af614ba44cf0ee5bff4c7de8d"
+    },
+    {
+      "table": "zongmen_work_strength_modify",
+      "file": "tables/zongmen_work_strength_modify.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 951,
+      "sha256": "66d6b206235a26d52ae769d1d75f94ada0dd82e8e147069f1c99b7df453af195"
+    },
+    {
+      "table": "zongmen_yanwu_unlock_config",
+      "file": "tables/zongmen_yanwu_unlock_config.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 615,
+      "sha256": "c557d027060bb3ebeb62b5f35a1b80629aa8f3b080550c6f7f1900768cc21d96"
+    }
+  ],
+  "failures": []
+}

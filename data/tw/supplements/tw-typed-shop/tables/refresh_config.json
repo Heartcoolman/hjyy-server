@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"refresh_config","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index15#176","row_count":1,"key_types":["int"],"columns":["default_refresh_time","id"],"sha256":"db103f84e0baba4fb3381c32ae373e15cb07d7a5fdce8c73c4fcaf67f0724267","rows":[{"key":1,"key_type":"int","data":{"default_refresh_time":{"$tuple":[5,0,0]},"id":1}}]}

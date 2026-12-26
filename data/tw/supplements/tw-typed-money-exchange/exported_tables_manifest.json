@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T18:16:39+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 6,
+  "total_bytes": 2081,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "money_exchange_rate",
+      "file": "tables/money_exchange_rate.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2081,
+      "sha256": "f44a10bd08a04998676d58ae8040ca975bd31bf553518dac4af893f1a53a1a54"
+    }
+  ],
+  "failures": []
+}

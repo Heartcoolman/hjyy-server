@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T22:49:26+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 11,
+  "total_bytes": 4140,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "second_school_base_config",
+      "file": "tables/second_school_base_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2753,
+      "sha256": "88c0a277e2df5637646ec1bb95b8f41a3d58678717562fc93a4fc01f7fffc2dd"
+    },
+    {
+      "table": "school_attrs_summary",
+      "file": "tables/school_attrs_summary.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1387,
+      "sha256": "c3903b76678bf40a50acdc0b40e8ffbe8007b525952766ec73e41f4476bc7a91"
+    }
+  ],
+  "failures": []
+}

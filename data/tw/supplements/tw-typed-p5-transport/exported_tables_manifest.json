@@ -1,0 +1,577 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T19:14:15+0800",
+  "exported_count": 47,
+  "failed_count": 0,
+  "total_rows": 270,
+  "total_bytes": 87722,
+  "elapsed_sec": 0.05,
+  "exported": [
+    {
+      "table": "spaces.s2.transportation_npc",
+      "file": "tables/spaces.s2.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 609,
+      "sha256": "deba0494a5483b6113560b641f062c433839e900a999b0da88e9b64d384fc503"
+    },
+    {
+      "table": "spaces.s5.transportation_npc",
+      "file": "tables/spaces.s5.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4443,
+      "sha256": "0f75113ffd7094f66fa6b330c1684bc1ec95d1a802f5c5d060c55b2253024c8e"
+    },
+    {
+      "table": "spaces.s7.transportation_npc",
+      "file": "tables/spaces.s7.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3230,
+      "sha256": "773e79ee458573686ff4f38dedc8688ad1d9cae663812122b0e3cb0d4a9c3910"
+    },
+    {
+      "table": "spaces.s8.transportation_npc",
+      "file": "tables/spaces.s8.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1446,
+      "sha256": "3f0a64a126b719674758a25586c319795b9194e735a4585afb7c0cfe76e21d9b"
+    },
+    {
+      "table": "spaces.s10.transportation_npc",
+      "file": "tables/spaces.s10.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2288,
+      "sha256": "2a13f1404bbf42a47033a97cd1abe6af983f5e71f529e457e1d3289dc4314bf7"
+    },
+    {
+      "table": "spaces.s11.transportation_npc",
+      "file": "tables/spaces.s11.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1181,
+      "sha256": "fad083a1796c5739ecad495893e855bfa93ee3ca3c2c11826ef418cb1b218873"
+    },
+    {
+      "table": "spaces.s12.transportation_npc",
+      "file": "tables/spaces.s12.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1609,
+      "sha256": "daee1d7a071b1905d1397d157c2314f33de2221d11f0b5f8b1901dd7ca10125c"
+    },
+    {
+      "table": "spaces.s13.transportation_npc",
+      "file": "tables/spaces.s13.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 558,
+      "sha256": "94b13c279c19b8c30b9193f79d88e15dea302ac16a9c92248199e6d1feb948eb"
+    },
+    {
+      "table": "spaces.s17.transportation_npc",
+      "file": "tables/spaces.s17.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 5,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1585,
+      "sha256": "69ea2ea1fb38f3c93fcc27dd032a318ba01a1c023ae153fd185175479955d38c"
+    },
+    {
+      "table": "spaces.s21.transportation_npc",
+      "file": "tables/spaces.s21.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5039,
+      "sha256": "36d612386ccf681f5680c031f6391db497c5191bc63988e5d4d5f516ae3a8fee"
+    },
+    {
+      "table": "spaces.s22.transportation_npc",
+      "file": "tables/spaces.s22.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 565,
+      "sha256": "62323ba36ea5446cb7bf4db8dbcc195385ccfdb3dbeafcb4ab136d8ca1096757"
+    },
+    {
+      "table": "spaces.s23.transportation_npc",
+      "file": "tables/spaces.s23.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3087,
+      "sha256": "068b5c2e834f5e166ef34cd75995807881d6c072401cf0a5467c631a36897855"
+    },
+    {
+      "table": "spaces.s24.transportation_npc",
+      "file": "tables/spaces.s24.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2186,
+      "sha256": "a27fdcb3c682029100d7d02434bced885b37773ff64b65aad61cf2ddacd6eac6"
+    },
+    {
+      "table": "spaces.s25.transportation_npc",
+      "file": "tables/spaces.s25.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 582,
+      "sha256": "f475bd2bed2cf303b149db0026817f7ead69fa38c8334d785819ef3b4f477b73"
+    },
+    {
+      "table": "spaces.s26.transportation_npc",
+      "file": "tables/spaces.s26.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 661,
+      "sha256": "95e25a5297447b6dac74c1cfac557efdb503bbe60a04ee56e8ec35a813b4451c"
+    },
+    {
+      "table": "spaces.s28.transportation_npc",
+      "file": "tables/spaces.s28.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3995,
+      "sha256": "81f6d6903c999cc7a28c29e8bd91ff5faaca471e35ab768f4103243e742bf5f2"
+    },
+    {
+      "table": "spaces.s29.transportation_npc",
+      "file": "tables/spaces.s29.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 568,
+      "sha256": "d3140471811f94686a2a2dcf209ab07b0a7a28a8703a1e21180198e5428cb628"
+    },
+    {
+      "table": "spaces.s30.transportation_npc",
+      "file": "tables/spaces.s30.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2239,
+      "sha256": "d1c9c7b94751c3f7dba25a23f9b4b0dab03a24e566c4d777bf5528fc5566d1ee"
+    },
+    {
+      "table": "spaces.s34.transportation_npc",
+      "file": "tables/spaces.s34.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2707,
+      "sha256": "4bca265a4e130b64ee095e24153eabb3d72be8a390b6a110789b7d29346578ae"
+    },
+    {
+      "table": "spaces.s35.transportation_npc",
+      "file": "tables/spaces.s35.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3081,
+      "sha256": "283414228a059dea9369f5378b39b0dc556e8dc0824a827e68f04f64c96f5ed3"
+    },
+    {
+      "table": "spaces.s37.transportation_npc",
+      "file": "tables/spaces.s37.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3338,
+      "sha256": "579f30d9ea210c8520bef539d5b289f4cc28a671d5ee294da9dff86fd4931151"
+    },
+    {
+      "table": "spaces.s39.transportation_npc",
+      "file": "tables/spaces.s39.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 882,
+      "sha256": "f141e834582b00911b12c888679435fdf95f2c4b9b6025dda07c490356d8f21c"
+    },
+    {
+      "table": "spaces.s40.transportation_npc",
+      "file": "tables/spaces.s40.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 622,
+      "sha256": "57dff5d18d0484197472538b57d7ac56f6bd85cb412f7f9b21ec19a26b6d533a"
+    },
+    {
+      "table": "spaces.s41.transportation_npc",
+      "file": "tables/spaces.s41.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3255,
+      "sha256": "6b5258eff719bfb5a8e6f7d4974b8312eb4eef5757c13173ee9183a1cdc3c7a1"
+    },
+    {
+      "table": "spaces.s42.transportation_npc",
+      "file": "tables/spaces.s42.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 555,
+      "sha256": "6153f128c7e82e44e7357993361bd8269a61e4d20a97269fe2a510a0804a075b"
+    },
+    {
+      "table": "spaces.s43.transportation_npc",
+      "file": "tables/spaces.s43.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1746,
+      "sha256": "ce6b0d9d507e67f874ff4de2b3380e7dbd0b3f74901af5a1654bed36b6456747"
+    },
+    {
+      "table": "spaces.s45.transportation_npc",
+      "file": "tables/spaces.s45.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1060,
+      "sha256": "d300da807c374c3905fef74d09719d35d92b026b6bf127d9aaf5f6ebcc3e386b"
+    },
+    {
+      "table": "spaces.s46.transportation_npc",
+      "file": "tables/spaces.s46.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2116,
+      "sha256": "d99317b8149b20ec55e0ff79cf59191cc23e27fdaba66ef954d72f4b10cb60f8"
+    },
+    {
+      "table": "spaces.s47.transportation_npc",
+      "file": "tables/spaces.s47.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 12,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3351,
+      "sha256": "1eb82011f322552df0889473d97060adf13d0cd1cc75d6e07b59a13747436464"
+    },
+    {
+      "table": "spaces.s75.transportation_npc",
+      "file": "tables/spaces.s75.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 539,
+      "sha256": "0b0396559b4c1fa91540afcb0c2c7e85e9502c82391831eeaa17be242abf27cd"
+    },
+    {
+      "table": "spaces.s76.transportation_npc",
+      "file": "tables/spaces.s76.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 558,
+      "sha256": "bec82a1d27236d6b8a332c1aab514bdd4ba8dc18fc37f4e75b04194a57384fa2"
+    },
+    {
+      "table": "spaces.s101.transportation_npc",
+      "file": "tables/spaces.s101.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 18,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5243,
+      "sha256": "a4a4ca7024c5c62e95fb8c2f8590f46fd0e71044d3ea58bfc9c5c57a9a7a1f7b"
+    },
+    {
+      "table": "spaces.s1045.transportation_npc",
+      "file": "tables/spaces.s1045.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 931,
+      "sha256": "dbac8541648767e32fcf022c6e19751882ffe9f77509669da0b4e749708740b9"
+    },
+    {
+      "table": "spaces.s2604.transportation_npc",
+      "file": "tables/spaces.s2604.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 560,
+      "sha256": "94b13c279c19b8c30b9193f79d88e15dea302ac16a9c92248199e6d1feb948eb"
+    },
+    {
+      "table": "spaces.s12210.transportation_npc",
+      "file": "tables/spaces.s12210.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 542,
+      "sha256": "72993886a770b6f8ff9fc6ea67a118abfc35f9890bc86938a67770df752cd089"
+    },
+    {
+      "table": "spaces.s12214.transportation_npc",
+      "file": "tables/spaces.s12214.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 557,
+      "sha256": "43da31da3d6bb9ee5fc511500f4e0c92cf9f6f86ab706dfff7d4e39389f6c9d7"
+    },
+    {
+      "table": "spaces.s12218.transportation_npc",
+      "file": "tables/spaces.s12218.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 544,
+      "sha256": "6027369cc0bdf08bda846d1a649f5529da7566aea266e5dddc3e067d1e88adb1"
+    },
+    {
+      "table": "spaces.s21028.transportation_npc",
+      "file": "tables/spaces.s21028.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 649,
+      "sha256": "6e72462f1017dcd6e1d540a81e05e10116082ec22c96cfc6994737f1143a0cf0"
+    },
+    {
+      "table": "spaces.s24000.transportation_npc",
+      "file": "tables/spaces.s24000.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 818,
+      "sha256": "a1973dc2aacec3aeefc0e8e2725c93aa6059347fd205aa2227d14b8d058f0ae7"
+    },
+    {
+      "table": "spaces.s220115.transportation_npc",
+      "file": "tables/spaces.s220115.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3091,
+      "sha256": "068b5c2e834f5e166ef34cd75995807881d6c072401cf0a5467c631a36897855"
+    },
+    {
+      "table": "spaces.s220116.transportation_npc",
+      "file": "tables/spaces.s220116.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3998,
+      "sha256": "81f6d6903c999cc7a28c29e8bd91ff5faaca471e35ab768f4103243e742bf5f2"
+    },
+    {
+      "table": "spaces.s220117.transportation_npc",
+      "file": "tables/spaces.s220117.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4447,
+      "sha256": "d3399e994833fd8962a04420cfba74193ee98b9d8fc3503b1b89b4880c997906"
+    },
+    {
+      "table": "spaces.s220118.transportation_npc",
+      "file": "tables/spaces.s220118.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2711,
+      "sha256": "4bca265a4e130b64ee095e24153eabb3d72be8a390b6a110789b7d29346578ae"
+    },
+    {
+      "table": "spaces.s220119.transportation_npc",
+      "file": "tables/spaces.s220119.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 567,
+      "sha256": "62323ba36ea5446cb7bf4db8dbcc195385ccfdb3dbeafcb4ab136d8ca1096757"
+    },
+    {
+      "table": "spaces.s220120.transportation_npc",
+      "file": "tables/spaces.s220120.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 665,
+      "sha256": "95e25a5297447b6dac74c1cfac557efdb503bbe60a04ee56e8ec35a813b4451c"
+    },
+    {
+      "table": "spaces.s230018.transportation_npc",
+      "file": "tables/spaces.s230018.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 596,
+      "sha256": "d63a07a2daa82b92b5f729e640f17da037c5b668f449a285a4039d840a12dc7f"
+    },
+    {
+      "table": "spaces.s260007.transportation_npc",
+      "file": "tables/spaces.s260007.transportation_npc.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2122,
+      "sha256": "d99317b8149b20ec55e0ff79cf59191cc23e27fdaba66ef954d72f4b10cb60f8"
+    }
+  ],
+  "failures": []
+}

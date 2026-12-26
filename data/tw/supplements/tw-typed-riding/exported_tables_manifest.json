@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T22:51:46+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 9,
+  "total_bytes": 2018,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "riding_mode_data",
+      "file": "tables/riding_mode_data.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2018,
+      "sha256": "4e3ca92ffb79c26e421a1d70ef1c937a45a9c30a4534784b45fc6680dbf59900"
+    }
+  ],
+  "failures": []
+}

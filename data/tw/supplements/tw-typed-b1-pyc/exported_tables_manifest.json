@@ -1,0 +1,146 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T19:43:45+0800",
+  "exported_count": 11,
+  "failed_count": 0,
+  "total_rows": 3931,
+  "total_bytes": 458121,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "character_core_attr2prop",
+      "file": "tables/character_core_attr2prop.json",
+      "source": "pyc_static:tagged",
+      "row_count": 11,
+      "col_count": 2,
+      "key_types": [
+        "int",
+        "str"
+      ],
+      "bytes": 1784,
+      "sha256": "cfc0ecfa7b351ad4be9cec1e15d3142073d98c6713c1efb7ffc053338022a575"
+    },
+    {
+      "table": "skill_intensify_ef_buff",
+      "file": "tables/skill_intensify_ef_buff.json",
+      "source": "pyc_static:tagged",
+      "row_count": 110,
+      "col_count": 19,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 44837,
+      "sha256": "cdeb6605cc3b46633686d8fa9f76d89c108c3145d99d8ed6976caf063707e959"
+    },
+    {
+      "table": "skill_intensify_ef_cost",
+      "file": "tables/skill_intensify_ef_cost.json",
+      "source": "pyc_static:tagged",
+      "row_count": 100,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 25815,
+      "sha256": "c657127eade1cda65626df25667a4068880eb7122533acd3e274866c5367f03d"
+    },
+    {
+      "table": "skill_intensify_ef_damage",
+      "file": "tables/skill_intensify_ef_damage.json",
+      "source": "pyc_static:tagged",
+      "row_count": 100,
+      "col_count": 23,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 45183,
+      "sha256": "2ca7ef320348341d02c320a5fcfdb05a4d24295d464aaf74ca90cc78c39307b3"
+    },
+    {
+      "table": "skill_intensify_exp",
+      "file": "tables/skill_intensify_exp.json",
+      "source": "pyc_static:tagged",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 1209,
+      "sha256": "394a4a57e2975cd1a031f8a40003cec8a9f8bc6fc0acd725fa7ec76350c3b8f6"
+    },
+    {
+      "table": "skill_intensify_level",
+      "file": "tables/skill_intensify_level.json",
+      "source": "pyc_static:tagged",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 1344,
+      "sha256": "19c02401370ba262d56c775b403e0f762a34de830e67d9818a583dd4482b535d"
+    },
+    {
+      "table": "skill_learn_stuffs",
+      "file": "tables/skill_learn_stuffs.json",
+      "source": "pyc_static:tagged",
+      "row_count": 30,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 5015,
+      "sha256": "7d8bde302b60795bc1a451c0461c17102ad2d9e049f3303f33179442650581bb"
+    },
+    {
+      "table": "com_formula_auto_learn",
+      "file": "tables/com_formula_auto_learn.json",
+      "source": "pyc_static:tagged",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3736,
+      "sha256": "ff695391911e21b4ee2cc3690b203582f7c16f7196828941fe7c8bb69b4ccdec"
+    },
+    {
+      "table": "market_search_items",
+      "file": "tables/market_search_items.json",
+      "source": "pyc_static:tagged",
+      "row_count": 828,
+      "col_count": 1,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 73716,
+      "sha256": "ebbd45c66e0de8c88294d28dbb9650585c6314e3c165564a01a7709037be042b"
+    },
+    {
+      "table": "peddler_search_items",
+      "file": "tables/peddler_search_items.json",
+      "source": "pyc_static:tagged",
+      "row_count": 2531,
+      "col_count": 1,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 222488,
+      "sha256": "a67e8712fe5c00afcd08ff8a01aad9eae76eff9f82746abac583a346427a83ad"
+    },
+    {
+      "table": "stuff_exchange_money",
+      "file": "tables/stuff_exchange_money.json",
+      "source": "pyc_static:tagged",
+      "row_count": 200,
+      "col_count": 6,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 32994,
+      "sha256": "5b751b04d71a76dc3a346b45825043989d604b3364dbb462a42a2dc7e40df303"
+    }
+  ],
+  "failures": []
+}

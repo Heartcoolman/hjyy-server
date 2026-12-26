@@ -1,0 +1,301 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T22:02:33+0800",
+  "exported_count": 24,
+  "failed_count": 0,
+  "total_rows": 3949,
+  "total_bytes": 1590625,
+  "elapsed_sec": 0.1,
+  "exported": [
+    {
+      "table": "boat_road",
+      "file": "tables/boat_road.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 919,
+      "sha256": "c5ae150b21f1590cdf770f4b70970124384f0b647ec367151e8a9c613924be8c"
+    },
+    {
+      "table": "com_change",
+      "file": "tables/com_change.json",
+      "source": "bin_table",
+      "row_count": 1686,
+      "col_count": 18,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 363964,
+      "sha256": "7996049857ed12550a377a6f5f0641c6f42a263a86bfcc91bcf94897b0bdcc91"
+    },
+    {
+      "table": "com_passive",
+      "file": "tables/com_passive.json",
+      "source": "bin_table",
+      "row_count": 213,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22984,
+      "sha256": "20a251af9987ec475feedd650346eacf6fd9bad55cb6077156fce47d0bb5848b"
+    },
+    {
+      "table": "com_player_change",
+      "file": "tables/com_player_change.json",
+      "source": "bin_table",
+      "row_count": 96,
+      "col_count": 7,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 14906,
+      "sha256": "df8d26227b194590f06b2a881ce61628f5bd4c4bf18acc35740889935be1d96d"
+    },
+    {
+      "table": "com_player_state",
+      "file": "tables/com_player_state.json",
+      "source": "bin_table",
+      "row_count": 179,
+      "col_count": 33,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 43144,
+      "sha256": "33659bf5ca6c41c5fc7baac6adb5ce1a2ce4a2ff2d0b632712a54d6adddd2517"
+    },
+    {
+      "table": "expression_action_config",
+      "file": "tables/expression_action_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 860,
+      "sha256": "9c27be5635742a4365704de168ea8ad3c71a24ef83a61e978791995ed1021449"
+    },
+    {
+      "table": "expression_action_parameter",
+      "file": "tables/expression_action_parameter.json",
+      "source": "bin_table",
+      "row_count": 51,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15073,
+      "sha256": "b5fd467d56a90947d71145195329bbefd10b56ae41353223b17d1f18fe9dbfc7"
+    },
+    {
+      "table": "fyzb_param",
+      "file": "tables/fyzb_param.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1058,
+      "sha256": "e0ac61b8795f1b37455e9dcc79946fe54346e6e8d620b39fff8142f0b6880510"
+    },
+    {
+      "table": "init_interact_com_priority",
+      "file": "tables/init_interact_com_priority.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 428,
+      "sha256": "f31eeb8c15eb3edb4a0e89faa870051db632a37909c33ecfdee0f8725e18dcde"
+    },
+    {
+      "table": "interact_buff_visible_map",
+      "file": "tables/interact_buff_visible_map.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 491,
+      "sha256": "0a387050475c4ac688b31f967cf13a9bb29e1d7b225fcd0b5eaff2b4fccaf9c6"
+    },
+    {
+      "table": "isolation_scene",
+      "file": "tables/isolation_scene.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 627,
+      "sha256": "5f0072a269b51d04c3fb2f534db33b9bd561154180087438300879c98a6d3ded"
+    },
+    {
+      "table": "jump_follow_config",
+      "file": "tables/jump_follow_config.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 617,
+      "sha256": "81b40a1add589ddd611ea7b57c4b8c7d6146b01856dd3ea6cb8716689c05ef2a"
+    },
+    {
+      "table": "life_weapon_interact",
+      "file": "tables/life_weapon_interact.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 679,
+      "sha256": "ac4f8d8a43000ec8bceff4edea3098ad0f65132ae42a783cd67356f28bc34be0"
+    },
+    {
+      "table": "ride_add_interact_conf",
+      "file": "tables/ride_add_interact_conf.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 900,
+      "sha256": "77b21e323af54f19b0d11613c2b7095a366f5ad3e85a27d2a543a334b4ff4ea4"
+    },
+    {
+      "table": "ride_water_interact",
+      "file": "tables/ride_water_interact.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1144,
+      "sha256": "6c2233c7564fea896449c5071bf85a65e57707d383a3eb43fa7d4efd514c6367"
+    },
+    {
+      "table": "saddle_stuffs",
+      "file": "tables/saddle_stuffs.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1373,
+      "sha256": "394a4978db1c538fc27b9e5d4a67b2b4671ae103bdd5933089a4775886011fe1"
+    },
+    {
+      "table": "safe_area_guard",
+      "file": "tables/safe_area_guard.json",
+      "source": "bin_table",
+      "row_count": 27,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2910,
+      "sha256": "bdc529994efe32b3879fe0849e95ef3b9ec973a2a25d4bd3c6e47c118d349e5f"
+    },
+    {
+      "table": "same_space_trans_config",
+      "file": "tables/same_space_trans_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 511,
+      "sha256": "5a0b1e13e204c7c93d751c31f3f2b587f6ec83ca48fc96483a53e80de45cfda1"
+    },
+    {
+      "table": "scene_info_all",
+      "file": "tables/scene_info_all.json",
+      "source": "bin_table",
+      "row_count": 1182,
+      "col_count": 299,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1065700,
+      "sha256": "da8f0c5f2cf62642a2c0fec3afe09538a88052eec854891ad75b1a0f956047b9"
+    },
+    {
+      "table": "space_overstep",
+      "file": "tables/space_overstep.json",
+      "source": "bin_table",
+      "row_count": 174,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 23271,
+      "sha256": "161e4ea72ed6c4475f822f60a59651feb225359f056ef82b6f5dab4385166d31"
+    },
+    {
+      "table": "swim_config",
+      "file": "tables/swim_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 588,
+      "sha256": "c0b708a523886a25d5c2c143979f47cc88eba13af5809530bdaa9b2f9e35fa40"
+    },
+    {
+      "table": "swim_cost",
+      "file": "tables/swim_cost.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3699,
+      "sha256": "aabc5ae16cc123d4fdfbdd5387b00a4ce73847367f752737272738c9fa55a0ee"
+    },
+    {
+      "table": "universes_space_type",
+      "file": "tables/universes_space_type.json",
+      "source": "bin_table",
+      "row_count": 283,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 21369,
+      "sha256": "f02f827e82a81bcb21af1cbf784279daae8e09d8b7c883e4cedd15dd921b8c20"
+    },
+    {
+      "table": "vehicle_data",
+      "file": "tables/vehicle_data.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3410,
+      "sha256": "70486f97702a3bd756af1918317627050c18db5d0795ef9e9de68843bb85c5e6"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,409 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T13:01:32+0800",
+  "exported_count": 33,
+  "failed_count": 0,
+  "total_rows": 4330,
+  "total_bytes": 831396,
+  "elapsed_sec": 0.08,
+  "exported": [
+    {
+      "table": "collect_skill_exp_reward",
+      "file": "tables/collect_skill_exp_reward.json",
+      "source": "bin_table",
+      "row_count": 250,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 23171,
+      "sha256": "2228fa5094906dbe8aa88c8eabe7d9b0d586b084bfdc4ed48df4c909ff17c7e3"
+    },
+    {
+      "table": "collect_skill_level_reward",
+      "file": "tables/collect_skill_level_reward.json",
+      "source": "bin_table",
+      "row_count": 250,
+      "col_count": 4,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 24835,
+      "sha256": "4ea32548e2ed72500d73a9cd6f29a41e451e9d10e575255c58dccf825401fd60"
+    },
+    {
+      "table": "com_collect_effect",
+      "file": "tables/com_collect_effect.json",
+      "source": "bin_table",
+      "row_count": 366,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 82524,
+      "sha256": "5e33cb5a9e8aeb8b6964c20b5a038e39302b53cefcb90a9865c0e58fd5c09da6"
+    },
+    {
+      "table": "com_collect_skill",
+      "file": "tables/com_collect_skill.json",
+      "source": "bin_table",
+      "row_count": 400,
+      "col_count": 15,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 75521,
+      "sha256": "f166dcf6787f05bcd8864f83f899cbbfdf56656c4579e4463957e3f3e709246d"
+    },
+    {
+      "table": "com_compose_skill",
+      "file": "tables/com_compose_skill.json",
+      "source": "bin_table",
+      "row_count": 260,
+      "col_count": 17,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 54170,
+      "sha256": "48fd3377fb385d279d089f517fda134d99da2aa3ae45cc3c3108987d7bf36f11"
+    },
+    {
+      "table": "com_free_compose_data",
+      "file": "tables/com_free_compose_data.json",
+      "source": "bin_table",
+      "row_count": 1420,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 374037,
+      "sha256": "660c5c4fca1e1daecaa2423e46cf840592159c8037d3f0e078787587af832e96"
+    },
+    {
+      "table": "com_free_compose_type",
+      "file": "tables/com_free_compose_type.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5675,
+      "sha256": "cd77b1e8ca2333f853c17b376e8f680df7f88ec6d8aef031914cec7ddd5b99aa"
+    },
+    {
+      "table": "life_skills_create_to_use",
+      "file": "tables/life_skills_create_to_use.json",
+      "source": "bin_table",
+      "row_count": 26,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1925,
+      "sha256": "ea035d1ae9f501d0941f12d6733227fae08929cd06a2835d9457c29c4c4ede09"
+    },
+    {
+      "table": "life_skills_mapping_of_collect",
+      "file": "tables/life_skills_mapping_of_collect.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2162,
+      "sha256": "001a091698e8a024e6dc6ccf65a67476ad651f7f27d934451d0f0f7dec21ebdb"
+    },
+    {
+      "table": "life_skills_mapping_of_compose",
+      "file": "tables/life_skills_mapping_of_compose.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7790,
+      "sha256": "700ae6c092fd43cb5fdbaedc96a238ee7484d03815d13f417a20053fcb3b5082"
+    },
+    {
+      "table": "life_skills_use_to_stuff",
+      "file": "tables/life_skills_use_to_stuff.json",
+      "source": "bin_table",
+      "row_count": 78,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 6284,
+      "sha256": "5cf90695161a9c1ac17585f5576b73a5b8266bbdd3842a94f8f3d2c56f772bde"
+    },
+    {
+      "table": "life_equip_data",
+      "file": "tables/life_equip_data.json",
+      "source": "bin_table",
+      "row_count": 63,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22459,
+      "sha256": "245904dcdd65da826d1284409d7be94a6074bac90b1f8812b484724c6245c093"
+    },
+    {
+      "table": "life_equip_suit_attr",
+      "file": "tables/life_equip_suit_attr.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9208,
+      "sha256": "28064e507be7deae6f02bd00a39aacfd7f4dc84507b50ff1571582d5d242c01c"
+    },
+    {
+      "table": "life_equip_suit_map",
+      "file": "tables/life_equip_suit_map.json",
+      "source": "bin_table",
+      "row_count": 135,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8750,
+      "sha256": "2f03f1c06acb38859d500abd45b879228abd883cade7a632343b32abdf8b4d15"
+    },
+    {
+      "table": "life_equip_suits",
+      "file": "tables/life_equip_suits.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2342,
+      "sha256": "5bd249e52df3b2f0c4fd4efbec8d1518ad632f3b48861718697daf3ed1ef1615"
+    },
+    {
+      "table": "life_equip_suits_info",
+      "file": "tables/life_equip_suits_info.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3589,
+      "sha256": "7c8ac912c50c94d6897b2dd8fa2e0f34564d9bdfa9c71192a2b42f244211f76d"
+    },
+    {
+      "table": "identity_work_addition",
+      "file": "tables/identity_work_addition.json",
+      "source": "bin_table",
+      "row_count": 34,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9424,
+      "sha256": "6c20f93adc4fe57f679178ffbe16f66927295bae265b1b413417b9ae8b90bd35"
+    },
+    {
+      "table": "identity_work_authenticate",
+      "file": "tables/identity_work_authenticate.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 5,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 5457,
+      "sha256": "4fb7a5739113366bd0afdd45735a008ef1758042a9454566e2822504fa2346fa"
+    },
+    {
+      "table": "identity_work_config",
+      "file": "tables/identity_work_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 365,
+      "sha256": "df119609f12e78b959a199ecf244170303701f288c4190559fef5637e5d9a8eb"
+    },
+    {
+      "table": "identity_work_level",
+      "file": "tables/identity_work_level.json",
+      "source": "bin_table",
+      "row_count": 160,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 11915,
+      "sha256": "f8ba1ff3a2f5f83e701d51fe2b65014f02878ea4494366cb1eab6d1a65f82dfb"
+    },
+    {
+      "table": "identity_work_require",
+      "file": "tables/identity_work_require.json",
+      "source": "bin_table",
+      "row_count": 64,
+      "col_count": 6,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 8170,
+      "sha256": "6efaf247ea2e049380d1127c9f53306c9310df002b7ea9c802e7391d9fb8603d"
+    },
+    {
+      "table": "identity_work_require_stuff",
+      "file": "tables/identity_work_require_stuff.json",
+      "source": "bin_table",
+      "row_count": 256,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 22846,
+      "sha256": "54e4acbf53b05620e6e43b471f8df1bdfba6df8f0b926084fcee82276bc09721"
+    },
+    {
+      "table": "identity_work_require_sysd",
+      "file": "tables/identity_work_require_sysd.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 593,
+      "sha256": "cbe1072d919b0e8b10ed22dbded59a051e6f2ef007eb23a84ba8f910b02d6acc"
+    },
+    {
+      "table": "identity_work_stage_to_talent",
+      "file": "tables/identity_work_stage_to_talent.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 616,
+      "sha256": "a87f98ac49a69ea4d6a780066cc121b3d07982f50e78d52f27c8c6ed018b01ff"
+    },
+    {
+      "table": "identity_work_stage_ui_name",
+      "file": "tables/identity_work_stage_ui_name.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 631,
+      "sha256": "b41b5a38c7939e7d54ae06092b4d67dbdb7aa37efab45daef761f90420005c54"
+    },
+    {
+      "table": "identity_work_stuff",
+      "file": "tables/identity_work_stuff.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4392,
+      "sha256": "7e32999ce24383668d9025ee192b523441d0cc9896d76b0eae1fb198a9a62fc5"
+    },
+    {
+      "table": "identity_work_talent",
+      "file": "tables/identity_work_talent.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 26,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 14635,
+      "sha256": "6471aa78d132b532a4a20c5f7408927699285a15727b34804ca7d797a8cb93d5"
+    },
+    {
+      "table": "identity_work_talent_inlay",
+      "file": "tables/identity_work_talent_inlay.json",
+      "source": "bin_table",
+      "row_count": 320,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 30573,
+      "sha256": "1b27bca6a0948c9f4644a7a12c406ce3051a34d74387cb7c7769e0c096746858"
+    },
+    {
+      "table": "identity_work_talent_skill",
+      "file": "tables/identity_work_talent_skill.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 20,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4146,
+      "sha256": "1ddb0e84673e435d2926c9a1e32e56efb3c422fc0208317d1285d9afee15a52f"
+    },
+    {
+      "table": "identity_work_upgrade",
+      "file": "tables/identity_work_upgrade.json",
+      "source": "bin_table",
+      "row_count": 24,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6491,
+      "sha256": "b98085cfc07a32fdc7297d786036a48b0060a24600a4c2b5473bd3d887fcb37d"
+    },
+    {
+      "table": "equip_dazao_data",
+      "file": "tables/equip_dazao_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 871,
+      "sha256": "a05488aa386844075eb32abd0da2545ca234f4097b5eb01a65de0d9b43425a40"
+    },
+    {
+      "table": "equip_dazao_region",
+      "file": "tables/equip_dazao_region.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2645,
+      "sha256": "385f02606a7a6c850486fe8044da1a64f91c1d0ea4cd1bcf4acb8667d9e00920"
+    },
+    {
+      "table": "equip_forge",
+      "file": "tables/equip_forge.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3184,
+      "sha256": "3ac83c838ba36a6eb0dea0d12ad64c8d639382cb9760873d734ced5cd4b2cf6e"
+    }
+  ],
+  "failures": []
+}

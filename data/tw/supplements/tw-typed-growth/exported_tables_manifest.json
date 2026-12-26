@@ -1,0 +1,85 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-22T22:44:41+0800",
+  "exported_count": 6,
+  "failed_count": 0,
+  "total_rows": 5472,
+  "total_bytes": 2001229,
+  "elapsed_sec": 0.09,
+  "exported": [
+    {
+      "table": "skill_enhance_level_str_key",
+      "file": "tables/skill_enhance_level_str_key.json",
+      "source": "bin_table",
+      "row_count": 1440,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 104932,
+      "sha256": "b8ed7939e12aa1fc3c07148dae99b0c23ed7a73d4d693bb8b2975524357d6c8b"
+    },
+    {
+      "table": "skill_enhance_money_str_key",
+      "file": "tables/skill_enhance_money_str_key.json",
+      "source": "bin_table",
+      "row_count": 1800,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 136062,
+      "sha256": "b42d5abb0ac4d605d67065f8bc82b670fc9c2a3615d5d0b3181cb9bdf7d9dd5a"
+    },
+    {
+      "table": "skill_intensify",
+      "file": "tables/skill_intensify.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8287,
+      "sha256": "43d0ff24e39bface63084800f62b8c017c00be82156754af0d6f2d68784b5db3"
+    },
+    {
+      "table": "juexue_enhance",
+      "file": "tables/juexue_enhance.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1324,
+      "sha256": "21d714045663757edb99b294298d162e4086f62b0840d7aeaaf1fc0edf84ad0d"
+    },
+    {
+      "table": "avatar_rebirth_attrs",
+      "file": "tables/avatar_rebirth_attrs.json",
+      "source": "bin_table",
+      "row_count": 2211,
+      "col_count": 53,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1749297,
+      "sha256": "5506401ef63e4634a851d883e0bcf9556cbb9c06403ea603c34fcddef4a73c9d"
+    },
+    {
+      "table": "life_attr_hum_config",
+      "file": "tables/life_attr_hum_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 25,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1327,
+      "sha256": "1e4c69531619d936e0611fdcc93f0a99c9564fb173789670db201771e7e9dc36"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,30 @@
+# M2d 台服战斗契约（63.1.1.79，双安卓实测，普通野怪奖励待核实）
+
+- 本机 `@monster 场景 刷点` 与 `@reservation 5 区域` 分别使用台服刷点和区域编号，后者只在固定中心放一只，按表刷新。
+- `skill_helper` 以原序号发 `combat_skill_begin` 登记主技能、连段、目标、资源与冷却。随后序号加一用于 `combat_hit` 和结束，命中点按技能和完整键去重。
+- `skill_base.py:114,134,214–237`、`skill_helper.py:290–298`、`skill_state_pre.py:51–57` 在切技、连段和打断时分别处理结束与冷却。无下一招时第二项为 0。已终止的同一招再报结束或冷却时不重置计时、不重播动作。未匹配的消息仍拒绝。
+- `skill_helper.py:656–687,807–841` 区分命中数组、选中目标与法术区域目标。拒绝时仅记类型和匹配结果。战斗中 32401 命中按 `buffs[3168196_1]` 叠加破敌，层数取系数表长度，脱战移除，个人层数不向旁观者发送。
+- 同场可见、存活、阵营、等级和控制由服务端检查。忽略上报的坐标、朝向、伤害、命中状态与客户端时间。
+- `target.py:479` 与 `formula.py:413` 的普通施法水平距离严格小于技能距离加目标碰撞半径，上下界也不含等号。追击和缓存目标距离不作为施法授权。
+- `physics.py:349,800` 取陆地 `model.cap_box[0]`，缺省 0.5。`common/misc.py:2568,3062` 分别由 monsters_show.model_id 和 school_show.bodytype、model_id_2 关联基础模型。
+- `skill_chase.py:60,186` 的 face=1 朝锁定对象转向，步行追击以攻击距离减 0.2 为导航参数。服务端从锁定时双方位置推算方向。
+- `skill_helper.py:547,656` 选中对象可在本次范围外。`target.py:616,778,806` 与 `formula.py:301,308,362,413` 按命中点中心、前向偏移、长方体或圆柱和目标半径逐个复核群攻。ignore_region 仅放行仍在射程内的锁定对象。单体保留施法距离和锁定限制。
+- 怪物按 `formula_monster` 计算生命和攻防。伤害及治疗由技能成长、命中占比和台服公式共同计算。
+- 根属性以子项掩码投影。先发目标生命，再发攻击者 `BehitPacked`，最后发死亡事件、移除和按表刷新。
+- 击杀按怪物实体编号唯一结算。当前表能核对任务击杀条件，`drop_ascription` 只表示归属，不能据此发物品。
+- 玩家死亡将零生命和 `base.dead_client_info` 一起持久化。`dead_page_new.py:278` 直接显示 killer，`state_die.py:30` 将其拼入聊天。存档保留模板号，死亡和重登时按 `monsters_show[No].name` 给本人发送名字。
+- `revive_inplace` 从背包扣除 `dead_revive[1].i_revive_item`，按表恢复生命、内力和无敌时间。
+- `revive_nearest_place` 读取本场景出生点。两种复活只接受死亡角色，重复请求不再消耗。
+- `state_die.py:30` 和 `player_other/sync_die.py:24` 先读死亡事件第三项。按 `fushen_dead_net_info.py:8`、`net_info_base.py:11,17,25`，未附身也应为 baby_id、pos、yaw 三个空串。第一项给 `hit_server.py:303` 取长度，无命中详情时传空列表。
+- 序章的 15238、15256、15244、50607、15248 各按任务表的 special_monsters_world、pos、yaw 与 live_time 投放。
+- monster/task.py:14 的 task_data.task_id 绑定任务实例，序章无刷点 serial_id，沿用客户端缺省值 0。任务怪只给接取者显示，超时或离场清除。按 task_checker.py:146 的 kill_special_monsters_num[怪物编号] 在回场或重登时恢复未击杀者。
+- skill_helper.py:807 经 combat_magic_field 发 15 项 MFCreateNetInfo。云梦 320 的 320001 按目标定点施放。
+- trigger.py:450、457 的 interval_list 是相对起点的绝对时间，半径、伤害占比和冷却修正来自 magic_fields。
+- 法术区域的命中键由 common/combat/hit.py:18 转到 skill_misc.py:60 的 magic_fields 查找。hit_consts.py:6 固定命中点等级为 1。
+- `formula_player` 节点 1449–1459 依赖 school_c_pro_atk。已核对 62,405 个脚本索引、MTableReader 和 MHexData 的清单及 10,982 张表头、py2cpp_split 和战斗分组配置。未找到门派系数，school_attrs_summary 只有元素类型。
+- 节点 3270 的 ADD_DAMAGE_BASE 为 PRO_DMG、DIR_DMG、SKILL_EXTRA_DMG 之和。缺整张系数表时，只计算后两项和独立的基础伤害，按需记录省略的元素伤害。面板与修为仍计算元素属性。若今后接入表但缺行或列，仍报错。
+- avatar/skill_item.py:63 的 COST_MP 先套技能、角色与减耗增益，再向上取整。
+- 普通野怪未查到通用奖励数量表。序章部分怪物缺追击速度，只做原地反击，未加入未核实的助战伤害。
+- 以等级、原型和模板相乘时，两个金刀刹模板得到 600000 生命，仍需核实实例修正和剧情助战。
+- scene_info.entre_add_buff 在 74 载入强化 31188，在 2104 载入标记 30321。两者换图移除，死亡只保留 30321，重登按当前地图和生死状态重建。
+- buff_service.py:200 只展示 show=1。两种入场效果均为 2，只参与会话计算。31188 的 RATE_UP_FINAL=100 作为 BUFF_RATE_UP_FINAL 输入，按公式上限取 4。

@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T01:09:13+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 9028,
+  "total_bytes": 4588862,
+  "elapsed_sec": 0.18,
+  "exported": [
+    {
+      "table": "model",
+      "file": "tables/model.json",
+      "source": "bin_table",
+      "row_count": 9028,
+      "col_count": 183,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4588862,
+      "sha256": "8ab6f3a905bb5367a0a1abdc7c5d0f7e4767d18e8959c6b249d39f274a3120a6"
+    }
+  ],
+  "failures": []
+}

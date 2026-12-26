@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T15:17:15+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 10,
+  "total_bytes": 1609,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "school_play_stuff",
+      "file": "tables/school_play_stuff.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1609,
+      "sha256": "324c8baf0777c2723f51c591fbd932479ddebbeaeda6ee305200b40202ff5343"
+    }
+  ],
+  "failures": []
+}

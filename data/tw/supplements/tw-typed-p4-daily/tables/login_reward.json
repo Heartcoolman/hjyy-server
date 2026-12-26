@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"login_reward","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index136#6","row_count":1,"key_types":["int"],"columns":["mail_no","id"],"sha256":"1b16a117b5d6e1612d2b580878673c239dbd05b0642ac8334ea53e9976f1fce8","rows":[{"key":15,"key_type":"int","data":{"mail_no":292,"id":15}}]}

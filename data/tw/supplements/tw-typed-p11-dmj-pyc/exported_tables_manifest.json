@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T10:30:53+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 851,
+  "total_bytes": 183445,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "dmj_singel_param",
+      "file": "tables/dmj_singel_param.json",
+      "source": "pyc_static:tagged",
+      "row_count": 1,
+      "col_count": 16,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 718,
+      "sha256": "8a30e492090b3176e8d4530ffdbce188d09c110ee2553a29cf17b323103770c7"
+    },
+    {
+      "table": "dmj_single_ps_train",
+      "file": "tables/dmj_single_ps_train.json",
+      "source": "pyc_static:tagged",
+      "row_count": 850,
+      "col_count": 14,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 182727,
+      "sha256": "850e91a76338ecf26d5f453966d5cb963d26042b3e4732fbdd641b7d9600d368"
+    }
+  ],
+  "failures": []
+}

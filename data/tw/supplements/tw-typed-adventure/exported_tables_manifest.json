@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T00:29:27+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 3481,
+  "total_bytes": 739318,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "adventure",
+      "file": "tables/adventure.json",
+      "source": "bin_table",
+      "row_count": 501,
+      "col_count": 83,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 257418,
+      "sha256": "92202f6c642cb0da28d85eaafa57fad700cce41fbfad3596092f418739906691"
+    },
+    {
+      "table": "adventure_trigger",
+      "file": "tables/adventure_trigger.json",
+      "source": "bin_table",
+      "row_count": 2291,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 347875,
+      "sha256": "ef99906890f660ade73a595e9655859e4f6cd933c9d928967c09352b6d511d96"
+    },
+    {
+      "table": "adventure_task_to_idx",
+      "file": "tables/adventure_task_to_idx.json",
+      "source": "bin_table",
+      "row_count": 491,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 40804,
+      "sha256": "02bc83eafedcfc0bb80bab6a93632e065f298794455954490283d20515693d4a"
+    },
+    {
+      "table": "collection_stuffs",
+      "file": "tables/collection_stuffs.json",
+      "source": "bin_table",
+      "row_count": 198,
+      "col_count": 51,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 93221,
+      "sha256": "67add5d8acd5d7b0971f7fe0ec37f1177e28554b1d7e2541985b56d4df1970de"
+    }
+  ],
+  "failures": []
+}

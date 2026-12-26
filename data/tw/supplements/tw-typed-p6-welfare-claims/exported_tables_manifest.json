@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-25T11:01:45+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 280,
+  "total_bytes": 114290,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "welfare_newperson_data_config",
+      "file": "tables/welfare_newperson_data_config.json",
+      "source": "bin_table",
+      "row_count": 145,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 89082,
+      "sha256": "a9714a15785e32e3145edb75eec7db3b218e57fb0fe99f0d7b21fecbcfd5d615"
+    },
+    {
+      "table": "welfare_newperson_help_config",
+      "file": "tables/welfare_newperson_help_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 531,
+      "sha256": "59dae7d0fbcab337153cb56cfbd2021924902b882b768209a320572068f18d91"
+    },
+    {
+      "table": "guider_activity_tab",
+      "file": "tables/guider_activity_tab.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2600,
+      "sha256": "67d6058352a1130cd7539881b0ee3abdbc46b53bc841de7e4b952ac8abdaf2bf"
+    },
+    {
+      "table": "guider_activity_task_data",
+      "file": "tables/guider_activity_task_data.json",
+      "source": "bin_table",
+      "row_count": 62,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16638,
+      "sha256": "bcca04a778df815aaed52fb2c94bbe4385e1a25635348708ad9e3ef72f5deaf6"
+    },
+    {
+      "table": "guider_activity_task_complete",
+      "file": "tables/guider_activity_task_complete.json",
+      "source": "bin_table",
+      "row_count": 63,
+      "col_count": 43,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5439,
+      "sha256": "b2b4333b0e68b58127d57a28e1eef3d1a749354362ca6601586c0f5d50a4dc9f"
+    }
+  ],
+  "failures": []
+}

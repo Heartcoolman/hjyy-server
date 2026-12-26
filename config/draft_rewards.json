@@ -1,0 +1,19 @@
+{
+  "policy": "SERVER_DRAFT_POLICY",
+  "note": "私服草稿，不是台服实表或官方公式。只补归档确实查无的规则，改完重启生效。",
+  "monster_kill": {
+    "enabled": true,
+    "exp_per_level": 10,
+    "gold_per_level": 10,
+    "daily_limit": 200
+  },
+  "signin": {
+    "retroactive_reset": "month"
+  },
+  "lunjian": {
+    "disconnect": "void"
+  },
+  "guild_sit": {
+    "cultivation_per_tick": 0
+  }
+}

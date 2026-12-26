@@ -1,0 +1,139 @@
+"""TW 63.1.1.79. Only catalog characters have the verified clothing inventory."""
+import time
+from uuid import uuid4
+
+from hjyy.services import consumables, dyeing, miwen, title
+from hjyy.services.chapter import instance_key
+from hjyy.services.outfits import OutfitError
+from hjyy.services.mounts import unlock_mount_locked
+from hjyy.services.recovery import use_locked
+from hjyy.services.task_items import BAG, NORMAL_BAG
+from hjyy.sync.schema import View
+from .imp_growth import use_ultimate_locked
+from .registry import Method
+
+# common/consts/stuff_consts.py: ACTION_USE_STUFF=1 and error codes.
+_USE_ERRORS = {
+    'already_unlocked': 112077,  # E_ERROR_FASHION_HAS_UNLOCK
+    'ineligible': 105079,        # E_ERROR_SCHOOL_LIMIT
+    'not_owned': 105096,         # E_ERROR_ID
+    'invalid_level': 109053,     # E_ERROR_CANNOT_USE_LEVEL_LIMIT
+}
+_DEFAULT_USE_ERROR = 105097      # E_ERROR_ITEM
+
+
+def _apply(outfits, state, name, args, now):
+    # common/consts/equip_consts.py: E_UNLOCK_EQUIP_VIEW, E_REFRESH_EQUIP_YIGUI,
+    # PARAM_TYPE_DRESS_UP_EQUIP_VIEW, PARAM_TYPE_TAKE_OFF_EUIQP_VIEW, ERR_OK.
+    # imp_equips.py:16 -> EquipService.equips_do_event:175 consumes one Dict.
+    outfits.restore_live(state, now)
+    if name == 'rpc_use_stuff':
+        no = outfits.unlock(state, instance_key(args[0]), now)
+        return dict(event=1, errcode=0, data=dict(first_active=True, No=no))
+    equip = state['equip_views']
+    if name == 'rpc_equip_view_no2pos':
+        # MultiAttachStateView:98,118,136 selects 0/1 on an unlocked view.
+        # EquipService:2382 sends the four values, equip_consts event 34
+        # feeds cloth_content._on_multi_attach_state:917. No custom offsets.
+        no, pos, offset, values = args
+        if (type(no) is not int or no not in equip['has_views'] or outfits.info(no).view_type != 24
+                or type(pos) is not int or pos not in (0, 1)
+                or type(offset) is not int or offset != 0 or values != []):
+            raise OutfitError('invalid_attachment')
+        equip['dress_pos'][no] = pos
+        return dict(event=34, errcode=0, data=dict(view_no=no, pos=pos, is_offset=False))
+    # cloth_utility.equip:1567 / demount:1648 pass a list and source to
+    # EquipService:878-886. Only CALL_FROM_NORMAL is handled here.
+    if len(args) != 2:  # The single-argument variant belongs to MidAutumnVisitMain.
+        raise OutfitError('unsupported_event')
+    nos, source = args
+    if type(nos) is not list or type(source) is not int or source != 0:
+        raise OutfitError('unsupported_request')
+    off = name == 'rpc_take_off_equip_view'
+    equip['dress_views'] = outfits.plan(state['base'], equip['has_views'], outfits.slots(state),
+                                        nos, take_off=off)
+    dyeing.refresh(outfits.tw, state)
+    return dict(event=2, errcode=0, data=dict(type=2 if off else 1, No=nos, from_type=source))
+
+
+async def apply_outfit(session, name, args):
+    world = session.app.world
+    guid = session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    if name == 'rpc_use_stuff':
+        from hjyy.services import p11_treasure_guild_war as wars
+        if await wars.use_compass(world, player, args[0]):
+            return
+    async with player.lock:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+            return
+        state = player.actor.properties.snapshot(View.OWNER)
+        if name == 'rpc_use_stuff':
+            key = instance_key(args[0])
+            if (key not in state[NORMAL_BAG] and getattr(world, 'festivals', None)
+                    and await world.festivals.retry_empty_box_locked(player, key, 1)):
+                return
+            if key not in state[NORMAL_BAG] or key in state[BAG]:
+                # Keep unsupported task-item requests in the existing redacted diagnostics.
+                session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
+                return
+            number = state[NORMAL_BAG][key]['No']
+            if number in world.tw.rows['juexue_enhance_items']:
+                await use_ultimate_locked(world, player, state, key)
+                return
+            if await consumables.use_new_attr_locked(world, player, key, number):
+                return
+            if await unlock_mount_locked(world, player, key):
+                return
+            if await use_locked(world, player, key, 1):
+                return
+            if await miwen.use_locked(world, player, key):
+                return
+            if await consumables.use_playtest_item_locked(world, player, key):
+                return
+            if await title.use_item_locked(world, player, key):
+                return
+            if await consumables.use_box_locked(world, player, key, 1):
+                return
+            row = world.tw.get('stuff_items', number)
+            if row.get('type') != 2 or row.get('subtype') not in (1, 2, 3, 21):
+                session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
+                session.log('protocol', event='unsupported_item', rpc_name=name, No=number)
+                await session.reply('rpc_stuff_operation_back', 1, _DEFAULT_USE_ERROR, {'No': number})
+                return
+        try:
+            event = _apply(world.outfits, state, name, args, int(time.time()))
+        except OutfitError as exc:
+            session.app.gaps.record('outfit', name, exc.reason, session=session)
+            if name == 'rpc_use_stuff':
+                item_no = state[NORMAL_BAG].get(key, {}).get('No')
+                err = _USE_ERRORS.get(exc.reason, _DEFAULT_USE_ERROR)
+                extra = {'No': item_no} if type(item_no) is int else {}
+                await session.reply('rpc_stuff_operation_back', 1, err, extra)
+            return
+
+        def save(draft):
+            draft['equip_views'] = state['equip_views']
+            if name == 'rpc_use_stuff':
+                # Keep private stack metadata absent from the owner projection.
+                if key in state[NORMAL_BAG]:
+                    draft[NORMAL_BAG][key]['wrap_count'] = state[NORMAL_BAG][key]['wrap_count']
+                else:
+                    del draft[NORMAL_BAG][key]
+            return b'outfit'
+
+        receipt = await world.change_locked(player, uuid4().hex, save)
+        # The unlock callback opens the wardrobe immediately and reads has_views.
+        await world.flush_owner(player)
+        await session.reply('equips_do_event', event)
+        await session.app.db.delivered(receipt)
+
+
+ROUTES = {
+    'rpc_equip_view_no2pos': Method(apply_outfit, (4,), 'catalog'),
+    'rpc_use_stuff': Method(apply_outfit, (1,), 'catalog'),
+    'rpc_dress_equip_view': Method(apply_outfit, (1, 2), 'catalog'),
+    'rpc_take_off_equip_view': Method(apply_outfit, (1, 2), 'catalog'),
+}

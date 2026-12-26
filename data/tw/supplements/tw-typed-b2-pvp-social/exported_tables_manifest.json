@@ -1,0 +1,421 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T21:41:55+0800",
+  "exported_count": 34,
+  "failed_count": 0,
+  "total_rows": 1145,
+  "total_bytes": 1405194,
+  "elapsed_sec": 0.12,
+  "exported": [
+    {
+      "table": "arena_battle",
+      "file": "tables/arena_battle.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 972,
+      "sha256": "8a1183258d07fabf39773221b847d66b9b563f479e90520f223389825a8690ab"
+    },
+    {
+      "table": "battle_grounds_underground",
+      "file": "tables/battle_grounds_underground.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 485,
+      "sha256": "ff1c91cee09b59c8369b6a9b2da1aa8cad35d3dea4216f31112fb056bc5bb2e1"
+    },
+    {
+      "table": "battle_grounds_underground_typical",
+      "file": "tables/battle_grounds_underground_typical.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 527,
+      "sha256": "8863c29c243818194fe04a00463ec61fb5298eb43987eefde0aefc369907b417"
+    },
+    {
+      "table": "battlefield_hangup",
+      "file": "tables/battlefield_hangup.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 987,
+      "sha256": "070fe23710ad37d2d1796d52b5928459a9963ceb9eccc0b19c4c777436d6fa36"
+    },
+    {
+      "table": "buff_friend",
+      "file": "tables/buff_friend.json",
+      "source": "bin_table",
+      "row_count": 94,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7604,
+      "sha256": "2eae558965bda841edf08e6c11e529c3407cbab6bfc9eb6899aca9bdadbd28d4"
+    },
+    {
+      "table": "chat_forbid_dec_info",
+      "file": "tables/chat_forbid_dec_info.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2471,
+      "sha256": "b43c398b433784e56e530bc762f91089aca467fc07adda126f848f1eacdf342c"
+    },
+    {
+      "table": "chat_forbid_money",
+      "file": "tables/chat_forbid_money.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 537,
+      "sha256": "b5adb848615962079409bb4dbb7d152311ba513013d73e6e5ff642ba74f12c3d"
+    },
+    {
+      "table": "chat_max_count",
+      "file": "tables/chat_max_count.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1350,
+      "sha256": "bd54b114e4d36d5c8a1edcc548702af1870e541c4e3ca2b500139a1ce4d97cd5"
+    },
+    {
+      "table": "follow_shield_conf",
+      "file": "tables/follow_shield_conf.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 672,
+      "sha256": "b854c44a098b844004b0d5b8cb6e12c2d8c4ec19183546b98d4ae90703e7f19b"
+    },
+    {
+      "table": "forbid_chat_types",
+      "file": "tables/forbid_chat_types.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 742,
+      "sha256": "97fc1aba406d288f7246fe67276527cec8950c06ce46fc35355afe1f90aa88e8"
+    },
+    {
+      "table": "huashan_chuangong_config",
+      "file": "tables/huashan_chuangong_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5361,
+      "sha256": "315478d0d1a21ff5ab9e21f1f7312a9da28849d9b249a3def4ff17b89d07d59f"
+    },
+    {
+      "table": "jieyi_fuben_score_mode",
+      "file": "tables/jieyi_fuben_score_mode.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 852,
+      "sha256": "6fed3d4c8f949f955797cc5713987bb40ac41ce9f7c442df1ac57f4ceed94b60"
+    },
+    {
+      "table": "jieyi_recalculate",
+      "file": "tables/jieyi_recalculate.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 384,
+      "sha256": "f8b48ea033df13d3614f67c9f29eba6b8aab4c72fd38e36061819fac2362b779"
+    },
+    {
+      "table": "jieyi_server_days_mode",
+      "file": "tables/jieyi_server_days_mode.json",
+      "source": "bin_table",
+      "row_count": 76,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9799,
+      "sha256": "9ec4559ecd7aae75bc4d80f8e917e10af286c81812b0c573d66ed9bc3dfa8223"
+    },
+    {
+      "table": "meditate_config",
+      "file": "tables/meditate_config.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 740,
+      "sha256": "04cba26250c0ce763ac4e051684e86336e50c132d6de81bffe7a95e0a62e2230"
+    },
+    {
+      "table": "meditate_events",
+      "file": "tables/meditate_events.json",
+      "source": "bin_table",
+      "row_count": 149,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 45886,
+      "sha256": "ce451727f2585119641ebdec46ccab58793e10dd2a8a1f1b44b60c03419ae213"
+    },
+    {
+      "table": "meditate_resorts",
+      "file": "tables/meditate_resorts.json",
+      "source": "bin_table",
+      "row_count": 73,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19641,
+      "sha256": "68abea213318cd49a95ad094686840d9069ecf58dff75274f6aa43f894d1eb00"
+    },
+    {
+      "table": "pvp_box",
+      "file": "tables/pvp_box.json",
+      "source": "bin_table",
+      "row_count": 94,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8275,
+      "sha256": "d4362692a9bf51c43a2d8d1241ebcb32a9549275106046a4904f291435a2d107"
+    },
+    {
+      "table": "pvp_level_season",
+      "file": "tables/pvp_level_season.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 17008,
+      "sha256": "61dd021282089858bfdd66e14308be4fb9bbebd7e9b17275bb8189bd1cd6d795"
+    },
+    {
+      "table": "pvp_season_reward10",
+      "file": "tables/pvp_season_reward10.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5313,
+      "sha256": "45f3aca18c33d6f1cd0fe3d3044b2ed3836a0acb21c1b55f78c0a4296474ec42"
+    },
+    {
+      "table": "pvp_season_reward12",
+      "file": "tables/pvp_season_reward12.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5312,
+      "sha256": "093e8b937d82f9c0da71a51e0509d6c79696617e93ca42023983e0fe3969ab1b"
+    },
+    {
+      "table": "pvp_season_reward2",
+      "file": "tables/pvp_season_reward2.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5311,
+      "sha256": "b88d914f0e58d0b81b7ebeb75733df0a39b0f24d39fa8a7c62174723fb26b7a0"
+    },
+    {
+      "table": "pvp_season_reward4",
+      "file": "tables/pvp_season_reward4.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5311,
+      "sha256": "24499af3ad8e6b9e4ee7f92388a1c3d997be4295adbf8a2eb81cb7f20c0d99e8"
+    },
+    {
+      "table": "pvp_season_reward6",
+      "file": "tables/pvp_season_reward6.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5311,
+      "sha256": "6d2e42c6a5e2ccfdfa3be7b1e00ca090ba77eb55a9bd7de88d6e86c55b517bc8"
+    },
+    {
+      "table": "pvp_season_reward8",
+      "file": "tables/pvp_season_reward8.json",
+      "source": "bin_table",
+      "row_count": 30,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5311,
+      "sha256": "e98a00e28bab33de09d080f927fd86f5e1c5c98ce47f9e22f1876d347eaaec08"
+    },
+    {
+      "table": "pvp_state",
+      "file": "tables/pvp_state.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 456,
+      "sha256": "4ee50143c2e60b8daee38e34b8c6cd6014a5158e08f454a03eaae0765793e2fb"
+    },
+    {
+      "table": "pvp_task",
+      "file": "tables/pvp_task.json",
+      "source": "bin_table",
+      "row_count": 69,
+      "col_count": 14,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 83771,
+      "sha256": "4a2e091c675f5cd9bf5eed82e2ee0b43d2393f7f6a6a9ccb9cfbafe6c1ad53dc"
+    },
+    {
+      "table": "pvp_vip_special_reward",
+      "file": "tables/pvp_vip_special_reward.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 536,
+      "sha256": "3d4065c598a15b50c69ac5cac43f34c8695b9f2be97a503715c4ead6bc391359"
+    },
+    {
+      "table": "school_building",
+      "file": "tables/school_building.json",
+      "source": "bin_table",
+      "row_count": 60,
+      "col_count": 69,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 115539,
+      "sha256": "a1122e4c5b13491409d19c3942a7984f6975f77434eff896b785233f32516ec9"
+    },
+    {
+      "table": "school_donate",
+      "file": "tables/school_donate.json",
+      "source": "bin_table",
+      "row_count": 54,
+      "col_count": 34,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 1001595,
+      "sha256": "1349534b180bc1334a6792b1c81f3c4599d8118ac5f9b9459530f5e9a4eb4aa8"
+    },
+    {
+      "table": "school_play_data",
+      "file": "tables/school_play_data.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 39336,
+      "sha256": "8b41c0d884afd1a1a4daf8c62b3856d2688db07ad2ee467fa453089adafdcf29"
+    },
+    {
+      "table": "school_play_time",
+      "file": "tables/school_play_time.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 859,
+      "sha256": "52f985c762aadb515a2178081e284bf65948fc9d73b26954a2fffa3074eb99fc"
+    },
+    {
+      "table": "school_pvp_npc",
+      "file": "tables/school_pvp_npc.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4067,
+      "sha256": "2bf81e3aea8a5c05eb2bafba4e4484a862307b76cb6ca9a3f84696f1f7ed0674"
+    },
+    {
+      "table": "zhulu_season_time",
+      "file": "tables/zhulu_season_time.json",
+      "source": "bin_table",
+      "row_count": 20,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2873,
+      "sha256": "26ed6936c73841faf155783ac03455528aa891d6db97d0e7dfc8c9daf2439250"
+    }
+  ],
+  "failures": []
+}

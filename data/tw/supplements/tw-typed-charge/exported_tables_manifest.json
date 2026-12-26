@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T20:40:43+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 46,
+  "total_bytes": 8134,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "charges",
+      "file": "tables/charges.json",
+      "source": "bin_table",
+      "row_count": 45,
+      "col_count": 12,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 7571,
+      "sha256": "b46f6f6c5283e217fe50672ffbf021efe00ad12489dc79239f30eb18f9d90eaa"
+    },
+    {
+      "table": "charges_const",
+      "file": "tables/charges_const.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 563,
+      "sha256": "cdc94705670be425fde411e925e51c22030e6a4b4f69cb93d94bde4c750174fc"
+    }
+  ],
+  "failures": []
+}

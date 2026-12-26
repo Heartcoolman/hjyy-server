@@ -1,0 +1,181 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T02:58:55+0800",
+  "exported_count": 14,
+  "failed_count": 0,
+  "total_rows": 956,
+  "total_bytes": 1909469,
+  "elapsed_sec": 0.09,
+  "exported": [
+    {
+      "table": "equip_enhance_exp",
+      "file": "tables/equip_enhance_exp.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 82,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2205,
+      "sha256": "cde33280628dab87a0dbde9cfe192070ad68bf20ab1b2bcfa0d0c124b4abfd0a"
+    },
+    {
+      "table": "equip_enhance_limit",
+      "file": "tables/equip_enhance_limit.json",
+      "source": "bin_table",
+      "row_count": 200,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 15773,
+      "sha256": "72d3527e0aebf73550ed1a881d31e47368d0ed848ce169f4fc39bbb838ea9be3"
+    },
+    {
+      "table": "equip_enhance_random",
+      "file": "tables/equip_enhance_random.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 627,
+      "sha256": "1baacb4f8fca21ea9f2d2fefb7b5f57551d7ae82b2d8c10ccf33e32b199551f6"
+    },
+    {
+      "table": "equip_misc",
+      "file": "tables/equip_misc.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 703,
+      "sha256": "4f24adeb8cc75f1daf49d149a6aafb9b82822acb8ca881282e0ec33a02a33189"
+    },
+    {
+      "table": "refine_args",
+      "file": "tables/refine_args.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 833,
+      "sha256": "301d4735cb8be61efa42ede1796044544ae3cc51ff911d5c3dbc58a9c47fe2be"
+    },
+    {
+      "table": "refine_attr",
+      "file": "tables/refine_attr.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1237,
+      "sha256": "8a5fe344c6ebc7e4affaad02c1dc5fdd7f151afe606b759b67f2b416fb575091"
+    },
+    {
+      "table": "refine_data",
+      "file": "tables/refine_data.json",
+      "source": "bin_table",
+      "row_count": 600,
+      "col_count": 131,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1822435,
+      "sha256": "bc02e8029f70ff4f66e0180a273700996ff1ad699783415db11604b94cae8bd3"
+    },
+    {
+      "table": "refine_score",
+      "file": "tables/refine_score.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 618,
+      "sha256": "a1408746e740f37f04fac335854629db3684a740a20cf256412d8685a77f9b98"
+    },
+    {
+      "table": "diamond_max_level_config",
+      "file": "tables/diamond_max_level_config.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 444,
+      "sha256": "ab0813aa3127b213f6028351832938590e500734b3917aebee4cd14942907be5"
+    },
+    {
+      "table": "diamond_mode",
+      "file": "tables/diamond_mode.json",
+      "source": "bin_table",
+      "row_count": 132,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 61009,
+      "sha256": "3d394c928746b381b1658d03f46bfd9a2f435cdf771b9ba73357a2f8a1865513"
+    },
+    {
+      "table": "diamond_first_class",
+      "file": "tables/diamond_first_class.json",
+      "source": "bin_table",
+      "row_count": 2,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 516,
+      "sha256": "0351d04e231c4e37240cbc821b84b5fc4194fc75a931d826b03147287b284cca"
+    },
+    {
+      "table": "diamond_second_class",
+      "file": "tables/diamond_second_class.json",
+      "source": "bin_table",
+      "row_count": 6,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1396,
+      "sha256": "be07f5f72b65cc5c4af0544f5e0a3a469340231a987f0138bdf1632ee4371ef2"
+    },
+    {
+      "table": "diamond_compound_setting",
+      "file": "tables/diamond_compound_setting.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 361,
+      "sha256": "24b9b6dce9bf9b84cb78d5779482aa7671fedecdd594bc28b5c606b64f5b4461"
+    },
+    {
+      "table": "team_data",
+      "file": "tables/team_data.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 24,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1312,
+      "sha256": "5bcd8c07f3ec79bd7e03b228d377b125319c2a4491043f57dba599699d20f044"
+    }
+  ],
+  "failures": []
+}

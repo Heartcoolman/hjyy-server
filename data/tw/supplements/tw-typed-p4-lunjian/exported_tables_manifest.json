@@ -1,0 +1,217 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-24T12:00:38+0800",
+  "exported_count": 17,
+  "failed_count": 0,
+  "total_rows": 375,
+  "total_bytes": 115899,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "lunjian",
+      "file": "tables/lunjian.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 40,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4670,
+      "sha256": "8d8775b497462840260bf1a2f33fc213bd51ed5e0d1a29af25ad152b24caa9b5"
+    },
+    {
+      "table": "lunjian_fail_para",
+      "file": "tables/lunjian_fail_para.json",
+      "source": "bin_table",
+      "row_count": 11,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 872,
+      "sha256": "600897c68fecb82f68140382ec5a364c285865f7c3081692f63cd758e23fd94e"
+    },
+    {
+      "table": "lunjian_level",
+      "file": "tables/lunjian_level.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1909,
+      "sha256": "c1be1d453a4cd6afeb990d56f44810dc95f9b31c3690caf2261c1113c2b1dda5"
+    },
+    {
+      "table": "lunjian_map",
+      "file": "tables/lunjian_map.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 878,
+      "sha256": "eed5978aeeba525eaabd1912b439791c8c90ebf676c6b3881e25893ddf30cff2"
+    },
+    {
+      "table": "lunjian_offline_buff",
+      "file": "tables/lunjian_offline_buff.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 877,
+      "sha256": "c1c474d2565b7fc29de031d004dfef7bf9c2f17b82d9e54b11029f8be7ad0fe9"
+    },
+    {
+      "table": "lunjian_score_level",
+      "file": "tables/lunjian_score_level.json",
+      "source": "bin_table",
+      "row_count": 14,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2840,
+      "sha256": "06bcd452989de7b0ba31059de9423fbeea5a35b4171e2899b48fad62c8a3e984"
+    },
+    {
+      "table": "lunjian_season",
+      "file": "tables/lunjian_season.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 439,
+      "sha256": "3c2df24fb425b74496acfa3462af562bcb623f80f5f06cab2a361e14873189e8"
+    },
+    {
+      "table": "pvp_battle",
+      "file": "tables/pvp_battle.json",
+      "source": "bin_table",
+      "row_count": 41,
+      "col_count": 22,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 43734,
+      "sha256": "75afc72d5fa4dbc7aadd424bdc2e4d35b013be3bd440b6ce7ce6e4785d288d98"
+    },
+    {
+      "table": "pvp_match_idx",
+      "file": "tables/pvp_match_idx.json",
+      "source": "bin_table",
+      "row_count": 76,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6227,
+      "sha256": "1568dfab3928f9e81ed1fdf6c3ef3bd9c1520d3d3b8df938d2f9968138980dd0"
+    },
+    {
+      "table": "pvp_reward_show",
+      "file": "tables/pvp_reward_show.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5792,
+      "sha256": "f946846e9058ada66b3ce66af2ee6f6c11e2a0cc4fe8a79b0012f1098b221ac2"
+    },
+    {
+      "table": "pvp_schedule_info",
+      "file": "tables/pvp_schedule_info.json",
+      "source": "bin_table",
+      "row_count": 129,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 33144,
+      "sha256": "6852a4bb11d61d56dfafc5f28e5d9a5c92fc056a9a1ba2eb522f2d639702d9ad"
+    },
+    {
+      "table": "spaces.s1005.dynamic_airwall",
+      "file": "tables/spaces.s1005.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2179,
+      "sha256": "14d3a80f7cee49b0a1982fc887b34d068005518010bcc2d59880f5893af3dba9"
+    },
+    {
+      "table": "spaces.s1005.navipoint",
+      "file": "tables/spaces.s1005.navipoint.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 650,
+      "sha256": "8f66df0bd16135ab35f9dc44abaf9855757439dee276997cdb91ca0d09d95071"
+    },
+    {
+      "table": "spaces.s1066.dynamic_airwall",
+      "file": "tables/spaces.s1066.dynamic_airwall.json",
+      "source": "bin_table",
+      "row_count": 28,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 8260,
+      "sha256": "d33069d56e0ce7808b942cbc1444094f880d28f8490d0d71866a372fea3716bc"
+    },
+    {
+      "table": "spaces.s1066.navipoint",
+      "file": "tables/spaces.s1066.navipoint.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 650,
+      "sha256": "8f66df0bd16135ab35f9dc44abaf9855757439dee276997cdb91ca0d09d95071"
+    },
+    {
+      "table": "spaces.s1066.region",
+      "file": "tables/spaces.s1066.region.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 622,
+      "sha256": "dbdbc7921a8177ace446b3d6fd9e0172c19bf677e341c7afcd031e451b1aefdf"
+    },
+    {
+      "table": "top_limit_wanfa",
+      "file": "tables/top_limit_wanfa.json",
+      "source": "bin_table",
+      "row_count": 17,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2156,
+      "sha256": "bf22eae1a4dee08cbaea81b574ef7978c1eb11bdc7693418f8ec85b8ff002b4a"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"ride_setting","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index25#12","row_count":1,"key_types":["int"],"columns":["id","auto_ride_para"],"sha256":"ed84db0bf08ce53f7a12d021cd2756311450c6b85d37db578b07149258129f0a","rows":[{"key":1,"key_type":"int","data":{"id":1,"auto_ride_para":30}}]}

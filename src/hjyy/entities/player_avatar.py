@@ -1,0 +1,202 @@
+import math
+import time
+from contextlib import nullcontext
+
+from generated import common_pb2 as pb
+from hjyy.diagnostics import replay
+from hjyy.services import actions, chapter, story_navigation, trades, world_traps
+from hjyy.services import p9_jianghu_adventure, p10_scene, p11_battlefield as pvp
+from hjyy.services.movement import MoveError, movement_delivery
+from hjyy.services.world import read_move
+from hjyy.sync.snapshot import login_properties, owner_login_props
+
+
+def initial_props(state, batch, char):
+    x, y, z = char.position
+    transform = pb.PositionInfo(guid=state.guid, pos=pb.Position(x=x, y=y, z=z),
+                                dir=pb.Direction(yaw=char.yaw))
+    return owner_login_props(state, batch, char, transform)
+
+
+async def enter(session, char):
+    app = session.app
+    account = session.entity
+    avatar = app.entity('PlayerAvatar', char.id)
+    # Reserve before the first await so a second login cannot claim this role.
+    session.transition('ENTERING_WORLD')
+    session.char = char
+    session.entity = avatar
+    app.space.occupants[char.id] = char
+    if app.world:
+        try:
+            player, snapshot, props = await app.world.prepare(session, char, avatar)
+        except ValueError as exc:
+            app.gaps.error(exc, session)
+            raise
+        state = player.actor.properties
+    else:
+        state = login_properties(char, avatar.guid, app.config.server_id)
+        owner = state.join(session.session_id, 1, avatar.guid)
+        snapshot = state.prepare(owner)
+        props = initial_props(state, snapshot, char)
+    batch = [account.destroy(), avatar.create(props), avatar.rpc('become_player'),
+             avatar.rpc('on_teleport_in', char.spaceno, app.codec.wire(app.space.id),
+                        list(char.position), char.yaw)]
+    if app.config.auto_chapter:
+        plans = replay.check_avatar(batch[1][1], owner_plans=snapshot.snapshot['jingmai_data'])
+    await session.conn.send_batch(batch)
+    state.sent(snapshot)
+    session.transition('IN_GAME')
+    if app.config.auto_chapter:
+        session.log('protocol', event='avatar_snapshot', empty_plans=plans)
+    if app.world:
+        app.world.activate(player)
+        if app.config.catalog_items:
+            from .avatar_members import imp_p10_inventory, imp_p10_shenbing
+            from .avatar_members import imp_p12_growth_trade, imp_p12_festival
+            from .avatar_members import imp_b1_bag_daily, imp_b1_skills_wuxue
+            from .avatar_members import imp_b3_collect_look, imp_b3_jianghu_story
+            await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p10_inventory.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p10_shenbing.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p12_growth_trade.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p12_festival.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_b1_skills_wuxue.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_b1_bag_daily.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_b3_collect_look.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_b3_jianghu_story.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await app.world.festivals.on_relogin(player)
+            # The role is now active; surviving instances can restore their
+            # return panel and flow snapshot using this new session's lock.
+            await app.world.dungeons.on_relogin(player)
+
+
+async def correct(player, reason, now):
+    if not player.travel.should_correct(now):
+        return
+    session, char = player.session, player.actor.body
+    async with movement_delivery(session):
+        await session.reply('on_transform_updated', list(char.position), char.yaw)
+    session.app.counters['position_corrections'] += 1
+    session.log('protocol', event='position_correction', reason=reason,
+                scene=char.spaceno, position=char.position, yaw=char.yaw)
+
+
+async def move(session, msg):
+    world, char, info = session.app.world, session.char, msg.pos
+    player = world.players.get(session.entity.guid) if world else None
+    async with player.lock if player else nullcontext():
+        now = time.monotonic()
+        try:
+            if (session.state != 'IN_GAME' or char is None
+                    or session.app.space.occupants.get(char.id) is not char
+                    or world and (not player or player.session is not session
+                                  or world.players.get(session.entity.guid) is not player
+                                  or player.actor.body.id != char.id
+                                  or player.actor.body is not char and not player.travel)):
+                raise MoveError('wrong_session')
+            if player:
+                char = player.actor.body
+            xyz, yaw = read_move(session.entity, char, msg)
+            if player and not player.pending and (
+                    player.combat.forbid_move or session.app.config.catalog_items and (
+                        p10_scene.anchored(player) or pvp.forbid_move(world, player))):
+                if player.travel:
+                    player.travel.roll = None
+                # Compare the same float32 representation the client received.
+                wire = player.actor.transform().pos
+                if xyz not in (char.position, (wire.x, wire.y, wire.z)) or info.speed:
+                    raise MoveError('combat_control')
+                return
+            if player and player.travel:
+                if player.pending and not info.HasField('pos'):
+                    raise MoveError('awaiting_position')
+                if player.pending and not info.dir.HasField('yaw'):
+                    raise MoveError('arrival_direction')
+                if (player.air.scripted and info.pos.HasField('y')
+                        and player.air.scripted.sample(player, xyz, yaw, info.speed, now)):
+                    return
+                vertical_return = player.air.check(player, xyz, now)
+                if (player.roof and info.pos.HasField('y')
+                        and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, now)):
+                    return
+                if player.roof and player.roof.anchor is not None and xyz != char.position:
+                    player.roof = None
+                player.travel.check(char.position, xyz, yaw, info.speed, now,
+                                    arrival_yaw=char.yaw if player.pending else None,
+                                    speed_limit=player.air.speed_limit, vertical_return=vertical_return,
+                                    player=player)
+        except MoveError as exc:
+            if player and str(exc) not in ('wrong_session', 'wrong_entity'):
+                player.roof = None
+                player.air.scripted = None
+            session.app.counters['rejected_moves'] += 1
+            detail = {}
+            if (str(exc) == 'distance_limit' and session.app.config.catalog_items
+                    and player.air.active and now >= player.travel.correct_after):
+                detail = dict(jump_state=player.air.jump_state, height=round(xyz[1], 4),
+                              horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
+                              elapsed_ms=round((now - player.travel.updated) * 1000),
+                              remaining=round(player.travel.remaining, 4),
+                              vertical_return=round(vertical_return, 4))
+            elif (str(exc) == 'distance_limit' and session.app.config.auto_chapter
+                  and now >= player.travel.correct_after):
+                detail = chapter.transit_diagnostic(player, xyz, now)
+            session.log('protocol', event='rejected_move', reason=str(exc), **detail,
+                        entity_match=msg.entityid == session.entity.wire_id,
+                        has_guid=info.HasField('guid'), guid_match=info.guid == session.entity.guid,
+                        eid_match=not info.HasField('eid') or info.eid == session.entity.wire_id,
+                        components=[field.name for field, _ in info.ListFields()],
+                        xz_size=len(info.posxz), xyz_size=len(info.posxyz))
+            if (player and player.travel
+                    and str(exc) not in ('wrong_session', 'wrong_entity', 'awaiting_position')):
+                if (str(exc) == 'distance_limit' and player.roof_retry
+                        and await story_navigation.recover_roof_locked(world, player, xyz, now)):
+                    return
+                await correct(player, str(exc), now)
+            return
+        previous = char.position
+        char.position, char.yaw = xyz, yaw
+        if player:
+            if session.app.config.catalog_items:
+                p10_scene.observe(world, player, now)
+            arriving = player.pending
+            if arriving:
+                world.visits.landed(player)
+                player.actor.stop_run(now, landing=True)
+                if player.pending_finish:
+                    receipt, tid, number = player.pending_finish
+                    player.pending_finish = None
+                    await chapter.notify_locked(world, player, receipt, tid, number, chapter.DELETE, client=True)
+            actor = player.actor
+            if player.view.collection:
+                player.view.collection.observe(actor)
+            if info.HasField('speed'):
+                actor.set_speed(info.speed, now)
+            elif math.hypot(previous[0] - xyz[0], previous[2] - xyz[2]) > 0.001:
+                # Android often omits speed. Preserve that distinction until a stop.
+                actor.moved_without_speed(now)
+            if info.pos.HasField('y') and player.air.observe(player, now):
+                actions.settled(player)
+            if (session.app.config.catalog_items and info.HasField('pos')
+                    and not player.air.active and not player.pending):
+                if session.app.config.auto_chapter:
+                    await chapter.begin_locked(world, player, initial_load=arriving)
+                await chapter.check_trap_locked(world, player)
+                await world_traps.step_traps_locked(world, player)
+                await p9_jianghu_adventure.movement_locked(world, player)
+                if player.task_arrival:
+                    await chapter.resolve_arrival_locked(world, player, now, moved=True)
+    if msg.pos.HasField('stamp'):
+        session.last_move_stamp = msg.pos.stamp
+    session.app.counters['moves'] += 1
+    session.move_count += 1
+    if player and player.travel:
+        session.log('protocol', event='checked_position', scene=char.spaceno, count=session.move_count,
+                    position=char.position, yaw=char.yaw,
+                    speed=info.speed if info.HasField('speed') else None)
+    if session.move_count & (session.move_count - 1) == 0:
+        session.log('protocol', event='accepted_move', count=session.move_count,
+                    has_guid=msg.pos.HasField('guid'), has_position=msg.pos.HasField('pos'),
+                    has_direction=msg.pos.HasField('dir'),
+                    speed=msg.pos.speed if msg.pos.HasField('speed') else None)

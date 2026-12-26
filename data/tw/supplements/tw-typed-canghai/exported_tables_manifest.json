@@ -1,0 +1,73 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-23T05:29:03+0800",
+  "exported_count": 5,
+  "failed_count": 0,
+  "total_rows": 1107,
+  "total_bytes": 204281,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "spaces.s23.npc",
+      "file": "tables/spaces.s23.npc.json",
+      "source": "bin_table",
+      "row_count": 201,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 41414,
+      "sha256": "8481f1cb14f70455aa4388f9650683be7a427dfc98f81ad69ba22ef5959eca13"
+    },
+    {
+      "table": "spaces.s23.trap",
+      "file": "tables/spaces.s23.trap.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 13,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1270,
+      "sha256": "6c38cb347cbc3b459f543bbd5493e33713f41b3fbd0c4cb45f06f4706a244cf1"
+    },
+    {
+      "table": "task_letters",
+      "file": "tables/task_letters.json",
+      "source": "bin_table",
+      "row_count": 564,
+      "col_count": 10,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 107107,
+      "sha256": "9e8daed15f23d74fb19bff684ef5ba3206fe123a7a8077d5cd83c8c4fc23d540"
+    },
+    {
+      "table": "task_letters_template",
+      "file": "tables/task_letters_template.json",
+      "source": "bin_table",
+      "row_count": 4,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 799,
+      "sha256": "2d5e7b49eb8f0bae22ef837539f8dcc035fd68258d2e41944bdeeda078fc4e7c"
+    },
+    {
+      "table": "spaces.s23.navipoint",
+      "file": "tables/spaces.s23.navipoint.json",
+      "source": "bin_table",
+      "row_count": 334,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 53691,
+      "sha256": "f767c873feb13c7c9e7f41fc52b10100e8ab290ef290fa5825625b5277ff9fef"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-26T13:11:37+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 49,
+  "total_bytes": 7545,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "common_plays",
+      "file": "tables/common_plays.json",
+      "source": "bin_table",
+      "row_count": 41,
+      "col_count": 12,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6339,
+      "sha256": "ae07652f16dbe9890550fedb49dfc612d27e01f2df6219e2a396f99ccc30c7f4"
+    },
+    {
+      "table": "longshouyu_npc_shop_item",
+      "file": "tables/longshouyu_npc_shop_item.json",
+      "source": "bin_table",
+      "row_count": 8,
+      "col_count": 5,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1206,
+      "sha256": "011de24e05e5246b21312ad424d63b6c19177f830a2d3127a5347019bd570987"
+    }
+  ],
+  "failures": []
+}

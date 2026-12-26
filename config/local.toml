@@ -1,0 +1,20 @@
+host = "127.0.0.1"
+port = 19001
+id_format = "base64"
+server_id = 1001
+revision = 1
+handshake_timeout = 10.0
+idle_timeout = 180.0
+max_frame = 4194304
+max_buffer = 16777216
+queue_limit = 256
+save_interval = 30.0
+# TW 63.1.1.79 scene_info[74].entrance, orientation. World reads these from the table.
+spaceno = 74
+framework = true
+share_avatars = true
+travel_checks = true
+chat_tariff = true
+catalog_items = true
+auto_chapter = true
+users = ["test_user_001", "test_user_002"]
