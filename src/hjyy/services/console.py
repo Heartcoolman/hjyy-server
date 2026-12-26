@@ -21,7 +21,7 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 CHAPTER_COMMANDS = frozenset(('offer', 'accept', 'track'))
 STACK_COMMANDS = frozenset(('split', 'move', 'merge'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | STACK_COMMANDS | frozenset((
-    'as', 'gm', 'chapter', 'trade', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
+    'as', 'gm', 'festival', 'chapter', 'trade', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
     'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
 
 
@@ -78,6 +78,10 @@ class Console:
                                       revision=p.actor.properties.revision)
                                  for k, p in world.players.items()],
                         npcs={k: dict(guid=v.guid, pose=v.pose) for k, v in world.npcs.items()})
+        if name == 'festival':
+            if not world.festivals:
+                raise ValueError('需要启用台服实表的本机开发服')
+            return await world.festivals.command(args)
         if name == 'gaps' and not args:
             return world.app.gaps.summary()
         if name in QUERIES:

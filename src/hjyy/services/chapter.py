@@ -122,12 +122,18 @@ def transit_diagnostic(player, xyz, now):
                 remaining=round(player.travel.remaining, 4))
 
 
-def instance_key(value):
+def instance_key(value, owned=None):
     """Decode only the identifier shape used by the lab's own stored instances."""
     if type(value) is bytes and len(value) <= 3 and value.isdigit():
         key = value.decode('ascii')
-        if str(int(key)) == key and int(key) in (*cycled_tasks.SCHOOL_LOOPS.values(), cycled_tasks.GUILD_LOOP):
-            return key
+        if str(int(key)) == key:
+            if int(key) in (*cycled_tasks.SCHOOL_LOOPS.values(), cycled_tasks.GUILD_LOOP):
+                return key
+            # FestivalService:1120 and cycled_task_consts.get_id use the
+            # loop number. Only a server-issued ring can extend this set.
+            item = owned.get(key) if owned else None
+            if item and item.get('ID') == key and positive(item.get('cycle_number')):
+                return key
     if type(value) is bytes and len(value) == 24 and value.isascii():
         key = value.decode('ascii')
         if INSTANCE_ID.fullmatch(key):
@@ -140,8 +146,8 @@ def tracking_change(tasks, pair):
     if type(pair) is not list or len(pair) != 2:
         return 'invalid_pair', None
     old, new = pair
-    previous = '' if old == b'' else instance_key(old)
-    target = instance_key(new)
+    previous = '' if old == b'' else instance_key(old, tasks)
+    target = instance_key(new, tasks)
     if target is None:
         return 'invalid_id', None
     item = tasks.get(target)
@@ -1164,6 +1170,21 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None):
     if not item and name != 'fetch_task':
         return 'no_owner_task'
     guild_ring = tid == str(cycled_tasks.GUILD_LOOP)
+    if (item and props.has_root('p12_festival_rings')
+            and props.snapshot_root('p12_festival_rings', View.STORE).get(tid) == number):
+        from . import p12_festival_rules as festival
+        if name != 'try_transfer_to_task_inst':
+            action = {'finish_task': festival.FINISH, 'abandon_task': festival.ABANDON}.get(name, name)
+            if action not in festival.RING_ACTIONS:
+                return 'unsupported_festival_objective'
+            args = (int(tid),) if action == festival.ABANDON else (int(tid), body)
+            code = await world.festivals.perform_locked(player, action, args)
+            if not code:
+                return
+            if action == festival.ABANDON:
+                await session.reply('abandon_task_back', False, CANNOT_ABANDON, {'task_no': number}, False)
+                return 'cannot_abandon'
+            return await _failure(session, name, tid, number, STATE_ERROR)
     extra_commit = None
     if guild_ring and name in guild_tasks.OBJECTIVES:
         return await guild_tasks.objective(world, player, name, tid, item, stuffs)
@@ -1275,7 +1296,7 @@ def _cycle_follow(tw, row, number):
             and child.get('school_no') == row.get('school_no'))
 
 
-def cycle_ready(tw, item, row, body):
+def cycle_ready(tw, item, row, body, *, confirmed=()):
     """Only real school NPC positions, event positions and server kill counters count."""
     if (row.get('task_type') != 3 or item.get('state') != DOING
             or body.school not in row.get('school_no', ()) or body.level < row['open_level']):
@@ -1299,10 +1320,10 @@ def cycle_ready(tw, item, row, body):
         return False
     if rules.DIALOG in objectives and not row.get('finish_npc_no'):
         return False
-    if rules.EVENT in objectives and row.get('need_event_no') != row['event_npc_no']:
+    if rules.EVENT in objectives and rules.EVENT not in confirmed and row.get('need_event_no') != row['event_npc_no']:
         return False
     return all(story_engine.in_range_generic(tw, row, key, scene, xyz)
-               for key in objectives & {rules.EVENT, rules.DESTINATION})
+               for key in (objectives & {rules.EVENT, rules.DESTINATION}).difference(confirmed))
 
 
 @dataclass(slots=True)
@@ -1344,9 +1365,10 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     if player.pending:
         return 'transition'
     session, body, tw = player.session, player.actor.body, world.tw
-    tid = instance_key(value)
     props = player.actor.properties
-    item = props.snapshot_root(TASKS, View.OWNER).get(tid) if tid else None
+    owned = props.snapshot_root(TASKS, View.OWNER)
+    tid = instance_key(value, owned)
+    item = owned.get(tid) if tid else None
     if tid and len(tid) <= 3 and props.has_root('cycled_tasks_data'):
         return await _cycle_request(world, player, name, tid, item, stuffs)
     if not item:

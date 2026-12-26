@@ -104,6 +104,10 @@ def validate(state, tw):
     for container in (bag, worn):
         slots = set()
         for key, item in iter_items(container):
+            if container is bag:
+                from .p12_pvp_guild_gaps import validate_bank_life_item
+                if validate_bank_life_item(tw, bag, item, slots):
+                    continue
             row = _template(tw, item.get('No'))
             _require('BASE_ATTR' in item, 'missing_attributes')
             expected = _entry(row, item['BASE_ATTR'])

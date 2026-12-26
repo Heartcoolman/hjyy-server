@@ -397,8 +397,12 @@ def trigger(plan, tw, seen, kind, match, rng):
         elif arg not in row[kind]:
             continue
         no = row['id']
-        if seen.now < plan.data.get(JOURNAL, {}).get('trigger_until', {}).get(no, 0):
-            raise Rejected('world_cooldown')
+        until = plan.data.get(JOURNAL, {}).get('trigger_until', {})
+        if seen.now < until.get(no, 0):
+            from .p12_growth_trade_gaps import cooling_group
+            if cooling_group(tw, kind, match, until, seen.now):
+                raise Rejected('world_cooldown')
+            continue
         for number in groups.get(no, ()):
             if _process(plan, tw, seen, number, wire, npc, rng, set()):
                 cooldown = max(row.get('cd', 0), row.get('trigger_cd', 0))

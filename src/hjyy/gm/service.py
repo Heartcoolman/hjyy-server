@@ -519,12 +519,31 @@ class GmService:
         result['skills_detail'] = _skills_detail(state, cat)
         result['potential_summary'] = _potential_summary(state)
         result['social_summary'] = _social_summary(self.app.world, player)
+        if self.app.config.catalog_items:
+            from hjyy.services import p12_growth_trade_gaps as growth_trade
+            # These are read-only quotes. They never grant XP, reroll a book
+            # or charge an opening fee by virtue of visiting the GM panel.
+            tw = self.app.world.tw
+            result['experience'] = growth_trade.experience_view(tw, state['base'], int(time.time()))
+            result['plan_costs'] = {
+                'diamond': {i: growth_trade.plan_cost(tw, 'diamond', i) for i in range(
+                    1, tw.get('diamond_fangan', 1)['diamonds_config_num'] + 1)},
+                'refine': {i: growth_trade.plan_cost(tw, 'refine', i)
+                           for i in tw.rows['equip_refine_plan_cost']}}
+            result['book_refine'] = {
+                book['No']: growth_trade.book_refine_spec(tw, book['No'])
+                for book in state.get('secret_book', {}).values()
+                if isinstance(book, Mapping) and book.get('No') in tw.rows['secret_book']}
         if 'tasks' in raw:
             result['tasks_named'] = [{
                 'no': no,
                 'state': st,
                 'name': (cat.tw.rows.get('tasks', {}).get(no) or {}).get('task_name'),
             } for no, st in raw['tasks']]
+            if self.app.config.catalog_items:
+                for task in result['tasks_named']:
+                    task['presentation'] = to_jsonable(growth_trade.task_presentation(tw, task['no']))
+                    task['chain'] = growth_trade.main_chain(tw, state['base']['school'], task['no'])
         return result
 
     async def scene_state(self, scene_id: int | None = None) -> dict:
@@ -637,11 +656,36 @@ class GmService:
             raise ValueError('缺少主键')
         return await asyncio.to_thread(cat.detail, category, key)
 
-    async def _exec_audited(self, *, action: str, line: str, guid: int | None, summary: str,
-                            source: str = 'web') -> dict:
+    async def festivals(self, *, matrix=False, shop=None):
+        """The offline panel may inspect the archive but cannot start an instance."""
+        engine = self.app.world.festivals if self.live else None
+        if engine is not None:
+            if shop is not None:
+                return engine.catalog.shop_items(shop)
+            return dict(engine.status(matrix=matrix), writable=True)
+        from hjyy.services.p12_festival_catalog import Catalog
+        tw = (await self.get_catalog()).tw
+        if shop is not None:
+            return await asyncio.to_thread(lambda: Catalog(tw).shop_items(shop))
+        report = await asyncio.to_thread(lambda: Catalog(tw).matrix(details=matrix))
+        return dict(now=int(time.time()), instances={}, writable=False, matrix=report)
+
+    async def festival_action(self, payload):
+        await self._require_live()
+        engine = self.app.world.festivals
+        if engine is None:
+            raise RuntimeError('请使用台服实表启动本机开发服')
+        action = _safe_str(payload, 'action', max_len=16)
+        instance = _safe_str(payload, 'instance')
+        return await self._exec_audited(
+            action='festival.' + action, line=None, guid=None,
+            summary=f'节日实例 {instance}', execute=lambda: engine.administer(payload))
+
+    async def _exec_audited(self, *, action: str, line: str | None, guid: int | None, summary: str,
+                            source: str = 'web', execute=None) -> dict:
         t0 = time.monotonic()
         try:
-            raw = await self.console.execute(line, guid=guid)
+            raw = await execute() if execute else await self.console.execute(line, guid=guid)
             result = to_jsonable(raw)
             rev = raw.get('revision') if isinstance(raw, dict) else None
             audit = self.audit.record(

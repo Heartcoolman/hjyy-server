@@ -37,6 +37,10 @@ HIGH_REBATE = 'rpc_tk_rebate_get_reward'
 BOX = 'use_box'
 FINISH = 'finish_cycle'
 ABANDON = 'abandon_cycle'
+# Reuse TaskService:1063,1160–1161,1518. No new RPC or client coordinates.
+OBJECTIVES = {k: chapter.rules.REQUESTS[k] for k in (
+    'finish_npc_dialog', 'try_finish_task_event', 'finish_task_position')}
+RING_ACTIONS = frozenset((FINISH, ABANDON, *OBJECTIVES))
 
 
 class Refused(ValueError):
@@ -126,7 +130,7 @@ def resolve(catalog, window, name, args, now):
             else:
                 require(ref in r['festival_online_reward'])
                 key = f'online.{ref}'
-        elif name in (TASK, FINISH):
+        elif name in (TASK, FINISH, *OBJECTIVES):
             ref = args[0]
             require(positive(ref))
             candidates = [m for m in selected if ref in catalog.loops.get(m, ())]
@@ -216,10 +220,19 @@ def _spend(state, tw, currency, price):
             base['festival_coins'][currency] -= price
 
 
-def _reward(tw, number, level, count=1):
+def _reward(tw, number, level, count=1, *, task_time=None):
     # rewards.fixed_stuff, random_stuff_list, gamescore, sub_reward_list use
     # the same explicit decoder as normal bags. zxtx_* are presentation lists.
-    row = tw.get('rewards', number)
+    if task_time is None:
+        row = tw.get('rewards', number)
+    else:
+        from .p12_growth_trade_gaps import reward_row
+        # SERVER_DRAFT_POLICY: as in cycled_tasks._school_reward, exp_id
+        # alone cannot establish an experience amount. Preserve explicit
+        # grants only, using the selected row, never its display preview.
+        chosen = reward_row(tw, number, task_time)
+        row = {k: v for k, v in chosen.items() if k not in (
+            'exp_id', 'sid', 'reward_replace_weekday', 'reward_replace_time')}
     require(row.get('id') == number, mall.FORBIDDEN, 'invalid_reward')
     if 'zxtx_stuff_no' in row:
         row = {k: v for k, v in row.items() if k not in ('zxtx_stuff_no', 'zxtx_stuff_view_no')}
@@ -297,6 +310,10 @@ def add_projection(view, catalog, window, ledger, now):
                     view.setdefault('rings', {})[tid] = _cycle_entry(
                         seq, number, ledger.get('finish', mode, today),
                         ledger.get('ring_ts', seq, today), today)
+                    view.setdefault('progress', {})[tid] = {
+                        field: (1 if field == chapter.rules.EVENT else True)
+                        for field in OBJECTIVES.values()
+                        if ledger.get(field, seq, today) == number}
         if mode in catalog.commits:
             view['festival_commit'].update(seed_orig=ledger.get('seed', mode),
                 choose_type=ledger.get('taste', mode), commit_ts=ledger.get('commit_ts', mode),
@@ -362,6 +379,7 @@ class Transaction:
             CHOOSE: self.choose, COMPOSE: self.compose, REBATE: self.rebate,
             TOKEN: self.token, DRAW: self.draw, SUBPOOL: self.draw, BOX: self.box,
             FINISH: self.finish, ABANDON: self.abandon,
+            **dict.fromkeys(OBJECTIVES, self.objective),
         }
         actions[name](*self.request.args)
         return self.result()
@@ -640,14 +658,54 @@ class Transaction:
         tid = str(sequence)
         entry = self.state['cycled_tasks_data'].get(tid)
         current = self.state[chapter.TASKS].get(tid)
-        require(entry and current and entry['ring_task_no'] == current['No']
+        require(entry and current and current['state'] == chapter.DOING and entry['game_day'] == self.today
+                and entry['ring_task_no'] == current['No']
                 == self.ledger.get('ring', sequence, self.today), mall.FORBIDDEN, 'stale_ring')
         return tid, entry, current
+
+    def objective(self, sequence, body):
+        """Server-verified goal, scoped to this step, not to a reusable ring ID."""
+        _, entry, item = self._cycle(sequence)
+        field = OBJECTIVES[self.request.name]
+        row = self.tw.get('tasks', item['No'])
+        scene, xyz = body.spaceno, body.position
+        require(field in chapter.rules.requirements(self.tw, row) and self.state['attr']['HP'] > 0
+                and self.level >= row.get('open_level', 1)
+                and (not row.get('school_no') or body.school in row['school_no']),
+                chapter.STATE_ERROR, 'wrong_objective')
+        if field == chapter.rules.DIALOG:
+            # A generic main-story monologue can omit an NPC. A festival
+            # dialogue may only be confirmed at its actual NPC placement.
+            require(row.get('finish_npc_no') and row.get('task_npc_world') == scene
+                    and chapter.story_engine.npc_points(self.tw, scene, row['finish_npc_no']),
+                    chapter.STATE_ERROR, 'missing_dialog_npc')
+        if field == chapter.rules.EVENT:
+            no = row['event_npc_no']
+            npc = self.rows['npcs'].get(no)
+            # task_checker:231 tests event_npc_no even for 6056 which has
+            # no need_event_no. Never interpret a mismatched pair as a hit.
+            # SERVER_DRAFT_POLICY: use_time is a minimum elapsed since
+            # entering this step. No client-supplied timestamp is trusted.
+            require(row.get('event_npc_type') == 1 and row.get('need_event_no', no) == no
+                    and npc and npc['npc_id'] == no and not npc.get('get_item_no')
+                    and self.now >= entry['last_play_timestamp'] + npc.get('use_time', 0),
+                    chapter.STATE_ERROR, 'unconfirmed_event')
+        require(chapter.story_engine.in_range_generic(self.tw, row, field, scene, xyz),
+                chapter.STATE_ERROR, 'wrong_position')
+        item[field] = 1 if field == chapter.rules.EVENT else True
+        self.ledger.put(field, sequence, item['No'], self.today)
+        self.detail.update(task=item['No'], field=field)
+
+    def _clear_goals(self, sequence):
+        for field in OBJECTIVES.values():
+            if self.ledger.get(field, sequence, self.today):
+                self.ledger.put(field, sequence, 0, self.today)
 
     def abandon(self, sequence):
         tid, _, current = self._cycle(sequence)
         require(self.tw.get('loop_task', sequence).get('give_up'), mall.FORBIDDEN, 'cannot_abandon')
         chapter._remove_cycle(self.state, tid)
+        self._clear_goals(sequence)
         self.state['cycled_tasks_data'].pop(tid)
         self.ledger.put('ring', sequence, 0, self.today)
         self.detail['task'] = current['No']
@@ -661,17 +719,26 @@ class Transaction:
         checked = dict(row)
         checked.setdefault('school_no', (self.base['school'],))
         checked.setdefault('open_level', 1)
-        require(self.state['attr']['HP'] > 0 and entry['game_day'] == self.today
-                and chapter.cycle_ready(self.tw, item, checked, body), mall.FORBIDDEN, 'task_unfinished')
+        reward = checked.pop('reward_table_no', None)
+        required = set(chapter.rules.requirements(self.tw, row)).intersection(OBJECTIVES.values())
+        require(all(item.get(k) and self.ledger.get(k, sequence, self.today) == item['No'] for k in required)
+                and self.state['attr']['HP'] > 0
+                and chapter.cycle_ready(self.tw, item, checked, body, confirmed=required),
+                chapter.STATE_ERROR, 'task_unfinished')
         following = row.get('post_task', ())
         require(not following or (len(following) == 1 and chapter._cycle_follow(self.tw, row, following[0])),
                 mall.FORBIDDEN, 'unknown_task_branch')
+        if reward:
+            self.packs.append(_reward(self.tw, reward, self.level, task_time=self.now))
+        self._clear_goals(sequence)
         chapter._remove_cycle(self.state, tid)
         self.detail['task'] = item['No']
         if following:
             entry['ring_task_no'] = following[0]
+            entry['last_play_timestamp'] = self.now
             chapter.start_cycle(self.state, tid, following[0])
             self.ledger.put('ring', sequence, following[0], self.today)
+            self.ledger.put('ring_ts', sequence, self.now, self.today)
         else:
             self.state['cycled_tasks_data'].pop(tid)
             self.ledger.put('ring', sequence, 0, self.today)

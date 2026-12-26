@@ -439,9 +439,8 @@ from hjyy.sync.schema import View
 
 
 def composed_schema():
-    arena = replace(lj_sync.ARENA_RULE, children={**lj_sync.ARENA_RULE.children,
-                                                 **pvp_sync.ARENA_CHILDREN})
-    return replace(CATALOG, children={**pvp_sync.ROOTS, 'arena': arena})
+    # Use the live composition, including P12's additions to the P11 rooms.
+    return replace(CATALOG, children={k: CATALOG.children[k] for k in (*pvp_sync.ROOTS, 'arena')})
 
 
 class RoomProperties(SimProperties):

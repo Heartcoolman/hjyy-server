@@ -293,7 +293,8 @@ class Visibility:
             sent.append((state, delivery))
             details = dict(revision=delivery.revision, distance=round(separation(target), 3))
             if target.entity.kind == 'Avatar':
-                details['fields'] = sorted(k + '.' + child for k, fields in delivery.snapshot.items()
+                # Public maps such as activity_open_info are keyed by numeric table IDs.
+                details['fields'] = sorted(f'{k}.{child}' for k, fields in delivery.snapshot.items()
                                            for child in fields)
                 if 'attr' in delivery.snapshot:
                     details['catalog_vitals'] = True

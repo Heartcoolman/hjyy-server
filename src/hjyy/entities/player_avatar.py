@@ -53,9 +53,13 @@ async def enter(session, char):
         app.world.activate(player)
         if app.config.catalog_items:
             from .avatar_members import imp_p10_inventory, imp_p10_shenbing
+            from .avatar_members import imp_p12_growth_trade, imp_p12_festival
             await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_p10_inventory.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_p10_shenbing.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p12_growth_trade.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p12_festival.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await app.world.festivals.on_relogin(player)
             # The role is now active; surviving instances can restore their
             # return panel and flow snapshot using this new session's lock.
             await app.world.dungeons.on_relogin(player)

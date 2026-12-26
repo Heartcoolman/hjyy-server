@@ -324,6 +324,9 @@ async def handle(session, name, args):
             if name != 'team_deal_invite':
                 directory.expire(request.now)
             try:
+                if name in ('team_invite', 'team_deal_invite'):
+                    from .p12_combat_dungeon_gaps import check_invite
+                    await check_invite(world, player, name, args)
                 ACTIONS[name](request, *args)
             except Denied as exc:
                 directory.send(pid, event(tc.CALLS[name][1], exc.error))

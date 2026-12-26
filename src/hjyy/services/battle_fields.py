@@ -181,6 +181,10 @@ def _register(world, player, row, data, now):
     if not positive(data[13]) or data[13] != cast.row['id']:
         return 'invalid_magic_combo'
     number = row['no']
+    manager = getattr(world, 'p11_team', None)
+    if ((row.get('fromer_skill_trigger') or row.get('trigger_mf_id'))
+            and hasattr(manager, 'register_manual_field')):
+        return manager.register_manual_field(player, row, data, now)
     if number in _REPLACEMENTS:
         return 'unavailable_magic_replacement'
     if row['id'] in cast.points:
@@ -217,6 +221,8 @@ def _register(world, player, row, data, now):
     cast.points.add(row['id'])
     combat.fields.append(Field(cast, row, center, now, timers,
                                target_id=target_id, yaw=player.actor.body.yaw))
+    if hasattr(manager, 'remember_field'):
+        manager.remember_field(player, combat.fields[-1], data)
 
 
 def _inside(world, field, actor):
@@ -322,9 +328,9 @@ def _friendly_targets(world, player, field, *, include_self, include_others):
             if not _inside(world, field, actor):
                 continue
             ally = players.get(actor.guid) if hasattr(players, 'get') else None
-            if ally is None or ally is player or ally.guid in seen:
+            if ally is None or ally is player or actor.guid in seen:
                 continue
-            seen.add(ally.guid)
+            seen.add(actor.guid)
             others.append(ally)
         others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
         result.extend(others)
@@ -474,9 +480,9 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
             if not _inside(world, field, actor):
                 continue
             ally = players.get(actor.guid) if hasattr(players, 'get') else None
-            if ally is None or ally is player or ally.guid in seen:
+            if ally is None or ally is player or actor.guid in seen:
                 continue
-            seen.add(ally.guid)
+            seen.add(actor.guid)
             others.append(ally)
         others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
         friends.extend(others)

@@ -343,6 +343,8 @@ def syn_data(db, codec, tw, pid, online_ids, now):
         result['__cc_guild__'].update(p11_treasure_guild_war.guild_projection(db, codec, tw, gid, now))
     if 'p11_pve_open' in tables:
         p11_guild_bandit_pve.enrich_guild(db, codec, gid, result, now)
+    from .p12_pvp_guild_gaps import enrich_guild
+    enrich_guild(db, codec, tw, gid, result, now)
     return result
 
 
@@ -484,6 +486,10 @@ async def guild_list(session, name, args):
             wire = codec.wire(record['gid'])
             result[wire] = {'gid': wire, 'base': {k: data[k] for k in LIST_FIELDS[reason]
                                                   if k in data}}
+            if reason == 4:
+                from .p12_pvp_guild_gaps import relations
+                result[wire]['alliance_enemy'] = relations(
+                    db, codec, world.tw, record['gid'], int(time.time()), public=True)
         return result
 
     listing = await world.app.db.chat(read, world.app.codec, set(online(world)))

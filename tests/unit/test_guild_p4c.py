@@ -243,8 +243,11 @@ class Contract(GuildCase):
         war_and_trials = {n for m in (imp_p11_dmj_pve, imp_p11_pvp_guild)
                           for n in m.ROUTES if n.startswith('rpc_guild')}
         self.assertEqual(len(war_and_trials), 10)
+        from hjyy.entities.avatar_members import imp_p12_pvp_guild, imp_p13_frozen_fallback
+        additions = {n for m in (imp_p12_pvp_guild, imp_p13_frozen_fallback)
+                     for n in m.ROUTES if n.startswith('rpc_guild')}
         self.assertEqual({n for n in loaded if n.startswith('rpc_guild')},
-                         set(ROUTES) | war_and_trials | {home, 'rpc_guild_pull_stub_data'})
+                         set(ROUTES) | war_and_trials | additions | {home, 'rpc_guild_pull_stub_data'})
         self.assertEqual(loaded[home].requires, 'catalog')
         self.assertEqual(loaded[home].wire_signatures, ((0, ()),))
         self.assertEqual(len(ROUTES), 17)

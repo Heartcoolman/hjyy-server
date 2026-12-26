@@ -104,7 +104,7 @@ def install(data, view):
     cycles = data.get('cycled_tasks_data', {})
     selected = view['p12_festival_rings']
     for tid, no in data.get('p12_festival_rings', {}).items():
-        if tid not in selected and cycles.get(tid, {}).get('ring_task_no') == no:
+        if selected.get(tid) != no and cycles.get(tid, {}).get('ring_task_no') == no:
             cycles.pop(tid)
             if tasks.get(tid, {}).get('No') == no:
                 tasks.pop(tid)
@@ -114,7 +114,7 @@ def install(data, view):
         if tid not in tasks and tid not in cycles:
             cycles[tid] = entry
             tasks[tid] = dict(ID=tid, No=entry['ring_task_no'], state=view['doing'],
-                              cycle_number=entry['total_cnt'] + 1)
+                              cycle_number=entry['total_cnt'] + 1, **view['progress'][tid])
     for key in ROOTS:
         data[key] = view[key]
     info = data.setdefault('activity_info', {})

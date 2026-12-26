@@ -36,12 +36,12 @@ class Active:
 
 
 class FestivalEngine:
-    def __init__(self, world, *, clock=None, plugins=(), rpc_names=(), rng=rules.RNG):
+    def __init__(self, world, *, catalog=None, clock=None, plugins=(), rpc_names=(), rng=rules.RNG):
         self.world = world
         self.clock = clock or (lambda: time.time())
         self.rng = rng
         self.lock = asyncio.Lock()
-        self.catalog = Catalog(world.tw, plugins, rpc_names=rpc_names)
+        self.catalog = catalog or Catalog(world.tw, plugins, rpc_names=rpc_names)
         self.publications = {}
         self.plans = {}
         self._objects = {}
@@ -62,6 +62,13 @@ class FestivalEngine:
                 phase = slot.phase(now)
                 if phase in ('running', 'exchange_only'):
                     yield Active(self.publications[name], slot, phase)
+
+    def rebind(self, catalog):
+        # A live table reload must not mix validation and commit generations.
+        if self.lock.locked():
+            raise TableError('festival_activity_table', reason='festival_busy')
+        checked = plans.decode(catalog, self.publications)
+        self.catalog, self.plans = catalog, checked
 
     async def start(self):
         async with self.lock:
@@ -149,6 +156,21 @@ class FestivalEngine:
         return await self._publish(instance, revision, 'stop', '')
 
     async def _publish(self, instance, revision, action, plan):
+        # A disconnected GM cannot cancel an already submitted SQLite write.
+        # Keep the live calendar and its NPCs in step with the durable revision.
+        task = asyncio.create_task(self._install(instance, revision, action, plan))
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+        result = task.result()
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
+
+    async def _install(self, instance, revision, action, plan):
         async with self.lock:
             def validate(current):
                 plans.decode(self.catalog, current)
@@ -184,9 +206,15 @@ class FestivalEngine:
         for mode, state in self._states.pop(key, {}).items():
             self.catalog.plugins[mode].cleanup(state)
 
+    def _stamp(self, active, now):
+        if not active:
+            return ()
+        day = day_play.game_day(self.catalog.tw, now)
+        return tuple((v.key, v.phase, day) for v in active)
+
     def _reconcile(self, now):
         active = tuple(self._active(now))
-        stamp = tuple((v.key, v.phase, day_play.game_day(self.catalog.tw, now)) for v in active)
+        stamp = self._stamp(active, now)
         if stamp == self._seen:
             return False
         running = {v.key: v for v in active if v.phase == 'running'}
@@ -240,11 +268,22 @@ class FestivalEngine:
     async def login_view(self, owner):
         async with self.lock:
             now = self.now()
-            return self._view(await self._ledgers(owner, now), now)
+            ledgers = await self._ledgers(owner, now)
+            view = self._view(ledgers, now)
+            # Local only. A GM publication can land after loading the role
+            # but before the login frame has been sent and the role activated.
+            view['_stamp'] = self._stamp([item for item, _ in ledgers], now)
+            return view
 
-    async def _refresh_players(self):
-        self._retry = False
-        for player in tuple(self.world.players.values()):
+    async def on_relogin(self, player):
+        if player.festival_stamp != self._seen:
+            await self._refresh_players(player)
+
+    async def _refresh_players(self, joining=None):
+        if joining is None:
+            self._retry = False
+        players = (joining,) if joining is not None else tuple(self.world.players.values())
+        for player in players:
             try:
                 async with player.lock:
                     if (self.world.players.get(player.actor.guid) is not player
@@ -252,6 +291,9 @@ class FestivalEngine:
                         continue
                     async with self.lock:
                         stamp = self.now()
+                        generation = self._stamp(tuple(self._active(stamp)), stamp)
+                        if getattr(player, 'festival_stamp', None) == generation:
+                            continue
                         view = self._view(await self._ledgers(player.session.char.id, stamp), stamp)
 
                         def update(data):
@@ -262,6 +304,7 @@ class FestivalEngine:
                             player, 'p12.view.' + uuid4().hex, update)
                     await self.world.flush_owner(player)
                     await self.db.delivered(receipt)
+                    player.festival_stamp = generation
             except (ConnectionError, asyncio.TimeoutError):
                 # A fresh snapshot reconstructs this projection on reconnect.
                 continue
@@ -300,7 +343,7 @@ class FestivalEngine:
             pub, slot = event.pub, event.slot
             key = request.once or operation
             fingerprint = ''
-            if name not in (rules.FINISH, rules.ABANDON):
+            if name not in rules.RING_ACTIONS:
                 message = encode_args(list(args)).SerializeToString()
                 fingerprint = sha256(message).hexdigest()
             prefix = f'p12.play.{pub.batch}.{slot.festival_id}.'
@@ -310,7 +353,8 @@ class FestivalEngine:
             retry = getattr(player.session, '_p12_retry', {})
             retry_key = (owner, prefix, name, fingerprint)
             if retry_key in retry:
-                return retry.pop(retry_key), None
+                receipt = retry[retry_key][0]
+                return json.loads(receipt.result), receipt
             prior = await self.db.chat(store.prior, pub, slot.festival_id, owner, key)
             if prior is not None:
                 rules.require(prior['name'] == name and prior['ref'] == request.ref
@@ -367,22 +411,29 @@ class FestivalEngine:
         except (TableError, mail.MailError) as exc:
             code = mall.FORBIDDEN
             self.world.app.gaps.error(exc, session)
-        if not receipt and not code and name in (rules.DRAW, rules.SUBPOOL):
-            # The earlier draw is already reflected in the fresh inventory.
-            # imp_reward and RewardPack require all three bivectors.
+        draw = name in (rules.DRAW, rules.SUBPOOL)
+        if receipt:
+            if draw:
+                # A generic balance delta omits festival points. Replace only
+                # this action's toast with the full, committed RewardPack.
+                del player.pending_reward_toasts[before:]
+            await self.world.flush_owner(player)
+        if draw and not code:
+            # imp_reward._reward_dispatch_func:22 and
+            # festival_cloth_lottery_service.cloth_lottery_pop:169–172.
             reward = dict(tokens=[], stuffs=[], special_stuffs=[])
             reward.update(result['reward'])
             await session.reply('rpc_reward_recieve', dict(reason='view_lottery', reward=reward))
-        if receipt:
-            if name in (rules.DRAW, rules.SUBPOOL):
-                for payload in player.pending_reward_toasts[before:]:
-                    # imp_reward._reward_dispatch_func:22 and
-                    # festival_cloth_lottery_service.cloth_lottery_pop:169–172.
-                    payload['reason'] = 'view_lottery'
-            await self.world.flush_owner(player)
         await acknowledge(session, name, args, code, result)
         if receipt:
             await self.db.delivered(receipt)
+            pending = getattr(session, '_p12_retry', {})
+            prefix = '.'.join(receipt.operation.split('.', 4)[:4]) + '.'
+            key = (receipt.entity, prefix, name, result['fingerprint'])
+            if key in pending and pending[key][0] == receipt:
+                pending[key].pop(0)
+                if not pending[key]:
+                    del pending[key]
         return code
 
     async def request(self, session, name, args):

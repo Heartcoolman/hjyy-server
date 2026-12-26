@@ -108,8 +108,9 @@ async def task(session, name, args):
             return
         if (name in ('fetch_task', 'finish_task', HAND_IN, TALK, 'try_transfer_to_task_inst',
                      'abandon_task') or name in REQUESTS or name in late_story.EXTRA_REQUESTS):
-            tid = instance_key(args[0])
-            item = props.snapshot_root(TASKS, View.OWNER).get(tid)
+            owned = props.snapshot_root(TASKS, View.OWNER)
+            tid = instance_key(args[0], owned)
+            item = owned.get(tid)
             row = world.tw.rows['tasks'].get(item['No']) if item else None
             managed = bool(row and late_story.managed(world.tw, item['No']))
             if name in late_story.EXTRA_REQUESTS:

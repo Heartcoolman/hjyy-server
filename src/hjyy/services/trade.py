@@ -446,7 +446,8 @@ def projection(db, kind, owner):
         root.update(favors_no=[int(value) for value in favorites], favors_id=[])
     else:
         root['favors_id'] = favorites
-    return root
+    from .p12_growth_trade_gaps import project_purchases
+    return project_purchases(db, kind, owner, root)
 
 
 async def refresh(world, player, kind):

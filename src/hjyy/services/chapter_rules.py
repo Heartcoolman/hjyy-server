@@ -374,8 +374,9 @@ def award(state, world, row):
             if positive(no) and positive(qty) and no in tw.rows.get('task_stuffs', {}):
                 task_items.grant(state, no, qty)
     if row.get('reward_table_no'):
+        from .p12_growth_trade_gaps import reward_row
         key = row['reward_table_no']
-        reward = tw.get('rewards', key)
+        reward = reward_row(tw, key)
         if reward['id'] != key:
             raise TableError('rewards', key, reason='unsupported_reward')
         if key == 112094:

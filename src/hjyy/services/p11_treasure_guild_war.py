@@ -141,7 +141,9 @@ def quote(db, tw, pid, level, opponent, scene, start, use_stuff, now, *, opened=
     age = rules['timer_rate'] * 86400
     history, = db.execute("""SELECT COUNT(*) FROM guild_conflicts WHERE kind='war'
                           AND host=? AND guest=? AND starts>?""", (gid, opponent, start - age)).fetchone()
-    cost, item, count = fee(tw, history, scene is not None, use_stuff)
+    from .p12_pvp_guild_gaps import validate_declaration
+    enemy = validate_declaration(db, tw, gid, opponent, start)
+    cost, item, count = fee(tw, history, scene is not None, use_stuff, enemy=enemy)
     _require(not cost or store.assets(db, gid)[0] >= cost, SHORT_FUNDS)
     return (gid, opponent, scene or 0, start, end, cost, item, count)
 
@@ -378,6 +380,9 @@ def strongholds(db, codec, tw, battle, now=None):
         point = points[number]
         point['owner'] = codec.wire(owner)
         point['ownership'][len(point['ownership']) + 1] = point['owner']
+    # guild_battle_info_handler:111 also reads owner_gid on uncaptured points.
+    for point in points.values():
+        point['owner_gid'] = point.get('owner', b'')
     return points
 
 
@@ -703,7 +708,9 @@ async def _show_force(world, war, *, enter=False, now=None):
                     await world.app.db.chat(store.atomic, _participate, war['id'], pid, gid)
                 if war['closed']:
                     await recover_force_locked(world, peer)
-            await _reply(peer, 'rpc_guild_force_battle_service', data)
+            from .p12_pvp_guild_gaps import force_projection
+            extra = await world.app.db.chat(force_projection, world.app.codec, world.tw, war, gid)
+            await _reply(peer, 'rpc_guild_force_battle_service', data | extra)
             await _reply(peer, 'rpc_guild_battle_total_stronghold_data', points)
             if (war['closed'] and peer.actor.body.spaceno == FORCE_SPACE
                     and peer.space_id == space):
@@ -1683,6 +1690,9 @@ def _opposed(db, tw, attacker, victim, scene, now):
             continue
         if b[0] in (war['host'], war['guest']) and war['scene'] in (0, scene):
             return war, a[0], b[0]
+    if kind == 'war':
+        from .p12_pvp_guild_gaps import alliance_opposed
+        return alliance_opposed(db, a[0], b[0], scene, now)
     return None
 
 

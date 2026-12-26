@@ -7,6 +7,7 @@ from hjyy.services.tables import TableError
 from .schema import View
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from . import p9p11
+from .avatar import p12_modules
 
 _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
@@ -66,6 +67,8 @@ _GROUPS = {
 }
 for _module in (p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3, *p9p11.MODULES):
     _GROUPS.update(_module.PERMISSIONS_GROUPS)
+for _module in p12_modules():
+    _GROUPS.update(getattr(_module, 'PERMISSIONS_GROUPS', {}))
 _LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
 

@@ -265,9 +265,11 @@ def bonuses(state, tw):
             row = tw.get(table, key)
             for k in row['valid_attrs']:
                 result[k] += row[k] * n
-        for idx in gem['refine_info']:
+        from .p12_growth_trade_gaps import orb_attribute
+        for i, idx in enumerate(gem['refine_info']):
             row = tw.get('dragon_diamond_refine', idx)
-            result[row['xilian_kind_num']] += row['xilian_num']
+            result[row['xilian_kind_num']] += orb_attribute(
+                state[WORN], cfg['kind'], i, row['xilian_num'])
         prop = tw.get('dragon_diamond_forge', cfg['kind'])['score_prop']
         result[prop] += diamond_score(tw, gem)
     for skill, level in state.get(DIAMONDS, {}).get('skill_collection', {}).items():

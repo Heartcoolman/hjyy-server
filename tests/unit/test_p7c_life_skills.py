@@ -430,23 +430,24 @@ class LifeEquips(unittest.TestCase):
         state['equip_stuffs_data'][key] = life_item(no, index=index)
 
     def test_open_suit_fangan_limit_and_cost(self):
-        state = character(gold=0)
-        for opened in range(1, 7):
+        fees = [TW.get('life_suit_unlock_cost', n).get('fee', 0) for n in range(1, 7)]
+        self.assertEqual(fees, [0, 100000, 150000, 250000, 400000, 500000])
+        state = character(gold=sum(fees))
+        for opened, fee in enumerate(fees, 1):
+            balance = state['base']['gold']
+            if fee:
+                state['base']['gold'] = fee - 1
+                before = deepcopy(state)
+                self.assertEqual(life_skills.open_suit_fangan(state, TW), life_skills.FANGAN_NO_GOLD)
+                self.assertEqual(state, before)
+                state['base']['gold'] = balance
             self.assertEqual(life_skills.open_suit_fangan(state, TW), 0)
             self.assertEqual(state[LIFE]['life_equip_suit_open'], opened)
+            self.assertEqual(state['base']['gold'], balance - fee)
+        self.assertEqual(state['base']['gold'], 0)
         self.assertEqual(life_skills.open_suit_fangan(state, TW), life_skills.FANGAN_LIMIT)
         self.assertEqual(state[LIFE]['life_equip_suit_open'], 6)
-        tw = TwData(rows={**TW.rows, 'life_suit_unlock_cost': {1: {'fee': 1000}, 2: {'fee': 2500}}})
-        poor = character(gold=999)
-        before = deepcopy(poor)
-        self.assertEqual(life_skills.open_suit_fangan(poor, tw), life_skills.FANGAN_NO_GOLD)
-        self.assertEqual(poor, before)
-        rich = character(gold=1000)
-        self.assertEqual(life_skills.open_suit_fangan(rich, tw), 0)
-        self.assertEqual(rich['base']['gold'], 0)
-        self.assertEqual(rich[LIFE]['life_equip_suit_open'], 1)
-        self.assertEqual(life_skills.open_suit_fangan(rich, tw), life_skills.FANGAN_NO_GOLD)
-        SCHEMA.validate(rich)
+        SCHEMA.validate(state)
 
     def test_equip_stuff_moves_item_from_equip_bag(self):
         state = character()

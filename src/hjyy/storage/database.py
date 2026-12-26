@@ -40,7 +40,9 @@ class Database:
                               '007_guild_assets.sql', '008_p6_trade.sql',
                               '009_p11_contacts.sql', '010_p11_fair_lunjian.sql',
                               '011_p11_battlefield.sql', '012_p11_guild_bandit_pve.sql',
-                              '013_p11_treasure_guild_war.sql', '014_p8_jieyi.sql'):
+                              '013_p11_treasure_guild_war.sql', '014_p8_jieyi.sql',
+                              '015_p12_festival.sql', '016_p12_growth_trade.sql',
+                              '017_p12_guild_bank.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

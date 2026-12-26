@@ -8,7 +8,7 @@ from .task_items import NORMAL_BAG, item_entries
 from .tw_contracts import sync_event
 
 
-async def revive(world, player, name, now):
+async def revive(world, player, name, now, *, guild_point=None):
     actor, combat = player.actor, player.combat
     prop = actor.properties
     if (not combat.dead or prop.snapshot_root('attr', View.OWNER)['HP'] != 0
@@ -36,7 +36,7 @@ async def revive(world, player, name, now):
         pos, yaw = dungeons._wipe_spawn_point(inst)
     else:
         anchor = world.visits.scene(scene)
-        pos, yaw = anchor['spawn'], anchor['yaw']
+        pos, yaw = guild_point or anchor['spawn'], anchor['yaw']
     if player.travel:
         player.travel.limits.destination(pos, yaw)
     effects = combat.effects.copy()

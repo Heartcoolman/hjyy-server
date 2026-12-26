@@ -2,6 +2,7 @@
 from collections import Counter
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
@@ -10,10 +11,12 @@ from hjyy.config import Config, ROOT
 from hjyy.diagnostics.gaps import load_rpc_names
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_p13_frozen_fallback as member
+from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import dungeon, level_cap, p13_frozen_fallback as frozen, skill_panel
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
+from tests.unit.test_avatar_members import member_dir
 
 
 class Frozen(unittest.IsolatedAsyncioTestCase):
@@ -49,6 +52,25 @@ class Frozen(unittest.IsolatedAsyncioTestCase):
         result = member.routes(installed=names, active={active}, catalog=self.catalog)
         self.assertEqual(set(member.ROUTES) - set(result), {missing, active})
         self.assertEqual(member.routes(installed={}), {})
+
+    def test_live_owner_takes_precedence_across_reloads(self):
+        with TemporaryDirectory() as tmp:
+            path = member_dir(Path(tmp))
+            routes = Registry(self.names, directory=path, catalog=self.catalog)
+            owner, name = 'imp_p13_frozen_fallback', 'rpc_estate_shop_refresh'
+            original = routes.current
+            method = original.modules[owner][name]
+            file = path / 'imp_reopened.py'
+            file.write_text('from .registry import Method\n'
+                            'async def handle(session, name, args): pass\n'
+                            f'ROUTES = {{"{name}": Method(handle, {method.arity!r}, "catalog")}}\n')
+            current = routes.reload(file.stem)
+            self.assertNotIn(name, current.modules[owner])
+            self.assertIs(current.by_name[name], current.modules[file.stem][name])
+            self.assertIs(original.by_name[name].handler, frozen.reject)
+            self.assertNotIn(name, routes.reload(owner).modules[owner])
+            file.write_text('ROUTES = {}\n')
+            self.assertIs(routes.reload(file.stem).by_name[name].handler, frozen.reject)
 
     async def test_all_request_forms_return_only_declared_denials(self):
         # No DB, inventory, world, user account, room or timers are available.

@@ -677,8 +677,8 @@ def armory_request(state, tw, name, args):
         return error
     if name == 'rpc_bqk_wujian':
         return B_CLOSED
-    # No approved homeland, bingqiku_points or bingqiku_weapons data in this
-    # release. Never promote client claims to a paid unlock.
+    # P12 verifies the itemized ring and price rows. Household facility
+    # requirements still apply; do not promote a client claim to an unlock.
     return armory_home(state, tw) or B_CLOSED
 
 
@@ -711,7 +711,8 @@ def armory_attrs(state, tw):
                 for pid, point in ring.get('point_data', {}).items():
                     if not positive(pid) or not point.get('unlocked'):
                         continue
-                    if (pid // 100000, pid // 1000, pid % 1000 // 100) != (school, book_id, ring_id):
+                    from .p12_growth_trade_gaps import valid_weapon_point
+                    if not valid_weapon_point(tw, school, book_id, ring_id, pid):
                         continue
                     for attr, value in point_attrs(tw, state['base'], pid).items():
                         result[attr] = result.get(attr, 0) + value

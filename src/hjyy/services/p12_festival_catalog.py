@@ -344,6 +344,9 @@ class Catalog:
                 tabs=len(r['festival_tab_list']), shop_open=sorted(r['festival_shop_open']))
             result['entries'] = {
                 n: dict(info.as_dict(), name=self.entrances[n].get('name', ''),
+                        start_time=self.entrances[n].get('start_time'),
+                        end_time=self.entrances[n].get('end_time'),
+                        time_server=self.entrances[n].get('time_server'),
                         modes=list(self.entrances[n]['activity_id']))
                 for n, info in self.entrance_info.items()}
             result['activities'] = {
@@ -351,6 +354,14 @@ class Catalog:
                         shops=sorted(self.shop_modes.get(n, ())))
                 for n, info in self.mode_info.items()}
         return result
+
+    def shop_items(self, shop):
+        """Local operator lookup. Limits use festival_sale.id, never stuff_no."""
+        if not positive(shop) or not any(shop in ids for ids in self.shop_modes.values()):
+            raise InvalidPlan('该商店没有对应的节日商品清单')
+        idx = self.shops.get(shop, {}).get('data_index', shop)
+        return [dict(id=sid, name=self.sales[sid]['name'], limit=self.sales[sid].get('limit'))
+                for sid in self.sale_index[idx]['stuffs']]
 
     def validate(self, festival, modes):
         if not positive(festival) or festival not in self.entrances:

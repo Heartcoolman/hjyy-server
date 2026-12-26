@@ -14,12 +14,13 @@ from hjyy.entities.avatar_members import imp_p12_festival as member
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.prop_codec import decode_args, encode_args
-from hjyy.services import consumables, day_play, equipment, mall, p12_festival_rules as rules
+from hjyy.services import consumables, day_play, equipment, mall, p12_festival_rules as rules, story_engine
 from hjyy.services.p12_festival import FestivalEngine
 from hjyy.services.p12_festival_catalog import InvalidPlan, MISSING_MODES, Plugin
 from hjyy.services.task_items import NormalItems, TaskItems
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
+from hjyy.storage import p12_festival as store
 from hjyy.sync import p12_festival as sync, tw_permissions
 from hjyy.sync.live import CATALOG, LIVE_VERSION, defaults
 from hjyy.sync.schema import View
@@ -51,7 +52,11 @@ class Festival(unittest.IsolatedAsyncioTestCase):
     base = support.TradeCase.base
     give = support.TradeCase.give
     count = support.TradeCase.count
-    relogin = support.TradeCase.relogin
+
+    async def relogin(self, player):
+        restored = await support.TradeCase.relogin(self, player)
+        restored.base = player.base
+        return restored
 
     async def asyncSetUp(self):
         await support.TradeCase.asyncSetUp(self)
@@ -150,6 +155,29 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(InvalidPlan):
             await self.engine.publish('history', 1, rotation=[window(), window(84, [968])])
         self.assertEqual(await self.read('SELECT * FROM p12_festival_publication'), [])
+
+    async def test_lost_gm_connection_cannot_split_committed_calendar_and_live_npcs(self):
+        saved, release = asyncio.Event(), asyncio.Event()
+        original = self.db.chat
+
+        async def hold_after_commit(op, *args):
+            outcome = await original(op, *args)
+            if op is store.publish:
+                saved.set()
+                await release.wait()
+            return outcome
+
+        with patch.object(self.db, 'chat', side_effect=hold_after_commit):
+            task = asyncio.create_task(self.engine.publish('spring', 1, **window(npc_batch=1)))
+            await asyncio.wait_for(saved.wait(), timeout=3)
+            task.cancel()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(await self.db.chat(store.current), self.engine.publications)
+        self.assertIn(1, self.owner(self.a)['activity_open_info'])
+        self.assertTrue(self.engine.candidates(28))
+        self.assertFalse((await self.engine.publish('spring', 1, **window(npc_batch=1)))['published'])
 
     async def test_2018_window_npc_scope_rotation_and_offline_restart(self):
         resident = object()
@@ -292,6 +320,9 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state(self.a), before)
         await member.confirm_snapshot(self.a.session, self.a.session.char.id,
                                       self.a.actor.properties.revision)
+        self.assertIn(pending[0], await self.db.pending(self.a.session.char.id))
+        self.assertEqual(await self.request(self.a, rules.SHOP, *args), 0)
+        self.assertEqual(self.state(self.a), before)
         self.assertNotIn(pending[0], await self.db.pending(self.a.session.char.id))
 
     async def test_restore_reuses_limit_and_claim_new_batch_keeps_history(self):
@@ -469,6 +500,65 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         await self.operate(self.a, rules.ABANDON, 106)
         self.assertNotIn('106', self.state(self.a)['tasks_data'])
 
+    async def dialogue(self, sequence, number):
+        task = self.tw.get('tasks', number)
+        self.assertEqual(self.state(self.a)['tasks_data'][str(sequence)]['No'], number)
+        body = self.a.actor.body
+        body.spaceno = task['task_npc_world']
+        body.position = story_engine.npc_points(self.tw, body.spaceno, task['finish_npc_no'])[0]
+        with self.assertRaises(rules.Refused):
+            await self.operate(self.a, rules.FINISH, sequence, body)
+        await self.operate(self.a, 'finish_npc_dialog', sequence, body)
+        return await self.operate(self.a, rules.FINISH, sequence, body)
+
+    async def test_2018_flower_interaction_requires_position_time_and_real_receipt(self):
+        await self.engine.publish('flowers', 1, **window(4, [28]))
+        self.assertEqual(await self.request(self.a, rules.TASK, 106), 0)
+        await self.dialogue(106, 6055)
+        event = self.tw.get('tasks', 6056)
+        body = self.a.actor.body
+        old = body.position
+        body.position = event['event_npc_pos']
+        action = 'try_finish_task_event'
+        with self.assertRaises(rules.Refused):
+            await self.operate(self.a, action, 106, body)
+        self.now += self.tw.get('npcs', event['event_npc_no'])['use_time']
+        body.position = old
+        with self.assertRaises(rules.Refused):
+            await self.operate(self.a, action, 106, body)
+        body.position = event['event_npc_pos']
+        with self.assertRaises(rules.Refused):
+            await self.operate(self.a, rules.FINISH, 106, body)
+        await self.operate(self.a, action, 106, body)
+        await self.engine.stop('flowers', 2)
+        await self.engine.publish('flowers', 3, **window(4, [28]))
+        self.assertEqual(self.state(self.a)['tasks_data']['106']['finish_task_event'], 1)
+        await self.operate(self.a, rules.FINISH, 106, body)
+        await self.dialogue(106, 6057)
+        self.assertNotIn('106', self.state(self.a)['tasks_data'])
+        self.assertEqual(self.owner(self.a)['festival_activity']['everyday_finish_times'], {28: 1})
+        self.assertEqual(await self.request(self.a, rules.TASK, 106), mall.BUY_LIMIT)
+
+    async def test_2018_family_ring_terminal_rewards_are_atomic_and_never_roll_twice(self):
+        await self.engine.publish('family', 1, **window(14, [85]))
+        self.assertIn((60417, 1), self.engine.catalog.task_choices(154))
+        with patch.object(self.engine.rng, 'choices', return_value=[60417]):
+            self.assertEqual(await self.request(self.a, rules.TASK, 154), 0)
+        await self.dialogue(154, 60417)
+        await self.dialogue(154, 60418)
+        before = self.base(self.a)['exp']
+        result, receipt = await self.dialogue(154, 60419)
+        self.assertTrue(receipt)
+        self.assertTrue(result['data']['completed'])
+        for no, lo, hi in self.tw.get('rewards', 43072)['fixed_stuff']:
+            self.assertEqual(lo, hi)
+            self.assertEqual(self.count(self.a, no), lo)
+        self.assertEqual(self.base(self.a)['exp'], before)
+        snapshot = self.state(self.a)
+        with self.assertRaises(rules.Refused):
+            await self.operate(self.a, rules.FINISH, 154, self.a.actor.body)
+        self.assertEqual(self.state(self.a), snapshot)
+
     async def test_hook_template_handles_aliases_scoped_hosts_and_restoration(self):
         await self.engine.publish('spring', 1, **window())
         base = Mock(return_value=((), ()))
@@ -510,10 +600,19 @@ class Festival(unittest.IsolatedAsyncioTestCase):
         self.a = await self.relogin(self.a)
         await member.confirm_snapshot(self.a.session, self.a.session.char.id,
                                       self.a.actor.properties.revision)
+        with patch.object(self.a.session, 'reply', side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                await self.request(self.a, rules.DRAW, 1)
+        self.a = await self.relogin(self.a)
+        await member.confirm_snapshot(self.a.session, self.a.session.char.id,
+                                      self.a.actor.properties.revision)
         with patch.object(consumables, 'roll_reward', side_effect=AssertionError):
             self.assertEqual(await self.request(self.a, rules.DRAW, 1), 0)
         self.assertEqual(self.state(self.a), after)
         self.assertEqual(self.a.session.sent[-1][0], 'rpc_reward_recieve')
+        self.assertFalse(self.a.session._p12_retry)
+        points = self.tw.get('cloth_lottery_config', 7)['appendix_jifen'][0]
+        self.assertIn(list(points), self.a.session.sent[-1][1][0]['reward']['tokens'])
         self.assertEqual(await self.request(self.a, rules.DRAW, 1), 0)
         self.assertEqual(self.owner(self.a)['activity_info']['part_lot_7']['count'], 3)
 

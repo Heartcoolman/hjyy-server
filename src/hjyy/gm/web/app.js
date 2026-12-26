@@ -1472,6 +1472,271 @@
     clearAndAppend(root, head, tabs, body);
   }
 
+  // Use the server's Taipei calendar, independently of the browser's zone.
+  const festivalStatus = {
+    running: '运行中', exchange_only: '仅兑换', ended: '已结束', not_started: '未开始',
+    full: '完整支持', generic: '通用组件', plugin_required: '等待专用玩法',
+    missing_reference: '引用缺失', disabled: '已停用',
+  };
+  const festivalParts = {
+    signin: '签到', online: '登录奖励', compose: '合成', exchange: '集物兑换', circle: '集物',
+    task: '节日任务', lottery: '时装抽奖', rebate: '返利', shop: '商城', token: '代币积分',
+    commit: '提交', box: '宝匣', plugin: '专用玩法',
+  };
+  function festivalDate(stamp) {
+    return new Date((stamp + 8 * 3600) * 1000).toISOString().slice(0, 19);
+  }
+
+  async function loadFestivals() {
+    const root = document.getElementById('view-festivals');
+    if (!root.childElementCount) root.append(el('p', { text: '正在核对归档中的节日和子活动…' }));
+    const { data } = await api('/api/festivals?matrix=1');
+    const { entries, activities } = data.matrix;
+    const choose = (entry) => entry.status === 'generic' || entry.status === 'full';
+    const title = (id) => {
+      const e = entries[id];
+      const year = e.start_time ? e.start_time[0] + ' 年 ' : '';
+      const date = e.start_time ? e.start_time[1] + ' 月 ' + e.start_time[2] + ' 日' : '节日入口';
+      return year + (e.name || date) + '（' + id + '）';
+    };
+    const field = (name, input) => el('label', { class: 'field' }, el('span', { text: name }), input);
+    const head = el('div', { class: 'view-head' }, el('div', {},
+      el('h1', { text: '节日活动' }),
+      el('p', { text: '共 ' + Object.keys(entries).length + ' 个入口，可按年份、名称或子活动编号查找。时间按台北时间显示。' })
+    ));
+    const onError = (err) => toast(err.message, 'err');
+    const edit = el('button', { type: 'submit', class: 'btn btn-primary', text: '发布计划' });
+    const timeline = el('div', { class: 'fest-queue' });
+    const form = el('form', { class: 'panel fest-editor' });
+    const rotation = [];
+    const name = el('input', { type: 'text', required: true, maxLength: 64, placeholder: '例如 spring-2018' });
+    const rev = el('input', { type: 'number', required: true, min: 1, value: 1 });
+    const batch = el('select', {}, el('option', { value: 'restore', text: '沿用本轮领奖和限购记录' }),
+      el('option', { value: 'new', text: '新建批次，保留旧账' }));
+    const npc = el('select', {}, el('option', { text: '不刷新', value: '' }),
+      data.matrix.npc_batches.map(n => el('option', { value: n, text: '启用归档批次 ' + n })));
+    const date = () => el('input', { type: 'datetime-local', step: 1 });
+    const start = date(), end = date(), grace = date();
+    start.value = festivalDate(data.now);
+    const shared = el('input', { type: 'text', placeholder: '商品编号=数量，多个用逗号分隔' });
+    const perPlayer = el('input', { type: 'text', placeholder: '留空使用实表限购' });
+    const options = el('div', { class: 'fest-modes' });
+    const selected = el('div', {});
+    const search = el('input', { type: 'search', class: 'input', 'aria-label': '查找节日', placeholder: '搜索年份、活动名或编号' });
+    const list = el('div', { class: 'fest-list' });
+    const only = el('input', { type: 'checkbox' });
+    const message = el('p', { class: 'inline-error', role: 'alert', hidden: true });
+    let current = Object.keys(entries).find(id => choose(entries[id]));
+    const canEdit = data.writable;
+    const description = (m) => m.reason || m.components.map(k => festivalParts[k]).join('、');
+    function showEntry(id, slot) {
+      current = String(id);
+      const entry = entries[id];
+      const note = entry.start_time
+        ? '原定 ' + entry.start_time.slice(0, 3).join('/') + ' 至 ' + entry.end_time.slice(0, 3).join('/')
+        : '按开服天数开放';
+      clearAndAppend(selected, el('h2', { text: title(id) }), el('p', { class: 'meta-text', text: note }));
+      if (entry.reason) selected.append(el('p', { class: 'meta-text', text: entry.reason }));
+      clearAndAppend(options, entry.modes.map(mode => {
+        const m = activities[mode];
+        const valid = m && choose(m) && choose(entry);
+        const box = el('input', { type: 'checkbox', value: mode, disabled: !valid || !canEdit,
+          checked: valid && slot && slot.modes.includes(mode) });
+        const caption = m ? (description(m) + (m.shops.length ? '  商店 ' + m.shops.join('、') : '')) : '子活动表没有这条记录';
+        return el('label', { class: valid ? 'fest-mode' : 'fest-mode is-off' }, box,
+          el('span', {}, el('strong', { text: mode + '  ' + (m ? m.name : '引用缺失') }),
+            el('small', { text: caption })));
+      }));
+      if (!slot) {
+        const a = entry.start_time, b = entry.end_time;
+        const asUtc = (d) => Date.UTC(d[0], d[1] - 1, ...d.slice(2));
+        const delta = a && b ? (asUtc(b) - asUtc(a)) / 1000 : 0;
+        const from = Date.parse(start.value + '+08:00') / 1000;
+        end.value = grace.value = delta > 0 && Number.isFinite(from) ? festivalDate(from + delta) : '';
+        shared.value = perPlayer.value = npc.value = '';
+      } else {
+        const fmt = (map) => Object.entries(map).map(([k, v]) => k + '=' + v).join(', ');
+        start.value = festivalDate(slot.start_ts);
+        end.value = festivalDate(slot.end_ts);
+        grace.value = festivalDate(slot.exchange_until);
+        npc.value = slot.npc_batch || '';
+        shared.value = fmt(slot.server_limits);
+        perPlayer.value = fmt(slot.dynamic_limits);
+      }
+      list.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.value === current)));
+      updateButtons();
+    }
+
+    function renderList() {
+      const query = search.value.trim().toLowerCase();
+      const rows = Object.entries(entries).filter(([id, entry]) => {
+        if (only.checked && !choose(entry)) return false;
+        return [title(id), ...entry.modes.map(m => m + ' ' + (activities[m]?.name || ''))]
+          .some(text => text.toLowerCase().includes(query));
+      });
+      clearAndAppend(list, rows.length ? rows.map(([id, entry]) => {
+        const usable = choose(entry) ? entry.modes.filter(m => activities[m] && choose(activities[m])).length : 0;
+        return el('button', { class: 'fest-entry', type: 'button', value: id,
+          'aria-pressed': String(id === current), onclick: () => showEntry(id) },
+          el('strong', { text: title(id) }),
+          el('small', { text: usable ? '可选 ' + usable + ' / ' + entry.modes.length + ' 项' : festivalStatus[entry.status] }));
+      }) : el('p', { class: 'empty-state', text: '没有匹配的节日，请换个关键词。' }));
+    }
+
+    const post = async (body) => {
+      const result = await api('/api/festivals', { method: 'POST', body: JSON.stringify(body) });
+      state.lastCmdResult = result;
+      toast(result.result.published ? (body.action === 'stop' ? '已停止活动' : '已发布计划') : '该修订已生效', 'ok');
+      await loadFestivals();
+    };
+    const series = el('section', { class: 'panel fest-runs' }, el('h2', { text: '已发布的计划' }));
+    function loadPlan(instance) {
+      name.value = instance.instance;
+      rev.value = instance.revision + 1;
+      batch.value = 'restore';
+      rotation.splice(0, rotation.length, ...instance.rotation.slice(1));
+      showEntry(instance.rotation[0].festival_id, instance.rotation[0]);
+      renderQueue();
+      name.focus();
+    }
+    for (const run of Object.values(data.instances)) {
+      const stop = el('button', { type: 'button', text: '停止', class: 'btn btn-danger btn-sm',
+        disabled: run.stopped || !canEdit, onclick: async () => {
+          if (!window.confirm('停止 ' + run.instance + ' 的全部时段并撤销本次刷新？本轮记录会保留。')) return;
+          stop.disabled = true;
+          try { await post({ action: 'stop', instance: run.instance, revision: run.revision + 1 }); }
+          catch (err) { stop.disabled = false; onError(err); }
+        } });
+      series.append(el('div', { class: 'fest-run' },
+        el('strong', { text: run.instance }),
+        el('span', { class: run.state === 'running' ? 'pill pill-jade' : 'pill pill-neutral', text: run.stopped ? '已停止' : festivalStatus[run.state] }),
+        el('span', { class: 'meta-text', text: '修订 ' + run.revision + '，共 ' + run.rotation.length + ' 个时段' }),
+        el('span', { class: 'fest-run-entry', text: run.festival_id ? title(run.festival_id) : '已结束' }),
+        el('button', { type: 'button', text: '载入计划', class: 'btn btn-sm', onclick: () => loadPlan(run) }), stop));
+    }
+
+    const checked = () => [...options.querySelectorAll('input:checked')].map(x => Number(x.value));
+    const goods = el('button', { type: 'button', class: 'btn btn-sm', text: '查商品编号' });
+    const selectedShops = () => [...new Set(checked().flatMap(m => activities[m].shops))];
+    goods.addEventListener('click', async () => {
+      try {
+        const shops = selectedShops();
+        const items = (await Promise.all(shops.map(async shop => {
+          const { data } = await api('/api/festivals?shop=' + shop);
+          return data.map(item => ({ ...item, shop }));
+        }))).flat();
+        const find = el('input', { type: 'search', class: 'input', placeholder: '按编号或商品名查找',
+          'aria-label': '查找商品' });
+        const body = el('tbody');
+        const draw = () => {
+          const matches = items.filter(item => (item.id + ' ' + item.name).includes(find.value.trim()));
+          clearAndAppend(body, matches.length ? matches.map(item => el('tr', {},
+            [item.shop, item.id, item.name, item.limit ?? '无'].map(v => el('td', { text: v }))))
+            : el('tr', {}, el('td', { colSpan: 4, text: '没有匹配的商品' })));
+        };
+        find.addEventListener('input', draw);
+        draw();
+        openDrawer('所选商店的商品', '共 ' + items.length + ' 项。限购填写商品编号，购买仍需满足原表条件。', [
+          find, el('table', { class: 'grid' }, el('thead', {}, el('tr', {},
+            ['商店', '商品编号', '商品名', '原表限购'].map(text => el('th', { text })))), body)
+        ]);
+        find.focus();
+      } catch (e) { onError(e); }
+    });
+    const quota = (input) => {
+      const map = {};
+      for (const pair of input.value.trim().split(/[,，]/)) {
+        if (!pair.trim()) continue;
+        const parts = pair.trim().match(/^([1-9][0-9]*)\s*=\s*([0-9]+)$/);
+        if (!parts || parts[1] in map || !Number.isSafeInteger(Number(parts[2]))) {
+          throw new Error('限购请按“商品编号=数量”填写，同一商品只填一次。');
+        }
+        map[parts[1]] = Number(parts[2]);
+      }
+      return map;
+    };
+    function readSlot() {
+      const times = [start, end, grace].map(x => Date.parse(x.value + '+08:00') / 1000);
+      if (!times.every(Number.isSafeInteger) || times[1] <= times[0] || times[2] < times[1]) {
+        throw new Error('请检查三个时间。结束要晚于开始，兑换截止不能早于结束。');
+      }
+      const modes = checked();
+      if (!modes.length) throw new Error('请至少勾选一项可用的子活动。');
+      return { festival_id: Number(current), modes, start_ts: times[0], end_ts: times[1], exchange_until: times[2],
+        npc_batch: Number(npc.value) || null, dynamic_limits: quota(perPlayer), server_limits: quota(shared) };
+    }
+
+    const queueSlot = el('button', { type: 'button', text: '加入轮播', class: 'btn', onclick: () => {
+      try {
+        const slot = readSlot();
+        rotation.push(slot);
+        start.value = festivalDate(slot.exchange_until);
+        showEntry(current);
+        renderQueue();
+      } catch (e) { onError(e); }
+    } });
+    function updateButtons() {
+      edit.disabled = !canEdit || (!rotation.length && !checked().length);
+      queueSlot.disabled = !canEdit || !checked().length;
+      goods.disabled = !selectedShops().length;
+      edit.textContent = '发布计划' + (rotation.length ? '（' + (rotation.length + Number(!!checked().length)) + ' 个时段）' : '');
+    }
+    function renderQueue() {
+      clearAndAppend(timeline, rotation.map((slot, idx) =>
+        el('div', { class: 'fest-run' }, el('strong', { text: title(slot.festival_id) }),
+          el('span', { class: 'meta-text', text: festivalDate(slot.start_ts).replace('T',' ') + ' 至 ' + festivalDate(slot.exchange_until).replace('T',' ') }),
+          el('button', { class: 'btn btn-sm', type: 'button', text: '移除', onclick: () => {
+            rotation.splice(idx, 1); renderQueue();
+          } }))));
+      updateButtons();
+    }
+    search.addEventListener('input', renderList);
+    only.addEventListener('change', renderList);
+    options.addEventListener('change', updateButtons);
+    end.addEventListener('change', () => { if (!grace.value || grace.value < end.value) grace.value = end.value; });
+    name.addEventListener('change', () => {
+      const key = name.value.trim();
+      const known = Object.hasOwn(data.instances, key) && data.instances[key];
+      rev.value = known ? known.revision + 1 : 1;
+    });
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      message.hidden = true;
+      try {
+        const instance = name.value.trim();
+        const slots = checked().length ? [...rotation, readSlot()] : rotation;
+        const fresh = batch.value === 'new';
+        if (fresh && !window.confirm('新建批次后，玩家将能重新领奖和购买限购物品。确认发布？')) return;
+        edit.disabled = true;
+        await post({ action: 'publish', instance, rotation: slots, revision: Number(rev.value), new_batch: fresh });
+      } catch (e) {
+        message.textContent = e.message;
+        message.hidden = false;
+        updateButtons();
+      }
+    });
+    const browser = el('section', { class: 'panel fest-browser' }, search,
+      el('label', { class: 'toggle-chip' }, only, '只看可选入口'), list);
+    form.append(selected, options);
+    if (canEdit) {
+      form.append(el('div', { class: 'form-grid fest-times' },
+        field('开始', start), field('结束', end), field('兑换截止', grace)),
+        el('div', { class: 'form-grid' }, field('实例名', name), field('修订号', rev),
+          field('领奖与限购', batch), field('大世界 NPC', npc)),
+        el('details', {}, el('summary', { text: '设置商品限购' }),
+          el('div', { class: 'fest-quota' }, goods, el('small', { text: '填写“商品编号=数量”，多个用逗号分隔。' })),
+          el('div', { class: 'form-grid' }, field('个人限购', perPlayer), field('全服限购', shared))),
+        timeline, message, el('div', { class: 'fest-actions' }, queueSlot, edit));
+    } else {
+      form.append(el('p', { class: 'banner', text: '当前仅可查看归档。发布计划需要连接启用台服实表的本机开发服。' }));
+    }
+    renderList();
+    showEntry(current);
+    clearAndAppend(root, head, Object.keys(data.instances).length && series || null,
+      el('div', { class: 'fest-workspace' }, browser, form),
+      el('p', { class: 'meta-text', text: '旧节日的界面显示需要独立测试副本的时间适配。实际购买和领奖以服务端校验为准。' }));
+  }
+
   async function loadDb() {
     const qs = state.dbKey ? `?db=${encodeURIComponent(state.dbKey)}` : '';
     const res = await api(`/api/db${qs}`);
@@ -1925,6 +2190,7 @@
     await loadOverview();
     if (state.view === 'players') await loadPlayers();
     else if (state.view === 'scenes') await loadScenes();
+    else if (state.view === 'festivals') await loadFestivals();
     else if (state.view === 'db') await loadDb();
     else if (state.view === 'catalog') await loadCatalog();
     else if (state.view === 'console') await loadConsole();

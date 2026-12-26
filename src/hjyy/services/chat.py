@@ -179,6 +179,8 @@ class Chat:
         extra = await db.chat(p11_contacts.snapshot, pid, codec, int(time.time()), online, clear)
         for key, fields in extra.items():
             result.setdefault(key, {}).update(fields)
+        from hjyy.sync.p12_pvp_guild import enemy_snapshot
+        result['friends'].update(await db.chat(enemy_snapshot, pid, codec))
         return result
 
     def remember(self, pid):

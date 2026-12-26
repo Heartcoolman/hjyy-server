@@ -14,6 +14,7 @@ from hjyy.protocol import rpc_index
 from hjyy.services.chat_contract import INDIRECT
 from hjyy.services.item_settings import CALLS as SETTINGS, SIGNATURE as SETTING_SIGNATURE
 from hjyy.sync.trade import SALE_SIGNATURES
+from . import FROZEN_OWNER, P12_INDIRECT
 
 ROOT = Path(__file__).resolve().parent
 _MODULE = re.compile(r'imp_[a-z][a-z0-9_]{0,47}')
@@ -41,6 +42,8 @@ def reviewed_indirect(owner, name, method):
     """Validate a client-composed RPC only in the module that owns it."""
     if method.requires != 'catalog':
         return False
+    if (owner, name) in P12_INDIRECT:
+        return method.wire_signatures == (P12_INDIRECT[owner, name],)
     if owner == 'imp_trade' and name in SALE_SIGNATURES:
         # SaleServiceBase.find_by_no sends these three named arguments in this order.
         expected = {(n, ('skip', 'limit', 'sort') if kw else ())
@@ -123,7 +126,11 @@ def _read(path, name):
         boat_fee = (name == 'imp_p10_scene' and key == '_interactcom_boat_get_entrance_fee'
                     and isinstance(method, Method) and method.requires == 'catalog'
                     and method.wire_signatures == ((1, ()),))
-        if type(key) is not str or not (_METHOD.fullmatch(key) or boat_fee) or not isinstance(method, Method):
+        home_model = (name == FROZEN_OWNER and key == '_homeworld_apply_saved_model'
+                      and isinstance(method, Method) and method.requires == 'catalog'
+                      and method.wire_signatures == ((1, ()),))
+        if (type(key) is not str or not (_METHOD.fullmatch(key) or boat_fee or home_model)
+                or not isinstance(method, Method)):
             raise ValueError('Invalid member declaration')
         if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog', 'personal')
                 or type(method.arity) is not tuple or not method.arity
@@ -148,6 +155,24 @@ def _read(path, name):
 
 
 def _snapshot(modules, generation, diagnostics, catalog=None):
+    # Always compose the rejection layer last. Recompute its scope on
+    # hot reload, so adding or removing a real owner is order-independent.
+    if FROZEN_OWNER in modules:
+        from hjyy.services import p13_frozen_fallback as frozen
+        active = {n for owner, group in modules.items() if owner != FROZEN_OWNER for n in group}
+        declared = modules[FROZEN_OWNER]
+        permitted = dict(frozen.eligible(diagnostics or None, active=active, catalog=catalog))
+        fallback = {}
+        for name, method in declared.items():
+            if name in active:
+                continue
+            if name not in frozen.DECLARATIONS or method.requires != 'catalog':
+                raise ValueError('Unexpected frozen member')
+            if name in permitted:
+                if method.wire_signatures != permitted[name] or method.handler is not frozen.reject:
+                    raise ValueError('Invalid frozen rejection contract')
+                fallback[name] = method
+        modules = {**modules, FROZEN_OWNER: MappingProxyType(fallback)}
     methods, indices = {}, {}
     for owner, routes in modules.items():
         for key, (gate, count) in _RESERVED.get(owner, {}).items():
@@ -192,11 +217,13 @@ class Registry:
             if path.stem not in modules:
                 modules[path.stem] = _read(self._directory, path.stem)
         self.current = _snapshot(modules, 1, self._diagnostics, self._catalog)
+        self._declared = modules
 
     def reload(self, name):
         previous = self.current
-        modules = dict(previous.modules)
+        modules = dict(self._declared)
         modules[name] = _read(self._directory, name)
         candidate = _snapshot(modules, previous.generation + 1, self._diagnostics, self._catalog)
+        self._declared = modules
         self.current = candidate
         return candidate

@@ -310,6 +310,9 @@ class GmServer:
         try:
             if path == '/api/overview':
                 data = await svc.overview()
+            elif path == '/api/festivals':
+                data = await svc.festivals(matrix=_q(params, 'matrix') == '1',
+                                           shop=_q_opt_int(params, 'shop'))
             elif path == '/api/players':
                 data = await svc.players()
             elif path == '/api/player/dump':
@@ -373,6 +376,10 @@ class GmServer:
     async def _handle_post(self, writer, path: str, payload: dict) -> None:
         svc = self.service
         try:
+            if path == '/api/festivals':
+                res = await svc.festival_action(payload)
+                await self._send_json(writer, 200 if res.get('ok') else 400, res)
+                return
             if path == '/api/action':
                 res = await svc.run_action(payload)
                 status = 200 if res.get('ok') else 400

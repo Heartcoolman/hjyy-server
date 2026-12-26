@@ -37,6 +37,7 @@ from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
 from . import battle_effects, battle_math, day_play, equipment, kill_rewards, lunjian
 from . import lunjian_battle, mail, piaomiaolu
+from . import p12_pvp_guild_gaps as gaps
 from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
 from .monsters import MonsterPoint
 from .movement import MoveError, movement_delivery
@@ -512,6 +513,8 @@ def _check(world, key, group, peers, now, *, queued=False):
         for base in bases:
             reason = p11_schedule.admission(tw, {'base': base}, PLAY[key], now, party_size=len(peers))
             require(not reason, fair.LOW if reason == 'level' else fair.CLOSED)
+        if key in (CHIJI, MOBA):
+            gaps.match_rule(tw, key)
         if key == CHIJI:
             match = tw.get('match_param', tw.get(GROUND, 1)['match_id'])
             require(match['gameplay_id'] == PLAY[key] and not match[
@@ -810,6 +813,7 @@ def _projection(tw, room, member):
 
 async def _sync_locked(world, room, member):
     patch = _projection(world.tw, room, member)
+    gaps.project_battle(world.tw, room, member, patch)
     revision = room.revision
 
     def mutate(data):
@@ -1006,7 +1010,7 @@ def _take_buff(world, room, member, index, reported, now):
     require(math.dist(member.player.actor.body.position, target) <= radius
             and math.dist(reported, target) <= radius, fair.FAR)
     no = room.buffs.pop(index)
-    battle_effects.apply(member.effects, tw, no, now, room.scene, battle=True)
+    gaps.collect_field_buff(tw, room, member, no, now)
     room.buff_refresh[index] = now + cfg['refresh_time'], no
     room.touch(13, buff_no=no, buff_pos_idx=index, pid=member.wire)
 
@@ -1842,6 +1846,7 @@ def _advance(world, room, now):
                 member.effects = active
                 member.hp = min(member.maximum, member.hp)
                 room.touch()
+    gaps.advance_room(world, room, now)
     if room.key == CHIJI:
         _poison(world, room, min(now, room.deadline))
     elif room.key in (OLD, NEW):
@@ -2003,6 +2008,7 @@ def _moba_begin(world, room):
         battle_effects.apply(m.effects, tw, no, room.starts, room.scene, battle=True)
     room.next_tactics = room.starts + cfg['time_zhanfa1']
     room.touch('29', cur_time=int(room.starts), time_to_refresh=cfg['time_zhanfa1'])
+    gaps.open_zhulu(world, room)
 
 
 def _tactic_wave(world, room, wave):
@@ -2626,10 +2632,12 @@ async def tick(world, now=None):
             selected = _select(world.tw, entries, now)
             if selected and all(_queued(world, entry, now) for _, entry in selected):
                 await _open(world, selected, now)
+        await gaps.expand_queue(world, hub, now)
         for room in list(hub.rooms.values()):
             try:
                 _advance(world, room, now)
                 if room.phase in (PREPARE, FIGHT, ENDED):
+                    await gaps.move_in_room(world, room, now)
                     await _broadcast(world, room)
                 if room.phase == ENDED:
                     await _settle(world, room)

@@ -22,7 +22,7 @@ from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
 from . import gifts, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
-from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, p11_team, tasks as story_tasks
+from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
 from . import xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
@@ -35,7 +35,9 @@ from . import equipment, growth, guides, item_settings, mounts, qinggong, recove
 from .airborne import Airborne
 from .combat import Combat
 from .diamonds import DiamondItems
-from .dungeon import DungeonManager, daily_reset_ts
+from .dungeon import daily_reset_ts
+from . import p12_combat_dungeon_gaps, p12_pvp_guild_gaps, p12_festival
+from hjyy.sync import p12_festival as festival_props
 from .chat import Chat, TariffRejected
 from .catalog_world import catalog_world
 from .chamber import refresh_chamber
@@ -45,7 +47,7 @@ from .monsters import MonsterPoint
 from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
-from .shop import refresh_shop
+from .p12_growth_trade_gaps import refresh_shop
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -280,6 +282,7 @@ class Player:
     pending_fast_use: list = field(default_factory=list, repr=False)
     pending_reward_toasts: list = field(default_factory=list, repr=False)
     pending_got_new: list = field(default_factory=list, repr=False)
+    festival_stamp: tuple = field(default=(), repr=False)
 
     @property
     def actor(self):
@@ -303,6 +306,7 @@ class _TableSet:
     normal_items: NormalItems | None
     diamond_items: DiamondItems | None
     limits: Limits | None
+    festivals: p12_festival.Catalog | None
 
 
 class World:
@@ -318,10 +322,11 @@ class World:
         self.epochs = count(1)
         self.visits = Visits(self)
         self.teams = Teams(self)
-        self.p11_team = p11_team.Manager(self)
+        self.p11_team = p12_combat_dungeon_gaps.TeamManager(self)
+        self.festivals = None
         self.p11_pve = p11_dmj.Instances(self)
         self._war_task = None
-        self.dungeons = DungeonManager(self)
+        self.dungeons = p12_combat_dungeon_gaps.DungeonManager(self)
         self.piaomiaolu = piaomiaolu_instance.Instances(self)
         if app.config.catalog_items:
             app.cycled_task_bridge = chapter.start_cycle
@@ -335,12 +340,14 @@ class World:
     async def start_activities(self):
         """Schedules belong to the local realm, independent of individual sessions."""
         if self.app.config.catalog_items and self._war_task is None:
+            await self.festivals.start()
             await self.p11_pve.start()
             self._war_task = asyncio.create_task(self._war_loop(), name='p11-guild-and-treasure')
 
     async def _war_loop(self):
         while True:
             try:
+                await self.festivals.tick()
                 await wars.tick(self, time.time())
             except Exception as exc:
                 self.app.gaps.error(exc, None)
@@ -352,6 +359,8 @@ class World:
             await asyncio.gather(self._war_task, return_exceptions=True)
             self._war_task = None
         await pvp.close(self)
+        if self.festivals is not None:
+            await self.festivals.close()
         await self.p11_pve.shutdown()
 
     def _refresh_periods(self, data, now):
@@ -408,8 +417,9 @@ class World:
             if tw.rows['equip_views'].keys() != tw.rows['equip_views_keys'].keys():
                 raise TableError('equip_views_keys', reason='view_ids')
         limits = Limits.from_row(tables.get('movement', number)) if config.travel_checks else None
+        festivals = p12_festival.Catalog(tw) if config.catalog_items else None
         return _TableSet(config, tables, scenes, tw, tariff, tw.chat_limits(), task_items,
-                         normal_items, diamond_items, limits)
+                         normal_items, diamond_items, limits, festivals)
 
     def reload_tables(self):
         """Synchronous startup or offline check. Live consoles use refresh_tables."""
@@ -483,6 +493,11 @@ class World:
         if config.catalog_items:
             entrances = (self.entrance_npcs if self.tables and tw.rows.entries == self.tw.rows.entries
                          else entrance_npcs.actors(self.app, scenes))
+        if candidate.festivals is not None:
+            if self.festivals is None:
+                self.festivals = p12_festival.FestivalEngine(self, catalog=candidate.festivals)
+            else:
+                self.festivals.rebind(candidate.festivals)
         self.task_receiver, self.adventure_npc, self.piaomiaolu_npc = receiver, npc, scholar
         self.entrance_npcs = entrances
         self.app.config, self.tables, self.scene, self.npcs = config, tables, scene, planned
@@ -574,6 +589,7 @@ class World:
                 from . import p10_scene_actions, p11_fair_lunjian
                 roster = await self.app.db.chat(p11_fair_lunjian.roster, char.id)
                 weather = p10_scene_actions.initial_weather(self, char.spaceno)
+                festival_view = await self.festivals.login_view(char.id)
 
             def restore(data):
                 if wardrobe is not None:
@@ -620,6 +636,7 @@ class World:
                         data.setdefault('votes', {})
                         data.setdefault('roll_votes', {})
                         restore_p9p11(data)
+                        festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
                         # or reset. Preserve real prior weeks for atomic settlement.
                         week = p11_dmj.week_start(tw, time.time())
@@ -687,6 +704,7 @@ class World:
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         player = Player(session, view, travel)
         if self.app.config.catalog_items:
+            player.festival_stamp = festival_view['_stamp']
             if restored['base'].get('dead_client_info'):
                 player.combat.restore_death(player)
             player.combat.enter_scene(self.tw, char.spaceno)
@@ -802,9 +820,10 @@ class World:
             if scene_id == self.tw.get('guild_sit_config', 588)['map_id']:
                 if viewer is None or not viewer.space_id:
                     return {}
-                return {key: p.actor for key, p in self.players.items()
-                        if not p.pending and p.actor.body.spaceno == scene_id
-                        and p.space_id == viewer.space_id and self.app.config.share_avatars}
+                members = {key: p.actor for key, p in self.players.items()
+                           if not p.pending and p.actor.body.spaceno == scene_id
+                           and p.space_id == viewer.space_id and self.app.config.share_avatars}
+                return p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
             if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
                 return {}
         if self.dungeons is not None and self.dungeons.supported(scene_id):
@@ -824,6 +843,7 @@ class World:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
         result.update(self.entrance_npcs.get(scene_id, {}))
         if self.app.config.catalog_items and viewer is not None:
+            result.update(self.festivals.candidates(scene_id))
             result.update(p10_scene.candidates(self, scene_id))
             result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
             if point := wars.visible_treasure(self, viewer):
@@ -849,6 +869,8 @@ class World:
         number = player.actor.body.spaceno
         scene = self.visits.scene(number)
         candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
+        if self.app.config.catalog_items:
+            candidates = candidates | self.p11_team.field_candidates(player)
         await player.view.flush(candidates, scene)
         if self.app.config.catalog_items:
             await pvp.flush_visible(self, player)
@@ -944,6 +966,7 @@ class World:
 
         def refresh(data):
             self._refresh_periods(data, stamp)
+            refresh_shop(data, self.tw, stamp)
             daily.initialize(data, self.tw, now=stamp)
             return b'period_refresh'
 
@@ -1088,7 +1111,8 @@ class World:
             try:
                 receipt = await self.app.db.commit_properties(state, operation, checked,
                                                               extra_commit=extra_commit)
-            except (TariffRejected, OutfitError, SettlementInterrupted, zongmen.Refused):
+            except (TariffRejected, OutfitError, SettlementInterrupted, zongmen.Refused,
+                    guild.GuildError, p12_festival.rules.Refused, p12_festival.InvalidPlan):
                 raise
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)

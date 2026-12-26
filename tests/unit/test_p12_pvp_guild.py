@@ -549,8 +549,7 @@ class Battle(unittest.IsolatedAsyncioTestCase):
         cls.tw = TwData.load()
         cls.names = rooms.load_rpc_names(rooms.PROJECT / 'data/rpc_names.json')
         cls.catalog = rooms.RpcCatalog.load(rooms.EXPORT, compat=rooms.PROJECT / 'data/rpc_names.json')
-        # The two indirect routes are registered by the common integration.
-        cls.registry = rooms.Registry().current
+        cls.registry = rooms.Registry(cls.names, catalog=cls.catalog).current
         cls.schema = rooms.composed_schema()
 
     props = rooms.LocalPvP.props
@@ -564,20 +563,9 @@ class Battle(unittest.IsolatedAsyncioTestCase):
     see = rooms.LocalPvP.see
 
     def setUp(self):
-        self.schema = sync.extend(self.schema)
         rooms.LocalPvP.setUp(self)
         self.enterContext(patch.object(svc, 'time', pvp.time))
         self.world.transform_locked = AsyncMock(side_effect=self.transform)
-        if 'report' not in CATALOG.children[pvp.OLD].children:
-            # Pre-integration branch only. Main calls project_battle in _sync_locked.
-            original = pvp._projection
-
-            def project(tw, room, member):
-                patch_data = original(tw, room, member)
-                svc.project_battle(tw, room, member, patch_data)
-                return patch_data
-
-            self.enterContext(patch.object(pvp, '_projection', project))
 
     def player(self, school, **kwargs):
         player = rooms.LocalPvP.player(self, school, **kwargs)
@@ -711,8 +699,6 @@ class Battle(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(member.hung_up)
         await request(self.a, 'battlefield_moba_end_hangup')
         self.assertFalse(member.hung_up)
-        if not hasattr(room, 'zhulu_traps'):
-            svc.open_zhulu(self.world, room)
         self.assertEqual(room.zhulu_calculations, (120, 121))
         point = self.tw.get('spaces.s24001.interactPointStuff', 1)
         self.assertEqual(room.points[1].template, point['No'])

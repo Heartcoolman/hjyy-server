@@ -280,6 +280,9 @@ async def use_box_locked(world, player, key, count=1):
     if not isinstance(item, Mapping):
         return False
     item_no = item.get('No')
+    festivals = getattr(world, 'festivals', None)
+    if festivals and await festivals.use_box_locked(player, key, item_no, count):
+        return True
     row, reward = _box_row(world.tw, item_no)
     if row is None or (not row.get('item_box') and not row.get('related_box_num')):
         return False

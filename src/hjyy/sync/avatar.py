@@ -77,3 +77,9 @@ def initial_state():
     return {'equip_views': {'hide_weapon': False, 'standing_version': 0, 'dress_views': {}},
             'jump': {'JP': -1}, 'normal_stuffs_data': {}, 'aoi_data': {'tag': ''},
             'skill_runtime': {'skill2mf': {}, 'skill_rec': {}}}
+
+
+def p12_modules():
+    """Only the full TW avatar uses these extensions, never the M0/M1 fixtures."""
+    from . import p12_combat_dungeon, p12_festival, p12_growth_trade, p12_pvp_guild
+    return p12_festival, p12_growth_trade, p12_combat_dungeon, p12_pvp_guild

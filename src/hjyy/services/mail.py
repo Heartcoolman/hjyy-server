@@ -642,17 +642,26 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
         if row['is_claimed']:
             return ERR_EMAIL_RECEIVE_AGAIN, None, unread
 
+        # Returned guild assets preserve their original binding, durability
+        # and instance IDs. Never reconstruct them as newly rolled goods.
+        def grant(state, pack):
+            if row['source'] == 'p12_guild_bank':
+                from .p12_pvp_guild_gaps import claim_bank_return
+                claim_bank_return(world.tw, state, row, pack)
+            else:
+                apply_reward(world, state, pack)
+
         # 1) Full precheck on a detached draft: zero partial grants on any failure.
         draft = player.actor.properties.snapshot(View.STORE)
         try:
-            apply_reward(world, draft, reward)
+            grant(draft, reward)
         except Exception:
             return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
 
         rewards_snapshot = json.loads(json.dumps(reward))
 
         def apply(state):
-            apply_reward(world, state, rewards_snapshot)
+            grant(state, rewards_snapshot)
             return b'email.claim'
 
         def extra_commit(db, _entity, _projection):

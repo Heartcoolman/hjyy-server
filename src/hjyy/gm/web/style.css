@@ -671,3 +671,38 @@ table.grid tbody tr.selected { background: var(--jade-soft); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Local festival calendar */
+.fest-workspace { display: grid; grid-template-columns: clamp(220px, 25%, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.fest-browser, .fest-editor { display: grid; gap: 14px; }
+.fest-browser .input, .fest-editor .field > * { min-width: 0; width: 100%; }
+.fest-list { overflow: auto; max-height: min(61vh, 680px); }
+.fest-entry, .fest-mode { display: flex; align-items: baseline; gap: 9px; padding: 10px; text-align: left; }
+.fest-entry { flex-direction: column; gap: 2px; background: transparent; border: 0; width: 100%; border-bottom: 1px solid var(--line); }
+.fest-entry:hover, .fest-mode:hover { background: var(--surface-alt); }
+.fest-entry[aria-pressed="true"], .fest-mode:has(input:checked) { background: var(--jade-soft); color: var(--teal); box-shadow: inset 3px 0 var(--jade); }
+.fest-entry:focus-visible { outline-offset: -3px; }
+.fest-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 4px; }
+.fest-mode { border-radius: var(--radius-sm); cursor: pointer; }
+.fest-mode input { accent-color: var(--jade); margin: 0; }
+.fest-mode.is-off { color: var(--muted); cursor: default; }
+.fest-mode small, .fest-entry small { display: block; color: var(--muted); font-size: 12px; }
+.fest-mode strong, .fest-entry strong { font-weight: 550; }
+.fest-times { padding-top: 12px; border-top: 1px solid var(--line); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fest-editor .field { min-width: 0; }
+.fest-editor summary { color: var(--teal); cursor: pointer; }
+.fest-editor details[open] summary { margin-bottom: 10px; }
+.fest-quota { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; color: var(--muted); }
+.fest-actions, .fest-run { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fest-actions { justify-content: flex-end; }
+.fest-queue:empty { display: none; }
+.fest-run { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.fest-run-entry { flex: 1 1 140px; }
+@media (max-width: 1160px) {
+  .fest-times { grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); }
+}
+@media (max-width: 760px) {
+  .fest-workspace { grid-template-columns: minmax(0, 1fr); }
+  .fest-list { max-height: 176px; }
+  .fest-editor .form-grid { grid-template-columns: 1fr; }
+}

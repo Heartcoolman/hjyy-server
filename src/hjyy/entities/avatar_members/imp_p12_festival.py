@@ -55,6 +55,12 @@ async def acknowledge(session, name, args, code, result):
         await session.reply('new_year_rebate_fetch_back', code, {})  # imp_festival_shop:21
     elif name == rules.BOX:
         await session.reply('rpc_stuff_operation_back', 1, code, {'No': args[0]})
+    elif name in rules.OBJECTIVES and result:
+        from hjyy.services import chapter
+        tid, info = str(result['ref']), {'task_no': data['task']}
+        await session.reply('task_event_from_server', tid, info, chapter.MODIFY, [data['field']])
+        if name == 'try_finish_task_event':
+            await session.reply('finish_task_event_back', True, chapter.OK, tid, info)
     elif name in (rules.FINISH, rules.ABANDON) and result:
         detail = {'task_no': data['task']}
         if name == rules.FINISH:
@@ -63,24 +69,28 @@ async def acknowledge(session, name, args, code, result):
                 await session.reply('rpc_finish_festival_activity_task_back', result['mode'])
         else:
             await session.reply('abandon_task_back', True, 0, detail, False)
-    elif code:
+    elif code and name not in rules.RING_ACTIONS:
         # Draw success is an actual rpc_reward_recieve sent by flush_owner.
         await session.reply('rpc_notice_pop', code, [])
 
 
 async def confirm_snapshot(session, entity_id, revision):
-    """A login snapshot supersedes a lost property delta. Never draw again."""
+    """A login snapshot supersedes property deltas, not an unseen random result."""
     # SERVER_DRAFT_POLICY: on a fresh connection the first matching retry
     # of a previously undelivered draw consumes its original result. A new
     # batch/role, different arguments or an already delivered action never match.
     db = session.app.db
     session._p12_retry = {}
+    batches = {pub.batch for pub in session.app.world.festivals.publications.values()}
     for receipt in await db.pending(entity_id):
         if receipt.revision <= revision and receipt.operation.startswith(('p12.play.', 'p12.view.')):
             if receipt.operation.startswith('p12.play.'):
                 result = json.loads(receipt.result)
-                if result['name'] in (rules.DRAW, rules.SUBPOOL, rules.BOX, rules.COMPOSE, rules.SHOP):
-                    prefix = '.'.join(receipt.operation.split('.', 4)[:4]) + '.'
+                parts = receipt.operation.split('.', 4)
+                if parts[2] in batches and result['name'] in (
+                        rules.DRAW, rules.SUBPOOL, rules.BOX, rules.COMPOSE, rules.SHOP):
+                    prefix = '.'.join(parts[:4]) + '.'
                     key = (entity_id, prefix, result['name'], result['fingerprint'])
-                    session._p12_retry[key] = result
+                    session._p12_retry.setdefault(key, []).append(receipt)
+                    continue
             await db.delivered(receipt)

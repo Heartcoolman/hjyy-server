@@ -71,8 +71,12 @@ class Server:
             raise
         self.port = self.listener.sockets[0].getsockname()[1]
         self._saver = asyncio.create_task(self._save_loop(), name='save-positions')
+        from hjyy.entities.avatar_members import FROZEN_OWNER
+        routing = self.avatar_members.current
+        frozen = len(routing.modules.get(FROZEN_OWNER, ()))
         self.logs.write('server', event='started', port=self.port, framework=self.config.framework,
-                        share_avatars=self.config.share_avatars)
+                        share_avatars=self.config.share_avatars,
+                        catalog_routes=len(routing.by_name) - frozen, frozen_routes=frozen)
         return self
 
     def _accept(self, reader, writer):
