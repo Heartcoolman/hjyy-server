@@ -13264,6 +13264,26 @@
         "sha256": "a341c8696a6e7955b7f6c034c0b3af82f2348c046ce1cf9986ede95fb1ae899a",
         "file_sha256": "f08d8ecfdb586dc43328c5ee5a3fc9be7e69d81793cd39f1cc6e7774368bb6e7"
       }
+    },
+    "tw-typed-p9-adventure-entrances": {
+      "spaces.s12.trap": {
+        "source_ref": "HD/bin_table/index172#88",
+        "key_type": "int",
+        "row_count": 13,
+        "col_count": 9,
+        "bytes": 3106,
+        "sha256": "c87a49e57da8c008e0c035944cda4c7d1922aed9abe9cb315115a68097d2a226",
+        "file_sha256": "ebb4f7f84dd2b609fcb5029bfe44f9ed8ebbf0ab7262ec33ee92cc5bbf1d3d72"
+      },
+      "spaces.s30.trap": {
+        "source_ref": "HD/bin_table/index66#24",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 9,
+        "bytes": 555,
+        "sha256": "0f8a14fe678a6c79f9c2527e296b3032e12e8e262d7df487790eb8f79668c491",
+        "file_sha256": "1092939e1032b1106bc736bab26c4ce43b3b7d525490ffb648cdae962adb906d"
+      }
     }
   }
 }
