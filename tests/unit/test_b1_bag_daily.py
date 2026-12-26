@@ -242,11 +242,13 @@ class Transactions(unittest.IsolatedAsyncioTestCase):
         return [(rpc, support.text(payload)) for rpc, payload in player.session.sent[start:]
                 if rpc != 'properties']
 
-    async def friends(self, a, b):
+    async def friends(self, a, b, *, verified_level=None):
         ids = sorted((a.session.char.id, b.session.char.id))
         def pair(db):
             with db:
                 db.execute('INSERT INTO friend_pairs VALUES(?,?)', ids)
+                if verified_level is not None:
+                    db.execute('INSERT INTO b1_friend_favor VALUES(?,?,0,?)', (*ids, verified_level))
         await self.db.chat(pair)
 
     async def test_plan_cost_slot_name_apply_and_relogin(self):
@@ -369,7 +371,7 @@ class Transactions(unittest.IsolatedAsyncioTestCase):
     async def test_receiver_quota_is_atomic_across_senders(self):
         a, b, c = [await self.player(level=89) for _ in range(3)]
         for p in (a, b):
-            await self.friends(p, c)
+            await self.friends(p, c, verified_level=self.tw.get('present_config', 2)['min_favor'])
         keys = [await self.give(p, 302001, 2) for p in (a, b)]
         await asyncio.gather(*(self.call(p, 'rpc_present_send_present', self.wire(c),
                                         {key: 2}, '', '', 2, {})
@@ -377,6 +379,24 @@ class Transactions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count(c, 302001), 2)
         self.assertEqual(sorted(self.count(p, 302001) for p in (a, b)), [0, 2])
         self.assertEqual(sum(self.base(p)['gold'] for p in (a, b)), 1999000)
+
+    async def test_friend_gift_points_both_owners_and_verified_level_is_separate(self):
+        a, b = await self.player(level=89), await self.player(level=89)
+        await self.friends(a, b)
+        await self.give(a, 360006)
+        await self.call(a, 'rpc_send_gift_send_gift', self.wire(b), support.HOST, 360006, 1, False)
+        points = self.tw.get('stuff_items', 360006)['friend_value']
+        self.assertEqual(self.count(a, 360006), 0)
+        self.assertEqual(await self.query('SELECT points,verified_level FROM b1_friend_favor'),
+                         [(points, 0)])
+        for player, peer in ((a, b), (b, a)):
+            view = player.actor.properties.snapshot(View.OWNER)
+            self.assertEqual(view[fields.FAVOR]['favors'], {self.wire(peer).encode(): points})
+        iid = await self.give(a, 302001)
+        before = self.state(a)
+        await self.call(a, 'rpc_present_send_present', self.wire(b), {iid: 1}, '', '', 2, {'level': 2})
+        self.assertEqual(self.state(a), before)
+        self.assertEqual(self.count(b, 302001), 0)
 
     async def test_request_cooldown_and_wrong_channel(self):
         a, b = await self.player(level=89), await self.player(level=89)

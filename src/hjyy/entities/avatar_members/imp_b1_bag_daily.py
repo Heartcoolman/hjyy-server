@@ -220,8 +220,26 @@ async def _settle(session, player, name, args, now):
     return receipt, data, tx
 
 
+async def _project_favor(app, entity_id):
+    player = trade.online(app, entity_id)
+    if player is None:
+        return
+    async with trade.actor(player.session) as active:
+        if active is not player or not trade.has_roots(player, fields.FAVOR):
+            return
+        current = player.actor.properties.snapshot_root(fields.FAVOR, View.OWNER)
+        favors = await app.db.chat(svc.favor_projection, entity_id, app.codec)
+        if current['favors'] == favors:
+            return
+        def apply(state):
+            state[fields.FAVOR]['favors'] = favors
+        receipt = await trade.change(app.world, player, apply)
+        await trade.deliver(player.session, player, [receipt], [])
+
+
 async def handle(session, name, args):
     recipient = None
+    changed_favors = ()
     try:
         async with trade.actor(session) as player:
             if player is None:
@@ -235,6 +253,8 @@ async def handle(session, name, args):
                     receipts.append(receipt)
                     if transfer and transfer.parcel:
                         recipient = transfer.peer
+                    if transfer and transfer.favor:
+                        changed_favors = (transfer.owner, transfer.peer)
                 code = 0
             except (svc.Refused, TableError, ValueError, TypeError, OverflowError) as exc:
                 code = exc.code if isinstance(exc, svc.Refused) else shop.INVALID
@@ -246,9 +266,12 @@ async def handle(session, name, args):
             # No recipient lock until after releasing the sender. A disconnect
             # leaves the parcel outstanding and does not undo its debit.
             await auction.collect(session.app, recipient)
+        for owner in changed_favors:
+            await _project_favor(session.app, owner)
 
 
 async def confirm_snapshot(session, entity_id, revision):
+    await _project_favor(session.app, entity_id)
     for receipt in await session.app.db.pending(entity_id):
         if receipt.operation.startswith('b1bag.') and receipt.revision <= revision:
             await session.app.db.delivered(receipt)

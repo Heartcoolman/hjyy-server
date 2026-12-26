@@ -922,6 +922,7 @@ class Transfer:
         self.day = _day_week(self.tw, now)[0]
         self.max_sent = self.max_received = self.max_pair = None
         self.delay = self.anonymous = 0
+        self.favor = 0
         self.bound = False
         self.parcel = None
 
@@ -981,6 +982,7 @@ class Transfer:
             rule = tw.get('present_type_config', 2)
             self.max_sent, self.max_received = rule['total_gift_max'], rule['receive_max']
             self.max_pair = tw.get('present_config', 2)['separate_gift_max']
+            self.minimum = tw.get('present_config', 2)['min_favor']
             for token, qty in rule['cost_num']:
                 _pay(state, tw, token, qty)
             if row.get('pack_fee'):
@@ -989,7 +991,11 @@ class Transfer:
             self.bound = bool(row.get('bind_on_gift'))
         _take(state, self.no, self.count, key=key, tradable=True)
         if self.kind == 'gift':
-            return dict(gift_no=self.no, gift_num=self.count)
+            # stuff_items[360005,360006,360998] describe a bilateral increase;
+            # send_gift_service:40 looks up friend_value and the item count.
+            require(positive(row.get('friend_value')), shop.FORBIDDEN)
+            self.favor = row['friend_value'] * self.count
+            return dict(gift_no=self.no, gift_num=self.count, friend_value=self.favor)
         number = self.no + day_play.BIND_OFFSET if self.bound else self.no
         # Test delivery against the same ordinary bag contract used by trade.claim.
         NormalItems.load(tw).limits(self.no)
@@ -1005,6 +1011,21 @@ class Transfer:
                              '((owner=? AND peer=?) OR (owner=? AND peer=?))',
                              (entity, self.peer, self.peer, entity)).fetchone()
         require(not blocked, shop.FORBIDDEN)
+        pair = sorted((entity, self.peer))
+        if self.kind == 'gift':
+            changed = db.execute(
+                'INSERT INTO b1_friend_favor(first_id,second_id,points) VALUES (?,?,?) '
+                'ON CONFLICT(first_id,second_id) DO UPDATE SET points=points+excluded.points '
+                'WHERE points<=?', (*pair, self.favor, mail.INT64_MAX - self.favor))
+            require(changed.rowcount == 1, shop.LIMIT)
+        elif self.kind == 'present':
+            # friend_service:1450,1475-89 and send_present_float:100-114:
+            # min_favor is a LEVEL. The point ranges belong to another wave.
+            # SERVER_DRAFT_POLICY: require a verified server record. Never
+            # substitute raw points or an incoming way/receiver_info field.
+            level = db.execute('SELECT verified_level FROM b1_friend_favor '
+                               'WHERE first_id=? AND second_id=?', pair).fetchone()
+            require(level and level[0] >= self.minimum, shop.FORBIDDEN)
         scope = (self.day, self.kind)
         def used(where, *params):
             item = '' if self.kind == 'present' else ' AND item=?'
@@ -1034,6 +1055,12 @@ class Transfer:
         require(inserted.rowcount == 1, gifts.ALREADY)
         if self.parcel:
             ledger.queue_parcel(db, self.op, self.peer, self.parcel)
+
+
+def favor_projection(db, owner, codec):
+    rows = db.execute('SELECT first_id, second_id, points FROM b1_friend_favor '
+                      'WHERE (first_id=? OR second_id=?) AND points>0', (owner, owner))
+    return {codec.wire(b if a == owner else a): points for a, b, points in rows}
 
 
 def gift_history(db, owner, codec, host, sent):
