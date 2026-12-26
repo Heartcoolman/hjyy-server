@@ -11,6 +11,7 @@ import re
 from .avatar import KEEP, PRIVATE, SERVER
 from .schema import Rule, View
 
+FAVOR = 'friend_favor'
 LOCAL = 'b1_bag_daily'
 LIMITED = 'timelimit_shop_data'
 RETURN = 'afk_player'
@@ -33,6 +34,9 @@ def _ints(fields):
 # timelimit_shop.ShopItem.get_sid (:27) converts its numeric string ID to int.
 _OFFER = Rule(dict, OWN, children=_ints('No currency_type price original_price count count_limit'))
 ROOTS = {
+    # avatar/__init__:1039, friend_favor.py:29,74. SQL owns durability.
+    FAVOR: Rule(dict, PRIVATE, children={
+        'favors': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(int, PRIVATE))}),
     LIMITED: Rule(dict, OWN, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'), item=_OFFER,
                   children={**_ints('ts_start ts_end'),
                             'item_sort_list': Rule(list, OWN, item=Rule(str, OWN)),
@@ -61,6 +65,7 @@ ROOTS = {
     }),
 }
 PERMISSIONS_GROUPS = {
+    FAVOR: ('avatar/friend_favor.FriendFavorProp',),
     LIMITED: ('avatar/timelimit_shop.ShopProp',),
     RETURN: ('avatar/afk_player.AfkPlayer',),
     WORK: ('avatar/offline_work.OfflineWorkProp',),
@@ -93,6 +98,7 @@ def extend(schema):
 def restore(data):
     """Missing roots only. Existing characters must never regain a claim on login."""
     data.setdefault(LOCAL, {})
+    data.setdefault(FAVOR, {'favors': {}})
     data.setdefault(LIMITED, dict(ts_start=-1, ts_end=-1, item_sort_list=[], reward_stages=[]))
     data.setdefault(RETURN, dict(is_afk=False, afk_days=0, afk_time=0, total_days=0,
                                  each_day_time=0, points=0, rewards={}, day_reward={}))
