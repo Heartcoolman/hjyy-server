@@ -82,7 +82,7 @@ def monster_manager(world, player):
     return getattr(world, 'dungeons', None)
 
 
-def visible(world, player, eid):
+def visible(world, player, eid, *, selection=False):
     """Both the current world and this exact AOI subscription must agree."""
     if type(eid) is not bytes or not eid:
         return
@@ -106,6 +106,8 @@ def visible(world, player, eid):
     for guid, member in player.view.members.items():
         actor = member.actor
         if actor.entity.wire_id == eid and current.get(guid) is actor:
+            if selection and actor.entity.kind == 'Npc':
+                return actor
             if actor.entity.kind == 'Monster' and actor.body.died is None:
                 return actor
             if actor.entity.kind == 'Avatar' and not world.players[guid].combat.dead:

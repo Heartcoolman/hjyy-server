@@ -94,8 +94,14 @@ async def combat(session, name, args):
                         await finish(world, player, receipt)
             elif name == 'combat_change_target':
                 target, = args
-                if type(target) is not bytes or target and (state.dead or not visible(world, player, target)):
+                selected = visible(world, player, target, selection=True) if target and not state.dead else None
+                if type(target) is not bytes or (target and selected is None):
                     reason = 'invalid_target'
+                elif selected is not None and selected.entity.kind == 'Npc':
+                    # SelectTargetService._show_select:313 also runs for dialogue.
+                    # Only chat_with_npc_begin may actually open that dialogue.
+                    session.log('protocol', event='npc_selected', template=selected.template,
+                                scene=player.actor.body.spaceno)
                 else:
                     receipt = await state.commit(world, player, target=target)
                     await finish(world, player, receipt)

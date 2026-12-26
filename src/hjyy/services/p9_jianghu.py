@@ -167,7 +167,27 @@ async def request_locked(world, player, name, args):
         if props.has_root(key):
             data[key] = props.snapshot_root(key, View.OWNER)
     seen = _context(world, player, name, args)
-    plan = transition(data, world.tw, seen, name, args)
+    try:
+        plan = transition(data, world.tw, seen, name, args)
+    except Rejected as exc:
+        # A passive scene/range notification can be valid before a quest
+        # prerequisite is met or after an activity ends. Never commit it.
+        if exc.reason in ('no_eligible_world_process', 'distant_npc'):
+            from .p9_jianghu_world import CLIENT
+            config = world.tw.rows.get(CLIENT, {})
+            details = None
+            if name == 'rpc_bigjianghu_enter_space' and seen.scene in config.get('scene_in', ()):
+                details = {}
+            elif name == 'rpc_bigjianghu_enter_range' and args[0] in seen.actors:
+                npc, point = seen.actors[args[0]]
+                if args[1] in config.get('npc_range', {}).get(str(npc), ()):
+                    details = dict(template=npc, radius=args[1], distance=round(math.dist(seen.xyz, point), 3))
+            if details is not None:
+                session.log('protocol', event='world_trigger_skipped', rpc_name=name,
+                            scene=seen.scene, reason=exc.reason, **details)
+                if exc.reason == 'no_eligible_world_process':
+                    return
+        raise
     changes = {key: plan.data[key] for key in (*ROOTS, NORMAL_BAG, 'achievement')
                if key in plan.data and plan.data[key] != data.get(key)}
     added = [(tid, task) for tid, task in chapter.instances(plan.data.get(chapter.TASKS, {}))
