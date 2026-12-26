@@ -128,6 +128,36 @@ class WaveB2(Loopback):
         self.assertEqual(state['offline_work']['work_mode_no'], 5)
         self.assertFalse(state['jail']['is_in_jail'])
         self.assertEqual(self.count(role, NORMAL_BAG, 301741), 1)
+        # Advance just the saved logout timestamp past one TW daily boundary.
+        def prior_day(data):
+            work = data['offline_work']
+            self.assertTrue(work['batch_work_begin_time'])
+            work['batch_work_begin_time'] -= 24 * 3600
+
+        await self.edit(role, prior_day)
+        await self.restart()
+        peer, role = await self.resume(0)
+        work = self.snapshot(role)['offline_work']
+        reward = work['reward_to_be_received_map'][5]
+        pool = self.tw.get('rewards', reward)['random_stuff_list'][0]
+        possible = {n for n, _, _ in pool}
+        self.assertEqual({item_routing.destination(self.tw, n) for n in possible},
+                         {'offline_work_stuffs_data'})
+        claim = 'rpc_get_offline_work_reward'
+        callback = 'rpc_receive_offline_work_back'
+        self.assertEqual((await self.rpc(peer, claim, 5, back=callback))[0], 0)
+        saved = self.snapshot(role)
+        root = 'offline_work_stuffs_data'
+        won, = [v['No'] for _, v in item_entries(saved[root])]
+        self.assertIn(won, possible)
+        self.assertEqual(self.count(role, NORMAL_BAG, won), 0)
+        self.assertFalse(saved['offline_work']['work_mode_saving'][5]['has_reward'])
+        self.assertNotEqual((await self.rpc(peer, claim, 5, back=callback))[0], 0)
+        await self.restart()
+        peer, role = await self.resume(0)
+        self.assertEqual(self.snapshot(role)[root], saved[root])
+        self.assertEqual(peer.props[root]['count'], 1)
+        self.assertNotIn(5, self.snapshot(role)['offline_work']['reward_to_be_received_map'])
 
     async def test_guild_mall_concurrent_purchases_force_and_closed_battle(self):
         a, first = await self.new_peer(0, level=80)
@@ -214,6 +244,9 @@ class WaveB2(Loopback):
         await self.arrive(peer, role, cfg['space_no'])
         await self.move_to(role, cfg['npc_pos'])
         for action in ('get_target_pos', 'start_dazuo', 'sync_dazuo', 'stop_dazuo'):
+            if action == 'sync_dazuo':
+                await peer.call('rpc_huashan_chuangong_sync_dazuo')
+                continue  # The TW client has no heartbeat success callback.
             event, = await self.rpc(peer, 'rpc_huashan_chuangong_' + action,
                                     back='huashan_chuangong_do_event')
             self.assertEqual(event['e_c'], 0)
