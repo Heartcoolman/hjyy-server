@@ -55,3 +55,8 @@
 - 本地校验只在本人当前羡鱼港实例和对应阶段启用。自动飞跃检查起点、目标、离地、中段、时长和末段，只落到表内导航点。手动飞跃保留气力和逐包移动校验，落到高处须有下降、落地、接地和两次稳定采样。经过第一机关后允许在屋脊附近再次付费起跳，仍保留原回退点。容差沿用机关半径、导航容差和移动突发距离，未还原碰撞网格。
 - sync_main_player.py:42–69 的缺场景占位为字符串 0，stop_local_move 默认 b=True。仅接受匹配的副本 ID。未见 JumpDes、未离地、缺中段、结束标志为假或过期都不提交位置。player_other/sync_jump.py:57 读取四字段播放动作。
 - 本机 Python 回放保留 R5 第一段真实已接收坐标，第二段按原高度与水平距离朝机关方向重建，另补一帧稳定高度。两种难度的本机 TCP 测试在机关 50 处准备角色，再按表内起终点构造中间采样，到 20 后按「窥视」进入 33。未做安卓或实体手机复验。
+## R5 重复激活坐骑（server-only draft）
+
+- 台服 63.1.1.79 的 stuff_items[206099,206102] 均指向 horse_change=82，后者 effect_time=72。mounts_data.has_mounts 记录永久或到期时间，判断同一坐骑时不以物品编号区分。
+- 永久重复激活按 stuff_consts.E_ERROR_MOUNT_HAS_UNLOCK 和 text_msg[108618]，用 imp_stuffs.py:14 的 rpc_stuff_operation_back(1,108618,{No}) 回应，StuffService.rpc_callback:219 显示原始文案。
+- 限时重复激活用 imp_notice.py:15 的 rpc_notice_pop(Int, List) 经 common/gui_service.py:12 和 common/errcode.py:5803 格式化 text_msg[152216] 的 `{0}`。本地服仅向本人说明已拥有或暂不支持续期，不扣物、不更改到期时间。限时转永久沿用原规则。
