@@ -1,6 +1,7 @@
 """Owner-only TW task requests and tracking."""
 from uuid import uuid4
 
+from hjyy.services import chapter, tasks as late_story
 from hjyy.services.chapter_rules import MONSTER_SHOW, REQUESTS, has_monster_camera
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_receiver import HAND_IN
@@ -10,6 +11,25 @@ from .registry import Method
 
 CAMERA_END = 'rpc_task_finish_show_monster'
 TALK = 'talk_with_other_npc'
+ACTIVITY_MOTION = 'rpc_task_activity_do_motion'
+
+
+def _activity_motion(player, payload):
+    """expression_action.py:1461 / couple_action_service.py:315.
+
+    festival_sale_service.check_tasks_time() returns True even outside the
+    historical event. All 129 weal_exposure_task.date ranges ended by
+    2022-02-04 05:00. The predicates (14/18) belong to task_activity_2021,
+    never tasks.player_type. No direct response or reward outside the event.
+    """
+    if type(payload) is not dict or len(payload) != 2:
+        return 'invalid_motion'
+    motion = payload.get(b'motion_id', payload.get('motion_id'))
+    couple = payload.get(b'if_couple', payload.get('if_couple'))
+    if (type(motion) is not int or motion <= 0 or type(couple) not in (int, bool)
+            or couple not in (0, 1)):
+        return 'invalid_motion'
+    player.session.log('protocol', event='task_activity_closed', couple=bool(couple))
 
 
 async def _camera_end(world, player, tasks, value):
@@ -74,18 +94,44 @@ async def task(session, name, args):
                     await world.piaomiaolu.enter_space(session, scene, expected_tid=tid)
                     return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME':
+        if (world.players.get(guid) is not player or player.session is not session
+                or session.state != 'IN_GAME'):
             return
         if player.pending:
             session.app.gaps.record('task', name, 'transition', session=session)
             return
-        if (name in ('fetch_task', 'finish_task', HAND_IN, TALK, 'try_transfer_to_task_inst',
-                     'abandon_task') or name in REQUESTS):
-            reason = await request_locked(world, player, name, *args)
+        props = player.actor.properties
+        if name == ACTIVITY_MOTION:
+            reason = _activity_motion(player, args[0])
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
             return
-        props = player.actor.properties
+        if (name in ('fetch_task', 'finish_task', HAND_IN, TALK, 'try_transfer_to_task_inst',
+                     'abandon_task') or name in REQUESTS or name in late_story.EXTRA_REQUESTS):
+            tid = instance_key(args[0])
+            item = props.snapshot_root(TASKS, View.OWNER).get(tid)
+            row = world.tw.rows['tasks'].get(item['No']) if item else None
+            managed = bool(row and late_story.managed(world.tw, item['No']))
+            if name in late_story.EXTRA_REQUESTS:
+                reason = await late_story.submit_objective_locked(world, player, name, tid, item)
+            elif name == 'abandon_task' and item and item.get(late_story.TOKEN):
+                # SERVER_DRAFT_POLICY: do not erase a paid objective on reset.
+                async with movement_delivery(session):
+                    await session.reply('abandon_task_back', False, chapter.CANNOT_ABANDON,
+                                        {'task_no': item['No']}, False)
+                return
+            elif managed and name == 'finish_task_debate' and not late_story.valid_debate(
+                    world.tw, item['No'], *args[1:]):
+                reason = 'debate_branch'
+            elif (managed or row and any(late_story.extra_requirements(row))) and (
+                    code := late_story.request_error(late_story.objective_state(props, row),
+                                                     world.tw, item['No'], finish=name == 'finish_task')):
+                reason = await chapter._failure(session, name, tid, item['No'], code)
+            else:
+                reason = await request_locked(world, player, name, *args)
+            if reason:
+                session.app.gaps.record('task', name, reason, session=session)
+            return
         tasks = props.snapshot_root(TASKS, View.OWNER)
         if name == CAMERA_END:
             reason = await _camera_end(world, player, tasks, args[0])
@@ -100,6 +146,12 @@ async def task(session, name, args):
             session.app.gaps.record('task', name, result, session=session)
             return
         if result == 'track':
+            number = tasks[key]['No']
+            if late_story.managed(world.tw, number):
+                state = late_story.objective_state(props, world.tw.get('tasks', number))
+                if late_story.request_error(state, world.tw, number):
+                    session.app.gaps.record('task', name, 'task_conditions', session=session)
+                    return
             # The same character lock spans the previous-id check and commit.
             def select(state):
                 state[TASKS][CURRENT] = key
@@ -125,5 +177,6 @@ EXTRA_ARITY = {
 }
 ROUTES = {name: Method(task, EXTRA_ARITY.get(name, (1,)), 'catalog')
           for name in ('rpc_change_current_task', CAMERA_END, 'fetch_task', 'finish_task', *REQUESTS,
-                       'try_transfer_to_task_inst', 'abandon_task', TALK)}
+                       'try_transfer_to_task_inst', 'abandon_task', TALK, *late_story.EXTRA_REQUESTS,
+                       ACTIVITY_MOTION)}
 ROUTES[HAND_IN] = Method(task, (2,), 'catalog')
