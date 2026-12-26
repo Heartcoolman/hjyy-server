@@ -501,3 +501,235 @@ class ArenaTW(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sync(back)), 2)
         self.assertEqual(sync(back)[1][1:], (member.wire, pvp.sync_event('Revive'),
                                             [dict(pos=list(xyz), yaw=float(yaw))]))
+
+    def test_rank_expansion_and_fair_selection_behind_early_outlier(self):
+        def item(stage, tid=b''):
+            return pvp.Entry(fair.SINGLE, None, (None,), (), 1, self.now, tid, stage)
+
+        first, near, further, far = item(1), item(2), item(3), item(7)
+        for other, delay in ((near, 30), (further, 60), (far, 90)):
+            self.assertFalse(pvp._select(self.tw, [first, other], self.now + delay - .01))
+            self.assertEqual(pvp._select(self.tw, [first, other], self.now + delay),
+                             [(1, first), (2, other)])
+        peer = item(3)
+        self.assertEqual(pvp._select(self.tw, [first, further, peer], self.now),
+                         [(1, further), (2, peer)])
+        self.assertEqual(pvp._select(self.tw, [first, far, near], self.now + 90),
+                         [(1, first), (2, near)])
+        self.assertFalse(pvp._select(self.tw, [item(1, b'x'), item(1, b'x')], self.now + 100))
+
+    async def test_full_ground_match_keeps_intact_parties_and_fills_all_camps(self):
+        players = [self.a, self.b, *(self.player(i % 9 + 1) for i in range(58))]
+        count = self.tw.get('match_param', 10)['group_number']
+        parties = [players[i:i+5] for i in range(0, len(players), 5)]
+        for squad in parties:
+            self.group(squad)
+            await self.rpc(squad[0], *self.queue_call(pvp.CHIJI))
+            self.assertTrue(all(pvp.busy(self.world, peer) for peer in squad))
+        entries = list(dict.fromkeys(pvp.state(self.world).queue.values()))
+        self.assertEqual(len(entries), count)
+        early = pvp.Entry(pvp.CHIJI, None, (None,), (), entries[0].band, self.now - 30)
+        packed = pvp._select(self.tw, [early, *entries], self.now)
+        self.assertIs(packed[0][1], early)
+        self.assertEqual(len(packed), count)
+        await self.tick()
+        room = pvp.battle_for(self.world, self.a)
+        self.assertEqual(len(room.members), 60)
+        self.assertEqual(room.phase, pvp.PREPARE)
+        for camp, squad in enumerate(parties, 11):
+            self.assertEqual([m.player for m in room.side(camp)], squad)
+            for peer in squad:
+                props = self.props(peer)['match']
+                self.assertEqual(props['match_idx'], camp)
+                self.assertEqual(len(props['battle_pids']), 5)
+                self.assertEqual(len(props['battle_to_pids']), 55)
+                self.assertFalse(props['match_dict'])
+
+    async def test_ground_promotion_after_two_games_even_at_daily_item_limit(self):
+        first = await self.start(pvp.CHIJI)
+        await self.tick(100)
+        self.member(self.b).hp = 1
+        self.strike(self.a, self.b.actor)
+        await self.tick()
+        self.assertEqual(first.phase, pvp.DONE)
+        await self.tick(60)
+        for peer in (self.a, self.b):
+            await self.rpc(peer, *self.queue_call(pvp.CHIJI))
+        await self.tick(30)
+        second = pvp.battle_for(self.world, self.a)
+        self.assertIsNot(second, first)
+        await self.tick(second.starts - self.now + 100)
+        self.member(self.b).hp = 1
+        self.strike(self.a, self.b.actor)
+        await self.tick()
+        self.assertEqual(second.phase, pvp.DONE)
+        root = self.props(self.a)[pvp.CHIJI]
+        self.assertEqual(root['max_season_score_level'], 2)
+        self.assertTrue(root['first_season_level'])
+        await self.rpc(self.a, 'chiji_remove_first_season_level')
+        self.assertFalse(self.props(self.a)[pvp.CHIJI]['first_season_level'])
+        self.assertEqual(self.props(self.a)[pvp.OLD]['score'], 1000)
+        await self.tick(60)
+        async with self.a.lock:
+            await pvp.recover_locked(self.world, self.a)
+        items = {v['No']: v['wrap_count'] for _, v in base.item_entries(self.props(self.a)[base.NORMAL_BAG])}
+        self.assertEqual(items, {503705: 1, 503808: 1, 502002: 9})
+        self.assertEqual(self.props(self.a)[pvp.CHIJI]['attend_num'], 2)
+
+    async def test_room_cast_resources_and_chiji_mana_never_rewrite_character(self):
+        from hjyy.services.combat import mana_cost
+
+        self.assertIsNone(pvp.cast_context(self.world, self.a, self.now))
+        self.assertFalse(pvp.forbid_move(self.world, self.a))
+        attrs = self.props(self.a)['attr']
+        attrs.update(SCHOOL_RES=81, MP=23)
+        original = deepcopy(attrs)
+        room = await self.start(pvp.CHIJI, begin=False)
+        self.assertFalse(pvp.cast_context(self.world, self.a, self.now).enabled)
+        await self.tick(room.starts - self.now)
+        self.assertFalse(pvp.cast_context(self.world, self.a, self.now).enabled)
+        await self.tick(100)
+        member = self.member(self.a)
+        start = member.attrs['MP']
+        ctx = pvp.cast_context(self.world, self.a, self.now)
+        self.assertTrue(ctx.enabled)
+        growth, local, skill = ctx.inputs(104, {'mp_reduce_rate': .85},
+                                          self.tw.get('skill_dmg', '104_30'))
+        self.assertEqual(growth, self.tw.get('skill_dmg', '104_1'))
+        self.assertEqual(local['SCHOOL_RES'], 0)
+        cost = mana_cost(growth, skill, local, ctx.effects)
+        self.assertEqual(cost, 62)
+
+        def pay(data):
+            data['attr']['MP'] -= cost
+            data['attr']['SCHOOL_RES'] += 2
+
+        self.assertTrue(ctx.apply({}, pay))
+        self.assertEqual(member.attrs['MP'], start - cost)
+        self.assertEqual(member.attrs['SCHOOL_RES'], 2)
+        self.assertEqual(self.props(self.a)['attr'], original)
+        pvp._drop_box(self.world, room, member, {3106022: 2, 101008: 1})
+        box = next(obj for obj in room.boxes.values() if obj.template == 25004)
+        self.see(self.a, box)
+        await self.rpc(self.a, 'rpc_pick_up_all_chiji_stuff', box.entity.wire_id)
+        await self.rpc(self.a, 'rpc_equip_chiji_stuff', next(iter(member.spare)).encode())
+        self.assertEqual(member.attrs['MP'], start - cost)
+        self.assertEqual(member.attrs['SCHOOL_RES'], 2)
+        prior = pvp.cast_context(self.world, self.a, self.now)
+        self.disconnect(self.a)
+        self.assertFalse(prior.apply({}, pay))
+        back = self.player(1, previous=self.a)
+        async with back.lock:
+            await pvp.recover_locked(self.world, back)
+        self.assertFalse(prior.apply({}, pay))
+        self.assertEqual(member.attrs['MP'], start - cost)
+        self.assertEqual((await self.rpc(back, 'rpc_use_chiji_stuff', 3106022))[2], 0)
+        self.assertEqual(member.attrs['MP'], start)
+        self.assertEqual((await self.rpc(back, 'rpc_use_chiji_stuff', 3106022))[2], fair.BUSY)
+        self.assertEqual(member.bag[3106022], 1)
+        current = pvp.cast_context(self.world, back, self.now)
+        member.hp = 1
+        self.assertIsNone(self.strike(self.b, back.actor))
+        self.assertFalse(current.apply({}, pay))
+        self.assertTrue(pvp.forbid_move(self.world, back))
+        await self.tick(60)
+        self.assertIsNone(pvp.cast_context(self.world, back, self.now))
+        self.assertFalse(pvp.forbid_move(self.world, back))
+        self.assertEqual(self.props(back)['attr'], original)
+
+    async def test_old_field_retains_skill_level_and_rejects_new_control_during_cast(self):
+        room = await self.start(pvp.OLD)
+        ctx = pvp.cast_context(self.world, self.a, self.now)
+        learned = self.tw.get('skill_dmg', '104_30')
+        skill = {'mp_reduce_rate': .3}
+        growth, attrs, trained = ctx.inputs(104, skill, learned)
+        self.assertEqual((growth, trained), (learned, skill))
+        self.assertIsNot(attrs, self.member(self.a).attrs)
+        pvp.battle_effects.apply(self.member(self.a).effects, self.tw, 1, self.now, room.scene,
+                                 battle=True, duration=1)
+        self.assertFalse(ctx.apply({}, lambda state: self.fail('stale debit ran')))
+        self.assertTrue(pvp.forbid_move(self.world, self.a))
+        await self.tick(1)
+        self.assertFalse(pvp.forbid_move(self.world, self.a))
+
+    async def test_registered_fields_filter_range_team_subscription_and_recover_on_exit(self):
+        from hjyy.services import battle_fields
+        from hjyy.services.combat import Cast, Combat
+
+        healer, distant, outsider = self.player(3), self.player(4), self.player(5)
+        self.group([self.a, healer])
+        self.group([self.b, distant])
+        for peer in (self.a, self.b, healer, distant, outsider):
+            body = peer.actor.body
+            body.body_type = self.tw.get('school_show', body.school)['bodytype'][0]
+            self.props(peer)['base']['body_type'] = body.body_type
+            peer.combat = Combat()
+            self.props(peer)['buffs_data'] = dict(oc_buffs={})
+            peer.session.conn.send = AsyncMock()
+        room = await self.start(pvp.OLD)
+        self.world.flush_owner = lambda peer: pvp.flush_visible(self.world, peer)
+        before = deepcopy(self.props(healer)['attr'])
+        a, b, c, d = (self.member(peer) for peer in (self.a, self.b, healer, distant))
+        for member in (a, b, c, d):
+            member.hp = member.maximum // 2
+        self.b.actor.body.position = self.a.actor.body.position
+        outsider.actor.body.position = self.a.actor.body.position
+        for peer in (self.b, self.a, outsider):
+            self.see(healer, peer.actor)
+        for peer in (healer, self.b):
+            self.see(self.a, peer.actor)
+        self.a.view.members[distant.actor.guid] = base.NS(actor=distant.actor)
+
+        def register(peer, main, number):
+            cast = Cast(self.tw.get('skill', f'{main}_1'), self.tw.get('skill_dmg', f'{main}_1'),
+                        main, 10, peer.view.epoch, b'', self.now+10)
+            peer.combat.cast = cast
+            data = [None, number, 1, None, None, None, None, None, b'', None, None,
+                    None, None, main, None]
+            self.assertIsNone(battle_fields.create(self.world, peer, data, self.now))
+            return peer.combat.fields[0]
+
+        heal = register(healer, 307, 1)
+        attack = register(self.a, 1201, 20006)
+        self.assertFalse(pvp.resolve_field(self.world, outsider, heal, self.now))
+
+        async def pulse(world, player, field, now):
+            self.assertTrue(pvp.resolve_field(world, player, field, now))
+
+        with patch.object(battle_fields, '_fire', pulse):
+            await battle_fields.tick(self.world, healer, self.now)
+            self.assertGreater(a.hp, a.maximum // 2)
+            self.assertGreater(c.hp, c.maximum // 2)
+            self.assertEqual(b.hp, b.maximum // 2)
+            self.assertIn(103, c.effects)
+            self.assertFalse(healer.combat.effects or outsider.combat.effects)
+            await pvp.flush_visible(self.world, healer)
+            self.assertTrue(any(b'oc_buffs' in call.args[1]
+                                for call in healer.session.conn.send.await_args_list))
+            hp = c.hp
+            await battle_fields.tick(self.world, self.a, self.now)
+            self.assertLess(b.hp, b.maximum // 2)
+            self.assertEqual(c.hp, hp)
+            self.assertEqual(d.hp, d.maximum // 2)
+            self.assertIn(2, b.effects)
+            self.assertNotIn(2, c.effects)
+            first = b.hp
+            await battle_fields.tick(self.world, self.a, self.now)
+            self.assertEqual(b.hp, first)
+            del self.a.view.members[self.b.actor.guid]
+            await self.tick(.26)
+            await battle_fields.tick(self.world, self.a, self.now)
+            self.assertEqual(b.hp, first)
+            self.see(self.a, self.b.actor)
+            self.a.view.epoch += 1
+            self.assertTrue(pvp.resolve_field(self.world, self.a, attack, self.now))
+            self.a.view.epoch -= 1
+            self.assertEqual(b.hp, first)
+
+        await self.tick(room.deadline - self.now)
+        await self.tick(90)
+        self.assertFalse(pvp.busy(self.world, healer))
+        self.assertFalse(pvp.resolve_field(self.world, healer, heal, self.now))
+        self.assertFalse(healer.combat.effects)
+        self.assertEqual(self.props(healer)['attr'], before)
+        self.assertEqual(self.props(healer)['buffs_data'], dict(oc_buffs={}))

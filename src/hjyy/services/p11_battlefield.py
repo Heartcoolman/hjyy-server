@@ -16,7 +16,7 @@ import asyncio
 from bisect import bisect_left
 from collections import Counter
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 import math
@@ -93,6 +93,7 @@ class Entry:
     band: int
     queued: float
     tid: bytes = b''
+    stage: int = 1
 
 
 @dataclass(eq=False)
@@ -365,6 +366,7 @@ async def flush_visible(world, player):
         if cached and cached[0] is not subscription:
             cached = None
         token = (getattr(actor.properties, 'revision', None), target.hp, id(target.attrs),
+                 target.attrs.get('MP'), target.attrs.get('SCHOOL_RES'),
                  tuple((n, fx.start, fx.stacks) for n, fx in target.effects.items()),
                  viewer.restoring, target.restoring)
         if cached and cached[1] == token:
@@ -591,6 +593,12 @@ async def enqueue(world, player, key, now):
             await season_refresh_locked(world, p, now)
     band = _check(world, key, group, peers, now)
     entry = Entry(key, group, peers, tuple(p.view.epoch for p in peers), band, now, tid)
+    if key in fair.MODES:
+        # SERVER_DRAFT_POLICY: use the highest participating stage. No one
+        # can reduce a 3v3 party's stage by joining it on a fresh character.
+        entry.stage = max(fair.current_stats(
+            p.actor.properties.snapshot_root('p11_pvp', View.STORE), key, tid
+        ).get('map_level', 1) for p in peers)
     for p in peers:
         hub.queue[p.session.char.id] = entry
     try:
@@ -614,9 +622,22 @@ def _select(tw, entries, now):
     """Keep each squad intact. No greedy split that strands an odd-sized group."""
     head = entries[0]
     if head.key in fair.MODES:
-        for other in entries[1:]:
-            if not head.tid or head.tid != other.tid:
-                return [(1, head), (2, other)]
+        cfg = tw.get(fair.ROOT, 1)
+        # SERVER_DRAFT_POLICY: the oldest eligible pair uses the older
+        # entry's wait. Match the same stage first. TW fair_lunjian[1] has
+        # three time thresholds, but only two explicit expansion distances.
+        # At the third boundary allow all stages in this level bracket.
+        for index, first in enumerate(entries):
+            waited = now - first.queued
+            allowed = (len(tw.rows['fair_lunjian_stage']) if waited >= cfg['match_expand_time_3']
+                       else cfg['match_expand_rank_2'] if waited >= cfg['match_expand_time_2']
+                       else cfg['match_expand_rank_1'] if waited >= cfg['match_expand_time_1']
+                       else 0)
+            other = min((e for e in entries[index+1:] if (not first.tid or first.tid != e.tid)
+                         and abs(first.stage - e.stage) <= allowed),
+                        key=lambda e: (abs(first.stage - e.stage), e.queued), default=None)
+            if other:
+                return [(1, first), (2, other)]
         return []
     if head.key == CHIJI:
         cfg = tw.get(GROUND, 1)
@@ -632,8 +653,10 @@ def _select(tw, entries, now):
         # time_node allow a smaller game with at least two hostile camps.
         # Never count one solo player as an entire five-person match group.
         remaining = list(seats)
+        # Keep the oldest party even if 12 full newer groups arrive at once.
+        # At time_node it must not strand every room behind a single solo.
         result = []
-        for entry in sorted(entries, key=lambda e: -len(e.peers)):
+        for entry in [head, *sorted(entries[1:], key=lambda e: -len(e.peers))]:
             index = max(range(cap), key=lambda i: remaining[i])
             if remaining[index] >= len(entry.peers):
                 remaining[index] -= len(entry.peers)
@@ -697,6 +720,8 @@ def _assemble(world, key, selected, now):
             normalized = key in (*fair.MODES, NEW, CHIJI)
             worn = fair.loadout(tw, base, gems) if key in fair.MODES else {}
             attrs = fair.normalized(tw, base, level, worn=worn) if normalized else attr
+            if normalized:
+                attrs['SCHOOL_RES'] = 0
             if key in fair.MODES:
                 ledger = peer.actor.properties.snapshot_root('p11_pvp', View.STORE)
                 rating = fair.current_stats(ledger, key, entry.tid).get(
@@ -1090,6 +1115,74 @@ def _can_act(world, room, member, now):
             and not member.flying and _present(world, room, member))
 
 
+def forbid_move(world, player):
+    """Keep ordinary movement rules outside the current private scene."""
+    room = battle_for(world, player)
+    if not room:
+        return False
+    member = room.members[player.session.char.id]
+    return (_present(world, room, member) and (
+        not member.hp or member.restoring or battle_effects.has(member.effects, 'fb_move')))
+
+
+@dataclass(frozen=True)
+class CastContext:
+    """Combat.begin uses this only after its own slot and learned-level checks.
+
+    Do not change the ordinary skill list or the cooldown/target/cue path.
+    SCHOOL_RES and MP use Combat.begin's existing debit function. The battle
+    effects and debit end at the room boundary without a character checkpoint.
+    """
+
+    world: object
+    room: Room
+    member: Member
+    player: object
+    epoch: int
+    effects: dict
+
+    @property
+    def enabled(self):
+        return (self.member.player is self.player and self.member.epoch == self.epoch
+                and not self.member.restoring
+                and _can_act(self.world, self.room, self.member, time.time()))
+
+    def inputs(self, main, skill, growth):
+        # avatar/skill_item.py:63 COST_MP. Same level-one growth as
+        # normalized_skill, with no private skill training discount.
+        if self.room.key in (*fair.MODES, NEW, CHIJI):
+            growth = self.world.tw.rows['skill_dmg'].get(f'{main}_1')
+            skill = {}
+        return growth, self.member.attrs.copy(), skill
+
+    def apply(self, additions, debit):
+        # Dismount may have yielded. A new control effect, elimination or
+        # reconnect must invalidate this cast, never clear a later effect.
+        now = time.time()
+        if not self.enabled or self.effects != battle_effects.active(
+                self.member.effects, now, self.room.scene, battle=True):
+            return False
+        attrs = self.member.attrs.copy()
+        debit({'attr': attrs})
+        if attrs['MP'] < 0 or attrs.get('SCHOOL_RES', 0) < 0:
+            return False
+        if attrs != self.member.attrs or additions != self.member.effects:
+            self.member.attrs = attrs
+            self.member.effects = additions.copy()
+            self.member.hp = min(self.member.maximum, self.member.hp)
+            self.room.touch()
+        return True
+
+
+def cast_context(world, player, now):
+    room = battle_for(world, player)
+    if room is None:
+        return None
+    member = room.members[player.session.char.id]
+    effects = battle_effects.active(member.effects, now, room.scene, battle=True)
+    return CastContext(world, room, member, player, member.epoch, effects)
+
+
 def valid_party(player, actor, row):
     world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
     room = battle_for(world, player)
@@ -1183,6 +1276,107 @@ def _dead(world, room, target, now, attacker=None):
     room.touch()
 
 
+def resolve_field(world, player, field, now):
+    """battle_fields._fire hook after TW cast registration and the pulse timer.
+
+    A room pulse must never fall through to the PvE healing, monster reward
+    or stored buff paths, including after death and during scene transfer.
+    """
+    room = battle_for(world, player)
+    if not room:
+        return False
+    from . import battle_fields as fields
+
+    source = room.members[player.session.char.id]
+    row, cast = field.row, field.cast
+    if (cast.epoch != player.view.epoch or not _can_act(world, room, source, now)
+            or not room.starts <= field.start <= now < field.start + row['lifetime']
+            or field.start <= source.died or row.get('school') != player.actor.body.school
+            or not fields._attributed(world.tw, row, cast)):
+        return True
+
+    # Re-evaluate range and subscription for each pulse. An old observer
+    # object, a player of the opposite team or a player in another instance
+    # cannot receive the friendly side of a field.
+    visible = candidates_for(world, room.scene, player)
+    friends, enemies = [], []
+    for actor in (player.actor, *(entry.actor for entry in player.view.members.values())):
+        if actor is not player.actor and visible.get(actor.guid) is not actor:
+            continue
+        if actor.entity.kind == 'Avatar':
+            peer = world.players.get(actor.guid)
+            if peer is None or peer.actor is not actor:
+                continue
+            member = room.members.get(peer.session.char.id)
+            if not member or member.player is not peer or not _can_act(world, room, member, now):
+                continue
+            selected = friends if source.camp == member.camp else enemies
+        elif room.bosses.get(actor.guid) is actor:
+            selected = enemies
+        else:
+            continue
+        if fields._inside(world, field, actor):
+            selected.append(actor)
+    limit = row.get('max_num')
+    for actors in (friends, enemies):
+        actors.sort(key=lambda actor: actor.entity.wire_id != cast.target)
+        if type(limit) is int and limit > 0:
+            del actors[limit:]
+    party = tuple(row.get('target_party') or ())
+    allies = [actor for actor in friends if 1 in party or 3 in party
+              or actor is player.actor and 4 in party]
+    opponents = enemies if 0 in party else []
+    resolved = fields._resolve_cast(world.tw, player, cast, row, field)
+    if resolved:
+        skill, point = resolved
+        healing = row['damage_calc_type'] == 6
+        targets = allies if healing else opponents
+        if targets:
+            # The TW field, not the source skill's ordinary target mode,
+            # determines who takes this pulse. Buffs are processed once below.
+            skill = replace(skill, row=dict(skill.row, target_party=party,
+                                             type=row['damage_calc_type']))
+            result = resolve_hit(world, player, targets, skill, dict(point, buffs=()), now)
+            if result or room.phase != FIGHT:
+                return True
+    # battle_fields._buff_targets and _apply_one_buff implement the TW
+    # target categories, chance and duration. Never call _apply_ally_buff
+    # here, since that would commit a battle effect to the actual character.
+    for buff in row.get('buffs') or ():
+        if not hasattr(buff, 'get'):
+            continue
+        types = buff.get('target_type') or ()
+        if types and not any(t in (0, 1, 4) for t in types):  # combat_consts: all/alive/player
+            continue
+        code = buff.get('target')
+        if code == 1:
+            targets = [player.actor]
+        elif code == 12:
+            targets = [player.actor] if player.actor in friends else []
+        elif code in (3, 9, 13):
+            targets = [a for a in friends if (a is player.actor and code != 9)
+                       or (a is not player.actor and (1 in party or 3 in party))]
+        elif code == 2:
+            targets = opponents + allies
+        elif code == 8:
+            targets = enemies
+        else:
+            continue
+        for index, actor in enumerate(targets):
+            if actor.entity.kind != 'Avatar':
+                continue
+            member = room.members[world.players[actor.guid].session.char.id]
+            if not member.hp:
+                continue
+            effects = member.effects.copy()
+            fields._apply_one_buff(world.tw, effects, buff, index, now, room.scene, True)
+            if effects != member.effects:
+                member.effects = effects
+                member.hp = min(member.hp, member.maximum)
+                room.touch()
+    return True
+
+
 def resolve_hit(world, player, targets, cast, point, now):
     """Called inside battle_hits.report, after consuming a real, validated cue.
 
@@ -1197,7 +1391,11 @@ def resolve_hit(world, player, targets, cast, point, now):
     if not targets:
         return
     normalized = room.key in (*fair.MODES, NEW, CHIJI)
-    growth = fair.normalized_skill(world.tw, cast) if normalized else cast.growth
+    field = point.get('field')
+    if field and field.get('no') == cast.row['id'] and field.get('SKILL_POWER'):
+        growth = cast.growth  # a field with its own level-one power row
+    else:
+        growth = fair.normalized_skill(world.tw, cast) if normalized else cast.growth
     if not point.get('damage_pct') or growth is None:
         return 'p11_unsupported_cue'
     source = room.members[player.session.char.id]
@@ -1213,6 +1411,10 @@ def resolve_hit(world, player, targets, cast, point, now):
         hit = battle_math.calculate(world.tw, 'player', _attributes(world, room, source, wall),
                                     actor.body.attrs if boss else _attributes(world, room, dest, wall),
                                     cast.row, growth, point, pvp=not boss, boss=boss)
+        if dest is not None and (
+                hit.heal and (6 in dest.effects or battle_effects.has(dest.effects, 'fb_skill_heal'))
+                or not hit.heal and battle_hits._invincible(dest.effects)):
+            hit = battle_math.Hit(0, False, False, hit.heal)
         hits.append((actor, dest, hit))
     if _hidden(source):
         source.effects = battle_effects.active(source.effects, wall, room.scene, battle=True, casting=True)
@@ -1379,6 +1581,10 @@ def _ground_equip(world, room, member, name, item_id):
             worn[slot] = item
     require(len(bag) + len(member.bag) <= member.capacity, fair.FULL)
     attrs = fair.normalized(tw, member.base, member.attrs['level'], worn=worn)
+    # Equipping a temporary weapon must not refill any spent resource.
+    for resource in ('MP', 'GP'):
+        attrs[resource] = min(member.attrs[resource], attrs[resource + '_MAX'])
+    attrs['SCHOOL_RES'] = member.attrs.get('SCHOOL_RES', 0)
     member.spare, member.worn, member.backup = bag, worn, backup
     member.attrs = attrs
     member.hp = min(member.hp, member.maximum)
@@ -1457,6 +1663,12 @@ def _consume(world, room, member, number, abandon, now):
             if effect.get('invisible_self_canbehit'):
                 require(not _hidden(member), fair.BUSY)
                 battle_effects.apply(member.effects, tw, row['buff_no'], now, room.scene, battle=True)
+            elif effect.get('timer_add_MP'):
+                # 3106022 丹青饮, buffs[505006_1]. Only the room MP changes.
+                amount = int(effect['timer_add_MP'][1])
+                attrs = member.attrs
+                require(amount > 0 and attrs['MP'] < attrs['MP_MAX'])
+                member.attrs = dict(attrs, MP=min(attrs['MP_MAX'], attrs['MP'] + amount))
             else:
                 require('timer_add_HP' in effect and effect['timer_add_HP'][1] > 0)
                 require(member.hp < member.maximum)
