@@ -11,6 +11,26 @@ class Float32(float):
     """Explicitly select PropValue.fvalue. Native floats use dvalue."""
 
 
+def decimal_int(text, *, signed=False):
+    """Parse a text integer only at RPC sites that accept decimal keys/values.
+
+    common.proto:158 uses signed int64. isdigit() also accepts characters
+    such as ² that int() cannot parse. Bound the conversion before calling
+    int() so a long decimal cannot hit Python's configurable digit limit.
+    """
+    if type(text) is not str:
+        return None
+    negative = signed and text.startswith('-')
+    digits = text[1:] if signed and text.startswith(('-', '+')) else text
+    if not digits.isdecimal():
+        return None
+    digits = digits.lstrip('0') or '0'
+    if len(digits) > 19:
+        return None
+    value = -int(digits) if negative else int(digits)
+    return value if -(1 << 63) <= value < 1 << 63 else None
+
+
 def _put_scalar(target: pb.PropValue, value) -> None:
     if value is None:
         target.SetInParent()

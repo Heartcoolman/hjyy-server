@@ -54,6 +54,14 @@ class Hunt(Play):
         self.assertEqual(data['event'], event)
         return data['errcode'], data['data']
 
+    async def test_page_filter_accepts_signed_selector_without_repeated_signs(self):
+        game = self.harness(character())
+        for raw, expected in (('--1', assassination.ERR_TASK_LEVEL), ('²', assassination.ERR_TASK_LEVEL),
+                              (str(assassination.SELF_PUBLISH), assassination.OK)):
+            result = await self.hunt(game, assassination.E_GET_TASKS,
+                                     'assassination_get_tasks_by_page', [raw], 0, 1)
+            self.assertEqual(result[0], expected)
+
     async def test_accept_finish_and_bee(self):
         game = self.harness(character(gold=1000, yueli=1000))
         put(game.defaults, 323004, 2)
@@ -174,6 +182,10 @@ class Escort(Play):
         await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 8)
         await escort(trade.E_ARRIVE_MILESTONE, 'yabiao_arrive_milestone')
         game.relog()
+        for key in ('²', '1' * 5000):
+            code, _ = await market(trade.E_SELL_GOODS, 'xingshang_sell_goods', 8, {key: 10}, 263, 1, 0)
+            self.assertEqual(code, trade.ERR_INVALID_ARGS)
+            self.assertEqual(game.state()['xingshang']['goods'], {409505: 10})
         code, _ = await market(trade.E_SELL_GOODS, 'xingshang_sell_goods', 8, {409505: 10}, 263, 1,
                                0)
         self.assertEqual(code, trade.OK)

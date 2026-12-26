@@ -284,7 +284,7 @@ class Collecting(unittest.TestCase):
                          life_skills.NOT_COLLECTED_SKILL)
         state['interactcom_skill']['collect_skill'] = {1: [1, 0]}
         state_before = deepcopy(state)
-        for tool in ('abc', '348033', 999999, None, '348001'):
+        for tool in ('abc', '348033', 999999, None, '348001', '²'.encode(), b'1' * 5000):
             self.assertEqual(life_skills.start_collect(state, TW, 1001, tool),
                              life_skills.COLLECT_TOOL_INVALID, tool)
         for entity in (0, -1, 'x', True, None):
@@ -687,7 +687,7 @@ class FreeCompose(unittest.TestCase):
             self.assertEqual(life_skills.free_compose(state, TW, formula, {341011: 1},
                                                       rng=FakeRng())[0], 109463, formula)
         for bad in (1, {'341011': -1}, {341011: 0}, [(341011, '1')], None, {341011: True},
-                    [341011, 1]):
+                    [341011, 1], {'²': 1}, {'1' * 5000: 1}):
             self.assertEqual(life_skills.free_compose(state, TW, 18, bad, rng=FakeRng())[0],
                              109314, bad)
         self.assertEqual(life_skills.free_compose(state, TW, 18, {341012: 1},

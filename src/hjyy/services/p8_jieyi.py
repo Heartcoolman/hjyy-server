@@ -96,6 +96,7 @@ import json
 import time
 from uuid import uuid4
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import p8_social
@@ -411,24 +412,15 @@ def _int_arg(value):
     text = _text(value)
     if text is None:
         return None
-    try:
-        return int(text.strip())
-    except ValueError:
-        return None
+    return decimal_int(text.strip(), signed=True)
 
 
-def _truthy(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value != 0
-    text = _text(value)
-    if text is not None:
-        text = text.strip()
-        if text.isdigit():
-            return int(text) != 0
-        return bool(text)
-    return bool(value)
+def _vote_option(value):
+    # vote_base.py:120,123 -> jieyi_vote.py:147,149 -> jieyi_service.py:
+    # 479,508. The buttons send True/False via the integer wire field.
+    if type(value) in (bool, int) and value in (0, 1):
+        return bool(value)
+    return None
 
 
 def _int_list(value):
@@ -466,6 +458,7 @@ def _valid_text(value, limit):
     return text
 
 
+# jieyi_service.py:928,932,937,941. Keep nonnumeric text tags intact.
 def _norm_online(value):
     if value is None:
         return 0
@@ -480,7 +473,7 @@ def _norm_online(value):
     if not text:
         return 0
     if text.isdigit():
-        return int(text)
+        return decimal_int(text)
     return text
 
 
@@ -496,7 +489,7 @@ def _tag_norm(world, value, table):
         return None
     text = text.strip()
     if text.isdigit():
-        return int(text)
+        return decimal_int(text)
     names = ()
     if table == 'team_tag_list':
         names = ((world.tw.rows.get('jieyi_team') or {}).get(1) or {}).get(
@@ -992,7 +985,10 @@ async def _op_jieyi_invite_vote_reply(world, session, args):
         if caller is None:
             return
         raw = caller.session.char.id
-        opt = _truthy(args[0]) if args else False
+        opt = _vote_option(args[0]) if args else None
+        if opt is None:
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            return
         jid = state.by_member.get(raw)
         team = state.teams.get(jid) if jid else None
         if team is None:
@@ -1052,7 +1048,10 @@ async def _op_jieyi_vote_reply(world, session, args):
         if caller is None:
             return
         raw = caller.session.char.id
-        opt = _truthy(args[0]) if args else False
+        opt = _vote_option(args[0]) if args else None
+        if opt is None:
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            return
         if raw in state.by_member:
             await _respond(session, ev, E_ALREADY_IN_JIEYI, {})
             return

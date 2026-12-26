@@ -12,6 +12,7 @@ from datetime import timedelta
 from math import ceil
 from random import SystemRandom
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync.b2_xingdang_jail import BAG, LOCAL
 from hjyy.sync.schema import View
 from . import day_play, item_routing, trade, xingdang_growth, xingshang_yabiao
@@ -478,8 +479,8 @@ def market(state, tw, now, action, args, scene):
     _, sale, price, _, _ = args
     require(type(sale) is dict and len(sale) == 1 and positive(price), 10)
     no, count = next(iter(sale.items()))
-    if type(no) is str and no.isdecimal():
-        no = int(no)
+    if type(no) is str:
+        no = decimal_int(no)
     require(positive(no) and positive(count), 10)
     require(_prices(tw, npc).get(no, {}).get('sale_exp') == price, 5)
     require(stock.get(no, 0) >= count, 11)

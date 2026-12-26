@@ -127,6 +127,9 @@ class Rules(unittest.TestCase):
             run('xingshang_buy_goods', npc, no, 1, price + 1, 0, 0)
         run('xingshang_buy_goods', npc, no, 1, price, 0, 0)
         self.assertEqual(self.s['base']['baochao'], cfg['guild_money_exchange_quota'] - price)
+        with self.assertRaises(rules.Refused) as err:
+            run('xingshang_sell_goods', npc, {'1' * 5000: 1}, price, 0, 0)
+        self.assertEqual(err.exception.code, 10)
         self.assertEqual(self.s['paoshang']['basic_goods_inventory'], {no: 1})
 
     def test_collection_window_and_life_nodes(self):

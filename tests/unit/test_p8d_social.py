@@ -1101,6 +1101,11 @@ class JieyiFlow(SocialCase):
             self.assertEqual(len(invites), 1)
             self.assertEqual(invites[0]['data']['jid'], jid.encode())
             self.assertEqual(invites[0]['data']['leader'], self.wire(a))
+            # Invalid votes must neither consume the invitation nor mean consent.
+            for value in ('²'.encode(), '1' * 5000, {}, [1]):
+                rows = await self.call(b, 'jieyi_vote_reply', value)
+                self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_JIEYI_TEAM_ERR)
+                self.assertEqual(self.root(b)['jid'], '')
             # b declines; the invite disappears and a second reply has nothing to answer
             rows = await self.call(b, 'jieyi_vote_reply', 0)
             ev = self.jie(rows)
@@ -1566,6 +1571,17 @@ class JieyiFlow(SocialCase):
             with clock(p8_jieyi, NOW + cfg['item_time'] * 86400 + 1):
                 rows = await self.call(c, 'jieyi_recruit_find', [], [1, 200], [0, 999999], [], [])
                 self.assertEqual(self.jie(rows)['data'], {})
+
+    async def test_malformed_recruitment_numbers_preserve_textual_tags(self):
+        player = await self.player(level=62)
+        with clock(p8_jieyi):
+            for value in ('²'.encode(), '1' * 5000, str(2**63)):
+                for tag, online in ((value, 1), (1, value)):
+                    rows = await self.call(player, 'jieyi_recruit_new_publish', 1, tag, '招募', online)
+                    self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_JIEYI_TEAM_ERR)
+            tag = self.world.tw.get('jieyi_people', 1)['single_tag_list'][0]
+            rows = await self.call(player, 'jieyi_recruit_new_publish', 1, tag, '招募', b'1')
+            self.assertEqual(self.jie(rows)['errcode'], 0)
 
     async def test_new_recruit_board_nine_routes(self):
         a = await self.player(level=62)

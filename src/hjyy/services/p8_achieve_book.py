@@ -53,6 +53,7 @@ from datetime import datetime
 import random
 import time
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
 from . import day_play, level_cap
 from .tables import TableError
@@ -398,18 +399,15 @@ class ShowPlan:
     showing: tuple = ()
 
 
+# theme_tag_service.py:93,124 and yayun_jfx_exchange.py:319. Map
+# keys can arrive as decoded text, while positional strings remain bytes.
+def _int_key(value):
+    return value if type(value) is int else decimal_int(_key_text(value))
+
+
 def _aid_value(value):
-    if type(value) is int:
-        return value if value > 0 else None
-    if type(value) is bytes:
-        try:
-            value = value.decode('ascii')
-        except UnicodeDecodeError:
-            return None
-    if type(value) is str and value.isdigit():
-        number = int(value)
-        return number if number > 0 else None
-    return None
+    number = _int_key(value)
+    return number if number is not None and number > 0 else None
 
 
 def _visible_flag(value):
@@ -610,19 +608,6 @@ class JfxBuy:
     gaps: tuple = ()
     cost: int = 0
     purchases: tuple = ()  # ((item_id, number, stuff_no), ...)
-
-
-def _int_key(value):
-    if type(value) is int:
-        return value
-    if type(value) is bytes:
-        try:
-            value = value.decode('ascii')
-        except UnicodeDecodeError:
-            return None
-    if type(value) is str and value.isdigit():
-        return int(value)
-    return None
 
 
 def plan_jfx_buy(state, tw, payload):

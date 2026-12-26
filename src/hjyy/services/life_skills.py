@@ -60,6 +60,7 @@ SERVER_DRAFT_POLICY (no client/server evidence, draft choices):
 from collections.abc import Mapping
 from copy import deepcopy
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.services import day_play
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import NORMAL_BAG
@@ -212,9 +213,8 @@ def _tool_number(tool_id):
     if type(tool_id) is int and tool_id > 0:
         return tool_id
     tool_id = _text(tool_id)
-    if type(tool_id) is str and tool_id.strip().isdigit():
-        return int(tool_id.strip())
-    return None
+    # mining.py:252 sends str(tool_id).
+    return decimal_int(tool_id.strip()) if type(tool_id) is str else None
 
 
 def start_collect(state, tw, entity_id, tool_id):
@@ -612,8 +612,8 @@ def _normalize_materials(materials):
         return None
     supplied = {}
     for number, count in pairs:
-        if type(number) is str and number.strip().isdigit():
-            number = int(number.strip())
+        if type(number) is str:
+            number = decimal_int(number.strip())
         if not _positive_int(number) or not _positive_int(count):
             return None
         supplied[number] = supplied.get(number, 0) + count
