@@ -13,6 +13,8 @@ PVP_DMG_UP PVP_DMG_RE RATE_UP_FINAL RATE_RE_FINAL
 
 # Both schemas persist the same fields. Only a catalog server exposes combat vitality.
 ATTRS = {
+    # common_prop/attr.py:159. This activation is saved, never an AOI field.
+    'DMG_DC_FIRST': Rule(int, KEEP),
     **{name: Rule(int, PRIVATE | KEEP) for name in (*INTEGERS, 'HP', 'MP', 'GP', 'SCHOOL_RES')},
     **{name: Rule(float, PRIVATE | KEEP) for name in STATS},
 }

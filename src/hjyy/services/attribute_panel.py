@@ -4,7 +4,7 @@ from functools import cache
 
 from hjyy.sync.equipment import WORN
 from hjyy.sync.schema import View
-from . import growth
+from . import equipment, growth
 from .formula import evaluate, graphs
 from .tw_contracts import property_schema
 
@@ -24,12 +24,12 @@ _DETAIL = {prefix + key for prefix in ('STEADY_', 'VARI_') for key in _BASIC | _
 # common/consts/consts.py:16 SCHOOL_MAX_LEN. Schools 8–10 have declared
 # defaults but no corresponding damage targets in this build's player graph.
 _SCHOOLS = {f'SCHOOL_{n}_DMG_{kind}' for n in range(1, 11) for kind in ('UP', 'RE')}
-_DIRECT = set('XIUWEI CON STR VQI END GUA CRI_RATE_UP DMG_DC_FIRST IS_TP_HUANJING'.split())
+_DIRECT = set('XIUWEI CON STR VQI END GUA CRI_RATE_UP DMG_DC_FIRST IS_DMG_DC IS_TP_HUANJING'.split())
 _FIELDS = (_BASIC - {'DMG_DC', 'DMG_WX'}) | _ELEMENTS | _DETAIL | _SCHOOLS | _DIRECT
 # StuffService:402 and CharacterPropertyBase:1183–1187 use dict.get.
 # ZongMenLoading:32,99–100 asks for ['XIUWEI', 'base'] but reads its name
 # from local properties. Never expand that token to the owner's base record.
-_OPTIONAL = ({'IS_DMG_DC', 'base'} | {'BUFF_' + k for k in _SCHOOLS}
+_OPTIONAL = ({'base'} | {'BUFF_' + k for k in _SCHOOLS}
              | {'BUFF_SP_' + k for k in ('HP_MAX', 'P_ATK_MIN', 'P_ATK_MAX',
                                           'M_ATK_MIN', 'M_ATK_MAX')})
 
@@ -48,6 +48,16 @@ def _values(props, tw, keys):
     """Prefer committed aggregates. Evaluate only allowlisted detail and core targets."""
     attr = props.snapshot_root('attr', View.OWNER)
     values = {k: attr[k] for k in keys if k in attr}
+    # CharacterPropertyBase._deal_dongcha_wuxie:604, StuffService:401.
+    # These fields have no player formula targets. Report only the known
+    # equipment contribution and leave the unrequested store fields private.
+    flags = keys & {'DMG_DC_FIRST', 'IS_DMG_DC'}
+    steady = keys & {'STEADY_DMG_DC', 'STEADY_DMG_WX'}
+    if (steady or flags) and props.snapshot_root('attr', View.STORE).get('DMG_DC_FIRST') == 1:
+        values.update(dict.fromkeys(flags, 1))
+        if steady and props.has_root(WORN):
+            bonuses = equipment.bonuses({WORN: props.snapshot_root(WORN, View.OWNER)}, tw)
+            values.update({k: bonuses.get(k.removeprefix('STEADY_'), 0) for k in steady})
     missing = keys - values.keys()
     if missing:
         targets = missing & graphs()['player']['targets'].keys()

@@ -43,7 +43,8 @@ def _slot(tw, state, row, item, slot, no):
     prop = gem['gem_prop']
     if prop not in mode.get(f'gem_proplist_hole{slot}', ()):
         return WRONG_TYPE
-    if prop in PROP_LOCKED and not state['attr'].get('IS_DMG_DC'):
+    # IS_DMG_DC is the login query. Only DMG_DC_FIRST is persistent.
+    if prop in PROP_LOCKED and state['attr'].get('DMG_DC_FIRST') != 1:
         return PROP_LOCKED[prop]
     if gem.get('stone_add_buff'):
         return UNAVAILABLE
