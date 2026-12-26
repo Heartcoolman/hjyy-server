@@ -1,0 +1,720 @@
+"""P8-C achievement, book reading, yayun and R3 chat cosmetic rules. server-only draft.
+
+Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during research):
+- chat_use_custom_show(key, no): chat_custom_service.try_equip_custom:283 sends
+  CUSTOM_TYPE_TO_KEY_MAP[type] and the custom id; try_unequip_custom:296 sends the
+  same key and 0. _get_custom_item_state:36 reads chat.custom_show_expire_ts[key][no]
+  and unlocks when expire_ts > now or == -1; is_equipped compares chat.custom_show[key]
+  (head_icon defaults to 163). chat_do_event: event 11 = E_CHANGE_CUSTOM_SHOW and
+  event 54 = E_CHANGE_CUSTOM_SHOW_EXTRA ignore errcode but require it to exist.
+  chat_consts: ERR_CANT_UNLOCK_INVALID_KEY 800268, ERR_CANT_UNLOCK_INVALID_STUFF
+  800270, ERR_CANT_USE_CUSTOM_NOT_UNLOCK 800271.
+- chat_use_custom_show_extra(key, payload): bag_new/custom.py:912 sends
+  ('custom_player_bg', {'invisible_to_self': not visible}).
+- achievement_get_reward(aid): achievement_service.try_receive_reward:460;
+  achievement_do_event event 2 = E_GET_ACHIEVEMENT_REWARD; a nonzero errcode opens
+  the common tip with errcode.get_msg_from_code(code). Duplicate claim is
+  ERR_REWARD_HAS_GET 121774.
+- show_achievement: theme_tag_switch._on_click_confirm:255 builds
+  show_info[achievement_id] = (idx < MAX_NUM=3) and update_show_achievement:92 sends
+  that dict; theme_tag_service.set_achievement_visible:123 sends (achievement_id,
+  visible). achievement_do_event event 3 = E_SET_SHOWING_ACHIEVEMENT then reads
+  d['aids'].keys(); theme_tag_switch.update_showing_achievement:263 reads
+  achievement.showing_achievements and numbers slots idx 1..n.
+- tianjige_get_friend_achievement(): 0 args; the reply tianjige_get_friend_achievement_back
+  (e_c, data); achievement_do_event:517 dispatches E_GET_ACHIEVEMENT_DONGTAI with
+  data and achievement_dongtai._get_dongtai_info:149 uses len(data) and iterates
+  items. No friend graph is available here, so the list is empty.
+- rpc_finish_read_book(content): book_content_panel.destroy_object sends the book
+  content id after the last page; no S2C callback. stuff_items type 8 rows carry
+  book_content/first_rewards/fetch_rewards; the books table is not in TwData.
+- yayun: new_yayun_shop_service.show_banner:468 calls rpc_yayun_show_refresh with
+  no args when yayun_achieve.show_ts is falsy; yunjin_main sends
+  rpc_sort_yayun_group([str(badge_id)[:-2]]), the reply
+  rpc_sort_yayun_group_back(err, data) only refreshes badges, and
+  yayun_consts.get_new_achievements_group reads new_achievements[group]['index']
+  when is_group_init is set. yayun_reback_tab sends
+  {'event': '_yayun_reback_get_reward', 'theme_id': id}; imp_yayun.rpc_yayun_reback_event
+  -> yayun_service.reback_reward_back reads data['err'] then dispatches data['event'].
+  yayun_jfx_exchange._ensure_goto_buy:314 sends {item_id: buy_num} to
+  yayun_bitch_buy_jinfangxiu; prices and limits are client yayun_shop_item rows
+  1/51/64/76/88 (currency_no 2000 = base.free_diamond), shop unlock class is
+  yayun_shop_class, and yayun_consts level comes from yayun_class_range[1].
+
+The client data tables yayun_shop_item, yayun_shop_class and
+yayun_reback_theme_collect are not exported into TwData, so the five JFX rows,
+the shop class map and the four reback reward rows are embedded below from those
+archived modules. Anything outside the archived rows is refused with a gap.
+"""
+from bisect import bisect_right
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+import random
+
+from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
+from . import day_play, level_cap
+from .tables import TableError
+
+RANDOM = random.SystemRandom()
+OK = 0
+ERR_OK = OK
+ERR_UNKNOWN = 1
+ERR_INVALID_PARA = 3
+ERR_BAG_FULL = day_play.BAG_FULL
+
+# --------------------------------------------------------------------- chat R3
+
+CHAT_EVENT_CHANGE_SHOW = 11    # chat_consts.E_CHANGE_CUSTOM_SHOW
+CHAT_EVENT_CHANGE_EXTRA = 54   # chat_consts.E_CHANGE_CUSTOM_SHOW_EXTRA
+CHAT_ERR_INVALID_KEY = 800268  # ERR_CANT_UNLOCK_INVALID_KEY
+CHAT_ERR_INVALID_STUFF = 800270  # ERR_CANT_UNLOCK_INVALID_STUFF
+CHAT_ERR_NOT_UNLOCK = 800271   # ERR_CANT_USE_CUSTOM_NOT_UNLOCK
+HEAD_ICON_KEY = 'head_icon'
+HEAD_ICON_DEFAULT = 163  # chat_custom_service._get_custom_item_state default
+EXTRA_KEYS = ('custom_player_bg',)
+
+
+def _key_text(value):
+    if type(value) is bytes:
+        try:
+            value = value.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+    return value if type(value) is str else None
+
+
+def chat_key(value):
+    text = _key_text(value)
+    return text if text in CUSTOM_KEYS else None
+
+
+def chat_event(event, code):
+    return {'event': event, 'errcode': code, 'data': {}}
+
+
+def chat_equip(state, raw_key, custom_no, now):
+    """Apply chat_use_custom_show on a state mapping. Returns (errcode, gap)."""
+    key = chat_key(raw_key)
+    if key is None:
+        return CHAT_ERR_INVALID_KEY, 'chat_invalid_key'
+    if type(custom_no) is not int or custom_no < 0:
+        return CHAT_ERR_INVALID_STUFF, 'chat_invalid_custom_no'
+    chat = state.get('chat')
+    if type(chat) is not dict:
+        return ERR_UNKNOWN, 'missing_chat_root'
+    shown = chat.setdefault('custom_show', {})
+    if custom_no == 0:
+        shown.pop(key, None)
+        return OK, None
+    expiry = chat.get('custom_show_expire_ts')
+    expires = expiry.get(key) if isinstance(expiry, Mapping) else None
+    expire_ts = expires.get(custom_no) if isinstance(expires, Mapping) else None
+    unlocked = expire_ts == -1 or (type(expire_ts) is int and expire_ts > now)
+    if not unlocked and not (key == HEAD_ICON_KEY and custom_no == HEAD_ICON_DEFAULT):
+        return CHAT_ERR_NOT_UNLOCK, 'chat_not_unlocked'
+    shown[key] = custom_no
+    return OK, None
+
+
+def chat_extra(state, raw_key, payload):
+    """Apply chat_use_custom_show_extra. Only custom_player_bg.invisible_to_self exists."""
+    key = chat_key(raw_key)
+    if key is None:
+        return CHAT_ERR_INVALID_KEY, 'chat_invalid_key'
+    if key not in EXTRA_KEYS:
+        return CHAT_ERR_INVALID_STUFF, 'chat_extra_unsupported_key'
+    if not isinstance(payload, Mapping):
+        return CHAT_ERR_INVALID_STUFF, 'chat_extra_invalid_payload'
+    value = payload.get('invisible_to_self')
+    if type(value) is bool:
+        flag = value
+    elif type(value) is int and value in (0, 1):
+        flag = bool(value)
+    else:
+        return CHAT_ERR_INVALID_STUFF, 'chat_extra_invalid_payload'
+    chat = state.get('chat')
+    if type(chat) is not dict:
+        return ERR_UNKNOWN, 'missing_chat_root'
+    extra = chat.setdefault('custom_show_extra', {})
+    bg = extra.setdefault('custom_player_bg', {})
+    bg['invisible_to_self'] = flag
+    return OK, None
+
+
+# --------------------------------------------------------------------- rewards
+
+_ITEM_COLUMNS = frozenset(('fixed_stuff', 'random_stuff_list', 'extra_reward_list',
+                           'reward_level_limit', 'sub_reward_list'))
+_META_COLUMNS = frozenset(('id', 'source_no', 'skip', 'is_random', 'performance_type'))
+_MONEY_COLUMNS = frozenset(('gold', 'silver', 'exp'))
+_TOKEN_COLUMNS = frozenset(('token_type', 'token_id', 'gamescore'))
+_KNOWN_COLUMNS = _ITEM_COLUMNS | _META_COLUMNS | _MONEY_COLUMNS | _TOKEN_COLUMNS
+
+
+@dataclass(frozen=True)
+class Roll:
+    items: tuple = ()   # ((number, count), ...) raw ids; bound offsets stay untouched
+    gold: int = 0
+    silver: int = 0
+    exp: int = 0
+    gaps: tuple = ()
+
+
+def _amount(bounds, rng):
+    if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
+        raise day_play.Unsupported('reward_amount')
+    low, high = bounds
+    if type(low) is not int or type(high) is not int or low < 0 or high < low:
+        raise day_play.Unsupported('reward_amount')
+    return low if low == high else rng.randint(low, high)
+
+
+def _merge(parts):
+    items = {}
+    gold = silver = exp = 0
+    gaps = []
+    for part in parts:
+        for number, count in part.items:
+            items[number] = items.get(number, 0) + count
+        gold += part.gold
+        silver += part.silver
+        exp += part.exp
+        for gap in part.gaps:
+            if gap not in gaps:
+                gaps.append(gap)
+    return Roll(tuple(sorted(items.items())), gold, silver, exp, tuple(gaps))
+
+
+def roll_reward(tw, reward_id, level, rng=RANDOM, depth=0):
+    """Resolve one rewards row: item columns plus gold/silver/exp; tokens become gaps.
+
+    Mirrors day_play.roll for the item columns and refuses any unknown column so
+    a reward cannot silently drop a component.
+    """
+    if depth > 3:
+        raise day_play.Unsupported('reward_depth')
+    row = tw.rows.get('rewards', {}).get(reward_id)
+    if not isinstance(row, Mapping):
+        raise TableError('rewards', reward_id)
+    if set(row) - _KNOWN_COLUMNS:
+        raise day_play.Unsupported('reward_column')
+    items = {}
+
+    def add(number, count):
+        if type(number) is int and type(count) is int and number > 0 and count > 0:
+            items[number] = items.get(number, 0) + count
+
+    for entry in row.get('fixed_stuff', ()):
+        number, *amounts = entry
+        if len(amounts) == 1:
+            add(number, amounts[0])
+        elif len(amounts) == 2:
+            add(number, rng.randint(*amounts))
+        else:
+            raise day_play.Unsupported('fixed_stuff')
+    for pool in row.get('random_stuff_list', ()):
+        number, count, _weight = rng.choices(pool, weights=[entry[2] for entry in pool])[0]
+        add(number, count)
+    extras = row.get('extra_reward_list', ())
+    limits = row.get('reward_level_limit', ())
+    if len(extras) != len(limits):
+        raise day_play.Unsupported('reward_level_limit')
+    parts = []
+    for (low, high), ids in zip(limits, extras):
+        if low <= level <= high:
+            for extra in ids:
+                parts.append(roll_reward(tw, extra, level, rng, depth + 1))
+    for group in row.get('sub_reward_list', ()):
+        chosen = rng.choices(group, weights=[entry[1] for entry in group])[0][0]
+        if chosen:
+            parts.append(roll_reward(tw, chosen, level, rng, depth + 1))
+    gold = _amount(row['gold'], rng) if row.get('gold') else 0
+    silver = _amount(row['silver'], rng) if row.get('silver') else 0
+    exp = _amount(row['exp'], rng) if row.get('exp') else 0
+    gaps = []
+    if row.get('token_type') or row.get('token_id'):
+        gaps.append('reward_token_unavailable')
+    if row.get('gamescore'):
+        gaps.append('reward_gamescore_unavailable')
+    head = Roll(tuple(sorted(items.items())), gold, silver, exp, tuple(gaps))
+    return _merge((head, *parts))
+
+
+def _add_base(base, gold, silver):
+    if gold:
+        base['gold'] = base.get('gold', 0) + gold
+    if silver:
+        base['silver'] = base.get('silver', 0) + silver
+
+
+# ---------------------------------------------------------------- achievement
+
+ACHIEVEMENT_EVENT_REWARD = 2   # achievement_consts.E_GET_ACHIEVEMENT_REWARD
+ACHIEVEMENT_EVENT_SHOWING = 3  # achievement_consts.E_SET_SHOWING_ACHIEVEMENT
+ERR_REWARD_HAS_GET = 121774    # common/errcode.py ERR_REWARD_HAS_GET
+MAX_SHOWING = 3                # theme_tag_switch.MAX_NUM
+
+
+@dataclass(frozen=True)
+class AchClaim:
+    errcode: int
+    gaps: tuple = ()
+    items: tuple = ()
+    gold: int = 0
+    silver: int = 0
+    exp: int = 0
+    point: int = 0
+
+
+def achievement_event(event, code, data=None):
+    return {'event': event, 'errcode': code, 'data': {} if data is None else data}
+
+
+def plan_achievement_claim(state, tw, aid, level, rng=RANDOM):
+    """Check and roll achievement_get_reward; never mutates state."""
+    if type(aid) is not int or aid <= 0:
+        return AchClaim(ERR_INVALID_PARA, ('invalid_achievement_id',))
+    root = state.get('achievement')
+    if not isinstance(root, Mapping):
+        return AchClaim(ERR_UNKNOWN, ('missing_achievement_root',))
+    entries = root.get('achievements')
+    entry = entries.get(str(aid)) if isinstance(entries, Mapping) else None
+    if not isinstance(entry, Mapping) or not entry.get('finish'):
+        return AchClaim(ERR_INVALID_PARA, ('achievement_not_finished',))
+    if entry.get('reward'):
+        return AchClaim(ERR_REWARD_HAS_GET, ('achievement_reward_already',))
+    row = tw.rows.get('achievement', {}).get(aid)
+    if not isinstance(row, Mapping):
+        return AchClaim(ERR_INVALID_PARA, ('unknown_achievement',))
+    reward_id = row.get('reward_id')
+    if type(reward_id) is not int or reward_id <= 0:
+        return AchClaim(ERR_UNKNOWN, ('achievement_reward_missing',))
+    try:
+        roll = roll_reward(tw, reward_id, level, rng)
+    except day_play.Unsupported as exc:
+        return AchClaim(ERR_UNKNOWN, (f'achievement_reward_{exc}',))
+    except (TableError, KeyError):
+        return AchClaim(ERR_UNKNOWN, ('achievement_reward_table_missing',))
+    if roll.gaps and not (roll.items or roll.gold or roll.silver or roll.exp):
+        return AchClaim(ERR_UNKNOWN, tuple(roll.gaps))
+    point = row.get('reward_forever_point')
+    point = point if type(point) is int and point > 0 else 0
+    return AchClaim(OK, tuple(roll.gaps), roll.items, roll.gold, roll.silver,
+                    roll.exp, point)
+
+
+def apply_achievement_claim(state, tw, aid, claim, *, bound, cap):
+    """Grant the rolled reward on a live draft and mark the reward flag."""
+    if claim.items:
+        day_play.grant(state, tw, dict(claim.items), bound=bound)
+    base = state['base']
+    _add_base(base, claim.gold, claim.silver)
+    if claim.exp:
+        level_cap.grant_exp_capped(tw, base, claim.exp, cap)
+    root = state['achievement']
+    entries = root.setdefault('achievements', {})
+    entry = entries.setdefault(str(aid), {})
+    entry['reward'] = 1
+    if claim.point:
+        root['achieve_point'] = root.get('achieve_point', 0) + claim.point
+
+
+@dataclass(frozen=True)
+class ShowPlan:
+    errcode: int
+    gaps: tuple = ()
+    showing: tuple = ()
+
+
+def _aid_value(value):
+    if type(value) is int:
+        return value if value > 0 else None
+    if type(value) is bytes:
+        try:
+            value = value.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+    if type(value) is str and value.isdigit():
+        number = int(value)
+        return number if number > 0 else None
+    return None
+
+
+def _visible_flag(value):
+    if type(value) is bool:
+        return value
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    return None
+
+
+def show_plan(state, tw, args):
+    """Validate show_achievement args (1-arg {aid: visible} or (aid, visible))."""
+    if not isinstance(args, (tuple, list)) or len(args) not in (1, 2):
+        return ShowPlan(ERR_INVALID_PARA, ('invalid_show_args',))
+    updates = {}
+    if len(args) == 1:
+        payload = args[0]
+        if not isinstance(payload, Mapping) or len(payload) > 64:
+            return ShowPlan(ERR_INVALID_PARA, ('invalid_show_payload',))
+        for raw_aid, raw_visible in payload.items():
+            aid = _aid_value(raw_aid)
+            flag = _visible_flag(raw_visible)
+            if aid is None or flag is None:
+                return ShowPlan(ERR_INVALID_PARA, ('invalid_show_payload',))
+            updates[aid] = flag
+    else:
+        aid = _aid_value(args[0])
+        flag = _visible_flag(args[1])
+        if aid is None or flag is None:
+            return ShowPlan(ERR_INVALID_PARA, ('invalid_show_payload',))
+        updates[aid] = flag
+    root = state.get('achievement')
+    if not isinstance(root, Mapping):
+        return ShowPlan(ERR_UNKNOWN, ('missing_achievement_root',))
+    entries = root.get('achievements') or {}
+    table = tw.rows.get('achievement', {})
+    for aid in updates:
+        entry = entries.get(str(aid)) if isinstance(entries, Mapping) else None
+        if (aid not in table or not isinstance(entry, Mapping)
+                or not entry.get('finish')):
+            return ShowPlan(ERR_INVALID_PARA, ('achievement_not_finished',))
+    current = [aid for aid in (root.get('showing_achievements') or []) if type(aid) is int]
+    for aid, flag in updates.items():
+        if flag:
+            if aid not in current:
+                current.append(aid)
+        elif aid in current:
+            current.remove(aid)
+    if len(current) > MAX_SHOWING:
+        return ShowPlan(ERR_INVALID_PARA, ('too_many_showing',))
+    return ShowPlan(OK, (), tuple(current))
+
+
+def apply_show(state, showing):
+    state['achievement']['showing_achievements'] = list(showing)
+
+
+# ---------------------------------------------------------------------- book
+
+BOOK_TYPE = 8  # stuff_items type for books (subtypes 1/2/3)
+
+
+@dataclass(frozen=True)
+class BookRead:
+    ok: bool = False
+    gaps: tuple = ()
+    content: int = 0
+    items: tuple = ()
+    gold: int = 0
+    silver: int = 0
+    exp: int = 0
+    marked: bool = False
+
+
+def _book_rows(tw, content):
+    rows = tw.rows.get('stuff_items', {})
+    owned = []
+    reward_row = None
+    for number, row in rows.items():
+        if row.get('type') != BOOK_TYPE or row.get('book_content') != content:
+            continue
+        owned.append(number)
+        if reward_row is None or (row.get('first_rewards') is not None
+                                  and reward_row.get('first_rewards') is None):
+            reward_row = row
+    return owned, reward_row
+
+
+def plan_finish_read(state, tw, content, level, rng=RANDOM):
+    """Check rpc_finish_read_book and roll the book row first_rewards."""
+    if type(content) is not int or content <= 0:
+        return BookRead(False, ('invalid_argument',))
+    owned_numbers, row = _book_rows(tw, content)
+    if row is None:
+        return BookRead(False, ('unknown_book_content',))
+    got = state.get('book_stuffs_got')
+    if not isinstance(got, Mapping) or not any(got.get(number) for number in owned_numbers):
+        return BookRead(False, ('book_not_owned',))
+    read = state.get('book_read_got')
+    if isinstance(read, Mapping) and read.get(content):
+        return BookRead(False, ('book_already_read',))
+    reward_id = row.get('first_rewards')
+    if type(reward_id) is not int or reward_id <= 0:
+        return BookRead(True, (), content)
+    try:
+        roll = roll_reward(tw, reward_id, level, rng)
+    except day_play.Unsupported as exc:
+        return BookRead(False, (f'book_reward_{exc}',), content)
+    except (TableError, KeyError):
+        return BookRead(False, ('book_reward_table_missing',), content)
+    gaps = list(roll.gaps)
+    if not (roll.items or roll.gold or roll.silver or roll.exp):
+        gaps.append('book_first_reward_unavailable')
+        return BookRead(True, tuple(gaps), content)
+    return BookRead(True, tuple(gaps), content, roll.items, roll.gold, roll.silver,
+                    roll.exp, True)
+
+
+def apply_finish_read(state, tw, book, *, bound, cap):
+    if book.items:
+        day_play.grant(state, tw, dict(book.items), bound=bound)
+    base = state['base']
+    _add_base(base, book.gold, book.silver)
+    if book.exp:
+        level_cap.grant_exp_capped(tw, base, book.exp, cap)
+    state.setdefault('book_read_got', {})[book.content] = 1
+    if book.marked:
+        state.setdefault('book_reward_got', {})[book.content] = 1
+
+
+# --------------------------------------------------------------------- yayun
+
+# client/data/yayun_shop_item.py rows 1/51/64/76/88: item -> (shop_id, stuff_no, price, limit).
+JFX_ITEMS = {
+    1: (1, 301820, 100, None),
+    51: (4, 10301820, 95, 20),
+    64: (5, 10301820, 90, 20),
+    76: (6, 10301820, 85, 20),
+    88: (7, 10301820, 80, 20),
+}
+JFX_CURRENCY_NO = 2000  # yayun_shop_item.currency_no binds base.free_diamond
+# client/data/yayun_shop_class.py: shop_id -> class_id (shop 100 shares class 1).
+YAYUN_SHOP_CLASS = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9,
+                    10: 10, 11: 11, 12: 12, 100: 1}
+
+
+def yayun_level(tw, charm_score):
+    """yayun_consts level: bisect yayun_class_range[1].ranges from start_class."""
+    try:
+        row = tw.rows.get('yayun_class_range', {}).get(1)
+        ranges = tuple(row['ranges'])
+        start = row.get('start_class', 1)
+    except (AttributeError, KeyError, TypeError):
+        return 1
+    if type(charm_score) is not int:
+        charm_score = 0
+    return max(bisect_right(ranges, charm_score) - 1, 0) + start
+
+
+def show_refresh(state, now):
+    """Set yayun_achieve.show_ts once. Returns (changed, gap)."""
+    ya = state.get('yayun_achieve')
+    if not isinstance(ya, Mapping):
+        return False, 'missing_yayun_root'
+    if ya.get('show_ts'):
+        return False, None
+    ya['show_ts'] = now
+    return True, None
+
+
+def sort_groups(state, order):
+    """Save the yunjin badge group order into yayun_achieve.new_achievements."""
+    if not isinstance(order, (tuple, list)) or not order or len(order) > 128:
+        return ERR_INVALID_PARA, 'invalid_group_order'
+    groups = []
+    for raw in order:
+        text = _key_text(raw)
+        if text is None or not text.isdigit() or len(text) > 12 or text in groups:
+            return ERR_INVALID_PARA, 'invalid_group_order'
+        groups.append(text)
+    ya = state.get('yayun_achieve')
+    if not isinstance(ya, Mapping):
+        return ERR_UNKNOWN, 'missing_yayun_root'
+    old = ya.get('new_achievements')
+    replacement = {}
+    if isinstance(old, Mapping) and 'is_init' in old:
+        replacement['is_init'] = old['is_init']
+    replacement['is_group_init'] = 1
+    for index, group in enumerate(groups):
+        replacement[group] = {'index': index}
+    ya['new_achievements'] = replacement
+    return OK, None
+
+
+@dataclass(frozen=True)
+class JfxBuy:
+    ok: bool = False
+    gaps: tuple = ()
+    cost: int = 0
+    purchases: tuple = ()  # ((item_id, number, stuff_no), ...)
+
+
+def _int_key(value):
+    if type(value) is int:
+        return value
+    if type(value) is bytes:
+        try:
+            value = value.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+    if type(value) is str and value.isdigit():
+        return int(value)
+    return None
+
+
+def plan_jfx_buy(state, tw, payload):
+    """Validate yayun_bitch_buy_jinfangxiu {item_id: buy_num} before charging."""
+    if not isinstance(payload, Mapping) or not payload or len(payload) > 8:
+        return JfxBuy(False, ('invalid_argument',))
+    ya = state.get('yayun_achieve')
+    if not isinstance(ya, Mapping):
+        return JfxBuy(False, ('missing_yayun_root',))
+    level = yayun_level(tw, ya.get('charm_score', 0))
+    shop_data = state.get('yayun_shop_data')
+    if not isinstance(shop_data, Mapping):
+        shop_data = {}
+    purchases = []
+    cost = 0
+    seen = set()
+    for raw_item, raw_num in payload.items():
+        item_id = _int_key(raw_item)
+        if item_id is None or type(raw_num) is not int or not 0 < raw_num <= 999:
+            return JfxBuy(False, ('invalid_argument',))
+        if item_id in seen:
+            return JfxBuy(False, ('invalid_argument',))
+        seen.add(item_id)
+        config = JFX_ITEMS.get(item_id)
+        if config is None:
+            return JfxBuy(False, ('unknown_jfx_item',))
+        shop_id, stuff_no, price, limit = config
+        if YAYUN_SHOP_CLASS.get(shop_id, 99) > level:
+            return JfxBuy(False, ('jfx_shop_locked',))
+        if limit is not None:
+            entry = shop_data.get(item_id)
+            count = entry.get('count', 0) if isinstance(entry, Mapping) else 0
+            if type(count) is not int:
+                count = 0
+            if count + raw_num > limit:
+                return JfxBuy(False, ('jfx_limit_reached',))
+        cost += price * raw_num
+        purchases.append((item_id, raw_num, stuff_no))
+    base = state.get('base')
+    balance = base.get('free_diamond', 0) if isinstance(base, Mapping) else 0
+    if type(balance) is not int:
+        balance = 0
+    if balance < cost:
+        return JfxBuy(False, ('jfx_not_enough_currency',))
+    return JfxBuy(True, (), cost, tuple(purchases))
+
+
+def apply_jfx_buy(state, tw, plan, *, bound):
+    grants = {}
+    for _item_id, number, stuff_no in plan.purchases:
+        grants[stuff_no] = grants.get(stuff_no, 0) + number
+    if grants:
+        day_play.grant(state, tw, grants, bound=bound)
+    base = state['base']
+    base['free_diamond'] = base.get('free_diamond', 0) - plan.cost
+    shop_data = state.setdefault('yayun_shop_data', {})
+    for item_id, number, _stuff_no in plan.purchases:
+        entry = shop_data.get(item_id)
+        if not isinstance(entry, dict):
+            entry = {'count': 0}
+            shop_data[item_id] = entry
+        entry['count'] = entry.get('count', 0) + number
+
+
+REBACK_EVENT = '_yayun_reback_get_reward'
+REBACK_ERR_OK = 0
+REBACK_TIME_BEFORE = 122959
+REBACK_TIME_AFTER = 122960
+REBACK_TABLE_ERR = 122961
+REBACK_UNLOCK_ERR = 122957
+REBACK_REWARD_ERR = 122958
+REBACK_REWARDED_ERR = 122962
+# client/data/yayun_reback_theme_collect.py reward_stuff, theme_id -> items.
+REBACK_REWARDS = {
+    1: ((13105246, 1),),
+    2: ((10205900, 1),),
+    3: ((10366003, 20),),
+    4: ((508264, 1), (3391229, 1)),
+}
+
+
+@dataclass(frozen=True)
+class Reback:
+    code: int
+    theme: int = 0
+    data_index: int = 0
+    items: tuple = ()
+    gaps: tuple = ()
+
+
+def _parse_ts(parts):
+    if (not isinstance(parts, (tuple, list)) or len(parts) != 6
+            or any(type(part) is not int for part in parts)):
+        return None
+    try:
+        return int(datetime(*parts, tzinfo=day_play.TZ).timestamp())
+    except ValueError:
+        return None
+
+
+def plan_reback(state, tw, payload, now):
+    """Validate rpc_yayun_reback_event against yayun_reback_open_index row 1."""
+    if (not isinstance(payload, Mapping)
+            or _key_text(payload.get('event')) != REBACK_EVENT):
+        return Reback(REBACK_TABLE_ERR, gaps=('reback_invalid_payload',))
+    theme = payload.get('theme_id')
+    if type(theme) is not int:
+        return Reback(REBACK_TABLE_ERR, gaps=('reback_invalid_theme',))
+    rows = getattr(tw, 'rows', {})
+    open_row = rows.get('yayun_reback_open_index', {}).get(1)
+    if not isinstance(open_row, Mapping):
+        return Reback(REBACK_TABLE_ERR, theme, gaps=('reback_table_missing',))
+    data_index = open_row.get('data_index')
+    themes_row = rows.get('yayun_reback_index_themes', {}).get(data_index)
+    window = open_row.get('time')
+    if (type(data_index) is not int or not isinstance(themes_row, Mapping)
+            or not isinstance(window, (tuple, list)) or len(window) != 2):
+        return Reback(REBACK_TABLE_ERR, theme, gaps=('reback_table_missing',))
+    start, end = _parse_ts(window[0]), _parse_ts(window[1])
+    if start is None or end is None:
+        return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_table_missing',))
+    if now < start:
+        return Reback(REBACK_TIME_BEFORE, theme, data_index, gaps=('reback_before_window',))
+    if now >= end:
+        return Reback(REBACK_TIME_AFTER, theme, data_index, gaps=('reback_after_window',))
+    theme_list = themes_row.get('theme_list') or ()
+    if theme not in theme_list:
+        return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_unknown_theme',))
+    activity = state.get('activity_info')
+    info = activity.get('yayun_reback_info') if isinstance(activity, Mapping) else None
+    if isinstance(info, Mapping):
+        saved_index = info.get('data_index')
+        if type(saved_index) is int and saved_index != data_index:
+            return Reback(REBACK_TABLE_ERR, theme, data_index,
+                          gaps=('reback_data_index_mismatch',))
+        claimed = info.get('reward_theme') or ()
+        if theme in claimed:
+            return Reback(REBACK_REWARDED_ERR, theme, data_index,
+                          gaps=('reback_already_claimed',))
+    items = REBACK_REWARDS.get(theme)
+    if not items:
+        return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_reward_missing',))
+    # yayun_reback_view_collect maps view ids to stuff_ids, but ownership of
+    # equip views is not recoverable from the archive export; unlock is not checked.
+    return Reback(REBACK_ERR_OK, theme, data_index, tuple(items),
+                  ('yayun_reback_unlock_unverified',))
+
+
+def apply_reback(state, tw, plan, *, bound):
+    if plan.items:
+        day_play.grant(state, tw, dict(plan.items), bound=bound)
+    activity = state.setdefault('activity_info', {})
+    info = activity.get('yayun_reback_info')
+    if not isinstance(info, dict):
+        info = {}
+        activity['yayun_reback_info'] = info
+    info['data_index'] = plan.data_index
+    themes = [theme for theme in (info.get('reward_theme') or []) if type(theme) is int]
+    if plan.theme not in themes:
+        themes.append(plan.theme)
+    info['reward_theme'] = themes
+
+
+def reback_data(code, theme):
+    """yayun_service.reback_reward_back payload: reads data['err'] then data['event']."""
+    return {'err': code, 'event': REBACK_EVENT, 'theme_id': theme}
