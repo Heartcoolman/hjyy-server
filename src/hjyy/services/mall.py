@@ -35,7 +35,7 @@ SERVER_DRAFT_POLICY and gaps
 - bind_diamond_item (type 10) is not in the TW export; rpc_shop_buy refuses
   without granting.
 - Item numbers resolve through day_play.split_bound (bind_items and the
-  10_000_000 offset) and day_play.grant into normal_stuffs_data. Equipment
+  10_000_000 offset) and day_play.grant into the template’s bag. Equipment
   templates would use equipment.grant; no current mall row resolves to equips.
 - onsell_time / offsell_time / is_auto_sell / ladder_purchase_server_level are
   client list filters outside the P6-A contract and are not enforced here.

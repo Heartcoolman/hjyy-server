@@ -24,7 +24,8 @@ from hjyy.sync.p10_inventory import (
 from hjyy.sync.p10_shenbing import entries
 from . import consumables, day_play, equipment, mail, stacks, trade
 from .tables import TableError, positive
-from .task_items import BAG as TASK, _Items
+from .task_items import _Items
+from .item_routing import GRANT_BAGS, destination
 
 # common/errcode.py ERR_BANK_*, ERR_BAG_TOO_FULL, ERR_TEMP_BAG_WOULD_FULL.
 BANK_ITEM = BANK_ID = 112078
@@ -72,7 +73,7 @@ def _key(raw, code):
 
 def _owners(state, key):
     """Refuse ambiguous IDs including hidden and attached equipment."""
-    for bag in (*SOURCES, TASK, equipment.WORN, TEMP):
+    for bag in (*GRANT_BAGS, equipment.BAG, equipment.WORN, TEMP):
         if key in state.get(bag, {}):
             yield bag
     for _, stored in entries(state.get(TEMP, {})):
@@ -181,6 +182,9 @@ def bank(state, tw, name, page_id, *args):
         key = _key(args[0], BANK_ITEM)
         require(list(_owners(state, key)) == [page_id], BANK_ITEM)
         origin, raw = detail(page.pop(key))
+        if origin == NORMAL:
+            origin = destination(tw, raw['No'])
+            require(origin in state, BAG_FULL)
         _insert(tw, state[origin], key, origin, raw, storing=False)
     else:
         ids = args[0] if name == 'bank_store_all' else [args[0]]
@@ -212,6 +216,9 @@ def temporary(state, tw, name, *args):
         source, raw = detail(bag.pop(key))
         if fetch:
             try:
+                if source == NORMAL:
+                    source = destination(tw, raw['No'])
+                    require(source in state, BAG_FULL)
                 _insert(tw, state[source], key, source, raw, storing=False)
             except Refused as exc:
                 if exc.code == BAG_FULL:
@@ -336,8 +343,8 @@ def _destination(kind):
 def _overflow_item(state, tw, encoded, amount, now):
     """Fill real slots first. TempBag.add_by_no:65 never wraps into old slots."""
     kind = mail.item_kind(tw, encoded)
-    if kind == 'task':
-        # TaskStuff has task-specific uses and is not a bank detail item.
+    if kind == 'task' or kind in GRANT_BAGS and kind not in SOURCES:
+        # No bank detail schema for these tabs. Never spill into the ordinary bag.
         mail.grant_item(state, tw, encoded, amount)
         return 0
     source = _destination(kind)
@@ -460,7 +467,7 @@ class Overflow:
                     tw, self.owner, title='系统邮件', content='临时包裹已满，溢出道具已发到邮箱，请及时取回。',
                     reward={'stuffs': pack}, source='item_overflow', idempotency_key=key, now=self.now))
             self.records.extend(records)
-        for root in ('base', TEMP, *SOURCES, TASK, equipment.WORN):
+        for root in ('base', TEMP, *GRANT_BAGS, equipment.BAG, equipment.WORN):
             if root in draft:
                 if root == 'base':
                     state[root].clear()

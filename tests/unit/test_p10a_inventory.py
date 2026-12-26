@@ -51,7 +51,12 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
     give = support.TradeCase.give
     give_gear = support.TradeCase.give_gear
     state = support.TradeCase.state
-    count = support.TradeCase.count
+
+    def count(self, player, no, bind=0):
+        # These assertions distinguish the ordinary bag from the typed one.
+        return sum(item['wrap_count'] for _, item in entries(self.state(player)[NORMAL])
+                   if item['No'] == no and item.get('bind', 0) == bind)
+
     base = support.TradeCase.base
     query = support.TradeCase.query
     mails = support.TradeCase.mails

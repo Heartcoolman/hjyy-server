@@ -4,14 +4,16 @@ from copy import deepcopy
 from hjyy.sync import equipment
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from .tables import TableError, positive
-from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems, item_entries
+from hjyy.sync.p10_shenbing import entries as item_entries
+from .task_items import BAG, NORMAL_BAG, NormalItems, TaskItems
+from .item_routing import GRANT_BAGS, destination
 
 # common/consts/task_const.py:14–68,133. ERR_BAG_TOO_FULL (30) belongs to a
 # different error namespace. In finish_task_back 30 means unfinished poetry.
 OK, MISSING, LEVEL, TOP, SCHOOL, STATE = 0, 1, 2, 3, 4, 5
 NORMAL, SPECIAL, PRE, FINISHED, NPC, BAD_ITEMS = 8, 9, 13, 15, 18, 19
 HAND, SELLER, MISMATCH, SPACE, COLLECT, REWARD = 25, 34, 36, 41, 55, 119
-_BAGS = (NORMAL_BAG, BAG)
+_BAGS = GRANT_BAGS
 _MATERIALS = {'normal_stuffs_num': NORMAL, 'need_stuffs_num': SPECIAL, 'seller_stuff_num': SELLER}
 _WORLD = 'need_collection_stuff_num'
 
@@ -97,11 +99,12 @@ def _held(state, tw, targets):
             continue  # Only a validated world collection event can advance it.
         counts = result[key] = {}
         for no in goal:
-            catalog = _catalog(tw, no)
-            if catalog.bag not in validated:
-                catalog.load(tw).validate(state)
-                validated.add(catalog.bag)
-            entries = item_entries(state.get(catalog.bag, {}))
+            name = destination(tw, no)
+            if name not in validated:
+                if name in (NORMAL_BAG, BAG):
+                    _catalog(tw, no).load(tw).validate(state)
+                validated.add(name)
+            entries = item_entries(state.get(name, {}))
             counts[no] = sum(item['wrap_count'] for _, item in entries if item['No'] == no)
         if key == 'normal_stuffs_num':
             result['normal_stuffs_num_need'] = goal
@@ -187,7 +190,7 @@ def _consume(draft, tw, targets, submitted=None):
     if submitted is None:
         submitted = {}
         for no, amount in goal.items():
-            entries = item_entries(draft[_catalog(tw, no).bag])
+            entries = item_entries(draft.get(destination(tw, no), {}))
             for iid, item in sorted(entries, key=lambda pair: pair[1]['index']):
                 if item['No'] == no:
                     take = min(amount, item['wrap_count'])
@@ -203,8 +206,8 @@ def _consume(draft, tw, targets, submitted=None):
         no, count = value['No'], value['count']
         if count > goal.get(no, 0):
             return False
-        name = _catalog(tw, no).bag
-        bag = draft[name]
+        name = destination(tw, no)
+        bag = draft.get(name, {})
         item = bag.get(iid)
         if (not item or item['No'] != no or item['wrap_count'] < count
                 or any(iid in draft.get(k, {}) for k in (*_BAGS, equipment.BAG, equipment.WORN)
@@ -270,9 +273,12 @@ def settle(state, tw, tid):
     try:
         for key, items in (('reward_stuffs', NormalItems), ('reward_task_stuffs', TaskItems)):
             for no, count in _list(row, key).items():
-                if _catalog(tw, no) is not items or 'cycle_max_num' in tw.get(items.table, no):
+                # tasks[19053] awards 10320035, the bound form of 320035.
+                binding = tw.rows.get('bind_items', {}).get(no)
+                real = binding['related_real_stuff_id'] if binding else no
+                if _catalog(tw, real) is not items or 'cycle_max_num' in tw.get(items.table, real):
                     return REWARD
-                items.load(tw).grant(draft, no, count)
+                items.load(tw).grant(draft, real, count, bind=int(bool(binding)))
     except (FieldError, TableError):
         return REWARD
     state.update({k: draft[k] for k in _BAGS if k in draft})

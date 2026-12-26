@@ -7,6 +7,8 @@ from .engine import Properties
 from . import equipment, p10_shenbing, zongmen_draw
 from .schema import View
 
+BAG_METADATA = frozenset(('capacity', 'initialized', 'migrate_from_normal_stuffs', 'auto_recycle_stuffs'))
+
 
 def _bag_fields(bag):
     """Project a validated TW bag without altering the one-based SQLite records.
@@ -14,17 +16,15 @@ def _bag_fields(bag):
     Item.wrap_count reads 'wc' (container/item.py:63). Bag.count counts
     occupied slots, not units (container/bag.py:316,340,382,456).
     """
-    items = {}
+    items, metadata = {}, {}
     for key, value in bag.items():
-        if key in ('capacity', 'auto_recycle_stuffs'):
+        if key in BAG_METADATA:
+            metadata[key] = value.copy() if isinstance(value, dict) else value
             continue
         entry = value.copy()
         entry.update(ID=key, index=entry['index'] - 1, wc=entry.pop('wrap_count'))
         items[key] = entry
-    fields = dict(capacity=bag['capacity'], count=len(items))
-    if 'auto_recycle_stuffs' in bag:
-        fields['auto_recycle_stuffs'] = bag['auto_recycle_stuffs'].copy()
-    return fields | items
+    return dict(metadata, count=len(items)) | items
 
 
 def outfit_fields(fields):
@@ -69,6 +69,7 @@ def owner_fields(fields):
     if tasks and 'current_task_id' in tasks:
         result['tasks_data'] = dict(tasks, current_task_id=['', tasks['current_task_id']])
     for name in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data',
+                 'identity_stuffs_data', 'elite_chef_stuffs_data', 'mentor_stuffs_data',
                  'toy_stuffs_data', 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG):
         bag = fields.get(name)
         if bag and 'capacity' in bag:

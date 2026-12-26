@@ -59,6 +59,7 @@ _GROUPS = {
     'guild': ('other_avatar/guild.GuildProperty', 'avatar/guild.GuildProperty'),
     'piaomiaolu': ('avatar/piaomiaolu.PiaomiaoluProp',),
     'rank': ('avatar/rank.Rank',),
+    'career': ('avatar/career.CareerProp',),
     'identity': ('other_avatar/identity.IdentityProp', 'avatar/identity.IdentityProp'),
     'fuyuan_data': ('avatar/fuyuan.FuyuanProp',),
     'lunjian': ('other_avatar/lunjian.LunjianProp', 'avatar/lunjian.LunjianProp'),

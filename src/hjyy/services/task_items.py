@@ -5,16 +5,17 @@ from typing import ClassVar
 from uuid import uuid4
 
 from hjyy.sync.live import CATALOG, FieldError
+from hjyy.sync.snapshot import BAG_METADATA
 from .tables import TableError, positive
 
 BAG = 'task_stuffs_data'
 NORMAL_BAG = 'normal_stuffs_data'
+_NON_ITEMS = BAG_METADATA | {'count', 'has_sync_to_homeworld'}
 
 
 def item_entries(bag):
     """Skip named bag properties, including the owner-only recycle preferences."""
-    return ((key, value) for key, value in bag.items()
-            if key not in ('capacity', 'count', 'auto_recycle_stuffs'))
+    return ((key, value) for key, value in bag.items() if key not in _NON_ITEMS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,7 @@ class _Items:
         row = self.data.get(self.table, number)
         if (not isinstance(row, Mapping) or not positive(row.get('no')) or row['no'] != number
                 # common/container/item.py:47 Item.wrap_limit defaults to one.
-                or not positive(row.get('wraplimit', 1 if self.bag == NORMAL_BAG else None))
+                or not positive(row.get('wraplimit', 1 if self.table == 'stuff_items' else None))
                 or any(k in row and not positive(row[k])
                        for k in ('carry_max_num', 'cycle_max_num'))):
             raise TableError(self.table, number, reason='incomplete_item')
@@ -64,6 +65,11 @@ class _Items:
     def _rule(self):
         return CATALOG.children[self.bag]
 
+    def _entries(self, bag):
+        # Only typed tabs such as MentorStuffs declare migration flags.
+        fields = self._rule().children
+        return ((key, value) for key, value in item_entries(bag) if key not in fields)
+
     def validate(self, state):
         if not isinstance(state, Mapping):
             raise FieldError((self.bag,), 'invalid_bag')
@@ -74,7 +80,7 @@ class _Items:
         if (type(capacity) is not int or not self.slots <= capacity <= self.max_slots
                 or (capacity - self.slots) % 5 != 0):
             raise FieldError((self.bag, 'capacity'), 'invalid_capacity')
-        entries = dict(item_entries(bag))
+        entries = dict(self._entries(bag))
         if len(entries) > capacity:
             raise FieldError((self.bag,), 'invalid_bag')
         try:
@@ -112,7 +118,7 @@ class _Items:
         self.validate(state)
         original = state.get(self.bag, {})
         capacity = original.get('capacity', self.slots)
-        bag = {iid: item.copy() for iid, item in item_entries(original)}
+        bag = {iid: item.copy() for iid, item in self._entries(original)}
         existing = [item for item in bag.values() if item['No'] == number]
         if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
             raise FieldError((self.bag,), 'over_limit')
@@ -165,3 +171,14 @@ class NormalItems(_Items):
     bag = NORMAL_BAG
     table = 'stuff_items'
     config = 2
+
+    def grant(self, state, number, amount, *, bind=0):
+        # All generic TW callers (quests, drops, shops, GM and rewards) enter here.
+        from . import item_routing
+        if (type(state) is not dict or not positive(number) or not positive(amount)
+                or type(bind) is not int or bind not in (0, 1)):
+            raise FieldError((self.bag,), 'invalid_grant')
+        if number >= 10_000_000:
+            from .day_play import split_bound
+            number, bind = split_bound(number, self.data)
+        item_routing.grant(self, state, number, amount, bind)

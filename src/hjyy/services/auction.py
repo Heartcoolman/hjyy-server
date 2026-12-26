@@ -286,7 +286,7 @@ class Call:
             level = state['base']['level']
             if level < max(rules['open_level'], row['min_level_forsale']):
                 raise Refused(SALE_LEVEL)
-            bag = state.get(NORMAL_BAG, {})
+            bag = state.get(trade.destination(tw, stuff_no), {})
             item = bag.get(stuff_id)
             if not isinstance(item, dict) or item['No'] != stuff_no:
                 raise Refused(SELL_NO_STUFF)

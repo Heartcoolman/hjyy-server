@@ -372,7 +372,7 @@ class Requests(WorldCase):
             stacks = item_entries(a.properties['normal_stuffs_data'])
             bag = {item['No']: item['wc'] for _, item in stacks}
             if integrated:
-                state = pa.actor.properties.snapshot_root('normal_stuffs_data', View.STORE)
+                state = pa.actor.properties.snapshot_root('secret_book_stuffs_data', View.STORE)
                 self.assertTrue(any(item.get('bind') == 1 and item['No'] == 321043
                                     for _, item in item_entries(state)))
             for number, count, _ in world.tw.get('rewards', 2014)['fixed_stuff']:

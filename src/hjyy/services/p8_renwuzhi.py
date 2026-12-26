@@ -79,6 +79,7 @@ import random
 import time
 from datetime import datetime
 
+from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.sync.p8_xingzhen import (
     CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT,
@@ -189,6 +190,8 @@ def _in_window(row, now):
 
 
 def _work(state, roots):
+    if NORMAL_BAG in roots:
+        roots = set(roots).union(GRANT_BAGS)
     return {root: copy.deepcopy(state[root]) for root in roots if root in state}
 
 

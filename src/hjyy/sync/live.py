@@ -9,7 +9,7 @@ from . import adventure, battle, equipment, growth, guides, mobility, recovery, 
 from . import personal_plans, phone_cleanup
 from . import title as title_sync
 from . import gifts, trade, welfare, zongmen_draw
-from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
+from . import career, daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from . import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from . import p9p11
@@ -56,6 +56,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
+        # TW avatar/player_base.py:32–36, integer defaults, _flag_own (10).
+        'today_max_base_exp': Rule(int, PRIVATE | KEEP),
+        'today_max_server_exp': Rule(int, PRIVATE | KEEP),
+        'yingfu_exp': Rule(int, PRIVATE | KEEP),
         'dead_client_info': battle.DEAD_INFO,
         'max_xiuwei': Rule(int, PRIVATE | KEEP),
         'old_school': Rule(int, PRIVATE | KEEP),
@@ -217,7 +221,7 @@ def default_instance_data():
 
 # avatar/tasks.Task.cycle_number is persistent and visible only to the owner.
 # CycledTask uses the decimal loop id, other task instances use the 24-digit key.
-P4_MODULES = (daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
+P4_MODULES = (career, daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen)
 P6_MODULES = (trade, welfare, zongmen_draw)
 P6_ROOTS = {key: rule for module in P6_MODULES for key, rule in module.ROOTS.items()}
 P6_ROOTS.update(trade.OPTIONAL_ROOTS)
@@ -322,9 +326,9 @@ CATALOG = replace(LIVE, children={
     **phone_cleanup.ROOTS,
     **personal_plans.ROOTS,
     # avatar/__init__.py:469 and avatar/stuffs.py:766, DiamondStuffs(NormalStuffs).
-    'diamond_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'diamond_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/stuffs.py:720 ToyStuffs(NormalStuffs) and avatar/story_collect.py.
-    'toy_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'toy_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/secret_book.py (SecretBooks) and avatar/stuffs.py SecretBookStuffs.
     'secret_book': Rule(dict, PRIVATE | KEEP, keys=(str,), string_key=INSTANCE_ID,
                         children={
@@ -348,11 +352,11 @@ CATALOG = replace(LIVE, children={
                             'temp_refine_attr': Rule(list, PRIVATE | KEEP,
                                                      item=Rule(int, PRIVATE | KEEP)),
                         })),
-    'secret_book_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'secret_book_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     # avatar/__init__.py:503 and avatar/jingmai.py. The initial empty plans
     # must remain exactly empty_plans() (no status or lock-status default).
     'jingmai_data': JINGMAI_DATA,
-    'jingmai_stuffs_data': replace(LIVE.children['normal_stuffs_data'], keys=(str,)),
+    'jingmai_stuffs_data': daily.bound_bag(replace(LIVE.children['normal_stuffs_data'], keys=(str,))),
     'story_collect': Rule(dict, PRIVATE | KEEP, children={
         'toy_collected': Rule(dict, PRIVATE | KEEP, keys=(int,),
                               item=Rule(int, PRIVATE | KEEP)),

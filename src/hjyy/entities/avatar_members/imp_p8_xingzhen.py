@@ -45,6 +45,7 @@ from uuid import uuid4
 
 from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei
 from hjyy.services.movement import movement_delivery
+from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.p8_xingzhen import (
     CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT, ZIWEI_ROOT,
@@ -381,9 +382,12 @@ async def request(session, name, args):
         if getattr(world, 'normal_items', None) is None:
             _gap(world, session, name, 'normal_items_missing')
             return
+        roots = set(spec.roots)
+        if NORMAL_BAG in roots:
+            roots.update(children.keys() & set(GRANT_BAGS))
         before = {root: (props.snapshot_root(root, View.STORE)
                          if props.has_root(root) else None)
-                  for root in spec.roots}
+                  for root in roots}
         trial = {root: copy.deepcopy(value) for root, value in before.items()
                  if value is not None}
         now = int(time.time())
@@ -403,7 +407,7 @@ async def request(session, name, args):
         except ValueError:
             _gap(world, session, name, 'grant_failed')
             preview = _fallback(spec, name)
-        changed = any(trial.get(root) != before.get(root) for root in spec.roots)
+        changed = any(trial.get(root) != before.get(root) for root in roots)
         if not changed:
             async with movement_delivery(session):
                 await _send_replies(session, spec, name, preview[0], preview[1])

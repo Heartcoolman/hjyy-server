@@ -104,7 +104,7 @@ class Chamber(unittest.TestCase):
         self.reject(chamber.LACK, 'batch_buy', [line, other])
         self.state['base']['gold'] += 1
         # One free slot allows the first line only.
-        self.bag.grant(self.state, 341077, (self.bag.slots - 1) * self.bag.limits(341077)[0])
+        self.bag.grant(self.state, 301401, (self.bag.slots - 1) * self.bag.limits(301401)[0])
         self.reject(chamber.ADD_FAILED, 'batch_buy', [line, other])
         self.assertEqual(self.run_event('buy', 315000, 1, 800)[0], 0)
         self.reject(chamber.ADD_FAILED, 'buy', 316001, 1, 440)

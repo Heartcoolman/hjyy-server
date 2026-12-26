@@ -1173,13 +1173,16 @@ class Sale:
             _, gem = _gem(state, key, loose=True)
             require(_treasure(self.tw, gem), 150168)
             return state[DIAMONDS].pop(key)
-        item = state[NORMAL_BAG].get(key)
+        bag = state.get('elite_chef_stuffs_data', {})
+        if key not in bag:
+            bag = state[NORMAL_BAG]  # Historical 机巧灵羽.
+        item = bag.get(key)
         # SaleServiceBase.can_sell:151 tests membership in the shop item table.
         # The four 机巧灵羽 rows have no is_allserver_trade flag.
         require(item and item['wrap_count'] == 1 and bag_for(self.tw, item['No']) is None
                 and item['No'] in self.tw.rows['shenbing_shop_items'], 150126)
         require(len(tuple(_owners(state, key))) == 1, BAD_ID)
-        return state[NORMAL_BAG].pop(key)
+        return bag.pop(key)
 
     def post(self, db, owner, _saved):
         require(self.listing['seller'] == owner, 150127)

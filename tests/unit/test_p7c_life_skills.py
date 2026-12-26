@@ -593,11 +593,13 @@ class LifeWeapon(unittest.TestCase):
 class FreeCompose(unittest.TestCase):
     def test_id18_success_and_fail_outcomes(self):
         state = character()
-        put(state, 341011, 1, slot=1)
+        day_play.grant(state, TW, {341011: 1}, bound=True)
         err, out = life_skills.free_compose(state, TW, 18, {341011: 1}, rng=FakeRng(value=0.0))
         self.assertEqual((err, out), (0, {303001: 1}))
         self.assertEqual(count(state, 341011), 0)
-        self.assertEqual(count(state, 303001), 1)
+        self.assertFalse(list(item_entries(state['identity_stuffs_data'])))
+        self.assertEqual([(s['No'], s['wrap_count']) for _, s in item_entries(state['diamond_stuffs_data'])],
+                         [(303001, 1)])
         SCHEMA.validate(state)
         fail = character()
         put(fail, 341011, 1, slot=1)

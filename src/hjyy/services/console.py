@@ -297,12 +297,11 @@ class Console:
             elif name in STACK_COMMANDS:
                 stacks.relocate(data, world.normal_items, source, target, split=split, merge=name == 'merge')
             elif grant:
-                matches = [items for items in (world.normal_items, world.task_items)
-                           if number in world.tw.rows[items.table]]
-                if len(matches) != 1:
+                from .day_play import split_bound
+                real, bind = split_bound(number, world.tw)
+                if real not in world.tw.rows['stuff_items'] and real not in world.tw.rows['task_stuffs']:
                     raise TableError('items', number, reason='no_unique_template')
-                catalog = world.diamond_items if diamonds.is_diamond(world.tw, number) else matches[0]
-                catalog.grant(data, number, quantity)
+                world.normal_items.grant(data, real, quantity, bind=bind)
             elif name == 'add' and 'wardrobe' in data:
                 item, count = map(int, args)
                 world.tables.get('items', item)

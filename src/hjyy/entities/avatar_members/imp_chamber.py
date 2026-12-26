@@ -2,9 +2,9 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import chamber, diamonds, trades
+from hjyy.services import chamber, trades
 from hjyy.services.movement import movement_delivery
-from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -34,16 +34,7 @@ async def request(session, name, args):
                 state[chamber.BOOK] = draft[chamber.BOOK]
                 if trade:
                     state['base']['gold'] = draft['base']['gold']
-                    # Keep transient per-instance metadata on existing stacks.
-                    for root in (NORMAL_BAG, diamonds.BAG):
-                        old, new = state[root], draft[root]
-                        for key in old.keys() - new.keys():
-                            del old[key]
-                        for key, stack in item_entries(new):
-                            if key in old:
-                                old[key]['wrap_count'] = stack['wrap_count']
-                            else:
-                                old[key] = stack
+                    apply_stacks(state, draft)
                 return name.encode('ascii')
 
             if trade:

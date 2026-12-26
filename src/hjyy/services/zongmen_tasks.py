@@ -128,7 +128,7 @@ def parse_reward(tw, number):
 
 
 def grant(state, tw, number, normal_items):
-    """Resources and gongfa books go to the sect stock, items to the character's normal bag."""
+    """Resources and gongfa books go to the sect stock, items to the matching character bag."""
     parsed = parse_reward(tw, number)
     if parsed is None:
         raise Refused(None, 'unverified_reward')

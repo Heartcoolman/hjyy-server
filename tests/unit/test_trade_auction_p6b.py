@@ -29,6 +29,7 @@ from hjyy.protocol.prop_codec import decode_args, encode_args
 from hjyy.services import auction, day_play, equipment, trade
 from hjyy.services.runtime import World
 from hjyy.services.task_items import NormalItems
+from hjyy.services.item_routing import destination, GRANT_BAGS
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.storage import trade as store
@@ -54,7 +55,7 @@ CLOTH = 3302903     # auction: 元寶 1000, direct buy 4000, winner gets two rea
 SCHEMA = replace(LIVE, children={
     **LIVE.children,
     **{name: CATALOG.children[name]
-       for name in ('base', 'normal_stuffs_data', 'silver_bank_data', 'task_stuffs_data')},
+       for name in ('base', 'silver_bank_data', *GRANT_BAGS)},
     **sync.ROOTS, **sync.OPTIONAL_ROOTS})
 
 
@@ -210,9 +211,9 @@ class TradeCase(unittest.IsolatedAsyncioTestCase):
     async def give(self, player, no, count=1):
         """Put items in the bag and return the key of the stack."""
         await self.edit(player, lambda s: day_play.grant(s, self.tw, {no: count}, bound=True))
-        bag = self.state(player)['normal_stuffs_data']
         real, bind = day_play.split_bound(no, self.tw)
-        return next(key for key, item in bag.items() if key != 'capacity' and item['No'] == real
+        bag = self.state(player)[destination(self.tw, real)]
+        return next(key for key, item in bag.items() if isinstance(item, dict) and item.get('No') == real
                     and item.get('bind', 0) == bind)
 
     async def give_gear(self, player, no=GEAR):
@@ -260,8 +261,8 @@ class TradeCase(unittest.IsolatedAsyncioTestCase):
 
     def count(self, player, no, bind=0):
         return sum(item['wrap_count'] for key, item in
-                   self.state(player)['normal_stuffs_data'].items()
-                   if key != 'capacity' and item['No'] == no and item.get('bind', 0) == bind)
+                   self.state(player).get(destination(self.tw, no), {}).items()
+                   if isinstance(item, dict) and item.get('No') == no and item.get('bind', 0) == bind)
 
     def wire(self, player):
         return self.world.app.codec.wire(player.session.char.id).decode()
@@ -750,15 +751,15 @@ class Auctions(TradeCase):
                          [(store.REFUNDED,), (store.HELD,)])
         self.assertEqual(await self.query(
             "SELECT claimed FROM trade_parcels WHERE key LIKE 'auction-refund-%'"), [(1,)])
-        size, cap = self.normal_items.limits(STUFF)
+        size, cap = self.normal_items.limits(SHARD)
         self.assertIsNone(cap)
-        key = await self.give(winner, STUFF, size * self.normal_items.slots)
+        key = await self.give(winner, SHARD, size * self.tw.get('stuff_config', 23)['initial_num'])
         self.now = await self.end_of(lot)
         await asyncio.gather(auction.tick(self.world.app), auction.tick(self.world.app))
         self.assertEqual(self.base(seller)['black_coin'], 14490)
         self.assertEqual(self.count(winner, 3148026, 1), 0)
         self.assertEqual(len(await self.db.chat(store.parcels, winner.session.char.id)), 1)
-        await self.edit(winner, lambda s: s['normal_stuffs_data'].pop(key))
+        await self.edit(winner, lambda s: s['zhenfa_stuffs_data'].pop(key))
         for _ in range(2):
             await self.ok(winner, 'auction_sale_try_get_my_hold_auctions')
         self.assertEqual(self.count(winner, 3148026, 1), 1)

@@ -64,7 +64,7 @@ class Guild(guild_cases.GuildCase):
         equipment.initialize(data, self.tw)
         schema = replace(guild_cases.SCHEMA, children={
             **guild_cases.SCHEMA.children,
-            **{key: CATALOG.children[key] for key in (equipment.BAG, equipment.WORN, NORMAL_BAG)}})
+            **{key: CATALOG.children[key] for key in (equipment.BAG, equipment.WORN, NORMAL_BAG, 'identity_stuffs_data')}})
 
         def restore(state):
             guild_cases.sync.initialize(state, self.tw)
@@ -100,7 +100,9 @@ class Guild(guild_cases.GuildCase):
         return next(key for key, stack in self.bag(player) if stack['No'] == no)
 
     def bag(self, player):
-        return list(item_entries(player.actor.properties.snapshot_root(NORMAL_BAG, View.STORE)))
+        saved = player.actor.properties.snapshot(View.STORE)
+        return [pair for root in (NORMAL_BAG, 'identity_stuffs_data')
+                for pair in item_entries(saved.get(root, {}))]
 
     async def rpc(self, player, name, *args):
         messages = await request(player, name, *args)
@@ -151,7 +153,7 @@ class Guild(guild_cases.GuildCase):
         self.assertEqual(reward, {'stuffs': [[self.no, 3]]})
         before = owner.actor.properties.snapshot(View.STORE)
         svc.claim_bank_return(self.tw, before, row, reward)
-        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(before[NORMAL_BAG])), 5)
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(before['identity_stuffs_data'])), 5)
         self.assertEqual(len(await self.query('SELECT * FROM p12_bank_events')), 3)
 
     async def test_return_mail_rejects_full_bag_then_claims_once_after_relogin(self):
@@ -160,9 +162,10 @@ class Guild(guild_cases.GuildCase):
         slot, = (await self.view(self.leader))['bag']
         second = self.tw.get('guild_bank_type_stuffs', 1)['item_number'][1]
         size, _ = self.items.limits(second)
-        filler = await self.give(self.member, size * self.items.slots, second)
+        slots = self.tw.get('stuff_config', 27)['initial_num']
+        filler = await self.give(self.member, size * slots, second)
         before = self.bag(self.member)
-        self.assertEqual(len(before), self.items.slots)
+        self.assertEqual(len(before), slots)
         self.assertEqual((await self.rpc(self.leader, GIVE_BACK, slot, 1, 1))[0], 0)
         eid, = (await self.query('SELECT eid FROM character_emails'))[0]
         code, receipt, _ = await mail.claim_reward(self.world, self.member, mail.GUILD_EMAIL, eid)

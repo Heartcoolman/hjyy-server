@@ -128,7 +128,10 @@ class Checkpoints:
         if post_restore is not None:
             # Even a merged checkpoint can still share ephemeral subtrees with defaults.
             restored = deepcopy(restored)
-            post_restore(restored)
+            # A same-version repair can request the same CAS and validation
+            # as a schema migration. New characters still start at revision 0.
+            if post_restore(restored) is True and row is not None:
+                upgrading = True
         state = Properties(guid, schema, version, restored, revision=revision + int(upgrading),
                            entity_id=entity)
         if upgrading:

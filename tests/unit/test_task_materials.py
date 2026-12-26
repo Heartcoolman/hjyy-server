@@ -3,7 +3,7 @@ from collections import ChainMap
 from copy import deepcopy
 import unittest
 
-from hjyy.services import task_materials as materials
+from hjyy.services import diamonds, task_materials as materials
 from hjyy.services.chapter import DOING, INIT
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import BAG, NORMAL_BAG, NormalItems, TaskItems, item_entries
@@ -31,6 +31,13 @@ class TaskMaterialTests(unittest.TestCase):
         before = deepcopy(state)
         self.assertEqual(fn(state, self.tw, tid, *args, **kwargs), expected)
         self.assertEqual(state, before)
+
+    def test_bound_book_task_reward(self):
+        state = self.draft(19053, completed=(19052,))
+        self.assertEqual(materials.settle(state, self.tw, TID), 0)
+        (_, book), = item_entries(state['secret_book_stuffs_data'])
+        self.assertEqual((book['No'], book['wrap_count'], book['bind']), (320035, 1, 1))
+        self.assertFalse(list(item_entries(state[NORMAL_BAG])))
 
     def test_jiangnan_level_bands_progress_and_delivery(self):
         row = self.tw.get('tasks', 19080)
@@ -98,7 +105,7 @@ class TaskMaterialTests(unittest.TestCase):
     def test_selected_stacks_are_checked_individually(self):
         state = self.draft(10012, completed=(10011,))
         self.normal.grant(state, 303001, 4)
-        bag = state[NORMAL_BAG]
+        bag = state[diamonds.BAG]
         first, = dict(item_entries(bag))
         second = 'c' * 24
         bag[first]['wrap_count'] = 2
@@ -109,12 +116,12 @@ class TaskMaterialTests(unittest.TestCase):
         self.reject(19, materials.hand_in, state, payload, scene=5, npc_no=10022)
         payload[second] = dict(No=303001, count=2)
         self.assertEqual(materials.hand_in(state, self.tw, TID, payload, scene=5, npc_no=10022), 0)
-        self.assertEqual(state[NORMAL_BAG][first]['wrap_count'], 1)
-        self.assertNotIn(second, state[NORMAL_BAG])
+        self.assertEqual(state[diamonds.BAG][first]['wrap_count'], 1)
+        self.assertNotIn(second, state[diamonds.BAG])
 
     def test_seller_debug_tasks_require_current_inventory_then_auto_consume(self):
         for no, catalog, expected in (
-                (16006, self.normal, {303001: 2, 303007: 3}),
+                (16006, diamonds.DiamondItems.load(self.tw), {303001: 2, 303007: 3}),
                 (16007, self.quest, {400211: 2, 400212: 2}),
                 (16008, self.normal, {304001: 4, 304002: 3, 304003: 2})):
             with self.subTest(no=no):
@@ -191,14 +198,14 @@ class TaskMaterialTests(unittest.TestCase):
         state = self.draft(15252, school=1, completed=(15231,))
         self.reject(13, materials.settle, state)
         state = self.draft(15252, school=1, completed=(15230,))
-        size, _ = self.normal.limits(303001)
-        self.normal.grant(state, 303001, size * (self.normal.slots - 1))
+        size, _ = self.normal.limits(301401)
+        self.normal.grant(state, 301401, size * (self.normal.slots - 1))
         self.reject(119, materials.settle, state)
         del state[NORMAL_BAG][next(item_entries(state[NORMAL_BAG]))[0]]
         self.assertEqual(materials.settle(state, self.tw, TID), 0)
         self.normal.validate(state)
         granted = {s['No']: s['wrap_count'] for _, s in item_entries(state[NORMAL_BAG])
-                   if s['No'] != 303001}
+                   if s['No'] != 301401}
         self.assertEqual(granted, {315000: 30, 316001: 30})
         state = self.draft(15800, completed=(15782,))
         self.quest.grant(state, 400211, self.quest.limits(400211)[0] * self.quest.slots)

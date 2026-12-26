@@ -39,7 +39,8 @@ class Diamonds(unittest.TestCase):
     def test_restore_preserves_owner_instance_quantity_and_timestamp(self):
         del self.state[BAG]
         self.ordinary.grant(self.state, 315000, 6)
-        self.ordinary.grant(self.state, 303002, 4)
+        # Reproduce a checkpoint from before catalog routing.
+        self.state[NORMAL_BAG]['a' * 24] = dict(No=303002, wrap_count=4, index=2)
         key, = [k for k, v in item_entries(self.state[NORMAL_BAG]) if v['No'] == 303002]
         self.state[NORMAL_BAG][key]['stuff_add_ts'] = 1
         self.gems.initialize(self.state)
@@ -55,7 +56,7 @@ class Diamonds(unittest.TestCase):
         with self.assertRaises(FieldError):
             self.gems.validate_inventory(self.state)
         del self.state[NORMAL_BAG][key]
-        self.ordinary.grant(self.state, 303001, 3)
+        self.state[NORMAL_BAG]['b' * 24] = dict(No=303001, wrap_count=3, index=2)
         with self.assertRaises(FieldError):
             self.gems.validate_inventory(self.state)
 

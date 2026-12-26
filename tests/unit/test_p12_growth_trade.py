@@ -504,12 +504,12 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         await self.fill('market', buyer, seller, key, req)
         buyer = await self.relogin(buyer)
         self.assertEqual(self.stall(buyer, 'market_data')['pub_purchase'][req]['buy_sales'], [{'count': 1}])
-        size = self.tw.get('stuff_items', 301005)['wraplimit']
-        await self.give(buyer, 301005, self.normal_items.slots * size)
+        size = self.tw.get('stuff_items', 301705)['wraplimit']
+        await self.give(buyer, 301705, self.tw.get('stuff_config', 31)['initial_num'] * size)
         await self.purchase_call(buyer, 'market_get_pub_reward', req, code=trade.ERR_BAG_NORMAL_FULL)
         self.assertEqual(await self.query('SELECT claimed FROM p12_purchase_fill'), [(0,)])
-        iid = next(iter(dict(svc.item_entries(self.state(buyer)[svc.NORMAL_BAG]))))
-        await self.edit(buyer, lambda s: s[svc.NORMAL_BAG].pop(iid))
+        iid = next(iter(dict(svc.item_entries(self.state(buyer)['jingmai_stuffs_data']))))
+        await self.edit(buyer, lambda s: s['jingmai_stuffs_data'].pop(iid))
         await self.purchase_call(buyer, 'market_get_pub_reward', req)
         self.assertEqual(self.count(buyer, 301742), 1)
 

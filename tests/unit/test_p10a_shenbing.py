@@ -93,7 +93,7 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         await self.edit(player, add)
 
     def held(self, player, no, bind=None):
-        bag = self.state(player)[svc.bag_for(self.tw, no) or svc.NORMAL_BAG]
+        bag = self.state(player).get(support.destination(self.tw, no), {})
         return sum(item['wrap_count'] for _, item in entries(bag)
                    if item['No'] == no and (bind is None or item.get('bind', 0) == bind))
 

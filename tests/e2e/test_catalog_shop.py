@@ -28,7 +28,7 @@ class Limits(unittest.TestCase):
         self.assertEqual(state['base']['gold'], 0)
         state = {'base': dict(level=1, gold=goods['price'])}
         bag.initialize(state)
-        bag.grant(state, 341077, bag.slots * tw.get('stuff_items', 341077)['wraplimit'])
+        bag.grant(state, 301401, bag.slots * tw.get('stuff_items', 301401)['wraplimit'])
         before = deepcopy(state)
         self.assertEqual(shop.buy(state, bag, 1565, 1, now), shop.FULL)
         self.assertEqual(state, before)

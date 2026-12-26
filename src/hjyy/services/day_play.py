@@ -37,8 +37,8 @@ from zoneinfo import ZoneInfo
 
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
-from hjyy.services.task_items import NormalItems, item_entries
-from hjyy.sync.daily import DAY_PLAY, NORMAL_BAG
+from hjyy.services.task_items import NormalItems
+from hjyy.sync.daily import DAY_PLAY
 from hjyy.sync.live import FieldError
 
 TZ = ZoneInfo('Asia/Taipei')
@@ -130,37 +130,10 @@ def grant(data, tw, items, *, bound):
             raise Unsupported('bound_item_without_bind_field')
         wanted[real, bind] = wanted.get((real, bind), 0) + count
     catalog = NormalItems.load(tw)
-    original = data.get(NORMAL_BAG, {})
-    capacity = original.get('capacity', catalog.slots)
-    bag = {key: dict(value) for key, value in item_entries(original)}
-    used = {item['index'] for item in bag.values()}
+    trial = data.copy()
     for (number, bind), amount in sorted(wanted.items()):
-        size, cap = catalog.limits(number)
-        held = [item for item in bag.values() if item['No'] == number]
-        if cap is not None and sum(item['wrap_count'] for item in held) + amount > cap:
-            raise FieldError((NORMAL_BAG,), 'over_limit')
-        for stack in sorted(held, key=lambda item: item['index']):
-            if stack.get('bind', 0) == bind:
-                extra = max(0, min(size - stack['wrap_count'], amount))
-                stack['wrap_count'] += extra
-                amount -= extra
-        for index in range(1, capacity + 1):
-            if not amount:
-                break
-            if index not in used:
-                count = min(amount, size)
-                item = dict(No=number, wrap_count=count, index=index)
-                if bind:
-                    item['bind'] = 1
-                bag[uuid4().hex[:24]] = item
-                used.add(index)
-                amount -= count
-        if amount:
-            raise FieldError((NORMAL_BAG,), 'bag_full')
-    if 'capacity' in original:
-        bag['capacity'] = original['capacity']
-    catalog.validate({NORMAL_BAG: _without_bind(bag)})
-    data[NORMAL_BAG] = bag
+        catalog.grant(trial, number, amount, bind=bind)
+    data.update(trial)
 
 
 def _resets(tw, play_no, previous, today):
