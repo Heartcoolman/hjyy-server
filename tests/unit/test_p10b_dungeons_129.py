@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from itertools import count
 import random
+import sqlite3
 import time
 from types import SimpleNamespace
 import unittest
@@ -539,6 +540,8 @@ class RaidSockets(OfflineTest):
     asyncTearDown = coop.DungeonCoop.asyncTearDown
     stop_loop = coop.DungeonCoop._stop_dungeon_loop
     item_count = coop.DungeonCoop._count_item
+    _equip_bag_free = coop.DungeonCoop._equip_bag_free
+    _fill_equip_bag = coop.DungeonCoop._fill_equip_bag
 
     async def asyncSetUp(self):
         names = ('rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
@@ -881,6 +884,62 @@ class RaidSockets(OfflineTest):
             self.assertEqual(props.snapshot_root('base', View.STORE)['fuben_low'], 775)
             self.assertEqual(props.snapshot_root(shop.ROOT, View.STORE)[41]['count'], 1)
             self.assertEqual(self.item_count(self.players[0], 503064), 1)
+
+    async def test_personal_mail_failure_rolls_back_drop_counter_and_reuses_draw(self):
+        await self.group(1, 5)
+        inst = await self.enter(2040)
+        player = self.players[0]
+        await self._fill_equip_bag(player)
+        boss = await self.reach_boss(inst, 18017)
+        self.kill(boss)
+        key = f'dungeon:{inst.space_id.hex()}:{player.session.char.id.hex()}:drop_18017'
+        def mail_count(db):
+            return db.execute('SELECT count(*) FROM character_emails WHERE idempotency_key=?',
+                              (key,)).fetchone()[0]
+        def count():
+            return player.actor.properties.snapshot_root('drop_ascrip_data', View.STORE)[
+                'num_map'].get(18017, 0)
+        before = count()
+        with mock.patch.object(self.mgr, '_reward_payload',
+                               return_value={'stuffs': [[101170, 1]]}) as draw, \
+                mock.patch.object(dungeon, 'draw_team_items', return_value=[]):
+            with mock.patch('hjyy.services.piaomiaolu.post_mail',
+                            side_effect=sqlite3.OperationalError('test mail unavailable')):
+                with self.assertRaises(sqlite3.OperationalError):
+                    await self.mgr._settle_boss_death(inst, boss)
+            self.assertEqual(count(), before)
+            self.assertEqual(await self.server.db.chat(mail_count), 0)
+            self.assertNotIn(18017, inst.settled_bosses)
+            await asyncio.gather(*(self.mgr._settle_boss_death(inst, boss) for _ in range(3)))
+            draw.assert_called_once()
+        self.assertEqual(await self.server.db.chat(mail_count), 1)
+        self.assertEqual(count(), before + 1)
+        self.assertFalse(inst.payouts)
+        self.assertEqual(inst.killed_bosses, [18017])
+
+    async def test_failed_raid_roll_retry_holds_choices_and_cannot_pay_twice(self):
+        await self.group(2, 5)
+        inst = await self.enter(2040)
+        winner = self.players[0]
+        rs = await self.mgr.start_roll(inst, 18017, 302003, 1, self.ids)
+        rs.choices.update({self.ids[0]: ('n', 61), self.ids[1]: ('g', 90)})
+        before = self.item_count(winner, 302003)
+        grant = self.mgr._grant_with_mail
+        async def cancel_after_commit(*args, **kwargs):
+            await grant(*args, **kwargs)
+            raise asyncio.CancelledError
+        with mock.patch.object(self.mgr, '_grant_with_mail', cancel_after_commit):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.mgr._settle_roll(inst, rs)
+        self.assertFalse(rs.settled)
+        self.assertEqual(rs.choices[self.ids[0]], ('n', 61))
+        self.assertEqual(self.item_count(winner, 302003), before + 1)
+        with mock.patch.object(self.mgr, '_online_player', return_value=None), \
+                mock.patch.object(self.mgr, '_send_dungeon_mail') as post:
+            await self.mgr._settle_roll(inst, rs, timeout=True)
+            post.assert_not_called()
+        self.assertNotIn(rs.vote_id, inst.active_rolls)
+        self.assertEqual(self.item_count(winner, 302003), before + 1)
 
     async def test_delayed_vote_cannot_move_another_group_or_take_over_a_copy(self):
         leader = await self.group(2, 5)

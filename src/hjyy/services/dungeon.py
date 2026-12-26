@@ -25,8 +25,10 @@ Client/archive evidence (TW 63.1.1.79):
   use day_play's Taiwan clock and week boundary for the drop counters too.
 - task_service.py:1632-1651 distinguishes temporarily leaving (apply_quit_space)
   from simultaneously leaving the team (apply_exit_from_team_dungeon).
-- `fuben_emails[1]` (title, content {instance}{level}, sender, sender_npc, remind_day) via
-  `mail.mail_service.send_mail` for bag-full fallback and clear commemorative mail.
+- `fuben_emails[1]` (title, content {instance}{level}, sender, sender_npc,
+  remind_day). Queue a bag-full fallback or commemorative letter inside the
+  same SQLite commit as the counter and clear stamp. An offline roll winner
+  uses the idempotent mail facade, with no online properties to mutate.
 - `hexm/common/consts/vote.py`: VOTE_AGREE='a', VOTE_REJECT='r'; ROLL 'n' > 'g' > 'b'.
 - Client `imp_space.py` handlers (`rpc_enter_space_back`, `rpc_start_fuben_vote`,
   `rpc_notify_fuben_vote`, `rpc_end_fuben_vote`, `rpc_start_roll_stuff`,
@@ -44,6 +46,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
 import random
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -410,6 +413,7 @@ class RollSession:
     settled: bool = False
     timeout: int = int(ROLL_TIMEOUT)
     recipients: dict = field(default_factory=dict)
+    via_mail: bool = False
 
 
 @dataclass(slots=True)
@@ -454,6 +458,10 @@ class DungeonInstance:
     arrivals: set = field(default_factory=set)
     saved: dict = field(default_factory=dict)
     settling: set = field(default_factory=set)
+    # Keep the draw stable if a player transaction must be retried.
+    payouts: dict = field(default_factory=dict)
+    opening_rolls: dict = field(default_factory=dict)
+    pending_personal: dict = field(default_factory=dict)
     clear_pending: set = field(default_factory=set)
     clear_time: int = 0
     summons: dict = field(default_factory=dict)
@@ -648,10 +656,26 @@ class DungeonManager:
         return ERR_OK, players
 
     # -------------------------------------------------------- property helpers
-    async def _mutate_locked(self, player, operation, mutate):
+    async def _mutate_locked(self, player, operation, mutate, *, letters=None):
         """Commit property change under the caller's held `player.lock`."""
-        receipt = await self.world.change_locked(player, operation, mutate)
+        from .piaomiaolu import announce_mail, post_mail
+        if letters is None:
+            receipt = await self.world.change_locked(player, operation, mutate)
+        else:
+            def enqueue(db, entity, saved):
+                for letter in letters:
+                    if letter['character_id'] != entity.hex():
+                        raise mail.MailError('wrong dungeon mail owner')
+                    post_mail(db, letter)
+            receipt = await self.world.change_locked(player, operation, mutate, extra_commit=enqueue)
         await self.world.app.db.delivered(receipt)
+        if letters and getattr(player, 'mail_login_task', None) is not None:
+            try:
+                async with movement_delivery(player.session):
+                    for letter in letters:
+                        await announce_mail(self.world, player.session, letter)
+            except (ConnectionError, OSError, TimeoutError, MoveError):
+                pass  # Reloading the persistent inbox is sufficient.
         return receipt
 
     async def _edit_player(self, player, operation, mutate):
@@ -1393,9 +1417,14 @@ class DungeonManager:
             schools=schools, started_at=time.time(), timeout_at=now + timeout,
             timeout=math.ceil(timeout), recipients={pid: p.session.char.id for pid, p in players.items()},
         ) for number, count in items]
+        if boss_no in inst.payouts:
+            # A database interruption while publishing the offer must not
+            # create another set of vote IDs or reset the original timer.
+            rolls = inst.opening_rolls.setdefault(boss_no, rolls)
+            vote_pids = rolls[0].vote_pids
         if len(vote_pids) < 2:
             return rolls
-        inst.active_rolls.update({rs.vote_id: rs for rs in rolls})
+        inst.active_rolls.update({rs.vote_id: rs for rs in rolls if not rs.settled})
         for pid in vote_pids:
             p = self._online_player(inst, pid)
             if p is None:
@@ -1441,7 +1470,16 @@ class DungeonManager:
             winners[rs.vote_id] = resolve_roll_winner(rs.choices)
         if not winners:
             return
+        try:
+            await self._close_rolls(inst, winners, by_member, timeout)
+        finally:
+            # Preserve choices, including timeout abstentions. Only undelivered
+            # awards remain in active_rolls and can be retried by the timer.
+            for vid in winners:
+                if (rs := inst.active_rolls.get(vid)) is not None:
+                    rs.settled = False
 
+    async def _close_rolls(self, inst, winners, by_member, timeout):
         # Clear roll_votes and notify timeout if applicable (one player lock at a time).
         for pid, ids in by_member.items():
             p = self._online_player(inst, pid)
@@ -1469,12 +1507,25 @@ class DungeonManager:
             if winner_pid:
                 wp = self._online_player(inst, winner_pid)
                 reward = {'stuffs': [[rs.stuff_no, rs.count]]}
-                if wp is not None:
-                    await self._grant_with_mail(wp, inst, rs.boss_no, reward,
-                                                increment=False, tag=f'roll_{vid.hex()}')
-                elif winner_pid in rs.recipients:
-                    await self._send_dungeon_mail(None, inst, reward=reward,
-                                                  tag=f'roll_{vid.hex()}', character_id=rs.recipients[winner_pid])
+                tag = f'roll_{vid.hex()}'
+                if not rs.via_mail and wp is not None:
+                    result = await self._grant_with_mail(wp, inst, rs.boss_no, reward,
+                                                         increment=False, tag=tag)
+                    rs.via_mail = result is None
+                else:
+                    rs.via_mail = True
+                if rs.via_mail:
+                    owner = rs.recipients[winner_pid]
+                    # A cancelled delivery can leave the character checkpoint
+                    # committed just before the winner went offline.
+                    operation = f'dungeon:grant:{inst.space_id.hex()}:{tag}'
+                    paid = await self.world.app.db.chat(
+                        lambda db: db.execute('SELECT 1 FROM sync_results WHERE entity=? AND operation=?',
+                                              (owner, operation)).fetchone())
+                    if not paid:
+                        await self._send_dungeon_mail(None, inst, reward=reward, tag=tag,
+                                                      character_id=owner)
+        for vid in winners:
             inst.active_rolls.pop(vid, None)
 
         # Broadcast settlement result (imp_space.rpc_notify_vote_result expects flat list).
@@ -1557,6 +1608,8 @@ class DungeonManager:
                         twin.body.retired = True
                         inst.flow.quit_boss_battle(twin.template)
             await self._pay_boss(inst, actor, number)
+            inst.payouts.pop(number, None)
+            inst.opening_rolls.pop(number, None)
             inst.settled_bosses.add(number)
             inst.killed_bosses.append(number)
         finally:
@@ -1585,56 +1638,68 @@ class DungeonManager:
         team_rid = inst.boss_rewards_team[boss_idx] if boss_idx < len(inst.boss_rewards_team) else 0
         tw = self.world.tw
 
-        present = self._present_members(inst)
-        eligible, full_list = [], []
-        for pid in sorted(present, key=lambda k: inst.member_guids.get(k, 0)):
-            p = self._online_player(inst, pid)
-            if p is None:
-                continue
-            count = self._reward_count(p, self._counter_key(inst, number), inst.hard_level)
-            if count >= inst.reward_limit:
-                full_list.append((pid, p))
-            else:
-                eligible.append((pid, p))
+        if number not in inst.payouts:
+            # Freeze membership, limits and random drops before the first await.
+            # An exhausted counter from a partial delivery cannot move a teammate
+            # into (or out of) the roll pool on a retry.
+            personal, full = {}, []
+            for pid in sorted(self._present_members(inst), key=lambda k: inst.member_guids.get(k, 0)):
+                p = self._online_player(inst, pid)
+                if p is None:
+                    continue
+                count = self._reward_count(p, self._counter_key(inst, number), inst.hard_level)
+                if count >= inst.reward_limit:
+                    full.append(pid)
+                else:
+                    level = p.actor.properties.snapshot_root('base', View.OWNER)['level']
+                    personal[pid] = self._reward_payload(ind_rid, level)
+            items = []
+            if personal and team_rid and team_rid in tw.rows.get('rewards', {}):
+                items = [(no, cnt) for no, cnt in draw_team_items(tw, tw.get('rewards', team_rid), random)
+                         if self._is_rollable(no)]
+            inst.payouts[number] = personal, full, items
+        personal, full, items = inst.payouts[number]
+        for pid in full:
+            if (p := self._online_player(inst, pid)) is not None:
+                await self._send_rpc(p, 'rpc_instance_boss_reward_full', (number,))
+        for pid, reward in personal.items():
+            await self._pay_member(inst, pid, number, reward, f'drop_{number}', boss_idx)
 
-        # 1) Limit-exhausted members: rpc_instance_boss_reward_full(boss_no), no rewards.
-        for _, p in full_list:
-            await self._send_rpc(p, 'rpc_instance_boss_reward_full', (number,))
-
-        # 2) Personal reward (boss_bonus_individual) for eligible members.
-        for _, p in eligible:
-            level = p.actor.properties.snapshot_root('base', View.OWNER)['level']
-            personal = self._reward_payload(ind_rid, level)
-            await self._grant_with_mail(p, inst, number, personal, increment=True,
-                                        tag=f'drop_{number}', boss_index=boss_idx)
-
-        # 3) Team roll rewards (boss_bonus_team random_stuff_list).
-        team_items = []
-        if eligible and team_rid and team_rid in tw.rows.get('rewards', {}):
-            trow = tw.get('rewards', team_rid)
-            team_items = draw_team_items(tw, trow, random)
-            team_items = [(no, cnt) for no, cnt in team_items if self._is_rollable(no)]
-        if not team_items:
-            for _, p in eligible:
-                if team_rid:
+        if not items:
+            for pid in personal:
+                if team_rid and (p := self._online_player(inst, pid)) is not None:
                     await self._send_rpc(p, 'rpc_fuben_roll_empty', (number,))
             return
+        eligible = list(personal)
         if len(eligible) > 1:
-            rolls = await self._open_rolls(inst, number, team_items, [pid for pid, _ in eligible],
-                                           stuff_rid=team_rid)
+            rolls = await self._open_rolls(inst, number, items, eligible, stuff_rid=team_rid)
             if len(rolls[0].vote_pids) != 1:
                 return
-            eligible = [(pid, p) for pid, p in eligible if pid in rolls[0].vote_pids]
+            eligible = rolls[0].vote_pids
         if eligible:
-            _, p = eligible[0]
-            for index, (no, cnt) in enumerate(team_items):
-                await self._grant_with_mail(p, inst, number, {'stuffs': [[no, cnt]]},
-                                            increment=False, tag=f'team_{number}_{index}')
+            for index, (no, cnt) in enumerate(items):
+                await self._pay_member(inst, eligible[0], number, {'stuffs': [[no, cnt]]},
+                                       f'team_{number}_{index}', None)
+
+    async def _pay_member(self, inst, pid, number, reward, tag, index):
+        # A session may vanish between counter preflight and lock acquisition.
+        # Retry the same player operation while the room lives. Never send a
+        # free personal award without committing its counter.
+        key = pid, tag
+        player = self._online_player(inst, pid)
+        if player is not None:
+            result = await self._grant_with_mail(player, inst, number, reward,
+                                                 increment=index is not None, tag=tag,
+                                                 boss_index=index)
+            if result is not None:
+                inst.pending_personal.pop(key, None)
+                return
+        inst.pending_personal[key] = number, reward, index
 
     def _is_rollable(self, stuff_no):
         try:
             number, _ = day_play.split_bound(stuff_no, self.world.tw)
-            return mail.item_kind(self.world.tw, number) in ('equip', 'normal', 'diamond', 'task')
+            return bool(mail.item_kind(self.world.tw, number))
         except (mail.MailError, day_play.Unsupported):
             return False
 
@@ -1676,6 +1741,8 @@ class DungeonManager:
                                boss_index=None):
         """Atomically grant items, mark the period and credit self-reliant tokens."""
         now = int(time.time())
+        letters = []
+        owner = player.session.char.id
         def mutate(state):
             if increment:
                 key = self._counter_key(inst, boss_no)
@@ -1684,20 +1751,21 @@ class DungeonManager:
                 self._bump_num_map(state, key, inst.hard_level, now)
             if boss_index is not None:
                 p10_fuben_shop.credit_boss(state, self.world.tw, inst.spaceno, boss_index, now)
-            return self._award_items(state, reward)
+            result = self._award_items(state, reward)
+            if result == b'dungeon_mail':
+                letters.append(self._prepare_letter(inst, owner, tag, reward))
+            return result
 
-        result = b'dungeon_mail'
         async with player.lock:
             if (self.world.players.get(player.actor.guid) is player
                     and player.session.state == 'IN_GAME'):
                 kind = 'boss' if boss_index is not None else 'grant'
                 receipt = await self._mutate_locked(
-                    player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate)
-                result = receipt.result
+                    player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate, letters=letters)
                 await self._flush_reward_locked(player)
-        if result == b'dungeon_mail' and reward.get('stuffs'):
-            await self._send_dungeon_mail(player, inst, reward=reward, tag=tag)
-        return result == b'dungeon_reward'
+                return receipt.result == b'dungeon_reward'
+        # NONE is a vanished session, distinct from a committed full-bag mail.
+        return None
 
     async def _commit_clear(self, player, inst):
         """First and repeat clears both count once. Legacy 1 means already cleared."""
@@ -1709,6 +1777,7 @@ class DungeonManager:
                 return
             level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
             reward = self._reward_payload(inst.one_time_bonus, level)
+            owner, letters = player.session.char.id, []
             def mutate(state):
                 self._ensure_roots(state)
                 finished = state['instance_data']['finished_inst_no']
@@ -1717,14 +1786,16 @@ class DungeonManager:
                 play = tw.rows['play_index'].get(37)
                 if play and scene in play.get('instance_no', ()) and day_play.DAY_PLAY in state:
                     day_play.credit(state, tw, play['no'], now)
-                return self._award_items(state, reward) if first else b'dungeon_repeat'
-            receipt = await self._mutate_locked(player, f'dungeon:clear:{inst.space_id.hex()}', mutate)
+                result = self._award_items(state, reward) if first else b'dungeon_repeat'
+                if result == b'dungeon_mail':
+                    letters.append(self._prepare_letter(inst, owner, 'first_bonus', reward))
+                letters.append(self._prepare_letter(inst, owner, 'clear', None))
+                return result
+            await self._mutate_locked(player, f'dungeon:clear:{inst.space_id.hex()}', mutate,
+                                      letters=letters)
             inst.clear_pending.remove(pid)
             inst.rewarded_once.add(pid)
             await self._flush_reward_locked(player)
-        if receipt.result == b'dungeon_mail':
-            await self._send_dungeon_mail(player, inst, reward=reward, tag='first_bonus')
-        await self._send_dungeon_mail(player, inst, reward=None, tag='clear')
         await self._send_rpc(player, 'rpc_instance_get_email_reward', (scene,))
 
     async def on_flow_over(self, inst):
@@ -1798,28 +1869,27 @@ class DungeonManager:
             if player is not None:
                 await self._commit_clear(player, inst)
 
-    async def _send_dungeon_mail(self, player, inst, *, reward, tag, character_id=None):
+    def _letter(self, inst, character_id, tag, reward):
         tpl = self.world.tw.get('fuben_emails', 1)
         guide = self.world.tw.get('instance_guide', inst.spaceno)
-        if character_id is None:
-            character_id = player.session.char.id
         try:
             content = str(tpl['content']).format(
                 instance=guide.get('instance_name', ''), level=guide.get('level_limit', 0))
         except (KeyError, IndexError):
             content = str(tpl.get('content', ''))
-        try:
-            # Must go through mail.mail_service.send_mail (Wave 2B facade, patchable in tests).
-            await mail.mail_service.send_mail(
-                self.world.app, character_id,
-                etype=mail.SYS_EMAIL, title=tpl['title'], content=content,
-                sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
-                template_no=tpl.get('id', 1), reward=reward,
-                expire_days=tpl.get('remind_day', 30), source='dungeon',
-                idempotency_key=f'dungeon:{inst.space_id.hex()}:{character_id.hex()}:{tag}')
-        except Exception as exc:
-            if hasattr(self.world.app, 'gaps'):
-                self.world.app.gaps.error(exc)
+        return dict(etype=mail.SYS_EMAIL, title=tpl['title'], content=content,
+                    sender=tpl['sender'], sender_npc=tpl.get('sender_npc', 0),
+                    template_no=tpl.get('id', 1), reward=reward,
+                    expire_days=tpl.get('remind_day', 30), source='dungeon',
+                    idempotency_key=f'dungeon:{inst.space_id.hex()}:{character_id.hex()}:{tag}')
+
+    def _prepare_letter(self, inst, owner, tag, reward):
+        return mail.prepare_record(self.world.tw, owner, **self._letter(inst, owner, tag, reward))
+
+    async def _send_dungeon_mail(self, player, inst, *, reward, tag, character_id=None):
+        owner = character_id if character_id is not None else player.session.char.id
+        return await mail.mail_service.send_mail(
+            self.world.app, owner, **self._letter(inst, owner, tag, reward))
 
     async def _send_rpc(self, player, rpc_name, args):
         if (player.session.state != 'IN_GAME'
@@ -1875,7 +1945,13 @@ class DungeonManager:
                 if (not self.instances and not self.pending_votes
                         and not getattr(self.world, 'players', {})):
                     return
-                await self.tick(time.monotonic(), time.time())
+                try:
+                    await self.tick(time.monotonic(), time.time())
+                except sqlite3.OperationalError as exc:
+                    # A transient SQLite write failure must not permanently
+                    # stop all dungeon clocks or consume a pending drop.
+                    self.world.app.gaps.error(exc)
+                    await asyncio.sleep(1)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1928,6 +2004,9 @@ class DungeonManager:
                 continue
             if inst.members:
                 await self._update_roster(inst)
+            for (pid, tag), (number, reward, index) in list(inst.pending_personal.items()):
+                if self._online_player(inst, pid) is not None:
+                    await self._pay_member(inst, pid, number, reward, tag, index)
             if inst.clear_pending:
                 await self._finish_dungeon(inst)
             # Roll timeouts.
