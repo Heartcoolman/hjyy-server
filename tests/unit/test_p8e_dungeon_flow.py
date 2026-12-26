@@ -7,13 +7,14 @@ state and real RPC encoding; only movement/combat are driven by the test
 controlled monotonic clock).
 """
 import asyncio
+import json
 import time
 import unittest
 from types import SimpleNamespace
 
 from hjyy.protocol.prop_codec import decode
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import dungeon as dmod
+from hjyy.services import chapter, dungeon as dmod
 from hjyy.services.combat import Combat
 from hjyy.services.dungeon_flow import DungeonFlow
 from hjyy.sync.schema import View
@@ -57,12 +58,19 @@ class FlowPeer(coop.Peer):
     def _handle(self, method, msg):
         if method == 14:  # GATE_CLIENT['set_space_data']
             key = decode(msg.key)
-            value = decode(msg.value)
             if type(key) is bytes:
                 key = key.decode('utf-8', 'replace')
-            self.space_data[key] = value
+            if msg.HasField('value'):
+                value = decode(msg.value)
+                self.space_data[key] = value
+            else:
+                value = None
+                self.space_data.pop(key, None)
             self.space_history.append((key, value))
             return
+        if method == 10 and any(item.name.svalue == b'space_data' and not item.path
+                                for item in msg.props):
+            raise AssertionError('Root replacement calls _on_set_space_data(old)')
         before = len(self.inbox)
         super()._handle(method, msg)
         if len(self.inbox) > before:
@@ -84,6 +92,7 @@ class P8EDungeonFlowTest(OfflineTest):
         await raw.enter(pid)
         player = self.world.players[raw.entity.guid]
         self.assertIn('reverse_aggro_table', raw.properties)
+        self.assertEqual(raw.properties['space_data'], {})
         peer = FlowPeer(raw, raw.properties)
         self.open_peers.append(peer)
         async with player.lock:
@@ -219,6 +228,40 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(await peer.wait_rpc('bot_leader_enter'), ['stop'])
         active = getattr(self.world, '_hjyy_bot_leader_active', {})
         self.assertNotIn(player.session.entity.wire_id, active)
+
+    async def test_dungeon_panel_click_preserves_owned_tracking_and_routes_navigation(self):
+        peer, player, inst = await self.enter(2040)
+
+        def track(state):
+            chapter._start(state[chapter.TASKS], chapter.START)
+            return b'chapter'
+
+        await self.world.change(player.actor.guid, 'start_chapter', track)
+        props = player.actor.properties
+        before = props.snapshot_root(chapter.TASKS, View.OWNER)
+        current = before[chapter.CURRENT].encode()
+        rpc = 'rpc_change_current_task'
+        invalid = ('task', rpc, 'invalid_id')
+        for _ in range(5):
+            await peer.call(rpc, [current, b'dungeon'])
+        await peer.call('bot_leader_start')
+        op = await peer.wait_rpc('bot_leader_operation')
+        self.assertEqual(op[2]['pos'], self.nav_pos(2040, 29))
+        self.assertEqual(self.server.gaps.counts[invalid], 0)
+        self.assertEqual(props.snapshot_root(chapter.TASKS, View.OWNER), before)
+        self.assertEqual(inst.flow.quest, 1)
+        for pair in ([b'', b'dungeon'], [current, b'dungeon|2040|1']):
+            await peer.call(rpc, pair)
+        await peer.wait_for(lambda: self.server.gaps.counts[invalid] == 2)
+        self.assertEqual(props.snapshot_root(chapter.TASKS, View.OWNER), before)
+        other, _ = await self.new_peer(1)
+        await other.call(rpc, [b'', b'dungeon'])
+        await other.wait_for(lambda: self.server.gaps.counts[invalid] == 3)
+        log = (self.root / 'logs/protocol.jsonl').read_bytes()
+        self.assertNotIn(current, log)
+        events = [json.loads(line) for line in log.splitlines()]
+        self.assertEqual(sum(e.get('result') == 'dungeon' for e in events), 5)
+        self.assertEqual(sum(e.get('slots') == ['current', 'dungeon_panel'] for e in events), 5)
 
     async def test_bot_leader_refreshes_on_quest_stage_change(self):
         peer, player, inst = await self.enter(2040, level=50)
@@ -500,6 +543,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertIn(boss_b, inst.boss_actors)
         self.assertEqual(inst.boss_actors[boss_b].placement, 80)
         self.assertNotIn(key_a, peer.props.get('space_data', {}))
+        self.assertNotIn(key_a, peer.space_data)
         self.assertEqual(peer.space_data['space_events_19'], {'No': 204007, 'id': 19})
         self.assertEqual(peer.space_data['space_events_70'], 70)
 
@@ -726,6 +770,31 @@ class P8EDungeonFlowTest(OfflineTest):
             self.assertTrue(blocked, operation)
         await self._cancel_loop()
 
+    async def test_login_with_prior_boss_counter_only_updates_owner_child(self):
+        peer, player = await self.new_peer(0)
+        boss = self.world.tw.get('fuben_rewards', 2040)['boss_no'][0]
+
+        def record(state):
+            self.assertTrue(self.mgr.consume_boss(state, 2040, boss, time.time()))
+            return b'counter'
+
+        await self.world.change(player.actor.guid, 'boss_counter', record)
+        await peer.close()
+        self.open_peers.remove(peer)
+        await self.wait_empty()
+        raw = await self.client().__aenter__()
+        avatars = await raw.login(self.config.users[0])
+        await raw.enter(avatars[0]['id'])
+        rejoined = FlowPeer(raw, raw.properties)
+        self.open_peers.append(rejoined)
+        await rejoined.wait_for(lambda: 'fuben_times' in rejoined.props['space_data'])
+        self.assertEqual(rejoined.props['space_data']['fuben_times'][2040][boss], 1)
+        self.assertNotIn('fuben_info', rejoined.props['space_data'])
+        self.assertEqual(rejoined.space_history, [])
+        other, _ = await self.new_peer(1)
+        await other.wait_for(lambda: raw.entity.guid in other.nearby)
+        self.assertNotIn('space_data', other.nearby[raw.entity.guid])
+
     async def test_real_relogin_restores_flow_and_return_to_instance(self):
         peer, player, inst = await self.enter(2040, level=50)
         await self.press_trap(peer, player, inst, 50)
@@ -757,8 +826,10 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(rejoined.space_history, [])
         self.assertNotIn('quest_no', rejoined.space_data)
         self.assertNotIn('space_events_61', rejoined.space_data)
+        await rejoined.call('rpc_change_current_task', [b'', b'dungeon'])
         await rejoined.call('apply_back_to_fuben_space', inst.space_id)
         await rejoined.wait_rpc('on_teleport_in')
+        self.assertEqual(self.server.gaps.counts['task', 'rpc_change_current_task', 'invalid_id'], 0)
         await rejoined.confirm_arrival()
         await rejoined.wait_for(lambda: not new_player.pending, desc='rejoined arrival')
         self.assertIs(self.mgr.instance_for_player(new_player), inst)
@@ -800,8 +871,10 @@ class P8EDungeonFlowTest(OfflineTest):
         mark = len(peer.space_history)
         await peer.call('apply_quit_space')
         await peer.wait_for(
-            lambda: any(k == 'quest_no' and v == 0 for k, v in peer.space_history[mark:]),
+            lambda: ('quest_no', None) in peer.space_history[mark:],
             desc='clear space data on exit')
+        self.assertNotIn('quest_no', peer.space_data)
+        self.assertNotIn(('quest_no', 0), peer.space_history)
         await peer.wait_rpc('on_teleport_in')
         await peer.confirm_arrival()
         self.assertIn(2040, peer.props['space_data']['fuben_info'])
