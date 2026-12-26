@@ -53,6 +53,15 @@ class Frozen(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(member.ROUTES) - set(result), {missing, active})
         self.assertEqual(member.routes(installed={}), {})
 
+    def test_partial_diagnostics_cannot_remove_routes_and_alternate_forms_are_counted(self):
+        from scripts.verify_tw_rpc import registrations
+        partial = {calculate_rpc_index('rpc_estate_shop_refresh'): 'rpc_estate_shop_refresh'}
+        report = registrations(self.catalog, partial)
+        self.assertTrue(report['routes_unchanged'])
+        self.assertFalse(member.ROUTES.keys() & report['sampled_arity_differences'].keys())
+        self.assertEqual(report['inbound_missing'], [])
+        self.assertEqual(report['direction_mismatches'], [])
+
     def test_live_owner_takes_precedence_across_reloads(self):
         with TemporaryDirectory() as tmp:
             path = member_dir(Path(tmp))

@@ -79,9 +79,13 @@ def registrations(catalog, names):
             missing.append(name)
         elif 'C2S' not in row.directions:
             directions.append(name)
-        elif set(row.sampled_arities) != {(n, len(getattr(route, 'keywords', ()))) for n in route.arity}:
-            differences[name] = dict(registered=list(route.arity),
-                                     sampled=catalog.describe(name)['c2s_arities'])
+        else:
+            # A single method can have multiple wire forms (including
+            # positional-only and keyword variants) outside its primary arity.
+            shapes = route.signatures if name in members.by_name else {(n, 0) for n in route.arity}
+            if set(row.sampled_arities) != shapes:
+                differences[name] = dict(registered=sorted({n for n, _ in shapes}),
+                                         sampled=catalog.describe(name)['c2s_arities'])
     builtin = {name: catalog.get(name) for name in rpc_index._NAMES}
     labels = Counter('+'.join(entry.directions) for entry in builtin.values() if entry)
     return dict(inbound=len(inbound), avatar_members=len(members.by_name), routes_unchanged=True,

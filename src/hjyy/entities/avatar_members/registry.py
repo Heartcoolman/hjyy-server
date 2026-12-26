@@ -161,7 +161,10 @@ def _snapshot(modules, generation, diagnostics, catalog=None):
         from hjyy.services import p13_frozen_fallback as frozen
         active = {n for owner, group in modules.items() if owner != FROZEN_OWNER for n in group}
         declared = modules[FROZEN_OWNER]
-        permitted = dict(frozen.eligible(diagnostics or None, active=active, catalog=catalog))
+        # Diagnostic snapshots can be partial. They only detect collisions.
+        # The verified installation file and server-owned declarations decide
+        # which names may handle requests, including after a hot reload.
+        permitted = dict(frozen.eligible(active=active, catalog=catalog))
         fallback = {}
         for name, method in declared.items():
             if name in active:
