@@ -83,5 +83,6 @@ def catalog_extensions():
     """Only the full TW avatar uses these extensions, never the M0/M1 fixtures."""
     from . import p12_combat_dungeon, p12_festival, p12_growth_trade, p12_pvp_guild
     from . import b1_skills_wuxue, b1_equip_combat, b1_bag_daily
+    from . import b4_scenes_team_login
     return (p12_festival, p12_growth_trade, p12_combat_dungeon, p12_pvp_guild,
-            b1_skills_wuxue, b1_equip_combat, b1_bag_daily)
+            b1_skills_wuxue, b1_equip_combat, b1_bag_daily, b4_scenes_team_login)

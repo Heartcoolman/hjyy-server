@@ -48,7 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily
+from . import b1_bag_daily, b4_scenes_team_login
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -270,6 +270,7 @@ class Player:
     task: asyncio.Task | None = None
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
+    watched_movies: set[int] = field(default_factory=set, repr=False)
     b1_skill_runtime: dict = field(default_factory=dict, repr=False)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
@@ -961,6 +962,7 @@ class World:
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
                             await self.teams.tick_locked(player)
+                            await b4_scenes_team_login.project_locked(self, player)
                         await self.flush_owner(player)
                 await asyncio.sleep(self.app.config.tick_seconds)
         except (ConnectionError, TimeoutError):

@@ -20,7 +20,7 @@ class B4(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tw = TwData.load()
-        cls.catalog = type('Catalog', (SceneCatalog, svc.SceneLayers), {})(cls.tw)
+        cls.catalog = SceneCatalog(cls.tw)
 
     def test_all_scene_layers(self):
         layers = Counter()

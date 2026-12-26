@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import cache
 
+from hjyy.entities.avatar_members import ACCOUNT_CATALOG, ACCOUNT_ONLY
 from .rpc_index import lookup
 
 
@@ -40,7 +41,9 @@ def resolve(entity: str, state: str, index: int, *, members=None) -> str | None:
     members = members or _defaults()
     name = members.by_index.get(index)
     if name is not None:
-        if state != 'IN_GAME' or entity != 'PlayerAvatar':
+        if state == 'CHARACTER_SELECT' and entity == 'Account' and name in ACCOUNT_CATALOG:
+            return name
+        if state != 'IN_GAME' or entity != 'PlayerAvatar' or name in ACCOUNT_ONLY:
             raise ValueError(f'{name} not allowed for {entity} in {state}')
         return name
     name = lookup(index)

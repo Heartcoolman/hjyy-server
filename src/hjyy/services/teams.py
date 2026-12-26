@@ -7,6 +7,7 @@ from uuid import uuid4
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from hjyy.sync.teams import empty
+from .b4_scenes_team_login import Commands
 from .movement import movement_delivery
 from .team_contract import EVENT, OK, POSITIONS, Event
 
@@ -30,6 +31,8 @@ class Group:
     profiles: dict[bytes, dict] = field(default_factory=dict)
     applications: dict[bytes, tuple[float, dict]] = field(default_factory=dict)
 
+    commands: Commands = field(default_factory=Commands)
+
     def snapshot(self, viewer):
         result = empty()
         result.update(team_id=self.tid, leader_id=self.leader, capacity=len(self.slots),
@@ -50,6 +53,7 @@ class Group:
 class Connection:
     player: object
     queue: deque = field(default_factory=deque)
+    commands: deque = field(default_factory=deque)
     watch_positions: bool = False
     positions: dict | None = None
     profile_key: tuple | None = None
@@ -175,10 +179,12 @@ class Teams:
 
     def leave(self, team, pid, reason):
         info = team.profiles.pop(pid)
+        team.commands.marks.pop(pid, None)
         team.slots[team.slots.index(pid)] = b''
         del self.by_member[pid]
         self.clear_requests(pid)
         if connection := self.connections.get(pid):
+            connection.commands.clear()
             connection.watch_positions = False
             connection.positions = None
         data = dict(tid=team.tid, pid=pid)

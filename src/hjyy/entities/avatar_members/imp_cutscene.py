@@ -62,6 +62,8 @@ async def prologue(session, name, args):
                 or type(save) not in (int, bool) or save != 1):
             session.app.gaps.record('task', name, 'unmatched_cutscene_end', session=session)
             return
+        if not skip:
+            player.watched_movies.add(number)
         player.story_movie = None
         if movie.number == rules.END:
             await world.visits.leave_ship(player)
