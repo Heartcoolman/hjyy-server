@@ -1637,7 +1637,7 @@ def _pretending(world, room, member, now):
 async def _show_emotion(world, room, viewer, now):
     # other_avatar/emotion.py:20 is public. Never project emotion.unlock_emotions.
     from generated import common_pb2 as pb
-    from hjyy.sync.nested import child_writes
+    from hjyy.protocol.area_props import assignments
     from .visibility import frame
     player = viewer.player
     shown = getattr(viewer, 'seen_emotions', {})
@@ -1655,7 +1655,9 @@ async def _show_emotion(world, room, viewer, now):
         before = shown.get(actor.guid) is subscription
         if before != active:
             packet = pb.AoiProp(guid=actor.guid)
-            packet.props.extend(child_writes('emotion', {'fake_dead': before}, {'fake_dead': active}))
+            # The observer snapshot omits the private emotion root. Initialize
+            # its public projection before any child updates can target it.
+            packet.props.extend(assignments({'emotion': {'fake_dead': active}}))
             async with movement_delivery(player.session):
                 await player.session.conn.send(*frame('update_aoi_props', packet))
     viewer.seen_emotions = current
