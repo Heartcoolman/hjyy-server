@@ -88,6 +88,52 @@ class LateStory(unittest.TestCase):
                             (school, row['no']))
             self.assertNotIn(34001, done)
 
+    def test_transfer_rewinds_unfinished_school_path_without_paying_an_anchor_twice(self):
+        world = SimpleNamespace(tw=self.tw)
+        for old, new, root, taken, current, next_no in (
+                (1, 3, 23262, (23263,), 23264, 23265),
+                (3, 5, 23310, (23325, 23326), 23327, 23311),
+                (4, 10, 23310, (23316,), 23317, 14069),
+                (10, 1, 23310, (), 14069, 23321)):
+            with self.subTest(old=old, new=new):
+                state = self.state()
+                state['base'].update(school=new, gold=0)
+                prior, = self.rows[root]['pre_task']
+                state[tasks.DONE] = {no: True for no in (prior, root, *taken)}
+                old_id = chapter._start(state[tasks.TASKS], current)
+                tasks.change_school(state, self.tw, old, 0)
+                self.assertNotIn(old_id, state[tasks.TASKS])
+                self.assertEqual(state[tasks.DONE], {prior: True})
+                self.assertEqual(set(tasks._active(state[tasks.TASKS])), {root})
+                tasks.award(state, world, self.rows[root])
+                self.assertEqual(state['base']['gold'], 0)
+                self.retire(state, root)
+                self.assertEqual(set(tasks._active(state[tasks.TASKS])), {next_no})
+                self.assertEqual(set(state['base'][tasks.PAID_TASKS]), {root, *taken})
+
+    def test_transfer_retains_completed_path_and_only_abandons_school_ring(self):
+        from hjyy.services import cycled_tasks as rings
+        now = 1767254400
+        state = self.state()
+        state[rings.CYCLED] = {}
+        ring = rings.refresh_day(state, self.tw, now)
+        code, n = rings.start(state, self.tw, 1, ring['random_list'][0], now)
+        self.assertEqual(code, rings.OK)
+        chapter.start_cycle(state, '1', n)
+        neutral = chapter._start(state[tasks.TASKS], 23267)
+        state[tasks.DONE] = dict.fromkeys((23262, 23263, 23264), True)
+        state['base']['school'] = 3
+        tasks.change_school(state, self.tw, 1, now)
+        self.assertEqual(state['base'][tasks.HISTORY_SCHOOLS], {23263: 1, 23264: 1})
+        self.assertEqual(state[tasks.TASKS][tasks.CURRENT], neutral)
+        self.assertNotIn('1', state[tasks.TASKS])
+        self.assertEqual(state[rings.CYCLED]['1']['ring_task_no'], 0)
+        self.assertIn('9', state[rings.CYCLED])
+        tasks._validate_main(state, self.tw, set(state[tasks.DONE]), {23267: {}})
+        state['base'][tasks.HISTORY_SCHOOLS][23263] = 3
+        with self.assertRaises(FieldError):
+            tasks._validate_main(state, self.tw, set(state[tasks.DONE]), {23267: {}})
+
     def test_debate_must_match_current_question_and_exact_predecessor(self):
         row = self.rows[92123]
         self.assertEqual(tasks.index(self.tw)[1][92123], (92124, 92125))

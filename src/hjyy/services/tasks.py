@@ -25,6 +25,8 @@ CURRENT = 'current_task_id'
 # SERVER_DRAFT_POLICY: preserve the client's original (unshuffled) option
 # index server-side to reconstruct mutually exclusive endings on resume.
 CHOICES = 'p9_debate_choices'
+HISTORY_SCHOOLS = 'p9_story_schools'
+PAID_TASKS = 'p9_previous_awards'
 METADATA = frozenset((CURRENT, CHOICES, yiwen.REWARDS))
 POETRY, TOKEN = 'finish_answer_poetry', 'finish_task_token'
 ACCESS, PHOTO = 'finish_task_access_interface', 'finish_task_photo'
@@ -730,6 +732,82 @@ def after_finish(state, tw, number, chosen):
     return events
 
 
+def _school_anchor(tw, done, number):
+    """Follow the actual path backwards. 23327.pre_task skips 23326."""
+    def build():
+        parents = defaultdict(set)
+        for no, record in tw.rows['tasks'].items():
+            if record.get('task_type') == 1:
+                for child in record.get('post_task', ()):
+                    parents[child].add(no)
+        return parents
+    parents = story_engine._cached(tw, 'p9_story_parents', True, build)
+    retired = set()
+    row = tw.get('tasks', number)
+    while row.get('school_no'):
+        source = parents.get(row['no'], set()) & done
+        if not source:
+            source = set(row.get('pre_task', ())) & done
+        if len(source) != 1 or source & retired:
+            raise FieldError((TASKS,), 'unverified_school_branch')
+        previous, = source
+        row = tw.get('tasks', previous)
+        if row.get('task_type') != 1 or not story_engine.is_generic_main(tw, previous):
+            raise FieldError((TASKS,), 'unverified_school_anchor')
+        retired.add(previous)
+    return row['no'], retired
+
+
+def change_school(state, tw, previous, now):
+    """school_change_data[1].instruction[0]. Called in the transfer checkpoint.
+
+    Expire school-restricted rings and side objectives. Restart an active
+    restricted main quest at the last unrestricted task along its actual path.
+    SERVER_DRAFT_POLICY: keep historical school evidence for completed branches,
+    and a private ledger of retired rewards. No duplicated EXP, gold or items.
+    """
+    from . import cycled_tasks
+    base, bag, history = state['base'], state[TASKS], state[DONE]
+    if base['school'] == previous:
+        return
+    rows = tw.rows['tasks']
+    done = {n for n, flag in history.items() if flag is True}
+    schools = base.setdefault(HISTORY_SCHOOLS, {})
+    for n in done:
+        row = rows.get(n, {})
+        if row.get('task_type') == 1 and row.get('school_no'):
+            if schools.setdefault(n, previous) not in row['school_no']:
+                raise FieldError((DONE,), 'wrong_source_school')
+    anchor = None
+    for n, tid in _active(bag).items():
+        row = rows.get(n, {})
+        if not row.get('school_no'):
+            continue
+        kind = row.get('task_type')
+        if kind == 1:
+            if anchor:
+                raise FieldError((TASKS,), 'ambiguous_school_branch')
+            anchor, retired = _school_anchor(tw, done, n)
+            for old in retired:
+                history.pop(old)
+                schools.pop(old, None)
+                base.setdefault(PAID_TASKS, {})[old] = True
+                clear_debate(state, tw, old)
+            clear_debate(state, tw, n)
+        elif kind == 3 and tid == str(cycled_tasks.SCHOOL_LOOPS[previous]):
+            if not cycled_tasks.abandon_task(state, tid):
+                raise FieldError((TASKS,), 'cycle_conflict')
+        elif kind not in (2, 7):
+            continue
+        del bag[tid]
+        if bag.get(CURRENT) == tid:
+            del bag[CURRENT]
+    if cycled_tasks.CYCLED in state:
+        cycled_tasks.refresh_day(state, tw, now)
+    if anchor and _start(state, tw, anchor, track=CURRENT not in bag) is None:
+        raise FieldError((TASKS,), 'unavailable_school_anchor')
+
+
 def reward_row(tw, row):
     """Do not pay the same 51070 at task retirement and again at the Yiwen button."""
     reward = row.get('reward_table_no')
@@ -752,6 +830,8 @@ def reward_row(tw, row):
 def award(state, world, row):
     """Called inside the same detached edit as retirement and the next offer."""
     from . import day_play
+    if state['base'].get(PAID_TASKS, {}).get(row['no']):
+        return
     tw = world.tw
     payout = reward_row(tw, row)
     if payout.get('reward_table_no') == 219222 and row['no'] == 90122:
@@ -903,7 +983,8 @@ def _validate_main(data, tw, actual, active):
                     or not _ending(tw, row, data[TASKS].get(CHOICES))):
                 raise FieldError((TASKS,), 'invalid_offer')
         elif (_chapter_level(tw, row) > base['level'] or row.get('school_no')
-              and base['school'] not in row['school_no'] or row.get('pre_finish_task_list')
+              and base.get(HISTORY_SCHOOLS, {}).get(n, base['school']) not in row['school_no']
+              or row.get('pre_finish_task_list')
               and actual.isdisjoint(row['pre_finish_task_list'])):
             raise FieldError((DONE,), 'invalid_history')
         if row.get('ques_argue_no') and len(_choices(tw, row) & selected) > 1:
