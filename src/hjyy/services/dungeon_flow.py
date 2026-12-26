@@ -32,6 +32,7 @@ from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.protocol.prop_codec import encode
+from hjyy.sync.schema import View
 from .movement import MoveError, movement_delivery
 
 # Event `No` values (hexm/common/consts/space_event_consts.py).
@@ -1261,6 +1262,14 @@ def _log(session, **fields):
         pass
 
 
+def owner_times(world, player):
+    from .dungeon import fuben_times
+    props = getattr(player.actor, 'properties', None)
+    if props is None or not props.has_root('drop_ascrip_data'):
+        return {}
+    return fuben_times(world.tw, props.snapshot_root('drop_ascrip_data', View.STORE), time.time())
+
+
 async def _send_ops(world, player, ops):
     session = player.session
     conn = getattr(session, 'conn', None)
@@ -1278,6 +1287,8 @@ async def _send_ops(world, player, ops):
                 _log(session, event='send', rpc_name='set_space_data', key=key)
             elif kind == 'prop_root':
                 key, value = op[1], op[2]
+                if key == 'space_data' and 'fuben_times' not in value:
+                    value = dict(value, fuben_times=owner_times(world, player))
                 packet = pb.AoiProp(guid=player.actor.guid)
                 packet.props.extend(assignments({key: value}))
                 await conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())

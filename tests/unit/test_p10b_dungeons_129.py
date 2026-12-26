@@ -63,6 +63,48 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn([501064, 1], self.manager._reward_payload(3079, 119)['stuffs'])
         self.assertIn([10301641, 1], self.manager._reward_payload(65640, 129)['stuffs'])
 
+    def test_newbie_weekly_across_daily_reset_and_legacy_stamps(self):
+        monday = dungeon.weekly_reset_ts(time.time())
+        for scene in FIVE + TEN + (2040, 2041, 2050):
+            self.assertEqual(dungeon.period_kind(self.tw, scene), 1)
+        for scene, boss in ((2040, 18017), (2050, 18027), (2090, 19334), (2085, 28035)):
+            key = dungeon.counter_key(self.tw, scene, boss)
+            entry = {'num_map': {key: 1, -key: monday + 86400, 777: 1}}
+            state = {'base': {'level': 129}, 'drop_ascrip_data': entry}
+            self.assertTrue(self.manager.consume_boss(state, scene, boss, monday + 2 * 86400))
+            self.assertFalse(self.manager.consume_boss(state, scene, boss, monday + 7 * 86400 - 1))
+            display = dungeon.fuben_times(self.tw, entry, monday + 7 * 86400 - 1)
+            self.assertEqual(set(display), {scene})
+            self.assertEqual(display[scene][boss], 2)
+            self.assertEqual(display[scene]['fuben_times'], 0)
+            self.assertNotIn(777, display[scene])
+            self.assertEqual(dungeon.fuben_times(self.tw, entry, monday + 7 * 86400), {})
+            self.assertTrue(self.manager.consume_boss(state, scene, boss, monday + 7 * 86400))
+            self.assertEqual(entry['num_map'][key], 1)
+
+    def test_zongshi_only_shares_after_full_clear_with_eligible_scenes(self):
+        now = time.time()
+        for level, eligible in ((79, {2042}), (80, {2042, 2070}), (100, {2042, 2070, 2092})):
+            entry = {'num_map': {}}
+            state = {'base': {'level': level}, 'drop_ascrip_data': entry}
+            self.assertTrue(self.manager.consume_boss(state, 2042, 18501, now))
+            self.assertEqual(set(dungeon.fuben_times(self.tw, entry, now)), {2042})
+            self.assertTrue(self.manager.consume_boss(state, 2042, 18500, now))
+            visible = dungeon.fuben_times(self.tw, entry, now)
+            self.assertEqual(set(visible), eligible)
+            for scene in eligible:
+                bosses = self.tw.get('fuben_rewards', scene)['boss_no']
+                self.assertEqual(visible[scene]['fuben_times'], 1)
+                self.assertEqual(visible[scene]['zhuzhan_times'], dict.fromkeys(bosses, 0))
+                for boss in bosses:
+                    self.assertEqual(visible[scene][boss], 1)
+                    self.assertFalse(self.manager.consume_boss(state, scene, boss, now))
+            self.assertFalse(state['instance_data']['finished_inst_no'])
+        for scene in (2082, 2084):
+            for boss in self.tw.get('fuben_rewards', scene)['boss_no']:
+                self.assertTrue(self.manager.consume_boss(state, scene, boss, now))
+        self.assertEqual(set(dungeon.fuben_times(self.tw, entry, now)), eligible | {2082, 2084})
+
     def test_linked_half_hp_wolf_pack_is_local_and_only_summoned_once(self):
         for scene in (2081, 2082, 2084):
             inst = self.build(scene)
@@ -820,6 +862,10 @@ class RaidSockets(OfflineTest):
         await self.peers[-1].wait_rpc('rpc_roll_stuff_point', lambda a: a[0] == other.vote_id)
         rejoined = await self.rejoin(inst, 9)
         await rejoined.wait_rpc('rpc_start_roll_stuff', lambda a: a == [roll.vote_id])
+        for peer in (leader, rejoined):
+            times = peer.props['space_data']['fuben_times'][2084]
+            self.assertEqual((times[28014], times[28015], times['fuben_times']), (1, 0, 0))
+            self.assertNotIn(208401, times)
         self.assertFalse(rejoined.has_rpc('rpc_start_roll_stuff', lambda a: a == [other.vote_id]))
         offers = self.players[-1].actor.properties.snapshot_root('roll_votes', View.OWNER)
         self.assertEqual(offers[other.vote_id]['votes'][self.ids[-1]]['vote_type'], 'b')

@@ -4,7 +4,7 @@ Client/archive evidence (TW 63.1.1.79):
 - `scene_info[2040/2041/2050]`: space_type=1, team_min_num=1, is_confirm_needed=1,
   level_min=40/50/60, weekly_times=2/1/2, monster_level_min_max, entrance/orientation,
   out_space_no=5, duration=7200, boss_jinzhi_fuhuo=3 (no in-place revive during boss fight).
-- `instance_guide` (level_limit, member_limit=5, hard_level 0=daily 05:00 / 1=Mon 05:00,
+- `instance_guide` (level_limit, member_limit, hard_level,
   reward_finish_count_down 120s, reward_loop_lenth, instance_name) and `fuben_rewards`
   (boss_no, boss_bonus_individual, boss_bonus_team, one_time_bonus).
 - `fuben_confirm_data[1]` queren_zhuangtai_chixu_shijian=60 -> entry vote window.
@@ -21,7 +21,11 @@ Client/archive evidence (TW 63.1.1.79):
   premium or time-limited promotion inferred from ancillary reward metadata.
   fuben_rewards[2084].boss_jingpai_rate_mode references auction rows (139).
   No evidence that fuben_reward_rate_with_avatar_num alters ordinary rolls.
-- refresh_config[1].default_refresh_time=(5,0,0). SERVER_DRAFT_POLICY:
+- common/property_define/avatar/space.py FubenTimes:76,165,214,346-360:
+  scene_info.daily_times/weekly_times determine the period. Completion shares
+  counters across zongshi_type=1, hard_level in (2, 3), subject to level_min.
+  No formal Lv1-129 entry uses reward_times_reserve. No assist award inferred.
+  refresh_config[1].default_refresh_time=(5,0,0). SERVER_DRAFT_POLICY:
   use day_play's Taiwan clock and week boundary for the drop counters too.
 - task_service.py:1632-1651 distinguishes temporarily leaving (apply_quit_space)
   from simultaneously leaving the team (apply_exit_from_team_dungeon).
@@ -229,23 +233,60 @@ def weekly_reset_ts(now):
     return int((base - timedelta(days=base.weekday())).timestamp())
 
 
-def period_start(hard_level, now):
-    return daily_reset_ts(now) if hard_level == 0 else weekly_reset_ts(now)
+def period_kind(tw, scene):
+    return 0 if tw.get('scene_info', scene).get('daily_times') else 1
+
+
+def period_start(kind, now):
+    return daily_reset_ts(now) if kind == 0 else weekly_reset_ts(now)
 
 
 def period_limit(scene):
-    # hard_level==0 uses weekly_times as the daily allowance (2 on 2040/2050);
-    # hard_level==1 resets weekly with weekly_times (1 on 2041).
-    return scene.get('weekly_times') or 1
+    return scene.get('daily_times') or scene['weekly_times']
 
 
-def boss_reward_count(entry, boss_no, hard_level, now):
+def boss_reward_count(entry, boss_no, kind, now):
     """num_map[boss_no] = current period count; negative key stores period stamp."""
     key, stamp_key = int(boss_no), -abs(int(boss_no))
     num_map = entry.get('num_map') or {}
-    if num_map.get(stamp_key, 0) < period_start(hard_level, now):
+    if num_map.get(stamp_key, 0) < period_start(kind, now):
         return 0
     return num_map.get(key, 0)
+
+
+def counter_key(tw, scene, boss):
+    if scene in LEGACY_SPACENOS:
+        return boss
+    index = tw.get('fuben_rewards', scene)['boss_no'].index(boss)
+    return tw.get('instance_guide', scene)['all_boss_id'][index]
+
+
+def _counts(tw, entry, scene, now):
+    kind = period_kind(tw, scene)
+    return {boss: boss_reward_count(entry, counter_key(tw, scene, boss), kind, now)
+            for boss in tw.get('fuben_rewards', scene)['boss_no']}
+
+
+def fuben_times(tw, entry, now):
+    """Owner projection. Only client boss ids and counters, never storage keys."""
+    result = {}
+    if not entry.get('num_map'):
+        return result
+    for scene in sorted(SUPPORTED_SPACENOS):
+        counts = _counts(tw, entry, scene, now)
+        if not any(counts.values()):
+            continue
+        rewards = tw.get('fuben_rewards', scene)
+        counts['fuben_times'] = min(counts.values())
+        if assist := rewards.get('assist_times'):
+            counts['zhuzhan_times'] = {n: 0 for n, limit in zip(rewards['boss_no'], assist) if limit != -1}
+        result[scene] = counts
+    return result
+
+
+def _shared_zongshi(tw, scene):
+    guide = tw.get('instance_guide', scene)
+    return guide.get('zongshi_type') == 1 and guide.get('hard_level') in (2, 3)
 
 
 def draw_pool(tw, pools, rng):
@@ -709,9 +750,9 @@ class DungeonManager:
         if not isinstance(state.get('roll_votes'), dict):
             state['roll_votes'] = {}
 
-    def _bump_num_map(self, state, boss_no, hard_level, now):
+    def _bump_num_map(self, state, boss_no, kind, now):
         self._ensure_roots(state)
-        start = period_start(hard_level, now)
+        start = period_start(kind, now)
         num_map = state['drop_ascrip_data']['num_map']
         stamp_key = -abs(int(boss_no))
         if num_map.get(stamp_key, 0) < start:
@@ -719,6 +760,32 @@ class DungeonManager:
             num_map[stamp_key] = start
         num_map[int(boss_no)] = num_map.get(int(boss_no), 0) + 1
         state['drop_ascrip_data']['refresh_ts'] = daily_reset_ts(now)
+
+    def consume_boss(self, state, scene, boss, now):
+        """Apply FubenTimes.increase_boss_times inside the reward transaction."""
+        tw = self.world.tw
+        entry = state['drop_ascrip_data']
+        counts = _counts(tw, entry, scene, now)
+        if counts[boss] >= period_limit(tw.get('scene_info', scene)):
+            return False
+        self._bump_num_map(state, counter_key(tw, scene, boss), period_kind(tw, scene), now)
+        if not _shared_zongshi(tw, scene):
+            return True
+        complete = min(counts.values())
+        counts[boss] += 1
+        if min(counts.values()) == complete:
+            return True
+        for other in sorted(SUPPORTED_SPACENOS - {scene}):
+            if not _shared_zongshi(tw, other):
+                continue
+            info = tw.get('scene_info', other)
+            related = _counts(tw, entry, other, now)
+            if state['base']['level'] < info['level_min'] and not any(related.values()):
+                continue
+            for no, count in related.items():
+                if count < period_limit(info):
+                    self._bump_num_map(state, counter_key(tw, other, no), period_kind(tw, other), now)
+        return True
 
     # ------------------------------------------------------------ entry flow
     async def apply_enter(self, session, spaceno, spaceid, cntl_info):
@@ -1268,6 +1335,9 @@ class DungeonManager:
             inst = next((i for i in self.instances.values() if pid in i.departed and pid in i.members
                          and not i.destroyed and i.expires_at > time.time()), None)
         if inst is None or inst.destroyed:
+            if getattr(player, 'lock', None) is not None:
+                async with player.lock:
+                    await self.sync_times_locked(player, initial=True)
             return
         team = self._team_of_pid(pid)
         if (pid not in inst.members or team is None or team.tid != inst.team_id
@@ -1617,10 +1687,7 @@ class DungeonManager:
         await self.on_flow_over(inst)
 
     def _counter_key(self, inst, number):
-        if inst.spaceno in LEGACY_SPACENOS:
-            return number
-        guide = self.world.tw.get('instance_guide', inst.spaceno)
-        return guide['all_boss_id'][inst.boss_numbers.index(number)]
+        return counter_key(self.world.tw, inst.spaceno, number)
 
     async def _pay_boss(self, inst, actor, number):
         flow = getattr(inst, 'flow', None)
@@ -1647,7 +1714,7 @@ class DungeonManager:
                 p = self._online_player(inst, pid)
                 if p is None:
                     continue
-                count = self._reward_count(p, self._counter_key(inst, number), inst.hard_level)
+                count = self._reward_count(p, self._counter_key(inst, number), period_kind(tw, inst.spaceno))
                 if count >= inst.reward_limit:
                     full.append(pid)
                 else:
@@ -1715,9 +1782,9 @@ class DungeonManager:
                     day_play.roll(tw, extra, level, random, into=counts)
         return {'stuffs': as_reward_pairs(counts)}
 
-    def _reward_count(self, player, boss_no, hard_level, now=None):
+    def _reward_count(self, player, boss_no, kind, now=None):
         entry = player.actor.properties.snapshot_root('drop_ascrip_data', View.STORE)
-        return boss_reward_count(entry, boss_no, hard_level, time.time() if now is None else now)
+        return boss_reward_count(entry, boss_no, kind, time.time() if now is None else now)
 
     def _award_items(self, state, reward):
         """mail.apply_reward preflights *all* bags before publishing any stack."""
@@ -1737,6 +1804,19 @@ class DungeonManager:
         except (ConnectionError, OSError, TimeoutError, MoveError):
             pass
 
+    async def sync_times_locked(self, player, *, initial=False):
+        if not getattr(player.session, 'conn', None):
+            return
+        times = dungeon_flow.owner_times(self.world, player)
+        if initial and not times:
+            return
+        op = (('prop_root', 'space_data', {'fuben_times': times}) if initial
+              else ('prop_set', 'fuben_times', times))
+        try:
+            await dungeon_flow._send_ops(self.world, player, [op])
+        except (ConnectionError, OSError, TimeoutError, MoveError):
+            pass  # A new session reprojects the committed values.
+
     async def _grant_with_mail(self, player, inst, boss_no, reward, *, increment, tag,
                                boss_index=None):
         """Atomically grant items, mark the period and credit self-reliant tokens."""
@@ -1744,11 +1824,8 @@ class DungeonManager:
         letters = []
         owner = player.session.char.id
         def mutate(state):
-            if increment:
-                key = self._counter_key(inst, boss_no)
-                if boss_reward_count(state['drop_ascrip_data'], key, inst.hard_level, now) >= inst.reward_limit:
-                    return b'dungeon_exhausted'
-                self._bump_num_map(state, key, inst.hard_level, now)
+            if increment and not self.consume_boss(state, inst.spaceno, boss_no, now):
+                return b'dungeon_exhausted'
             if boss_index is not None:
                 p10_fuben_shop.credit_boss(state, self.world.tw, inst.spaceno, boss_index, now)
             result = self._award_items(state, reward)
@@ -1763,6 +1840,8 @@ class DungeonManager:
                 receipt = await self._mutate_locked(
                     player, f'dungeon:{kind}:{inst.space_id.hex()}:{tag}', mutate, letters=letters)
                 await self._flush_reward_locked(player)
+                if increment:
+                    await self.sync_times_locked(player)
                 return receipt.result == b'dungeon_reward'
         # NONE is a vanished session, distinct from a committed full-bag mail.
         return None
@@ -1921,7 +2000,8 @@ class DungeonManager:
                 counts = {}
                 if inst is not None:
                     for no in inst.boss_numbers:
-                        count = self._reward_count(target, self._counter_key(inst, no), inst.hard_level)
+                        count = self._reward_count(target, self._counter_key(inst, no),
+                                                   period_kind(world.tw, inst.spaceno))
                         if count:
                             counts[str(no)] = count
                 boss_reward[world.app.codec.text(target.session.char.id)] = counts
