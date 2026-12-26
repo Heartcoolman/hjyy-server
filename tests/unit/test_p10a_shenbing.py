@@ -40,7 +40,12 @@ STONE, BOOK, JADE, SEAL = 3168001, 3168002, 3168042, 3168043
 
 class ShenbingTests(unittest.IsolatedAsyncioTestCase):
     # Reuse only the database/session helpers, never inherit unrelated cases.
-    setUpClass = classmethod(support.TradeCase.setUpClass.__func__)
+    @classmethod
+    def setUpClass(cls):
+        support.TradeCase.setUpClass.__func__(cls)
+        cls.catalog = RpcCatalog.load(EXPORT)
+        cls.registry = Registry(catalog=cls.catalog).current
+
     asyncSetUp = support.TradeCase.asyncSetUp
     tearDown = support.TradeCase.tearDown
     player = support.TradeCase.player
@@ -89,7 +94,8 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         start = len(player.session.sent)
         args, kw = decode_args(encode_args(list(args), {}))
         if name in member.ROUTES:
-            method = member.ROUTES[name]
+            index = rpc_index.calculate_rpc_index(name)
+            method = self.registry.by_name[self.registry.by_index[index]]
             method.match_keywords(len(args), kw)
             await method.handler(player.session, name, args)
         elif name == 'sell':
@@ -137,17 +143,18 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         return result['ID']
 
     def test_registered_signatures_and_owner_permissions(self):
-        catalog = RpcCatalog.load(EXPORT)
-        registry = Registry(catalog=catalog).current
+        catalog, registry = self.catalog, self.registry
+        self.assertEqual(len(registry.by_index), len(registry.by_name))
         locked = set(json.loads((ROOT / 'data/rpc_names.json').read_text())['names'])
         self.assertFalse(set(member.ROUTES) - locked)
         self.assertFalse(set(member.ROUTES) & member._SHARED.keys())
         self.assertNotIn(DIAMONDS, sync.ROOTS)
         self.assertNotIn('shenbing_sale_sell', member.ROUTES)
         self.assertNotIn('rpc_shop_buy', member.ROUTES)
-        for key, method in member.ROUTES.items():
+        for key in (*member.ROUTES, *member._SHARED):
             index = rpc_index.calculate_rpc_index(key)
             self.assertEqual(registry.by_index[index], key)
+            method = registry.by_name[key]
             self.assertEqual(set(catalog.get(index).sampled_arities), method.signatures)
         with mock.patch.dict(tw_permissions._GROUPS, sync.PERMISSIONS_GROUPS):
             tw_permissions.verify_permissions(SCHEMA)
@@ -177,6 +184,38 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         peer = p.actor.properties.snapshot(View.OBSERVER)
         self.assertTrue({BAG, WORN, DIAMONDS, REPUTATION}.isdisjoint(peer))
 
+    async def test_sparse_p8_item_supplies_only_missing_defaults_then_refines_in_place(self):
+        p = await self.player(level=109)
+        gem = await self.gem(p, level=3)
+
+        def legacy(state):
+            bag = state[DIAMONDS]
+            bag.update(forge_history=[7], is_send_email_new_prop=1, cumulate_forge_times=5)
+            for key in ('diamond_skill', 'own_skills', 'enhance_level', 'enhance_progress', 'bind'):
+                del bag[gem][key]
+
+        await self.edit(p, legacy)
+        p = await self.relogin(p)
+        old = self.state(p)[DIAMONDS][gem]
+        self.assertEqual((old['bind'], old['enhance_level'], old['enhance_progress'],
+                          old['diamond_skill'], old['own_skills']), (0, 0, 0, 0, {}))
+        await self.stock(p, {WOOD: 1, SEAL: 1, SEAL + 1: 2, JADE: 37})
+        key = await self.build(p)
+        await self.call(p, ENHANCE, gem, JADE, 37)
+        await self.call(p, INLAY, key, 1, gem)
+        await self.call(p, 'rpc_equip_stuff', key)
+        self.assertEqual(await self.call(p, REFINE, SEAL, gem),
+                         {'refine_idx': 0, 'push_attrs': {'M_ATK_MAX': 48}})
+        self.assertEqual(await self.call(p, REFINE, SEAL + 1, gem),
+                         {'refine_idx': 0, 'push_attrs': {'M_ATK_MAX': -120, 'P_ATK_MAX': 120}})
+        self.assertEqual(await self.call(p, REFINE, SEAL + 1, gem),
+                         {'refine_idx': 0, 'push_attrs': {}})
+        state = self.state(await self.relogin(p))
+        jade = state[WORN]['dragon_diamonds'][gem]
+        self.assertEqual((jade['refine_info'], jade['enhance_progress'], jade['bind']), ([8], 37, 1))
+        self.assertEqual((state[DIAMONDS]['forge_history'], state[DIAMONDS]['is_send_email_new_prop'],
+                          state[DIAMONDS]['cumulate_forge_times']), ([7], 1, 5))
+
     async def test_sell_purchase_and_taxed_draw(self):
         seller = await self.player(level=109)
         buyer = await self.player(level=109, diamond=1000)
@@ -202,14 +241,34 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         before = self.state(buyer)
         self.assertIn(1060103, before['achievement']['finish_achievements'])
         self.assertEqual(before['achievement']['achievements']['1060103']['finish'], 1)
+        def fill(state):
+            for _ in range(30):
+                svc._instance(state, DIAMONDS, svc._diamond(self.tw, 1, 3, [4], 0, 0))
+
+        await self.edit(buyer, fill)
+        filled = self.state(buyer)[DIAMONDS]
+        self.assertEqual(len(dict(entries(filled))), filled['capacity'])
+        await self.call(buyer, SHOP, *args, code=150154)
+        self.assertEqual((await self.db.chat(store.listing, svc.SHOP, sale['ID']))['wc'], 1)
+        for player, side in [(seller, 'sell'), (buyer, 'buy')]:
+            self.assertFalse(await self.db.chat(store.history, player.session.char.id, svc.SHOP, side))
+        extra = sorted(filled.keys() - before[DIAMONDS].keys())
+        await self.call(buyer, 'rpc_dragon_diamond_sym', *extra[:2])
+        before = self.state(buyer)
         self.assertEqual(await self.call(buyer, SHOP, *args), {'sale_id': sale['ID']})
-        after = self.state(await self.relogin(buyer))
+        buyer = await self.relogin(buyer)
+        after = self.state(buyer)
         self.assertEqual(after['base']['diamond'], 0)
         keys = after[DIAMONDS].keys() - before[DIAMONDS].keys()
         self.assertEqual(len(keys), 1)
-        received = after[DIAMONDS][keys.pop()]
+        bought = keys.pop()
+        received = after[DIAMONDS][bought]
         self.assertEqual((received['No'], received['refine_info']), (3168012, [4]))
         self.assertEqual(received['ts_sale_lock'], self.now + 30 * 86400)
+        await self.call(buyer, 'sell', bought, 1, 1000, code=150126)
+        combined = (await self.call(buyer, 'rpc_dragon_diamond_sym', bought, extra[2]))['ID']
+        self.assertEqual(self.state(buyer)[DIAMONDS][combined]['ts_sale_lock'], received['ts_sale_lock'])
+        await self.call(buyer, 'sell', combined, 1, 1000, code=150126)
         for player, side, money in [(seller, 'sell', 920), (buyer, 'buy', 1000)]:
             h = await self.db.chat(store.history, player.session.char.id, svc.SHOP, side)
             self.assertEqual([r['money'] for r in h], [money])
@@ -291,6 +350,76 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         await self.call(p, 'rpc_shenbing_enhance_revert', key)
         self.assertEqual(self.held(p, DUST), 3)
 
+    async def test_bank_round_trip_retains_bound_refund_and_full_bag_rolls_back_both_stacks(self):
+        # Use the inventory suite's combined schema and real bank Registry entry.
+        from tests.unit.test_p10a_inventory import Inventory
+        self.load = Inventory.load.__get__(self)
+        self.dispatch = Inventory.dispatch.__get__(self)
+        p = await self.player(level=109)
+        await self.stock(p, {WOOD: 1, DUST: 1, STONE: 3, BOOK: 1})
+        await self.stock(p, {DUST: 2}, bind=1)
+        key = await self.build(p)
+        slot = next(iter(self.state(p)[BAG][key]['enhance_info']))
+        await self.call(p, 'rpc_shenbing_enhance', key, slot, 3)
+        gem = await self.forge(p)
+        await self.call(p, INLAY, key, 1, gem)
+        item = self.state(p)[BAG][key]
+        await Inventory.call(self, p, 'bank_store', 0, key)
+        revert = 'rpc_shenbing_enhance_revert'
+        await self.call(p, revert, key, code=150136)
+        await self.call(p, REMOVE, key, 1, code=150136)
+        p = await self.relogin(p)
+        await Inventory.call(self, p, 'bank_fetch', 0, key)
+        # One spare slot is enough for the bound stack only.
+        await self.edit(p, lambda s: s[BAG].update(capacity=2))
+        await self.call(p, revert, key, code=150145)
+        p = await self.relogin(p)
+        self.assertEqual(self.state(p)[BAG][key], item)
+        self.assertEqual(self.held(p, DUST), 0)
+        await self.call(p, 'rpc_equip_stuff', key)
+        await self.call(p, revert, key)
+        p = await self.relogin(p)
+        await self.call(p, revert, key)
+        self.assertEqual((self.held(p, DUST, 0), self.held(p, DUST, 1)), (1, 2))
+        self.assertEqual(self.state(p)[WORN]['dragon_diamonds'][gem], item['dragon_diamonds'][gem])
+        await self.call(p, 'rpc_take_off_shenbing', code=150135)
+
+    async def test_incomplete_legacy_enhancement_cannot_reset_or_invent_a_refund(self):
+        p = await self.player(level=109)
+        await self.stock(p, {WOOD: 1, DUST: 2}, bind=1)
+        key = await self.build(p)
+        slot = next(iter(self.state(p)[BAG][key]['enhance_info']))
+        await self.call(p, 'rpc_shenbing_enhance', key, slot, 1)
+        await self.edit(p, lambda s: s[BAG][key]['enhance_info'][slot].pop('spent_bound'))
+        p = await self.relogin(p)
+        await self.call(p, 'rpc_shenbing_enhance_revert', key, code=svc.SYS_D)
+        await self.call(p, 'rpc_shenbing_enhance', key, slot, 1, code=svc.SYS_D)
+        self.assertEqual(self.held(p, DUST, 1), 1)
+        self.assertEqual(self.held(p, DUST, 0), 0)
+
+    async def test_ambiguous_legacy_ids_in_bank_and_backpack_cannot_pay_or_sell(self):
+        from tests.unit.test_p10a_inventory import BANK, Inventory
+        self.load = Inventory.load.__get__(self)
+        p = await self.player(level=109)
+        await self.stock(p, {WOOD: 1, STONE: 3, BOOK: 1, JADE: 1})
+        gem = await self.gem(p, refine=4)
+
+        def duplicate(state):
+            page = state[BANK][0]
+            for bag in (BAG, DIAMONDS):
+                for key, item in entries(state[bag]):
+                    if item['No'] in (WOOD, STONE) or key == gem:
+                        page[key] = {'index': len(dict(entries(page))), bag: deepcopy(item)}
+
+        await self.edit(p, duplicate)
+        p = await self.relogin(p)
+        await self.call(p, BUILD, WOOD, 1, 0, code=svc.BAD_ID)
+        await self.call(p, FORGE, BOOK, STONE, code=svc.BAD_ID)
+        await self.call(p, ENHANCE, gem, JADE, 1, code=svc.BAD_ID)
+        await self.call(p, 'sell', gem, 1, 1000, code=svc.BAD_ID)
+        self.assertEqual(self.held(p, BOOK), 1)
+        self.assertEqual(len(dict(entries(self.state(p)[BANK][0]))), 3)
+
     async def test_equipment_socket_switch_take_off_and_attributes(self):
         p = await self.player(level=109)
         await self.stock(p, {WOOD: 2, STONE: 6, BOOK: 1, BOOK + 1: 1, JADE: 37, SEAL: 1})
@@ -370,6 +499,41 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(state[WORN]['dragon_diamonds_info']), {1, 2, 3})
         self.assertEqual(set(state[BAG][src]['dragon_diamonds_info']), {1})
         self.assertIn(gem, state[DIAMONDS])
+
+    async def test_inherit_opened_empty_slot_preserves_matching_gem_and_rolls_back_full_bag(self):
+        p = await self.player(level=129)
+        await self.stock(p, {WOOD: 2})
+        src, dst = await self.build(p), await self.build(p)
+        opened, inherit = 'rpc_shenbing_open_slot', 'rpc_shenbing_inherit_slots'
+        await self.call(p, opened, src, 2)
+        jade = await self.gem(p, kind=2, level=4, refine=44)
+        await self.call(p, INLAY, src, 2, jade)
+        await self.call(p, opened, src, 3)
+        await self.call(p, REMOVE, src, 2)
+        first = await self.gem(p)
+        await self.call(p, INLAY, dst, 1, first)
+        await self.call(p, 'rpc_equip_stuff', dst)
+        await self.call(p, inherit, src, dst)
+        await self.call(p, INLAY, dst, 2, jade)
+        spare = await self.gem(p)
+
+        def sparse(state):
+            bag = state[DIAMONDS]
+            bag['capacity'] = 1
+            bag[spare]['index'] = 2
+
+        await self.edit(p, sparse)
+        await self.call(p, inherit, src, dst, code=150154)
+        p = await self.relogin(p)
+        worn = self.state(p)[WORN]
+        self.assertEqual(set(worn['dragon_diamonds_info']), {1, 2, 3})
+        self.assertEqual(set(worn['dragon_diamonds']), {first, jade})
+        await self.edit(p, lambda s: s[DIAMONDS].update(capacity=2))
+        await self.call(p, inherit, src, dst)
+        state = self.state(await self.relogin(p))
+        self.assertEqual(set(state[WORN]['dragon_diamonds']), {first})
+        self.assertEqual(state[DIAMONDS][jade], dict(worn['dragon_diamonds'][jade], index=1))
+        self.assertEqual(state[DIAMONDS][spare]['index'], 2)
 
     async def gem(self, p, *, kind=1, level=1, refine=3, skill=0, bind=0):
         """Use a locked template/affix/skill for rare branch fixtures."""
@@ -488,6 +652,8 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         key = await self.forge(p)
         revision = p.actor.properties.revision
         self.assertEqual(await self.forge(p), key)
+        await self.call(p, FORGE, BOOK + 1, STONE, code=svc.BAD_INPUT)
+        await self.call(p, BUILD, WOOD, 1, 0, code=svc.BAD_INPUT)
         self.assertEqual(p.actor.properties.revision, revision)
         self.assertEqual(self.held(p, STONE), 3)
         p.session.frame_number += 1
@@ -508,6 +674,30 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await outstanding()), 1)
         await member.confirm_snapshot(p.session, actor, p.actor.properties.revision)
         self.assertEqual(await outstanding(), [])
+
+    async def test_decompose_lost_reply_replays_after_id_is_gone_without_refunding_twice(self):
+        p = await self.player(level=109)
+        gem, other = await self.gem(p, level=3, bind=1), await self.gem(p)
+        p.session.session_id, p.session.frame_number = 'decompose', 7
+        name = 'rpc_decompose_stuff'
+        with mock.patch.object(p.session, 'reply', side_effect=ConnectionError('interrupted')):
+            with self.assertRaises(ConnectionError):
+                await self.send(p, name, gem, 1, 0)
+        self.assertNotIn(gem, self.state(p)[DIAMONDS])
+        revision = p.actor.properties.revision
+        await self.call(p, name, other, 1, 0, code=svc.BAD_INPUT)
+        for _ in range(2):
+            self.assertEqual(await self.send(p, name, gem, 1, 0), [
+                ('rpc_stuff_operation_back', [4, 0, {'No': 3168012}]),
+                ('rpc_clear_equip_by_decompose_back', [0, {'stuffs': {JADE: 13}}])])
+        self.assertEqual(revision, p.actor.properties.revision)
+        self.assertFalse([r for r in await self.db.pending(p.session.char.id)
+                          if r.operation.startswith('p10a.')])
+        p.session.frame_number += 1
+        self.assertFalse(await member.try_shared(p.session, name, [gem, 1, 0]))
+        p = await self.relogin(p)
+        self.assertIn(other, self.state(p)[DIAMONDS])
+        self.assertEqual(self.held(p, JADE, bind=1), 13)
 
     async def test_concurrent_forge_last_book_and_stale_session(self):
         p = await self.player(level=109)

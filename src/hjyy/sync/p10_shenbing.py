@@ -90,6 +90,21 @@ PERMISSIONS_GROUPS = {
 }
 
 
+def restore_gem(item):
+    """stuffs.DragonDiamondStuff:1118 and stuff_base.StuffBase:14.
+
+    P8-F checkpoints can omit Property defaults. Never roll a missing affix
+    or turn a material in the same bag into a socketable item.
+    """
+    if item.get('refine_info'):
+        item.setdefault('bind', 0)
+        item.setdefault('diamond_skill', 0)
+        item.setdefault('enhance_level', 0)
+        item.setdefault('enhance_progress', 0)
+        item.setdefault('own_skills', {})
+    return item
+
+
 def restore(data):
     """Fill missing fields only. P8-F used 0 for an uninitialized bag."""
     p8_r3.restore(data)
@@ -102,6 +117,11 @@ def restore(data):
     data[BAG].setdefault('passive_skill_map', {})
     data[BAG].setdefault('initiative_skill', 0)
     data.setdefault(WORN, {})
+    for _, item in entries(data[DIAMONDS]):
+        restore_gem(item)
+    for artifact in (data[WORN], *(item for _, item in entries(data[BAG]))):
+        for gem in artifact.get('dragon_diamonds', {}).values():
+            restore_gem(gem)
     rep = data.setdefault(REPUTATION, {})
     rep.setdefault('score', 0)
     rep.setdefault('operating_score', 0)

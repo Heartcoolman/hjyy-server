@@ -12,8 +12,10 @@ The three common stuff operations remain registered in the equipment modules.
 The shop's dynamically composed seller calls have no locked C2S indices. Keep
 the local escrow operations callable by the server only. No HTTP calls.
 """
+from hashlib import sha256
 from uuid import uuid4
 
+from hjyy.protocol.prop_codec import encode_args
 from hjyy.services import p10_shenbing as svc, trade
 from hjyy.services.tables import TableError
 from hjyy.storage import trade as store
@@ -118,6 +120,9 @@ async def _handle_locked(session, player, name, args):
         session.app.gaps.record('shenbing', name, 'schema_not_integrated', session=session)
         return
     now, operation = trade.clock(), _operation(session)
+    # SERVER_DRAFT_POLICY: use the same frame + encoded arguments convention
+    # as the inventory receipts. A previous success for another item is unsafe.
+    fingerprint = sha256(encode_args(args).SerializeToString()).hexdigest()
     try:
         if name in _EVENTS or name in _SHARED:
             action = _EVENTS[name][1] if name in _EVENTS else _SHARED[name][0]
@@ -133,14 +138,20 @@ async def _handle_locked(session, player, name, args):
 
         def apply(state):
             try:
-                return store.pack([name, mutate(state)]).encode()
+                return store.pack([name, fingerprint, mutate(state)]).encode()
             except TableError as exc:
                 session.app.gaps.record('shenbing', name, str(exc), session=session)
                 raise svc.Refused(svc.SYS_D) from None
 
         receipt = await world.change_locked(player, operation, apply, extra_commit=extra)
-        original, data = store.unpack(receipt.result.decode())
-        svc.require(original == name, svc.BAD_INPUT)
+        result = store.unpack(receipt.result.decode())
+        # Unverifiable older two-field receipts are cleared by confirm_snapshot.
+        svc.require(len(result) == 3 and result[:2] == [name, fingerprint], svc.BAD_INPUT)
+        data = result[2]
+        if name in _SHARED and getattr(session, 'frame_number', 0) > 0:
+            # A retry can arrive after decompose removed the very ID used for
+            # routing. Remember one frame only, before attempting delivery.
+            session._shenbing_shared_operation = operation
     except svc.Refused as exc:
         data = exc.data
         if name == _BUY:
@@ -194,7 +205,9 @@ async def try_shared(session, name, args):
         if worn:
             keys.add(worn['ID'])
             keys.update(worn['dragon_diamonds'])
-        if not any(trade.text_id(raw) in keys for raw in ids):
+        retry = (getattr(session, 'frame_number', 0) > 0 and
+                 getattr(session, '_shenbing_shared_operation', None) == _operation(session))
+        if not retry and not any(trade.text_id(raw) in keys for raw in ids):
             return False
         await _handle_locked(session, player, name, args)
         return True
@@ -214,10 +227,13 @@ async def _preview(session, name, args):
         if (not doc.has_root(BAG) or not doc.has_root(WORN) or type(previous) is not int
                 or previous + 1 not in tw.rows['shenbing_hole_open_upgrade']):
             return
-        state = {r: doc.snapshot_root(r, View.STORE) for r in ('base', BAG, WORN)}
+        state = {r: doc.snapshot_root(r, View.STORE)
+                 for r in ('base', BAG, WORN, 'combat', 'arena', 'pvp_battle') if doc.has_root(r)}
         try:
             svc._gate(state, tw)
-            svc._artifact(state, raw)
+            _, item = svc._artifact(state, raw)
+            if previous + 1 in item['dragon_diamonds_info']:
+                return
         except svc.Refused:
             return
         session.log('protocol', event='shenbing_unlock_preview', previous_slot=previous)

@@ -15,13 +15,16 @@ without replacement. No extrapolation to the ninth slot or 濯灵珠.
 """
 from collections import Counter
 from datetime import datetime
+from math import isclose
 import random
 import time
 from uuid import uuid4
 
 from hjyy.storage import trade as store
-from hjyy.sync.p10_shenbing import BAG, DIAMONDS, INSTANCE, REPUTATION, WORN, entries, project_item
+from hjyy.sync.p10_shenbing import (BAG, DIAMONDS, INSTANCE, REPUTATION, WORN, entries,
+                                   project_item, restore_gem)
 from . import day_play, trade
+from .p10_inventory import _owners
 from .tables import positive
 from .task_items import NORMAL_BAG
 
@@ -60,11 +63,7 @@ def _row(tw, table, no, error):
 
 
 def _gate(state, tw):
-    # ArtifactForge.on_loaded:401, ArtifactTayin.on_loaded:63, opening[136].
-    level = state['base']['level']
-    require(positive(level) and level >= max(tw.get('gameplay_opening_rule', 136)['level'],
-                                            tw.get('shenbing_misc', 1)['open_level'],
-                                            tw.get('dragon_diamond_misc', 1)['open_level']), 150184)
+    require(_eligible(state, tw), 150184)
     # LongshouyuService.check_in_battle:310.
     arena = state.get('arena', {})
     require(not (state.get('combat', {}).get('in_battle') or
@@ -90,27 +89,33 @@ def _artifact(state, raw):
     key = _id(raw, NO_ARTIFACT)
     items = [item for iid, item in _artifacts(state) if iid == key]
     require(len(items) == 1, NO_ARTIFACT)
+    require(len(tuple(_owners(state, key))) == 1, BAD_ID)
     return key, items[0]
 
 
 def _gem(state, raw, *, loose=False):
     key = _id(raw, NO_DIAMOND)
-    locations = [state[DIAMONDS]]
-    if not loose:
-        locations.extend(item['dragon_diamonds'] for _, item in _artifacts(state))
-    gems = [bag[key] for bag in locations if key in bag and bag[key].get('refine_info')]
-    require(len(gems) == 1, NO_DIAMOND)
-    return key, gems[0]
+    bag = state[DIAMONDS]
+    locations = [bag, *(item['dragon_diamonds'] for _, item in _artifacts(state))]
+    gems = [location[key] for location in locations if key in location]
+    require(len(gems) == 1 and (not loose or key in bag), NO_DIAMOND)
+    gem = gems[0]
+    require(gem.get('refine_info') and gem.get('wrap_count', 1) == 1, NO_DIAMOND)
+    require(len(tuple(_owners(state, key))) == 1, BAD_ID)
+    # A legacy gem may just have been fetched from a bank page.
+    return key, restore_gem(gem)
 
 
 def _instance(state, root, item, key=None, error=None):
     """Insert one indivisible item; key is retained on equip and socket moves."""
     key = key or uuid4().hex[:24]
     bag = state[root]
-    require(not any(key in state.get(name, {}) for name in (NORMAL_BAG, BAG, DIAMONDS))
-            and all(key != aid and key not in artifact['dragon_diamonds']
-                    for aid, artifact in _artifacts(state)), BAD_ID)
-    used = {v['index'] for _, v in entries(bag)}
+    require(next(_owners(state, key), None) is None, BAD_ID)
+    indices = [v['index'] for _, v in entries(bag)]
+    # A smaller legacy capacity must not create a free slot just because an
+    # existing item's index lies above it. Leave the old item untouched.
+    require(len(indices) < bag['capacity'], error or FULL[root])
+    used = set(indices)
     slot = next((i for i in range(1, bag['capacity'] + 1) if i not in used), None)
     require(slot is not None, error or FULL[root])
     bag[key] = dict(item, index=slot, wrap_count=1)
@@ -129,9 +134,12 @@ def grant(state, tw, no, count=1, *, bind=0):
     held = [item for _, item in entries(bag) if item['No'] == no]
     if row.get('carry_max_num'):
         require(sum(x['wrap_count'] for x in held) + count <= row['carry_max_num'], FULL[root])
-    compatible = [x for x in held if x.get('bind', 0) == bind]
-    used = {v['index'] for _, v in entries(bag)}
-    space = (bag['capacity'] - len(used)) * size + sum(size - x['wrap_count'] for x in compatible)
+    # StuffBase.can_wrap_with:29 compares both bind and ts_sale_lock.
+    # SERVER_DRAFT_POLICY: keep stacks with other provenance separate too.
+    compatible = [x for x in held if x.get('bind', 0) == bind and not any(
+        x.get(k) for k in ('ts_sale_lock', 'use_cd_ts', 'original_id', 'original_name'))]
+    free = max(0, bag['capacity'] - sum(1 for _ in entries(bag)))
+    space = free * size + sum(size - x['wrap_count'] for x in compatible)
     require(count <= space, FULL[root])
     for item in sorted(compatible, key=lambda x: x['index']):
         add = min(count, size - item['wrap_count'])
@@ -154,9 +162,12 @@ def _consume(state, tw, no, count, error, *, bind=None):
         bag = state.get(root, {})
         candidates.extend((bag, key, item) for key, item in entries(bag)
                           if item['No'] == no and (bind is None or item.get('bind', 0) == bind))
+    require(all(positive(v.get('wrap_count')) for _, _, v in candidates), BAD_ID)
     require(sum(v['wrap_count'] for _, _, v in candidates) >= count, error)
     bound = 0
     for bag, key, item in sorted(candidates, key=lambda x: (-x[2].get('bind', 0), x[2]['index'])):
+        # A partially migrated checkpoint may also expose this ID in storage.
+        require(len(tuple(_owners(state, key))) == 1, BAD_ID)
         take = min(count, item['wrap_count'])
         if item.get('bind'):
             bound += take
@@ -185,8 +196,11 @@ def _timestamp(parts):
 
 
 def _eligible(state, tw):
+    # ArtifactForge.on_loaded:401, ArtifactTayin.on_loaded:63, opening[136].
     level = state.get('base', {}).get('level', 0)
-    return positive(level) and level >= tw.get('dragon_diamond_misc', 1)['open_level']
+    return positive(level) and level >= max(tw.get('gameplay_opening_rule', 136)['level'],
+                                             tw.get('shenbing_misc', 1)['open_level'],
+                                             tw.get('dragon_diamond_misc', 1)['open_level'])
 
 
 def diamond_score(tw, item):
@@ -231,7 +245,7 @@ def bonuses(state, tw):
         cfg = tw.get('shenbing_stuff_cfg', gem['No'])
         key = f"{cfg['kind']}_{cfg['level']}"
         for table, n in [('dragon_diamond_base', 1),
-                         ('dragon_diamond_enhance', gem['enhance_level'])]:
+                         ('dragon_diamond_enhance', gem.get('enhance_level', 0))]:
             row = tw.get(table, key)
             for k in row['valid_attrs']:
                 result[k] += row[k] * n
@@ -277,7 +291,7 @@ def achievement_counts(state, tw):
     gems.extend(gem for _, a in _artifacts(state) for _, _, gem in _inlaid(a))
     for gem in gems:
         kind = tw.get('shenbing_stuff_cfg', gem['No'])['kind']
-        levels[kind] = max(levels[kind], gem['enhance_level'])
+        levels[kind] = max(levels[kind], gem.get('enhance_level', 0))
         levels[0] = max(levels[0], levels[kind])
     return {'shenbing_make_num': bag['cumulate_forge_times'], 'lsy_qianghua': dict(levels)}
 
@@ -388,13 +402,27 @@ def forge(state, tw, material_no, gua_no, fire, *, rng=RANDOM, lingqi=None):
     return {'ID': _instance(state, BAG, item)}
 
 
+def _investment(spec, row):
+    """SERVER_DRAFT_POLICY: never infer paid or bound materials from a public weight."""
+    spent, bound = spec.get('spent', 0), spec.get('spent_bound', 0)
+    per_step = row['shenbing_range_item_num']
+    require(0 <= bound <= spent and spent % per_step == 0
+            and (not spent or 'spent_bound' in spec), SYS_D)
+    step = row['shenbing_range_item_value']
+    initial = spec.get('initial_weight')
+    require(initial is not None, SYS_D)
+    current = spec.get('now_weight') or initial
+    require(isclose(current, initial + step * (spent // per_step)), SYS_D)
+    return spent, bound
+
+
 def _refund(state, tw, artifact):
     """text_msg[150106]: all materials are returned, preserving bound stacks."""
     info = artifact.get('enhance_info', {})
     row = tw.get('shenbing_misc', 1)
-    spent = sum(v.get('spent', 0) for v in info.values())
-    bound = sum(v.get('spent_bound', 0) for v in info.values())
-    require(0 <= bound <= spent, SYS_D)
+    require(info, 150137)
+    costs = [_investment(spec, row) for spec in info.values()]
+    spent, bound = map(sum, zip(*costs))
     if bound:
         grant(state, tw, row['shenbing_range_item'], bound, bind=1)
     if spent > bound:
@@ -421,11 +449,13 @@ def _reset_slots(state, artifact, slots):
     artifact['dragon_diamonds_info'] = {k: old.get(k, _hole(k)) for k in slots}
 
 
-def _slot_check(tw, artifact, slot, level, now):
+def _slot_check(tw, artifact, slot, level, now, *, opening):
     cfg = _row(tw, 'shenbing_hole_open_upgrade', slot, 150150)
     require(now >= _timestamp(cfg['kk_day']), 150177)
     require(level >= cfg['kk_level'], 150178)
-    if cfg['kk_score']:
+    # ArtifactUnlockNew:67 checks the previous jade only when opening a
+    # new slot. ArtifactJicheng:76,133 copies existing holes, even empty ones.
+    if opening and cfg['kk_score']:
         key = artifact['dragon_diamonds_info'].get(slot - 1, {}).get('d_id')
         gem = artifact['dragon_diamonds'].get(key)
         require(gem and diamond_score(tw, gem) >= cfg['kk_score'], 150179)
@@ -525,6 +555,12 @@ def _set_skill(gem, slot, skill):
         gem['own_skills'].pop(slot, None)
 
 
+def _keep_sale_lock(target, source, now):
+    """SERVER_DRAFT_POLICY: a transformation cannot shorten the shop lock."""
+    if source.get('ts_sale_lock', 0) > max(now, target.get('ts_sale_lock', 0)):
+        target['ts_sale_lock'] = source['ts_sale_lock']
+
+
 class Workshop:
     """All inputs after the route name are in archived client argument order."""
 
@@ -541,18 +577,21 @@ class Workshop:
     def enhance(self, raw, position, count):
         # ArtifactCultivate._onClick_cul:225 / get_max_num:244.
         _, artifact = _artifact(self.state, raw)
-        require(positive(position) and position in artifact['enhance_info'], 150137)
+        require(positive(position) and position in artifact.get('enhance_info', {}), 150137)
         require(positive(count), BAD_INPUT)
         cfg = self.tw.get('shenbing_misc', 1)
         spec = artifact['enhance_info'][position]
         step = cfg['shenbing_range_item_value']
+        spent, spent_bound = _investment(spec, cfg)
+        per_step = cfg['shenbing_range_item_num']
+        steps = spent // per_step
         room = round((cfg['shenbing_chengzhang_max'] - spec['initial_weight']) / step)
-        require(room > spec['spent'], 150139)
-        require(count <= room - spec['spent'], 150138)
-        bound = _consume(self.state, self.tw, cfg['shenbing_range_item'], count, 150140)
-        spec['spent'] += count
-        spec['spent_bound'] += bound
-        spec['now_weight'] = (round(spec['initial_weight'] / step) + spec['spent']) * step
+        require(room > steps, 150139)
+        require(count <= room - steps, 150138)
+        cost = count * per_step
+        bound = _consume(self.state, self.tw, cfg['shenbing_range_item'], cost, 150140)
+        spec.update(spent=spent + cost, spent_bound=spent_bound + bound,
+                    now_weight=(round(spec['initial_weight'] / step) + steps + count) * step)
 
     def revert(self, raw):
         _, artifact = _artifact(self.state, raw)
@@ -583,7 +622,7 @@ class Workshop:
         require(positive(slot) and slot in self.tw.rows['shenbing_hole_open_upgrade'], 150150)
         require(slot not in holes, 150148)
         require(slot == 1 or slot - 1 in holes, 150147)
-        _slot_check(self.tw, artifact, slot, self.level, self.now)
+        _slot_check(self.tw, artifact, slot, self.level, self.now, opening=True)
         holes[slot] = _hole(slot)
 
     def inherit_slots(self, source, target):
@@ -593,7 +632,7 @@ class Workshop:
         slots = tuple(sorted(src['dragon_diamonds_info']))
         require(slots == tuple(range(1, len(slots) + 1)) and slots, 150147)
         for slot in slots:
-            _slot_check(self.tw, src, slot, self.level, self.now)
+            _slot_check(self.tw, src, slot, self.level, self.now, opening=False)
         _reset_slots(self.state, dst, slots)
         _reset_slots(self.state, src, (1,))
 
@@ -615,6 +654,7 @@ class Workshop:
         scroll = self.bag.get(key)
         no = self.tw.get('shenbing_misc', 1)['shenbing_tayin_item']
         require(scroll and scroll['No'] == no and scroll['wrap_count'] == 1, BAD_ID)
+        require(len(tuple(_owners(self.state, key))) == 1, BAD_ID)
         _, item = _artifact(self.state, target)
         model = scroll.get('shenbing_view_param2')
         color = tuple(scroll.get('shenbing_view_param1', ()))
@@ -731,6 +771,7 @@ class Workshop:
         level, overflow, _ = _enhance_plan(self.tw, dst, src['enhance_progress'], self.level)
         dst.update(enhance_level=level, enhance_progress=total - overflow,
                    bind=int(bool(src['bind'] or dst['bind'])))
+        _keep_sale_lock(dst, src, self.now)
         src.update(enhance_level=0, enhance_progress=0)
         if overflow:
             grant(self.state, self.tw, self.misc['qianghua_item'], overflow, bind=dst['bind'])
@@ -738,7 +779,7 @@ class Workshop:
 
     def refine(self, material, raw):
         # lsy_dianhua:110,147,197 + lsy_dianhua_select:383. Zero-based index.
-        _, gem = _gem(self.state, raw)
+        key, gem = _gem(self.state, raw)
         row = _row(self.tw, 'stuff_items', material, 150209)
         kind = self.tw.get('shenbing_stuff_cfg', gem['No'])['kind']
         require(row.get('dhs_kind') == kind and row.get('dhs_no'), 150209)
@@ -748,8 +789,17 @@ class Workshop:
         if _consume(self.state, self.tw, material, 1, 150208):
             gem['bind'] = 1
         idx = self.rng.randrange(len(gem['refine_info']))
+        # LsyDianhua:147,197 -> AttrService.rpc_attr_diff:72 ->
+        # AttrChangeHandler.on_attr_diff:38 -> DiffTipItem.set:52 consumes
+        # {prop_name_en: signed_delta}. SERVER_DRAFT_POLICY: show only the
+        # changed equipped affix, never a bag stat or an internal score key.
+        changes = Counter()
+        if any(iid == key for _, iid, _ in _inlaid(self.state[WORN])):
+            old = self.tw.get('dragon_diamond_refine', gem['refine_info'][idx])
+            changes[old['xilian_kind_num']] -= old['xilian_num']
+            changes[affix['xilian_kind_num']] += affix['xilian_num']
         gem['refine_info'][idx] = affix['No']
-        return {'refine_idx': idx, 'push_attrs': {}}
+        return {'refine_idx': idx, 'push_attrs': {k: v for k, v in changes.items() if v}}
 
     def combine(self, left, right):
         # lsy_hecheng:426,498,555 / text_msg[150070,150171–173,150190].
@@ -786,6 +836,8 @@ class Workshop:
         require(keep, SYS_D)
         skill = self.rng.choice(skills) if skills else 0
         item = _diamond(self.tw, rows[0]['kind'], star, keep, skill, src['bind'] or dst['bind'])
+        _keep_sale_lock(item, src, self.now)
+        _keep_sale_lock(item, dst, self.now)
         del self.gems[a], self.gems[b]
         key = _instance(self.state, DIAMONDS, item)
         refund = 0
@@ -819,6 +871,7 @@ class Workshop:
         # even for a target with no active skill. A reserve may stay unused.
         _set_skill(dst, target_slot, skill)
         _set_skill(src, source_slot, 0)
+        _keep_sale_lock(dst, src, self.now)
         if src['bind'] or dst['own_skills']:
             dst['bind'] = 1
 
@@ -965,6 +1018,7 @@ class Sale:
         # The four 机巧灵羽 rows have no is_allserver_trade flag.
         require(item and item['wrap_count'] == 1 and bag_for(self.tw, item['No']) is None
                 and item['No'] in self.tw.rows['shenbing_shop_items'], 150126)
+        require(len(tuple(_owners(state, key))) == 1, BAD_ID)
         return state[NORMAL_BAG].pop(key)
 
     def post(self, db, owner, _saved):
@@ -991,6 +1045,8 @@ class Sale:
             require(bag_for(self.tw, no) == DIAMONDS and _treasure(self.tw, item), 150168)
             achieved = state.get('achievement', {}).get('achievements', {})
             # ERR_SALE2_SHOP_LIMIT_NUM (150129) names 铭铁作兵 specifically.
+            # AchievementService.get_finished_achievements:557 uses finish,
+            # not the timestamp-ordered finish_achievements display list.
             require(achieved.get(str(SHOP_ACHIEVEMENT), {}).get('finish'), 150129)
         else:
             require(sale['kind'] == NORMAL_BAG and bag_for(self.tw, no) is None, 150126)
