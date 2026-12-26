@@ -19,7 +19,8 @@ from hjyy.protocol.prop_codec import encode_args
 from hjyy.services import p10_shenbing as svc, trade
 from hjyy.services.tables import TableError
 from hjyy.storage import trade as store
-from hjyy.sync.p10_shenbing import BAG, DIAMONDS, DRAGON_DIAMOND_CHILDREN, ROOTS, WORN, entries
+from hjyy.sync.p10_shenbing import (ACTIVITY_CHILDREN, BAG, DIAMONDS, DRAGON_DIAMOND_CHILDREN,
+                                   ROOTS, WORN, entries)
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -46,7 +47,12 @@ _EVENTS = {
     'rpc_change_dragon_diamond_teji': ((2,), W.change_skill, 'dragon_diamond_change_teji'),
     'rpc_dragon_diamond_inherit_skill': ((2, 4), W.inherit_skill, 'dragon_diamond_skill_inherit'),
     'rpc_dragon_diamond_skill_collection_up': ((2,), W.level_skill, 'skill_collection_up'),
+    # LongshouyuService:515,518,523,526 via E_TRANS_SKILL_LEVEL and
+    # E_DECOMPOSE_DIAMOND_SKILL, not the change_school or switch routes.
+    'rpc_dragon_diamond_trans_skill_level': ((1,), W.exchange_skill_levels, 'trans_skill_level'),
+    'rpc_dragon_diamond_decompose_skill': ((2,), W.decompose_skill, 'decompose_diamond_skill'),
 }
+_GIFTS = {'rpc_shenbing_fetch_free_gift': (0,), 'rpc_shenbing_buy_gift': (2,)}
 # imp_stuffs:14 and imp_equip_attr.rpc_clear_equip_by_decompose_back.
 _SHARED = {
     'rpc_equip_stuff': (W.equip, 3),
@@ -59,6 +65,11 @@ _BUY = 'shenbing_sale_try_buy'
 def _messages(name, code, data):
     if name in _EVENTS:
         return [('shenbing_do_event', dict(event=_EVENTS[name][2], errcode=code, data=data))]
+    if name in _GIFTS:
+        # imp_shenbing:46,51 declares (Str, Int, Dict). ArtifactForgeService:
+        # 699,709 reads err/data only. SERVER_DRAFT_POLICY: leave the unused
+        # event string empty, without guessing a new event name.
+        return [(name + '_back', '', code, data)]
     if name in _SHARED:
         action = _SHARED[name][1]
         extra = {'No': data['No']} if action == 4 and 'No' in data else {}
@@ -124,7 +135,16 @@ async def _handle_locked(session, player, name, args):
     # as the inventory receipts. A previous success for another item is unsafe.
     fingerprint = sha256(encode_args(args).SerializeToString()).hexdigest()
     try:
-        if name in _EVENTS or name in _SHARED:
+        if name in _GIFTS:
+            svc.require(len(args) in _GIFTS[name], 150200)
+            activity = document.schema.children.get('activity_info')
+            svc.require(activity and ACTIVITY_CHILDREN.keys() <= activity.children.keys()
+                        and document.has_root('activity_info'), 150202)
+            extra = None
+
+            def mutate(state):
+                return svc.daily_gift(state, world.tw, *args, now=now)
+        elif name in _EVENTS or name in _SHARED:
             action = _EVENTS[name][1] if name in _EVENTS else _SHARED[name][0]
             extra = None
 
@@ -227,7 +247,8 @@ async def _preview(session, name, args):
         if (not doc.has_root(BAG) or not doc.has_root(WORN) or type(previous) is not int
                 or previous + 1 not in tw.rows['shenbing_hole_open_upgrade']):
             return
-        state = {r: doc.snapshot_root(r, View.STORE)
+        # Combat.in_battle is live owner state, not part of a checkpoint.
+        state = {r: doc.snapshot_root(r, View.OWNER)
                  for r in ('base', BAG, WORN, 'combat', 'arena', 'pvp_battle') if doc.has_root(r)}
         try:
             svc._gate(state, tw)
@@ -241,6 +262,7 @@ async def _preview(session, name, args):
 
 ROUTES = {
     **{name: Method(_handle, count, 'catalog') for name, (count, _, _) in _EVENTS.items()},
+    **{name: Method(_handle, count, 'catalog') for name, count in _GIFTS.items()},
     _BUY: Method(_handle, (6,), 'catalog'),
     'rpc_shenbing_unlock_slot_salog': Method(_preview, (2,), 'catalog'),
 }

@@ -1,7 +1,7 @@
 """TW 63.1.1.79 神机万象 (铭兵 / 奉天玉). server-only draft.
 
-Client contracts live beside their implementations below. The 34 locked tables
-are used directly, including string keys (kind_level, star_enhance, enhance_star).
+Client contracts live beside their implementations below. Use the locked
+tables directly, including string keys (kind_level, star_enhance, enhance_star).
 Mutations run on the detached draft of World.change_locked. Refused rolls back
 both inventory and SQLite. No client supplies a resulting item, price or skill.
 
@@ -23,7 +23,7 @@ from uuid import uuid4
 from hjyy.storage import trade as store
 from hjyy.sync.p10_shenbing import (BAG, DIAMONDS, INSTANCE, REPUTATION, WORN, entries,
                                    project_item, restore_gem)
-from . import day_play, trade
+from . import consumables, day_play, mall, trade
 from .p10_inventory import _owners
 from .tables import positive
 from .task_items import NORMAL_BAG
@@ -41,6 +41,10 @@ BAG_TYPES = {3167: BAG, 3168: DIAMONDS}
 SHOP = 'shenbing_sale'
 SHOP_ACHIEVEMENT = 1060103  # text_msg[150193] 铭铁作兵, achievement.shenbing_make_num
 RANDOM = random.SystemRandom()
+# SERVER_DRAFT_POLICY: this supplement covers only the reviewed Lv109–129
+# shop and 篆铭录谱 actions. Do not open later game systems through them.
+REVIEWED_LEVEL = 129
+LACK_MATERIAL = 105002  # errcode.ERR_STUFF_LACK_MATERIAL
 
 
 def require(test, error):
@@ -561,6 +565,88 @@ def _keep_sale_lock(target, source, now):
         target['ts_sale_lock'] = source['ts_sale_lock']
 
 
+def _pay_yuanbao(state, currency, price):
+    """artifact_daily_shop:98,128 and artifact_auction_buy_detial:38 share a wallet.
+
+    client/util/util.py:269 -> player_base.PlayerBase.total_diamond:414.
+    SERVER_DRAFT_POLICY: existing mall order spends bound funds first.
+    """
+    base = state['base']
+    require(currency == trade.TYPE_DIAMOND and positive(price), SYS_D)
+    require(mall._available(base, currency) >= price, 21)  # ERR_LACK_YUANBAO
+    paid_bound = base.get('free_diamond', 0) > 0
+    mall._charge(base, currency, price)
+    return paid_bound
+
+
+def _daily_jade(tw, choice, bound, rng):
+    """LongshouyuNpcShopItem:114,134,145 and shenbing_consts:38.
+
+    stuff_items[507618] promises a chosen position, one/two stars, purple
+    affix and no skill. These are exactly the nonzero box_special_weight
+    rows (90/10 for stars, quality 3 for affixes, no skill rows).
+    """
+    kind = choice['kind']
+    require(choice['id'] == kind and choice['get_num'] == 1
+            and kind in tw.rows['dragon_diamond_forge'], 150202)
+    star = _weighted(rng, tw.rows['dragon_diamond_build_prop'], 'box_special_weight')
+    pool = {k: row for k, row in tw.rows['dragon_diamond_refine'].items() if kind in row['kind']}
+    refine = _weighted(rng, pool, 'box_special_weight')
+    require(star in (1, 2) and pool[refine]['xilian_kind'] == 3, 150202)
+    return _diamond(tw, kind, star, [refine], 0, bound)
+
+
+def daily_gift(state, tw, *args, now, rng=RANDOM):
+    """ArtifactForgeService:646,660,679,696,706. Free takes no arguments.
+
+    errcode.py ERR_SHENBING_GIFT_* covers 150200 through 150206.
+    LongshouyuNpcShop:77,98,124,128,141 indexes both rows directly despite
+    skip=1. stuff_effect is the tooltip. The bound item in rewards[45028]
+    comes from stuff_items[507617].related_box_num. SERVER_DRAFT_POLICY:
+    follow the visible 507718 '领取后' and redeem once, without also granting
+    the unopened box. Bind the selected jade if bound currency was spent.
+    """
+    level = state['base'].get('level')
+    require(positive(level), 150201)
+    require(level >= tw.get('longshouyu_npc_shop_misc', 1)['open_level'], 150204)
+    require(level <= REVIEWED_LEVEL, BAD_INPUT)
+    _gate(state, tw)
+    require(not args or (len(args) == 2 and positive(args[0]) and args[0] == 2), 150200)
+    index = args[0] if args else 1
+    row = _row(tw, 'longshouyu_npc_shop', index, 150203)
+    require(row['id'] == index and row['price_kind'] == trade.TYPE_DIAMOND, 150202)
+    item = _row(tw, 'stuff_items', row['stuff_no'], 150202)
+    choice = _row(tw, 'longshouyu_npc_shop_item', args[1], 150199) if args else None
+    gifts = state['activity_info'].setdefault('shenbing_gift', {})
+    record = gifts.setdefault(index, {})
+    last = record.get('ts_last_refresh', 0)
+    require(0 <= last <= now, 150202)
+    count = (record.get('fetch_count', 0)
+             if last and day_play.game_day(tw, last) == day_play.game_day(tw, now) else 0)
+    require(0 <= count < row['day_limit'], 150206 if choice else 150205)
+    result = {}
+    if choice:
+        paid_bound = _pay_yuanbao(state, row['price_kind'], row['init_price'])
+        gem = _daily_jade(tw, choice, paid_bound, rng)
+        key = _instance(state, DIAMONDS, gem)
+        # ArtifactForgeService:709 -> LongshouyuHechengResult:62 ->
+        # ArtrifactShopService:1026 expects a single dict containing No.
+        result['dragon_diamond'] = project_item(key, state[DIAMONDS][key], in_bag=True)
+    else:
+        require(row['init_price'] == 0 and item.get('related_box_num'), 150202)
+        try:
+            reward = consumables.box_reward(tw, item, 1, level)
+        except ValueError:
+            raise Refused(150202) from None
+        require(reward.keys() == {'stuffs'} and reward['stuffs'], 150202)
+        for raw, amount in reward['stuffs']:
+            no, bound = day_play.split_bound(raw, tw)
+            require(no == tw.get('dragon_diamond_misc', 1)['qianghua_item'], 150202)
+            grant(state, tw, no, amount, bind=bound)
+    record.update(ts_last_refresh=now, fetch_count=count + 1)
+    return result
+
+
 class Workshop:
     """All inputs after the route name are in archived client argument order."""
 
@@ -894,6 +980,50 @@ class Workshop:
             del self.gems[key]
         levels[skill] = target
 
+    def exchange_skill_levels(self, skill):
+        """lsy_zmj_change:27,73,158 and text_msg[304084] exchange levels only.
+
+        The uncollected level is 1. Neither an equipped nor a reserve skill
+        changes ID. SERVER_DRAFT_POLICY: refuse equal levels before charging.
+        """
+        require(self.level <= REVIEWED_LEVEL, BAD_INPUT)
+        row = _row(self.tw, 'longshouyu_skill_change', skill, 150266)
+        other = row['id_B']
+        reverse = _row(self.tw, 'longshouyu_skill_change', other, SYS_D)
+        require(row['id_A'] == skill and reverse['id_B'] == skill and other != skill, SYS_D)
+        levels = self.gems['skill_collection']
+        old, new = levels.get(skill, 1), levels.get(other, 1)
+        require(old != new, 150266)
+        transfers = ((other, old), (skill, new))
+        for target, level in transfers:
+            require(level == 1 or f'{target}_{level}' in self.tw.rows['dragon_diamond_skill_up'], 150241)
+        material = self.tw.get('school_change_dragon_diamond_cost', 1)['skill_item']
+        _consume(self.state, self.tw, material, 1, LACK_MATERIAL)
+        for target, level in transfers:
+            if level == 1:
+                levels.pop(target, None)
+            else:
+                levels[target] = level
+
+    def decompose_skill(self, raw, slot):
+        """shenbing_information_float:436,482 and lsy_zmj_decompose:67,85.
+
+        text_msg[304085]: remove the chosen skill, not the whole jade. The
+        table's get_item pair is (count, item_no), in that order.
+        """
+        require(self.level <= REVIEWED_LEVEL, BAD_INPUT)
+        _, gem = _gem(self.state, raw)
+        _skill_slot(self.tw, slot)
+        skill = _skill_at(gem, slot)
+        require(skill, 150237)
+        row = _row(self.tw, 'longshouyu_skill_decompos', skill, 150266)
+        require(row['id'] == skill, SYS_D)
+        count, number = row['get_item']
+        bound = _consume(self.state, self.tw, row['use_item'], 1, LACK_MATERIAL)
+        # SERVER_DRAFT_POLICY: bound input cannot yield tradable tokens.
+        grant(self.state, self.tw, number, count, bind=int(bool(bound or gem['bind'])))
+        _set_skill(gem, slot, 0)
+
     def decompose(self, raw, count, idx):
         # stuff_func.longshouyu_dismantle:2956; text_msg[150073,150112].
         require(positive(count) and count == 1 and type(idx) is int and idx == 0, BAD_INPUT)
@@ -1050,7 +1180,9 @@ class Sale:
             require(achieved.get(str(SHOP_ACHIEVEMENT), {}).get('finish'), 150129)
         else:
             require(sale['kind'] == NORMAL_BAG and bag_for(self.tw, no) is None, 150126)
-        trade.debit(state, row['init_price_kind'], price * count)
+        # All shenbing_shop_items use earning kind 2000 (bound only), also
+        # confirmed by ShenBingProp.get_earning_type:620 and text_msg[150193].
+        _pay_yuanbao(state, row['init_price_kind'], price * count)
         if sale['kind'] == DIAMONDS:
             item['ts_sale_lock'] = self.now + self.cfg['lock_days'] * 86400
             _instance(state, DIAMONDS, item)

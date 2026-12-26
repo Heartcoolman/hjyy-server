@@ -43,6 +43,15 @@ DRAGON_DIAMOND_CHILDREN = {
     '_last_forge_ts': Rule(int, HIDDEN),
 }
 
+# avatar/__init__.py:1176 and activity_info.ActivatiyInfo:36 (dynamic Base).
+# ArtifactForgeService.judge_can_buy:660 / get_has_bought:679 read integer
+# gift indices from activity_info.shenbing_gift with an empty default. Create
+# the child only on first receipt, preserving all unrelated activity keys.
+ACTIVITY_CHILDREN = {
+    'shenbing_gift': Rule(dict, OWNER, keys=(int,), item=Rule(dict, OWNER, children={
+        'ts_last_refresh': _INT, 'fetch_count': _INT})),
+}
+
 
 class _GemBag(Rule):
     def _visible(self, value, view):
