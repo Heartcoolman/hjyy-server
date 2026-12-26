@@ -40,6 +40,10 @@ from .chapter_rules import NPC_RADIUS
 from .equip_upgrade import pay
 from .movement import movement_delivery
 from .task_items import NORMAL_BAG
+from .item_routing import destination
+
+# guild_bank_type_stuffs[1] includes 30 type-341 items (stuff_config[27]).
+_IDENTITY = 'identity_stuffs_data'
 
 SCHEMA = (PROJECT / 'migrations' / '017_p12_guild_bank.sql').read_text()
 enemy_snapshot = sync.enemy_snapshot
@@ -116,7 +120,7 @@ def detach_deposit(state, tw, instance, amount, now):
     key = guild.text(instance)
     _check(key and p10_inventory.artifact.INSTANCE.fullmatch(key), BAG_MISSING)
     origins = list(p10_inventory._owners(state, key))
-    _check(len(origins) == 1 and origins[0] in (NORMAL_BAG, equipment.BAG)
+    _check(len(origins) == 1 and origins[0] in (NORMAL_BAG, _IDENTITY, equipment.BAG)
            and key not in state.get('life_equips_data', {}), BAG_MISSING)
     origin = origins[0]
     bag = state[origin]
@@ -127,7 +131,7 @@ def detach_deposit(state, tw, instance, amount, now):
     if origin == equipment.BAG:
         _check(validate_bank_life_item(tw, bag, item, set()), BAD_STUFF)
     else:
-        _check(no in tw.rows['stuff_items'], BAD_STUFF)
+        _check(no in tw.rows['stuff_items'] and origin in (NORMAL_BAG, destination(tw, no)), BAD_STUFF)
     available = item.get('wrap_count', 1)
     _check(_positive(amount) and amount <= available, BAG_SHORT)
     original = dict(item)
@@ -147,7 +151,7 @@ def claim_bank_return(tw, state, row, reward):
     totals = defaultdict(int)
     for count, payload in lots:
         key, origin, raw = _unpack(payload)
-        _check(_positive(count) and origin in (NORMAL_BAG, equipment.BAG)
+        _check(_positive(count) and origin in (NORMAL_BAG, _IDENTITY, equipment.BAG)
                and p10_inventory.artifact.INSTANCE.fullmatch(key))
         _check(not list(p10_inventory._owners(state, key)) and key not in state.get('life_equips_data', {}))
         no = raw['No']
@@ -155,6 +159,13 @@ def claim_bank_return(tw, state, row, reward):
         if origin == equipment.BAG:
             _check(count == 1 and tw.get('equips', no).get('is_life'))
         else:
+            # Legacy lots may have come from the normal bag. Re-evaluate the
+            # template on return without losing the original stack or owner.
+            target = destination(tw, no)
+            _check(target in (NORMAL_BAG, _IDENTITY) and origin in (NORMAL_BAG, target))
+            origin = target
+            if origin == _IDENTITY:
+                state.setdefault(origin, {}).setdefault('capacity', tw.get('stuff_config', 27)['initial_num'])
             raw['wrap_count'] = count
         p10_inventory._insert(tw, state[origin], key, origin, raw, storing=False)
         totals[no] += count
