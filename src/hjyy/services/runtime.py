@@ -707,9 +707,9 @@ class World:
         props = creation_props(state, delivery, position=actor.transform(),
                                appearance=char.appearance, social=social)
         if self.app.config.catalog_items:
-            # The owner's per-map ReverseAggroTable starts empty. Visibility
-            # sends only child insertions/removals for the current session.
-            props.props.extend(assignments({'reverse_aggro_table': {}}))
+            # Session projections start on the owner only. Replacing space_data
+            # later would call the two-argument scene listener with just old.
+            props.props.extend(assignments({'reverse_aggro_table': {}, 'space_data': {}}))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         player = Player(session, view, travel)
         if self.app.config.catalog_items:

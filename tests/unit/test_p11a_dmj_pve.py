@@ -910,6 +910,7 @@ class Jinling(Case):
                 update = harness.pb.AoiProp.FromString(payload)
                 self.assertEqual(update.guid, player.actor.guid)
                 for item in update.props:
+                    self.assertEqual([part.svalue for part in item.path], [b'space_data'])
                     player.sent.append(('panel', item.name.svalue, item.oper))
                 return
             await original(method, payload)
@@ -988,7 +989,8 @@ class Jinling(Case):
         state = run.jinling
         self.assertEqual((run.scene, run.level, state.quest, state.wait), (11000, 78, 6, 6))
         self.assertIn(('space', 'quest_no', 6), p.sent)
-        self.assertTrue(any(item[:2] == ('panel', b'space_data') for item in p.sent))
+        self.assertIn(('panel', b'fuben_info', 10), p.sent)
+        self.assertIn(('panel', b'fuben_times', 10), p.sent)
         self.assertTrue(any(item[:2] == ('space', 'fuben_info') and 11000 in item[2] for item in p.sent))
         self.manager.notify_monster_dead(run, next(iter(run.monsters.values())))
         self.assertFalse(state.killed)
@@ -1022,7 +1024,7 @@ class Jinling(Case):
         self.assertFalse(self.manager.runs)
         self.assertIn(('space', 'space_events_101', 101), p.sent)
         self.assertIn(('panel', b'fuben_info', 4), p.sent)
-        self.assertIn(('space', 'quest_no', 0), p.sent)
+        self.assertIn(('space_del', 'quest_no'), p.sent)
         for player in players:
             self.assertNotIn(state.task_id, self.tasks(player))
             self.assertIn(('finish_task_back', (True, 0, {'task_no': 9999}, state.task_id)), player.sent)

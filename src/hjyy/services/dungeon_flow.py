@@ -180,7 +180,7 @@ class DungeonFlow:
         self.over_notified = False
         self.guidance_dirty = False
         self.gaps = []                 # structured (subject, reason) records
-        self.synced_players = set()    # wire pids that received the space_data root
+        self.synced_players = set()    # wire pids that received this instance's fuben_info
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -357,10 +357,11 @@ class DungeonFlow:
         self._push('space', f'space_events_{number}', value)
 
     def _set_quest(self, world, inst, quest):
-        if not isinstance(quest, int):
+        if type(quest) is not int:
             return False
         if quest not in self.quests:
             self._gap(world, f'spaces.s{self.scene}.quest.{quest}', 'missing_quest')
+            return False  # misc.is_critical_quest dereferences the missing row.
         changed = quest != self.quest
         if changed:
             self.quest = quest
@@ -930,6 +931,7 @@ class DungeonFlow:
         key = self.boss_battle_keys.pop(boss_no, None)
         if key is not None:
             self._refresh_boss_walls()
+            self._push('space_del', key)
             self._push('prop_del', key)
 
     def on_boss_settled(self, inst, actor):
@@ -1081,15 +1083,15 @@ class DungeonFlow:
     def snapshot_ops(self, inst, now_wall=None):
         fuben = self.return_info(inst, now_wall)
         ops = [
-            # Root assignment creates/projects avatar.space_data for the mini
-            # task panel. A child path write would fail on clients that have
-            # not cached the root yet; later updates use the child path.
-            ('prop_root', 'space_data', {'fuben_info': copy.deepcopy(fuben)}),
-            ('space', 'fuben_info', copy.deepcopy(fuben)),
-            ('space', 'quest_no', self.quest),
+            ('prop_set', 'fuben_info', fuben),
+            ('space', 'fuben_info', fuben),
+        ]
+        if self.quest in self.quests:
+            ops.append(('space', 'quest_no', self.quest))
+        ops.extend([
             ('space', 'monster_target', copy.deepcopy(self.monster_target)),
             ('space', 'trap_target', copy.deepcopy(self.trap_target)),
-        ]
+        ])
         for number, value in self.emitted_events:
             ops.append(('space', f'space_events_{number}', copy.deepcopy(value)))
         if self.gameplay_open - self.gameplay_done:
@@ -1105,11 +1107,12 @@ class DungeonFlow:
             ops.append(('prop_del', 'fuben_info'))
         ops.extend([
             ('space', 'fuben_info', {}),
-            ('space', 'quest_no', 0),
+            ('space_del', 'quest_no'),
             ('space', 'monster_target', {}),
             ('space', 'trap_target', {}),
         ])
         for key in self.boss_battle_keys.values():
+            ops.append(('space_del', key))
             ops.append(('prop_del', key))
         return ops
 
@@ -1144,7 +1147,7 @@ class DungeonFlow:
             return
         try:
             await _send_ops(world, player, [
-                ('prop_root', 'space_data', {'fuben_info': self.return_info(inst, now_wall)}),
+                ('prop_set', 'fuben_info', self.return_info(inst, now_wall)),
             ])
         except _NETWORK:
             return
@@ -1280,23 +1283,23 @@ async def _send_ops(world, player, ops):
             kind = op[0]
             if kind == 'rpc':
                 await session.reply(*op[1:])
-            elif kind == 'space':
-                key, value = op[1], op[2]
-                message = pb.SpaceData(key=encode(key), value=encode(value))
+            elif kind in ('space', 'space_del'):
+                # PlayerAvatar.on_del_space_data requires an absent value,
+                # not a zero, None, or empty PropItem (gateway method 14).
+                key = op[1]
+                message = pb.SpaceData(key=encode(key))
+                if kind == 'space':
+                    message.value.CopyFrom(encode(op[2]))
                 await conn.send(GATE_CLIENT['set_space_data'], message.SerializeToString())
-                _log(session, event='send', rpc_name='set_space_data', key=key)
-            elif kind == 'prop_root':
-                key, value = op[1], op[2]
-                if key == 'space_data' and 'fuben_times' not in value:
-                    value = dict(value, fuben_times=owner_times(world, player))
-                packet = pb.AoiProp(guid=player.actor.guid)
-                packet.props.extend(assignments({key: value}))
-                await conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())
+                _log(session, event='send', rpc_name='set_space_data', key=key,
+                     deleted=kind == 'space_del')
             elif kind == 'prop_set':
-                key, value = op[1], op[2]
-                item, = assignments({key: value})
-                item.path.add(svalue=b'space_data')
-                packet = pb.AoiProp(guid=player.actor.guid, props=[item])
+                fields = {op[1]: op[2]}
+                if 'fuben_info' in fields:
+                    fields['fuben_times'] = owner_times(world, player)
+                packet = pb.AoiProp(guid=player.actor.guid, props=assignments(fields))
+                for item in packet.props:
+                    item.path.add(svalue=b'space_data')
                 await conn.send(GATE_CLIENT['update_aoi_props'], packet.SerializeToString())
             elif kind == 'prop_del':
                 key = op[1]

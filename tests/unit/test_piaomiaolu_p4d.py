@@ -210,7 +210,11 @@ class Case(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(method, GATE_CLIENT['set_space_data'])
             message = pb.SpaceData.FromString(payload)
             key = decode(message.key)
-            sent.append(('space', key.decode() if type(key) is bytes else key, decode(message.value)))
+            key = key.decode() if type(key) is bytes else key
+            if message.HasField('value'):
+                sent.append(('space', key, decode(message.value)))
+            else:
+                sent.append(('space_del', key))
 
         session = SimpleNamespace(
             app=SimpleNamespace(world=self.world, gaps=self.world.app.gaps), entity=entity,

@@ -12,6 +12,7 @@ from .registry import Method
 CAMERA_END = 'rpc_task_finish_show_monster'
 TALK = 'talk_with_other_npc'
 ACTIVITY_MOTION = 'rpc_task_activity_do_motion'
+DUNGEON_PANEL = b'dungeon'  # mini_task_util.get_real_task_id:119
 
 
 def _activity_motion(player, payload):
@@ -67,6 +68,8 @@ def _shape(value, tasks):
     if type(value) is bytes:
         if not value:
             return 'empty_bytes'
+        if value == DUNGEON_PANEL:
+            return 'dungeon_panel'
         key = instance_key(value)
         if key in tasks:
             return 'current' if key == tasks.get(CURRENT) else 'owner'
@@ -139,10 +142,20 @@ async def task(session, name, args):
             if reason:
                 session.app.gaps.record('task', name, reason, session=session)
             return
-        result, key = tracking_change(tasks, args[0])
-        if type(args[0]) is list and len(args[0]) == 2:
+        pair = args[0]
+        if type(pair) is list and len(pair) == 2:
             session.log('protocol', event='task_selection_shape',
-                        slots=[_shape(value, tasks) for value in args[0]])
+                        slots=[_shape(value, tasks) for value in pair])
+            # mini_task_util.get_real_task_id:119 and mini_task_item:102
+            # pass a panel token, not a persistent task instance. Navigation
+            # is a separate bot_leader_start sent by click_handler/dungeon.py.
+            if pair[1] == DUNGEON_PANEL and pair[0] == tasks.get(CURRENT, '').encode():
+                inst = world.dungeons.panel_for_player(player)
+                if inst is not None:
+                    session.log('protocol', event='task_selection', result='dungeon',
+                                scene=inst.spaceno, quest=inst.flow.quest, revision=props.revision)
+                    return
+        result, key = tracking_change(tasks, pair)
         if key is None:
             session.app.gaps.record('task', name, result, session=session)
             return

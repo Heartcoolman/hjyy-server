@@ -585,6 +585,25 @@ class DungeonManager:
                 return inst
         return None
 
+    def panel_for_player(self, player):
+        """Match the current dungeon task or a still-valid return panel after a temporary exit."""
+        pid = player.session.entity.wire_id
+        team = self._team_of_pid(pid)
+        if not team or player.pending:
+            return None
+        for inst in self.instances.values():
+            if (inst.destroyed or inst.expires_at <= time.time() or inst.team_id != team.tid
+                    or pid not in inst.members or inst.member_guids.get(pid) != player.actor.guid
+                    or not inst.flow or pid not in inst.flow.synced_players
+                    or inst.flow.quest not in inst.flow.quests):
+                continue
+            if self._in_copy(inst, player):
+                if pid in inst.members_in_space and pid not in inst.departed:
+                    return inst
+            elif player.actor.body.spaceno not in SUPPORTED_SPACENOS and pid not in inst.members_in_space:
+                return inst
+        return None
+
     def _team_of_pid(self, pid):
         return self.world.teams.by_member.get(pid)
 
@@ -1824,10 +1843,8 @@ class DungeonManager:
         times = dungeon_flow.owner_times(self.world, player)
         if initial and not times:
             return
-        op = (('prop_root', 'space_data', {'fuben_times': times}) if initial
-              else ('prop_set', 'fuben_times', times))
         try:
-            await dungeon_flow._send_ops(self.world, player, [op])
+            await dungeon_flow._send_ops(self.world, player, [('prop_set', 'fuben_times', times)])
         except (ConnectionError, OSError, TimeoutError, MoveError):
             pass  # A new session reprojects the committed values.
 

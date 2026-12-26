@@ -122,6 +122,19 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(flow.fired_order.count(38), 1)
             self.assertTrue({36, 37, 38, 39} <= set(inst.by_serial))
 
+    def test_2127_missing_quest_row_is_never_sent_to_is_critical_quest(self):
+        inst = self.build(2127)
+        flow = inst.flow
+        self.assertEqual(flow.events[34]['is_quest_updated'], 15)
+        self.assertNotIn(15, flow.quests)
+        prior = flow.quest
+        flow._fire_event(self.world, inst, 34, 1.)
+        self.assertIn(('spaces.s2127.quest.15', 'missing_quest'), flow.gaps)
+        self.assertEqual(flow.quest, prior)
+        for op in flow.outbox + flow.snapshot_ops(inst):
+            if op[:2] == ('space', 'quest_no'):
+                self.assertIn(op[2], flow.quests)
+
     def test_2040_active_revive_event_replaces_the_entrance_for_a_wipe(self):
         inst = self.build(2040)
         self.assertEqual(self.manager._wipe_spawn_point(inst), (inst.entrance, inst.orientation))
@@ -606,7 +619,11 @@ class RaidPeer(coop.Peer):
     def _handle(self, method, msg):
         if method == 14:
             key = decode(msg.key)
-            self.space[key.decode() if isinstance(key, bytes) else key] = decode(msg.value)
+            key = key.decode() if isinstance(key, bytes) else key
+            if msg.HasField('value'):
+                self.space[key] = decode(msg.value)
+            else:
+                self.space.pop(key, None)
         else:
             super()._handle(method, msg)
 
