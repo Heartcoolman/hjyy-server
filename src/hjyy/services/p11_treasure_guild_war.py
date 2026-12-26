@@ -173,8 +173,10 @@ def force_points(tw, battle, now):
     All seven releases fit within last_time. Use the archived point id as
     the order tiebreaker when two releases have the same timestamp.
     """
-    reference = battle['ends'] - tw.get('guild_force_battle_base', 1)['last_time'] * 60
-    rows = tw.rows['guild_force_battle_stronghold_position']
+    from .p12_pvp_guild_gaps import BATTLE2_SCENE
+    group = 'guild_battle2' if battle.get('scene') == BATTLE2_SCENE else 'guild_force_battle'
+    reference = battle['ends'] - tw.get(group + '_base', 1)['last_time'] * 60
+    rows = tw.rows[group + '_stronghold_position']
     ordered = sorted(rows, key=lambda n: (rows[n]['release_time'], n))
     for no in ordered:
         h, m, s = rows[no]['release_time']
@@ -414,7 +416,12 @@ def settle_vault(db, tw, ident):
     war = records[0]
     # imp_guild_baoku._get_baoku_play_time uses the scheduled opening, never
     # the client wall clock or the join time of the requesting member.
-    hh, mm = map(int, tw.get('guild_force_battle_base', 1)['start_time'].split('-'))
+    from .p12_pvp_guild_gaps import BATTLE2_SCENE
+    from .b2_guild_force import battle_vault
+    second = war['scene'] == BATTLE2_SCENE
+    project = battle_vault if second else force_rewards
+    table = 'guild_battle2_base' if second else 'guild_force_battle_base'
+    hh, mm = map(int, tw.get(table, 1)['start_time'].split('-'))
     slot = int(datetime.fromtimestamp(war['starts'], day_play.TZ).replace(
         hour=hh, minute=mm, second=0, microsecond=0).timestamp())
     for side in ('host', 'guest'):
@@ -423,7 +430,7 @@ def settle_vault(db, tw, ident):
                              (ident, gid)).fetchone()
         hidden, = db.execute('SELECT count(*) FROM guild_force_chests WHERE war=? AND gid=?',
                              (ident, gid)).fetchone()
-        rewards, notice = force_rewards(tw, war[side + '_score'], gid == war['winner'], joined, hidden)
+        rewards, notice = project(tw, war[side + '_score'], gid == war['winner'], joined, hidden)
         inserted = False
         for item, count in rewards.items():
             cursor = db.execute('INSERT OR IGNORE INTO guild_force_vault VALUES(?,?,?,?,?)',

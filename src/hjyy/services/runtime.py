@@ -48,7 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily, b2_xingdang_jail, b2_pvp_social
+from . import b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -644,6 +644,7 @@ class World:
                         # Read the last persisted online time before gifts.login replaces it.
                         stamp = int(time.time())
                         b1_bag_daily.refresh(data, tw, stamp, login=True)
+                        b2_guild_force.refresh(data, tw, stamp)
                         b2_xingdang_jail.login(data, tw, stamp)
                         b2_pvp_social.refresh(data, tw, stamp, login=True)
                         festival_props.install(data, festival_view)
@@ -932,6 +933,7 @@ class World:
                     await day_play.settle_expired_locked(self, player, stamp)
                     await wars.recover_locked(self, player)
                     await wars.recover_force_locked(self, player)
+                    await b2_guild_force.recover_locked(self, player)
                     await pvp.recover_locked(self, player)
                 await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
@@ -982,6 +984,7 @@ class World:
             refresh_shop(data, self.tw, stamp)
             daily.initialize(data, self.tw, now=stamp)
             b1_bag_daily.refresh(data, self.tw, stamp)
+            b2_guild_force.refresh(data, self.tw, stamp)
             b2_xingdang_jail.refresh(data, self.tw, stamp)
             b2_pvp_social.refresh(data, self.tw, stamp)
             return b'period_refresh'
