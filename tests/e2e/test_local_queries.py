@@ -53,7 +53,7 @@ class LocalQueries(WorldCase):
                 result = await self.request(c, f'post_season_get_{mode}_data')
                 self.assertEqual(result[f'rpc_get_{mode}_post_season_teams_back'][0]['team_results'], {})
             mentor = await self.request(c, 'mentor_pull_recruitment', {})
-            self.assertEqual(mentor['mentor_do_event'][0]['data'], [])
+            self.assertEqual(mentor['mentor_do_event'][0]['data'], {})
             npc = await self.request(c, 'npc_find_all_collections')
             self.assertEqual(npc['rpc_npc_collect_do_event'][0]['data'], dict(local={}, database={}))
             for event, code in ((b'cloakroom_get_showrooms', 0), (b'create', 109097)):

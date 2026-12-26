@@ -279,6 +279,8 @@ def finish(data, tw, now, *, bound):
         stuffs, unpaid = growth.reward(
             data, tw, tw.rows['xingshang_config'][1]['special_paoshang_reward'][0], bound=bound)
         state['reward_count'] += 1
+        if day_play.DAY_PLAY in data:
+            day_play.credit(data, tw, PLAY_INDEX, now)
     data['base']['yinbing'] = 0
     state['run'] = {}
     return YABIAO_OK, {'yinbing': money, 'stuffs': stuffs, 'unpaid': unpaid}

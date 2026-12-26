@@ -4,7 +4,7 @@ Shares the harness of test_p7b_xingdang_growth: real member handlers, RPC codec,
 property schema, SQLite checkpoints and the locked TW 63.1.1.79 rows.
 """
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from hjyy.entities.avatar_members import imp_xingdang_growth, imp_xingdang_plays
 from hjyy.entities.avatar_members.registry import Registry
@@ -14,7 +14,7 @@ from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync import p7_xingdang as p7
 from hjyy.sync.schema import View
 from tests.unit.test_p7b_xingdang_growth import (
-    Flow, LIVE, RPCS, TW, character, count, put)
+    Flow, Harness, LIVE, RPCS, TW, character, count, put)
 
 DISHES = 'elite_chef_stuffs_data'
 
@@ -49,10 +49,6 @@ class Play(Flow):
 
 
 class Hunt(Play):
-    def setUp(self):
-        assassination.BOARD.clear()
-        self.addCleanup(assassination.BOARD.clear)
-
     async def hunt(self, game, event, name, *args):
         data = await self.body(game, 'assassination_do_event', name, *args)
         self.assertEqual(data['event'], event)
@@ -100,14 +96,41 @@ class Hunt(Play):
         self.assertEqual(code, assassination.OK)
         task_id = data['task_id'].decode()
         self.assertEqual(game.state()['base']['silver'], 400)
-        self.assertEqual(assassination.BOARD[task_id]['price'], 2600)
+        game.relog()
+        orders = await game.chat(assassination.public_orders)
+        self.assertEqual(orders[task_id]['price'], 2600)
         code, _ = await self.hunt(game, assassination.E_PUBLISH_TASK,
                                   'assassination_publish_task', order)
         self.assertNotEqual(code, assassination.OK)
-        self.assertEqual((game.state()['base']['silver'], len(assassination.BOARD)), (400, 1))
+        self.assertEqual((game.state()['base']['silver'], len(await game.chat(assassination.public_orders))),
+                         (400, 1))
         code, _ = await self.hunt(game, assassination.E_ENTER_PVP,
                                   'assassination_enter_pvp', 'target-1')
         self.assertEqual(code, assassination.ERR_NO_TASK)
+
+    async def test_failed_delivery_and_cold_restart_keep_one_paid_listing(self):
+        publisher = self.harness(character(silver=3000))
+        publisher.session.conn = Mock()
+        order = dict(task_lv=20, target_id='target-1', award=2600)
+        with patch.object(publisher.session, 'reply', new=AsyncMock(side_effect=ConnectionError)):
+            with self.assertRaises(ConnectionError):
+                await publisher.call('assassination_publish_task', order)
+        publisher.session.conn.abort.assert_called_once()
+        publisher.relog()
+        self.assertEqual(publisher.state()['base']['silver'], 400)
+        (paid,) = publisher.state()['assassination']['published']
+        with patch('tests.unit.test_p7b_xingdang_growth.ENTITY', b'p7b-hang-002'):
+            second = Harness(publisher.path, character())
+            self.addCleanup(second.db.__exit__)
+            code, data = await self.hunt(second, assassination.E_GET_TASKS,
+                                         'assassination_get_tasks_by_page', [20], 0, 1)
+            self.assertEqual(code, assassination.OK)
+            (visible,) = data['tasks']
+            self.assertEqual(visible['task']['ID'], paid.encode())
+            self.assertEqual(visible['task']['award'], 2600)
+            self.assertEqual(second.state()['assassination']['published'], {})
+        isolated = self.harness(character())
+        self.assertEqual(await isolated.chat(assassination.public_orders), {})
 
 
 class Escort(Play):
@@ -140,6 +163,12 @@ class Escort(Play):
         self.assertEqual(code, trade.ERR_PRICE_CHANGED)
         code, data = await market(trade.E_BUY_GOODS, 'xingshang_buy_goods', 1, 409505, 10, 134, 1, 0)
         self.assertEqual((code, data['remain_count'], data['get_count']), (trade.OK, 20, 10))
+        game.relog()
+        self.assertEqual(game.state()['xingshang']['goods'], {409505: 10})
+        self.assertEqual(game.state()['yabiao']['run']['dest'], 1)
+        self.assertEqual(game.state()['base']['yinbing'], quota - 1340)
+        code, data = await market(trade.E_NPC_INVENTORY, 'xingshang_get_npc_inventory', 1, 1)
+        self.assertEqual(data['goods_count'][409505], 20)
         code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
         self.assertEqual(code, trade.ERR_INVENTORY_NOT_EMPTY)
         await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 8)
@@ -153,6 +182,7 @@ class Escort(Play):
         code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
         self.assertEqual((code, data['yinbing']), (trade.YABIAO_OK, money))
         saved = game.state()
+        self.assertEqual(saved['day_play']['play_times'][33], 1)
         self.assertEqual((saved['base']['yinbing'], saved['yabiao']['reward_count'],
                           saved['yabiao']['run']), (0, 1, {}))
         self.assertEqual((await escort(trade.E_TASK, 'yabiao_request'))[0],

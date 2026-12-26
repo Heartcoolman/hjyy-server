@@ -7,11 +7,8 @@ Both services own their C2S lists in ARITY and dispatch by name:
 All names are C2S calls sampled in data/rpc_names.json; Method signatures use
 the sampled positional arity and requires='catalog' like the other P8 modules.
 
-mentor_pull_recruitment is already declared by imp_local_queries (the offline
-realm answers it with an empty recruitment list), and Registry rejects a
-second declaration as an ambiguous avatar method. p8_mentor keeps the full
-handler for direct dispatch, but this module leaves that one route to
-imp_local_queries so the registry stays conflict-free.
+imp_local_queries owns mentor_pull_recruitment and dispatches it to the
+same p8_mentor service, avoiding duplicate registration.
 """
 from hjyy.services import p8_jieyi, p8_mentor
 from .registry import Method

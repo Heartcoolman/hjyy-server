@@ -1363,101 +1363,92 @@ async def _op_rpc_mentor_real_recruit_personal_student(world, session, args):
             await _event(student, E_MODIFY_RELATION_NOTIFY, 0, data)
 
 
-async def _op_mentor_pull_application(world, session, args):
+def _poster_matches(filters, player):
+    # mentor_list_board.py:262/503 filters by school, nickname or number_id.
+    # Do not treat a local character id as an official numeric player id.
+    school = filters.get('school', 0)
+    if type(school) is not int or school and _school(player) != school:
+        return False
+    if 'nickname' in filters:
+        nick = filters['nickname']
+        if isinstance(nick, bytes):
+            try:
+                nick = nick.decode('utf-8')
+            except UnicodeDecodeError:
+                return False
+        if not isinstance(nick, str) or nick != _nick(player):
+            return False
+    if 'number_id' in filters:
+        own = _base(player).get('number_id')
+        if not own or filters['number_id'] != own:
+            return False
+    return True
+
+
+def _poster_entry(world, player, poster, kind):
+    root = _root(player)
+    pid = _wire(world, player.session.char.id)
+    # mentor_list_board.py:283,308,319,322 sorts custom_list.values(),
+    # indexes each value by id, and reads nickname, msg and mentor_level.
+    info = dict(id=pid, pid=pid, nickname=_nick(player), level=_level(player),
+                school=_school(player), body_type=_body_type(player),
+                mentor_level=int(root.get('mentor_level', 0)),
+                msg=poster.get('content', ''), ts=int(poster.get('ts', 0)))
+    props = player.actor.properties
+    if props.has_root('guild'):
+        info['guild_name'] = _root(player, 'guild').get('name', '')
+    if kind == POSTER_TYPE_RECRUIT:
+        info.update(master_id=pid, apprentice_no=_student_quota(world, int(root.get('mentor_point', 0))),
+                    active_student_count=len(_active_students(root)))
+    else:
+        info.update(student_id=pid)
+    return info
+
+
+async def _pull_posters(world, session, args, kind):
     state = _state(world)
+    recruit = kind == POSTER_TYPE_RECRUIT
+    event = E_PULL_RECRUITMENT if recruit else E_PULL_APPLICATION
     async with state.lock:
         await _settle_locked(world, state)
         caller = _player(world, session)
         if caller is None:
             return
-        filter_info = args[0] if isinstance(args[0], dict) else {}
+        filters = args[0]
+        if (type(filters) is not dict or len(filters) > 16 or not all(
+                type(x) is int or type(x) in (str, bytes) and len(x) <= 128
+                for x in (*filters, *filters.values()))):
+            await _respond(session, event, ERR_INVALID_MSG, {}, filter={})
+            return
         async with _held(world, caller) as held:
             if held is None:
                 return
             now = _now()
-            root = _root(caller)
-            cwire = _wire(world, caller.session.char.id)
-            rows = []
-            for wire_pid, ts in _fresh_request(root.get('apply_request', {}), now).items():
-                raw = _raw(world, wire_pid)
-                target = _online(world, raw) if raw else None
-                rows.append({
-                    'pid': wire_pid, 'master_id': cwire, 'student_id': wire_pid,
-                    'nick': _nick(target) if target else '',
-                    'name': _nick(target) if target else '',
-                    'level': _level(target) if target else 0,
-                    'school': _school(target) if target else 0,
-                    'body_type': _body_type(target) if target else 0,
-                    'ts': int(ts), 'content': '', 'personal': 0,
-                })
-            for raw, ts in state.personal_applies.get(caller.session.char.id, {}).items():
-                target = _online(world, raw)
-                rows.append({
-                    'pid': _wire(world, raw), 'master_id': cwire,
-                    'student_id': _wire(world, raw),
-                    'nick': _nick(target) if target else '',
-                    'name': _nick(target) if target else '',
-                    'level': _level(target) if target else 0,
-                    'school': _school(target) if target else 0,
-                    'body_type': 0, 'ts': int(ts), 'content': '', 'personal': 1,
-                })
-            data = {'list': rows, 'filter': filter_info}
-            await _respond(session, E_PULL_APPLICATION, 0, data, filter=filter_info)
+            rows = {}
+            for peer in world.players.values():
+                if not _live(world, peer) or not _poster_matches(filters, peer):
+                    continue
+                root = _root(peer)
+                poster = root.get('my_poster', {}).get(kind)
+                if not poster or not 0 <= now - int(poster.get('ts', 0)) < POSTER_EXPIRE_GAP:
+                    continue
+                if recruit:
+                    if not _master_qualified(world, peer) or not _master_quota_ok(world, root):
+                        continue
+                elif root.get('my_master') or _check_student_level(world, peer):
+                    continue
+                info = _poster_entry(world, peer, poster, kind)
+                rows[info['id']] = info
+            # mentor_service.py:213 indexes its cache by the top-level filter.
+            await _respond(session, event, 0, rows, filter=filters)
+
+
+async def _op_mentor_pull_application(world, session, args):
+    await _pull_posters(world, session, args, POSTER_TYPE_APPLY)
 
 
 async def _op_mentor_pull_recruitment(world, session, args):
-    state = _state(world)
-    async with state.lock:
-        await _settle_locked(world, state)
-        caller = _player(world, session)
-        if caller is None:
-            return
-        filter_info = args[0] if isinstance(args[0], dict) else {}
-        async with _held(world, caller) as held:
-            if held is None:
-                return
-            now = _now()
-            rows = []
-            for player in world.players.values():
-                if player is caller or not _live(world, player):
-                    continue
-                if not _master_qualified(world, player):
-                    continue
-                root = _root(player)
-                if player.session.char.id != caller.session.char.id and not _master_quota_ok(world, root):
-                    continue
-                poster = root.get('my_poster', {}).get(POSTER_TYPE_RECRUIT)
-                if poster and now - int(poster.get('ts', 0)) > POSTER_EXPIRE_GAP:
-                    continue
-                content = poster.get('content', '') if poster else ''
-                ts = int(poster.get('ts', 0)) if poster else 0
-                rows.append({
-                    'pid': _wire(world, player.session.char.id),
-                    'master_id': _wire(world, player.session.char.id),
-                    'nick': _nick(player), 'name': _nick(player),
-                    'level': _level(player), 'school': _school(player),
-                    'body_type': _body_type(player), 'content': content,
-                    'msg': content, 'ts': ts,
-                    'apprentice_no': _student_quota(world, int(root.get('mentor_point', 0))),
-                    'active_student_count': len(_active_students(root)),
-                })
-            if not rows:
-                # Fall back to the caller's own recruitment poster list.
-                root = _root(caller)
-                poster = root.get('my_poster', {}).get(POSTER_TYPE_RECRUIT)
-                if poster:
-                    rows.append({
-                        'pid': _wire(world, caller.session.char.id),
-                        'master_id': _wire(world, caller.session.char.id),
-                        'nick': _nick(caller), 'name': _nick(caller),
-                        'level': _level(caller), 'school': _school(caller),
-                        'body_type': _body_type(caller),
-                        'content': poster.get('content', ''),
-                        'msg': poster.get('content', ''),
-                        'ts': int(poster.get('ts', 0)),
-                    })
-            data = {'list': rows, 'filter': filter_info}
-            await _respond(session, E_PULL_RECRUITMENT, 0, data, filter=filter_info)
+    await _pull_posters(world, session, args, POSTER_TYPE_RECRUIT)
 
 
 async def _op_mentor_clear_request(world, session, args):

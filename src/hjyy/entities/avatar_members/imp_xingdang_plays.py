@@ -98,18 +98,23 @@ async def assassination_get_tasks_by_page(session, name, args):
     if values is None:
         return
     levels, star, page = values
+    queries = levels if isinstance(levels, (list, tuple)) else (levels,)
+    public = any((assassination._level(lv) or 0) > assassination.MAX_PVE_INDEX for lv in queries)
+    orders = await session.app.db.chat(assassination.public_orders) if public else {}
     await _hunt(session, name, assassination.E_GET_TASKS,
                 lambda data, tw, now, bound: assassination.get_tasks(data, tw, levels, star, page,
-                                                                     now))
+                                                                     now, orders))
 
 
 async def assassination_pickup_task(session, name, args):
     values = growth.parse(session, name, args, LEVEL, INSTANCE_ID, growth.flag)
     if values is None:
         return
+    public = (assassination._level(values[0]) or 0) > assassination.MAX_PVE_INDEX
+    orders = await session.app.db.chat(assassination.public_orders) if public else {}
     await _hunt(session, name, assassination.E_PICKUP_TASK,
                 lambda data, tw, now, bound: assassination.pickup(data, tw, values[0], values[1],
-                                                                  now))
+                                                                  now, orders))
 
 
 async def assassination_finish_task(session, name, args):
@@ -133,22 +138,12 @@ async def assassination_publish_task(session, name, args):
     values = growth.parse(session, name, args, growth.mapping(16))
     if values is None:
         return
-    order, task_id, placed = values[0], uuid4().hex[:24], {}
+    order, task_id = values[0], uuid4().hex[:24]
     if type(order.get('target_id')) is bytes:
         order['target_id'] = order['target_id'].hex()
 
-    def replies(code, payload, state):
-        placed.clear()
-        if code == assassination.OK:
-            placed.update(state['assassination']['published'][task_id])
-        return [('assassination_do_event',
-                 {'event': assassination.E_PUBLISH_TASK, 'errcode': code, 'data': payload})]
-
-    await _send(session, name, HUNT_NEED,
-                lambda data, tw, now, bound: assassination.publish(data, tw, order, now, task_id),
-                replies, ok=assassination.OK)
-    if placed:
-        assassination.post(placed, task_id)
+    await _hunt(session, name, assassination.E_PUBLISH_TASK,
+                lambda data, tw, now, bound: assassination.publish(data, tw, order, now, task_id))
 
 
 async def assassination_get_target_state(session, name, args):
