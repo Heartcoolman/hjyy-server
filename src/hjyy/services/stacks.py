@@ -1,8 +1,9 @@
 """TW stacks. Server slots are one-based, unlike projected item.index."""
 from uuid import uuid4
 
-from hjyy.sync import equipment
+from hjyy.sync import equipment, p10_shenbing as artifact
 from hjyy.sync.live import CATALOG, FieldError
+from hjyy.sync.p10_inventory import FORMATION
 from . import diamonds
 from .chapter import instance_key
 from .movement import movement_delivery
@@ -34,7 +35,26 @@ _EXTRA_TABS = {
 
 def _identity(item):
     # No trading transitions. Keep items with different metadata separate.
-    return {k: v for k, v in item.items() if k not in ('index', 'wrap_count', 'ts_got')}
+    # avatar/stuff_base.py:14 defines bind=0 when absent.
+    return {k: v for k, v in item.items()
+            if k not in ('index', 'wrap_count', 'ts_got') and not (k == 'bind' and v == 0)}
+
+
+def _signature(value):
+    # Appraisals and inlaid gems have nested metadata. Never hash a raw map
+    # or drop fields merely because they are unhashable.
+    if isinstance(value, dict):
+        return frozenset((k, _signature(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return tuple(_signature(v) for v in value)
+    return value
+
+
+_SPECIAL = (artifact.BAG, artifact.DIAMONDS, FORMATION)
+
+
+def _materials(bag):
+    return sorted(artifact.entries(bag), key=lambda pair: pair[1]['index'])
 
 
 def _require(condition, reason):
@@ -98,7 +118,7 @@ def _combine(bag, items, pairs):
         size = items.limits(no)[0]
         if size == 1:
             continue
-        signature = tuple(sorted(_identity(stack).items()))
+        signature = _signature(_identity(stack))
         target = open_stacks.get(signature)
         if target is not None:
             moved = min(size - target['wrap_count'], stack['wrap_count'])
@@ -115,13 +135,14 @@ def _combine(bag, items, pairs):
 
 def organize(state, items, ids):
     """StuffService.force_wrap_stuff:1468 sends all owned IDs for one number."""
-    capacity = max(state[NORMAL_BAG]['capacity'], state.get(diamonds.BAG, {}).get('capacity', 0))
+    capacity = max(state.get(root, {}).get('capacity', 0)
+                   for root in (NORMAL_BAG, diamonds.BAG, *_SPECIAL))
     if type(ids) is not list or not 2 <= len(ids) <= capacity:
         return BAD_COUNT
     keys = {instance_key(raw) for raw in ids}
-    roots = (NORMAL_BAG, diamonds.BAG, BAG, equipment.BAG, equipment.WORN)
+    roots = (NORMAL_BAG, diamonds.BAG, BAG, equipment.BAG, equipment.WORN, *_SPECIAL)
     found = [name for name in roots if keys & state.get(name, {}).keys()]
-    if None in keys or len(found) != 1 or found[0] not in (NORMAL_BAG, diamonds.BAG):
+    if None in keys or len(found) != 1 or found[0] not in (NORMAL_BAG, diamonds.BAG, *_SPECIAL):
         return BAD_ID
     bag = state[found[0]]
     if not keys <= bag.keys():
@@ -133,7 +154,8 @@ def organize(state, items, ids):
     if found[0] == diamonds.BAG:
         items = diamonds.DiamondItems.load(items.data)
     no = bag[next(iter(keys))]['No']
-    pairs = [(key, stack) for key, stack in _ordered(bag) if stack['No'] == no]
+    ordered = _materials if found[0] in _SPECIAL else _ordered
+    pairs = [(key, stack) for key, stack in ordered(bag) if stack['No'] == no]
     if keys != {key for key, _ in pairs} or items.limits(no)[0] < 2:
         return BAD_ITEM
     if any(_identity(stack) != _identity(pairs[0][1]) for _, stack in pairs):
@@ -161,6 +183,39 @@ def compact(state, items, kind):
         for index, (_, item) in enumerate(_ordered(bag), start=1):
             item['index'] = index
         return OK
+    if kind == 3147 and state.get(FORMATION):
+        from .p10_inventory import FormationItems
+        formation = FormationItems.load(items.data)
+        try:
+            formation.validate(state)
+        except FieldError:
+            return BAD_TYPE
+        bag = state[FORMATION]
+        _combine(bag, formation, _materials(bag))
+        for index, (_, stack) in enumerate(_materials(bag), 1):
+            stack['index'] = index
+        return OK
+    if kind in (3167, 3168):
+        # stuff_consts.get_bag_name_by_type:785. Only object IDs are items.
+        root = _EXTRA_TABS[kind]
+        bag = state.get(root, {})
+        if type(bag) is not dict:
+            return BAD_TYPE
+        if bag:
+            from . import p10_shenbing
+            rule = (artifact.ROOTS[root] if root == artifact.BAG else
+                    artifact.extend_diamonds(artifact.p8_r3.DRAGON_DIAMOND_STUFFS))
+            try:
+                rule.validate(bag)
+                if any(p10_shenbing.bag_for(items.data, v['No']) != root
+                       for _, v in artifact.entries(bag)):
+                    return BAD_TYPE
+                _combine(bag, items, _materials(bag))
+                for index, (_, item) in enumerate(_materials(bag), start=1):
+                    item['index'] = index
+            except (KeyError, TypeError, ValueError):
+                return BAD_TYPE
+            return OK
     if kind in _EXTRA_TABS:
         extra = state
         rule = CATALOG

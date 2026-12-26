@@ -41,9 +41,9 @@ def _normalize_item_no(tw, number):
     return number
 
 
-def _add_stuff(tw, stuffs, number, count):
+def _add_stuff(stuffs, number, count):
     if type(number) is int and number > 0 and type(count) is int and count > 0:
-        number = _normalize_item_no(tw, number)
+        # Retain the bound ID (misc.py:43). mail.grant_item splits it at delivery.
         stuffs[number] = stuffs.get(number, 0) + count
 
 
@@ -52,78 +52,111 @@ def _add_token(tokens, token, amount):
         tokens[token] = tokens.get(token, 0) + amount
 
 
+# TW 63.1.1.79 rewards[94301] gives 516001, NOT the contents of that
+# box. stuff_items[516001].item_box -> rewards[93001]: blackcoin=(41,41),
+# gold=(301,301), gamescore=((1126,22,22),). fixed_rewards_display holds
+# icon references, never item grants. money_consts.py and reward_pack.py
+# represent currencies as token pairs and exp as its own scalar.
+# SERVER_DRAFT_POLICY: extra_reward_list is the aggregate of the numbered
+# columns. Roll each matching group once, with independent weighted pools.
+# Unsupported conditional or side-effect columns stop ordinary box opening.
+_BOX_KEYS = frozenset((
+    'id', 'source_no', 'skip', 'is_random', 'fixed_stuff', 'random_stuff_list',
+    'gold', 'silver', 'blackcoin', 'diamond', 'gamescore', 'exp', 'sub_reward_list',
+    'extra_reward_list', 'reward_level_limit', 'reward_display_type', 'performance_type',
+    'fixed_rewards_display', 'random_rewards_display', 'paomadeng_stuff_no',
+    'paomadeng_no', 'notice_id', 'if_festival_show',
+    *(f'{key}_{i}' for i in range(1, 6) for key in ('extra_reward_list', 'reward_level_limit'))))
+_CURRENCY = {'diamond': 0, 'blackcoin': 1, 'silver': _SILVER, 'gold': _GOLD}
+
+
 def _roll_range(pair):
-    if type(pair) not in (tuple, list) or len(pair) != 2:
-        return 0
     low, high = pair
-    if type(low) is not int or type(high) is not int:
-        return 0
-    low, high = min(low, high), max(low, high)
-    if high <= 0:
-        return 0
-    low = max(low, 0)
+    if type(low) is not int or type(high) is not int or not 0 <= low <= high:
+        raise ValueError('invalid reward range')
     return low if low == high else _randint(low, high)
 
 
-def _roll_once(tw, reward, stuffs, tokens):
-    for entry in reward.get('fixed_stuff') or ():
-        if type(entry) not in (tuple, list) or len(entry) != 3:
-            continue
-        number, low, high = entry
-        if type(number) is not int or type(low) is not int or type(high) is not int:
-            continue
-        if number <= 0:
-            continue
-        low, high = min(low, high), max(low, high)
-        if high <= 0:
-            continue
-        low = max(low, 1)
-        count = low if low == high else _randint(low, high)
-        _add_stuff(tw, stuffs, number, count)
-    for pool in reward.get('random_stuff_list') or ():
-        if type(pool) not in (tuple, list) or not pool:
-            continue
-        choices, total = [], 0
-        for entry in pool:
-            if type(entry) not in (tuple, list) or len(entry) != 3:
-                continue
-            number, count, weight = entry
-            if (type(number) is not int or type(count) is not int or type(weight) is not int
-                    or weight <= 0):
-                continue
-            choices.append((number, count, weight))
-            total += weight
-        if total <= 0:
-            continue
-        if len(choices) == 1:
-            number, count, _ = choices[0]
-            _add_stuff(tw, stuffs, number, count)
-            continue
-        pick = _randint(1, total)
-        for number, count, weight in choices:
-            pick -= weight
-            if pick <= 0:
-                _add_stuff(tw, stuffs, number, count)
-                break
-    _add_token(tokens, _GOLD, _roll_range(reward.get('gold')))
-    _add_token(tokens, _SILVER, _roll_range(reward.get('silver')))
+def _pick(pool):
+    if not pool or any(type(entry[-1]) is not int or entry[-1] < 0 for entry in pool):
+        raise ValueError('invalid reward weight')
+    total = sum(entry[-1] for entry in pool)
+    if not total:
+        raise ValueError('empty reward pool')
+    pick = _randint(1, total) if len(pool) > 1 else 1
+    for entry in pool:
+        pick -= entry[-1]
+        if pick <= 0:
+            return entry
+    raise ValueError('invalid roll')
 
 
-def _payload(stuffs, tokens):
+def _roll_once(tw, reward, stuffs, tokens, level, depth=0):
+    if depth > 4 or reward.get('choose_reward_id'):
+        raise ValueError('nested or unselected reward')
+    if level is not None and set(reward) - _BOX_KEYS:
+        raise ValueError('unresolved reward columns')
+    for number, low, high in reward.get('fixed_stuff', ()):
+        _add_stuff(stuffs, number, _roll_range((low, high)))
+    for pool in reward.get('random_stuff_list', ()):
+        number, count, _ = _pick(pool)
+        _add_stuff(stuffs, number, count)
+    for field, token in _CURRENCY.items():
+        if field in reward:
+            _add_token(tokens, token, _roll_range(reward[field]))
+    for token, low, high in reward.get('gamescore', ()):
+        _add_token(tokens, token, _roll_range((low, high)))
+    exp = _roll_range(reward['exp']) if 'exp' in reward else 0
+    children = []
+    if level is not None:
+        extras = reward.get('extra_reward_list', ())
+        limits = reward.get('reward_level_limit', ())
+        if len(limits) != len(extras):
+            raise ValueError('unpaired reward level ranges')
+        for (low, high), group in zip(limits, extras):
+            if low <= level <= high:
+                children.extend(group)
+    for pool in reward.get('sub_reward_list', ()):
+        child, _ = _pick(pool)
+        if child:
+            children.append(child)
+    for child in children:
+        row = tw.get('rewards', child)
+        if row.get('id') != child:
+            raise ValueError('wrong child reward')
+        exp += _roll_once(tw, row, stuffs, tokens, level, depth + 1)
+    return exp
+
+
+def _payload(stuffs, tokens, exp=0):
     payload = {}
     if stuffs:
         payload['stuffs'] = [[number, count] for number, count in sorted(stuffs.items())]
     if tokens:
         payload['tokens'] = [[token, amount] for token, amount in sorted(tokens.items())]
+    if exp:
+        payload['exp'] = exp
     return payload
 
 
-def roll_reward(tw, reward, count):
-    """Roll a locked rewards row `count` times into one canonical reward mapping."""
+def roll_reward(tw, reward, count, *, level=None):
+    """Roll a rewards row. Existing callers without level own conditional extras."""
     stuffs, tokens = {}, {}
-    for _ in range(count):
-        _roll_once(tw, reward, stuffs, tokens)
-    return _payload(stuffs, tokens)
+    exp = sum(_roll_once(tw, reward, stuffs, tokens, level) for _ in range(count))
+    return _payload(stuffs, tokens, exp)
+
+
+def combine(packs):
+    """One canonical RewardPack, retaining distinct bound and unbound numbers."""
+    stuffs, tokens, exp = {}, {}, 0
+    for pack in packs:
+        if not pack:
+            raise MailError('empty reward')
+        for key, target in (('stuffs', stuffs), ('tokens', tokens)):
+            for number, value in pack.get(key, ()):
+                target[number] = target.get(number, 0) + value
+        exp += pack.get('exp', 0)
+    return _payload(stuffs, tokens, exp)
 
 
 def _deduct(state, key, item_no, count):
@@ -155,6 +188,15 @@ def _box_row(tw, item_no):
     if not isinstance(reward, Mapping) or reward.get('id') != box_id:
         return row, None
     return row, reward
+
+
+def _use_operation(session):
+    # SERVER_DRAFT_POLICY: reuse a transport-frame receipt on redelivery,
+    # preserving the existing isolated-session fallback.
+    frame = getattr(session, 'frame_number', 0)
+    if frame > 0 and getattr(session, 'session_id', None):
+        return f'p10items.single.{session.session_id}.{frame}'
+    return uuid4().hex
 
 
 async def _reply_error(session, err, item_no):
@@ -209,22 +251,26 @@ def _related_boxes(tw, row):
     return rewards, weights
 
 
-def _roll_related(tw, rewards, weights, count):
-    total = sum(weights)
-    stuffs, tokens = {}, {}
-    for _ in range(count):
-        if len(rewards) == 1:
-            reward = rewards[0]
-        else:
-            pick = _randint(1, total)
-            reward = rewards[-1]
-            for candidate, weight in zip(rewards, weights):
-                pick -= weight
-                if pick <= 0:
-                    reward = candidate
-                    break
-        _roll_once(tw, reward, stuffs, tokens)
-    return _payload(stuffs, tokens)
+def box_reward(tw, row, count, level):
+    """Use either the direct item_box or its related_box_num alternative once."""
+    if row.get('item_box'):
+        _, reward = _box_row(tw, row['no'])
+        if not reward:
+            raise MailError('unknown box')
+        result = roll_reward(tw, reward, count, level=level)
+    else:
+        rewards, weights = _related_boxes(tw, row)
+        if rewards is None:
+            raise MailError('unknown related box')
+        pool = tuple(zip(rewards, weights))
+        stuffs, tokens, exp = {}, {}, 0
+        for _ in range(count):
+            reward, _ = _pick(pool)
+            exp += _roll_once(tw, reward, stuffs, tokens, level)
+        result = _payload(stuffs, tokens, exp)
+    if not result:
+        raise MailError('empty box')
+    return result
 
 
 async def use_box_locked(world, player, key, count=1):
@@ -247,26 +293,17 @@ async def use_box_locked(world, player, key, count=1):
     if type(count) is not int or count <= 0 or count > entry.get('wrap_count', 0):
         await _reply_error(session, BAD_COUNT, item_no)
         return True
-    use_related = not row.get('item_box')
-    if use_related:
-        rewards, weights = _related_boxes(world.tw, row)
-        if rewards is None:
-            await _reply_error(session, BAD_ITEM, item_no)
-            return True
-        try:
-            payload = _roll_related(world.tw, rewards, weights, count)
-        except (TypeError, ValueError):
-            await _reply_error(session, BAD_ITEM, item_no)
-            return True
-    else:
-        if reward is None or reward.get('choose_reward_id'):
-            await _reply_error(session, BAD_ITEM, item_no)
-            return True
-        try:
-            payload = roll_reward(world.tw, reward, count)
-        except (TypeError, ValueError):
-            await _reply_error(session, BAD_ITEM, item_no)
-            return True
+    if count > row.get('maxopen_limit', count):
+        await _reply_error(session, BAD_COUNT, item_no)
+        return True
+    if not _level_ok(draft, row):
+        await _reply_error(session, 112006, item_no)  # ERR_LACK_LEVEL
+        return True
+    try:
+        payload = box_reward(world.tw, row, count, draft['base']['level'])
+    except (TypeError, ValueError):
+        await _reply_error(session, BAD_ITEM, item_no)
+        return True
     try:
         _deduct(draft, key, item_no, count)
         apply_reward(world, draft, payload)
@@ -279,7 +316,7 @@ async def use_box_locked(world, player, key, count=1):
         apply_reward(world, state, payload)
         return b'use_box'
 
-    receipt = await world.change_locked(player, uuid4().hex, apply)
+    receipt = await world.change_locked(player, _use_operation(session), apply)
     await _reply_success(world, player, session, item_no, receipt)
     return True
 
@@ -300,6 +337,10 @@ async def use_choose_locked(world, player, key, count, choose):
     if type(count) is not int or count <= 0 or count > entry.get('wrap_count', 0):
         return await _reply_error(session, BAD_COUNT, item_no)
     row, reward = _box_row(world.tw, item_no)
+    if row and count > row.get('maxopen_limit', count):
+        return await _reply_error(session, BAD_COUNT, item_no)
+    if row and not _level_ok(draft, row):
+        return await _reply_error(session, 112006, item_no)
     choose_ids = reward.get('choose_reward_id') if isinstance(reward, Mapping) else None
     if (not isinstance(choose_ids, (tuple, list)) or not choose_ids
             or any(type(cid) is not int or cid <= 0 for cid in choose_ids)):
@@ -324,11 +365,8 @@ async def use_choose_locked(world, player, key, count, choose):
     if total != count:
         return await _reply_error(session, BAD_INPUT, item_no)
     try:
-        stuffs, tokens = {}, {}
-        for child, pick in picks:
-            for _ in range(pick):
-                _roll_once(world.tw, child, stuffs, tokens)
-        payload = _payload(stuffs, tokens)
+        payload = combine(roll_reward(world.tw, child, pick, level=draft['base']['level'])
+                          for child, pick in picks)
     except (TypeError, ValueError):
         return await _reply_error(session, BAD_ITEM, item_no)
     try:
@@ -342,7 +380,7 @@ async def use_choose_locked(world, player, key, count, choose):
         apply_reward(world, state, payload)
         return b'use_choose_reward'
 
-    receipt = await world.change_locked(player, uuid4().hex, apply)
+    receipt = await world.change_locked(player, _use_operation(session), apply)
     return await _reply_success(world, player, session, item_no, receipt)
 
 

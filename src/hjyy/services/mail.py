@@ -13,7 +13,11 @@ Client contract evidence (TW archive `63.1.1.79`):
 - `hexm/common/reward_pack/reward_pack.py` (`SIMPLE_KEYS`, `DICT_KEYS` containing
   `'stuffs'`/`'tokens'`, `_dict2bivector`/`_bivector2dict` pair-list encoding).
 - `hexm/common/consts/money_consts.py` (0=TYPE_DIAMOND, 2=TYPE_SILVER, 3=TYPE_GOLD,
-  2000=TYPE_BIND_DIMOND). Token type 1 (TYPE_BLACK_COIN) is not a base currency and is rejected.
+  2000=TYPE_BIND_DIMOND). The operator mail whitelist remains
+  restricted. Catalog rewards can also carry TYPE_BLACK_COIN=1 and festival
+  currencies (money_consts.is_festival_coin:146, util.get_money_by_type:269).
+- TW 63.1.1.79 common/misc.py:43, avatar/stuffs.py:542: a bound item number
+  must survive the RewardPack, JSON and claim intact. Split only on grant.
 """
 import asyncio
 from collections.abc import Mapping
@@ -25,6 +29,7 @@ from uuid import uuid4
 
 from hjyy.storage import emails as store
 from hjyy.sync.schema import View
+from hjyy.sync.p10_inventory import FORMATION
 from . import diamonds as diamond_service, equipment, level_cap
 from .diamonds import DiamondItems
 from .movement import movement_delivery
@@ -169,11 +174,20 @@ def _bags(tw):
     return normal, diamond, task
 
 
+def split_item(tw, number):
+    from . import day_play
+    try:
+        return day_play.split_bound(number, tw)
+    except day_play.Unsupported as exc:
+        raise MailError('invalid binding') from exc
+
+
 def item_kind(tw, number):
     """Resolve a real item template in the locked TW tables; raise MailError if unknown."""
     number = _integer(number, 'item number')
     if number <= 0:
         raise MailError('item number must be positive')
+    number, _ = split_item(tw, number)
     normal, diamond, task = _bags(tw)
     rows = tw.rows
     if number in rows.get('stuff_items', {}):
@@ -181,6 +195,18 @@ def item_kind(tw, number):
             diamond._template(number)
             return 'diamond'
         normal._template(number)
+        if rows['stuff_item_no_to_type'].get(number, {}).get('stuff_type') == 3147:
+            from .p10_inventory import FormationItems
+            FormationItems.load(tw)._template(number)
+            return FORMATION
+        from . import p10_shenbing as artifact
+        root = artifact.bag_for(tw, number)
+        if root:
+            row = rows['stuff_items'][number]
+            if (row.get('is_shenbing_equip') or row.get('lsy_kind')
+                    or number == tw.get('shenbing_misc', 1)['shenbing_tayin_item']):
+                raise MailError('missing rolled artifact data')
+            return root
         return 'normal'
     if number in rows.get('task_stuffs', {}):
         task._template(number)
@@ -192,7 +218,7 @@ def item_kind(tw, number):
     raise MailError(f'unknown item template {number} in locked TW tables')
 
 
-def normalize_reward(tw, reward):
+def normalize_reward(tw, reward, *, catalog_tokens=False):
     """Validate reward against locked tables; return canonical JSON-ready dict."""
     if reward is None:
         return {}
@@ -202,7 +228,11 @@ def normalize_reward(tw, reward):
     exp = 0 if exp_raw is None else _integer(exp_raw, 'exp')
     if exp < 0 or exp > INT64_MAX:
         raise MailError('exp must be non-negative and within int64')
-    tokens = _merge_pairs(reward.get('tokens'), 'tokens', allowed_keys=set(TOKEN_FIELDS))
+    tokens = _merge_pairs(reward.get('tokens'), 'tokens',
+                          allowed_keys=None if catalog_tokens else TOKEN_FIELDS)
+    if catalog_tokens:
+        for token in tokens:
+            _token_field(tw, token)
     stuffs = _merge_pairs(reward.get('stuffs'), 'stuffs')
     for no in stuffs:
         item_kind(tw, no)
@@ -418,7 +448,7 @@ async def send_mail(app, character_id, *, etype=SYS_EMAIL, title, content,
 def prepare_record(tw, character_id, *, etype=SYS_EMAIL, title, content,
                    sender=DEFAULT_SENDER, sender_npc=DEFAULT_SENDER_NPC,
                    template_no=0, reward=None, expire_days=EMAIL_DEFAULT_REMIND_DAY,
-                   source='system', idempotency_key=None, now=None):
+                   source='system', idempotency_key=None, now=None, catalog_tokens=False):
     etype = _integer(etype, 'etype')
     if etype not in MAIL_ETYPES:
         raise MailError('etype must be 1, 2, 3 or 5')
@@ -436,7 +466,7 @@ def prepare_record(tw, character_id, *, etype=SYS_EMAIL, title, content,
         if not idempotency_key:
             raise MailError('idempotency_key must not be empty')
 
-    canonical = normalize_reward(tw, reward)
+    canonical = normalize_reward(tw, reward, catalog_tokens=catalog_tokens)
     reward_json = json.dumps(canonical, ensure_ascii=False, separators=(',', ':')) if canonical else None
     char_hex = owner_key(character_id)
     created = int(time.time()) if now is None else _integer(now, 'now')
@@ -477,61 +507,103 @@ async def send_mail_detail(app, character_id, *, etype=SYS_EMAIL, title, content
     }
 
 
-def _token_delta(pairs):
-    out = {}
-    for pair in pairs or ():
-        tok, count = int(pair[0]), int(pair[1])
-        if tok not in TOKEN_FIELDS:
-            raise MailError(f'unsupported token type {tok}')
-        if count <= 0:
-            continue
-        field = TOKEN_FIELDS[tok]
-        out[field] = out.get(field, 0) + count
-    return out
+def insert_prepared_in_transaction(db, fields):
+    """Store one replacement or overflow mail with the character checkpoint.
+
+    SERVER_DRAFT_POLICY: replays reuse a matching owner, source and attachment.
+    A reused operation key with different assets aborts the character transaction.
+    Do not call storage.emails.insert_email here: it commits its own transaction.
+    """
+    key = fields.get('idempotency_key')
+    if not db.in_transaction or not key or not fields.get('reward_json'):
+        raise MailError('missing transaction, key or attachment')
+    previous = db.execute(
+        'SELECT eid,character_id,etype,source,reward_json FROM character_emails '
+        'WHERE idempotency_key=?', (key,)).fetchone()
+    if previous:
+        if tuple(previous)[1:] != tuple(fields[k] for k in (
+                'character_id', 'etype', 'source', 'reward_json')):
+            raise MailError('conflicting mail replay')
+        return previous[0]
+    db.execute("""INSERT INTO character_emails
+        (eid,character_id,etype,template_no,sender,sender_npc,title,content,
+         reward_json,created_at,expire_at,source,idempotency_key)
+        VALUES (:eid,:character_id,:etype,:template_no,:sender,:sender_npc,:title,
+                :content,:reward_json,:created_at,:expire_at,:source,:idempotency_key)""", fields)
+    return fields['eid']
+
+
+def _token_field(tw, token):
+    if token in TOKEN_FIELDS:
+        return TOKEN_FIELDS[token]
+    # money_consts.py and avatar/player_base.py (owner + persistent).
+    extra = {1: 'black_coin', 8: 'yueli', 55: 'fuben_low', 56: 'fuben_high', 57: 'fuben_share'}
+    if token in extra:
+        return extra[token]
+    if token >= 1000 and tw.rows['wealth_token_definition'].get(token, {}).get('token_id') == token:
+        return 'festival_coins'
+    raise MailError(f'unsupported token type {token}')
+
+
+def grant_item(state, tw, number, count):
+    """One canonical RewardPack entry on a detached state, including its binding."""
+    from . import p10_shenbing as artifact
+    kind = item_kind(tw, number)
+    no, bind = split_item(tw, number)
+    normal, diamond, task = _bags(tw)
+    if kind in artifact.BAG_TYPES.values():
+        if kind not in state:
+            raise MailError('artifact bag missing')
+        try:
+            artifact.grant(state, tw, no, count, bind=bind)
+        except artifact.Refused as exc:
+            if exc.code in artifact.FULL.values():
+                from hjyy.sync.live import FieldError
+                raise FieldError((kind,), 'bag_full') from None
+            raise MailError('invalid artifact grant') from exc
+    elif kind == FORMATION:
+        from .p10_inventory import FormationItems
+        if kind not in state:
+            raise MailError('formation bag missing')
+        FormationItems.load(tw).grant(state, no, count, bind=bind)
+    elif kind == 'equip':
+        for _ in range(count):
+            key = equipment.grant(state, tw, no)
+            if bind:
+                state[equipment.BAG][key]['bind'] = 1
+    else:
+        bag = {'normal': normal, 'diamond': diamond, 'task': task}[kind]
+        bag.grant(state, no, count, bind=bind)
 
 
 def apply_reward(world, state, reward):
-    """Grant all tokens/exp/items to detached `state` or raise (leaving `state` untouched)."""
+    """Grant every token, experience and item together, or leave state untouched."""
+    from hjyy.sync.p10_shenbing import BAG, DIAMONDS
     tw = world.tw
-    app_config = getattr(getattr(world, 'app', None), 'config', None)
-    cap = getattr(app_config, 'level_cap', None)
-    normal, diamond, task = _bags(tw)
-
-    base = state['base']
-    deltas = _token_delta(reward.get('tokens'))
-    for field, amount in deltas.items():
-        if base.get(field, 0) + amount > INT64_MAX:
-            raise MailError('currency overflow')
-
-    # Pre-check all templates & stack sizes on copies of the bags so any failure
-    # leaves `state` untouched even when apply_reward is called directly in tests.
+    cap = getattr(getattr(getattr(world, 'app', None), 'config', None), 'level_cap', None)
     tmp = copy.deepcopy(state)
-    base_copy = tmp['base']
-    exp = reward.get('exp', 0)
-    if exp and exp > 0:
-        level_cap.grant_exp_capped(tw, base_copy, int(exp), cap)
-    for field, amount in deltas.items():
-        base_copy[field] = base_copy.get(field, 0) + amount
+    base = tmp['base']
+    exp = _integer(reward.get('exp', 0), 'exp')
+    if not 0 <= exp <= INT64_MAX:
+        raise MailError('invalid experience')
+    if exp:
+        level_cap.grant_exp_capped(tw, base, exp, cap)
+    for token, amount in _merge_pairs(reward.get('tokens'), 'tokens').items():
+        field = _token_field(tw, token)
+        wallet, key = ((base.setdefault(field, {}), token)
+                       if field == 'festival_coins' else (base, field))
+        total = wallet.get(key, 0) + amount
+        if total > INT64_MAX:
+            raise MailError('currency overflow')
+        wallet[key] = total
     equipment.initialize(tmp, tw)
+    for number, count in _merge_pairs(reward.get('stuffs'), 'stuffs').items():
+        grant_item(tmp, tw, number, count)
 
-    for pair in reward.get('stuffs') or ():
-        no, count = int(pair[0]), int(pair[1])
-        kind = item_kind(tw, no)
-        if kind == 'diamond':
-            diamond.grant(tmp, no, count)
-        elif kind == 'normal':
-            normal.grant(tmp, no, count)
-        elif kind == 'task':
-            task.grant(tmp, no, count)
-        else:  # equip
-            for _ in range(count):
-                equipment.grant(tmp, tw, no)
-
-    # Everything succeeded on tmp; publish into `state` in one step.
-    base.clear()
-    base.update(tmp['base'])
+    state['base'].clear()
+    state['base'].update(base)
     for root in ('normal_stuffs_data', 'diamond_stuffs_data', 'task_stuffs_data',
-                 equipment.BAG, equipment.WORN):
+                 equipment.BAG, equipment.WORN, BAG, DIAMONDS, FORMATION):
         if root in tmp:
             state[root] = tmp[root]
     return state

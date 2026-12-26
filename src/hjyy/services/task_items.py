@@ -60,6 +60,9 @@ class _Items:
         self.validate(state)
         state.setdefault(self.bag, {}).setdefault('capacity', self.slots)
 
+    def _rule(self):
+        return CATALOG.children[self.bag]
+
     def validate(self, state):
         if not isinstance(state, Mapping):
             raise FieldError((self.bag,), 'invalid_bag')
@@ -74,7 +77,7 @@ class _Items:
         if len(entries) > capacity:
             raise FieldError((self.bag,), 'invalid_bag')
         try:
-            CATALOG.children[self.bag].validate(bag)
+            self._rule().validate(bag)
         except ValueError:
             raise FieldError((self.bag,), 'invalid_item') from None
         slots, totals = set(), {}
@@ -94,9 +97,10 @@ class _Items:
             if cap is not None and totals[number] > cap:
                 raise FieldError((self.bag,), 'over_limit')
 
-    def grant(self, state, number, amount):
+    def grant(self, state, number, amount, *, bind=0):
         """Apply one local grant to a detached character state, or leave it untouched."""
-        if type(state) is not dict or not positive(number) or not positive(amount):
+        if (type(state) is not dict or not positive(number) or not positive(amount)
+                or type(bind) is not int or bind not in (0, 1)):
             raise FieldError((self.bag,), 'invalid_grant')
         row = self._template(number)
         size, cap = row.get('wraplimit', 1), row.get('carry_max_num')
@@ -112,7 +116,11 @@ class _Items:
         if cap is not None and sum(item['wrap_count'] for item in existing) + amount > cap:
             raise FieldError((self.bag,), 'over_limit')
         for stack in sorted(existing, key=lambda item: item['index']):
-            if stack.get('bind'):
+            # avatar/stuff_base.py:29 checks bind and lock. A plain grant
+            # cannot inherit item-specific appraisal, timers or other details.
+            if (stack.get('bind', 0) != bind or stack.keys() - {
+                    'No', 'wrap_count', 'index', 'bind', 'ts_got', 'remain_use_times'}
+                    or stack.get('remain_use_times')):
                 continue
             extra = min(size - stack['wrap_count'], amount)
             stack['wrap_count'] += extra
@@ -133,6 +141,8 @@ class _Items:
                 raise FieldError((self.bag,), 'instance_conflict')
             count = min(amount, size)
             bag[iid] = dict(No=number, wrap_count=count, index=index)
+            if bind:
+                bag[iid]['bind'] = bind
             if self.bag == BAG:
                 bag[iid]['remain_use_times'] = 0
             amount -= count

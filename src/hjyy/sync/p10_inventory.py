@@ -1,0 +1,118 @@
+"""TW com.hjyy.clx 63.1.1.79 personal storage. server-only draft.
+
+avatar/bank.py:23,97,161 BankProp is a zero-based list of BankStuffs.
+bag_new/repository.py:123,500 selects five pages and reads ID, No, wc and
+index. stuff_config[4] initial_num=25, lock_warehouse=4, num_cap=50.
+avatar/temp_bag.py:21,44,50,65 gives capacity 12 (OWN_CLIENT only), count
+and insertion time as index. common/util/common_utility.py:391 identifies
+detail_stuff2dict_extra's six top-level keys. daily_buy_main.py:245,261,558
+reads activity_info.shopping_cart.sale_map and last_sales by integer sale ID.
+
+SERVER_DRAFT_POLICY: retain the typed original item and source bag under
+one private key per stored stack. Project the client detail shape only to
+its owner. Neither the source bag key nor hidden roll data goes on the wire.
+"""
+from dataclasses import replace
+
+from . import equipment, p7_xingdang, p10_shenbing as artifact
+from .avatar import ITEM, KEEP, PRIVATE, SERVER
+from .schema import Rule, View
+
+BANK, TEMP = 'bank_data', 'temp_bag_data'
+NORMAL, GEM = 'normal_stuffs_data', 'diamond_stuffs_data'
+# avatar/__init__.py:494, avatar/stuffs.py:928,932,938. ZhenFaStuff
+# inherits StuffBase. BAG_CONF_ZHENFA = 23, initial_num=50, num_cap=2000.
+FORMATION = 'zhenfa_stuffs_data'
+PAGES, INITIAL, TEMP_CAP = 5, 25, 12
+_OWNER, _HIDDEN = PRIVATE | KEEP, SERVER | KEEP
+_INT = Rule(int, _OWNER)
+_MAP = Rule(dict, _OWNER, keys=(int,), item=_INT)
+_ITEM = replace(ITEM, children={**ITEM.children, 'bind': _INT})
+SOURCES = {
+    NORMAL: replace(_ITEM, children={**_ITEM.children, **p7_xingdang.ITEM_FIELDS}),
+    GEM: _ITEM, FORMATION: _ITEM,
+    equipment.BAG: equipment.roots(artifact.INSTANCE)[equipment.BAG].item,
+    artifact.BAG: artifact.ARTIFACT_ITEM,
+    artifact.DIAMONDS: artifact.DIAMOND_ITEM,
+}
+
+
+def detail(slot):
+    """The one original item, preserving the original bag even for old saves."""
+    origins = SOURCES.keys() & slot.keys()
+    if len(origins) != 1:
+        raise ValueError('Expected one stored item')
+    origin, = origins
+    return origin, slot[origin]
+
+
+class _Container(Rule):
+    def _visible(self, value, view):
+        result = super()._visible(value, view)
+        if view is View.OWNER:
+            count = 0
+            for key, slot in artifact.entries(value):
+                source, raw = detail(slot)
+                item = SOURCES[source]._visible(raw, view)
+                if source == artifact.BAG:
+                    item = artifact.project_item(key, item, in_bag=False)
+                item.pop('ID', None)
+                item.pop('index', None)
+                wc = item.pop('wc', item.pop('wrap_count', 1))
+                result[key] = dict(ID=key, No=item.pop('No'), wc=wc, index=slot['index'],
+                                   bind=item.pop('bind', 0), extra=item)
+                if 'ts_sale_lock' in item:
+                    result[key]['ts_sale_lock'] = item.pop('ts_sale_lock')
+                count += 1
+            result['count'] = count
+        return result
+
+
+class _Formation(Rule):
+    def _visible(self, value, view):
+        result = super()._visible(value, view)
+        if view is View.OWNER:
+            items = {key: artifact.project_item(key, item, in_bag=True)
+                     for key, item in artifact.entries(result)}
+            result.update(items, count=len(items))
+        return result
+
+
+_SLOT = Rule(dict, _OWNER, children={
+    'index': _INT, **{bag: replace(rule, flags=_HIDDEN) for bag, rule in SOURCES.items()}})
+_PAGE = _Container(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE, item=_SLOT,
+                   children={'is_unlocked': _INT, 'capacity': _INT})
+ROOTS = {
+    FORMATION: _Formation(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE,
+                          item=_ITEM, children={'capacity': _INT}),
+    BANK: Rule(list, _OWNER, item=_PAGE),
+    TEMP: _Container(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE, item=_SLOT,
+                     children={'capacity': Rule(int, PRIVATE), 'count': _INT}),
+}
+PERMISSIONS_GROUPS = {
+    FORMATION: ('avatar/stuffs.ZhenFaStuffs', 'avatar/stuffs.StuffsBagBase'),
+    BANK: ('avatar/bank.BankStuffs',),
+    TEMP: ('avatar/temp_bag.TempBag',),
+}
+ACTIVITY_CHILDREN = {
+    'shopping_cart': Rule(dict, _OWNER, children={
+        'sale_map': _MAP, 'last_sales': _MAP, '_refresh_ts': Rule(int, _HIDDEN)})
+}
+
+
+def restore(data):
+    """Initialize missing data and transient capacity without resetting old pages."""
+    data.setdefault(FORMATION, {}).setdefault('capacity', 50)
+    pages = data.setdefault(BANK, [])
+    while len(pages) < PAGES:
+        pages.append({})
+    for i, page in enumerate(pages):
+        page.setdefault('is_unlocked', int(i == 0))
+        page.setdefault('capacity', INITIAL)
+    temp = data.setdefault(TEMP, {})
+    temp.setdefault('capacity', TEMP_CAP)
+    temp.setdefault('count', sum(1 for _ in artifact.entries(temp)))
+    cart = data.setdefault('activity_info', {}).setdefault('shopping_cart', {})
+    cart.setdefault('sale_map', {})
+    cart.setdefault('last_sales', {})
+    return data
