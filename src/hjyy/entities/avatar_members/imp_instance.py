@@ -63,6 +63,10 @@ async def handle(session, name, args):
         await manager.roll_vote(session, vote_id, vote_type)
     elif name == 'instance_team_get_teammate_boss_reward_num':
         await manager.teammate_boss_reward_num(session)
+    elif name == 'space_wanfa_yesu_get_house_status':
+        await manager.yesu(session)
+    elif name == 'space_wanfa_yesu_try_enter_house':
+        await manager.yesu(session, choose=True, room=args[0])
 
 
 async def _guild_enter(world, session, scene, space_id):
@@ -93,4 +97,6 @@ ROUTES = {
     'apply_back_to_fuben_space': Method(handle, (1,), 'catalog'),
     'rpc_roll_vote_result': Method(handle, (2,), 'catalog'),
     'instance_team_get_teammate_boss_reward_num': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_get_house_status': Method(handle, (0,), 'catalog'),
+    'space_wanfa_yesu_try_enter_house': Method(handle, (1,), 'catalog'),
 }

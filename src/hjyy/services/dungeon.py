@@ -159,10 +159,10 @@ def resolve_roll_winner(choices):
     return pid, int(point)
 
 
-def dungeon_point(tw, scene_no, serial, number, level):
+def dungeon_point(tw, scene_no, serial, number, level, *, placement=None):
     """Same side-effect-free template copy pattern as story_monsters.story_monster_point."""
     template = tw.get('monsters', number)
-    row = tw.get(f'spaces.s{scene_no}.monster', serial)
+    row = placement if placement is not None else tw.get(f'spaces.s{scene_no}.monster', serial)
     xyz, yaw = row['position'], float(row.get('orientation') or 0.0)
     tpl = template if template.get('level') == level else dict(template, level=level)
     proto = tw.get('proto_monsters', tpl['prototype_id'])
@@ -1092,7 +1092,8 @@ class DungeonManager:
 
     async def _settle_boss_death(self, inst, actor):
         number = actor.template
-        if inst.destroyed or number not in inst.boss_numbers or number in inst.settled_bosses:
+        if (inst.destroyed or number not in inst.boss_numbers or number in inst.settled_bosses
+                or inst.boss_actors.get(number) is not actor or actor.body.died is None):
             return
         flow = getattr(inst, 'flow', None)
         if flow is not None:
@@ -1161,8 +1162,9 @@ class DungeonManager:
                                     p, inst, number, {'stuffs': [[rs.stuff_no, rs.count]]},
                                     increment=False, tag=f'roll_{rs.vote_id.hex()}')
 
-        # 4) All bosses killed -> dungeon clear.
-        if all(b in inst.killed_bosses for b in inst.boss_numbers):
+        # Either the last boss or the OVER countdown may arrive first.
+        if ((flow is None or flow.ready_for_clear())
+                and all(b in inst.killed_bosses for b in inst.boss_numbers)):
             await self._finish_dungeon(inst)
 
     def _is_rollable(self, stuff_no):
@@ -1279,11 +1281,36 @@ class DungeonManager:
             pass
 
     async def on_flow_over(self, inst):
-        """Flow DAG reached its OVER event; enter the existing clear flow once."""
+        """The flow reached its OVER countdown. Require the real boss settlements too."""
         if inst is None or inst.destroyed:
             return
-        if inst.finish_at is None:
+        if (inst.finish_at is None and inst.flow is not None and inst.flow.ready_for_clear()
+                and set(inst.boss_numbers) <= inst.settled_bosses):
             await self._finish_dungeon(inst)
+
+    async def yesu(self, session, *, choose=False, room=None):
+        """imp_instance.py:140/144 (Bool, Dict), instance_service.py:139/191."""
+        player = self.world.players.get(session.entity.guid)
+        if player is None or player.session is not session:
+            return
+        async with player.lock:
+            inst = self.instance_for_player(player)
+            pid = session.entity.wire_id
+            if (inst is None or inst.flow is None or pid not in inst.members_in_space
+                    or session.state != 'IN_GAME' or player.pending or player.combat.dead
+                    or self.world.players.get(player.actor.guid) is not player):
+                return
+            flow = inst.flow
+            if 1 not in flow.gameplay_open or 1 in flow.gameplay_done:
+                return
+            if choose:
+                ok = flow.select_room(self.world, inst, pid, room, time.monotonic())
+                name = 'rpc_space_wanfa_yesu_enter_house_back'
+            else:
+                ok = True
+                name = 'rpc_space_wanfa_yesu_get_house_status_back'
+            async with movement_delivery(session):
+                await session.reply(name, ok, flow.room_status())
 
     async def _advance_flow(self, inst, now_mono=None, now_wall=None):
         flow = getattr(inst, 'flow', None)
@@ -1303,6 +1330,8 @@ class DungeonManager:
             pass
 
     async def _finish_dungeon(self, inst):
+        if inst.finish_at is not None or inst.destroyed:
+            return
         guide = self.world.tw.get('instance_guide', inst.spaceno)
         countdown = guide.get('reward_finish_count_down') or 120
         if inst.finish_at is None:
