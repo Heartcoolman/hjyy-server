@@ -2,13 +2,21 @@
 from copy import deepcopy
 
 from hjyy.sync.live import FieldError
+from hjyy.sync.p10_inventory import STACK_TABS
 from .tables import TableError
 from .task_items import BAG, NORMAL_BAG, NormalItems, _Items, item_entries
 
 # stuff_consts.get_bag_name_by_type:785–860 and stuff_config[config].
 # Only these tabs have both a persistent item schema and an owner projection.
 _SECRET = 'secret_book_stuffs_data'
+# Nested skill objects, rolled artifacts and combat-only items have no
+# generic stack schema. Never turn them into ordinary inventory on grant.
+_NON_STACK = {389: 'created_skill_seg_bag', 394: 'skills.self_created_skills',
+              301616: 'scs_view_stuffs_data', 3190: 'canbing_stuffs_data',
+              3192: 'mold_stuffs_data', 3181: 'bw_battle_stuffs_data',
+              3100: 'skill_stuffs_data'}
 _ROUTES = {
+    **STACK_TABS,
     32: (_SECRET, 5), 303: ('diamond_stuffs_data', 6),
     3103: ('jingmai_stuffs_data', 31), 3171: ('zongmen_stuffs_data', 32),
     3147: ('zhenfa_stuffs_data', 23), 3113: ('xinde_stuffs_data', 17),
@@ -37,6 +45,8 @@ def destination(tw, no, *, collect=False):
         return _SECRET
     route = tw.rows.get('stuff_item_no_to_type', {}).get(no, {})
     kind = route.get('stuff_type')
+    if kind in _NON_STACK:
+        return _NON_STACK[kind]
     if kind == 32 or kind not in _ROUTES:
         return NORMAL_BAG
     if route.get('stuff_no') != no:
@@ -70,6 +80,8 @@ def grant(normal, state, no, count, bind):
     root = destination(tw, no)
     if root == NORMAL_BAG:
         return _Items.grant(normal, state, no, count, bind=bind)
+    if root not in GRANT_BAGS:
+        raise TableError('stuff_item_no_to_type', no, reason='unsupported_bag')
     trial = state.copy()
     if root in ('shenbing_stuffs_data', 'dragon_diamond_stuffs_data'):
         from . import p10_shenbing
@@ -98,6 +110,40 @@ def grant(normal, state, no, count, bind):
         bag.setdefault('capacity', items.slots)
         items.grant(trial, no, count, bind=bind)
     state[root] = trial[root]
+
+
+def restore_tabs(state, tw):
+    """Move old plain stacks atomically without losing ids, binding or quantities."""
+    normal = state[NORMAL_BAG].copy()
+    tabs = {}
+    routes = tw.rows['stuff_item_no_to_type']
+    for key, item in sorted(item_entries(normal), key=lambda pair: pair[1]['index']):
+        kind = routes.get(item['No'], {}).get('stuff_type')
+        if kind not in STACK_TABS:
+            continue
+        root, config = STACK_TABS[kind]
+        if root not in tabs:
+            bag = state.get(root, {}).copy()
+            tabs[root] = bag
+            bag.setdefault('capacity', tw.get('stuff_config', config)['initial_num'])
+        bag = tabs[root]
+        if key in bag:
+            raise FieldError((root,), 'instance_conflict')
+        used = {entry['index'] for _, entry in item_entries(bag)}
+        slot = next((n for n in range(1, bag['capacity'] + 1) if n not in used), None)
+        if slot is None:
+            # Same five-slot legacy repair as SecretBookBag. Enforce num_cap
+            # before exposing any mutation to the caller.
+            slot = bag['capacity'] + 1
+            bag['capacity'] += 5
+        bag[key] = dict(normal.pop(key), index=slot)
+    for root, config in STACK_TABS.values():
+        if root in tabs or root in state:
+            _Tab(tw, root, config).validate(tabs if root in tabs else state)
+    if tabs:
+        state.update(tabs)
+        state[NORMAL_BAG] = normal
+    return bool(tabs)
 
 
 def grant_stacks(state, tw, stacks, *, bind):

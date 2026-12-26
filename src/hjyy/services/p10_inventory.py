@@ -245,8 +245,10 @@ def use_multi(world, state, ids, counts):
         # a reward with reason=use_saodang_stuff_reward. Neither an ordinary
         # box nor a first-clear award can settle them. Preserve the whole batch.
         require(key not in state.get('saodang_fuben_stuffs_data', {}), stacks.BAD_TYPE)
-        require(list(_owners(state, key)) == [NORMAL], stacks.BAD_ID)
-        stack = state[NORMAL][key]
+        owners = list(_owners(state, key))
+        require(len(owners) == 1 and owners[0] in consumables.BOX_BAGS, stacks.BAD_ID)
+        stack = state[owners[0]][key]
+        require(destination(tw, stack['No']) == owners[0], stacks.BAD_TYPE)
         row = tw.get('stuff_items', stack['No'])
         require(not row.get('clear_instance_no'), stacks.BAD_TYPE)
         require(count <= stack['wrap_count'] and count <= row.get('maxopen_limit', count),
@@ -259,7 +261,7 @@ def use_multi(world, state, ids, counts):
         rewards = consumables.combine(consumables.box_reward(tw, row, count, level)
                                       for _, row, count in selected)
         for key, row, count in selected:
-            consumables._deduct(state, key, row['no'], count)
+            consumables._deduct(state, key, row['no'], count, root=destination(tw, row['no']))
         mail.apply_reward(world, state, rewards)
     except (ValueError, TypeError) as exc:
         raise Refused(consumables._reward_error(exc), {'No': selected[0][1]['no']}) from None

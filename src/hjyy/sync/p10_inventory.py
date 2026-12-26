@@ -71,14 +71,14 @@ class _Container(Rule):
         return result
 
 
-class _Formation(Rule):
+class _StackBag(Rule):
     def _visible(self, value, view):
         result = super()._visible(value, view)
         if view is View.OWNER:
             items = {key: artifact.project_item(key, item, in_bag=True)
                      for key, item in artifact.entries(result)}
-            # StuffsBagBase:490 declares capacity only. ZhenFaStuffs:932
-            # supplies VALUE_TYPE and has no additional count property.
+            # StuffsBagBase:490 declares capacity. Item.ID/index/wc are
+            # supplied by the item container, not separate Property flags.
             result.update(items)
         return result
 
@@ -87,14 +87,29 @@ _SLOT = Rule(dict, _OWNER, children={
     'index': _INT, **{bag: replace(rule, flags=_HIDDEN) for bag, rule in SOURCES.items()}})
 _PAGE = _Container(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE, item=_SLOT,
                    children={'is_unlocked': _INT, 'capacity': _INT})
+# TW stuff_consts:37–55,636–676,785–860,983–1019. avatar/__init__:470–511
+# marks these bags OWN_CLIENT|PERSISTENT. avatar/stuffs:769–826,1005–1055,
+# 2524–2537,3016–3039 inherit NormalStuffs or StuffsBagBase. These routes
+# only store unmodified stacks. No pet, housing or other feature is enabled.
+STAR_BAG = 'renwuzhi_stuffs_data'
+STACK_TABS = {
+    3154: (STAR_BAG, 25), 3118: ('saodang_fuben_stuffs_data', 38),
+    3140: ('npc_token_stuffs_data', 21), 3130: ('hj_stuffs_data', 20),
+    390: ('dzp_stuffs_data', 22), 3112: ('cantie_stuffs_data', 16),
+    3129: ('pet_stuffs_data', 19), -1: ('homeworld_stuffs_data', 15),
+    3191: ('tianyan_stuffs_data', 35), 392: ('wuji_stuffs_data', 8),
+}
+_STACK = _StackBag(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE,
+                    item=_ITEM, children={'capacity': _INT})
 ROOTS = {
-    FORMATION: _Formation(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE,
-                          item=_ITEM, children={'capacity': _INT}),
+    **{root: _STACK for root, _ in STACK_TABS.values()},
+    FORMATION: _STACK,
     BANK: Rule(list, _OWNER, item=_PAGE),
     TEMP: _Container(dict, _OWNER, keys=(str,), string_key=artifact.INSTANCE, item=_SLOT,
                      children={'capacity': Rule(int, PRIVATE), 'count': _INT}),
 }
 PERMISSIONS_GROUPS = {
+    **{root: ('avatar/stuffs.StuffsBagBase',) for root, _ in STACK_TABS.values()},
     FORMATION: ('avatar/stuffs.ZhenFaStuffs', 'avatar/stuffs.StuffsBagBase'),
     BANK: ('avatar/bank.BankStuffs',),
     TEMP: ('avatar/temp_bag.TempBag',),

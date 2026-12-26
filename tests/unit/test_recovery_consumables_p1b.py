@@ -33,7 +33,8 @@ class ConsumablesHarness(unittest.IsolatedAsyncioTestCase):
 
     def add(self, state, no, count):
         self.items.grant(state, no, count)
-        return next(key for key, entry in item_entries(state[NORMAL_BAG]) if entry['No'] == no)
+        from hjyy.services.item_routing import destination
+        return next(key for key, entry in item_entries(state[destination(self.tw, no)]) if entry['No'] == no)
 
     def bag(self, props):
         return props.snapshot_root(NORMAL_BAG, View.STORE)

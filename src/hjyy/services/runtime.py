@@ -20,7 +20,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
-from . import gifts, secret_book, silver_bank, trade, welfare
+from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
@@ -610,6 +610,7 @@ class World:
                             raise FieldError(('base', key), 'storage_conflict')
                     ordinary.initialize(data)
                     repaired = secret_book.restore(data, tw)
+                    repaired = item_routing.restore_tabs(data, tw) or repaired
                     diamonds.initialize(data)
                     equipment.initialize(data, tw)
                     p9_equip_deep.refresh_view(data, tw)

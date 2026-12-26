@@ -16,7 +16,8 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import day_play, mall
-from hjyy.services.task_items import NormalItems
+from hjyy.services.task_items import NormalItems, item_entries
+from hjyy.services.item_routing import destination
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
@@ -214,12 +215,15 @@ class Store(unittest.TestCase):
             self.assertEqual(mall.unit_price(row), cost)
             self.assertEqual(mall.lookup(TW, type_no, item_no), row)
             before_diamond = state['base']['diamond']
-            before_stuff = count(state, stuff)
+            root = destination(TW, stuff)
+            before_stuff = sum(v['wrap_count'] for _, v in item_entries(state.get(root, {}))
+                               if v['No'] == stuff)
             code, payload = try_buy(state, TW, (type_no, item_no, 1))
             self.assertEqual((code, payload),
                              (0, {'type_no': type_no, 'No': item_no, 'count': 1}))
             self.assertEqual(state['base']['diamond'], before_diamond - cost)
-            self.assertEqual(count(state, stuff), before_stuff + 1)
+            self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(state[root])
+                                 if v['No'] == stuff), before_stuff + 1)
             self.assertEqual(state[MALL][counter_name][item_no], 1)
         # View row 104 is a bound copy through the 10_000_000 offset encoding.
         state = fresh(level=40, diamond=1314)

@@ -12,6 +12,7 @@ from hjyy.services import b3_jianghu_story as story, chapter, item_routing, mail
 from hjyy.services import p9_jianghu as old
 from hjyy.sync import b3_jianghu_story as sync, live, tw_permissions
 from hjyy.sync.schema import View
+from hjyy.services.task_items import item_entries
 from tests.unit.test_p9a_jianghu import (TW, NOW, WIRE, ENTITY, RPCS, Realm,
                                         accepted, count, player, step, witness)
 
@@ -244,7 +245,8 @@ class Checkpoints(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s[1][0]['data']['dialog_idx'] for s in sent], [1755, 1756, 1759])
         await game.call('qingyi_level_up', 67)
         saved = game.state()
-        self.assertEqual(count(saved, 3140506), 1)
+        bag = saved['npc_token_stuffs_data']
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(bag) if v['No'] == 3140506), 1)
         self.assertEqual(saved[story.FAVOR]['favors'][67]['qingyi_level'], 2)
         self.assertNotIn('npc_token_bag', game.state(View.OBSERVER))
         self.assertNotIn(sync.LOCAL, game.state(View.OWNER))
@@ -304,7 +306,8 @@ class Checkpoints(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(result[0][1][0]['errcode'], 0)
         self.assertEqual(game.state(), before)
         await game.call('qingyi_level_up', 67)
-        self.assertEqual(count(game.state(), 3140506), 1)
+        bag = game.state()['npc_token_stuffs_data']
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(bag) if v['No'] == 3140506), 1)
 
     async def test_tianji_exactly_once_after_real_final_task(self):
         state = finished(375)

@@ -135,7 +135,7 @@ def _board(tw, name):
     if (number not in (6, 8, 9, 22, 35, CAREER_NO)
             or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
             or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
-        raise Rejected('unknown_board')
+        raise Rejected('unavailable_board')
     group = tw.get('rank_data', number)
     tags = group.get('real_sub_tag', (group['real_tag'],))
     offset = conf.get('offset', 0)
@@ -165,7 +165,7 @@ def _board(tw, name):
     elif name in ('exp', 'gold', 'silver', 'black_coin', 'achievement_point',
                   'fair_lunjian1v1', 'fair_lunjian3v3'):
         return Board(name, None, limit, 'level' if name == 'exp' else name)
-    raise Rejected('unknown_board')
+    raise Rejected('unavailable_board')
 
 
 def _project(tw, board, row, level_cap):

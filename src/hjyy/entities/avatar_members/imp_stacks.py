@@ -4,7 +4,6 @@ from uuid import uuid4
 from hjyy.services import consumables, recovery, stacks
 from hjyy.services.chapter import instance_key
 from hjyy.services.movement import movement_delivery
-from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -21,8 +20,7 @@ async def arrange(session, name, args):
         if name == 'rpc_use_stuff_multi':
             key = instance_key(args[0])
             props = player.actor.properties
-            bag = props.snapshot_root(NORMAL_BAG, View.OWNER)
-            item = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
+            key, item = consumables.box_item(props, key)
             if (not item and getattr(world, 'festivals', None)
                     and await world.festivals.retry_empty_box_locked(player, key, args[1])):
                 return

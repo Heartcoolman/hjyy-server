@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from hjyy.sync import equipment, p10_shenbing as artifact
 from hjyy.sync.live import CATALOG, FieldError
-from hjyy.sync.p10_inventory import FORMATION
+from hjyy.sync.p10_inventory import FORMATION, STACK_TABS
 from . import diamonds
 from .chapter import instance_key
 from .movement import movement_delivery
@@ -216,6 +216,21 @@ def compact(state, items, kind):
             except (KeyError, TypeError, ValueError):
                 return BAD_TYPE
             return OK
+    if kind in STACK_TABS:
+        from .item_routing import _Tab
+        root, config = STACK_TABS[kind]
+        if not state.get(root):
+            return OK
+        tab = _Tab(items.data, root, config)
+        try:
+            tab.validate(state)
+        except (FieldError, TableError):
+            return BAD_TYPE
+        bag = state[root]
+        _combine(bag, tab, _ordered(bag))
+        for index, (_, stack) in enumerate(_ordered(bag), 1):
+            stack['index'] = index
+        return OK
     if kind in _EXTRA_TABS:
         extra = state
         rule = CATALOG

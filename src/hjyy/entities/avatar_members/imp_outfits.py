@@ -4,7 +4,8 @@ from uuid import uuid4
 
 from hjyy.services import consumables, dyeing, miwen, title
 from hjyy.services.chapter import instance_key
-from hjyy.services.outfits import OutfitError
+from hjyy.services.outfits import ITEM_SUBTYPES, OutfitError
+from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
 from hjyy.services.mounts import unlock_mount_locked
 from hjyy.services.recovery import use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
@@ -19,7 +20,6 @@ _USE_ERRORS = {
     'not_owned': 105096,         # E_ERROR_ID
     'invalid_level': 109053,     # E_ERROR_CANNOT_USE_LEVEL_LIMIT
 }
-_DEFAULT_USE_ERROR = 105097      # E_ERROR_ITEM
 
 
 def _apply(outfits, state, name, args, now):
@@ -67,7 +67,11 @@ async def apply_outfit(session, name, args):
         if await wars.use_compass(world, player, args[0]):
             return
     async with player.lock:
-        if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
+        if world.players.get(guid) is not player or session.state != 'IN_GAME':
+            return
+        if player.pending:
+            if name == 'rpc_use_stuff':
+                await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {})
             return
         state = player.actor.properties.snapshot(View.OWNER)
         if name == 'rpc_use_stuff':
@@ -75,9 +79,15 @@ async def apply_outfit(session, name, args):
             if (key not in state[NORMAL_BAG] and getattr(world, 'festivals', None)
                     and await world.festivals.retry_empty_box_locked(player, key, 1)):
                 return
+            if (key not in state[NORMAL_BAG] and key not in state[BAG]
+                    and any(key in state.get(root, {}) for root in consumables.BOX_BAGS[1:])):
+                if not await consumables.use_box_locked(world, player, key):
+                    await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {})
+                return
             if key not in state[NORMAL_BAG] or key in state[BAG]:
                 # Keep unsupported task-item requests in the existing redacted diagnostics.
                 session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
+                await session.reply('rpc_stuff_operation_back', USE, BAD_ID, {})
                 return
             number = state[NORMAL_BAG][key]['No']
             if number in world.tw.rows['juexue_enhance_items']:
@@ -98,10 +108,10 @@ async def apply_outfit(session, name, args):
             if await consumables.use_box_locked(world, player, key, 1):
                 return
             row = world.tw.get('stuff_items', number)
-            if row.get('type') != 2 or row.get('subtype') not in (1, 2, 3, 21):
+            if row.get('type') != 2 or row.get('subtype') not in ITEM_SUBTYPES:
                 session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
                 session.log('protocol', event='unsupported_item', rpc_name=name, No=number)
-                await session.reply('rpc_stuff_operation_back', 1, _DEFAULT_USE_ERROR, {'No': number})
+                await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {'No': number})
                 return
         try:
             event = _apply(world.outfits, state, name, args, int(time.time()))
@@ -109,9 +119,9 @@ async def apply_outfit(session, name, args):
             session.app.gaps.record('outfit', name, exc.reason, session=session)
             if name == 'rpc_use_stuff':
                 item_no = state[NORMAL_BAG].get(key, {}).get('No')
-                err = _USE_ERRORS.get(exc.reason, _DEFAULT_USE_ERROR)
+                err = _USE_ERRORS.get(exc.reason, BAD_ITEM)
                 extra = {'No': item_no} if type(item_no) is int else {}
-                await session.reply('rpc_stuff_operation_back', 1, err, extra)
+                await session.reply('rpc_stuff_operation_back', USE, err, extra)
             return
 
         def save(draft):
@@ -128,6 +138,10 @@ async def apply_outfit(session, name, args):
         # The unlock callback opens the wardrobe immediately and reads has_views.
         await world.flush_owner(player)
         await session.reply('equips_do_event', event)
+        if name == 'rpc_use_stuff':
+            # imp_stuffs:16 -> stuff_service:221–222,251–271 uses the template
+            # number of the consumed stack, not the newly unlocked view.
+            await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
         await session.app.db.delivered(receipt)
 
 

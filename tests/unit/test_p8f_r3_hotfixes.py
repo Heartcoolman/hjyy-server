@@ -474,9 +474,9 @@ class RankBoards(unittest.IsolatedAsyncioTestCase):
                  my_rank=xiuwei_rank.NOT_LISTED, my_data={})))
         self.session.log.assert_called_once_with(
             'protocol', event='xiuwei_rank_rejected', rpc_name='rank_get_ranklist',
-            reason='unknown_board', board='rank_gold')
+            reason='unavailable_board', board='rank_gold')
         self.assertEqual(self.gaps.counts[
-            ('xiuwei_rank', 'rank_get_ranklist', 'unknown_board')], 1)
+            ('xiuwei_rank', 'rank_get_ranklist', 'unavailable_board')], 1)
 
     async def test_names_absent_from_the_tw_table_stay_unanswered(self):
         for bad in (b'xiuwei', b'wei_school0'):
