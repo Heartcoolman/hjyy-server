@@ -31,6 +31,12 @@ renwuzhi_card_manager.py, renwuzhi_card_consts.py):
   renwuzhi_refine_quality_weight -> quality_range via random.choice, then
   confirm copies candidate to committed. Plans save slots 1..5 in one of 3
   plans; switch enforces plan_switch_cd.
+- gui/controller/card_peiyang/renwuzhi_card_peiyang_tab.py:367-395,500
+  maps jinjie / qianghua / jicheng to gameplay_opening_rule 138/139/140.
+  Lianxing uses 137 and opens at 140, outside the live ceiling. on_loaded
+  reports 143094/143093 for jinjie/qianghua. SERVER_DRAFT_POLICY: the two
+  tabs without an explicit error use ERR_LADDER_LEVEL_LIMIT from
+  renwuzhi_card_consts.py:128 for the integer *_back result.
 
 Task (renwuzhi_task_story, renwuzhi_task_story_node, client
 renwuzhi_task_service.py): start/continue checkpoints and stage rewards.
@@ -112,6 +118,7 @@ ERR_DRAW_PRE_REWARD = 143332
 
 # card errors (RenWuZhiCardErrCode)
 ERR_NO_CARD = 129266
+ERR_CARD_LEVEL = {138: 143094, 139: 143093, 140: 112006, 137: 112006}
 ERR_MATERIAL_INSUFFICIENT = 129267
 ERR_ENHANCE_TO_LIMIT = 129268
 ERR_ENHANCE_MATERIAL_ILLEGAL = 129269
@@ -1067,6 +1074,16 @@ def _find_card(cards_root, card_id):
     return None
 
 
+def _card_gate(state, tw, card_id, rule):
+    if _find_card(_cards_root(state), card_id) is None:
+        return ERR_NO_CARD
+    level = state.get('base', {}).get('level')
+    minimum = tw.get('gameplay_opening_rule', rule)['level']
+    if type(level) is not int or level < minimum:
+        return ERR_CARD_LEVEL[rule]
+    return ERR_OK
+
+
 def _enhance_row(tw, card_row):
     mode = card_row.get('enhance_mode', 1)
     return tw.rows['renwuzhi_card_enhance'].get(mode) or {}
@@ -1131,6 +1148,8 @@ def _card_enhance(work, tw, items, card_id, materials):
 
 
 def card_enhance(state, tw, items, card_id, materials):
+    if error := _card_gate(state, tw, card_id, 139):
+        return error
     work = _work(state, (CARDS_ROOT, NORMAL_BAG))
     code, applied = _card_enhance(work, tw, items, card_id, materials)
     if code == ERR_OK and applied:
@@ -1170,6 +1189,8 @@ def _card_rankup(work, tw, items, card_id):
 
 
 def card_rankup(state, tw, items, card_id):
+    if error := _card_gate(state, tw, card_id, 138):
+        return error
     work = _work(state, (CARDS_ROOT, NORMAL_BAG))
     code, applied = _card_rankup(work, tw, items, card_id)
     if code == ERR_OK and applied:
@@ -1251,6 +1272,8 @@ def _card_inherit(work, tw, card_id, from_card_id):
 
 
 def card_inherit(state, tw, card_id, from_card_id):
+    if error := _card_gate(state, tw, card_id, 140):
+        return error
     work = _work(state, (CARDS_ROOT,))
     code, applied = _card_inherit(work, tw, card_id, from_card_id)
     if code == ERR_OK and applied:
@@ -1333,6 +1356,8 @@ def _card_refine(work, tw, items, card_id, refine_type, stuff_no, rng):
 
 
 def card_refine(state, tw, items, card_id, refine_type, stuff_no, rng=None):
+    if error := _card_gate(state, tw, card_id, 137):
+        return error
     rng = rng if rng is not None else random.Random()
     work = _work(state, (CARDS_ROOT, NORMAL_BAG, 'base'))
     code, applied = _card_refine(work, tw, items, card_id, refine_type, stuff_no, rng)
@@ -1359,6 +1384,8 @@ def _card_refine_confirm(work, tw, card_id, refine_type):
 
 
 def card_refine_confirm(state, tw, card_id, refine_type):
+    if error := _card_gate(state, tw, card_id, 137):
+        return error
     work = _work(state, (CARDS_ROOT,))
     code, applied = _card_refine_confirm(work, tw, card_id, refine_type)
     if code == ERR_OK and applied:
