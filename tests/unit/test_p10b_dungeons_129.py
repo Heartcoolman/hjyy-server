@@ -16,6 +16,8 @@ from hjyy.protocol.prop_codec import decode
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import boss_ai, day_play, dungeon, p10_fuben_shop as shop
 from hjyy.services.dungeon_flow import DungeonFlow
+from hjyy.services.item_routing import destination
+from hjyy.sync.p10_shenbing import entries
 from hjyy.services.tw_data import TwData
 from hjyy.sync import p10_fuben_shop as shop_sync
 from hjyy.sync.engine import Properties
@@ -464,7 +466,7 @@ class DungeonShop(unittest.TestCase):
                 self.assertEqual(state['base'][wallet], 100000 - row['price'])
                 self.assertEqual(state[shop.ROOT][item_id], {'ID': item_id, 'count': 1})
                 real, bind = day_play.split_bound(row['stuff_no'], self.tw)
-                item, = state['normal_stuffs_data'].values()
+                (_, item), = entries(state[destination(self.tw, real)])
                 self.assertEqual((item['No'], item.get('bind', 0), item['wrap_count']), (real, bind, 1))
 
     def test_cost_limit_weekly_refresh_private_store_and_full_bag(self):
