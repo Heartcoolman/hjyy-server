@@ -14,6 +14,9 @@ from scripts import festival_client_patch_template as template
 from tests.integration import test_dungeon_coop as coop, test_gm_http as http
 from tests.integration.lv129_support import Loopback
 from tests.integration.lv129_economy import Economy
+from tests.integration.lv129_growth import Growth
+from tests.integration.lv129_pvp import Battles
+from tests.integration.lv129_raids import Raids
 
 
 class Festivals(Loopback):
@@ -312,3 +315,55 @@ class Frozen(Loopback):
         self.assertEqual(await self.rpc(peer, 'rpc_life_equips_open_suit_fangan',
                                         back='rpc_life_equips_open_suit_fangan_back'), [0])
         self.assertEqual(self.snapshot(role)['life_equips_data']['life_equip_suit_open'], 1)
+
+
+class HitAuthority(Loopback):
+    async def test_s4_spoofed_owner_and_replayed_collision_cannot_apply_damage(self):
+        # sync_server_skill:568–577 uses keyword d. Exercise the real decoder
+        # and a second client, not only the internal collision predicate.
+        from unittest.mock import patch
+        from tests.unit.test_p10b_dungeons_129 import RaidSockets
+        leader = await RaidSockets.group(self, 2, 5)
+        inst = await RaidSockets.enter(self, 2050)
+        await self.move_to(self.players[0], inst.flow.traps[1]['position'])
+        await RaidSockets.step(self)
+        await RaidSockets.step(self, 4.1)
+        target = inst.boss_actors[18027]
+        for peer, role in zip(self.peers, self.players):
+            await self.approach(peer, role, target)
+        leader.raw.filter_notices = False  # Keep owner damage_stat_data in the peer reader.
+        caster = self.players[0]
+        eid = target.entity.wire_id
+        point = self.tw.get('hit_points', '101_1_10101')
+        hp = target.body.attrs['HP']
+        # Keep the boss counterattack outside the two-client replay interval.
+        target.body.next_attack = float("inf")
+        payload = [self.ids[0], 101, point['sid'], list(target.body.position),
+                   target.body.yaw, [[hp, eid]], []]
+
+        async def first_hit(peer):
+            key, data = await self.rpc(peer, 'aggro_get_exact_boss_first_hit_info', eid,
+                                       back='rpc_combat_get_boss_first_hit_info')
+            self.assertEqual(key, eid)
+            return data
+
+        self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
+        body = caster.actor.body
+        tid = caster.combat.last_tid + 1
+        begin = [body.yaw, list(body.position), b'', 0, eid, b'', 0, 1, 101, tid, [], b'', []]
+        self.assertEqual(await self.rpc(leader, 'combat_skill_begin', begin,
+                                        back='rpc_combat_skill_begin_succ'), [{'skill_tid': tid}])
+        await self.keyword_call(self.peers[1], 'combat_avatar_hit', d=payload)
+        self.assertFalse(await first_hit(self.peers[1]))
+        self.assertEqual(target.body.attrs['HP'], hp)
+        await self.keyword_call(leader, 'combat_avatar_hit', d=payload)
+        self.assertEqual(set(await first_hit(leader)), set(self.ids))
+        remaining = target.body.attrs['HP']
+        self.assertLess(remaining, hp)
+        self.assertGreater(remaining, 0)
+        await self.keyword_call(leader, 'combat_avatar_hit', d=payload)
+        self.assertEqual(set(await first_hit(leader)), set(self.ids))
+        self.assertEqual(target.body.attrs['HP'], remaining)
+        await leader.wait_for(lambda: leader.props.get('damage_stat_data', {}).get('xps', {}).get('sum_damage')
+                              == hp - remaining, desc='only one authorized hit')
+        self.assertFalse(inst.settled_bosses)

@@ -9,14 +9,12 @@ import time
 from random import Random
 from unittest.mock import patch
 
-from generated import common_pb2 as pb
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import bandit_boss, dungeon, p11_dmj as dmj
+from hjyy.services import bandit_boss, dungeon, mail, p11_dmj as dmj
 from hjyy.services import p12_combat_dungeon_gaps as controls
 from hjyy.storage import guild as guild_store
 from tests.integration import test_dungeon_coop as coop
 from tests.integration.lv129_support import Loopback
-from tests.simulator.protocol import game_frame, prop
 from tests.unit import test_p10b_dungeons_129 as raid
 
 FIVE, TEN = raid.FIVE, raid.TEN
@@ -32,13 +30,6 @@ class Raids(Loopback):
         await super().asyncSetUp()
         self.world.p11_pve.rng = Random(129)
         self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
-
-    async def named(self, peer, name, **fields):
-        self.routes.by_name[name].match_keywords(0, fields)
-        entity = peer.raw.entity
-        msg = pb.AreaMessage(type=pb.AreaMessage.MT_CLIENT_GAME, id=entity.id, guid=entity.guid,
-                             method=pb.Md5OrIndex(index=calculate_rpc_index(name)), param=prop(fields))
-        await peer.raw.send(game_frame(9, msg))
 
     def listen(self, *names):
         for name in names:
@@ -112,7 +103,7 @@ class Raids(Loopback):
         self.assertEqual(result, [{'skill_tid': tid}])
         cue = [101, 10101, xyz, yaw, [[eid]], eid]
         await peer.call('combat_hit', tid + 1, cue, dict(client_hit_ts=0, discard_entities_data=[]))
-        await self.named(peer, 'combat_skill_start_cd', skill_id=[101])
+        await self.keyword_call(peer, 'combat_skill_start_cd', skill_id=[101])
         await peer.call('rpc_combat_skill_end', [101, 0, tid + 1])
         await peer.wait_for(lambda: actor.body.attrs['HP'] < before, desc=f'hit {actor.template}')
         if lethal:
@@ -172,6 +163,16 @@ class Raids(Loopback):
             await self.pve.tick()
             self.assertEqual(await self.scalar(sql, template), count)
             self.assertIn(root, self.snapshot(current))
+            claim = 'rpc_email_receive_email_reward'
+            eid = await self.scalar('SELECT eid FROM character_emails WHERE template_no=? AND character_id=?',
+                                    template, current.session.char.id.hex())
+            for code in (0, mail.ERR_EMAIL_RECEIVE_AGAIN):
+                result = await self.rpc(fresh, claim, mail.SYS_EMAIL, eid, back=claim + '_back')
+                self.assertEqual(result[0], code)
+                if code == 0:
+                    claimed = self.snapshot(current)
+                else:
+                    self.assertEqual(self.snapshot(current), claimed)
 
     async def advance(self, inst):
         # Drive the normal timer with the encounter's real trap/interactive point positions.
