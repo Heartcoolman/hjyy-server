@@ -689,6 +689,8 @@ def recover(world, state, args):
         owed = work['reward_to_be_received_map']
         require(no in owed and positive(owed[no]), gifts.NOT_READY)
         _reward(world, state, owed.pop(no))
+        if no in work.get('work_mode_saving', {}):
+            work['work_mode_saving'][no]['has_reward'] = False
     else:
         _, count, mode = args
         require(type(mode) is int and mode in (1, 2) and positive(count), shop.BAD_COUNT)

@@ -558,7 +558,8 @@ def validate_live(data, schema=LIVE):
     if 'jingmai_data' in data:
         _validate_jingmai(data['jingmai_data'])
     for root in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data', 'toy_stuffs_data',
-                 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG):
+                 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG,
+                 'offline_work_stuffs_data'):
         bag = data.get(root, {})
         for key, entry in bag.items():
             if key == 'capacity':

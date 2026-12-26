@@ -115,6 +115,11 @@ B1_SKILLS_WUXUE = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-skills-wuxue'
 B1_EQUIP_COMBAT = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-equip-combat'
 B1_BAG_DAILY = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-bag-daily'
 B1_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-b1-pyc'
+B2_GUILD_FORCE = ROOT / 'runtime/HJYY-Dev/tw-typed-b2-guild-force'
+B2_XINGDANG_JAIL = ROOT / 'runtime/HJYY-Dev/tw-typed-b2-xingdang-jail'
+B2_ZONGMEN = ROOT / 'runtime/HJYY-Dev/tw-typed-b2-zongmen'
+B2_PVP_SOCIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-b2-pvp-social'
+B2_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-b2-pyc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -159,7 +164,9 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
                P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2,
                P9_WORLD_BUTTONS: 1, P12_FESTIVAL: 42, P12_CORE_GAPS: 52, P12_CORE_PYC: 4,
-               B1_SKILLS_WUXUE: 32, B1_EQUIP_COMBAT: 36, B1_BAG_DAILY: 59, B1_PYC: 11}
+               B1_SKILLS_WUXUE: 32, B1_EQUIP_COMBAT: 36, B1_BAG_DAILY: 59, B1_PYC: 11,
+               B2_GUILD_FORCE: 45, B2_XINGDANG_JAIL: 32, B2_ZONGMEN: 28,
+               B2_PVP_SOCIAL: 34, B2_PYC: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -172,7 +179,8 @@ SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
                P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple'),
-               P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple')}
+               P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple'),
+               B2_PYC: ('tuple',)}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in

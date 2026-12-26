@@ -191,6 +191,9 @@ def _special_market(session, name, is_high_level):
 
 async def xingshang_get_npc_inventory(session, name, args):
     values = growth.parse(session, name, args, NUMBER, growth.flag)
+    from . import imp_b2_xingdang_jail
+    if values is not None and not values[1] and imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if values is None or not _special_market(session, name, values[1]):
         return
     await _trade(session, name, trade.E_NPC_INVENTORY,
@@ -200,6 +203,9 @@ async def xingshang_get_npc_inventory(session, name, args):
 async def xingshang_buy_goods(session, name, args):
     values = growth.parse(session, name, args, NUMBER, NUMBER, COUNT, NUMBER, growth.flag,
                           growth.flag)
+    from . import imp_b2_xingdang_jail
+    if values is not None and not values[4] and imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if values is None or not _special_market(session, name, values[4]):
         return
     npc_id, goods_id, count, price, _, weibi = values
@@ -211,6 +217,9 @@ async def xingshang_buy_goods(session, name, args):
 async def xingshang_sell_goods(session, name, args):
     values = growth.parse(session, name, args, NUMBER, growth.mapping(16), NUMBER, growth.flag,
                           growth.flag)
+    from . import imp_b2_xingdang_jail
+    if values is not None and not values[3] and imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if values is None or not _special_market(session, name, values[3]):
         return
     npc_id, sale, price, _, weibi = values

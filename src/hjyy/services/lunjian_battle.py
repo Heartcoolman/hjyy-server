@@ -312,6 +312,8 @@ def _outcome(world, data, won, opponent, now):
     rules.add_arena_score(arena, tw, rules.config(tw)['win_arena_score' if won
                                                       else 'fail_arena_score'], now)
     report.update(end_score=root['score'], end_arena_score=arena['arena_score'])
+    from . import b2_pvp_social
+    b2_pvp_social.progress(data, world.tw, 'lunjian', now)
     if 'day_play' in data:
         # play_index[24] is credited only after a server verdict.
         from .day_play import credit

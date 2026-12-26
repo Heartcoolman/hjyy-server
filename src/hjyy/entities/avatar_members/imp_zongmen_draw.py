@@ -242,8 +242,9 @@ async def _pull(session, world, player, name, args):
         if any(draw.is_sect_item(world.tw, item['No']) for _, item in item_entries(bag)):
             await _commit(world, player, lambda state: {})
     skills = props.snapshot_root(SKILLS, View.STORE) if props.has_root(SKILLS) else None
+    bag = props.snapshot_root(BAG, View.STORE) if props.has_root(BAG) else None
     await _send(session, world, player, f'{PULL}_back', ERR_OK, '',
-                zongmen.pull_stub_data(world.tw, obj, world.app.codec, reason, skills=skills))
+                zongmen.pull_stub_data(world.tw, obj, world.app.codec, reason, skills=skills, bag=bag))
 
 
 async def _fail(session, name, code):

@@ -1159,6 +1159,9 @@ def _force_write(db, tw, codec, pid, binding, roster, teams, leaders, action, ar
     gid, title, _ = member
     _check(roster <= {codec.wire(k) for k in valid}, guild.NEED_REFRESH)
     data = _force_data(db, war, gid)
+    if war['scene'] == BATTLE2_SCENE:
+        from .b2_guild_force import battle_shop
+        data['shop'] = battle_shop(tw)
     for_wire, command = set(), None
     if action != FORCE_GUEST:
         _check(pid == data['commander'], NO_COMMAND)

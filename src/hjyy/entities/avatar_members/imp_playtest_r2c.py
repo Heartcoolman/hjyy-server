@@ -309,6 +309,9 @@ async def get_force_data(session, name, args):
         await session.reply('get_force_data', {})
         return
     data = forces_panel.force_data(tw, force_id)
+    if data and 'force_richang_task' in tw.rows and getattr(session, 'entity', None):
+        from hjyy.services import b2_guild_force
+        data['force_task'] = b2_guild_force.force_tasks(tw, force_id)
     if not data and reason is None:
         _gap(session, name, f'unknown_force_id {force_id}')
     await session.reply('get_force_data', data)

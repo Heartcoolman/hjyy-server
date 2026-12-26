@@ -345,6 +345,8 @@ def syn_data(db, codec, tw, pid, online_ids, now):
         p11_guild_bandit_pve.enrich_guild(db, codec, gid, result, now)
     from .p12_pvp_guild_gaps import enrich_guild
     enrich_guild(db, codec, tw, gid, result, now)
+    from . import b2_guild_force
+    b2_guild_force.enrich_guild(db, codec, tw, gid, result, now)
     return result
 
 

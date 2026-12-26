@@ -272,6 +272,9 @@ async def handle(session, name, args):
     player = world.players.get(session.entity.guid)
     if player is None or not _live(world, player, session):
         return
+    from . import b2_pvp_social
+    if await b2_pvp_social.anonymous(session, name, args):
+        return
     if name == 'rpc_jieyuan_enter_dead':
         # state_die.enter:30–34 unconditionally arms the timer on local death,
         # even for a solo player. There is no partner record in this release.

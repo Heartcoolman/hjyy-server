@@ -2,6 +2,7 @@
 import asyncio
 from hashlib import sha256
 import sqlite3
+import time
 from uuid import uuid4
 
 from hjyy.sync.schema import View
@@ -135,6 +136,11 @@ async def handle(session, name, args):
     owner = world.players.get(guid)
     if owner is None or owner.session is not session:
         return
+    if (name == 'chat_send_message' and world.chat.persistent
+            and session.app.config.catalog_items):
+        from . import b2_pvp_social
+        if b2_pvp_social.muted(owner, int(time.time())):
+            return await session.reply('rpc_notice_pop', 112074, [])
     if world.chat.persistent and args:
         from . import p11_contacts
         if p11_contacts.routed(name, args):

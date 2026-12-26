@@ -840,9 +840,16 @@ class RaidSockets(OfflineTest):
         inst = await self.enter(2084)
         self.assertEqual(len(self.mgr.instances), 1)
         self.assertEqual(inst.slots, tuple(self.ids))
+        # Each roster change checkpoints the team projection before its wire
+        # acknowledgement. Wait for both operations, like the roster sync below.
+        from hjyy.services.team_contract import EVENT, OK, Event
         await leader.call('team_change_member_pos', 1, 7)
+        swapped = await leader.wait_rpc(EVENT, lambda a: a[0] == Event.SWAP, timeout=10)
+        self.assertEqual(swapped[1], OK)
         await leader.call('team_change_leader', self.ids[6])
-        await leader.wait_for(lambda: self.team.leader == self.ids[6], desc='leadership transfer')
+        changed = await leader.wait_rpc(EVENT, lambda a: a[0] == Event.LEADER, timeout=10)
+        self.assertEqual(changed[1:], [OK, {'pid': self.ids[6]}])
+        self.assertEqual(self.team.leader, self.ids[6])
         await self.step()
         self.assertEqual(inst.leader_pid, self.ids[6])
         self.assertEqual((inst.slots[1], inst.slots[7]), (self.ids[7], self.ids[1]))
