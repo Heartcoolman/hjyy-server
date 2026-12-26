@@ -319,6 +319,26 @@ class Chef(Play):
 
 
 class Stocks(Play):
+    async def test_pull_with_legacy_identity_number_and_new_trader(self):
+        # b2_xingdang_jail.restore adds an integer identity *inside* the root.
+        from hjyy.sync import b2_xingdang_jail
+        for role in (1, specials.TRADER):
+            state = character(identity=role)
+            b2_xingdang_jail.restore(state)
+            game = self.harness(state, post_restore=p7.initialize)
+            for _ in range(2):
+                with patch('time.time', return_value=game.now):
+                    self.assertEqual(await game.call('rpc_trader_stock_pull_info'),
+                                     [('stock_trade_do_event', [specials.E_PULL_INFO, specials.OK, {}])])
+                game.relog()
+                saved = game.state()['identity']
+                self.assertEqual(saved['identity'], 0)
+                if role == specials.TRADER:
+                    self.assertEqual(saved['stock_account']['invest_fund'],
+                                     TW.get('trader_stock_config', 1)['money_start'])
+                else:
+                    self.assertNotIn('stock_account', saved)
+
     async def trade(self, game, name, *args):
         sent = await game.call(name, *args)
         self.assertEqual({reply for reply, _ in sent}, {'stock_trade_do_event'}, game.gaps)

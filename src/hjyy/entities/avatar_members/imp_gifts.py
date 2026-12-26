@@ -111,7 +111,8 @@ async def query(session, name, args):
             reply = 'hongbao_do_event', {'event': 5, 'errcode': 0, 'data': {}}
         elif name == 'rpc_trader_stock_pull_info':
             updates, stock_replies = xingdang_specials.build_stock_pull_info(
-                props.snapshot_root('identity', View.STORE) if props.has_root('identity') else {},
+                {'identity': props.snapshot_root('identity', View.STORE)}
+                if props.has_root('identity') else {},
                 session.app.world.tw, int(time.time()))
             if updates:
                 receipt = await session.app.world.change_locked(
