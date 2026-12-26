@@ -27,6 +27,7 @@ def check_tables(tw):
                  'skill_enhance_level_str_key', 'skill_enhance_money_str_key',
                  'skill_intensify', 'juexue_enhance', 'juexue_enhance_exp', 'juexue_enhance_items',
                  'potential', 'exp_potential', 'exp_potential_open_config', 'rebirth_exp_level',
+                 'player_max_exp',
                  'secret_book', 'secret_book_enhance', 'secret_book_enhance_level_limit',
                  'secret_book_level_stuff', 'secret_book_money', 'secret_book_yueli',
                  'secret_book_star', 'secret_book_group', 'secret_book_plan_config',
@@ -292,9 +293,29 @@ def formula_inputs(state, tw):
     return inputs
 
 
+def schedule_experience(tw, base):
+    """TW schedule2_exp_info.py:75–113 divides the extra cap by the base cap.
+    schedule2_main.py:587 uses both as distinct progress bars. The ordinary
+    realm uses player_max_exp[level].routine_exp_max_init, as in the existing
+    experience_view. CharacterPropertyDetailExpDetail.get_server_total_ratio
+    uses player_pursue_exp_* separately for the displayed catch-up percentage.
+    No server bonus or reserve accrual formula is present in the client.
+    Retain stored amounts and use PlayerBase's defaults for missing amounts.
+    """
+    level = base['level']
+    limit = tw.get('player_max_exp', level).get('routine_exp_max_init')
+    if not positive(limit):
+        raise TableError('player_max_exp', level, 'routine_exp_max_init', 'invalid_limit')
+    base['today_max_base_exp'] = limit
+    base.setdefault('today_max_server_exp', 0)
+    base.setdefault('yingfu_exp', 0)
+
+
 def recalculate(state, tw, *, initial=False):
     """Run in the same detached transaction as inventory, XP and skill edits."""
     base, attr = state['base'], state['attr']
+    # Creation, restore and every catalog commit (including rollover and level changes).
+    schedule_experience(tw, base)
     potential.sync_points(state, tw)
     if title.ROOT in state:
         # No expiry timer: a lapsed title leaves on the next commit or login.

@@ -56,6 +56,10 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'nickname': Rule(str, PUBLIC),
         'level': Rule(int, PUBLIC | KEEP),
         'exp': Rule(int, PRIVATE | KEEP),
+        # TW avatar/player_base.py:32–36, integer defaults, _flag_own (10).
+        'today_max_base_exp': Rule(int, PRIVATE | KEEP),
+        'today_max_server_exp': Rule(int, PRIVATE | KEEP),
+        'yingfu_exp': Rule(int, PRIVATE | KEEP),
         'dead_client_info': battle.DEAD_INFO,
         'max_xiuwei': Rule(int, PRIVATE | KEEP),
         'old_school': Rule(int, PRIVATE | KEEP),
