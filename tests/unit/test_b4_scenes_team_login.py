@@ -98,6 +98,25 @@ class B4(unittest.TestCase):
         svc.quit_waiting(data, self.tw)
         self.assertEqual(data['match'], dict(match_waiting_scene={}, match_dict={other: 1}))
 
+    def test_arrival_profiles_share_one_write_without_skipping_notices(self):
+        from hjyy.protocol.entity_id import new_id
+        from hjyy.services.teams import Connection, Event, Group, event
+        members = [new_id() for _ in range(10)]
+        squad = Group(new_id(), members[0], members, {})
+        link = Connection(None)
+        moves = tuple(event(Event.MEMBER, pid=pid) for pid in members)
+        for pid, notice in zip(members, moves):
+            squad.profiles[pid] = dict(pid=pid, space_no=2084)
+            link.enqueue(squad.snapshot(pid), (notice,))
+        self.assertEqual(len(link.queue), 1)
+        snapshot, notices = link.queue[0]
+        self.assertEqual(snapshot['players_base'], squad.profiles)
+        self.assertEqual(notices, moves)
+        link.enqueue(squad.snapshot(members[0]), (moves[0],))
+        link.enqueue(squad.snapshot(members[0]), (event(Event.SWAP),))
+        link.enqueue(squad.snapshot(members[0]), (moves[1],))
+        self.assertEqual(len(link.queue), 4)
+
     def test_conduct_authority_and_scope(self):
         from hjyy.protocol.entity_id import new_id
         a, b, guest = new_id(), new_id(), new_id()

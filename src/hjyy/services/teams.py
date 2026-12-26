@@ -58,6 +58,24 @@ class Connection:
     positions: dict | None = None
     profile_key: tuple | None = None
 
+    def enqueue(self, snapshot, events):
+        # All ten arrivals can land on one tick. A full roster contains the
+        # latest profile of each arrival. Commit it once, keeping every ordered
+        # MEMBER notification. Never cross a command or supersede two updates
+        # to the same member (the first could be a departure).
+        if (self.queue and snapshot and len(events) == 1 and events[0][0] == Event.MEMBER):
+            prior, notices = self.queue[-1]
+            pid = events[0][2]['pid']
+            if (prior and notices
+                    and prior['team_id'] == snapshot['team_id']
+                    and prior['leader_id'] == snapshot['leader_id']
+                    and prior['members'] == snapshot['members']
+                    and all(code == Event.MEMBER and data['pid'] != pid
+                            for code, _, data in notices)):
+                self.queue[-1] = snapshot, notices + events
+                return
+        self.queue.append((snapshot, events))
+
 
 class Teams:
     """Mutate all participants synchronously on the world loop, before any await.
@@ -110,7 +128,7 @@ class Teams:
         snapshot = (team.snapshot(pid) if team else empty()) if refresh else None
         if snapshot is not None and hasattr(self.world, 'p11_team'):
             self.world.p11_team.project(pid, snapshot)
-        connection.queue.append((snapshot, events))
+        connection.enqueue(snapshot, events)
 
     def broadcast(self, team, *events, exclude=None):
         for pid in team.profiles:
