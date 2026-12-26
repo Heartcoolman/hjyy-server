@@ -514,7 +514,7 @@ def _bowl(state, tw, key, now):
 def enter_beg(state, tw, now, key, bowl):
     """stuff_func:2268-2282. 皆来食 describes repeat use, not consumption."""
     require(not state['online_work'].get('is_in_begging'), 122251)
-    require(not state['combat'].get('in_battle') and not state['jail']['is_in_jail']
+    require(not state.get('combat', {}).get('in_battle') and not state['jail']['is_in_jail']
             and state['attr']['HP'] > 0 and not state['jieyu'].get('in_jieyu'), 122250)
     _bowl(state, tw, key, now)
     state[LOCAL].update(bowl=bowl, bowl_item=trade.text_id(key))

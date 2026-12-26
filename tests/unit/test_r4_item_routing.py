@@ -34,7 +34,7 @@ class CatalogRouting(unittest.TestCase):
             self.assertEqual(self.books.total(state, n), 1)
             self.assertEqual(set(state), {BAG})
         samples = {303001: 'diamond', 301705: 'jingmai', 400211: 'task', 301401: 'normal',
-                   3171046: 'zongmen', 3147001: 'zhenfa', 3113001: 'xinde', 341077: 'identity',
+                   384001: 'offline_work', 3171046: 'zongmen', 3147001: 'zhenfa', 3113001: 'xinde', 341077: 'identity',
                    3158900: 'elite_chef', 375001: 'mentor', 3167001: 'shenbing', 3168001: 'dragon_diamond'}
         for no, tab in samples.items():
             with self.subTest(tab=tab):

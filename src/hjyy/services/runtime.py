@@ -48,7 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily
+from . import b1_bag_daily, b2_xingdang_jail
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -642,7 +642,9 @@ class World:
                         data.setdefault('roll_votes', {})
                         restore_p9p11(data)
                         # Read the last persisted online time before gifts.login replaces it.
-                        b1_bag_daily.refresh(data, tw, int(time.time()), login=True)
+                        stamp = int(time.time())
+                        b1_bag_daily.refresh(data, tw, stamp, login=True)
+                        b2_xingdang_jail.login(data, tw, stamp)
                         festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
                         # or reset. Preserve real prior weeks for atomic settlement.
@@ -978,6 +980,7 @@ class World:
             refresh_shop(data, self.tw, stamp)
             daily.initialize(data, self.tw, now=stamp)
             b1_bag_daily.refresh(data, self.tw, stamp)
+            b2_xingdang_jail.refresh(data, self.tw, stamp)
             return b'period_refresh'
 
         key = f'period:{player.session.char.id.hex()}:{today.toordinal()}'
@@ -1020,7 +1023,8 @@ class World:
         async with player.lock:
             if self.app.config.catalog_items:
                 changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
-                           gifts.logout_change(player, ended))
+                           gifts.logout_change(player, ended),
+                           b2_xingdang_jail.logout_change(player, ended))
                 if any(changes):
                     def save(state):
                         return b'+'.join(change(state) for change in changes if change is not None)

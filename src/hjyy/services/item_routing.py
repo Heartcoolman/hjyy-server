@@ -13,6 +13,7 @@ _ROUTES = {
     3103: ('jingmai_stuffs_data', 31), 3171: ('zongmen_stuffs_data', 32),
     3147: ('zhenfa_stuffs_data', 23), 3113: ('xinde_stuffs_data', 17),
     341: ('identity_stuffs_data', 27), 3158: ('elite_chef_stuffs_data', 28),
+    384: ('offline_work_stuffs_data', 18),
     375: ('mentor_stuffs_data', 24), 3167: ('shenbing_stuffs_data', 29),
     3168: ('dragon_diamond_stuffs_data', 30),
 }

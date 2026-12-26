@@ -70,7 +70,8 @@ def owner_fields(fields):
         result['tasks_data'] = dict(tasks, current_task_id=['', tasks['current_task_id']])
     for name in ('normal_stuffs_data', 'task_stuffs_data', 'diamond_stuffs_data',
                  'identity_stuffs_data', 'elite_chef_stuffs_data', 'mentor_stuffs_data',
-                 'toy_stuffs_data', 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG):
+                 'toy_stuffs_data', 'secret_book_stuffs_data', 'jingmai_stuffs_data', zongmen_draw.BAG,
+                 'offline_work_stuffs_data'):
         bag = fields.get(name)
         if bag and 'capacity' in bag:
             result[name] = _bag_fields(bag)

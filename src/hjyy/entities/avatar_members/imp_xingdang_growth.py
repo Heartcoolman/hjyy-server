@@ -73,6 +73,9 @@ async def new_identity_take_off_equip(session, name, args):
 
 
 async def identity_upgrade(session, name, args):
+    from . import imp_b2_xingdang_jail
+    if imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     # level_type is an attribute name (identity_property_new).
     if growth.parse(session, name, args, ATTR_NAME, COUNT) is None:
         return
@@ -85,6 +88,9 @@ async def identity_upgrade_multi_level(session, name, args):
 
 
 async def identity_upgrade_attr_to_max(session, name, args):
+    from . import imp_b2_xingdang_jail
+    if imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if growth.parse(session, name, args, ATTR_NAME) is None:
         return
     await _old(session, name, growth.E_IDENTITY_UPGRADE,
@@ -107,6 +113,9 @@ async def identity_reset_cultivate_level(session, name, args):
 
 
 async def identity_clear_identity(session, name, args):
+    from . import imp_b2_xingdang_jail
+    if imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if growth.parse(session, name, args, growth.flag) is None:
         return
     await _old(session, name, growth.E_CLEAR_IDENTITY,

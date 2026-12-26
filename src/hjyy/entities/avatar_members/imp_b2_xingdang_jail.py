@@ -172,6 +172,9 @@ def _context(app, player, peer, name, args, now):
                       and xingshang_yabiao.running({'yabiao': _store(peer, 'yabiao')}), 12)
         ctx['target'] = trade.owner_of(peer)
     elif name == 'rpc_online_work_use_stuff':
+        # The live combat controller owns this transient flag, it may not be checkpointed.
+        combat = getattr(player, 'combat', None)
+        rules.require(not getattr(combat, 'in_battle', False), 122250)
         ctx['bowl'] = app.codec.wire(new_id())
     elif name == 'offline_work_shishe':
         ctx['target'] = _offline_actor(app, args[0], player)
