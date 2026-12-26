@@ -56,8 +56,10 @@ def project(result):
         if name == BAG:
             items.update(capacity=raw['capacity'], count=len(items))
         else:
-            if 'fumo_slots' in raw:
-                items['fumo_slots'] = raw['fumo_slots']
+            # Only fields present in this recipient's projected view survive.
+            for key in ('fumo_slots', *p9_equip_deep.META):
+                if key in raw:
+                    items[key] = raw[key]
             if counts := p9_equip_deep.project_teji(raw):
                 items['equip_teji_num_map'] = counts
         result[name] = items

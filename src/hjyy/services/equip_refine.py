@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from random import randint, random
 
-from hjyy.sync.equipment import BAG
+from hjyy.sync.equipment import BAG, WORN
 from hjyy.sync.live import FieldError
 from .equip_upgrade import BAD_MATERIAL, INVALID, LEVEL, NO_EQUIP, OK, find_item, pay, unlocked
 from .tables import positive
@@ -46,7 +46,7 @@ def _value(row, index, fate, param):
     return randint(low, high)
 
 
-def _roll(tw, mode, detail, kept):
+def _roll(tw, mode, detail, kept, *, fate=0):
     # EquipAttrManager.get_refine_attr_info_lst:455–512. Locked entries precede
     # newly rolled entries. Only new indices are sampled without replacement.
     choices = {i: mode[k] for i, k in enumerate(COUNTS, 1) if i > len(kept) and k in mode}
@@ -56,7 +56,7 @@ def _roll(tw, mode, detail, kept):
                if f'item_weight_{i}' in detail and detail[f'item_prop_{i}'] != ignore}
     config = tw.get('refine_hudong', 1)
     low, high = config['range']
-    fate = max(low, min(0, high))  # Equips.refine_fate:1196 without social luck or buffs.
+    fate = max(low, min(fate, high))  # avatar/equips.Equips.refine_fate:1196
     result = {i: pair.copy() for i, pair in enumerate(kept, 1)}
     for i in range(len(kept) + 1, count + 1):
         index = _pick(weights)
@@ -108,6 +108,10 @@ def preview(state, tw, raw_id, mode, mold, locks, plan, *, now, created, in_batt
     # Share the TW daily boundary without importing the shop / chapter graph at startup.
     from .shop import _day
 
+    if positive(plan):
+        from . import b1_equip_combat
+        return b1_equip_combat.refine_preview(state, tw, raw_id, mode, mold, locks, plan,
+                                              now=now, created=created, in_battle=in_battle)
     item = find_item(state, raw_id)
     if item is None:
         return NO_EQUIP
@@ -143,12 +147,16 @@ def preview(state, tw, raw_id, mode, mold, locks, plan, *, now, created, in_batt
         return DAILY_LIMIT
     if err := pay(state, spec['cost_refining'], goods):
         return err
-    item[PREVIEW] = _roll(tw, spec, detail, [current[i] for i in locks])
+    item[PREVIEW] = _roll(tw, spec, detail, [current[i] for i in locks],
+                          fate=state[WORN].get('refine_fate', 0))
     item[LAST], item[TIMES] = now, count + 1
     return OK
 
 
 def confirm(state, tw, raw_id, accept, plan):
+    if positive(plan):
+        from . import b1_equip_combat
+        return b1_equip_combat.refine_confirm(state, tw, raw_id, accept, plan)
     item = find_item(state, raw_id)
     if item is None:
         return NO_EQUIP

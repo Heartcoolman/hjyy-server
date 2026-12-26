@@ -48,6 +48,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
+from . import b1_bag_daily
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import Tables, TableError
@@ -269,6 +270,7 @@ class Player:
     task: asyncio.Task | None = None
     air: Airborne = field(default_factory=Airborne)
     combat: Combat = field(default_factory=Combat)
+    b1_skill_runtime: dict = field(default_factory=dict, repr=False)
     guide_progress: guides.Progress = field(default_factory=guides.Progress)
     story_movie: StoryMovie | None = None
     task_arrival: chapter.ArrivalRequest | None = None
@@ -637,6 +639,8 @@ class World:
                         data.setdefault('votes', {})
                         data.setdefault('roll_votes', {})
                         restore_p9p11(data)
+                        # Read the last persisted online time before gifts.login replaces it.
+                        b1_bag_daily.refresh(data, tw, int(time.time()), login=True)
                         festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
                         # or reset. Preserve real prior weeks for atomic settlement.
@@ -969,6 +973,7 @@ class World:
             self._refresh_periods(data, stamp)
             refresh_shop(data, self.tw, stamp)
             daily.initialize(data, self.tw, now=stamp)
+            b1_bag_daily.refresh(data, self.tw, stamp)
             return b'period_refresh'
 
         key = f'period:{player.session.char.id.hex()}:{today.toordinal()}'

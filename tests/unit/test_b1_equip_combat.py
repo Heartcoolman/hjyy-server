@@ -169,6 +169,15 @@ class Equipment(TestCase):
         self.assertEqual((item['pile_up_count'], item['durability']), (2, 1))
         self.assertEqual(b.saved_fields(item, self.tw, self.tw.get('equips', 103007)),
                          {'pile_up_count': 2, 'is_piled': 1})
+        from hjyy.services import bag_decompose, trade
+        stacked = deepcopy(s)
+        with self.assertRaises(FieldError):
+            equipment.move(s, self.tw, a, remove=False)
+        with self.assertRaises(trade.Refused):
+            trade.take_from_bag(s, self.tw, trade.PEDDLER, a, 1)
+        with self.assertRaises(bag_decompose._Refused):
+            bag_decompose._source(self.tw, s, a, 1)
+        self.assertEqual(s, stacked)
         with self.assertRaises(b.Refused):
             b.unpile(s, a, 3)
         b.unpile(s, a, 2)

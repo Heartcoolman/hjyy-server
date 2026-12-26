@@ -11,7 +11,7 @@ Growth uses three distinct weighted positions and quantized table intervals.
 Bind outputs on bound inputs, preserve refund counts, use the first eligible
 active skill on replacement. 'first_make' is interpreted as (star, quality,
 skill); fusion chooses one parent equally and samples its combined affix pool
-without replacement. No extrapolation to the ninth slot or 濯灵珠.
+without replacement. Only documented orb grades and regular slots are writable.
 """
 from collections import Counter
 from datetime import datetime
@@ -219,7 +219,7 @@ def _timestamp(parts):
     return int(datetime(*parts, tzinfo=day_play.TZ).timestamp())
 
 
-def diamond_score(tw, item):
+def diamond_score(tw, item, *, enhanced=True):
     """stuffs.DragonDiamondStuff.get_dragon_diamond_score:1224, including duplicates."""
     star = tw.get('shenbing_stuff_cfg', item['No'])['level']
     result = tw.get('dragon_diamond_base_score', star)['level_base_score']
@@ -230,6 +230,8 @@ def diamond_score(tw, item):
         result += tw.get('dragon_diamond_xilian_score', row['xilian_kind'])['level_xilian_score']
     for count in same.values():
         result += tw.get('dragon_diamond_refine_same_score', count)['same_xilian_score']
+    if not enhanced:
+        return result
     key = f"{item.get('enhance_level', 0)}_{star}"
     return result + tw.rows['dragon_diamond_enhance_score'].get(key, {}).get('level_qianghua_score', 0)
 
@@ -269,9 +271,18 @@ def bonuses(state, tw):
         for i, idx in enumerate(gem['refine_info']):
             row = tw.get('dragon_diamond_refine', idx)
             result[row['xilian_kind_num']] += orb_attribute(
-                state[WORN], cfg['kind'], i, row['xilian_num'])
+                tw, state[WORN], cfg['kind'], i, row['xilian_num'])
         prop = tw.get('dragon_diamond_forge', cfg['kind'])['score_prop']
         result[prop] += diamond_score(tw, gem)
+    # Stuffs.get_zl_passive_and_special_slot:2114. Report the single
+    # activated tier, never accumulate lower tiers or inject a client buff.
+    from .b1_equip_combat import orb_passive
+    if tier := orb_passive(tw, state.get(WORN, {})):
+        skill = tw.get('passive_skills', f"{tier['skill_no']}_1")
+        for number in skill['buff_id']:
+            buff = tw.get('buffs', f"{number}_{skill['buff_level']}")
+            for key in ('HP_MAX', 'CRI_RE'):
+                result[key] += buff.get(key, 0)
     for skill, level in state.get(DIAMONDS, {}).get('skill_collection', {}).items():
         if level > 1:
             spec = tw.get('dragon_diamond_skill_up', f'{skill}_{level}')
@@ -1039,7 +1050,13 @@ class Workshop:
 
     def decompose(self, raw, count, idx):
         # stuff_func.longshouyu_dismantle:2956; text_msg[150073,150112].
-        require(positive(count) and count == 1 and type(idx) is int and idx == 0, BAD_INPUT)
+        require(type(idx) is int and idx == 0 and positive(count), BAD_INPUT)
+        key = _id(raw)
+        # shenbing_consts.HAOPO_STONE_NO. No batch, slot or client-chosen output.
+        if self.gems.get(key, {}).get('No') == 3168001:
+            from .b1_equip_combat import dismantle_haopo
+            return dismantle_haopo(self, key, count)
+        require(count == 1, BAD_INPUT)
         return self.decompose_many([raw])
 
     def decompose_many(self, raw_ids, counts=None):

@@ -364,6 +364,8 @@ def note_cast(player, no, now):
     if count == len(skills) * rounds:
         return
     index = count % len(skills)
+    # lost_skill_teach_config.combo_interval[0] is 999 in all 30 rows,
+    # including the first cast of a repeated combo.
     if count and not 0 <= now - last <= (interval if index else 999):
         count = index = 0
     if skills[index] == no:

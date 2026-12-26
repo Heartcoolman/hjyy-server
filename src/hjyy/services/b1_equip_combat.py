@@ -1022,3 +1022,142 @@ async def combat_locked(world, player, name, args, now):
     if name in ('rpc_get_nearest_navi_point_back', 'rpc_get_next_navi_point_back'):
         return gaps._vec(args[1]) and _callback(player, name, args[0], source.guid, now)
     return False
+
+
+# TW 63.1.1.79. These adapters are used by the existing P10/P12 wire owners.
+# LongshouyuService:422–444 maps a grade to the first item in chaijie.item.
+def orb_number(tw, level):
+    from . import p10_shenbing as artifact
+    numbers = tw.get('longshouyu_newsys_chaijie', level)['item']
+    artifact.require(len(numbers) == 1 and tw.get('stuff_items', numbers[0]).get('zlz_level') == level,
+                     artifact.SYS_D)
+    return numbers[0]
+
+
+def _orb_event(tw, now):
+    # ArtifactForgeService.check_in_activity:581. The 2022 cuiling window
+    # only displays a red dot (LongshouyuService:481), not this promotion.
+    from . import p10_shenbing as artifact
+    event = tw.get('shenbing_prob_up', 1)
+    return artifact._timestamp(event['up_start_time']) <= now <= artifact._timestamp(event['up_end_time'])
+
+
+def orb_compose_bonus(tw, bag, now, grade, count):
+    """lsy_zlz_chongzhu:126–174 and text_msg[304080]. Count outputs, never bonus copies."""
+    if _orb_event(tw, now):
+        for level, interval, limit in tw.get('zlz_prob_up', 1)['give_mode']:
+            if grade == level:
+                progress = bag['forge_send_extra_zlz']
+                before = progress.get(level, 0)
+                after = min(interval * limit, before + count)
+                if after > before:
+                    progress[level] = after
+                    return after // interval - before // interval
+    return 0
+
+
+def dismantle_haopo(workshop, key, count):
+    """lsy_zlz_huoqu:238–265,358–364,438. The caller owns the transaction."""
+    from collections import Counter
+    from . import p10_shenbing as artifact
+    from .tables import positive
+    state, bag, tw, rng = workshop.state, workshop.gems, workshop.tw, workshop.rng
+    item = bag[key]
+    artifact.require(positive(count) and count <= item['wrap_count'], 304071)
+    artifact.require(len(tuple(artifact._owners(state, key))) == 1
+                     and item.get('ts_sale_lock', 0) <= workshop.now, artifact.BAD_ID)
+    # Never spend an earlier stack, or lose the bound status of the selected stack.
+    no, bind = item['No'], item.get('bind', 0)
+    item['wrap_count'] -= count
+    if not item['wrap_count']:
+        del bag[key]
+    amount = count * tw.get('longshouyu_newsys_cuiling', 1)['get_baozhu_num']
+    if _orb_event(tw, workshop.now):
+        # text_msg[304081] says the NEXT stone after N misses gives a bonus.
+        rule = tw.get('zlz_prob_up', 1)
+        missed = bag['decompose_baodi_times']
+        for _ in range(count):
+            if missed >= rule['baodi_times'] or rng.random() < rule['more_probability']:
+                amount += 1
+                missed = 0
+            else:
+                missed += 1
+        bag['decompose_baodi_times'] = missed
+    pool = tw.rows['longshouyu_newsys_chaijie']
+    # SERVER_DRAFT_POLICY: each eligible bonus uses the same documented
+    # grade weights as a normal draw. No other drop pool is declared.
+    drawn = Counter(rng.choices(list(pool), weights=[r['weight'] for r in pool.values()], k=amount))
+    prev = {iid: row['wrap_count'] for iid, row in artifact.entries(bag)}
+    for level, qty in drawn.items():
+        artifact.grant(state, tw, orb_number(tw, level), qty, bind=bind)
+    added = [[iid, dict(No=row['No'], wc=delta, bind=bind)]
+             for iid, row in artifact.entries(bag) if (delta := row['wrap_count'] - prev.get(iid, 0)) > 0]
+    return {'No': no, 'special_stuffs': added}
+
+
+def orb_scores(tw, weapon, hole, grade, rng):
+    """ShenbingStuff.set_prob_list_new:2013–2052. A roll affects only the preview."""
+    from . import p10_shenbing as artifact
+    cfg = tw.get('longshouyu_newsys_baozhuxilian', grade)
+    misc = tw.get('longshouyu_newsys_cuiling', 1)
+    indices = rng.sample(range(misc['zhuoling_num']), cfg['num'])
+    threshold = dict(misc['baodi']).get(grade)
+    misses = weapon.setdefault('baodi_times', {})
+    if threshold and misses.get(hole, 0) >= threshold - 1:
+        # cuiling.baodi only lists grade 4. Its count is persisted per hole.
+        low, high = cfg['min_percent'], cfg['max_percent']
+        remain = misc['light_point']
+        scores = {}
+        for i, key in enumerate(indices):
+            minimum = max(low, remain - high * (len(indices) - i - 1))
+            scores[key] = rng.randint(minimum, high)
+            remain -= scores[key]
+    else:
+        scores = {i: rng.randint(*artifact._choice(rng, cfg['zl_interval'], cfg['zl_weight']))
+                  for i in indices}
+    if threshold:
+        misses[hole] = 0 if sum(scores.values()) >= misc['light_point'] else misses.get(hole, 0) + 1
+    return scores
+
+
+def orb_passive(tw, weapon):
+    """avatar/stuffs:2114–2126. Never count pending or removed holes."""
+    score = sum(sum(points.values()) for hole, points in weapon.get('prob_list', {}).items()
+                if hole in weapon.get('dragon_diamonds_info', {}))
+    return max((row for row in tw.rows['zlz_passive_skill'].values() if row['zhuoling_point'] <= score),
+               key=lambda row: row['zhuoling_point'], default=None)
+
+
+def artifact_details(state, tw):
+    """Read-only source breakdown for the local operator, never a sell order.
+
+    sale_consts:234–244 tests exactly one allowed affix. This does not waive
+    the check for a tradable treasure. LongshouyuService:253–293 excludes
+    enhancement from the display score. The verified hole table ends at 8.
+    """
+    from . import p10_shenbing as artifact
+    if not artifact._eligible(state, tw):
+        return {}
+    current = state.get(artifact.WORN, {})
+    result = {}
+    if tier := orb_passive(tw, current):
+        skill = tw.get('passive_skills', f"{tier['skill_no']}_1")
+        result['zhuoling'] = dict(skill=tier['skill_no'], threshold=tier['zhuoling_point'],
+                                   buffs=list(skill.get('buff_id', ())), no9_open=bool(tier['no9_open']),
+                                   no9_attri=tier['no9_attri'], no9_skill=bool(tier['no9_skill']))
+    stars = sorted(tw.rows['dragon_diamond_icon_star'].values(),
+                   key=lambda row: row['level_color_score'], reverse=True)
+    details = {}
+    for key, gem in artifact.entries(state.get(artifact.DIAMONDS, {})):
+        affixes = gem.get('refine_info')
+        if not affixes:
+            continue
+        number = gem['No']
+        sale = tw.rows['shenbing_auto_sell_stuff_nos'].get(number, {})
+        score = artifact.diamond_score(tw, gem, enhanced=False)
+        star = next((s['level_color_star'] for s in stars if score >= s['level_color_score']),
+                    tw.get('stuff_items', number).get('star', 1))
+        details[key] = dict(star=star, auto_sell=len(affixes) == 1 and affixes[0] in sale.get('xilian', ()))
+    if details:
+        result['jade'] = details
+    return result

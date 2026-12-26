@@ -238,13 +238,15 @@ def source_totals(state, tw):
     TW formula_player has no identified input tying these to the owner's
     XIUWEI or attack. Assigning them to BUFF or EQUIP would change combat.
     """
-    from . import p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
+    from . import b1_equip_combat, b1_skills_wuxue, p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
     totals = {
         'ziwei': p8_ziwei.ziwei_attr_bonus(state, tw),
         'renwuzhi': p8_renwuzhi.renwuzhi_attr_bonus(state, tw),
         'bingqiku': p9_zongpai.armory_attrs(state, tw),
         'shenbing': p10_shenbing.bonuses(state, tw),
         'shenbing_score': p10_shenbing.score(state, tw),
+        **b1_equip_combat.artifact_details(state, tw),
+        **b1_skills_wuxue.source_totals(state, tw),
     }
     return {key: value for key, value in totals.items() if value}
 
@@ -274,6 +276,9 @@ def formula_inputs(state, tw):
     for key, value in secret_book.bonuses(state, tw).items():
         if key in secret_book.BOOK_FIELDS:
             inputs['BOOK_' + key] = value
+    from . import b1_skills_wuxue
+    for key, value in b1_skills_wuxue.refine_bonuses(state, tw).items():
+        inputs['BOOK_' + key] = inputs.get('BOOK_' + key, 0) + value
     for key, value in jingmai.bonuses(state, tw).items():
         if key in jingmai.AP_ATTRS:
             inputs['AP_' + key] = value

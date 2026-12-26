@@ -93,7 +93,7 @@ def _commit(state, trial, *, add_key=None):
         for key, value in source.items():
             if key == 'capacity':
                 continue
-            if key not in target:
+            if key not in target or key in EQUIPS_DATA_CHILDREN:
                 target[key] = deepcopy(value)
             else:
                 target[key].clear()

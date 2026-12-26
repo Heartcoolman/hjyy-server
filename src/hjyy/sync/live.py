@@ -13,7 +13,7 @@ from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from . import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
 from . import p9p11
-from .avatar import p12_modules
+from .avatar import catalog_extensions
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Flag, Rule, View
@@ -281,7 +281,7 @@ def restore_p8(data):
 
 def restore_p9p11(data):
     """Upgrade a private checkpoint after P8, including the shared bag and team."""
-    for module in (*p9p11.MODULES, *P12_MODULES):
+    for module in (*p9p11.MODULES, *CATALOG_EXTENSIONS):
         module.restore(data)
 
 
@@ -388,9 +388,9 @@ CATALOG = replace(LIVE, children={
     'team': teams.TEAM,
 })
 CATALOG = p9p11.extend(CATALOG)
-P12_MODULES = p12_modules()
-P12_ROOTS = frozenset(key for module in P12_MODULES for key in module.ROOTS)
-for _module in P12_MODULES:
+CATALOG_EXTENSIONS = catalog_extensions()
+EXTENSION_ROOTS = frozenset(key for module in CATALOG_EXTENSIONS for key in module.ROOTS)
+for _module in CATALOG_EXTENSIONS:
     CATALOG = _module.extend(CATALOG)
 NPC = Rule(dict, PUBLIC, children={
     # TW property_define/battle_npc/chat.py:12, ALL_CLIENTS CustomMapType.
@@ -497,7 +497,7 @@ def validate_live(data, schema=LIVE):
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS,
-                *P7_ROOTS, *R2_ROOTS, *P8_ROOTS, *p9p11.ROOTS, *P12_ROOTS):
+                *P7_ROOTS, *R2_ROOTS, *P8_ROOTS, *p9p11.ROOTS, *EXTENSION_ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):

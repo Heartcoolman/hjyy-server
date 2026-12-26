@@ -122,10 +122,9 @@ async def request(session, name, args):
                 or session.entity is not entity or player.pending or session.state != 'IN_GAME'):
             return
         if name in ARMORY:
-            data = {k: props.snapshot_root(k, View.OWNER) for k in ('base', 'bqk_data', 'homeworld')
-                    if props.has_root(k)}
-            code = z.armory_request(data, world.tw, name, args)
-        elif player.combat.in_battle:
+            from .imp_b1_equip_combat import armory_locked
+            return await armory_locked(world, player, name, args)
+        if player.combat.in_battle:
             code = z.SCHOOL_FORBIDDEN if name in (FETCH, CHANGE) else z.IN_BATTLE
         elif name == CHANGE and type(args[0]) is not int:
             code = z.INVALID

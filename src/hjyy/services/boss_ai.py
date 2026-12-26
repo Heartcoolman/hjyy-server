@@ -467,6 +467,8 @@ def _advance_fields(world, inst, mob, now):
 
 async def tick(world, inst, now):
     """Advance delayed cues and magic fields of every engaged boss."""
+    from .b1_equip_combat import tick_bosses
+    tick_bosses(world.tw, inst, now)
     for mob in list(inst.boss_actors.values()):
         body = mob.body
         if body.boss_state is None:

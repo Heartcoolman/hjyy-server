@@ -42,7 +42,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertGreaterEqual(len(actual), 1652)
+        self.assertEqual((len(lock), len(actual)), (102, 1790))
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():
@@ -74,7 +74,43 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1061, 656, 48))
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1187, 660, 48))
+
+    def test_wave_b1_exact_scope_and_wire_signatures(self):
+        # Independently frozen from the structural audit, not the registry.
+        def digest(names):
+            return sha256(''.join(n + '\n' for n in sorted(names)).encode()).hexdigest()
+
+        lock = tw_export.supplement_lock()
+        tables = [n for g, rows in lock.items() if g.startswith('tw-typed-b1-') for n in rows]
+        self.assertEqual(len(tables), 138)
+        self.assertEqual(digest(tables), '10d7d4f4badbbec06a228a2312c2f2ddfd17170ac037e401c40badfacaec5143')
+        catalog = RpcCatalog.load(tw_export.EXPORT)
+        names = load_rpc_names(ROOT / 'data/rpc_names.json')
+        live = Registry(names, catalog=catalog).current
+        owners = {'imp_b1_skills_wuxue': 24, 'imp_b1_equip_combat': 46, 'imp_b1_bag_daily': 56}
+        self.assertEqual({k: len(v) for k, v in live.modules.items() if k.startswith('imp_b1_')}, owners)
+        routes = {k: method for owner in owners for k, method in live.modules[owner].items()}
+        self.assertEqual(digest(routes), '07ffb7abe8badeb38e81c6a032502e4127029beb58d3f39c15803b1d56f23c18')
+        for name, method in routes.items():
+            row = catalog.get(name)
+            self.assertEqual(names[row.index], name)
+            self.assertEqual(method.requires, 'catalog', name)
+            self.assertEqual(method.signatures, set(row.sampled_arities), name)
+            self.assertIsNot(method.handler, frozen.reject)
+        self.assertEqual(routes['buff_rpc_add'].signatures, {(1, 0), (3, 0)})
+        self.assertCountEqual(routes['query_player_equips'].wire_signatures,
+                              ((0, ('pid', 'callback', 'hostnum')), (0, ('pid', 'callback_id', 'hostnum'))))
+        for name, keys in (('combat_report_skill_cue', ('eid', 'skill_seq', 'cue_seq', 'skill_id',
+                                                       'cue_type', 'cue_data', 'pos', 'yaw')),
+                           ('wanfa_do_event', ('mid', 'event', 'data'))):
+            self.assertEqual(routes[name].wire_signatures, ((0, keys),))
+            with self.assertRaises(ValueError):
+                routes[name].match_keywords(0, {**dict.fromkeys(keys), 'reward': 1})
+        self.assertEqual({n for n, (group, _) in frozen.DECLARATIONS.items()
+                          if group == frozen.CAP_CATEGORY},
+                         {'rpc_created_skill_by_seg', 'rpc_formation_activate', 'canbing_open_menu',
+                          'rpc_equip_cuifeng'})
 
     def test_all_instances_and_level_seal(self):
         guides = self.tw.rows['instance_guide']
