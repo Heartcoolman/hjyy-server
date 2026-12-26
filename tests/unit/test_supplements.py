@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=74, tables=812, rows=242653,
-                                      bytes=84787134, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=94, tables=1458, rows=324089,
+                                      bytes=107154550, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 812)
+        self.assertEqual(len(rows), 73 + 1458)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 907)
+        self.assertEqual(len(rows), 1553)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -241,6 +241,27 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(len(rows['guider_activity_task_data']), 62)
         self.assertEqual(rows['welfare_newperson_help_config'][1]['behind_days'], 7)
 
+    def test_p9_to_p11_sources_and_key_types(self):
+        from collections import Counter
+        t = tw_export
+        expected = {
+            t.P9_EQUIP_DEEP: dict(int=23, str=4), t.P9_ZONGPAI_CAP: dict(int=11),
+            t.P9_ZONGPAI_PYC: dict(tuple=13), t.P9_GUANSHAN: dict(str=3),
+            t.P9_STORY_129: dict(int=110), t.P10_SHENBING: dict(int=29, str=5),
+            t.P10_DUNGEONS_129: dict(int=134), t.P11_DMJ_PVE: dict(int=152),
+            t.P11_DMJ_PYC: dict(int=1, tuple=1), t.P11_PVP_GUILD: dict(int=46),
+        }
+        for folder, counts in expected.items():
+            with self.subTest(group=folder.name):
+                group = self.lock[folder.name]
+                source = 'pyc_static:tagged' if 'tuple' in counts else 'bin_table'
+                self.assertEqual({r.get('source', 'bin_table') for r in group.values()}, {source})
+                self.assertEqual(Counter(r['key_type'] for r in group.values()), counts)
+                self.assertEqual(folder in t.INT_KEY_GROUPS, set(counts) == {'int'})
+                self.assertTrue(all(r['row_count'] > 0 for r in group.values()))
+        self.assertEqual({n: r['key_type'] for n, r in self.lock[t.P11_DMJ_PYC.name].items()},
+                         {'dmj_singel_param': 'int', 'dmj_single_ps_train': 'tuple'})
+
     def test_new_binary_groups_reject_string_keys_and_script_sources(self):
         path = self.root / tw_export.SUPPLEMENT_LOCK.name
         doc = json.loads(tw_export.SUPPLEMENT_LOCK.read_bytes())
@@ -250,7 +271,12 @@ class SupplementTests(unittest.TestCase):
                        tw_export.P6_MALL, tw_export.P6_TRADE_AUCTION, tw_export.P6_WELFARE_GROW,
                        tw_export.P6_WELFARE_CLAIMS, tw_export.MONEY_EXCHANGE,
                        tw_export.P8_MINGGE, tw_export.P8_ACHIEVE_BOOK,
-                       tw_export.DUNGEON_FLOW, tw_export.R3_MISC):
+                       tw_export.DUNGEON_FLOW, tw_export.R3_MISC, tw_export.P9_ZONGPAI_CAP,
+                       tw_export.P9_STORY_129, tw_export.P10_DUNGEONS_129,
+                       tw_export.P11_DMJ_PVE, tw_export.P11_PVP_GUILD,
+                       tw_export.P9_CORE_DEPENDENCIES, tw_export.P11_LOCAL_PLAY,
+                       tw_export.P9_WORLD_TRIGGERS, tw_export.P9_ADVENTURE_ENTRANCES,
+                       tw_export.P10_SHENBING_CORE, tw_export.P10_P11_ENTRANCES):
             item = next(iter(doc['groups'][folder.name].values()))
             for field, value in (('key_type', 'str'), ('source', 'pyc_static:tagged')):
                 with self.subTest(group=folder.name, field=field), patch.dict(item, {field: value}):
@@ -258,6 +284,73 @@ class SupplementTests(unittest.TestCase):
                     with patch.object(tw_export, 'SUPPLEMENT_LOCK', path):
                         with self.assertRaisesRegex(TableError, 'invalid_lock'):
                             tw_export.supplement_lock()
+
+    def test_extra_core_sources_include_two_mixed_fair_tables_only(self):
+        from collections import Counter
+        t = tw_export
+        rows = t.ExportRows(extra=t.SUPPLEMENTS, m2=True)
+        self.assertEqual(len(rows['world_common_trigger_info']), 887)
+        self.assertEqual(rows['longshouyu_npc_shop_misc'][1]['open_level'], 109)
+        self.assertEqual(set(rows['longshouyu_npc_shop']), {1, 2})
+        # artifact_daily_shop_item:114,134 and net/entities/common_play:28.
+        self.assertEqual({(r['kind'], r['get_num']) for r in rows['longshouyu_npc_shop_item'].values()},
+                         {(slot, 1) for slot in range(1, 9)})
+        self.assertEqual(rows['common_plays'][25]['sheet_name'], '逐鹿雁门关')
+        for skill, pair in rows['longshouyu_skill_change'].items():
+            self.assertEqual(rows['longshouyu_skill_change'][pair['id_B']]['id_B'], skill)
+        for row in rows['longshouyu_skill_decompos'].values():
+            self.assertEqual(row['use_item'], rows['school_change_dragon_diamond_cost'][1]['skill_item'])
+            self.assertIn(row['get_item'][1], rows['stuff_items'])
+        for scene, task in ((12, 14727), (30, 41119)):
+            zone = rows[f'spaces.s{scene}.trap'][1]
+            self.assertEqual((zone['type'], zone['news_no']), (2, task))
+            self.assertIn(task, rows['tasks'])
+        self.assertEqual(len(rows['spaces.s7.region']), 35)
+        # imp_area_tip:10/14 sends region_id unchanged. Juyongguan 25 has
+        # no placement: process 1198 is explicitly disabled, not tag 25.
+        missing = []
+        for number, trigger in rows['world_common_trigger_info'].items():
+            for field in ('scene_range_in', 'scene_range_out'):
+                for scene, region in trigger.get(field, ()):
+                    areas = rows[f'spaces.s{scene}.region']
+                    if region not in areas:
+                        missing.append((number, scene, region))
+                    else:
+                        self.assertEqual(areas[region]['region_id'], region)
+        self.assertEqual(missing, [(627, 47, 25)])
+        self.assertEqual([(n, row.get('probability')) for n, row in
+                          rows['world_common_process_info'].items() if row.get('trigger') == 627],
+                         [(1198, 0.)])
+        extra = rows['npc_extra_email'][38]
+        self.assertEqual(len(extra['need_like_value']), len(extra['npc_email_id']))
+        self.assertTrue(set(extra['npc_email_id']) <= rows['npc_emails'].keys())
+        self.assertEqual(len(rows['shopping_cart_sales']), 11)
+        self.assertEqual(len(rows['spaces.s11000.monster']), 38)
+        self.assertEqual(len(rows['components']), 4225)
+        self.assertEqual(rows['guild_force_battle_interact']['78_1']['baozang_point'], 1)
+        rewards = rows['guild_force_battle_rewards'][1]
+        for n in (*rewards['winner_treasure'], *rewards['loser_treasure']):
+            self.assertGreater(rows['baoku_data'][rewards[f'treasure_{n}']]['per_max'], 0)
+        for size, config in rows['guild_force_battle_secret_treasure'].items():
+            if size:
+                for n in range(1, rows['guild_force_battle_base'][1]['baozang_upper_limit'] + 1):
+                    for item, amount in config.get(f'treasure_{n}', ()):
+                        self.assertIn(item, rows['baoku_data'])
+                        self.assertGreater(amount, 0)
+                    self.assertIn(config[f'treasure_{n}_mail'], rows['npc_emails'])
+        self.assertEqual(set(rows['dummy_stat_spaces'][1]['spaces']), set(range(810, 820)))
+        for name in ('fair_lunjian_equip', 'fair_lunjian_diamond'):
+            self.assertEqual(rows.entries[name].key_type, ('int', 'tuple'))
+            self.assertEqual(Counter(type(k) for k in rows[name]), {int: 9, tuple: 9})
+        path = self.root / t.SUPPLEMENT_LOCK.name
+        doc = json.loads(t.SUPPLEMENT_LOCK.read_bytes())
+        for name, key in (('fair_lunjian_equip', 'int'), ('fair_lunjian_diamond', ['tuple', 'int']),
+                          ('dummy_stat_spaces', ['int', 'tuple'])):
+            with patch.dict(doc['groups'][t.P11_LOCAL_PYC.name][name], {'key_type': key}):
+                path.write_text(json.dumps(doc))
+                with patch.object(t, 'SUPPLEMENT_LOCK', path), self.assertRaisesRegex(
+                        TableError, 'invalid_lock'):
+                    t.supplement_lock()
 
     def test_tagged_only_table_uses_verified_tuple_key(self):
         rows = tw_export.ExportRows(extra=tw_export.JUEXUE)

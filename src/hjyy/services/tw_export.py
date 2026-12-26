@@ -87,6 +87,26 @@ P8_ACHIEVE_BOOK = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-achieve-book'
 P8_SOCIAL = ROOT / 'runtime/HJYY-Dev/tw-typed-p8-social'
 DUNGEON_FLOW = ROOT / 'runtime/HJYY-Dev/tw-typed-dungeon-flow'
 R3_MISC = ROOT / 'runtime/HJYY-Dev/tw-typed-r3-misc'
+P9_EQUIP_DEEP = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-equip-deep'
+P9_ZONGPAI_CAP = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-zongpai-cap'
+P9_ZONGPAI_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-zongpai-pyc'
+P9_GUANSHAN = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-guanshan'
+P9_STORY_129 = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-story-129'
+P10_SHENBING = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-shenbing'
+P10_DUNGEONS_129 = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-dungeons-129'
+P11_DMJ_PVE = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pve'
+P11_DMJ_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pyc'
+P11_PVP_GUILD = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-pvp-guild'
+P9_ADVENTURE_ENTRANCES = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-adventure-entrances'
+P9_WORLD_TRIGGERS = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-world-triggers'
+P9_CORE_DEPENDENCIES = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-dependencies'
+P9_CORE_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-pyc'
+P10_CORE_DEPENDENCIES = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-core-dependencies'
+P10_SHENBING_CORE = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-shenbing-core'
+P10_P11_ENTRANCES = ROOT / 'runtime/HJYY-Dev/tw-typed-p10-p11-entrances'
+P11_LOCAL_PLAY = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-play'
+P11_FORCE_VAULT = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-force-vault'
+P11_LOCAL_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-local-pyc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -122,15 +142,30 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P7_PVE: 14, P7_XINGDANG: 76, P7_LIFE_CRAFT: 33, P7_FENXI: 4,
                MONEY_EXCHANGE: 1,
                P8_MINGGE: 6, P8_XINGZHEN: 42, P8_ACHIEVE_BOOK: 22, P8_SOCIAL: 37,
-               DUNGEON_FLOW: 16, R3_MISC: 1}
+               DUNGEON_FLOW: 16, R3_MISC: 1,
+               P9_EQUIP_DEEP: 27, P9_ZONGPAI_CAP: 11, P9_ZONGPAI_PYC: 13,
+               P9_GUANSHAN: 3, P9_STORY_129: 110,
+               P10_SHENBING: 34, P10_DUNGEONS_129: 134,
+               P11_DMJ_PVE: 152, P11_DMJ_PYC: 2, P11_PVP_GUILD: 46,
+               P9_CORE_DEPENDENCIES: 16, P9_CORE_PYC: 2, P10_CORE_DEPENDENCIES: 24,
+               P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
+               P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
                   P7_PVE, P7_FENXI, MONEY_EXCHANGE,
-                  P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC}
+                  P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
+                  P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD,
+                  P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES,
+                  P10_SHENBING_CORE, P10_P11_ENTRANCES}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
-               P4_BINDINGS: ('int',)}
+               P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
+               P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple')}
+# Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
+# group does not ordinarily grant mixed keys within any individual table.
+MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in
+                    ('fair_lunjian_equip', 'fair_lunjian_diamond')}
 SCRIPT_FORMATS = {(ADVENTURE_LINKS, 'adventure_finish'): 'pyc_static:columns_index_table',
                   (SECRET_BOOK_EXP, 'secret_book_exp'): 'pyc_static:columns_index_table'}
 SUPPLEMENTS = tuple(GROUP_SIZES)
@@ -148,7 +183,7 @@ class Entry:
     size: int
     stamp: tuple
     source_ref: str | None = None
-    key_type: str | None = None
+    key_type: str | tuple[str, ...] | None = None
     col_count: int | None = None
 
 
@@ -159,6 +194,10 @@ def _stamp(file):
 
 def _integer(n):
     return type(n) is int and n >= 0
+
+
+def _key_labels(value):
+    return list(value) if isinstance(value, (tuple, list)) else [value]
 
 
 def supplement_lock():
@@ -180,12 +219,14 @@ def supplement_lock():
             if name in seen:
                 raise TableError(name, reason='duplicate_table_source')
             script = folder in SCRIPT_KEYS
+            mixed = MIXED_KEY_TABLES.get((folder, name))
             source = SCRIPT_FORMATS.get((folder, name), 'pyc_static:tagged' if script else 'bin_table')
             location = (r'hexm/client/data/' + re.escape(name) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
                         if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
                     or item.get('source', 'bin_table') != source
-                    or item.get('key_type') not in key_types
+                    or (item.get('key_type') != list(mixed) if mixed
+                        else item.get('key_type') not in key_types)
                     or type(item.get('source_ref')) is not str
                     or not re.fullmatch(location, item['source_ref'])
                     or not all(_integer(item.get(k)) for k in ('bytes', 'row_count', 'col_count'))
@@ -235,16 +276,18 @@ def files(root, *, locked=None):
             expected = locked.get(name)
             if (expected is None or item['source'] != expected.get('source', 'bin_table')
                     or not _integer(item.get('col_count'))
-                    or item.get('key_types') != [expected['key_type']]
+                    or item.get('key_types') != _key_labels(expected['key_type'])
                     or any(item.get(k) != expected[k]
                            for k in ('bytes', 'row_count', 'col_count', 'sha256'))):
                 raise TableError(name, reason='supplement_mismatch')
             if (hashlib.sha256(file.read_bytes()).hexdigest() != expected['file_sha256']
                     or _stamp(file) != stamp):
                 raise TableError(name, reason='file_checksum')
+        key_type = expected.get('key_type')
         entries[name] = Entry(name, file, item['row_count'], item['source'], item['sha256'],
                               item['bytes'], stamp, expected.get('source_ref'),
-                              expected.get('key_type'), expected.get('col_count'))
+                              tuple(key_type) if type(key_type) is list else key_type,
+                              expected.get('col_count'))
     if reviewed and entries.keys() != research_lock()['tables'].keys():
         raise TableError(root.name, reason='incomplete_group')
     if locked is not None and entries.keys() != locked.keys():
@@ -271,7 +314,8 @@ def _checked(entry):
         raise TableError(entry.name, reason='row_checksum')
     meta, rows = load_table_with_meta(entry.path, expected_build=BUILD)
     if entry.source_ref is not None and (meta.get('source_ref') != entry.source_ref
-                                         or meta.get('key_types') != [entry.key_type]
+                                         or meta.get('key_types') != _key_labels(entry.key_type)
+                                         or sorted({type(k).__name__ for k in rows}) != meta['key_types']
                                          or len(meta.get('columns', ())) != entry.col_count):
         raise TableError(entry.name, reason='source_metadata')
     if (meta.get('encoding') != 'typed' or meta.get('table') != entry.name
