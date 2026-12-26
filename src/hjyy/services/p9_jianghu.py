@@ -50,6 +50,8 @@ class Observed:
     character: bytes
     actors: dict = field(default_factory=dict)
     dialog_id: bytes | None = None
+    expression: int | None = None
+    buffs: frozenset = frozenset()
 
     def target(self, wire, radius=NPC_RADIUS):
         if type(wire) is not bytes or not wire or wire not in self.actors:
@@ -69,6 +71,8 @@ class Plan:
     data: dict
     messages: list = field(default_factory=list)
     letters: list = field(default_factory=list)
+    drops: dict = field(default_factory=dict)
+    buffs: list = field(default_factory=list)
 
 
 def transition(data, tw, seen, name, args, *, rng=None):
@@ -110,10 +114,18 @@ def transition(data, tw, seen, name, args, *, rng=None):
 
 def _context(world, player, name, args):
     session, body = player.session, player.actor.body
+    now = time.time()
+    expression = None
+    if name == 'rpc_bigjianghu_play_expression':
+        from . import p10_scene, p10_scene_actions
+        action = p10_scene.local(world, player).emotion
+        if action and time.monotonic() < action[2] and p10_scene_actions._allowed(world, player, action[0]):
+            expression = action[0]
     actors, dialog = {}, None
     if name in GIFTS or name in (PREFERENCE, 'rpc_npc_collect', 'rpc_bigjianghu_enter_range',
                                  'rpc_bigjianghu_chat_with_npc', 'rpc_bigjianghu_enter_region_in_space',
-                                 'rpc_bigjianghu_leave_region_in_space', 'rpc_bigjianghu_enter_space'):
+                                 'rpc_bigjianghu_leave_region_in_space', 'rpc_bigjianghu_enter_space',
+                                 'rpc_bigjianghu_play_expression', 'rpc_bigjianghu_button_click'):
         current = world.candidates(body.spaceno, simulator=session.is_simulator, viewer=player)
         for member in player.view.members.values():
             actor = member.actor
@@ -132,7 +144,11 @@ def _context(world, player, name, args):
                 row = local_range(world.tw, body.spaceno, body.position, radius)
                 if row:
                     actors[wire] = row['npc_no'], row['position']
-    return Observed(body.spaceno, body.position, int(time.time()), session.char.id, actors, dialog)
+    from .battle_effects import active
+    buffs = active(getattr(player.combat, 'effects', {}), now, body.spaceno,
+                   battle=getattr(player.combat, 'in_battle', False))
+    return Observed(body.spaceno, body.position, int(now), session.char.id, actors, dialog,
+                    expression, frozenset(buffs))
 
 
 async def request_locked(world, player, name, args):
@@ -147,17 +163,26 @@ async def request_locked(world, player, name, args):
             await session.reply(*favor.query(data, name, args))
         return
     data['base']['school'] = props.snapshot_root('base', View.OWNER)['school']
-    for key in ('attr', 'mount'):
+    for key in ('attr', 'mount', 'weather'):
         if props.has_root(key):
             data[key] = props.snapshot_root(key, View.OWNER)
-    plan = transition(data, world.tw, _context(world, player, name, args), name, args)
-    changes = {key: plan.data[key] for key in (*ROOTS, NORMAL_BAG)
+    seen = _context(world, player, name, args)
+    plan = transition(data, world.tw, seen, name, args)
+    changes = {key: plan.data[key] for key in (*ROOTS, NORMAL_BAG, 'achievement')
                if key in plan.data and plan.data[key] != data.get(key)}
     added = [(tid, task) for tid, task in chapter.instances(plan.data.get(chapter.TASKS, {}))
              if tid not in data.get(chapter.TASKS, {})]
 
+    operation = uuid4().hex
+    overflow = None
+    if plan.drops:
+        from .p10_inventory import Overflow
+        overflow = Overflow(world, seen.character, operation, seen.now)
+
     def save(state):
         state.update(changes)
+        if overflow:
+            overflow.apply(state, {'stuffs': plan.drops})
         for tid, task in added:
             state[chapter.TASKS][tid] = task
             if plan.data[chapter.TASKS].get(chapter.CURRENT) == tid:
@@ -165,13 +190,28 @@ async def request_locked(world, player, name, args):
         return name.encode('ascii')
 
     def post(db, entity, saved):
+        if overflow:
+            overflow.commit(db, entity, saved)
         for fields in plan.letters:
             piaomiaolu.post_mail(db, fields)
 
     receipt = None
-    if changes or added:
-        receipt = await world.change_locked(player, uuid4().hex, save,
-                                            extra_commit=post if plan.letters else None)
+    if changes or added or overflow or plan.buffs:
+        extra = post if plan.letters or overflow else None
+        if plan.buffs:
+            from . import battle_effects
+            effects = player.combat.effects.copy()
+            for no in plan.buffs:
+                battle_effects.apply(effects, world.tw, no, time.time(), seen.scene,
+                                     battle=player.combat.in_battle)
+                if no not in effects:
+                    raise Rejected('world_buff_unavailable')
+            receipt = await player.combat.commit(world, player, effects=effects, edit=save,
+                                                 operation=operation, extra_commit=extra)
+        else:
+            receipt = await world.change_locked(player, operation, save, extra_commit=extra)
+        if overflow:
+            plan.messages.extend(overflow.messages())
     for tid, task in added:
         await chapter.notify_locked(world, player, receipt, tid, task['No'], chapter.INSERT)
     async with movement_delivery(session):

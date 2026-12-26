@@ -566,10 +566,10 @@ class Battle(WorldCase):
     async def test_real_prologue_kill_counts_once_and_reentry_excludes_the_dead(self):
         from hjyy.services import chapter, chapter_rules
 
-        self.config = replace(self.config, auto_chapter=True)
+        self.config = replace(self.config, auto_chapter=True, level_cap=129)
         await self.start()
         async with self.client() as a:
-            player, key = await self.prologue_wave(a, 15238, 159)
+            player, key = await self.prologue_wave(a, 15238, 129)
             guid = a.entity.guid
             mob = player.view.private_monsters[key, 81013]
             self.assertNotIn(mob.guid, self.world.candidates(74))

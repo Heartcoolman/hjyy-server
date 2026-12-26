@@ -8,11 +8,19 @@ from hjyy.services import p11_guild_bandit_pve as pve
 from .registry import Method
 
 
+# PropValue.ivalue is also used for bool. TW damijing_entrance:203/361,
+# damijing_single_finish:251/268/382, damijing_single_main:645/662.
+_FLAGS = frozenset(('rpc_dmj_set_resume_reward_num', 'rpc_dmj_single_set_resume_reward_num',
+                    'trial_single_change_duanwei'))
+
+
 async def request(session, name, args):
     world = getattr(session.app, 'world', None)
     manager = getattr(world, 'p11_pve', None)
     if manager is None or session.state != 'IN_GAME':
         return
+    if name in _FLAGS and len(args) == 1 and type(args[0]) is int and args[0] in (0, 1):
+        args = (bool(args[0]),)
     if name != 'aggro_get_boss_first_hit_info':
         return await manager.request(session, name, args)
     player = world.players.get(session.entity.guid)

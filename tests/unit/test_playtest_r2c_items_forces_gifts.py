@@ -341,6 +341,18 @@ class ItemRoutes(Harness):
                 self.assertEqual(session.reply.await_args.args[2], stacks.BAD_ITEM)
                 self.assertEqual(world.receipts, [])
 
+    async def test_action_rejects_nonreciprocal_unlock_without_spending_the_stack(self):
+        state = self.make_state(50)
+        key = self.add(state, 360063)
+        world, player, props, session = self.make_player(state)
+        self.assertEqual(world.tw.get('stuff_items', 360063)['action_no'], 1027)
+        self.assertEqual(world.tw.get('action_infos', 1027)['unlock_stuff'], 360061)
+        before = props.snapshot(View.STORE)
+        await self.apply(world, player, session, key)
+        self.assertEqual(session.reply.await_args.args[2], stacks.BAD_ITEM)
+        self.assertEqual(props.snapshot(View.STORE), before)
+        self.assertEqual(world.receipts, [])
+
     async def test_refused_title_keeps_stack_and_only_sends_operation_back(self):
         state = self.make_state(50)
         key = self.add(state, 339001, 1)

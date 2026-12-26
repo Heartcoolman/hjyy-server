@@ -67,5 +67,5 @@ def validate(state, tw, tid):
 
 def refresh(state, tw):
     for tid, item in state['tasks_data'].items():
-        if tid != 'current_task_id' and item['No'] == NUMBER:
+        if tid != 'current_task_id' and item.get('No') == NUMBER:
             item.update(materials.progress(state, tw, tid))

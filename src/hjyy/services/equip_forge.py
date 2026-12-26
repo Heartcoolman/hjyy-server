@@ -36,7 +36,7 @@ SERVER_DRAFT_POLICY (draft choices without client/server evidence):
 from copy import deepcopy
 from collections.abc import Mapping
 
-from hjyy.services import equipment
+from hjyy.services import equipment, p9_equip_deep
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG as EQUIP_BAG
 from hjyy.sync.live import FieldError
@@ -191,6 +191,9 @@ def forge(state, tw, e_no, table, a3, a4, *, rng=None):
         key = equipment.grant(trial, tw, e_no)
     except FieldError as exc:
         return _fail(BAG_TOO_FULL if exc.reason == 'bag_full' else NO_EQUIP, e_no)
+    err = p9_equip_deep.apply_forge_skill(equip_bag[key], tw, row, table, book, rng=rng)
+    if err:
+        return _fail(err, e_no)
     state.clear()
     state.update(trial)
     return SUCCEED, SUCCEED, e_no, key

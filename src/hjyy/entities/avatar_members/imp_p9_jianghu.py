@@ -18,6 +18,8 @@ C2S = {
     'rpc_add_npc_favor_mail': 1,
     'rpc_del_npc_favor_mail': 2,
     'rpc_bigjianghu_chat_with_npc': 1,
+    'rpc_bigjianghu_play_expression': 1,
+    'rpc_bigjianghu_button_click': 2,
     'rpc_bigjianghu_enter_region_in_space': 2,
     'rpc_bigjianghu_leave_region_in_space': 2,
     'rpc_bigjianghu_leave_space': 1,

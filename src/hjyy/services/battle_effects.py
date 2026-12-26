@@ -46,9 +46,16 @@ def fields(effects, innate=()):
                                   for k in PUBLIC_COUNTERS}}
 
 
-def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=(), source_guid=None):
+def apply(effects, tw, no, now, scene, *, level=1, duration=None, battle=False, innate=(), source_guid=None,
+          zongpai_no=-1):
     rows = tw.rows.get('buffs', {})
-    row = rows.get(f'{no}_{level}')
+    if zongpai_no > 0:
+        from .p9_zongpai import effect_row
+        row = effect_row(tw, 'buffs', no, zongpai_no, level=level)
+        if row:
+            no = row['No']
+    else:
+        row = rows.get(f'{no}_{level}')
     if (row is None or row.get('No') != no
             or row.get('level') not in (None, level)):
         _LOG.warning('buff row unavailable: %s_%s', no, level)

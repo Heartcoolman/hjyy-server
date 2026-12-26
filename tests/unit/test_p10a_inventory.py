@@ -192,7 +192,8 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         await self.call(p, 'bank_store', 0, another)
         await self.call(p, 'bank_clear_up', 0)
         page = self.owner(p, BANK)[0]
-        self.assertEqual(page['count'], 3)
+        self.assertNotIn('count', page)  # BankStuffs:97, unlike TempBag:44
+        self.assertEqual({key for key, _ in entries(page)}, {box, free, bound})
         self.assertEqual((page[bound]['wc'], page[bound]['bind']), (5, 1))
         self.assertEqual((page[free]['wc'], page[free]['bind']), (1, 0))
         self.assertEqual(page[box]['index'], 2)
@@ -214,7 +215,7 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
             await self.call(p, 'bank_store_all', 0, bad, code=svc.BANK_ITEM)
         await self.call(p, 'bank_store_all', 0, ids, code=svc.CAPACITY)
         await self.call(p, 'bank_store_all', 0, ids[:25])
-        self.assertEqual(self.owner(p, BANK)[0]['count'], 25)
+        self.assertEqual({key for key, _ in entries(self.owner(p, BANK)[0])}, set(ids[:25]))
         await self.fill(p, 39)
         await self.call(p, 'bank_fetch', 0, ids[0], code=svc.BAG_FULL)
         await self.call(p, 'bank_store', 0, ids[-1], code=svc.CAPACITY)

@@ -39,7 +39,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.p11_dmj_pve import ROSTER, SKILLS, SOLO, TEAM
 from hjyy.sync.schema import View
-from . import battle_effects as buffs, battle_math, day_play, dungeon, mail, welfare
+from . import battle_effects as buffs, battle_math, day_play, dungeon, level_cap, mail, welfare
 from .consumables import roll_reward
 from .monsters import MonsterPoint, Stationary, _attack
 from .movement import MoveError, movement_delivery
@@ -333,18 +333,23 @@ async def _refund_locked(world, player):
 def reward(tw, data, numbers):
     """Resolve level supplements and mail-compatible packs. Explicit score tokens go to base."""
     items, tokens = {}, {}
+    exp = 0
 
     def add(number, depth=0):
+        nonlocal exp
         if depth > 4:
             raise TableError('rewards', number, reason='recursive_reward')
         row = tw.get('rewards', number)
         pack = roll_reward(tw, row, 1)
-        for field, totals in (('stuffs', items), ('tokens', tokens)):
-            for kind, count in pack.get(field, ()):
-                totals[kind] = totals.get(kind, 0) + count
-        for kind, low, high in row.get('gamescore', ()):
-            amount = random.randint(low, high)
-            if kind == 1255:
+        exp += pack.get('exp', 0)
+        for kind, count in pack.get('stuffs', ()):
+            items[kind] = items.get(kind, 0) + count
+        # roll_reward also rolls gamescore. Split its real result once,
+        # including scores in nested rewards, before serializing the mail.
+        for kind, amount in pack.get('tokens', ()):
+            if kind in mail.TOKEN_FIELDS or kind == 1:  # rewards.blackcoin, money_consts
+                tokens[kind] = tokens.get(kind, 0) + amount
+            elif kind == 1255:
                 base = data['base']
                 base['guild_building_score'] = base.get('guild_building_score', 0) + amount
             elif kind >= 1000 and kind in tw.rows['wealth_token_definition']:
@@ -358,7 +363,7 @@ def reward(tw, data, numbers):
                     add(child, depth + 1)
     for number in numbers:
         add(number)
-    return {'stuffs': items, 'tokens': tokens}
+    return {'stuffs': items, 'tokens': tokens, 'exp': exp}
 
 
 def letter(world, player, state, letters, key, title, numbers, template=0, *,
@@ -370,7 +375,7 @@ def letter(world, player, state, letters, key, title, numbers, template=0, *,
     letters.append(mail.prepare_record(
         world.tw, cid, title=title, content=content or title, sender_npc=sender_npc,
         template_no=template, reward=pack,
-        source='p11_pve', idempotency_key=f'p11:{cid.hex()}:{key}'))
+        source='p11_pve', catalog_tokens=True, idempotency_key=f'p11:{cid.hex()}:{key}'))
 
 
 def _weekly(world, player, data, letters, stamp, previous_rank):
@@ -864,6 +869,7 @@ class Instances:
             await self.public.dispatch_awards()
 
     def _members(self, leader, mode, scene, *, continuation=None):
+        from .visits import occupied
         world = self.world
         if mode == JINLING:
             from .p11_guild_bandit_pve import jinling_members
@@ -888,7 +894,7 @@ class Instances:
             if (not live(world, member) or member.pending or not member.travel or member.combat.dead
                     or scene in member.session.missing_maps):
                 return dungeon.ERR_ENTER_SPACE_ONE_MEMBER_NOT_IN_WORLD, []
-            if self.by_pid.get(_pid(member)) is not continuation:
+            if occupied(world, member, self) or self.by_pid.get(_pid(member)) is not continuation:
                 return ERR_SWITCH, []
             if continuation:
                 if self.instance_for_player(member) is not continuation:
@@ -897,7 +903,7 @@ class Instances:
                 return ERR_SWITCH, []
             if owner(member, 'base')['level'] < rule['level_min']:
                 return ERR_LEVEL, []
-            cap = getattr(world.app.config, 'level_cap', None)
+            cap = level_cap.realm_cap(world.tw, world.app.config)
             if cap and cap < rule['level_min']:
                 return ERR_LEVEL, []
             if mode in TRIALS and not continuation:

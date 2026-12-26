@@ -117,7 +117,7 @@ XINGSHANG = _record(
     next_price_refresh_time=_int(),
     # server receipts: NPC stock bought this period and the 行商 goods held
     bought=_map(_int(_STORE), str, _STORE), period=_int(_STORE),
-    goods=_map(_int(_STORE), int, _STORE))
+    goods=_map(_int(_STORE), int, _STORE), last_price=_map(_int(_STORE), int, _STORE))
 
 YABIAO = _record(
     **_ints('refresh_time', 'task_count', 'reward_count', 'post_reward_count', 'last_stray_time',

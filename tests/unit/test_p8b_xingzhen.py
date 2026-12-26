@@ -2068,7 +2068,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         cls.registry = Registry(catalog=cls.catalog).current
         cls.routes = cls.registry.by_name
 
-    def make_world(self, *, schema=None, gold=0, level=160, items_map=None,
+    def make_world(self, *, schema=None, gold=0, level=129, items_map=None,
                    roots=None, extra_base=None, normal_items=True):
         schema = schema or self.schema
         state = {'base': {'gold': gold, 'level': level}}
@@ -2376,38 +2376,21 @@ class Routes(unittest.IsolatedAsyncioTestCase):
                          (8000, 1))
         self.assertEqual((stored[CARD_B]['power'], stored[CARD_B]['enhance_level']),
                          (0, 0))
-        # Refine preview/confirm routes.
-        root_ref = copy.deepcopy(cards_root)
-        root_ref[CARD_A] = make_card(CARD_A, 170014, rank=5)
-        env_ref = self.make_world(
-            gold=200000, items_map={3154204: 1},
-            roots={p8.CARDS_ROOT: root_ref})
-        await self.call(env_ref, 'rpc_renwuzhi_card_refine',
-                        CARD_A, '3', 3154204)
-        env_ref.session.reply.assert_awaited_once_with(
-            'rpc_renwuzhi_card_refine_back', 0)
-        self.assertEqual(env_ref.order, [
-            'flush', ('reply', 'rpc_renwuzhi_card_refine_back', 0)])
-        entry = env_ref.props.snapshot_root(
-            p8.CARDS_ROOT, View.STORE)[CARD_A]['refine_info']['3']
-        self.assertTrue(entry['candidate_No'])
-        self.assertEqual((entry['attr'], entry['No']), ({}, ''))
-        saved_candidate = copy.deepcopy(entry)
-        await self.call(env_ref, 'rpc_renwuzhi_card_refine_confirm', CARD_A, '3')
-        env_ref.session.reply.assert_awaited_once_with(
-            'rpc_renwuzhi_card_refine_confirm_back', 0)
-        entry = env_ref.props.snapshot_root(
-            p8.CARDS_ROOT, View.STORE)[CARD_A]['refine_info']['3']
-        self.assertEqual(entry['attr'], saved_candidate['candidate_attr'])
-        self.assertEqual(entry['No'], saved_candidate['candidate_No'])
-        self.assertEqual((entry['candidate_attr'], entry['candidate_No']), ({}, ''))
-        self.assertEqual(env_ref.props.snapshot_root(
-            'base', View.STORE)['gold'], 0)
-        self.assertEqual(bag_count({NORMAL_BAG: env_ref.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 3154204), 0)
-        await self.call(env_ref, 'rpc_renwuzhi_card_refine_confirm', CARD_A, '3')
-        env_ref.session.reply.assert_awaited_once_with(
-            'rpc_renwuzhi_card_refine_confirm_back', 129339)
+        # Rule 137 is level 140. A pending preview in an imported high-level
+        # checkpoint is not a way around the same gate.
+        self.assertEqual(self.tw.get('gameplay_opening_rule', 137)['level'], 140)
+        for level in (129, 140, 160):
+            root_ref = copy.deepcopy(cards_root)
+            root_ref[CARD_A] = make_card(CARD_A, 170014, rank=5)
+            env_ref = self.make_world(level=level, gold=200000, items_map={3154204: 1},
+                                      roots={p8.CARDS_ROOT: root_ref})
+            before = env_ref.props.snapshot(View.STORE)
+            for op, args in [('refine', (CARD_A, '3', 3154204)), ('refine_confirm', (CARD_A, '3'))]:
+                name = 'rpc_renwuzhi_card_' + op
+                await self.call(env_ref, name, *args)
+                env_ref.session.reply.assert_awaited_once_with(name + '_back', 112006)
+                self.assertEqual(before, env_ref.props.snapshot(View.STORE))
+                self.assertFalse(env_ref.receipts)
         # Plan save / switch routes.
         env_plan = self.make_world(roots={p8.CARDS_ROOT: copy.deepcopy(cards_root)})
         await self.call(env_plan, 'rpc_renwuzhi_card_plan_save',

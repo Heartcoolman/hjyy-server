@@ -17,9 +17,9 @@ async def revive(world, player, name, now):
     tw, scene = world.tw, actor.body.spaceno
     row = tw.get('dead_revive', 1)
     inplace = name == 'revive_inplace'
+    dungeons = getattr(world, 'dungeons', None)
+    inst = dungeons.instance_for_player(player) if dungeons is not None else None
     if inplace:
-        dungeons = getattr(world, 'dungeons', None)
-        inst = dungeons.instance_for_player(player) if dungeons is not None else None
         if (inst is not None and inst.boss_in_combat
                 and tw.get('scene_info', scene).get('boss_jinzhi_fuhuo') == 3):
             return 'boss_in_combat'
@@ -32,6 +32,8 @@ async def revive(world, player, name, now):
             await player.session.reply('revive_error', name, 10301, {})
             return 'missing_revive_item'
         pos, yaw = actor.body.position, actor.body.yaw
+    elif inst is not None:
+        pos, yaw = dungeons._wipe_spawn_point(inst)
     else:
         anchor = world.visits.scene(scene)
         pos, yaw = anchor['spawn'], anchor['yaw']

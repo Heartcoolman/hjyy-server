@@ -1,4 +1,5 @@
 """TW stable equipment, skill and level contributions to the player formula."""
+from functools import cache
 from heapq import heappop, heappush
 
 from hjyy.sync.growth import INTEGERS, STATS
@@ -186,8 +187,10 @@ def _skill_inputs(tw, base, skills):
 
 
 def initialize(state, tw):
+    from . import p9_guanshan
     base = state['base']
     default = Combat.skills(tw, base)
+    p9_guanshan.extend_skills(default, tw, base, state)
     skills = state.setdefault('skills', default)
     if (base['school'] == 10 and type(skills) is dict
             and type(skills.get('slot')) is list and len(skills['slot']) == 15
@@ -206,10 +209,44 @@ def initialize(state, tw):
         level = item.get('_level')
         if (item.get('skill_id') != no or item.get('cd') != default[no]['cd']
                 or not positive(level) or item.get('exp', 0) < 0
-                or level > 1 and (no not in skills['slot'] or _cost(tw, no, level - 1) is None)):
+                or no not in skills['slot'] and level != default[no]['_level']
+                or no in skills['slot'] and level > 1 and _cost(tw, no, level - 1) is None):
             raise FieldError(('skills',), 'invalid_saved_skill')
     title.initialize(state, tw)
     recalculate(state, tw, initial='XIUWEI' not in state['attr'])
+
+
+@cache
+def _equipment_leaves():
+    return frozenset(node[1] for node in graphs()['player']['nodes']
+                     if node[0] == 'NameExpr' and node[2] == -1 and node[1].startswith('EQUIP_'))
+
+
+def equipment_bonuses(state, tw):
+    """Equip.get_all_attr:696. Round only after accumulating the TW inputs."""
+    from . import p9_equip_deep
+    values = dict(equipment.bonuses(state, tw))
+    for key, amount in p9_equip_deep.bonuses(state, tw).items():
+        if 'EQUIP_' + key in _equipment_leaves():
+            values[key] = values.get(key, 0) + amount
+    return values
+
+
+def source_totals(state, tw):
+    """Raw client collection totals for offline comparison, outside the formula.
+
+    TW formula_player has no identified input tying these to the owner's
+    XIUWEI or attack. Assigning them to BUFF or EQUIP would change combat.
+    """
+    from . import p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
+    totals = {
+        'ziwei': p8_ziwei.ziwei_attr_bonus(state, tw),
+        'renwuzhi': p8_renwuzhi.renwuzhi_attr_bonus(state, tw),
+        'bingqiku': p9_zongpai.armory_attrs(state, tw),
+        'shenbing': p10_shenbing.bonuses(state, tw),
+        'shenbing_score': p10_shenbing.score(state, tw),
+    }
+    return {key: value for key, value in totals.items() if value}
 
 
 def formula_inputs(state, tw):
@@ -232,7 +269,7 @@ def formula_inputs(state, tw):
     inputs.update(_skill_inputs(tw, base, state['skills']))
     for key, value in potential.bonuses(state).items():
         inputs['FREE_ADD_' + key] = value
-    for key, value in equipment.bonuses(state, tw).items():
+    for key, value in equipment_bonuses(state, tw).items():
         inputs['EQUIP_' + key] = value
     for key, value in secret_book.bonuses(state, tw).items():
         if key in secret_book.BOOK_FIELDS:
@@ -280,6 +317,9 @@ def recalculate(state, tw, *, initial=False):
         jump = state['jump']
         jump['JP'] = float(min(jump['JP'], attr['QINGGONG_VALUE']))
     base['max_xiuwei'] = max(base.get('max_xiuwei', 1), attr['XIUWEI'])
+    if 'achievement' in state:
+        from .p8_achieve_book import sync_achievements
+        sync_achievements(state, tw)
 
 
 def levelup(actor):

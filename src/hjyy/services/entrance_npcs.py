@@ -10,6 +10,10 @@ Client evidence:
 - BattleNpc dialogs list only positive chat.avail_chat_options (npc_talk.py:1147).
 - npcs.button_1_function 51 opens the divination choice (每日一卦 tellers);
   resident_icon_function 6 with values 4271..4274 opens 行当 selection in 百川客栈.
+- spaces.s7.npc[300339] is 甄高傲. The expression result sends his AOI id.
+- Jinling watchmen at 282..285 use button_1_function 14 and goto 3948..3951.
+  SERVER_DRAFT_POLICY: use their archived initial poses until patrol timing
+  can be verified. Only the current speaker can authorize a watch round.
 
 Server policy: only these reviewed rows are placed, visible to everyone in the
 scene. No other timed, local or event actor is created.
@@ -59,8 +63,9 @@ def verify(scenes, scene, serial, number, kind, param):
 
 def actors(app, scenes):
     """{scene: {guid: Actor}} for one table generation."""
+    from . import p11_team_dummy, p11_guild_bandit_pve
     result = {}
-    for scene, serial, number, kind, param in POINTS:
+    for scene, serial, number, kind, param in (*POINTS, *p11_team_dummy.entrances(scenes.tw)):
         point, npc = verify(scenes, scene, serial, number, kind, param)
         battle = npc.get('is_battle_type') == 1
         entity = app.entity('BattleNpc' if battle else 'Npc', new_id())
@@ -72,4 +77,29 @@ def actors(app, scenes):
         actor = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
                       Stationary(point['position'], point['yaw']), serial, number)
         result.setdefault(scene, {})[actor.guid] = actor
+    if 'spaces.s11000.monster' in scenes.tw.rows:
+        p11_guild_bandit_pve.add_entrances(app, scenes, result)
+    if 'goto_btn_config' in scenes.tw.rows:
+        for serial in range(282, 286):
+            row = scenes.tw.get('spaces.s7.npc', serial)
+            number = row['npc_no']
+            npc = scenes.tw.get('npcs', number)
+            if (row.get('is_loaded') != 1 or npc.get('is_battle_type') != 1
+                    or npc.get('button_1_function') != 14):
+                raise TableError('spaces.s7.npc', serial, reason='unverified_watchman')
+            entity = app.entity('BattleNpc', new_id())
+            data = dict(No=number, serial_id=serial, chat=dict(avail_chat_options={1: 1}))
+            result.setdefault(7, {})[entity.guid] = Actor(
+                entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                Stationary(row['position'], row['orientation']), serial, number)
+    if 'world_common_trigger_info' in scenes.tw.rows:
+        row = scenes.tw.get('spaces.s7.npc', 300339)
+        if (row.get('is_loaded') != 1 or row.get('npc_no') != 102004
+                or scenes.tw.get('npcs', 102004).get('is_battle_type')):
+            raise TableError('spaces.s7.npc', 300339, reason='unverified_expression_critic')
+        entity = app.entity('Npc', new_id())
+        data = dict(No=row['npc_no'], serial_id=row['serial_id'], base=dict(GraphParameters={}))
+        result.setdefault(7, {})[entity.guid] = Actor(
+            entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+            Stationary(row['position'], row['orientation']), row['serial_id'], row['npc_no'])
     return result

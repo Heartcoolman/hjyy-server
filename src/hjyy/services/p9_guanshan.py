@@ -142,6 +142,7 @@ def story_view(data, tw):
                 or item.get('state') != chapter.DOING or number in history or number in done
                 or not _check_stage(data['base'], cfg, tw.get('tasks', number))):
             raise FieldError((chapter.TASKS,), 'invalid_second_school_task')
+        chapter.rules.validate(tw, item, tw.get('tasks', number))
         owned.add(tid)
         seen.add(number)
     completed = set()

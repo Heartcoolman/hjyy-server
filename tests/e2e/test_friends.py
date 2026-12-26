@@ -7,7 +7,7 @@ from generated import common_pb2 as pb
 from hjyy.app import Server
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.storage import friends as store
-from tests.simulator.protocol import read_area_fields, read_prop
+from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
 
 
@@ -23,7 +23,7 @@ class Friends(WorldCase):
     async def fields(self, client):
         update = await client.expect(10, pb.AoiProp)
         self.assertEqual(update.guid, client.entity.guid)
-        return read_area_fields(update.props)
+        return apply_area_updates(client.properties, update.props)
 
     async def packet(self, client, method='friend_do_event'):
         message = await client.expect(11, pb.AreaMessage)

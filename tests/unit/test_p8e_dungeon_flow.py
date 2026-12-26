@@ -24,6 +24,8 @@ EXTRA_RPCS = [
     'bot_leader_enter', 'bot_leader_operation',
     'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
     'rpc_boss_stage_changed',
+    'rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
+    'rpc_space_wanfa_yesu_enter_house_back',
 ]
 coop.IDX_MAP.update({calculate_rpc_index(name): name for name in EXTRA_RPCS})
 
@@ -577,19 +579,37 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertIn(201, flow.revive_points)
 
         # Boss 18027 battle + kill -> boss reward 9 + cutscene 205001 (10) ->
-        # NPC_PUT quest3, OPEN/DETECT gameplay (auto advance), trap2 + quest5.
+        # NPC_PUT quest3. OPEN/DETECT must wait for the room objective.
         boss1 = inst.boss_actors[18027]
         boss1.body.target = player.session.entity.wire_id
         await self.step(0)
         key1 = 'boss_in_battle_18027_1'
         await self.wait_peer(peer, lambda: key1 in peer.space_data, 'boss 18027 battle key')
         await self.kill(boss1)
+        await peer.wait_rpc('rpc_instance_yesu_wanfa_init')
+        self.assertEqual(flow.quest, 3)
+        self.assertNotIn(2, flow.created_traps)
+        self.assertTrue(flow.gameplay_checks)
+        await peer.call('space_wanfa_yesu_get_house_status')
+        ok, rooms = await peer.wait_rpc('rpc_space_wanfa_yesu_get_house_status_back')
+        self.assertTrue(ok)
+        self.assertEqual(rooms, {room: [1, []] for room in range(1, 6)})
+        await peer.call('space_wanfa_yesu_try_enter_house', 1)
+        ok, rooms = await peer.wait_rpc('rpc_space_wanfa_yesu_enter_house_back')
+        self.assertTrue(ok)
+        self.assertEqual(rooms[1], [2, [_textify(player.session.entity.wire_id)]])
+        targets = sorted(flow.room_targets[1])
+        self.assertEqual(len(targets), 5)
+        await self.kill_wave(inst, targets[:-1])
+        self.assertNotIn(2, flow.created_traps)
+        await self.kill(inst.by_serial[targets[-1]])
+        self.assertTrue(flow.gameplay_done)
         self.assertEqual(flow.quest, 5)
         self.assertIn(2, flow.created_traps)
         self.assertEqual(peer.space_data['space_events_10'], {'No': 205001, 'id': 10})
         self.assertEqual(peer.space_data['space_events_9'], 9)
-        self.assertTrue(self.has_gap('SERVER_DRAFT_POLICY:open_gameplay_no_server_sim'))
-        self.assertTrue(self.has_gap('SERVER_DRAFT_POLICY:auto_advance_gameplay_detect'))
+        self.assertFalse(self.has_gap('SERVER_DRAFT_POLICY:open_gameplay_no_server_sim'))
+        self.assertFalse(self.has_gap('SERVER_DRAFT_POLICY:auto_advance_gameplay_detect'))
         self.assertEqual(peer.space_data['space_events_15'], 15)
         self.assertEqual(flow.weather, 6)
         self.assertEqual(flow.time_setting, 1)
@@ -673,9 +693,8 @@ class P8EDungeonFlowTest(OfflineTest):
         await peer.wait_rpc('rpc_instance_get_email_reward')
         self.assertFalse(flow.ended)
         self.assertIn(51, [serial for due, seq, serial in flow.scheduled])
-        # Alternative 夜宿 gameplay chain (19,20..24) must never auto-fire.
-        for serial in (19, 20, 21, 22, 23, 24):
-            self.assertNotIn(serial, flow.fired)
+        # subspace_options[1]: 19 starts the plot, only room 1 uses 20 -> 25.
+        self.assertEqual(flow.fired.intersection(range(19, 30)), {19, 20, 25})
         await self.step(300.0)
         self.assertTrue(flow.ended)
         self.assertEqual(flow.over_event, 51)
@@ -777,15 +796,15 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertIn(2040, resent['fuben_info'])
         self.assertIn('monster_target', resent)
 
-        # Exit clears the client task data, then back_to_space resends full state.
+        # Temporary exit clears tasks but retains the ticket for a full resync.
         mark = len(peer.space_history)
-        await peer.call('apply_exit_from_team_dungeon')
+        await peer.call('apply_quit_space')
         await peer.wait_for(
             lambda: any(k == 'quest_no' and v == 0 for k, v in peer.space_history[mark:]),
             desc='clear space data on exit')
         await peer.wait_rpc('on_teleport_in')
         await peer.confirm_arrival()
-        self.assertNotIn('fuben_info', peer.props.get('space_data', {}))
+        self.assertIn(2040, peer.props['space_data']['fuben_info'])
         await self._cancel_loop()
 
         mark = len(peer.space_history)
@@ -806,7 +825,7 @@ class P8EDungeonFlowTest(OfflineTest):
 class FlowPolicyTest(unittest.IsolatedAsyncioTestCase):
     """Synthetic table checks for SERVER_DRAFT_POLICY safe advancement."""
 
-    async def test_unsupported_event_and_empty_wait_kill_advance_with_gaps(self):
+    async def test_unsupported_event_and_empty_wait_kill_block_completion(self):
         events = {
             1: {'serial_id': 1, 'No': 1, 'next_event': (2,)},
             2: {'serial_id': 2, 'No': 23, 'monsters_id_detected': (),
@@ -814,22 +833,23 @@ class FlowPolicyTest(unittest.IsolatedAsyncioTestCase):
             3: {'serial_id': 3, 'No': 99, 'next_event': (4,)},
             4: {'serial_id': 4, 'No': 2},
         }
-        flow = DungeonFlow(
-            9999, events, {1: {'panel_info': 'p', 'details': 'd'}}, {}, {}, {}, {},
-            {}, {}, (), 50, (1, 99))
-        gaps = []
-        world = SimpleNamespace(
-            tw=None,
-            app=SimpleNamespace(
-                gaps=SimpleNamespace(record=lambda *a: gaps.append(a))))
-        inst = SimpleNamespace()
-        flow.start(world, inst, 10.0)
-        self.assertTrue(flow.ended)
-        self.assertEqual(flow.over_event, 4)
-        self.assertEqual(flow.fired_order, [1, 2, 3, 4])
-        reasons = [reason for _, _, reason in gaps]
-        self.assertIn('SERVER_DRAFT_POLICY:empty_wait_kill_auto_advance', reasons)
-        self.assertIn('SERVER_DRAFT_POLICY:unsupported_event_type_99', reasons)
+        for index, reason in ((2, 'invalid_wait_kill'), (3, 'unsupported_event_type_99')):
+            with self.subTest(index=index):
+                events[1]['next_event'] = (index,)
+                flow = DungeonFlow(
+                    9999, events, {1: {'panel_info': 'p', 'details': 'd'}}, {}, {}, {}, {},
+                    {}, {}, (), 50, (1, 99))
+                gaps = []
+                world = SimpleNamespace(tw=None, app=SimpleNamespace(
+                    gaps=SimpleNamespace(record=lambda *a: gaps.append(a))))
+                inst = SimpleNamespace()
+                flow.start(world, inst, 10.0)
+                flow.pump(world, inst, 1000.0)
+                self.assertFalse(flow.ended)
+                self.assertFalse(flow.ready_for_clear())
+                self.assertNotIn(4, flow.fired_order)
+                self.assertIn(index, flow.armed if index == 2 else flow.blocked)
+                self.assertIn(reason, [entry[2] for entry in gaps])
 
 
 if __name__ == '__main__':

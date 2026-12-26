@@ -1,7 +1,7 @@
 """TW anecdote_task_panel.py:63/71/78 and imp_tasks.py:404/409. server-only draft."""
 from uuid import uuid4
 
-from hjyy.services import chapter, p9_branch_quest as quest
+from hjyy.services import chapter, level_cap, p9_branch_quest as quest
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
@@ -25,7 +25,7 @@ async def _handle(session, name, args):
         if not fetch:
             roots.append('normal_stuffs_data')
         preview = {key: props.snapshot_root(key, View.OWNER) for key in roots}
-        cap = getattr(getattr(world.app, 'config', None), 'level_cap', None)
+        cap = level_cap.realm_cap(world.tw, getattr(world.app, 'config', None))
 
         def run(state):
             return (quest.fetch(state, world.tw, *args) if fetch

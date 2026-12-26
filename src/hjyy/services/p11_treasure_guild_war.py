@@ -24,6 +24,7 @@ from random import SystemRandom
 import time
 from uuid import uuid4
 
+from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.adventure import COLLECTED
@@ -50,66 +51,7 @@ VAULT_RECEIVE = 'rpc_guild_receive_baoku_reward'
 
 # Moved into the shared migration runner by the merger. The FK prevents a
 # dissolved guild from claiming a later guild's match, even with the same name.
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS guild_conflicts (
-    id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK(kind IN ('war','force')),
-    host BLOB NOT NULL REFERENCES guilds(gid) ON DELETE CASCADE,
-    guest BLOB NOT NULL REFERENCES guilds(gid) ON DELETE CASCADE,
-    scene INTEGER NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
-    cost INTEGER NOT NULL, item INTEGER NOT NULL,
-    host_score INTEGER NOT NULL DEFAULT 0, guest_score INTEGER NOT NULL DEFAULT 0,
-    host_flags INTEGER NOT NULL DEFAULT 0, guest_flags INTEGER NOT NULL DEFAULT 0,
-    closed INTEGER NOT NULL DEFAULT 0, winner BLOB, map_id BLOB, settled_at INTEGER,
-    CHECK(host != guest AND starts < ends AND cost >= 0 AND item >= 0)
-);
-CREATE INDEX IF NOT EXISTS idx_guild_conflicts_open ON guild_conflicts(closed,kind,ends);
-CREATE TABLE IF NOT EXISTS guild_conflict_events (
-    war INTEGER NOT NULL REFERENCES guild_conflicts(id) ON DELETE CASCADE,
-    event_id TEXT NOT NULL, gid BLOB NOT NULL, at INTEGER NOT NULL, action TEXT NOT NULL,
-    PRIMARY KEY(war,event_id)
-);
-CREATE TABLE IF NOT EXISTS guild_conflict_members (
-    war INTEGER NOT NULL REFERENCES guild_conflicts(id) ON DELETE CASCADE,
-    pid BLOB NOT NULL, gid BLOB NOT NULL, credited INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(war,pid)
-);
-CREATE INDEX IF NOT EXISTS idx_guild_conflict_members_pending ON guild_conflict_members(pid,credited);
-CREATE TABLE IF NOT EXISTS guild_force_points (
-    war INTEGER NOT NULL, event_id TEXT NOT NULL, point INTEGER NOT NULL,
-    PRIMARY KEY(war,event_id),
-    FOREIGN KEY(war,event_id) REFERENCES guild_conflict_events(war,event_id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS guild_force_chests (
-    war INTEGER NOT NULL REFERENCES guild_conflicts(id) ON DELETE CASCADE,
-    area INTEGER NOT NULL, gid BLOB NOT NULL, pid BLOB NOT NULL, opened INTEGER NOT NULL,
-    PRIMARY KEY(war,area)
-);
-CREATE TABLE IF NOT EXISTS guild_force_vault (
-    war INTEGER NOT NULL REFERENCES guild_conflicts(id) ON DELETE CASCADE,
-    gid BLOB NOT NULL REFERENCES guilds(gid) ON DELETE CASCADE,
-    slot INTEGER NOT NULL, item INTEGER NOT NULL, available INTEGER NOT NULL CHECK(available>=0),
-    PRIMARY KEY(war,gid,item)
-);
-CREATE INDEX IF NOT EXISTS guild_force_vault_recent ON guild_force_vault(gid,slot DESC);
-CREATE TABLE IF NOT EXISTS guild_force_allocations (
-    war INTEGER NOT NULL, gid BLOB NOT NULL, item INTEGER NOT NULL, pid BLOB NOT NULL,
-    assigned INTEGER NOT NULL, received INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(war,gid,item,pid),
-    FOREIGN KEY(war,gid,item) REFERENCES guild_force_vault(war,gid,item) ON DELETE CASCADE,
-    CHECK(assigned>=received AND received>=0)
-);
-CREATE TABLE IF NOT EXISTS guild_force_distribution_ops (
-    pid BLOB NOT NULL, request TEXT NOT NULL, recipient BLOB NOT NULL,
-    gid BLOB NOT NULL REFERENCES guilds(gid) ON DELETE CASCADE, payload TEXT NOT NULL,
-    PRIMARY KEY(pid,request)
-);
-CREATE TABLE IF NOT EXISTS p11_hunt_claims (
-    pid BLOB NOT NULL, hunt TEXT NOT NULL, created INTEGER NOT NULL, pack TEXT NOT NULL,
-    leader INTEGER NOT NULL, cave INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(pid, hunt)
-);
-"""
+SCHEMA = (PROJECT_ROOT / 'migrations' / '013_p11_treasure_guild_war.sql').read_text()
 
 # errcode.py ERR_GUILD_DECLARE_WAR_* and ERR_GUILD_FORCE_BATTLE_*.
 NO_AUTH, TARGET_MISSING, NO_TOKEN, LEVEL_GAP = 233175, 233176, 233177, 233178
@@ -747,7 +689,9 @@ async def _show_force(world, war, *, enter=False, now=None):
         async with peer.lock:
             if not guild.present(world, peer):
                 continue
+            from .visits import occupied
             if (enter and peer.travel and not peer.pending and not peer.combat.dead
+                    and not occupied(world, peer)
                     and not peer.combat.in_battle and FORCE_SPACE not in peer.session.missing_maps
                     and peer.actor.body.spaceno != FORCE_SPACE
                     and not world.visits.is_dungeon(peer.actor.body.spaceno)):
@@ -775,12 +719,14 @@ async def _show_force(world, war, *, enter=False, now=None):
 
 
 async def _join_force(world, player, now):
+    from .visits import occupied
     hub, db = _hub(world), world.app.db
     rules = world.tw.get('guild_force_battle_base', 1)
     pid = player.session.char.id
     _require(now >= _open_at(world) and _level(world.tw, player.actor.body.level, 14)
              and activity_open(world.tw, 14, now)
              and player.travel and not player.combat.dead and not player.combat.in_battle
+             and not occupied(world, player)
              and FORCE_SPACE not in player.session.missing_maps, FORCE_TIME)
     online = guild.online(world)
     queued = [(gid, set(entries) & online.keys()) for gid, entries in hub.force_queue.items()]
@@ -1667,6 +1613,64 @@ async def tick(world, now):
                 await _notify_hunt(world, hunt, 'mining_over', {}, exc.code)
 
 
+def war_pair(world, attacker, victim):
+    """A targeting filter only. Check the current SQLite war before any damage.
+
+    SERVER_DRAFT_POLICY: Honor field safe areas and their exit protection.
+    Restrict force battles to the assigned guilds in one private map.
+    """
+    hub = getattr(world, '_p11_treasure_war', None)
+    if (not hub or not hub.active or victim is None or victim is attacker
+            or victim.pending or victim.combat.dead or attacker.pending or attacker.combat.dead
+            or not guild.present(world, attacker) or not guild.present(world, victim)
+            or attacker.space_id != victim.space_id):
+        return False
+    scene = attacker.actor.body.spaceno
+    if scene != victim.actor.body.spaceno:
+        return False
+    ids = attacker.session.char.id, victim.session.char.id
+    if any(p.session.entity.wire_id in world.p11_team.spar.battles for p in (attacker, victim)):
+        return False
+    if scene == FORCE_SPACE:
+        first, second = (hub.participants.get(i) for i in ids)
+        return bool(first and second and first[0] != second[0] and first[1] == second[1]
+                    and hub.maps.get(first[1]) == attacker.space_id)
+    if scene not in world.tw.get('guild_declare_war', 1)['war_map']:
+        return False
+    groups = []
+    for peer in (attacker, victim):
+        if (not _level(world.tw, peer.actor.body.level, 331) or world.p11_team.spar.protected(peer)
+                or not peer.actor.properties.has_root('guild')):
+            return False
+        groups.append(peer.actor.properties.snapshot_root('guild', View.OWNER).get('gid'))
+    return all(groups) and groups[0] != groups[1]
+
+
+class WarEnded(Exception):
+    """A membership change or the end of a war cancelled the in-flight hit."""
+
+
+def hit_guard(world, attacker, victim, event_id, fatal):
+    """Commit a confirmed lethal hit and its single score on the same DB connection."""
+    tw, scene = world.tw, attacker.actor.body.spaceno
+    a, b = attacker.session.char.id, victim.session.char.id
+    hub = _hub(world)
+    parties = hub.participants.get(a), hub.participants.get(b)
+
+    def verify(db, entity, saved):
+        now = int(time.time())
+        found = _opposed(db, tw, a, b, scene, now)
+        if not found or entity != b:
+            raise WarEnded
+        war, first, second = found
+        if scene == FORCE_SPACE and parties != ((first, war['id']), (second, war['id'])):
+            raise WarEnded
+        if fatal and (saved['attr']['HP'] != 0 or not score(db, tw, war['id'], first, 'kill', event_id, now)):
+            raise WarEnded
+
+    return verify
+
+
 def _opposed(db, tw, attacker, victim, scene, now):
     a, b = store.membership(db, attacker), store.membership(db, victim)
     if not a or not b or a[0] == b[0]:
@@ -1675,6 +1679,8 @@ def _opposed(db, tw, attacker, victim, scene, now):
     if kind == 'war' and scene not in tw.get('guild_declare_war', 1)['war_map']:
         return None
     for war in current_wars(db, a[0], now, kind):
+        if kind == 'force' and now < war['ends'] - tw.get('guild_force_battle_base', 1)['last_time'] * 60:
+            continue
         if b[0] in (war['host'], war['guest']) and war['scene'] in (0, scene):
             return war, a[0], b[0]
     return None

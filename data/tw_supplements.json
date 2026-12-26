@@ -13351,6 +13351,17 @@
         "sha256": "011de24e05e5246b21312ad424d63b6c19177f830a2d3127a5347019bd570987",
         "file_sha256": "82a1835bf5b6c2a1fc7500c83d23d43e552c335990c052de109522626225946c"
       }
+    },
+    "tw-typed-p9-world-buttons": {
+      "goto_btn_config": {
+        "source_ref": "HD/bin_table/index93#26",
+        "key_type": "int",
+        "row_count": 6922,
+        "col_count": 35,
+        "bytes": 2435911,
+        "sha256": "4cd083af70c4869de075ac778ffc75d57649b390e4a003ea2d66cb91543abf68",
+        "file_sha256": "c39c8c6c78e8e7cc929cfd8af227cccfaaef14748259a8c8615aa27592667c7a"
+      }
     }
   }
 }

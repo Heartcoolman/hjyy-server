@@ -36,8 +36,8 @@ SERVER_DRAFT_POLICY
 
 Gaps
 - paoshang_price_base is not loaded: 跑商 (is_high_level false) is refused.
-- The client reads 行商 goods from team.task_data and only opens the buy button
-  with a team and the escort task; goods are stored on this server only.
+- SERVER_DRAFT_POLICY: preserve each owner's goods and latest paid price
+  through a restart. The transient team view follows the player's inventory.
 - 威逼, 货单, guild money, the acceleration vote, activity points and cart
   movement or interception are unknown.
 """
@@ -82,6 +82,19 @@ def _next_boundary(tw, day):
     hours, minutes, seconds = tw.get('refresh_config', 1)['default_refresh_time']
     start = datetime.combine(day + timedelta(days=1), time(hours, minutes, seconds), day_play.TZ)
     return int(start.timestamp())
+
+
+def project_goods(data):
+    """xingshang_service:170,180. Team broadcasts cannot transfer goods."""
+    if 'team' not in data:
+        return
+    state = data.get(ROOT, {})
+    fields = data['team'].setdefault('task_data', {})
+    for source, key in (('goods', 'xingshang_count_data'), ('last_price', 'xingshang_price_data')):
+        if state.get(source):
+            fields[key] = dict(state[source])
+        else:
+            fields.pop(key, None)
 
 
 def state_of(data, tw, now):
@@ -174,6 +187,7 @@ def buy(data, tw, now, npc_id, goods_id, count, price, weibi):
         return ERR_NOT_ENOUGH_MONEY, {}
     data['base']['yinbing'] -= cost
     state['goods'] = goods
+    state.setdefault('last_price', {})[goods_id] = price
     state['bought'] = {**state['bought'], key: state['bought'].get(key, 0) + count}
     return OK, {'goods_id': goods_id, 'remain_count': left - count, 'get_count': count}
 
@@ -210,6 +224,7 @@ def sell(data, tw, now, npc_id, sale, price, weibi):
     goods = {**state['goods'], goods_id: held - count}
     if not goods[goods_id]:
         del goods[goods_id]
+        state.get('last_price', {}).pop(goods_id, None)
     state['goods'] = goods
     return OK, {'goods_id': goods_id, 'get_count': count}
 

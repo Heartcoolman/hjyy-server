@@ -13,6 +13,35 @@ from .visibility import Actor
 ARRIVAL_TIMEOUT = 25.0
 
 
+def occupied(world, player, owner=None):
+    """SERVER_DRAFT_POLICY: an accepted vote or a live queue reserves a player.
+
+    Also check at dispatch, as other members can move between voting and entry.
+    Managers use wire ids for teams, character ids for arenas, and actor ids
+    for the original duel. Do not compare one kind of id to another.
+    """
+    from . import lunjian_battle, p11_battlefield as pvp
+    pid = player.session.entity.wire_id
+    raid = getattr(world, 'dungeons', None)
+    if raid and owner is not raid:
+        if any(member == pid for member, _ in getattr(raid, '_player_votes', ())):
+            return True
+        team = getattr(getattr(world, 'teams', None), 'by_member', {}).get(pid)
+        if team and team.tid in getattr(raid, '_entering', ()):
+            return True
+    trial = getattr(world, 'p11_pve', None)
+    if trial and owner is not trial and (pid in trial.pending or pid in trial.by_pid):
+        return True
+    team = getattr(world, 'p11_team', None)
+    if team and (pid in team.spar.battles or pid in team.dummy.rooms):
+        return True
+    if owner != 'arena' and pvp.busy(world, player):
+        return True
+    duel = lunjian_battle.peek(world)
+    guid = player.actor.guid
+    return bool(duel and owner is not duel and (guid in duel.queue or guid in duel.by_guid))
+
+
 class Visits:
     def __init__(self, world):
         self.world = world
@@ -27,11 +56,16 @@ class Visits:
     def is_solo_or_duel(self, number):
         if not self.world.app.config.catalog_items:
             return False
-        from . import lunjian
-        return self.world.piaomiaolu.supported(number) or number in lunjian.arenas(self.world.tw)
+        from . import lunjian, p11_battlefield
+        return (self.world.piaomiaolu.supported(number) or number in lunjian.arenas(self.world.tw)
+                or p11_battlefield.supported(self.world.tw, number)
+                or self.world.p11_team.dummy.supported(number)
+                or self.world.p11_pve.supported(number))
 
     def is_dungeon(self, number):
+        from . import p11_treasure_guild_war as wars
         return (self.is_solo_or_duel(number)
+                or self.world.app.config.catalog_items and number in (wars.CAVE_SPACE, wars.FORCE_SPACE)
                 or self.world.dungeons is not None and self.world.dungeons.supported(number))
 
     def limits_for(self, number):

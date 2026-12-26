@@ -31,6 +31,7 @@ import math
 import random
 from types import SimpleNamespace
 
+from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.engine import Properties
@@ -65,29 +66,7 @@ SERVER_DRAFT_POLICY = {
              'health pool; no third-party ranked matchmaking or historical events.',
 }
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS p11_pve_rank (
-    week INTEGER,mode TEXT,school INTEGER,tier INTEGER,pid BLOB,team BLOB,score INTEGER,ts INTEGER,
-    PRIMARY KEY(week,mode,school,tier,pid)
-);
-CREATE TABLE IF NOT EXISTS p11_pve_open (
-    gid BLOB REFERENCES guilds(gid) ON DELETE CASCADE, week INTEGER, scene INTEGER,
-    PRIMARY KEY(gid,week,scene)
-);
-CREATE TABLE IF NOT EXISTS p11_pve_guest (
-    gid BLOB,week INTEGER,pid BLOB,hit INTEGER,heal INTEGER,bear INTEGER,score REAL,
-    grade INTEGER,closes INTEGER,paid INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(gid,week,pid)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS p11_pve_one_guest_award ON p11_pve_guest(week,pid);
-CREATE TABLE IF NOT EXISTS p11_pve_shared (
-    kind TEXT PRIMARY KEY, payload TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS p11_pve_completion (
-    pid BLOB,period TEXT,play INTEGER,stamp INTEGER,credited INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(pid,period,play)
-);
-"""
+SCHEMA = (PROJECT_ROOT / 'migrations' / '012_p11_guild_bandit_pve.sql').read_text()
 GUILD_CALLS = {
     'rpc_guild_open_fuben': 1, 'rpc_start_guild_fuben': 2,
     'rpc_add_guild_fuben_join_no': 0, 'rpc_guild_guest_fuben_get_damage_info': 0,
@@ -164,17 +143,9 @@ def _open(db, tw, cid, scene, week):
 
 
 def _window(tw, no, now):
-    row = tw.get('play_index', no)
-    local = datetime.fromtimestamp(now, day_play.TZ)
-    for weekday, (hour, minute) in zip(row['require_open_date'], row['require_open_time']):
-        day = local - timedelta(days=(local.isoweekday() - weekday) % 7)
-        start = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if start > local:
-            start -= timedelta(days=7)
-        end = start + timedelta(hours=row['require_duration'])
-        if start <= local < end:
-            return int(start.timestamp()), int(end.timestamp())
-    return None
+    from .p11_schedule import active_window
+    window = active_window(tw, no, now)
+    return tuple(map(int, window)) if window else None
 
 
 async def permit(world, members, scene, now):
@@ -441,6 +412,7 @@ def story_view(data, tw):
 
 def jinling_members(manager, leader):
     """The roster and scene are checked twice, including just before admission."""
+    from .visits import occupied
     tw, now = manager.world.tw, manager.clock()
     task, play = tw.get('tasks', JINLING_TASK), tw.get('play_index', JINLING_PLAY)
     scene, day = task['parallel_universes'], day_play.game_day(tw, now)
@@ -473,6 +445,7 @@ def jinling_members(manager, leader):
         if scene in member.session.missing_maps:
             return 108700, []
         if (dmj._pid(member) in manager.by_pid or dmj._pid(member) in manager.pending
+                or occupied(manager.world, member, manager)
                 or manager.world.visits.is_dungeon(member.actor.body.spaceno)
                 or any(item['No'] == JINLING_TASK for _, item in
                        chapter.instances(dmj.owner(member, chapter.TASKS)))):

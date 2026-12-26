@@ -12,6 +12,7 @@ from . import gifts, trade, welfare, zongmen_draw
 from . import daily, guild, lunjian, piaomiaolu, xingdang, xiuwei_rank, zongmen
 from . import p7_pve, p7_xingdang, p7_life_craft, p7_fenxi
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
+from . import p9p11
 from .nested import child_writes
 from .tw_permissions import JINGMAI_PLANS, empty_plans
 from .schema import Flag, Rule, View
@@ -277,6 +278,12 @@ def restore_p8(data):
         module.restore(data)
 
 
+def restore_p9p11(data):
+    """Upgrade a private checkpoint after P8, including the shared bag and team."""
+    for module in p9p11.MODULES:
+        module.restore(data)
+
+
 # Extend nested R2 fields rather than replacing the existing avatar unlock map.
 _CHAT_EXPIRY = R2_ROOTS['chat'].children['custom_show_expire_ts']
 _P8_CHAT = replace(R2_ROOTS['chat'], children={
@@ -379,6 +386,7 @@ CATALOG = replace(LIVE, children={
     'adventure': adventure.ADVENTURE,
     'team': teams.TEAM,
 })
+CATALOG = p9p11.extend(CATALOG)
 NPC = Rule(dict, PUBLIC, children={
     # TW property_define/battle_npc/chat.py:12, ALL_CLIENTS CustomMapType.
     'chat': Rule(dict, PUBLIC, children={
@@ -484,7 +492,7 @@ def validate_live(data, schema=LIVE):
                 'jingmai_data', 'jingmai_stuffs_data',
                 equipment.BAG, equipment.WORN, *phone_cleanup.ROOTS, *gifts.ROOTS, *personal_plans.ROOTS,
                 recovery.DATA, recovery.TIMERS, item_settings.DATA, *DUNGEON_ROOTS, *P4_ROOTS, *P6_ROOTS,
-                *P7_ROOTS, *R2_ROOTS, *P8_ROOTS):
+                *P7_ROOTS, *R2_ROOTS, *P8_ROOTS, *p9p11.ROOTS):
             raise FieldError((field,), 'missing_root')
     for group, key in (('move_data', 'run_mode'), (item_settings.DATA, 'saved_run_mode')):
         if data.get(group, {}).get(key, 0) not in (0, 1):
@@ -504,8 +512,11 @@ def validate_live(data, schema=LIVE):
     death = data['base'].get('dead_client_info', {})
     if (not 0 <= attr['HP'] <= attr['HP_MAX'] < 2**31 or attr['HP_MAX'] <= 0
             or bool(death) != (attr['HP'] == 0)
-            or death and (death.get('is_monster') != 1 or death.get('killer', 0) <= 0
-                          or len(death.get('killer_id', b'')) not in (12, 16))):
+            or death and (len(death.get('killer_id', b'')) not in (12, 16)
+                          or not ((death.get('is_monster') == 1 and death.get('killer', 0) > 0
+                                   and 'player_name' not in death)
+                                  or (death.get('is_monster') == 0 and death.get('player_name')
+                                      and 'killer' not in death and 'hostnum' in death)))):
         raise FieldError(('attr', 'HP'), 'range')
     if 'skills' in data:
         attr = data['attr']

@@ -62,6 +62,9 @@ ROOTS = {
         'npc_attributes': Rule(dict, _HIDDEN, keys=(int,), item=_map(float, key=str, flags=_HIDDEN)),
         'npc_times': Rule(dict, _HIDDEN, keys=(int,), item=_map(key=str, flags=_HIDDEN)),
         'mail_collection': _nested(_HIDDEN),
+        'world_mail': _map(flags=_HIDDEN),
+        'world_reward_day': _map(flags=_HIDDEN),
+        'world_reward_count': _map(flags=_HIDDEN),
         'outgoing': _map(flags=_HIDDEN),
         'last_gift': Rule(dict, _HIDDEN, children={
             'key': Rule(str, _HIDDEN),

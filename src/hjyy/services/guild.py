@@ -123,7 +123,7 @@ def guild_lock(world):
 
 def present(world, player):
     return (world.players.get(player.actor.guid) is player
-            and player.session.state == 'IN_GAME' and player.session.char is not None
+            and player.session.state == 'IN_GAME' and getattr(player.session, 'char', None) is not None
             and player.actor.properties.entity_id == player.session.char.id)
 
 
@@ -328,13 +328,22 @@ def syn_data(db, codec, tw, pid, online_ids, now):
     wire_gid = codec.wire(gid)
     # get_found, guild_get_token_by_type(1254) and get_guild_xiulian_score.
     found, prosperity, score = store.assets(db, gid)
-    return {'__cc_gid__': wire_gid, '__cc_guild__': {
+    result = {'__cc_gid__': wire_gid, '__cc_guild__': {
         'gid': wire_gid, 'base': guild_base(codec, record, members, online_ids, found),
         'mem': mem, 'mem_data': {}, 'ts': now, 'player_req_info': requests,
         'auto_accept_flag': False, 'yanwu_level': 1, 'event': {},
         'misc': {'xiulian_score': score} if score else {},
         'guild_token': {1254: prosperity} if prosperity else {},
         'baoku': {}, 'bonus': {}}}
+    from . import p11_guild_bandit_pve, p11_treasure_guild_war
+    # Standalone guild tools can run against a pre-P11 database.
+    tables = {r[0] for r in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('guild_conflicts','p11_pve_open')")}
+    if 'guild_conflicts' in tables:
+        result['__cc_guild__'].update(p11_treasure_guild_war.guild_projection(db, codec, tw, gid, now))
+    if 'p11_pve_open' in tables:
+        p11_guild_bandit_pve.enrich_guild(db, codec, gid, result, now)
+    return result
 
 
 async def viewer_data(world, pid):

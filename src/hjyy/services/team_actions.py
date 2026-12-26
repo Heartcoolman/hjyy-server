@@ -23,7 +23,7 @@ def _capacity(value):
 def _has_team_task(world, player):
     tasks = player.actor.properties.snapshot_root('tasks_data', View.OWNER)
     return any(world.tw.get('tasks', row['No']).get('sync_task')
-               for key, row in tasks.items() if key != 'current_task_id')
+               for key, row in tasks.items() if key != 'current_task_id' and 'No' in row)
 
 
 class Requests:

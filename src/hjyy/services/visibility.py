@@ -155,6 +155,7 @@ class Visibility:
         # Story monsters never enter the global candidate set. Keeping them
         # on this subscription also covers immediate inventory/quest flushes.
         self.dialog_npc = None
+        self.jianghu_dialog = None
         self.collection = None
         self.private_monsters = {}
         self.expired_monsters = set()
@@ -164,6 +165,7 @@ class Visibility:
 
     def _leave_story(self):
         self.dialog_npc = None
+        self.jianghu_dialog = None
         self.collection = None
         self.private_monsters.clear()
         self.expired_monsters.clear()

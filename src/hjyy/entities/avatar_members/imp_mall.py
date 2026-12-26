@@ -49,6 +49,9 @@ async def handle_buy(session, name, args):
 
 async def handle_shop_buy(session, name, args):
     """rpc_shop_buy: refuse type 10 / SHOP_TYPE_BIND_DIAMOND rows safely."""
+    from . import imp_p10_fuben_shop
+    if args and type(args[0]) is int and args[0] == imp_p10_fuben_shop.shop.SHOP:
+        return await imp_p10_fuben_shop.buy(session, name, args)
     async with day_play.owner(session, MALL, name) as player:
         if player is None:
             return

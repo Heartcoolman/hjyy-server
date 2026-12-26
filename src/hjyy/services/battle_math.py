@@ -89,9 +89,11 @@ def _rate(value):
 def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
               random_float=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
+    from .dungeon import verified_boss_hit
     if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
             or growth['id'] != skill.get('main_skill', skill['id'])
-            or not 0 < point['damage_pct'] <= 1):
+            or not (0 < point['damage_pct'] <= 1 or kind == 'monster' and boss
+                    and growth is skill and verified_boss_hit(tw, skill, point))):
         raise TableError('hit_points', point['sid'], reason='mismatched_skill')
     leaves = _modifiers(kind) | _side(tw, 'AA', attacker) | _side(tw, 'BB', victim)
     field = point.get('field')

@@ -36,10 +36,17 @@ REQUESTS = {'finish_task_position': DESTINATION, 'try_finish_task_event': EVENT,
 REQUIRED = {ENTERED: 24, DESTINATION: 26, EVENT: 20, CUTSCENE: 32, DIALOG: 10,
             KILLS: 7, NORMAL: 6, LETTER: 50, DEBATE: 31, FOLLOW: 75, PINTU: 40,
             GAMEPLAY: 53, NORMAL_Q: 33, COLLECT: 55, HAND_IN: 25, NORMAL_HAND: 25}
-_INT_FIELDS = frozenset({EVENT, GAMEPLAY, NORMAL_Q})
+# task_const.E_TASK_* and avatar/tasks.Task. These are separate from the
+# action/activity notifications which contain no proof of task completion.
+PHOTO = 'finish_task_photo'
+REQUIRED.update(finish_task_access_interface=35, finish_answer_poetry=30,
+                finish_task_token=65, finish_interact_npc=96, finish_avatar_interactive=78,
+                finish_task_fashion=79, finish_player_type=81, finish_task_photo=89)
+_INT_FIELDS = frozenset({EVENT, GAMEPLAY, NORMAL_Q, PHOTO})
 _MAP_FIELDS = frozenset({KILLS, NORMAL, COLLECT})
 # task_materials.progress derived counters synced alongside inventory grants.
-DERIVED_MAPS = frozenset({'normal_stuffs_num', 'normal_stuffs_num_need', 'need_stuffs_num'})
+DERIVED_MAPS = frozenset({'normal_stuffs_num', 'normal_stuffs_num_need', 'need_stuffs_num',
+                          'seller_stuff_num'})
 
 
 def route(tw, school):
@@ -98,13 +105,30 @@ def _collect_targets(row):
 
 
 def requirements(tw, row):
+    from . import tasks
+    goals = tuple(_objectives(tw, row))
+    if goals:
+        yield from goals
+    elif ((row.get('task_type') == 1 and row.get('chapter_no') in tasks.MAIN)
+          or (row.get('task_type') == 2 and row.get('chapter_no') in tasks.EXTRA)
+          or (row.get('task_type') == 7 and 'branch_task_data' in tw.rows
+              and tasks.is_task(tw, row.get('no')))):
+        # Standalone monologues such as 92124 have no finish_npc_no.
+        # An event or trap with a slide already has its own completion callback.
+        dialog = tw.rows.get('finish_task_dialogs', {}).get(row['no'])
+        if dialog and dialog.get('type') == 2:
+            yield DIALOG
+
+
+def _objectives(tw, row):
+    from . import tasks
     if row.get('letter_no'):
-        # StateOpenLetter:40–61 and TaskLetter:235–240. Only ordinary letters
-        # are supported. The hawk branch uses a different client panel.
+        # StateOpenLetter.enter:15, _close_letter_callback:45 and
+        # _try_show_letter:48 bind the same callback for the dynamic UI.
         number = row['letter_no']
         letter = tw.get('task_letters', number)
         kind = letter.get('type', 1)
-        if (row.get('hawk') or letter.get('no') != number
+        if (letter.get('no') != number
                 or tw.get('task_letters_template', kind).get('type_no') != kind):
             raise TableError('task_letters', number, reason='unsupported_letter')
         yield LETTER
@@ -128,7 +152,7 @@ def requirements(tw, row):
     # TaskService:1146–1161 and NpcTalk:819–843 also report the monologue
     # after opening a letter. A trap slide is a separate type of dialog.
     if row.get('finish_npc_no') or row.get('letter_no'):
-        dialog = tw.rows['finish_task_dialogs'].get(row['no'])
+        dialog = tw.rows.get('finish_task_dialogs', {}).get(row['no'])
         if dialog and dialog.get('type') == 2:
             yield DIALOG
     if row.get('ques_argue_no'):
@@ -143,6 +167,7 @@ def requirements(tw, row):
         yield NORMAL_Q
     if 1 in row.get('animation_type', ()):
         yield CUTSCENE
+    yield from tasks.extra_requirements(row)
 
 
 def missing(tw, row, item):
@@ -150,6 +175,9 @@ def missing(tw, row, item):
         if key in _MAP_FIELDS:
             targets = quotas(row, key) if key in (KILLS, NORMAL) else _collect_targets(row)
             if any(item.get(key, {}).get(no, 0) < count for no, count in targets.items()):
+                yield key
+        elif key == PHOTO:
+            if item.get(key, 0) != row['photo_num']:
                 yield key
         elif key == NORMAL_Q:
             # Task schema default is -1 (unanswered); >= 0 means answered percent.
@@ -178,7 +206,8 @@ def validate(tw, item, row):
             raise FieldError(('tasks_data',), 'invalid_objective')
         fields.discard(NORMAL_HAND)
     derived = set(item) & DERIVED_MAPS
-    if derived and not (row.get('normal_stuffs_no') or row.get('need_stuffs_no')):
+    if any(not row.get('normal_stuffs_no' if k == 'normal_stuffs_num_need'
+                       else k.removesuffix('_num') + '_no') for k in derived):
         raise FieldError(('tasks_data',), 'invalid_objective')
     for key in derived:
         value = item[key]
@@ -198,6 +227,8 @@ def validate(tw, item, row):
             or EVENT in fields and item[EVENT] != 1):
         raise FieldError(('tasks_data',), 'invalid_objective')
     if GAMEPLAY in fields and not positive(item[GAMEPLAY]):
+        raise FieldError(('tasks_data',), 'invalid_objective')
+    if PHOTO in fields and (not positive(item[PHOTO]) or item[PHOTO] > row['photo_num']):
         raise FieldError(('tasks_data',), 'invalid_objective')
     if NORMAL_Q in fields and (type(item[NORMAL_Q]) is not int or item[NORMAL_Q] < 0):
         raise FieldError(('tasks_data',), 'invalid_objective')
@@ -291,7 +322,7 @@ def award(state, world, row):
     """Caller owns a detached transaction. Never mark completion before all grants succeed."""
     tw, base = world.tw, state['base']
     config = getattr(getattr(world, 'app', None), 'config', None)
-    cap = getattr(config, 'level_cap', None)
+    cap = level_cap.realm_cap(tw, config)
     if row.get('gold'):
         base['gold'] = base.get('gold', 0) + row['gold']
     if row.get('silver'):

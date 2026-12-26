@@ -120,7 +120,10 @@ def _read(path, name):
     if type(routes) is not dict:
         raise ValueError('Member needs a ROUTES dictionary')
     for key, method in routes.items():
-        if type(key) is not str or not _METHOD.fullmatch(key) or not isinstance(method, Method):
+        boat_fee = (name == 'imp_p10_scene' and key == '_interactcom_boat_get_entrance_fee'
+                    and isinstance(method, Method) and method.requires == 'catalog'
+                    and method.wire_signatures == ((1, ()),))
+        if type(key) is not str or not (_METHOD.fullmatch(key) or boat_fee) or not isinstance(method, Method):
             raise ValueError('Invalid member declaration')
         if (method.requires not in ('base', 'world', 'travel', 'simulator', 'catalog', 'personal')
                 or type(method.arity) is not tuple or not method.arity

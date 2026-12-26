@@ -52,9 +52,9 @@ def _units(template, item, add, repair_all):
 def _targets(state, eid, repair_all):
     bag, worn = state.get(equipment.BAG, {}), state.get(equipment.WORN, {})
     if eid in (b'', ''):
-        return [worn[key] for key in worn] if repair_all else []
+        return [item for _, item in equipment.iter_items(worn)] if repair_all else []
     key = instance_key(eid)
-    if key in worn:
+    if key in worn and key not in equipment.EQUIPS_DATA_CHILDREN:
         return [worn[key]]
     if not repair_all and key is not None and key != 'capacity' and key in bag:
         return [bag[key]]
@@ -138,7 +138,7 @@ def apply_combat_wear(state, tw, *, died=False, rng=None):
     """
     config, rng = tw.get('equip_repair', 1), rng or random
     changed = []
-    for key, item in state.get(equipment.WORN, {}).items():
+    for key, item in equipment.iter_items(state.get(equipment.WORN, {})):
         if item['durability'] > 0 and rng.random() < config['durability_decrease_rate']:
             item['durability'] = max(0, item['durability'] - config['durability_decrease_num'])
             changed.append(key)

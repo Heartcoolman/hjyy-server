@@ -12,6 +12,7 @@ import random
 from uuid import uuid4
 
 from hjyy.services import bag_decompose, equip_repair
+from . import imp_p10_shenbing
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.schema import View
 from .registry import Method
@@ -69,6 +70,8 @@ async def repair(session, name, args):
 
 
 async def decompose(session, name, args):
+    if await imp_p10_shenbing.try_shared(session, name, args):
+        return
     world = session.app.world
     async with _locked(session) as held:
         if held is None:

@@ -7,6 +7,7 @@ from hjyy.app import Server
 from hjyy.services import potential
 from hjyy.services.console import Console
 from hjyy.services.task_items import NORMAL_BAG
+from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from tests.simulator.protocol import apply_area_updates, read_prop
 from .world_case import WorldCase
@@ -22,7 +23,7 @@ PRIVATE_FIELDS = (
 class PotentialFlow(WorldCase):
     def setUp(self):
         super().setUp()
-        self.config = replace(self.config, catalog_items=True)
+        self.config = replace(self.config, catalog_items=True, level_cap=129)
 
     async def update(self, client):
         packet = await client.expect(10, pb.AoiProp)
@@ -211,15 +212,20 @@ class PotentialFlow(WorldCase):
                 await self.event(a, 5, potential.ERR_OK)
                 await b.time_sync()
 
-                # Rebirth overflow at level 160 unlocks experience exchange.
-                floor = potential.floor_exp(tw, dict(level=160, rebirth_level=1))
-                await self.prepare(owner, 'potential_level160',
-                                   level=160, rebirth_level=1, exp=floor + 360000)
+                # TW exp_potential_open_config[1] requires rebirth at 160.
+                # A live Lv129 realm rejects the old 160 test grant atomically.
+                prior = owner.actor.properties.snapshot(View.STORE)
+                with self.assertRaisesRegex(FieldError, 'level_cap'):
+                    await self.prepare(owner, 'potential_level160',
+                                       level=160, rebirth_level=1, exp=tw.level_start(160))
+                self.assertEqual(owner.actor.properties.snapshot(View.STORE), prior)
+                floor = tw.level_start(129)
+                await self.prepare(owner, 'potential_level129', level=129, exp=floor + 360000)
                 change = await self.update(a)
-                self.assertEqual(change['base']['level'], 160)
-                self.assertEqual(change['base']['total_potential_point'], 567)
+                self.assertEqual(change['base']['level'], 129)
+                self.assertEqual(change['base']['total_potential_point'], 440)
                 self.assertEqual(change['base']['potential_point'],
-                                 {0: 552, 1: 567, 2: 567})
+                                 {0: 425, 1: 440, 2: 440})
                 self.assertEqual(change['base']['potential_plan'][0],
                                  {'STR': 10, 'END': 5})
                 high = await self.panel(a)
@@ -227,21 +233,18 @@ class PotentialFlow(WorldCase):
                 self.assertGreater(high['XIUWEI'], final_panel['XIUWEI'])
                 b_update = await b.expect(10, pb.AoiProp)
                 apply_area_updates(peer_props, b_update.props)
-                self.assertEqual(peer_props['base']['level'], 160)
+                self.assertEqual(peer_props['base']['level'], 129)
                 self.assertFalse(set(peer_props['base']) & set(PRIVATE_FIELDS))
                 event = await b.expect(11, pb.AreaMessage)
                 self.assertEqual(read_prop(event.param), [a.entity.id, 39, [{'No': 44}]])
 
+                prior = owner.actor.properties.snapshot(View.STORE)
                 await a.call(self.rpc_index('exp_to_potential'), 2)
-                change = await self.update(a)
-                self.assertEqual(change['base']['exp'], floor + 140000)
-                self.assertEqual(change['base']['exp_potential'], 2)
-                self.assertEqual(change['base']['total_potential_point'], 569)
-                self.assertEqual(change['base']['potential_point'],
-                                 {0: 554, 1: 569, 2: 569})
+                await self.event(a, 2, potential.ERR_ERROR_LEVEL)
+                self.assertEqual(owner.actor.properties.snapshot(View.STORE), prior)
+                self.assertEqual(a.properties['base']['exp'], floor + 360000)
                 self.assertEqual(a.properties['attr']['XIUWEI'], high['XIUWEI'])
                 self.assertEqual(a.properties['base']['max_xiuwei'], high['XIUWEI'])
-                await self.event(a, 2, potential.ERR_OK)
                 await b.time_sync()
                 expected = deepcopy(a.properties['base'])
                 expected_xiuwei = a.properties['attr']['XIUWEI']
@@ -261,12 +264,12 @@ class PotentialFlow(WorldCase):
                 self.assertEqual(base['open_potential_plan'], {1: True, 2: True})
                 self.assertEqual(base['potential_plan'],
                                  {0: {'STR': 10, 'END': 5}, 1: {}, 2: {}})
-                self.assertEqual(base['potential_point'], {0: 554, 1: 569, 2: 569})
+                self.assertEqual(base['potential_point'], {0: 425, 1: 440, 2: 440})
                 self.assertEqual((base['used_potential_plan'], base['last_potential_plan']),
                                  (1, 0))
                 self.assertEqual(base['wash_time'], 2)
-                self.assertEqual(base['exp_potential'], 2)
-                self.assertEqual(base['total_potential_point'], 569)
+                self.assertEqual(base['exp_potential'], 0)
+                self.assertEqual(base['total_potential_point'], 440)
                 self.assertEqual(a.properties['attr']['XIUWEI'], expected_xiuwei)
                 self.assertEqual(base['max_xiuwei'], expected_max)
                 self.assertEqual(self.stacks(a), [])

@@ -32,7 +32,7 @@ import copy
 import math
 from uuid import uuid4
 
-from hjyy.services import coach, fenxi
+from hjyy.services import chapter, coach, fenxi, tasks
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.sync.p7_fenxi import ROOT
 from hjyy.sync.schema import View
@@ -60,20 +60,17 @@ async def story(session, name, args):
     player = _player(world, session)
     if player is None:
         return
-    apply = _STORY[name]
     npc_id = args[0] if args else None
     async with player.lock:
         if (world.players.get(session.entity.guid) is not player or player.pending
                 or session.state != 'IN_GAME'):
             return
         props, tw = player.actor.properties, world.tw
-        if props.has_root(ROOT):
-            before = props.snapshot_root(ROOT, View.STORE)
-            trial = {ROOT: copy.deepcopy(before)}
-        else:
-            before, trial = None, {}
-        preview = apply(trial, tw, npc_id)
-        changed = trial.get(ROOT) != before
+        keys = ('base', ROOT, chapter.FINISHED, chapter.TASKS)
+        before = {key: props.snapshot_root(key, View.STORE) for key in keys if props.has_root(key)}
+        trial = copy.deepcopy(before)
+        preview = tasks.role_request(trial, tw, npc_id, unlock=name == UNLOCK)
+        changed = trial != before
         if preview['errcode'] != fenxi.ERR_OK or not changed:
             async with movement_delivery(session):
                 await session.reply(BACK, preview)
@@ -81,15 +78,22 @@ async def story(session, name, args):
         payload = {}
 
         def mutate(state):
-            payload.update(apply(state, tw, npc_id))
+            payload.update(tasks.role_request(state, tw, npc_id, unlock=name == UNLOCK))
             return name.encode('ascii')
 
         receipt = await world.change_locked(player, f'fenxi:{name}:{uuid4().hex}', mutate)
-        await world.app.db.delivered(receipt)
+        added = [(tid, item['No']) for tid, item in chapter.instances(trial.get(chapter.TASKS, {}))
+                 if tid not in before.get(chapter.TASKS, {})]
+        if added:
+            from hjyy.services import story_monsters
+            story_monsters.reconcile(world, player)
         async with movement_delivery(session):
             # The event may make the client read fenxi_main_line immediately.
             await world.flush_owner(player)
+            for tid, number in added:
+                await chapter._announce(player, tw, tid, number, chapter.INSERT)
             await session.reply(BACK, dict(payload))
+        await world.app.db.delivered(receipt)
 
 
 def _number(value):

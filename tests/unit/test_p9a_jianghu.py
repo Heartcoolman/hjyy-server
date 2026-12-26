@@ -383,14 +383,69 @@ class CommonWorld(unittest.TestCase):
         self.assertEqual(set(state[adv.DONE]), set(guide.CHAIN))
         self.assertIsNone(adv.progress(state, TW, 21, scene.xyz, 'finish_task', tid))
 
-    def test_unsupported_effect_never_posts_earlier_script_results(self):
-        # 77 -> 175 -> 176 needs an achievement and a reward in the second node.
-        xyz = point(7, 300186)
-        seen = OBS(7, xyz, NOW, ENTITY, {WIRE: (22837, xyz)})
+    def test_watchmen_map_the_named_button_and_require_an_open_dialog(self):
+        for n in range(171, 175):
+            npc = TW.get('spaces.s7.npc', 282 + n - 171)['npc_no']
+            seen = witness(7, npc)
+            name = 'rpc_bigjianghu_button_click'
+            for number, delay, actor in (
+                    (n, 10, replace(seen, dialog_id=None)), (n, 0, seen),
+                    (n, 10, replace(seen, buffs=frozenset({112285}))),
+                    (171 if n != 171 else 172, 10, seen), (175, 10, seen)):
+                with self.assertRaises(service.Rejected):
+                    request(player(), name, (number, delay), actor)
+            plan = request(player(), name, (n, 10), seen)
+            self.assertEqual(plan.buffs, [112285])
+            with self.assertRaises(service.Rejected):
+                request(plan.data, name, (n, 10), seen)
+
+    def test_watch_thief_earned_achievement_limited_reward_and_rejected_late_node(self):
+        xyz = TW.get(world.EFFECTS, 133)['npc_coordinate']
+        seen = OBS(7, xyz, NOW, ENTITY, {WIRE: (22837, xyz)}, buffs=frozenset({112285}))
+        name = 'rpc_bigjianghu_enter_range'
         state = player()
-        with self.assertRaisesRegex(service.Rejected, 'unsupported_world_function'):
-            request(state, 'rpc_bigjianghu_enter_range', (WIRE, 5), seen)
-        self.assertEqual(state, player())
+        with self.assertRaisesRegex(service.Rejected, 'watch_shift_ended'):
+            request(state, name, (WIRE, 5), replace(seen, buffs=frozenset()))
+        for i in range(3):
+            plan = request(state, name, (WIRE, 5), replace(seen, now=NOW + i*20))
+            self.assertEqual(plan.drops, {509278: 1})
+            self.assertEqual([d['event'] for _, d in plan.messages], ['player_popo', 'npc_popo', 'npc_anmi'])
+            state = plan.data
+            self.assertEqual(state['achievement']['finish_achievements'], [25010118])
+        # Process 175 has already prepared a speech when 176 refuses the
+        # fourth reward. The earlier effect cannot update the source draft.
+        before = deepcopy(state)
+        with self.assertRaisesRegex(service.Rejected, 'world_reward_limit'):
+            request(state, name, (WIRE, 5), replace(seen, now=NOW + 60))
+        self.assertEqual(state, before)
+        self.assertEqual(request(state, name, (WIRE, 5), replace(seen, now=NOW + 86400)).drops,
+                         {509278: 1})
+
+    def test_world_expression_requires_current_action_critic_and_region(self):
+        seen = replace(witness(7, 102004), expression=48)
+        name = 'rpc_bigjianghu_play_expression'
+        for actor in (replace(seen, expression=47), replace(seen, scene=5),
+                      replace(seen, actors={}), replace(seen, xyz=point(7, 300186))):
+            with self.assertRaises(service.Rejected):
+                request(player(), name, (48,), actor)
+        plan = request(player(), name, (48,), seen)
+        self.assertEqual(plan.data['achievement']['finish_achievements'], [25010112])
+        self.assertEqual(plan.messages[0][1]['data']['npc_id'], WIRE)
+        with self.assertRaisesRegex(service.Rejected, 'world_cooldown'):
+            request(plan.data, name, (48,), seen)
+
+    def test_jinling_entry_letter_uses_world_conditions_without_a_favor_pattern(self):
+        state = player()
+        attrs = {'djh_zengli_player_yun': 20., 'djh_zengli_player_peiyang_hua_mail_start': 2.}
+        state[sync.WORLD] = dict(attr=attrs, reset_ts=dict.fromkeys(attrs, NOW))
+        plan = request(state, 'rpc_bigjianghu_enter_space', (7,), witness(7, 102004))
+        letter, = plan.letters
+        self.assertEqual((letter['template_no'], letter['sender_npc']), (3835, 102005))
+        self.assertEqual(plan.data['achievement']['finish_achievements'], [25010106])
+        self.assertEqual(plan.data[sync.JOURNAL]['world_mail'], {3835: NOW})
+        self.assertEqual(plan.data[sync.WORLD]['attr']['djh_zengli_player_peiyang_hua_mail_end'], 1.)
+        with self.assertRaises(service.Rejected):
+            request(plan.data, 'rpc_bigjianghu_enter_space', (7,), witness(7, 102004))
 
 
 class Realm(Harness):

@@ -4,7 +4,7 @@ Client evidence: imp_bandit_boss / bandit_boss_service and imp_world_boss /
 world_boss_service / new_map_boss_auction_service; every call is positional. The
 piaomiaolu_* routes stay in imp_piaomiaolu.
 """
-from hjyy.services import bandit_boss, world_boss
+from hjyy.services import p11_guild_bandit_pve
 from .registry import Method
 
 
@@ -15,12 +15,11 @@ async def request(session, name, args):
     player = world.players.get(session.entity.guid)
     if player is None or player.session is not session or session.state != 'IN_GAME':
         return
-    service = bandit_boss if name.startswith('bandit_boss_') else world_boss
     async with player.lock:
         if (world.players.get(session.entity.guid) is not player or player.session is not session
                 or player.pending or session.state != 'IN_GAME'):
             return
-        await service.request(world, player, name, args)
+        await p11_guild_bandit_pve.request(world, player, name, args)
 
 
 ROUTES = {

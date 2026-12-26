@@ -2,7 +2,6 @@
 import asyncio
 from collections import deque
 from copy import deepcopy
-from dataclasses import replace
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
@@ -14,10 +13,10 @@ from hjyy.services import story_engine, tasks
 from hjyy.services.task_items import NormalItems
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT, P9_STORY_129, supplement_lock
-from hjyy.sync.avatar import KEEP, PRIVATE, SERVER
+from hjyy.sync import p9_guanshan
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION, FieldError
-from hjyy.sync.schema import Rule, View
+from hjyy.sync.schema import View
 
 
 class LateStory(unittest.TestCase):
@@ -133,6 +132,27 @@ class LateStory(unittest.TestCase):
         state['base'][tasks.HISTORY_SCHOOLS][23263] = 3
         with self.assertRaises(FieldError):
             tasks._validate_main(state, self.tw, set(state[tasks.DONE]), {23267: {}})
+
+    def test_debate_direct_and_detour_can_only_rejoin_after_finishing_the_chosen_step(self):
+        def verify(click, completed, active):
+            state = self.state()
+            target = {1: 23107, 2: 23106}[click]
+            trail = {3099: click}
+            self.assertTrue(tasks.valid_debate(self.tw, 23105, [target], trail, []))
+            tasks.record_debate(state, self.tw, 23105, trail)
+            tasks._validate_choices(self.tw, state[tasks.TASKS], completed, active)
+
+        verify(1, {23105}, {23107: {}})
+        verify(2, {23105}, {23106: {}})
+        verify(2, {23105, 23106}, {23107: {}})
+        verify(2, {23105, 23106, 23107}, {})
+        for click, done, pending in (
+                (1, {23105, 23106}, {23107: {}}),
+                (2, {23105}, {23107: {}}),
+                (2, {23105}, {23106: {}, 23107: {}}),
+                (2, set(), {23105: {rules.DEBATE: True, rules.AFTER_TASKS: [23106]}, 23106: {}})):
+            with self.subTest(click=click, done=done, pending=pending), self.assertRaises(FieldError):
+                verify(click, done, pending)
 
     def test_debate_must_match_current_question_and_exact_predecessor(self):
         row = self.rows[92123]
@@ -460,23 +480,13 @@ class TaskRoutes(unittest.IsolatedAsyncioTestCase):
         cls.tw = TwData.load()
         cls.catalog = RpcCatalog.load(EXPORT)
         cls.routes = Registry(catalog=cls.catalog).current.by_name
-        # An isolated worktree may precede the shared schema merge. Prefer
-        # the live rules for every field already present in the catalog.
-        own, hidden = PRIVATE | KEEP, SERVER | KEEP
-        root = CATALOG.children[tasks.TASKS]
-        fields = {k: Rule(int if k == tasks.PHOTO else bool, own)
-                  for k in tasks.EXTRA_REQUESTS.values()}
-        item = replace(root.item, children={**fields, **root.item.children})
-        collection = replace(root, item=item, children={
-            tasks.CHOICES: Rule(dict, hidden, keys=(int,), item=Rule(int, hidden)),
-            yiwen.REWARDS: Rule(dict, own, keys=(int,), item=Rule(bool, own)),
-            **root.children})
-        cls.schema = replace(CATALOG, children={**CATALOG.children, tasks.TASKS: collection})
+        cls.schema = CATALOG
 
     def setup_player(self, number=None, *, level=129, gold=0, school=1):
         state = {'base': dict(level=level, exp=self.tw.level_start(level), school=school, gold=gold),
                  'attr': {'HP': 100}, tasks.TASKS: {}, tasks.DONE: {}}
         NormalItems.load(self.tw).initialize(state)
+        p9_guanshan.restore(state)
         scene, pos = 5, (0.0, 0.0, 0.0)
         if number:
             row = self.tw.get('tasks', number)
@@ -514,7 +524,7 @@ class TaskRoutes(unittest.IsolatedAsyncioTestCase):
 
     def restore(self):
         stored = self.props.snapshot(View.STORE)
-        stored['base']['school'] = self.body.school
+        self.assertEqual(stored['base']['school'], self.body.school)
         self.player.actor.properties = Properties(1, self.schema, LIVE_VERSION, stored,
                                                   revision=self.props.revision)
 
@@ -542,7 +552,7 @@ class TaskRoutes(unittest.IsolatedAsyncioTestCase):
         for number in (15798, 15843, 15844, 15858, 15898, 87425):
             with self.subTest(number=number):
                 self.setup_player(number)
-                self.assertNotIn('school', self.props.snapshot_root('base', View.STORE))
+                self.assertEqual(self.props.snapshot_root('base', View.STORE)['school'], 1)
                 await self.call('finish_task')
                 self.session.reply.assert_awaited_once_with(
                     'finish_task_back', False, 35, {'task_no': number}, self.tid)

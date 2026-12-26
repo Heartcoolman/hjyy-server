@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import time
 from uuid import uuid4
 
-from hjyy.services import day_play, p8_achieve_book as rules
+from hjyy.services import day_play, level_cap, p8_achieve_book as rules
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.sync.daily import supports_bound_items
@@ -52,7 +52,7 @@ def _bound(props):
 
 
 def _cap(session):
-    return getattr(getattr(session.app, 'config', None), 'level_cap', None)
+    return level_cap.realm_cap(session.app.world.tw, getattr(session.app, 'config', None))
 
 
 async def _send(session, *reply):

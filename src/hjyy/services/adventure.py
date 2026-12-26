@@ -149,8 +149,11 @@ def status(player):
 
 async def chat_ended_locked(world, player):
     """One roll per matched chat. The unit of cd_time cannot be inferred from the client."""
+    from . import p9_jianghu_adventure as other
     props = player.actor.properties
-    if (not nearby(world, player) or status(player) or props.snapshot_root('attr', View.OWNER)['HP'] <= 0
+    current = status(player)
+    if (not nearby(world, player) or other.legacy_state(current) or current.get('waiting_adventure')
+            or props.snapshot_root('attr', View.OWNER)['HP'] <= 0
             or not eligible_level(world.tw, props.snapshot_root('base', View.OWNER)['level'])):
         return
     if random.random() >= world.tw.get('adventure', IDX)['percentage']:
@@ -158,7 +161,7 @@ async def chat_ended_locked(world, player):
     expires = int(time.time()) + EXPIRE_SECONDS
 
     def offer(data):
-        data['adventure'] = _waiting(expires)
+        other.set_legacy(data, _waiting(expires))
         return b'adventure'
 
     receipt = await world.change_locked(player, uuid4().hex, offer)
@@ -166,7 +169,7 @@ async def chat_ended_locked(world, player):
 
 
 async def confirm_locked(world, player, idx, opt=1):
-    from . import chapter
+    from . import chapter, p9_jianghu_adventure as other
     if type(idx) is not int or idx != IDX or type(opt) is not int or opt not in (0, 1):
         return 'invalid_confirmation'
     expires = status(player).get('waiting_adventure', {}).get(IDX)
@@ -182,7 +185,7 @@ async def confirm_locked(world, player, idx, opt=1):
     accepted = opt and code == OK
 
     def confirm(data):
-        data['adventure'] = _accepted(expires - EXPIRE_SECONDS) if accepted else {}
+        other.set_legacy(data, _accepted(expires - EXPIRE_SECONDS) if accepted else {})
         if accepted:
             chapter._start(data[chapter.TASKS], FIRST)
         return b'confirm'

@@ -21,6 +21,7 @@ that empty state. Client evidence:
   rpc_bigjianghu_enter_range(entity_id, range) without a callback.
 """
 from .registry import Method
+from . import imp_p9_jianghu
 
 EMPTY = {
     'rpc_instance_get_juejing_inst_no': ('rpc_instance_get_juejing_inst_no_back', lambda: ([],)),
@@ -66,5 +67,5 @@ ROUTES.update({
     'report_enter_action_end': Method(enter_action_end, (3,), 'catalog'),
     'rpc_interactcom_get_spaceid_pos_multi': Method(map_positions, (2,), 'catalog'),
     'jieyuan_fake_decouple_get_team_info': Method(silent, (0,), 'catalog'),
-    'rpc_bigjianghu_enter_range': Method(silent, (2,), 'catalog'),
+    'rpc_bigjianghu_enter_range': Method(imp_p9_jianghu.handle, (2,), 'catalog'),
 })

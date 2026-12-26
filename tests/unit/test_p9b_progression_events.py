@@ -87,6 +87,20 @@ class Completion(unittest.TestCase):
                         self.assertEqual(day_play.receive_reward(state, TW, 5, bound=True),
                                          day_play.NOT_REWARD)
 
+    def test_guild_trial_offline_through_monday_has_no_stale_points_on_tuesday(self):
+        state = new(1, 72)
+        self.assertTrue(day_play.credit(state, TW, 52, SAT))
+        self.assertEqual(day_play.liveness(state), 10)
+        self.assertTrue(day_play.refresh(state, TW, SUN))
+        self.assertEqual(day_play.liveness(state), 10)
+        self.assertTrue(day_play.refresh(state, TW, MON + 86400))
+        self.assertEqual(day_play.liveness(state), 0)
+        for name in ('play_times', 'play_times_weekly'):
+            self.assertEqual(state['day_play'][name][52], 0)
+        self.assertTrue(day_play.credit(state, TW, 52, MON + 86400))
+        self.assertEqual(day_play.liveness(state), 10)
+        self.assertEqual(state['day_play']['total_play_times'][52], 2)
+
     def test_jifeng_weekly_limit_and_reset(self):
         for level in (108, 130):
             self.assertFalse(day_play.credit(new(1, level), TW, 274, SAT))

@@ -19,8 +19,9 @@ SERVER_DRAFT_POLICY (config/draft_rewards.json, never an official formula)
 
 Gaps
 - reward_exp/reward_gold curves (exp_id, gold_id) are not in the archive.
-- Other reward fields are not paid. A full bag keeps the killer's monster alive
-  (as for the secret drop); another participant with a full bag gets nothing.
+- Other reward fields are not paid. TW text_msg[113001] and [109005] describe
+  ordinary award overflow. Each fighter fills their own temporary bag before
+  mailing the remainder. Carry limits and the unique secret keep their checks.
 - The server has no natural or weather spawner: only archive placements that
   are spawned into world.monsters can pay. The 72002 reservation (s5 10035) has
   no refresh_time, so the console loader refuses it.
@@ -33,7 +34,7 @@ import time
 from hjyy.sync import daily
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
-from . import day_play, draft_policy, level_cap
+from . import day_play, draft_policy, level_cap, mail, p10_inventory
 from .movement import movement_delivery
 from .tables import TableError, positive
 
@@ -148,14 +149,18 @@ class Award:
 class Plan:
     """What one character gets for the monsters of one strike."""
 
-    def __init__(self, world, player):
+    def __init__(self, world, player, operation):
         self.tw = world.tw
-        self.cap = getattr(world.app.config, 'level_cap', None)
+        self.cap = level_cap.realm_cap(world.tw, world.app.config)
         self.bound = daily.supports_bound_items(player.actor.properties.schema)
-        self.day = day_play.game_day(world.tw, time.time()).toordinal()
+        now = int(time.time())
+        self.day = day_play.game_day(world.tw, now).toordinal()
         self.awards = []
         self.others = []            # (participant, monster actors)
-        self.operation = ''
+        self.operation = operation
+        self.overflow = None
+        if self.bound and player.actor.properties.has_root(p10_inventory.TEMP):
+            self.overflow = p10_inventory.Overflow(world, player.session.char.id, 'kill.' + operation, now)
         self.limited = False
         self.full = False
 
@@ -170,13 +175,23 @@ class Plan:
         for currency, amount in (('gold', drop.gold), ('silver', drop.silver)):
             if amount:
                 base[currency] = base.get(currency, 0) + amount
-        if drop.items:
+        if drop.items and self.overflow is not None:
+            self.overflow.apply(data, {'stuffs': drop.items})
+        elif drop.items:
             day_play.grant(data, self.tw, drop.items, bound=self.bound)
 
     def apply(self, data):
         """Inside the character transaction, after the same steps passed preview."""
+        # A preview can produce attachments. Never commit a letter until the
+        # real bag mutation sees the final contents of the character draft.
+        if self.overflow is not None:
+            self.overflow.records.clear()
         for award in self.awards:
             self._grant(data, award)
+
+    def commit(self, db, entity, saved):
+        if self.overflow is not None:
+            self.overflow.commit(db, entity, saved)
 
 
 def _rolled(world, player, actor, reward_id, level):
@@ -208,9 +223,9 @@ def _candidates(world, player, actor, numbers, level):
                      gold=mob_level * rule['gold_per_level']))
 
 
-def _plan(world, player, kills):
+def _plan(world, player, kills, operation):
     """Preview `kills` [(monster actor, reward numbers)] on a detached copy."""
-    plan = Plan(world, player)
+    plan = Plan(world, player, operation)
     trial = player.actor.properties.snapshot(View.STORE)
     level = player.actor.body.level
     for actor, numbers in kills:
@@ -229,7 +244,7 @@ def _plan(world, player, kills):
                     return plan
                 trial = attempt
                 plan.awards.append(award)
-        except (TableError, FieldError, day_play.Unsupported) as exc:
+        except (TableError, FieldError, day_play.Unsupported, mail.MailError) as exc:
             world.app.gaps.record('kill_reward', f'monsters.{actor.template}',
                                   getattr(exc, 'reason', None) or str(exc),
                                   session=player.session)
@@ -267,9 +282,9 @@ def prepare(world, player, defeated):
         kills.append((actor, numbers))
     if not kills:
         return None
-    plan = _plan(world, player, kills)
+    operation = ':'.join(sorted(actor.entity.wire_id.hex() for actor, _ in kills))
+    plan = _plan(world, player, kills, operation)
     plan.others = list(shared.values())
-    plan.operation = ':'.join(sorted(actor.entity.wire_id.hex() for actor, _ in kills))
     return plan
 
 
@@ -280,10 +295,14 @@ def _log(player, plan):
                            gold=drop.gold, silver=drop.silver, items=dict(drop.items))
 
 
-async def _announce_limit(player, plan):
-    if plan.limited and not player.pending:
+async def _announce(player, plan):
+    messages = plan.overflow.messages() if plan.overflow else []
+    if plan.limited:
+        messages.append(('rpc_drop_ascription_reward_limit',))
+    if messages and not player.pending:
         async with movement_delivery(player.session):
-            await player.session.reply('rpc_drop_ascription_reward_limit')
+            for message in messages:
+                await player.session.reply(*message)
 
 
 async def _share(world, player, kills, operation):
@@ -293,7 +312,7 @@ async def _share(world, player, kills, operation):
             if (world.players.get(player.actor.guid) is not player
                     or player.session.state != 'IN_GAME'):
                 return
-            plan = _plan(world, player, kills)
+            plan = _plan(world, player, kills, operation)
             if plan.full:
                 player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
                 return
@@ -302,13 +321,14 @@ async def _share(world, player, kills, operation):
                     plan.apply(state)
                     return b'kill_share'
 
-                receipt = await world.change_locked(player, 'kill_share:' + operation, change)
+                receipt = await world.change_locked(player, 'kill_share:' + operation, change,
+                                                    extra_commit=plan.commit)
                 if not player.pending:
                     async with movement_delivery(player.session):
                         await world.flush_owner(player)
                 await world.app.db.delivered(receipt)
                 _log(player, plan)
-            await _announce_limit(player, plan)
+            await _announce(player, plan)
     except Exception as exc:
         world.app.gaps.error(exc, player.session)
 
@@ -323,7 +343,7 @@ async def deliver(world, player, plan):
                                    name=f'kill-share-{other.actor.guid}')
         world.reward_tasks.add(task)
         task.add_done_callback(world.reward_tasks.discard)
-    await _announce_limit(player, plan)
+    await _announce(player, plan)
 
 
 async def drain(world):

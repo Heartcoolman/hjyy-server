@@ -198,8 +198,11 @@ class Sparring:
             if self.book.by_member.get(a) is self.book.by_member.get(b):
                 return 10
             return 14 if a in self.book.by_member else 15
+        from .visits import occupied
         if start and (a in self.battles or b in self.battles):
             return 7 if a in self.battles else 8
+        if start and any(occupied(self.world, p) for p in (first, second)):
+            return 9
         if any(not ordinary(self.world, p) or p.combat.dead or _root(p, 'attr')['HP'] <= 0
                or (start and p.combat.in_battle) for p in (first, second)):
             return 9

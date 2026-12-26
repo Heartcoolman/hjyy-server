@@ -952,6 +952,7 @@ def _validate_choices(tw, bag, history, active):
                 raise FieldError((TASKS,), 'debate_branch')
             trails[ids[idx]][idx] = slot
     occupied = history | active.keys()
+    chosen = {}
     for n, trail in trails.items():
         target = _outcome(tw, n, trail)
         if (target is None or n not in occupied
@@ -959,6 +960,23 @@ def _validate_choices(tw, bag, history, active):
                                     or tuple(active[n].get(rules.AFTER_TASKS, ())) != target)
                 or n in history and not set(target) <= occupied):
             raise FieldError((TASKS,), 'debate_branch')
+        chosen[n] = target
+    # TW 23105 can lead directly to 23107, or via 23106 then 23107.
+    # 88138, 92142, 92145 and 92148 also rejoin. Two occupied targets
+    # require a completed first step and its actual post_task edge. A
+    # recorded direct choice must never authorize the skipped detour.
+    for n in occupied & (index(tw)[0] | yiwen.chapters(tw).keys()):
+        row = tw.get('tasks', n)
+        if not row.get('ques_argue_no'):
+            continue
+        taken = _choices(tw, row) & occupied
+        if taken and n in active:
+            raise FieldError((TASKS,), 'debate_branch')
+        if len(taken) > 1 and not any(
+                first in history and (n not in chosen or first in chosen[n])
+                and taken - {first} <= set(tw.get('tasks', first).get('post_task', ()))
+                for first in taken):
+            raise FieldError((DONE,), 'debate_branch')
     for n, item in active.items():
         row = tw.get('tasks', n)
         if rules.AFTER_TASKS not in item and not item.get(rules.DEBATE):
@@ -987,8 +1005,6 @@ def _validate_main(data, tw, actual, active):
               or row.get('pre_finish_task_list')
               and actual.isdisjoint(row['pre_finish_task_list'])):
             raise FieldError((DONE,), 'invalid_history')
-        if row.get('ques_argue_no') and len(_choices(tw, row) & selected) > 1:
-            raise FieldError((DONE,), 'debate_branch')
         # All parallel main alternatives are exclusive except true instance
         # leaves. This also stops a former school's branch after a school change.
         if len(row.get('post_task', ())) > 1:
@@ -1005,7 +1021,7 @@ def story_view(data, tw):
     actual = {n for n, finished in history.items() if finished is True}
     active = {}
     seen = set()
-    level = data['base'].get('level', 1)
+    level = data.get('base', {}).get('level', 1)
     items = {}
     for tid, item in tasks.items():
         if tid in METADATA or not managed(tw, item.get('No')):
@@ -1044,10 +1060,6 @@ def story_view(data, tw):
             chapters.add(branch)
         if row.get('chapter_no') == fenxi.FENXI_CHAPTER and n not in role_segments(tw)[1]:
             raise FieldError((DONE,), 'invalid_history')
-        taken = _choices(tw, row) & all_ids
-        if len(taken) > 1 and not any(taken - {a} <= set(tw.get('tasks', a).get('post_task', ()))
-                                      for a in taken):
-            raise FieldError((DONE,), 'debate_branch')
     for branch in chapters:
         pending = yiwen.frontier(tw, branch, history)
         open_tasks = [n for n in seen if yiwen.chapters(tw).get(n) == branch]

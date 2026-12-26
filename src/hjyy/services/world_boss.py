@@ -19,8 +19,8 @@ spaces.s{scene}.reservation (boss monster), monsters.HP_MAX,
 play_index[7].gameplay_reward, world_boss_auction / _auction_misc,
 worldboss_xbb_config[1].
 
-The listing query get_auction_bid_with_flag('world_boss_') is answered by imp_gifts with
-no lots; auction_entries() is what it would have to return.
+The listing query get_auction_bid_with_flag('world_boss_') is answered by imp_gifts
+using auction_entries() after restoration of the shared state.
 """
 from dataclasses import dataclass
 from datetime import datetime

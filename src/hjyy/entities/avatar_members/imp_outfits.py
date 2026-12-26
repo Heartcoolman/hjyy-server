@@ -62,6 +62,10 @@ async def apply_outfit(session, name, args):
     player = world.players.get(guid)
     if player is None or player.session is not session:
         return
+    if name == 'rpc_use_stuff':
+        from hjyy.services import p11_treasure_guild_war as wars
+        if await wars.use_compass(world, player, args[0]):
+            return
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
             return

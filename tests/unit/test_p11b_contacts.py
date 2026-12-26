@@ -154,7 +154,7 @@ class Contacts(SocialCase):
         self.assertEqual(dismissed[0]['errcode'], 0)
         self.assertNotIn(gid, (await self.snapshot(b))['chat']['group_chat_info'])
         self.assertFalse(await self.db.chat(lambda db: db.execute(
-            "SELECT 1 FROM p11_members WHERE gid=?", (gid,)).fetchone()))
+            "SELECT 1 FROM p11_chat_members WHERE gid=?", (gid,)).fetchone()))
 
     async def test_group_send_history_unread_and_removed_access(self):
         a, b, c = await self.player(silver=500), await self.player(), await self.player()

@@ -3,7 +3,7 @@ import time
 from uuid import uuid4
 
 from hjyy.services import (chamber, diamonds, equip_gems, equip_growth, equip_refine,
-                           equip_upgrade as upgrade)
+                           equip_upgrade as upgrade, p9_equip_deep)
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG, WORN
@@ -23,8 +23,7 @@ async def operate(session, name, args):
             return
         draft = player.actor.properties.snapshot(View.STORE)
         if name in _GROWTH_NAMES:
-            # school is PUBLIC (not PERSISTENT) in LIVE base, so View.STORE omits
-            # it, while equipment._eligible / equip_compose need base['school'].
+            # Eligibility uses the current character identity, including legacy saves.
             draft['base']['school'] = session.char.school
         extra = ()
         inherit_callback = None
@@ -48,7 +47,7 @@ async def operate(session, name, args):
             if isinstance(raw_id, (str, bytes)):
                 inherit_id_wire = raw_id
             extra = (inherit_id_wire,)
-            err = equip_growth.inherit(draft, world.tw, *params)
+            err = p9_equip_deep.inherit(draft, world.tw, *params)
         elif name == 'rpc_upgrade_equip':
             err = equip_growth.upgrade(draft, world.tw, *args) if len(args) == 1 else upgrade.INVALID
             raw_id = args[0] if args else b''

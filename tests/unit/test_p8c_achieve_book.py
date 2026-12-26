@@ -366,7 +366,9 @@ class Achievement(Harness):
             ('p8c', 'achievement_get_reward', 'achievement_reward_already')])
 
         session.reply.reset_mock()
-        await self.call('achievement_get_reward', session, 1010101)
+        # Level milestones now complete naturally. This level 90 character
+        # has not reached the level 100 award.
+        await self.call('achievement_get_reward', session, 1010110)
         self.assertEqual(session.reply.await_args_list[-1].args[1]['errcode'], 3)
         session.reply.reset_mock()
         await self.call('achievement_get_reward', session, '1010109')
@@ -441,7 +443,7 @@ class Achievement(Harness):
         await self.call('show_achievement', session, {'bad': 1})
         self.assertEqual(session.reply.await_args_list[-1].args[1]['errcode'], 3)
         session.reply.reset_mock()
-        await self.call('show_achievement', session, 1010105, 1)
+        await self.call('show_achievement', session, 1010106, 1)  # 60 required, currently 50
         self.assertEqual(session.reply.await_args_list[-1].args[1]['errcode'], 3)
         self.assertEqual(world.gaps.records[-1],
                          ('p8c', 'show_achievement', 'achievement_not_finished'))

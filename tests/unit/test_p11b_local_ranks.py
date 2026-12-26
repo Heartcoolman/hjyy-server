@@ -86,10 +86,11 @@ class Local(unittest.TestCase):
         name = 'fair_lunjian3v3'
         config = dict(nickname='队员', level=91, school=3, body_type=0, server_hostnum=base.HOST)
         tid = bytes.fromhex('af0134678345ef8922287104')
-        fair.create(db, tid, pid(1), '秋水', 1, config)
+        capacity = self.tw.get(fair.TEAM_CONFIG, 1)['team_3v3_num']
+        fair.create(db, tid, pid(1), '秋水', 1, config, capacity)
         for i in (1, 2, 3):
             if i > 1:
-                fair.join(db, pid(i), pid(1), tid, config)
+                fair.join(db, pid(i), pid(1), tid, config, capacity)
             db.execute("INSERT INTO avatars VALUES (?,'队员',3,91,?,0)", (pid(i), base.HOST))
             stats = dict(games=10, map_level=2, score=1300+i,
                          team_hi=int.from_bytes(tid[:6], 'big'), team_lo=int.from_bytes(tid[6:], 'big'))
@@ -107,8 +108,8 @@ class Local(unittest.TestCase):
                                          parse=codec.parse, **opts)[-1], 0)
         self.assertEqual(rank.my_data(self.tw, records, pid(2), name, b'r', **opts)[1]['my_data'],
                          panel['my_data'])
-        db.execute('DELETE FROM p11_members')
-        fair.create(db, pid(18), pid(1), '秋雪', 2, config)
+        db.execute('DELETE FROM p11_arena_members')
+        fair.create(db, pid(18), pid(1), '秋雪', 2, config, capacity)
         self.assertFalse(self.board(store.committed(db, base.HOST, name), name)['rank'])
 
 

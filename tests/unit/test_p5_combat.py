@@ -4,6 +4,7 @@ Locked TW 63.1.1.79 rows, a temporary SQLite world and no listener. Only the
 damage number is supplied to the kill. server-only draft.
 """
 import asyncio
+import json
 from dataclasses import replace
 from pathlib import Path
 from random import Random
@@ -18,6 +19,7 @@ from hjyy.config import Config
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.prop_codec import encode
 from hjyy.services import battle_hits, chapter, cycled_tasks, day_play, draft_policy, kill_rewards, signin
+from hjyy.services import mail
 from hjyy.services.battle_math import Hit
 from hjyy.services.combat import Cast
 from hjyy.services.monsters import MonsterPoint
@@ -27,6 +29,7 @@ from hjyy.services.tw_data import TwData
 from hjyy.storage.models import Character
 from hjyy.sync import daily
 from hjyy.sync.live import CATALOG
+from hjyy.sync.p10_inventory import TEMP, TEMP_CAP
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
 
@@ -237,23 +240,59 @@ class TableKills(Arena):
         await self.kill(self.a, mob)
         self.assertEqual(self.money(b), before)
 
-    async def test_full_bag_refuses_the_kill_and_keeps_the_same_roll(self):
-        mob = await self.spawn(WEATHER_BOSS)
-        self.a.actor.body.position = mob.body.position
-
+    async def fill_bags(self, player, *, temp):
         def fill(state):
             capacity = state[NORMAL_BAG].get('capacity') or 40
             state[NORMAL_BAG] = {'capacity': capacity, **{
                 f'{index:024x}': dict(No=FILLER, wrap_count=1, index=index)
                 for index in range(1, capacity + 1)}}
-        await self.edit(self.a, fill)
-        before = self.state(self.a)
+            if temp:
+                state[TEMP].update({f'{index + capacity:024x}': {
+                    'index': index, NORMAL_BAG: dict(No=FILLER, wrap_count=1)}
+                    for index in range(1, TEMP_CAP + 1)})
+                state[TEMP]['count'] = TEMP_CAP
+        await self.edit(player, fill)
+
+    async def overflow_letters(self):
+        return await self.app.db.chat(lambda db: db.execute(
+            "SELECT character_id, reward_json FROM character_emails WHERE source='item_overflow'"
+        ).fetchall())
+
+    async def test_kill_fills_temporary_bag_and_mails_the_other_fighters_overflow(self):
+        other = await self.login('二')
+        await self.visit(other)
+        mob = await self.spawn(WEATHER_BOSS)
+        for fighter in (self.a, other):
+            fighter.actor.body.position = mob.body.position
+            await self.fill_bags(fighter, temp=fighter is other)
+        self.assertIsNone(await self.kill(other, mob, damage=1))
         with patch.object(day_play, 'RANDOM', Random(7)):
-            self.assertEqual(await self.kill(self.a, mob), 'reward_capacity')
+            self.assertIsNone(await self.kill(self.a, mob))
+        self.assertIsNotNone(mob.body.died)
+        bag = self.a.actor.properties.snapshot_root(TEMP, View.OWNER)
+        self.assertEqual(bag['count'], 1)
+        item, = (v for v in bag.values() if isinstance(v, dict))
+        self.assertEqual((item['No'], item['wc']), (301006, 1))
+        (recipient, packed), = await self.overflow_letters()
+        self.assertEqual(recipient, other.session.char.id.hex())
+        rolled = mob.body.drops[other.actor.guid, 90021]
+        self.assertEqual(dict(json.loads(packed)['stuffs']), rolled.items)
+        other.session.reply.assert_any_await('rpc_temp_bag', 'on_bag_full', 0, {})
+
+    async def test_full_bags_and_failed_mail_refuse_the_kill_and_keep_the_same_roll(self):
+        mob = await self.spawn(WEATHER_BOSS)
+        self.a.actor.body.position = mob.body.position
+        await self.fill_bags(self.a, temp=True)
+        before = self.state(self.a)
+        with (patch.object(day_play, 'RANDOM', Random(7)),
+              patch.object(mail, 'insert_prepared_in_transaction', side_effect=OSError('mail write')),
+              self.assertRaisesRegex(OSError, 'mail write')):
+            await self.kill(self.a, mob)
+        self.assertEqual(await self.overflow_letters(), [])
         self.assertIsNone(mob.body.died)
         self.assertGreater(mob.body.attrs['HP'], 0)
         after = self.state(self.a)
-        for root in ('base', NORMAL_BAG, 'drop_ascrip_data'):
+        for root in ('base', NORMAL_BAG, TEMP, 'drop_ascrip_data'):
             self.assertEqual(after[root], before[root], root)
         rolled = mob.body.drops[self.a.actor.guid, 90021]
         self.assertEqual(rolled.gold, 120000)

@@ -7,57 +7,11 @@ come from the local database. See services.p11_contacts for wire events.
 """
 from dataclasses import dataclass, field
 
+from hjyy.config import ROOT as PROJECT_ROOT
 from .friends import are_friends, friend_ids, profiles
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS p11_preferences (
-    owner BLOB NOT NULL REFERENCES avatars(id), name TEXT NOT NULL,
-    value INTEGER NOT NULL CHECK(value IN (0,1)), PRIMARY KEY(owner,name)
-);
-CREATE TABLE IF NOT EXISTS p11_pinned (
-    owner BLOB NOT NULL REFERENCES avatars(id), peer BLOB NOT NULL REFERENCES avatars(id),
-    stamp INTEGER NOT NULL, PRIMARY KEY(owner,peer), CHECK(owner<>peer)
-);
-CREATE TRIGGER IF NOT EXISTS p11_unpin AFTER DELETE ON friend_pairs BEGIN
-    DELETE FROM p11_pinned WHERE (owner=old.first_id AND peer=old.second_id)
-        OR (owner=old.second_id AND peer=old.first_id);
-END;
-CREATE TABLE IF NOT EXISTS p11_follow (
-    owner BLOB NOT NULL REFERENCES avatars(id), peer BLOB NOT NULL REFERENCES avatars(id),
-    visible INTEGER NOT NULL CHECK(visible IN (0,1)), remark TEXT NOT NULL DEFAULT '',
-    stamp INTEGER NOT NULL, PRIMARY KEY(owner,peer), CHECK(owner<>peer)
-);
-CREATE INDEX IF NOT EXISTS p11_follow_peer ON p11_follow(peer,owner);
-CREATE TABLE IF NOT EXISTS p11_exclusion (
-    owner BLOB NOT NULL REFERENCES avatars(id), peer BLOB NOT NULL REFERENCES avatars(id),
-    blocked INTEGER NOT NULL DEFAULT 0, until_ts INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(owner,peer), CHECK(owner<>peer)
-);
-CREATE TABLE IF NOT EXISTS p11_groups (
-    gid BLOB PRIMARY KEY, owner BLOB NOT NULL REFERENCES avatars(id), name TEXT NOT NULL,
-    created INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,name)
-);
-CREATE TABLE IF NOT EXISTS p11_members (
-    gid BLOB NOT NULL REFERENCES p11_groups(gid) ON DELETE CASCADE,
-    member BLOB NOT NULL REFERENCES avatars(id), entered INTEGER NOT NULL,
-    since_seq INTEGER NOT NULL, read_seq INTEGER NOT NULL, alias TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY(gid,member)
-);
-CREATE INDEX IF NOT EXISTS p11_member ON p11_members(member,gid);
-CREATE TABLE IF NOT EXISTS p11_invites (
-    gid BLOB NOT NULL REFERENCES p11_groups(gid) ON DELETE CASCADE,
-    sender BLOB NOT NULL REFERENCES avatars(id), peer BLOB NOT NULL REFERENCES avatars(id),
-    stamp INTEGER NOT NULL, PRIMARY KEY(gid,peer), CHECK(sender<>peer)
-);
-CREATE INDEX IF NOT EXISTS p11_invitee ON p11_invites(peer,gid);
-CREATE TABLE IF NOT EXISTS p11_messages (
-    gid BLOB NOT NULL REFERENCES p11_groups(gid) ON DELETE CASCADE,
-    seq INTEGER NOT NULL, sender BLOB NOT NULL REFERENCES avatars(id),
-    body TEXT NOT NULL, stamp INTEGER NOT NULL, request_key TEXT,
-    PRIMARY KEY(gid,seq), UNIQUE(gid,sender,request_key)
-);
-"""
+SCHEMA = (PROJECT_ROOT / 'migrations' / '009_p11_contacts.sql').read_text()
 
 # chat_consts.GROUP_INVITE_DURATION. Follow limits come from special_follow[1].
 INVITE_AGE = 604800
@@ -94,20 +48,20 @@ def _blocked(db, a, b):
 
 def _members(db, gid):
     return {row[0] for row in db.execute(
-        'SELECT member FROM p11_members WHERE gid=?', (gid,))}
+        'SELECT member FROM p11_chat_members WHERE gid=?', (gid,))}
 
 
 def group_info(db, gid, codec, pid, online):
     row = db.execute('''SELECT g.owner,g.name,g.created,g.seq,a.server_id,m.read_seq
         FROM p11_groups g JOIN avatars a ON a.id=g.owner
-        JOIN p11_members m ON g.gid=m.gid AND member=? WHERE g.gid=? AND a.remove_ts=0''',
+        JOIN p11_chat_members m ON g.gid=m.gid AND member=? WHERE g.gid=? AND a.remove_ts=0''',
                      (pid, gid)).fetchone()
     if not row:
         return None
     owner, name, created, seq, host, read = row
     members = {codec.wire(k): dict(online=int(k in online), hostnum=host, enter_ts=ts,
                                    role=0, extra={'alias': alias} if alias else {})
-               for k, ts, alias in db.execute('''SELECT member,entered,alias FROM p11_members
+               for k, ts, alias in db.execute('''SELECT member,entered,alias FROM p11_chat_members
                    JOIN avatars ON member=id WHERE gid=? AND remove_ts=0''', (gid,))}
     return dict(owner_id=codec.wire(owner), name=name, members=members, last_read_msg_seq=read,
                 total_msg_seq=seq, create_ts=created, hostnum=host, tag=0)
@@ -143,7 +97,7 @@ def snapshot(db, pid, codec, now, online=(), clear=False):
     pinned = {wire(peer): dict(hostnum=host, ts=ts) for peer, ts in db.execute(
         'SELECT peer,stamp FROM p11_pinned WHERE owner=?', (pid,)) if peer in friends}
     groups = {}
-    for gid, in db.execute('SELECT gid FROM p11_members WHERE member=?', (pid,)):
+    for gid, in db.execute('SELECT gid FROM p11_chat_members WHERE member=?', (pid,)):
         info = group_info(db, gid, codec, pid, online)
         if info is not None:
             groups[gid] = info
@@ -274,7 +228,7 @@ def follow(db, owner, peer, host, codec, event, value, now, config):
 def group_cost(db, pid, name, config):
     if _one(db, 'SELECT 1 FROM p11_groups WHERE owner=? AND name=?', pid, name):
         raise Denied(116403)
-    if _one(db, 'SELECT count(*) FROM p11_members WHERE member=?', pid) >= config['group_chat_group_limit']:
+    if _one(db, 'SELECT count(*) FROM p11_chat_members WHERE member=?', pid) >= config['group_chat_group_limit']:
         raise Denied(116394)
     num = _one(db, 'SELECT count(*) FROM p11_groups WHERE owner=?', pid)
     if num >= config['group_chat_is_leader_limit']:
@@ -290,7 +244,7 @@ def create(db, pid, gid, name, config, cost, now):
         raise Denied(116405)
     db.execute('INSERT INTO p11_groups(gid,owner,name,created) VALUES (?,?,?,?)',
                (gid, pid, name, now))
-    db.execute('INSERT INTO p11_members VALUES(?,?,?,0,0,?)', (gid, pid, now, ''))
+    db.execute('INSERT INTO p11_chat_members VALUES(?,?,?,0,0,?)', (gid, pid, now, ''))
 
 
 def _accept(db, row, pid, wire, codec, config, yes, now):
@@ -309,10 +263,10 @@ def _accept(db, row, pid, wire, codec, config, yes, now):
             raise Denied(116407)
         if len(members) >= config['group_chat_member_limit']:
             raise Denied(116395)
-        if _one(db, 'SELECT count(*) FROM p11_members WHERE member=?', pid) >= config['group_chat_group_limit']:
+        if _one(db, 'SELECT count(*) FROM p11_chat_members WHERE member=?', pid) >= config['group_chat_group_limit']:
             raise Denied(116394)
         # SERVER_DRAFT_POLICY: no access to messages predating this invitation.
-        db.execute('INSERT INTO p11_members VALUES(?,?,?,?,?,?)',
+        db.execute('INSERT INTO p11_chat_members VALUES(?,?,?,?,?,?)',
                    (gid, pid, now, row['seq'], row['seq'], ''))
         out.refresh.update(members)
         out.group(pid, 14, wire)
@@ -361,7 +315,7 @@ def group(db, pid, gid, event, value, host, codec, config, now, online):
             raise Denied(116404)
         if who not in members:
             raise Denied(116397)
-        db.execute('DELETE FROM p11_members WHERE gid=? AND member=?', (gid, who))
+        db.execute('DELETE FROM p11_chat_members WHERE gid=? AND member=?', (gid, who))
         out.refresh.update(r[0] for r in db.execute(
             'SELECT peer FROM p11_invites WHERE gid=? AND sender=?', (gid, who)))
         db.execute('DELETE FROM p11_invites WHERE gid=? AND sender=?', (gid, who))
@@ -388,12 +342,12 @@ def group(db, pid, gid, event, value, host, codec, config, now, online):
         for peer in members:
             out.group(peer, event, wire, name=value)
     elif event == 28:
-        db.execute('UPDATE p11_members SET alias=? WHERE gid=? AND member=?', (value, gid, pid))
+        db.execute('UPDATE p11_chat_members SET alias=? WHERE gid=? AND member=?', (value, gid, pid))
         for peer in members:
             out.group(peer, event, wire, member_id=codec.wire(pid))
     elif event == 22:
         out.refresh = {pid}
-        db.execute('UPDATE p11_members SET read_seq=? WHERE gid=? AND member=?', (row['seq'], gid, pid))
+        db.execute('UPDATE p11_chat_members SET read_seq=? WHERE gid=? AND member=?', (row['seq'], gid, pid))
         out.group(pid, event, wire)
     elif event == 29:
         out.refresh.update(r[0] for r in db.execute('SELECT peer FROM p11_invites WHERE gid=?', (gid,)))
@@ -423,12 +377,12 @@ def post(db, pid, gid, text, key, stamp, interval):
         raise Denied(116056)
     seq = _one(db, 'UPDATE p11_groups SET seq=seq+1 WHERE gid=? RETURNING seq', gid)
     db.execute('INSERT INTO p11_messages VALUES (?,?,?,?,?,?)', (gid, seq, pid, text, stamp, key))
-    db.execute('UPDATE p11_members SET read_seq=? WHERE gid=? AND member=?', (seq, gid, pid))
+    db.execute('UPDATE p11_chat_members SET read_seq=? WHERE gid=? AND member=?', (seq, gid, pid))
     return seq, members
 
 
 def history(db, pid, gid, page, page_size):
-    start = _one(db, 'SELECT since_seq FROM p11_members WHERE gid=? AND member=?', gid, pid)
+    start = _one(db, 'SELECT since_seq FROM p11_chat_members WHERE gid=? AND member=?', gid, pid)
     if start is None:
         raise Denied(116398)
     rows = db.execute('''SELECT m.sender,m.body,m.stamp,m.seq,a.nickname,a.school,a.body_type,a.level

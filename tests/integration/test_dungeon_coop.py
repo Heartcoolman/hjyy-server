@@ -8,7 +8,7 @@ from unittest import mock
 from generated import common_pb2 as pb
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import dungeon as dmod, mail
+from hjyy.services import dungeon as dmod, mail, piaomiaolu
 from hjyy.services.combat import Combat
 from hjyy.services.equipment import BAG as EQUIP_BAG
 from hjyy.storage import emails as email_store
@@ -37,11 +37,13 @@ class Peer:
     def __init__(self, raw, properties):
         self.raw = raw
         self.props = dict(properties)
+        self.nearby = {}
         self.inbox = []
         self.teleports = []
         self.transforms = []
         self.mob_creates = []
         self._closed = False
+        self._read_error = None
         self._task = asyncio.create_task(self._reader())
 
     async def _reader(self):
@@ -57,8 +59,10 @@ class Peer:
                 except (TimeoutError, asyncio.TimeoutError):
                     continue
                 self._handle(method, msg)
-        except (asyncio.CancelledError, EOFError, ConnectionError, Exception):
+        except asyncio.CancelledError:
             pass
+        except Exception as exc:
+            self._read_error = exc
 
     def _handle(self, method, msg):
         if method in (11, 13):
@@ -72,15 +76,15 @@ class Peer:
             elif name == 'on_transform_updated':
                 self.transforms.append((tuple(args[0]), float(args[1])))
                 self.raw.xyz, self.raw.yaw = tuple(args[0]), float(args[1])
-        elif method == 10:
-            delta = apply_area_updates(self.props, msg.props)
-            for root, value in delta.items():
-                if isinstance(value, dict) and isinstance(self.props.get(root), dict):
-                    merged = dict(self.props[root])
-                    merged.update(value)
-                    self.props[root] = merged
-                else:
-                    self.props[root] = value
+        elif method == 9:
+            for guid in (*msg.leave, *msg.remove):
+                self.nearby.pop(guid, None)
+        elif method == 10 and msg.guid == self.raw.entity.guid:
+            apply_area_updates(self.props, msg.props)
+        elif method == 10 and msg.guid in self.nearby:
+            apply_area_updates(self.nearby[msg.guid], msg.props)
+        elif method == 12 and msg.name == b'Avatar':
+            self.nearby[msg.guid] = read_area_fields(msg.props.props)
         elif method == 12 and msg.name == b'Monster':
             fields = read_area_fields(msg.props.props)
             self.mob_creates.append((msg.guid, fields))
@@ -100,6 +104,8 @@ class Peer:
         while loop.time() < deadline:
             if predicate():
                 return True
+            if self._read_error is not None:
+                raise AssertionError(f'Reader stopped while waiting for {desc}') from self._read_error
             await asyncio.sleep(0.02)
         if predicate():
             return True
@@ -348,10 +354,9 @@ class DungeonCoop(OfflineTest):
         self.assertEqual(msg[:2], [2040, 10405])
 
         # level_cap=59 blocks 2050 (minimum 60) with 10405, allows 2040/2041.
-        cap = self.world.app.config.level_cap
         try:
-            self.world.app.config = cfg_cap
-            # Put low_peer in a fresh 1-person team at level 60.
+            # Reach 60 before tightening the seal. A sealed realm cannot grant
+            # another level, and must still handle an existing Lv60 character.
             async with lp.lock:
                 def to60(state):
                     state['base']['level'] = 60
@@ -359,7 +364,8 @@ class DungeonCoop(OfflineTest):
                     return b'lv60'
                 await self.world.change_locked(lp, 'to60_cap', to60)
             await low_peer.drain(0.2)
-            lp.actor.body.level = 60
+            self.assertEqual(lp.actor.body.level, 60)
+            self.world.app.config = cfg_cap
             await low_peer.call('apply_enter_space', 2050, b'', {})
             msg = await low_peer.wait_rpc('rpc_enter_space_back')
             self.assertEqual(msg[:2], [2050, 10405])
@@ -445,7 +451,7 @@ class DungeonCoop(OfflineTest):
         for peer in (leader, member):
             await peer.wait_rpc('on_teleport_in')
             await peer.confirm_arrival()
-        await leader.call('apply_exit_from_team_dungeon')
+        await leader.call('apply_quit_space')
         await leader.wait_rpc('on_teleport_in')
         await leader.confirm_arrival()
         await member.call('rpc_fuben_vote_result', old, 'a')
@@ -474,7 +480,7 @@ class DungeonCoop(OfflineTest):
         await leader.call('apply_enter_space', 2041, b'', {})
         await leader.wait_rpc('on_teleport_in')
         await leader.confirm_arrival()
-        await leader.call('apply_exit_from_team_dungeon')
+        await leader.call('apply_quit_space')
         await leader.wait_rpc('on_teleport_in')
         await leader.confirm_arrival()
         await leader.call('apply_enter_space', 2040, b'', {})
@@ -489,7 +495,7 @@ class DungeonCoop(OfflineTest):
         self.assertTrue(inst.boss_in_combat)
         await leader.call('apply_enter_space', 2040, b'', {})
         self.assertEqual((await leader.wait_rpc('rpc_enter_space_back'))[:2], [2040, 10413])
-        await leader.call('apply_exit_from_team_dungeon')
+        await leader.call('apply_quit_space')
         await leader.wait_rpc('on_teleport_in')
         await leader.confirm_arrival()
         for name, args in [('apply_enter_space', (2040, b'', {})),
@@ -674,7 +680,7 @@ class DungeonCoop(OfflineTest):
         self.assertCountEqual([row['idempotency_key'] for row in rows if row['source'] == 'dungeon'],
                               [prefix + tag for tag in ('drop_18017', 'team_18017_0', 'team_18017_1')])
 
-    async def test_boss_rewards_daily_limit_first_clear_mail_and_full_bag_fallback(self):
+    async def test_boss_rewards_weekly_limit_first_clear_mail_and_full_bag_fallback(self):
         (leader, lp, _), _ = await self.make_team(0, [])
         # make_team with no members creates 1-person team via team_create.
         await leader.call('apply_enter_space', 2040, b'', {})
@@ -683,16 +689,15 @@ class DungeonCoop(OfflineTest):
         inst = self.mgr.instance_for_player(lp)
 
         # Full-bag fallback for personal reward on Boss 1:
-        # Kill Boss 1 with a patched _grant_with_mail? Better: fill equip bag AND patch draw to equipment item.
         # Real bag full: fill equipment bag to capacity, verify direct equip grant fails and falls back to mail.
         await self._fill_equip_bag(lp)
         self.assertEqual(self._equip_bag_free(lp), 0)
         before_full = lp.actor.properties._state['drop_ascrip_data']['num_map'].get(18017, 0)
-        with mock.patch('hjyy.services.mail.mail_service.send_mail', wraps=mail.mail_service.send_mail) as send_spy:
+        with mock.patch.object(piaomiaolu, 'post_mail', wraps=piaomiaolu.post_mail) as send_spy:
             ok = await self.mgr._grant_with_mail(
                 lp, inst, 18017, {'stuffs': [[101170, 1]]}, increment=True, tag='drop_18017')
             self.assertFalse(ok)
-            self.assertTrue(send_spy.called)
+            send_spy.assert_called_once()
         self.assertEqual(lp.actor.properties._state['drop_ascrip_data']['num_map'].get(18017, 0), before_full + 1)
         char_hex = lp.session.char.id.hex()
         rows_full = await self.server.db._run(
@@ -707,11 +712,12 @@ class DungeonCoop(OfflineTest):
         self.assertEqual(lp.actor.properties._state['drop_ascrip_data']['num_map'].get(18017, 0), before_num + 1)
         self.assertGreaterEqual(self._count_item(lp, 302003), 14)
 
-        # Kill Boss 2 -> clear: one_time_bonus 3003 item 505100 granted once, finished_inst_no[2040]=1,
+        # Kill Boss 2 -> clear: one_time_bonus 3003 item 505100 granted once, finished_inst_no[2040] stores the clear time,
         # clear mail persisted in DB and rpc_instance_get_email_reward pushed.
         await self._force_kill_boss(inst, 22007)
         await leader.wait_rpc('rpc_instance_get_email_reward', lambda a: a[0] == 2040, timeout=3.0)
-        self.assertEqual(lp.actor.properties._state['instance_data']['finished_inst_no'].get(2040), 1)
+        self.assertEqual(lp.actor.properties._state['instance_data']['finished_inst_no'].get(2040), inst.clear_time)
+        self.assertGreater(inst.clear_time, 1)
         self.assertGreaterEqual(self._count_item(lp, 505100), 1)
         char_hex = lp.session.char.id.hex()
         mail_db_rows = await self.server.db._run(
@@ -731,7 +737,7 @@ class DungeonCoop(OfflineTest):
         # Wait for this client's actual teleport before acknowledging the new
         # position. The server changes spaceno before the client sees the move.
         tp_before = len(leader.teleports)
-        await leader.call('apply_exit_from_team_dungeon')
+        await leader.call('apply_quit_space')
         await leader.wait_for(lambda: len(leader.teleports) > tp_before and leader.teleports[-1][0] != 2040,
                               desc='exit 2040')
         await leader.confirm_arrival()
@@ -798,7 +804,9 @@ class DungeonCoop(OfflineTest):
         self.assertFalse(inst.boss_in_combat)
         self.assertEqual(boss.body.attrs['HP'], boss.body.attrs['HP_MAX'])
         self.assertEqual(boss.body.hate, {})
-        self.assertEqual(lp.actor.body.position, inst.entrance)
+        point = self.world.tw.get('spaces.s2040.navipoint', 52)['position']
+        self.assertEqual(tuple(lp.actor.body.position), tuple(point))
+        self.assertEqual(tuple(mp.actor.body.position), tuple(point))
         self.assertEqual(lp.actor.properties._state['instance_data']['deaths'], deaths_before[lp.actor.guid] + 1)
         self.assertEqual(mp.actor.properties._state['instance_data']['deaths'], deaths_before[mp.actor.guid] + 1)
 

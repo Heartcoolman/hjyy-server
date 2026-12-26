@@ -162,13 +162,15 @@ class Statistics:
 
     async def tick_locked(self, player):
         pid = _pid(player)
-        if (pid not in self.sheets and pid not in self.cleared and not self.pending.get(pid)
-                and pid not in self.book.by_member):
-            return
+        team = self.book.by_member.get(pid)
+        if pid not in self.sheets and pid not in self.cleared and not self.pending.get(pid):
+            # Joining an idle team is not a damage event. Leave default empty
+            # counters alone unless the roster has a visibility override.
+            if not team or not any(self.shared.get(k) for k in team.profiles):
+                return
         sheet = self._sheet(pid)
         settings = _props(player)
         self._flush_deltas(pid, settings)
-        team = self.book.by_member.get(pid)
         visibility = tuple((k, self.shared.get(k, 0)) for k in team.profiles) if team else ()
         version = self.revisions[pid], visibility
         if self.stamps.get(pid) == version:

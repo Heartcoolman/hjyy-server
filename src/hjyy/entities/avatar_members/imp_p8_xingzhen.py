@@ -43,7 +43,7 @@ import secrets
 import time
 from uuid import uuid4
 
-from hjyy.services import p8_renwuzhi as rw, p8_ziwei as ziwei
+from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.p8_xingzhen import (
@@ -146,13 +146,22 @@ def _receive_theme(args, state, ctx, rng):
                                               ctx['now'], rng)
 
 
+def _card_id(args, index=0):
+    # prop_codec decodes dictionary keys only. The two positional IDs in
+    # inherit must match the same text keys used by the stored plans.
+    key = _arg(args, index)
+    if isinstance(key, bytes) and len(key) == 16 and key.isascii():
+        return key.decode('ascii')
+    return key
+
+
 def _card_enhance(args, state, ctx, rng):
-    return rw.card_enhance(state, ctx['tw'], ctx['items'], _arg(args, 0),
+    return rw.card_enhance(state, ctx['tw'], ctx['items'], _card_id(args),
                            _arg(args, 1)), []
 
 
 def _card_rankup(args, state, ctx, rng):
-    return rw.card_rankup(state, ctx['tw'], ctx['items'], _arg(args, 0)), []
+    return rw.card_rankup(state, ctx['tw'], ctx['items'], _card_id(args)), []
 
 
 def _card_resolve(args, state, ctx, rng):
@@ -160,16 +169,16 @@ def _card_resolve(args, state, ctx, rng):
 
 
 def _card_inherit(args, state, ctx, rng):
-    return rw.card_inherit(state, ctx['tw'], _arg(args, 0), _arg(args, 1)), []
+    return rw.card_inherit(state, ctx['tw'], _card_id(args), _card_id(args, 1)), []
 
 
 def _card_refine(args, state, ctx, rng):
-    return rw.card_refine(state, ctx['tw'], ctx['items'], _arg(args, 0),
+    return rw.card_refine(state, ctx['tw'], ctx['items'], _card_id(args),
                           _arg(args, 1), _arg(args, 2), rng), []
 
 
 def _card_refine_confirm(args, state, ctx, rng):
-    return rw.card_refine_confirm(state, ctx['tw'], _arg(args, 0), _arg(args, 1)), []
+    return rw.card_refine_confirm(state, ctx['tw'], _card_id(args), _arg(args, 1)), []
 
 
 def _card_plan_save(args, state, ctx, rng):
@@ -243,6 +252,15 @@ def _draw_fallback(name):
     return {'event': _DRAW_EVENT_BY_NAME[name], 'e_c': rw.ERR_UNKNOWN, 'data': {}}
 
 
+# renwuzhi_card_peiyang_tab:367–395,500. Keep the full TW numeric helpers
+# available to offline diagnostics. A pre-existing high-level save cannot open
+# a late-game operation through a preview or an old pending confirmation.
+_OPENINGS = {
+    'rpc_renwuzhi_card_rankup': 138, 'rpc_renwuzhi_card_enhance': 139,
+    'rpc_renwuzhi_card_inherit': 140, 'rpc_renwuzhi_card_refine': 137,
+    'rpc_renwuzhi_card_refine_confirm': 137,
+}
+
 _SPECS = {
     'rpc_ziwei_doushu_upgrade': _Spec(_ziwei_upgrade, _ZIWEI_ROOTS, 'ziwei', 1,
                                       _ziwei_fallback),
@@ -270,18 +288,18 @@ _SPECS = {
         _Spec(_receive_extra, _DRAW_ROOTS, 'draw', 1, _draw_fallback),
     'rpc_renwuzhi_draw_receive_theme_collection_reward':
         _Spec(_receive_theme, _DRAW_ROOTS, 'draw', 2, _draw_fallback),
-    'rpc_renwuzhi_card_enhance': _Spec(_card_enhance, (CARDS_ROOT, NORMAL_BAG),
+    'rpc_renwuzhi_card_enhance': _Spec(_card_enhance, (CARDS_ROOT, NORMAL_BAG, 'base'),
                                        'card', 2, lambda name: rw.ERR_UNKNOWN),
-    'rpc_renwuzhi_card_rankup': _Spec(_card_rankup, (CARDS_ROOT, NORMAL_BAG),
+    'rpc_renwuzhi_card_rankup': _Spec(_card_rankup, (CARDS_ROOT, NORMAL_BAG, 'base'),
                                       'card', 1, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_card_resolve': _Spec(_card_resolve, (CARDS_ROOT, NORMAL_BAG),
                                        'card', 1, lambda name: rw.ERR_UNKNOWN),
-    'rpc_renwuzhi_card_inherit': _Spec(_card_inherit, (CARDS_ROOT,),
+    'rpc_renwuzhi_card_inherit': _Spec(_card_inherit, (CARDS_ROOT, 'base'),
                                        'card', 2, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_card_refine': _Spec(_card_refine,
                                       (CARDS_ROOT, NORMAL_BAG, 'base'), 'card', 3,
                                       lambda name: rw.ERR_UNKNOWN),
-    'rpc_renwuzhi_card_refine_confirm': _Spec(_card_refine_confirm, (CARDS_ROOT,),
+    'rpc_renwuzhi_card_refine_confirm': _Spec(_card_refine_confirm, (CARDS_ROOT, 'base'),
                                               'card', 2, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_card_plan_save': _Spec(_card_plan_save, (CARDS_ROOT,),
                                          'card', 3, lambda name: rw.ERR_UNKNOWN),
@@ -369,6 +387,14 @@ async def request(session, name, args):
         trial = {root: copy.deepcopy(value) for root, value in before.items()
                  if value is not None}
         now = int(time.time())
+        if rule := _OPENINGS.get(name):
+            base = trial.get('base', {})
+            cap = level_cap.realm_cap(world.tw, getattr(world.app, 'config', None), now)
+            if (base.get('rebirth_level') or base.get('level', 0) > level_cap.HARD_CAP
+                    or world.tw.get('gameplay_opening_rule', rule)['level'] > cap):
+                async with movement_delivery(session):
+                    await _send_replies(session, spec, name, rw.ERR_CARD_LEVEL[rule], [])
+                return
         seed = secrets.randbits(64)
         ctx = {'tw': world.tw, 'items': world.normal_items, 'now': now,
                'festival_coins': _has_festival_coins(props)}

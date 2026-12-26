@@ -46,12 +46,18 @@ INDEX = {
     'time_sync': 960865105,
 }
 
-# Fixed TW 63.1.1.79 catalog indices for runtime reward/new-equipment notices.
+# Fixed TW 63.1.1.79 catalog indices for unsolicited owner notices.
 REWARD_RECIEVE = 65319839
 STUFF_GOT_NEW = 256547594
 NOTICE_METHODS = {
     REWARD_RECIEVE: b'rpc_reward_recieve',
     STUFF_GOT_NEW: b'rpc_stuff_got_new',
+    13524501: b'area_tip_enter_area',
+    1541137174: b'area_tip_leave_area',
+    830416361: b'safe_area_rpc_enter_safe_area',
+    1671590337: b'safe_area_rpc_leave_safe_area',
+    1217022600: b'safe_area_rpc_enter_safe_area_peripheral',
+    1091091203: b'safe_area_rpc_leave_safe_area_peripheral',
 }
 
 
@@ -109,7 +115,12 @@ def read_prop(item):
         for child in item.dict.item:
             key = _read_scalar(child.name)
             if isinstance(key, bytes):
-                key = key.decode()
+                # Some RPC maps (mentor posters, team statistics) use raw
+                # ObjectIds as keys, as in the area snapshot decoder below.
+                try:
+                    key = key.decode()
+                except UnicodeDecodeError:
+                    pass
             require(key is not None and key not in data, 'missing/duplicate dictionary key')
             data[key] = read_prop(child)
         return data
@@ -180,7 +191,7 @@ def apply_area_updates(properties, items):
         roots.add(path[0] if path else name)
         target = draft
         for part in path:
-            require(part in target and type(target[part]) is dict, 'missing property parent')
+            require(part in target and type(target[part]) is dict, f'missing property parent {path!r}')
             target = target[part]
         if item.oper == 4:
             require(name in target and not item.HasField('value') and not item.HasField('dict'),

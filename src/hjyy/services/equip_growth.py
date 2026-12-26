@@ -10,6 +10,7 @@ from copy import deepcopy
 from random import randint
 
 from hjyy.sync.equipment import ATTRS, BAG, WORN
+from hjyy.sync.p9_equip_deep import EQUIPS_DATA_CHILDREN
 from hjyy.sync.live import FieldError
 from . import equipment, equip_refine as refine, equip_upgrade as _enhance
 from .tables import positive
@@ -57,7 +58,7 @@ def _key_of(raw):
 
 def _locate(state, raw_id):
     key = _key_of(raw_id)
-    if key is None:
+    if key is None or key in EQUIPS_DATA_CHILDREN:
         return None
     for container_name in (WORN, BAG):
         container = state.get(container_name)

@@ -64,7 +64,10 @@ class _Container(Rule):
                 if 'ts_sale_lock' in item:
                     result[key]['ts_sale_lock'] = item.pop('ts_sale_lock')
                 count += 1
-            result['count'] = count
+            # TempBag:44 declares count. BankStuffs:97 only has capacity
+            # and is_unlocked alongside the item entries.
+            if 'count' in self.children:
+                result['count'] = count
         return result
 
 
@@ -74,7 +77,9 @@ class _Formation(Rule):
         if view is View.OWNER:
             items = {key: artifact.project_item(key, item, in_bag=True)
                      for key, item in artifact.entries(result)}
-            result.update(items, count=len(items))
+            # StuffsBagBase:490 declares capacity only. ZhenFaStuffs:932
+            # supplies VALUE_TYPE and has no additional count property.
+            result.update(items)
         return result
 
 

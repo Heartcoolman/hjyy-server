@@ -71,8 +71,6 @@ INT64_MAX = (1 << 63) - 1
 # send_mail_detail, so each loaded inbox is re-read for new rows on this interval.
 INBOX_WATCH_SECONDS = 5.0
 
-_ITEM_CACHE = {}
-
 
 class MailError(ValueError):
     """Invalid mail input or reward template; never writes anything."""
@@ -164,14 +162,9 @@ def _merge_pairs(raw, label, *, allowed_keys=None):
 
 
 def _bags(tw):
-    cached = _ITEM_CACHE.get(id(tw))
-    if cached is not None and cached[0] is tw:
-        return cached[1]
-    normal, diamond, task = NormalItems.load(tw), DiamondItems.load(tw), TaskItems.load(tw)
-    if len(_ITEM_CACHE) > 8:
-        _ITEM_CACHE.clear()
-    _ITEM_CACHE[id(tw)] = (tw, (normal, diamond, task))
-    return normal, diamond, task
+    from .tw_data import generation_index
+    return generation_index(tw, 'mail.bags', None,
+                   lambda: (NormalItems.load(tw), DiamondItems.load(tw), TaskItems.load(tw)))
 
 
 def split_item(tw, number):
@@ -297,6 +290,9 @@ def serialize_email(row, character_id=None):
     source = row['source'] if 'source' in row.keys() else None
     if source == 'diamond_new_prop_unlock' and int(row['etype']) == SYS_EMAIL:
         info['sysid'] = int(row['template_no'])
+    elif source in ('npc_favor', 'guild_force', 'p11_arena_season'):
+        # email_service.get_email_dict:697 and npc_collection_mail.update:91.
+        info['npc_email_num'] = int(row['template_no'])
     wire_reward = reward_to_wire(reward)
     if wire_reward:
         info['is_re'] = claimed
@@ -580,7 +576,7 @@ def apply_reward(world, state, reward):
     """Grant every token, experience and item together, or leave state untouched."""
     from hjyy.sync.p10_shenbing import BAG, DIAMONDS
     tw = world.tw
-    cap = getattr(getattr(getattr(world, 'app', None), 'config', None), 'level_cap', None)
+    cap = level_cap.realm_cap(tw, getattr(getattr(world, 'app', None), 'config', None))
     tmp = copy.deepcopy(state)
     base = tmp['base']
     exp = _integer(reward.get('exp', 0), 'exp')

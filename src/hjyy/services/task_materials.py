@@ -40,7 +40,11 @@ def _list(row, name, level=None):
             slot, = matches
         else:
             require(len(numbers) == 1)
-        require(all(type(seq[slot]) is tuple and len(seq[slot]) == 1
+        # 35015 is the only Lv1–129 school-change task with two packages.
+        # SERVER_DRAFT_POLICY: choose the first TW package deterministically.
+        # The projected requirement, hand-in and reconnect use the same item.
+        size = 2 if row['no'] == 35015 else 1
+        require(all(type(seq[slot]) is tuple and len(seq[slot]) == size
                     and type(seq[slot][0]) is tuple for seq in (numbers, amounts)))
         numbers, amounts = numbers[slot][0], amounts[slot][0]
     require(numbers and len(numbers) == len(amounts) and all(map(positive, numbers + amounts))

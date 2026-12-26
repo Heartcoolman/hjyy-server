@@ -5,6 +5,7 @@ from random import randint
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.equipment import ATTRS, BAG, WORN
+from hjyy.sync.p9_equip_deep import EQUIPS_DATA_CHILDREN, iter_items
 from hjyy.sync.live import FieldError
 from . import equip_gems, equip_refine, equip_upgrade
 from .tables import positive
@@ -102,9 +103,7 @@ def validate(state, tw):
              and not bag.keys() & worn.keys(), 'invalid_equipment_bag')
     for container in (bag, worn):
         slots = set()
-        for key, item in container.items():
-            if key == 'capacity':
-                continue
+        for key, item in iter_items(container):
             row = _template(tw, item.get('No'))
             _require('BASE_ATTR' in item, 'missing_attributes')
             expected = _entry(row, item['BASE_ATTR'])
@@ -117,8 +116,9 @@ def validate(state, tw):
             expected.update(equip_refine.saved_fields(item, tw, row))
             expected.update(equip_gems.saved_fields(item, tw, row, state))
             # Lazy: equip_rebuild imports equipment for its shared attribute helpers.
-            from . import equip_rebuild
+            from . import equip_rebuild, p9_equip_deep
             expected.update(equip_rebuild.saved_fields(item, tw, row))
+            expected.update(p9_equip_deep.saved_fields(item, tw, row))
             # Equip.set_bind:185 leaves bind_type==1 gear unbound until a bound
             # source/material marks it; set_bind never unbinds a bound item.
             _require(type(item.get('bind')) is int and item['bind'] in (0, 1), 'invalid_bind')
@@ -145,14 +145,14 @@ def validate(state, tw):
 def move(state, tw, key, *, remove):
     bag, worn = state[BAG], state[WORN]
     if remove:
-        _require(key in worn, 'not_worn')
+        _require(key in worn and key not in EQUIPS_DATA_CHILDREN, 'not_worn')
         index = _free(bag)
         bag[key] = dict(worn.pop(key), index=index)
         return
     _require(key in bag and key != 'capacity', 'not_owned')
     row = _template(tw, bag[key]['No'])
     _eligible(state['base'], row)
-    previous = next((k for k, item in worn.items()
+    previous = next((k for k, item in iter_items(worn)
                      if tw.get('equips', item['No'])['subtype'] == row['subtype']), None)
     worn[key] = bag.pop(key)
     index = worn[key].pop('index')
@@ -170,7 +170,7 @@ def bonuses(state, tw=None):
     stage_rows = tw.rows.get('equip_stage', {}) if tw is not None else {}
     equip_rows = tw.rows.get('equips', {}) if tw is not None else {}
     suit_totals = {}
-    for item in state[WORN].values():
+    for _, item in iter_items(state[WORN]):
         if item['durability'] > 0:
             row = equip_rows.get(item['No']) or {}
             stage = item.get('stage', 1)

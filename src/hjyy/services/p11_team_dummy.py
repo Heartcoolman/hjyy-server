@@ -104,10 +104,12 @@ class Dummies:
             del self.rooms[pid]
 
     def _permitted(self, player, row):
+        from .visits import occupied
         from .p11_team import ordinary
         body = player.actor.body
         tw = self.world.tw
-        if (not ordinary(self.world, player) or body.spaceno != row['scene']
+        if (not ordinary(self.world, player) or occupied(self.world, player)
+                or body.spaceno != row['scene']
                 or row['school'] not in (0, _school(player)) or player.combat.dead
                 or player.combat.in_battle or _pid(player) in self.manager.spar.battles
                 or _pid(player) in self.manager.book.by_member or _pid(player) in self.rooms):

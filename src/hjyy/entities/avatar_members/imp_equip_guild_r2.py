@@ -13,7 +13,7 @@ C2S / S2C from the 63.1.1.79 client:
 import random
 from uuid import uuid4
 
-from hjyy.services import equip_growth, equip_rebuild, guild
+from hjyy.services import equip_growth, equip_rebuild, guild, p9_equip_deep
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.schema import View
 from .registry import Method
@@ -55,7 +55,6 @@ async def operate_equip(session, name, args):
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:
             return
         draft = player.actor.properties.snapshot(View.STORE)
-        # school is not persisted in the STORE view. Eligibility checks need it.
         draft['base']['school'] = session.char.school
         if name == 'equip_rebuild':
             err = equip_rebuild.preview(draft, world.tw, *args,
@@ -63,7 +62,7 @@ async def operate_equip(session, name, args):
         elif name == 'equip_rebuild_confirm':
             err = equip_rebuild.confirm(draft, world.tw, *args)
         else:
-            err = equip_rebuild.chuanshi(draft, world.tw, *args)
+            err = p9_equip_deep.chuanshi(draft, world.tw, *args)
         receipt = None
         if not err:
             def save(state):

@@ -1,5 +1,6 @@
 """TW avatar/__init__.Properties:406 marks both equipment collections owner-only."""
 from .avatar import KEEP, PRIVATE
+from . import p9_equip_deep
 from .schema import Rule
 
 BAG, WORN = 'equip_stuffs_data', 'equips_data'
@@ -18,6 +19,7 @@ _FLAGS = PRIVATE | KEEP
 _REFINE = Rule(dict, _FLAGS, keys=(int,), item=Rule(list, _FLAGS, item=Rule(int, _FLAGS)))
 # avatar/equips.Equip:40, avatar/stuffs.EquipStuff:424, avatar/stuff_base:14.
 _ITEM = Rule(dict, _FLAGS, children={
+    **p9_equip_deep.EQUIP_ITEM_CHILDREN,
     **{key: Rule(int, _FLAGS) for key in ('No', 'index', 'bind', 'durability', 'durability_max',
                                          'base_attr_initialized', 'power', 'enhance_level', 'stage',
                                          'limit_refine_count', 'limit_refine_last_ts')},
@@ -39,7 +41,8 @@ _ITEM = Rule(dict, _FLAGS, children={
 
 def roots(instance):
     return {key: Rule(dict, _FLAGS, keys=(str,), string_key=instance, item=_ITEM,
-                      children={'capacity': Rule(int, _FLAGS)} if key == BAG else {})
+                      children=({'capacity': Rule(int, _FLAGS)} if key == BAG
+                                else p9_equip_deep.EQUIPS_DATA_CHILDREN))
             for key in (BAG, WORN)}
 
 
@@ -49,7 +52,12 @@ def project(result):
         if name not in result:
             continue
         raw = result[name]
-        items = {key: dict(entry, ID=key, wc=1) for key, entry in raw.items() if key != 'capacity'}
+        items = {key: dict(entry, ID=key, wc=1) for key, entry in p9_equip_deep.iter_items(raw)}
         if name == BAG:
             items.update(capacity=raw['capacity'], count=len(items))
+        else:
+            if 'fumo_slots' in raw:
+                items['fumo_slots'] = raw['fumo_slots']
+            if counts := p9_equip_deep.project_teji(raw):
+                items['equip_teji_num_map'] = counts
         result[name] = items

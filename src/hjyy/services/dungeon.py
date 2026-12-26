@@ -57,7 +57,7 @@ from uuid import uuid4
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError, default_instance_data
 from hjyy.sync.schema import View
-from . import battle_effects as buffs, day_play, mail, p10_fuben_shop
+from . import battle_effects as buffs, day_play, level_cap, mail, p10_fuben_shop
 from .team_contract import Event
 from .battle_math import monster_attrs
 from . import boss_ai
@@ -623,7 +623,7 @@ class DungeonManager:
         return f'team:{team.tid.hex()}' if team is not None else f'solo:{player.session.char.id.hex()}'
 
     def _level_cap(self):
-        return getattr(self.world.app.config, 'level_cap', None)
+        return level_cap.realm_cap(self.world.tw, self.world.app.config)
 
     def _level_error_for(self, target, spaceno):
         scene = self.world.tw.get('scene_info', spaceno)
@@ -643,6 +643,7 @@ class DungeonManager:
 
     def _validate_entry_locked(self, player, spaceno):
         """Caller holds `player.lock`. Returns (error_code, member_players)."""
+        from .visits import occupied
         if not self.supported(spaceno):
             return ERR_ENTER_SPACE_OF_INVALID_SPACENO, []
         current_inst = self.instance_for_player(player)
@@ -678,6 +679,8 @@ class DungeonManager:
                 return ERR_ENTER_SPACE_MAP_NOT_DOWNLOAD, []
             if target.combat.dead:
                 return ERR_ENTER_SPACE_OF_VOTE_FAIL, []
+            if occupied(self.world, target, self):
+                return ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN, []
             other = self.instance_for_player(target)
             if other is not None and not other.destroyed:
                 if other.spaceno == spaceno and other.team_id == team.tid and other.boss_in_combat:

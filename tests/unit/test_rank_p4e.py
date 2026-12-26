@@ -3,6 +3,7 @@
 Evidence is listed in hjyy.services.xiuwei_rank. server-only draft: no Android run.
 """
 import asyncio
+import json
 from dataclasses import replace
 import random
 import tempfile
@@ -22,7 +23,7 @@ from hjyy.storage.database import Database
 from hjyy.sync import xiuwei_rank as rank_sync
 from hjyy.sync.live import LIVE
 from hjyy.sync.schema import Rule, View
-from hjyy.sync.store import _dump
+from hjyy.sync.store import _dump, _unpack
 from hjyy.sync.tw_permissions import verify_permissions
 from tests.e2e.world_case import WorldCase
 from tests.simulator.client import CHARACTER
@@ -384,11 +385,15 @@ class Server(WorldCase):
                 await self.expect_closed(b)
             await self.wait_left(other_guid)
 
-            # School change of an offline character moves it between school boards.
-            # No local school-change transaction exists: the saved skill panel still
-            # belongs to school 3, so this edit is only an offline board check.
+            # P9 persists base.school in the checkpoint. The offline fixture
+            # must advance both copies for the school board to change.
             def move(db, entity):
                 with db:
+                    doc, = db.execute('SELECT document FROM sync_state WHERE entity=?', (entity,)).fetchone()
+                    saved = _unpack(json.loads(doc))
+                    self.assertEqual(saved['base']['school'], 3)
+                    saved['base']['school'] = 1
+                    db.execute('UPDATE sync_state SET document=? WHERE entity=?', (_dump(saved), entity))
                     db.execute('UPDATE avatars SET school=1 WHERE id=?', (entity,))
             await self.server.db.chat(move, CODEC.parse(other_pid))
             school1 = await self.board(a, 'wei_school1')

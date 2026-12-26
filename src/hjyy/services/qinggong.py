@@ -128,7 +128,11 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
         after_commit()
     if event is not None:
         name, code = event
-        player.actor.sync(sync_event(name), {'jump_state': code}, owner=False)
+        number = sync_event(name)
+        player.actor.sync(number, {'jump_state': code}, owner=False)
+        team = getattr(world, 'p11_team', None)
+        if team is not None:
+            team.jump(player, number, {'jump_state': code})
     await world.flush_owner(player)
     if refresh:
         await player.session.reply('rpc_client_jump_on_syn_info')

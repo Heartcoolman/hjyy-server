@@ -104,6 +104,8 @@ class Teams:
             return
         team = self.by_member.get(pid)
         snapshot = (team.snapshot(pid) if team else empty()) if refresh else None
+        if snapshot is not None and hasattr(self.world, 'p11_team'):
+            self.world.p11_team.project(pid, snapshot)
         connection.queue.append((snapshot, events))
 
     def broadcast(self, team, *events, exclude=None):
@@ -124,6 +126,8 @@ class Teams:
         current = self.connections.get(pid)
         if not current or current.player is not player:
             return
+        if hasattr(self.world, 'p11_team'):
+            self.world.p11_team.offline(player)
         del self.connections[pid]
         self.clear_requests(pid)
         if team := self.by_member.get(pid):
@@ -211,7 +215,15 @@ class Teams:
             return
         while link.queue and self.active(pid) is player:
             snapshot, events = link.queue.popleft()
-            if snapshot is not None and player.actor.properties.snapshot_root('team', View.OWNER) != snapshot:
+            if snapshot is not None:
+                current = player.actor.properties.snapshot_root('team', View.OWNER)
+                # The directory owns roster fields only. Merge independently
+                # confirmed activity state at delivery time, not enqueue time.
+                for key, value in current.get('task_data', {}).items():
+                    if key in ('xingshang_count_data', 'xingshang_price_data') or (
+                            key == 'trial_select_level' and current['team_id'] == snapshot['team_id']):
+                        snapshot['task_data'][key] = value
+            if snapshot is not None and current != snapshot:
                 def apply(state):
                     state['team'] = snapshot
                     return b'team'
@@ -239,6 +251,8 @@ class Teams:
         link = self.connections.get(pid)
         if not link or link.player is not player:
             return
+        if hasattr(self.world, 'p11_team'):
+            await self.world.p11_team.tick_locked(player)
         if team := self.by_member.get(pid):
             if team.leader == pid and (team.applications or self.invitations):
                 self.expire(self.clock())

@@ -48,7 +48,7 @@ class StoryTaskContext(unittest.TestCase):
 
     def test_debate_choices_share_the_cached_branch_walk(self):
         q = self.tw.get('tasks', 2733)['ques_argue_no']
-        with patch.object(story_engine, '_CACHE', {}), patch.object(
+        with patch.dict(self.tw._derived, {'debate': {}}), patch.object(
                 story_engine, '_walk_debate', wraps=story_engine._walk_debate) as walk:
             self.assertEqual(story_engine.valid_debate_branches(self.tw, q), {(2734,), (2735,)})
             for choice in (2734, 2735):

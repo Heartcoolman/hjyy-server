@@ -530,6 +530,10 @@ def _ready(world, player):
 
 
 async def _observe_locked(world, player, actor_no=None):
+    if actor_no is not None and not any(
+            idx in _catalog(world.tw)[0] for idx in world.tw.rows['adventure_trigger'].get(
+                f'chat_npc_{actor_no}', {}).get('adventure_list', ())):
+        return
     if not _ready(world, player):
         return
     props, body = player.actor.properties, player.actor.body
@@ -539,9 +543,6 @@ async def _observe_locked(world, player, actor_no=None):
         hit = next((r['news_no'] for r in _traps(world.tw, scene) if _inside(r, xyz)), None)
         if previous == hit:
             return
-    elif not any(idx in _catalog(world.tw)[0] for idx in world.tw.rows['adventure_trigger'].get(
-            f'chat_npc_{actor_no}', {}).get('adventure_list', ())):
-        return
     draft = props.snapshot(View.STORE)
     draft['base']['school'] = props.snapshot_root('base', View.OWNER)['school']
     response = observe(draft, world.tw, scene, xyz, int(time.time()), actor_no=actor_no)
@@ -693,7 +694,7 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
     try:
         story_view(draft, world.tw)
         result = progress(draft, world.tw, body.spaceno, body.position, name, tid, stuffs, *extra,
-                          cap=getattr(world.app.config, 'level_cap', None))
+                          cap=level_cap.realm_cap(world.tw, world.app.config))
         if not result:
             return await chapter._failure(player.session, name, tid, item['No'], chapter.STATE_ERROR)
         receipt = await world.change_locked(player, key, save)

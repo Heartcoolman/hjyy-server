@@ -24,6 +24,7 @@ server completion. There is no generic client credit endpoint.
 from copy import deepcopy
 
 from hjyy.sync.live import FieldError
+from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.welfare import GREEN_HAND, LOGIN, TREASURY, project_treasury
 from . import day_play
 from .tables import TableError
@@ -249,7 +250,7 @@ def _progress(data, cond):
         return skills.get(number, 0) if number else max(skills.values(), default=0)
     if 'equip_strengthen_num' in cond or 'equip_gem_num' in cond or 'quip_xl_num' in cond:
         equipment = [item for key in ('equips_data', 'equip_stuffs_data')
-                     for item in data.get(key, {}).values() if isinstance(item, dict)]
+                     for _, item in iter_items(data.get(key, {})) if isinstance(item, dict)]
         if 'equip_strengthen_num' in cond:
             _, level = cond['equip_strengthen_num']
             return sum(item.get('enhance_level', 0) >= level for item in equipment)

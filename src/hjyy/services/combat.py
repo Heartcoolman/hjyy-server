@@ -75,9 +75,10 @@ def mana_cost(growth, skill, attrs, effects):
 
 
 def monster_manager(world, player):
-    solo = getattr(world, 'piaomiaolu', None)
-    if solo is not None and solo.supported(player.actor.body.spaceno):
-        return solo
+    for manager in (getattr(world, 'piaomiaolu', None), getattr(world, 'p11_pve', None),
+                    getattr(getattr(world, 'p11_team', None), 'dummy', None)):
+        if manager is not None and manager.supported(player.actor.body.spaceno):
+            return manager
     return getattr(world, 'dungeons', None)
 
 
@@ -144,6 +145,10 @@ def _public_target(player, eid):
 def valid_party(player, actor, row):
     if actor is None:
         return False
+    from . import p11_battlefield, p11_spar
+    decision = p11_battlefield.valid_party(player, actor, row)
+    if decision is not None:
+        return decision
     party = row.get('target_party') or (0,)
     if actor.entity.kind == 'Monster':
         return 0 in party
@@ -157,6 +162,15 @@ def valid_party(player, actor, row):
             target = world.players.get(actor.guid)
             return (target is not None and target.actor is actor and 0 in party
                     and row.get('type') != 6 and lunjian_battle.can_damage(world, player, target))
+        if p11_spar.battle_for(world, player) is not None:
+            target = world.players.get(actor.guid)
+            return (target is not None and target.actor is actor and 0 in party
+                    and row.get('type') != 6 and p11_spar.can_damage(world, player, target))
+        if world is not None and 0 in party and row.get('type') != 6:
+            from . import p11_treasure_guild_war as wars
+            target = world.players.get(actor.guid)
+            if target and target.actor is actor and wars.war_pair(world, player, target):
+                return True
         return 1 in party or 3 in party or row.get('type') == 6
     return False
 
@@ -192,6 +206,7 @@ class Cast:
     expiry: float
     points: set = field(default_factory=set)
     yaw: float = 0.0
+    zongpai_no: int = -1
 
 
 async def finish(world, player, receipt=None):
@@ -268,6 +283,8 @@ class Combat:
             name = tw.get('monsters_show', info['killer']).get('name')
             if name:
                 info['killer_name'] = name
+        elif info and info.get('is_monster') == 0 and info.get('player_name'):
+            info['killer_name'] = info['player_name']
 
     def enter_scene(self, tw, scene):
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
@@ -295,7 +312,7 @@ class Combat:
         return result
 
     async def commit(self, world, player, *, effects=None, battle=None, target=None, manual=None,
-                     edit=None, operation=None):
+                     edit=None, operation=None, extra_commit=None):
         """Project session changes in the same revision as a debit, heal or kill."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
@@ -324,7 +341,8 @@ class Combat:
                 edit(state)
             return b'combat'
 
-        receipt = await world.change_locked(player, operation or uuid4().hex, change)
+        options = dict(extra_commit=extra_commit) if extra_commit else {}
+        receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)
         for no in self.effects.keys() | effects.keys():
             previous, current = self.effects.get(no), effects.get(no)
             if previous and current and current.start != previous.start:
@@ -449,6 +467,7 @@ class Combat:
             self.stop(player, now)
 
     async def begin(self, world, player, data, now):
+        from . import p9_guanshan, p9_zongpai, p11_battlefield as pvp, p11_dmj
         # skill_helper.py:139-283, AvatarSkillBeginInfo.__slots__. Reported
         # transforms, effect numbers and timestamps never authorize state changes.
         if type(data) is not list or len(data) != 13:
@@ -458,11 +477,14 @@ class Combat:
                 or type(waiting) is not int or waiting not in (0, 1) or data[12] != []
                 or type(target) is not bytes):
             return 'invalid_cast'
-        if self.dead:
+        ctx = pvp.cast_context(world, player, now)
+        if self.dead or ctx and not ctx.enabled:
             return 'disabled_cast'
         tw, actor = world.tw, player.actor
+        effects = ctx.effects if ctx else self.effects
         school = actor.body.school
-        row = _row(tw, school, no)
+        special = p9_guanshan.combat_skill(tw, player, no, now)
+        row = special.row if special else _row(tw, school, no)
         main = row.get('main_skill') or no
         if main == no:
             # On-end replacement rows may omit main_skill; resolve the owner
@@ -475,7 +497,7 @@ class Combat:
                 else:
                     self.replaced_skills.pop(owner, None)
                 break
-        disabled = buffs.has(self.effects, 'fb_skill') or buffs.has(self.effects, 'control')
+        disabled = buffs.has(effects, 'fb_skill') or buffs.has(effects, 'control')
         if disabled and row.get('decontrol') != 1:
             return 'disabled_cast'
         # A packet may arrive just before the next service tick.
@@ -487,7 +509,24 @@ class Combat:
             main = row.get('start')
             if not positive(main) or self.pending_cd != main or self.combo != no:
                 return 'unavailable_skill'
-        first = _row(tw, school, main)
+        first = special.first if special else _row(tw, school, main)
+        props, branch = actor.properties, -1
+        skills = props.snapshot_root('skills', View.OWNER)
+        if not special and not ctx and props.has_root('zongpai'):
+            branch = p9_zongpai.active_no(dict(skills=skills, base=props.snapshot_root('base', View.OWNER),
+                                               zongpai=props.snapshot_root('zongpai', View.OWNER)), main)
+            if branch > 0:
+                alt = p9_zongpai.effect_row(tw, 'skill', no, branch)
+                initial = p9_zongpai.effect_row(tw, 'skill', main, branch)
+                if not alt or not initial or alt['id'] != no or initial['id'] != main:
+                    return 'unavailable_skill'
+                row, first = alt, dict(initial, cd=initial.get('cd', first['cd']))
+        training_buffs = ()
+        if (not ctx and props.has_root('dmj_s_skills')
+                and actor.body.spaceno in tw.rows.get('dmj_single_space', {})):
+            delta, training_buffs = p11_dmj.skill_effect(
+                tw, actor.body.spaceno, props.snapshot_root('dmj_s_skills', View.OWNER), school, main)
+            first = dict(first, cd=max(0.0, first['cd'] + delta))
         roll = row.get('mode') == 'roll'
         locked = None
         panel = None
@@ -503,12 +542,12 @@ class Combat:
         same_ids = ()
         if roll:
             jump = tw.get('jump_cost', f'{school}_roll_1')
-            if jump['id'] != no or jump['mode'] != row['mode'] or buffs.has(self.effects, 'fb_roll'):
+            if jump['id'] != no or jump['mode'] != row['mode'] or buffs.has(effects, 'fb_roll'):
                 return 'invalid_roll'
             target = b''  # rpc_server_jump_cost_by_roll owns QP.
         else:
-            panel = skill_panel.native(tw, school, main)
-            for effect in self.effects.values():
+            panel = special.panel if special else skill_panel.native(tw, school, main)
+            for effect in effects.values():
                 pairs = effect.row.get('skill_replace') or ()
                 replacements.update(zip(pairs[::2], pairs[1::2]))
             replaced = self._active_replacement(main, now)
@@ -518,7 +557,7 @@ class Combat:
             if landing and (slot_name != 'qianjinzhui' or first.get('mode') != 'drop'
                             or first.get('combo') != no):
                 return 'unavailable_skill'
-            if not (slot_name in ('attack', 'big_skill_1', 'fly_skill_1', 'qianjinzhui', 'attack_new')
+            if not (special or slot_name in ('attack', 'big_skill_1', 'fly_skill_1', 'qianjinzhui', 'attack_new')
                     or slot_name.startswith('skill_')):
                 return 'unsupported_skill'
             below_level = actor.body.level < max(panel['level'], first.get('learn_level', 0))
@@ -536,6 +575,15 @@ class Combat:
                     error = _cast_error(tw, player, locked, row)
                     if error:
                         return error
+                    if (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
+                            and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))):
+                        from . import lunjian_battle, p11_spar, p11_treasure_guild_war as wars
+                        victim = world.players.get(locked.guid)
+                        if (not lunjian_battle.battle_for(world, player)
+                                and not p11_spar.battle_for(world, player)
+                                and not (wars.war_pair(world, player, victim)
+                                         and await wars.opposed(world, player, victim))):
+                            return 'cast_target_party'
             release_count = row.get('release_count') or first.get('release_count') or 1
             if type(release_count) is not int or release_count < 1:
                 release_count = 1
@@ -568,23 +616,25 @@ class Combat:
                     or self.pending_cd is not None and not charging
                     and no not in (self.combo, replaced)):
                 return 'cooldown'
-            skills = actor.properties.snapshot_root('skills', View.OWNER)
             learned = skills.get(main, {}).get('_level')
-            if not positive(learned) or main not in skills['slot']:
+            if not positive(learned) or not special and main not in skills['slot']:
                 return 'unlearned_skill'
-            slot_index = skills['slot'].index(main)
-            panel_row = tw.rows['skill_panel'].get((school, slot_index))
+            panel_row = panel if special else tw.rows['skill_panel'].get((school, skills['slot'].index(main)))
             # A locked slot displays its default skill, never a saved swap.
             if panel_row is None or (below_level and panel_row != panel):
                 return 'locked_skill'
             if not below_level and actor.body.level < panel_row['level']:
                 return 'locked_skill'
-            growth = tw.rows.get('skill_dmg', {}).get(f'{main}_{learned}')
-            attrs = player_attrs(actor)
+            growth = (p9_zongpai.effect_row(tw, 'skill_dmg', main, branch, level=learned)
+                      if branch > 0 else tw.rows.get('skill_dmg', {}).get(f'{main}_{learned}'))
+            if ctx:
+                growth, attrs, skill = ctx.inputs(main, skills[main], growth)
+            else:
+                attrs, skill = player_attrs(actor), skills[main]
             res_cost = _amount(row.get('SCHOOL_RES'))
             if res_cost and attrs.get('SCHOOL_RES', 0) < res_cost:
                 return 'insufficient_school_res'
-            cost = (mana_cost(growth, skills[main], attrs, self.effects)
+            cost = (mana_cost(growth, skill, attrs, effects)
                     if growth is not None and no != self.combo else 0)
             if cost > attrs['MP']:
                 return 'insufficient_mp'
@@ -595,14 +645,18 @@ class Combat:
                            + (row.get('skill_begin_nuqi') or 0))
             if self.combo is not None and no == self.combo:
                 res_gain = int(row.get('SCHOOL_RES_GET') or 0)
-        additions = buffs.active(self.effects, now, actor.body.spaceno,
-                                 battle=self.in_battle, casting=True)
+        in_battle = bool(ctx) or self.in_battle
+        additions = buffs.active(effects, now, actor.body.spaceno, battle=in_battle, casting=True)
         if row.get('decontrol') == 1:
             additions = buffs.purge_control(additions)
+        p9_guanshan.remove_cast_buffs(additions, special)
         for number in row.get('skill_begin_buff', ()) or ():
             if positive(number):
                 buffs.apply(additions, tw, number, now, actor.body.spaceno,
-                            battle=self.in_battle)
+                            battle=in_battle, zongpai_no=branch)
+        for buff_id, buff_level in training_buffs:
+            buffs.apply(additions, tw, buff_id, now, actor.body.spaceno,
+                        level=buff_level, battle=in_battle)
 
         def debit(state):
             if cost:
@@ -613,8 +667,13 @@ class Combat:
                 state['attr']['SCHOOL_RES'] = value
 
         await dismount(world, player)
-        receipt = await self.commit(world, player, effects=additions,
-                                    edit=debit if (cost or res_cost or res_gain) else None)
+        if ctx:
+            if not ctx.apply(additions, debit):
+                return 'disabled_cast'
+            receipt = None
+        else:
+            receipt = await self.commit(world, player, effects=additions,
+                                        edit=debit if (cost or res_cost or res_gain) else None)
         if roll:
             self.stop(player, now)
             self.common_end, self.common_id = 0, None
@@ -648,7 +707,7 @@ class Combat:
         window = max(row.get('common_cd') or 0, row.get('comb_duration') or 0)
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
-                         yaw=facing(actor, locked, row))
+                         yaw=facing(actor, locked, row), zongpai_no=branch)
         if roll and getattr(player, 'travel', None):
             player.travel.begin_roll(tw, player, time.monotonic())
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,

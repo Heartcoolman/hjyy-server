@@ -1,12 +1,21 @@
 """Taiwan 63.1.1.79 adventure_service.py:128 and mining.py:271,437."""
 from hjyy.services import adventure, task_collection
+from hjyy.services import p11_battlefield as pvp, p11_treasure_guild_war as wars
+from . import imp_p9_jianghu
 from .registry import Method
 
 
 async def request(session, name, args):
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
-    if player is None or player.session is not session or not world.adventure_npc:
+    if player is None or player.session is not session:
+        return
+    if name == 'adventure_confirm_trig' and args[0] != adventure.IDX:
+        return await imp_p9_jianghu.handle(session, name, args)
+    if name == 'rpc_abandon_collect' and (await pvp.intercept(session, name, args)
+            or await wars.collect_force(session, name, args) or await wars.abandon_collection(world, player)):
+        return
+    if not world.adventure_npc:
         return
     async with player.lock:
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:

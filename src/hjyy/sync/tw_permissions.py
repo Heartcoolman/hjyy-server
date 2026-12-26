@@ -6,6 +6,7 @@ from hjyy.services.chat_contract import FRIENDS, JINGMAI_PLANS
 from hjyy.services.tables import TableError
 from .schema import View
 from . import p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3
+from . import p9p11
 
 _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
@@ -63,7 +64,7 @@ _GROUPS = {
     'arena': ('avatar/arena.ArenaProp',),
     'title': ('other_avatar/title.TitleProp', 'avatar/title.TitleProp'),
 }
-for _module in (p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3):
+for _module in (p8_mingge, p8_xingzhen, p8_achieve_book, p8_social, p8_r3, *p9p11.MODULES):
     _GROUPS.update(_module.PERMISSIONS_GROUPS)
 _LOCAL = {'wardrobe', 'world_chat_ready_ms', 'trial_charge_ts'}
 
@@ -115,7 +116,7 @@ def verify_permissions(schema):
             raise TableError(key, reason='unknown_entity_root')
         # GameplayOpening is owner-only. Its has_open child carries PERSISTENT.
         if key not in ('base', 'attr', 'jump', 'combat', 'buffs_data',
-                       'gameplay_opening', 'team', 'title'):
+                       'gameplay_opening', 'team', 'title', 'fall'):
             _check(owner[key], rule, key)
         if key in _GROUPS:
             fields = _members(key)

@@ -769,11 +769,17 @@ class Prologue(ChapterCase):
                 self.assertIsNone(player.view.dialog_npc)
                 await self.call(c, action, row)
                 await c.time_sync()
+                self.assertEqual(prior, player.actor.properties.revision)
+                # Returning home can legitimately change the safe-area timer.
+                saved = player.actor.properties.snapshot(View.STORE)
                 await self.admin.execute('@tp home', guid=guid)
                 await c.correction()
                 await c.expect(9, pb.AoiGuid)
                 await self.call(c, action, row)
                 await c.time_sync()
                 self.assertIsNone(player.view.dialog_npc)
-                self.assertEqual(prior, player.actor.properties.revision)
+                after = player.actor.properties.snapshot(View.STORE)
+                for state in (saved, after):
+                    state.get('safe_area', {}).pop('leave_time', None)
+                self.assertEqual(saved, after)
             await self.wait_empty()

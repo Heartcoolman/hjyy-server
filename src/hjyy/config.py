@@ -33,6 +33,8 @@ class Config:
     jinling_trial: bool = False
     skip_intro_rewards: bool = False
     level_cap: int | None = None
+    server_open_ts: int | None = None
+    server_level_mode: int | None = None
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
     tick_seconds: float = 0.1
@@ -49,8 +51,13 @@ class Config:
             raise ValueError('skip_intro_rewards requires jinling_trial')
         if self.auto_chapter and not self.catalog_items:
             raise ValueError('Automatic chapters require a TW catalog')
-        if self.level_cap is not None and (type(self.level_cap) is not int or self.level_cap <= 0):
-            raise ValueError('level_cap must be a positive integer or None')
+        if self.level_cap is not None and (type(self.level_cap) is not int or not 1 <= self.level_cap <= 129):
+            raise ValueError('level_cap must be in 1..129 or None')
+        if self.server_open_ts is not None and (type(self.server_open_ts) is not int or self.server_open_ts < 0):
+            raise ValueError('server_open_ts must be a nonnegative timestamp')
+        if self.server_level_mode is not None and (
+                type(self.server_level_mode) is not int or self.server_level_mode <= 0 or self.server_open_ts is None):
+            raise ValueError('server_level_mode requires a positive mode and server_open_ts')
         if (self.share_avatars or self.travel_checks or self.chat_tariff
                 or self.catalog_items) and not self.framework:
             raise ValueError('World features require the world framework')

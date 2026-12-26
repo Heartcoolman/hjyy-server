@@ -4,7 +4,8 @@ The standalone realm has no regional competitions, land auctions, external
 feeds or active world events. Empty collections describe that realm only.
 """
 from .registry import Method
-from hjyy.services import life_skills
+from hjyy.services import life_skills, p10_scene
+from . import imp_p9_jianghu
 from hjyy.sync.schema import View
 
 NOT_OPEN = 109097  # common/errcode.ERR_PLAY_NOT_OPEN
@@ -61,17 +62,15 @@ async def local(session, name, args):
         await session.reply('rpc_message_board_event',
                             dict(event=2, errcode=0 if valid else NOT_OPEN, data=data))
     elif name == 'npc_find_all_collections':
-        await session.reply('rpc_npc_collect_do_event', dict(event=6, npc_no=0,
-                            data=dict(local={}, database={})))
+        await imp_p9_jianghu.handle(session, name, args)
     elif name == 'world_event_query_curr_stage_progress':
         await session.reply('rpc_world_event_query_curr_stage_progress', 0, {})
     elif name == 'rpc_formation_get_all_benefit_event':
         eid, opened = args
         if type(eid) is int and type(opened) is int and opened in (0, 1):
             await session.reply('rpc_formation_operation_back', 11, 0, dict(eid=eid, benefit_events={}))
-    elif name == 'weather_get_all_spaces_data':
-        # WeatherService:130 sets no callback. Its helper appends the idle marker.
-        await session.reply('weather_do_event', dict(event=1, data={}))
+    elif name in ('weather_get_all_spaces_data', 'change_space_weather'):
+        await p10_scene.request(session, name, args)
     elif name == 'radio_attention_fetch_rooms':
         await session.reply('radio_attention_fetch_rooms_back', 0, [])
     elif name == 'radio_get_room_info':
@@ -84,11 +83,6 @@ async def local(session, name, args):
     elif name == 'mentor_pull_recruitment':
         from hjyy.services import p8_mentor
         await p8_mentor.handle(session, name, args)
-    elif name == 'change_space_weather':
-        # ChangeWeather.py:19 calls change_space_weather(int(WeatherNo)) with no callback.
-        weather_no, = args
-        if type(weather_no) is int and 0 <= weather_no < 2**31:
-            session.log('protocol', event='space_weather_ignored', weather=weather_no)
     elif name == 'rpc_cloakroom_event':
         msg, = args
         if type(msg) is not dict or type(msg.get('event')) is not bytes:
@@ -113,6 +107,7 @@ async def notice(session, name, args):
             session.log('protocol', event='scene_notice_rejected', scene=scene)
             return
         session.log('protocol', event='scene_entered', scene=scene)
+        await imp_p9_jianghu.handle(session, name, args)
     else:
         # No argument logging, retention or relay of process lists or telemetry.
         session.app.counters['offline_telemetry_dropped'] += 1

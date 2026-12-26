@@ -49,7 +49,14 @@ def create(world, player, data, now):
         number = int(number[:-2])
     if not positive(number):
         return 'invalid_magic_number'
-    row = world.tw.rows['magic_fields'].get(f'{number}_1')
+    branch = getattr(getattr(player.combat, 'cast', None), 'zongpai_no', -1)
+    if branch > 0:
+        from .p9_zongpai import effect_row
+        row = effect_row(world.tw, 'magic_fields', number, branch)
+        if row:
+            number = row['no']
+    else:
+        row = world.tw.rows['magic_fields'].get(f'{number}_1')
     if not row or row.get('no') != number:
         return 'unknown_magic_field'
     error = _register(world, player, row, data, now)
@@ -511,6 +518,9 @@ def _reduce_cooldown(player, field, targets):
 
 
 async def _fire(world, player, field, now):
+    from . import p11_battlefield
+    if p11_battlefield.resolve_field(world, player, field, now):
+        return
     from .battle_hits import strike
     row = field.row
     resolved = _resolve_cast(world.tw, player, field.cast, row, field)

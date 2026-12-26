@@ -43,6 +43,8 @@ async def cleanup(session, name, args):
         # checkpoint just because the phone requests cleanup on login.
         if any(current.get(k, value) != value for k, value in cleared.items()):
             receipt = await world.change_locked(player, uuid4().hex, reset)
+        if name == _CLEAR and hasattr(world, 'p11_team'):
+            world.p11_team.clear_self(player)
         async with movement_delivery(session):
             if receipt:
                 await world.flush_owner(player)

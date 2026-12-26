@@ -358,7 +358,10 @@ class TitleRequests(WorldCase):
             async with self.client() as a:
                 player = await self.enter(a)
                 self.assertNotIn('title', a.properties)
-                validate_live(player.actor.properties.snapshot(View.OWNER), CATALOG)
+                # Live validation uses the canonical state. The owner projection
+                # carries wire-only shapes, e.g. boat_info is a positional list.
+                validate_live(player.actor.properties.fork()._state, CATALOG)
+                self.assertEqual(a.properties['interactcom']['boat_info'], [])
                 self.assertNotIn('title', player.actor.properties.snapshot(View.STORE))
             await self.wait_empty()
         async with self.client() as a:

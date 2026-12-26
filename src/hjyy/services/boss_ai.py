@@ -118,7 +118,8 @@ class BossState:
 
 
 def _plan(boss_no):
-    return SERVER_DRAFT_FSM_SCHEDULE['bosses'].get(boss_no)
+    from .dungeon import boss_plan
+    return SERVER_DRAFT_FSM_SCHEDULE['bosses'].get(boss_no) or boss_plan(boss_no)
 
 
 def _state(body):
@@ -275,10 +276,11 @@ def _add_field(tw, state, skill_id, row, start, mob, target=b'', center=None):
 
 
 def _spawn_fields(tw, state, skill, mob, now, aggro, victims):
+    from .dungeon import boss_fields
     skill_id, offset = skill['id'], 0.0
     body = mob.body
     pid = aggro.session.entity.wire_id
-    for number in SKILL_MAGIC_FIELDS.get(skill_id, ()):
+    for number in SKILL_MAGIC_FIELDS.get(skill_id, ()) or boss_fields(skill_id):
         row = tw.get('magic_fields', f'{number}_1')
         if row.get('cs_no') and not row.get('use_skill_num'):
             # Draft: a creator gives each nearby member at most one copy.
@@ -320,7 +322,7 @@ def _members(world, inst):
             continue
         player = world.dungeons._online_player(inst, pid)
         if (player is not None and player.session.state == 'IN_GAME' and not player.pending
-                and player.actor.body.spaceno == inst.spaceno):
+                and world.dungeons.instance_for_player(player) is inst):
             result.append(player)
     return result
 
@@ -412,6 +414,9 @@ async def boss_strike(world, player, mob, now):
                                          list(body.position)])
 
     for number, point in enumerate(points):
+        if point.get('csw_no'):
+            from .dungeon import summon_boss_wave
+            summon_boss_wave(world, inst, mob, point, aggro)
         _apply(tw, body.effects, point, 1, 0, now, body.point.scene, True, body.point.innate)
         if not (point.get('damage_pct')
                 or any(b.get('target') == 2 for b in point.get('buffs') or ())):

@@ -58,11 +58,14 @@ class Server:
             await self.db.open()
             if self.world:
                 await self.db.enable_properties()
+                await self.world.start_activities()
             self.listener = await asyncio.start_server(self._accept, '127.0.0.1', self.config.port,
                                                        family=socket.AF_INET)
         except BaseException as exc:
             if hasattr(self, 'gaps') and isinstance(exc, ValueError):
                 self.gaps.error(exc)
+            if self.world:
+                await self.world.stop_activities()
             await self.db.close()
             self.logs.close()
             raise
@@ -135,6 +138,7 @@ class Server:
         finally:
             if self.world is not None:
                 from .services import kill_rewards, lunjian_battle
+                await self.world.stop_activities()
                 await lunjian_battle.close(self.world)
                 await kill_rewards.drain(self.world)
                 await self.world.piaomiaolu.shutdown()

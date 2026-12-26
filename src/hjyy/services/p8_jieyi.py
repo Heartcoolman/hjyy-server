@@ -96,6 +96,7 @@ import json
 import time
 from uuid import uuid4
 
+from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import p8_social
 from hjyy.sync.schema import View
@@ -278,8 +279,7 @@ def _state(world):
 # team advertisements. Persist these together with the authoritative team.
 # SERVER_DRAFT_POLICY: one document per offline realm, with compare-and-swap
 # to prevent a second World with stale state from erasing a newer posting.
-SCHEMA = """CREATE TABLE IF NOT EXISTS jieyi_directory (
-    hostnum INTEGER PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL)"""
+SCHEMA = (PROJECT_ROOT / 'migrations' / '014_p8_jieyi.sql').read_text()
 _PERSISTED = ('teams', 'recruits', 'person_posts', 'team_posts', 'new_invites', 'new_requests')
 
 

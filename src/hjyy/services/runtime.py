@@ -13,7 +13,7 @@ from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import (CATALOG, LIVE, LIVE_VERSION, MIGRATIONS, NPC, FieldError, default_instance_data,
-                           defaults, restore_p8, validate_live)
+                           defaults, restore_p8, restore_p9p11, validate_live)
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
@@ -21,6 +21,10 @@ from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, task_collection
 from . import gifts, silver_bank, trade, welfare
+from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
+from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, p11_team, tasks as story_tasks
+from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
+from . import xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -314,6 +318,9 @@ class World:
         self.epochs = count(1)
         self.visits = Visits(self)
         self.teams = Teams(self)
+        self.p11_team = p11_team.Manager(self)
+        self.p11_pve = p11_dmj.Instances(self)
+        self._war_task = None
         self.dungeons = DungeonManager(self)
         self.piaomiaolu = piaomiaolu_instance.Instances(self)
         if app.config.catalog_items:
@@ -324,6 +331,33 @@ class World:
         self.tables = None
         self._wardrobe = None
         self.reload_tables()
+
+    async def start_activities(self):
+        """Schedules belong to the local realm, independent of individual sessions."""
+        if self.app.config.catalog_items and self._war_task is None:
+            await self.p11_pve.start()
+            self._war_task = asyncio.create_task(self._war_loop(), name='p11-guild-and-treasure')
+
+    async def _war_loop(self):
+        while True:
+            try:
+                await wars.tick(self, time.time())
+            except Exception as exc:
+                self.app.gaps.error(exc, None)
+            await asyncio.sleep(self.app.config.tick_seconds)
+
+    async def stop_activities(self):
+        if self._war_task:
+            self._war_task.cancel()
+            await asyncio.gather(self._war_task, return_exceptions=True)
+            self._war_task = None
+        await pvp.close(self)
+        await self.p11_pve.shutdown()
+
+    def _refresh_periods(self, data, now):
+        p9_zongpai.refresh(data, self.tw, now)
+        p10_fuben_shop.refresh(data, self.tw, now)
+        p10_inventory.refresh_cart(data, self.tw, now)
 
     @property
     def wardrobe(self):
@@ -536,19 +570,28 @@ class World:
                           if ordinary is not None and self.app.codec is not None else {})
             stalls = ({kind.root: await self.app.db.chat(trade.projection, kind, char.id)
                        for kind in (trade.PEDDLER, trade.MARKET)} if ordinary is not None else {})
+            if schema is CATALOG:
+                from . import p10_scene_actions, p11_fair_lunjian
+                roster = await self.app.db.chat(p11_fair_lunjian.roster, char.id)
+                weather = p10_scene_actions.initial_weather(self, char.spaceno)
 
             def restore(data):
                 if wardrobe is not None:
                     wardrobe.restore(data)
                 if ordinary is not None:
+                    base = data['base']
+                    for key in ('school', 'body_type'):
+                        value = getattr(char, key)
+                        if base.setdefault(key, value) != value:
+                            raise FieldError(('base', key), 'storage_conflict')
                     ordinary.initialize(data)
                     diamonds.initialize(data)
                     equipment.initialize(data, tw)
+                    p9_equip_deep.refresh_view(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
                     refresh_chamber(data, tw, int(time.time()))
                     tasks.initialize(data)
-                    base = data['base']
                     Combat.resolve_killer(tw, base)
                     if 'exp' not in base:
                         base['exp'] = tw.level_start(base['level'])
@@ -565,7 +608,6 @@ class World:
                     guild_sit.refresh_day(data, tw, time.time())
                     duel_props.clear_stale_match(data)
                     lunjian.refresh_day(data[duel_props.ROOT], tw, time.time())
-                    growth.initialize(data, tw)
                     data['team'] = empty_team()
                     if schema is CATALOG:
                         restore_p8(data)
@@ -577,9 +619,25 @@ class World:
                         drop.setdefault('num_map', {})
                         data.setdefault('votes', {})
                         data.setdefault('roll_votes', {})
+                        restore_p9p11(data)
+                        # _weekly treats a zero epoch as first use, with no rewards
+                        # or reset. Preserve real prior weeks for atomic settlement.
+                        week = p11_dmj.week_start(tw, time.time())
+                        for mode in p11_dmj.TRIALS:
+                            if not data[mode]['_week_start']:
+                                data[mode]['_week_start'] = week
+                        # Include login projections in creation_props. The live watch
+                        # still reconciles matches, roster changes and weather shifts.
+                        p11_fair_lunjian.refresh(data, tw, int(time.time()))
+                        p11_fair_lunjian.projection(self, data, char.id, roster)
+                        if weather is not None:
+                            data['weather']['current_weather'] = weather
+                        xingshang_yabiao.project_goods(data)
+                        self._refresh_periods(data, int(time.time()))
                     elif schema is not CATALOG:
                         for key in ('instance_data', 'drop_ascrip_data', 'votes', 'roll_votes'):
                             data.pop(key, None)
+                    growth.initialize(data, tw)
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
 
                     now = time.time()
@@ -617,7 +675,8 @@ class World:
         peer = Entity('Avatar', avatar.wire_id, avatar.guid)
         actor = Actor(peer, state, char)
         view = Visibility(session, epoch, actor, owner)
-        social = (await self.chat.restore(self.app.db, char.id, self.app.codec)
+        online = frozenset(p.session.char.id for p in self.players.values()) | {char.id}
+        social = (await self.chat.restore(self.app.db, char.id, self.app.codec, online=online)
                   if self.app.config.catalog_items else None)
         props = creation_props(state, delivery, position=actor.transform(),
                                appearance=char.appearance, social=social)
@@ -719,6 +778,25 @@ class World:
         if self.app.config.catalog_items:
             if self.piaomiaolu.supported(scene_id):
                 return (self.piaomiaolu.candidates_for(viewer) or {}) if viewer else {}
+            for manager in (self.p11_pve, self.p11_team.dummy):
+                if manager.supported(scene_id):
+                    return (manager.candidates_for(viewer) or {}) if viewer else {}
+            if scene_id == wars.CAVE_SPACE:
+                return {}
+            if scene_id == wars.FORCE_SPACE:
+                if not viewer or not viewer.space_id:
+                    return {}
+                actors = wars.force_candidates(self, viewer)
+                if self.app.config.share_avatars:
+                    actors.update({key: p.actor for key, p in self.players.items()
+                                   if not p.pending and p.actor.body.spaceno == scene_id
+                                   and p.space_id == viewer.space_id})
+                return actors
+            # The ordinary duel can use the same map as the fair mode.
+            if pvp.battle_for(self, viewer) or scene_id not in lunjian.arenas(self.tw):
+                scoped = pvp.candidates_for(self, scene_id, viewer)
+                if scoped is not None:
+                    return scoped
             if scene_id in lunjian.arenas(self.tw):
                 return (lunjian_battle.candidates_for(self, viewer) or {}) if viewer else {}
             if scene_id == self.tw.get('guild_sit_config', 588)['map_id']:
@@ -746,6 +824,10 @@ class World:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
         result.update(self.entrance_npcs.get(scene_id, {}))
         if self.app.config.catalog_items and viewer is not None:
+            result.update(p10_scene.candidates(self, scene_id))
+            result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
+            if point := wars.visible_treasure(self, viewer):
+                result[point.guid] = point
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
             if guide is not None:
                 result[guide.guid] = guide
@@ -768,6 +850,8 @@ class World:
         scene = self.visits.scene(number)
         candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
         await player.view.flush(candidates, scene)
+        if self.app.config.catalog_items:
+            await pvp.flush_visible(self, player)
         # PickStuffHandler._show_one_stuff calls get_stuff_by_ID(ID), so emit only after flush.
         pending_fast_use = getattr(player, 'pending_fast_use', None)
         pending_reward_toasts = getattr(player, 'pending_reward_toasts', None)
@@ -798,6 +882,7 @@ class World:
         try:
             if self.app.config.catalog_items:
                 await guild.reconcile(self, player)
+                await self.p11_pve.on_relogin(player)
                 # Escrow credits and stall projections use this character's lock.
                 # Other players and mail are handled only after releasing it.
                 async with player.lock:
@@ -808,6 +893,12 @@ class World:
                         receipts.append(await trade.refresh(self, player, kind))
                     if any(receipts):
                         await trade.deliver(session, player, [r for r in receipts if r], [])
+                    stamp = int(time.time())
+                    day = day_play.game_day(self.tw, stamp)
+                    await day_play.settle_expired_locked(self, player, stamp)
+                    await wars.recover_locked(self, player)
+                    await wars.recover_force_locked(self, player)
+                    await pvp.recover_locked(self, player)
                 await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
                 if self.app.config.catalog_items and guild_sit.hall(self).seats:
@@ -822,13 +913,20 @@ class World:
                         await self.visits.failed(player, 'arrival_timeout')
                     if not player.pending:
                         if self.app.config.catalog_items:
+                            stamp = int(time.time())
+                            today = day_play.game_day(self.tw, stamp)
+                            if today > day:
+                                await self._rollover_locked(player, stamp, day, today)
+                                day = today
                             await zongmen.tick_locked(self, player)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
+                            await p10_scene.tick_locked(self, player, now)
                             await recovery.tick(self, player)
                             if self.adventure_npc and player.actor.properties.has_root('adventure'):
                                 await adventure.expire_locked(self, player)
+                                await p9_jianghu_adventure.expire_locked(self, player)
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
                             await self.teams.tick_locked(player)
@@ -841,6 +939,22 @@ class World:
             session.log('errors', event='world_delivery', reason=type(exc).__name__)
             await session.conn.close()
 
+    async def _rollover_locked(self, player, stamp, previous, today):
+        await day_play.settle_expired_locked(self, player, stamp)
+
+        def refresh(data):
+            self._refresh_periods(data, stamp)
+            daily.initialize(data, self.tw, now=stamp)
+            return b'period_refresh'
+
+        key = f'period:{player.session.char.id.hex()}:{today.toordinal()}'
+        receipt = await self.change_locked(player, key, refresh)
+        await self.app.db.delivered(receipt)
+        if day_play.week_of(previous) != day_play.week_of(today):
+            await self.dungeons.sync_times_locked(player)
+        if not pvp.busy(self, player):
+            await pvp.season_refresh_locked(self, player, stamp)
+
     async def leave(self, session):
         player = self.players.get(session.entity.guid)
         if player is None or player.session is not session:
@@ -848,6 +962,9 @@ class World:
         del self.players[session.entity.guid]
         if self.app.config.catalog_items:
             self.piaomiaolu.on_player_offline(player)
+            self.p11_pve.on_player_offline(player)
+            pvp.on_player_offline(self, player)
+            p10_scene.leave(self, player)
             lunjian_battle.on_player_offline(self, player)
             guild_sit.hall(self).seats.pop(session.char.id, None)
         if self.dungeons is not None:
@@ -932,8 +1049,17 @@ class World:
         guid = player.actor.guid
 
         def checked(state):
+            old_school = state['base'].get('school')
+            old_level = state['base']['level']
             result = mutate(state)
             if self.app.config.catalog_items:
+                base = state['base']
+                if base['level'] > old_level and base['level'] > level_cap.realm_cap(self.tw, self.app.config):
+                    raise FieldError(('base', 'level'), 'level_cap')
+                if old_school != base['school']:
+                    story_tasks.change_school(state, self.tw, old_school, int(time.time()))
+                p9_equip_deep.refresh_view(state, self.tw)
+                xingshang_yabiao.project_goods(state)
                 growth.recalculate(state, self.tw)
                 recovery.cancel_on_death(state, self.tw)
                 task_receiver.refresh(state, self.tw)
@@ -967,8 +1093,11 @@ class World:
             except Exception as exc:
                 self.app.gaps.error(exc, player.session)
                 raise
-            player.actor.body.level = state.snapshot_root('base', View.OWNER)['level']
-            player.session.char.level = player.actor.body.level
+            identity = state.snapshot_root('base', View.OWNER)
+            for key in ('level', 'school', 'body_type'):
+                if key in identity:
+                    setattr(player.actor.body, key, identity[key])
+                    setattr(player.session.char, key, identity[key])
             if self.app.config.catalog_items and player.actor.body.level > previous:
                 growth.levelup(player.actor)
             if track_fast_use and self.players.get(guid) is player and player.session.state == 'IN_GAME':

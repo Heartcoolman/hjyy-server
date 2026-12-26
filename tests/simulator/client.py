@@ -9,7 +9,8 @@ from pathlib import Path
 import time
 
 from generated import common_pb2 as pb
-from .protocol import INDEX, NOTICE_METHODS, game_frame, read_area_fields, read_prop, require, rpc_frame
+from .protocol import (INDEX, NOTICE_METHODS, apply_area_updates, game_frame, read_area_fields,
+                       read_prop, require, rpc_frame)
 from .transport import Loopback
 
 
@@ -44,7 +45,25 @@ class SimulatedClient(Loopback):
             require(not msg.guid or msg.guid == self.entity.guid, 'wrong notice entity')
         args = read_prop(msg.param)
         require(isinstance(args, list), 'bad notice payload')
-        if name == b'rpc_reward_recieve':
+        if name.startswith(b'safe_area_rpc_'):
+            require(len(args) == 1, 'bad zone notice arity')
+            zone = args[0]
+            if name == b'safe_area_rpc_enter_safe_area':
+                require(type(zone) is int and zone > 0, 'bad safe area')
+            elif name == b'safe_area_rpc_leave_safe_area':
+                require(type(zone) is bytes and zone, 'bad area name')
+            elif name == b'safe_area_rpc_enter_safe_area_peripheral':
+                require(type(zone) is dict and set(zone) == {'related_safe_area', 'from_safe_area'}
+                        and type(zone['related_safe_area']) is int and zone['related_safe_area'] >= 0
+                        and zone['from_safe_area'] in (0, 1), 'bad area boundary')
+            else:
+                require(type(zone) is dict and set(zone) == {'enter_safe_area'}
+                        and zone['enter_safe_area'] in (0, 1), 'bad area exit')
+            self.notices.append((name.decode('ascii'), zone))
+        elif name in (b'area_tip_enter_area', b'area_tip_leave_area'):
+            require(len(args) == 1 and type(args[0]) is int and args[0] > 0, 'bad area notice')
+            self.notices.append((name.decode('ascii'), args[0]))
+        elif name == b'rpc_reward_recieve':
             require(len(args) == 1 and isinstance(args[0], dict), 'bad reward payload')
             reward = args[0].get('reward')
             require(isinstance(reward, dict), 'missing reward')
@@ -91,18 +110,36 @@ class SimulatedClient(Loopback):
             self.notices.append(('rpc_stuff_got_new', args))
         return True
 
+    def _ambient(self, msg):
+        # Only complete, owner-only scene/stat deltas can arrive between two
+        # replies. Never consume a peer update, a mixed packet or an RPC here.
+        if self.state != 'game' or msg.guid != self.entity.guid or not msg.props:
+            return False
+        roots = {(item.path[0] if item.path else item.name).svalue for item in msg.props}
+        if not roots <= {b'weather', b'safe_area', b'team_nostub_data', b'damage_stat_data'}:
+            return False
+        require(not msg.HasField('pos'), 'unexpected position in status packet')
+        require(all(name.decode() in self.properties for name in roots), 'missing initial status')
+        changed = apply_area_updates(self.properties, msg.props)
+        if 'weather' in changed:
+            number = changed['weather']['current_weather']
+            require(type(number) is int and number >= 0, 'invalid weather')
+        if 'safe_area' in changed:
+            require(changed['safe_area']['in_safe_area'] in (0, 1), 'invalid safe area')
+        self.notices.append(('status', changed))
+        return True
+
     async def receive(self, allowed):
+        if not self.filter_notices:
+            return await Loopback.receive(self, allowed)
+        packets = {**allowed, 10: pb.AoiProp, 11: pb.AreaMessage}
         while True:
-            if self.filter_notices and 11 not in allowed:
-                method, msg = await Loopback.receive(self, {**allowed, 11: pb.AreaMessage})
-                if method == 11 and self._absorb_notice(msg):
-                    continue
-                require(method in allowed,
-                        f'expected IGateClient{list(allowed)}, received [{method}]')
-                return method, msg
-            method, msg = await Loopback.receive(self, allowed)
-            if self.filter_notices and method == 11 and self._absorb_notice(msg):
+            method, msg = await Loopback.receive(self, packets)
+            if method == 11 and self._absorb_notice(msg):
                 continue
+            if method == 10 and self._ambient(msg):
+                continue
+            require(method in allowed, f'expected IGateClient{list(allowed)}, received [{method}]')
             return method, msg
 
     def _transition(self, before, after):

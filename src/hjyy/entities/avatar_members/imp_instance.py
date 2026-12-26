@@ -11,7 +11,7 @@ Client evidence:
   saved quest by scene, :383 chooses the team's normal reward mode.
 - apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
-from hjyy.services import coach
+from hjyy.services import coach, p11_treasure_guild_war as wars, visits
 
 from .registry import Method
 
@@ -26,10 +26,24 @@ async def handle(session, name, args):
     if manager is None:
         return
     world = session.app.world
+    if hasattr(world, 'p11_team') and await world.p11_team.dummy.intercept(session, name, args):
+        return
+    if hasattr(world, 'p11_pve') and await world.p11_pve.intercept(session, name, args):
+        return
     if name == 'apply_enter_space':
         spaceno, spaceid, cntl_info = args
         solo = session.app.world.piaomiaolu
-        if type(spaceno) is int and spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
+        if type(spaceno) is not int or type(cntl_info) is not dict:
+            return
+        if spaceno == wars.CAVE_SPACE:
+            player = world.players.get(session.entity.guid)
+            if player and player.session is session and not spaceid:
+                async with player.lock:
+                    if (world.players.get(session.entity.guid) is player and session.state == 'IN_GAME'
+                            and not world.visits.is_dungeon(player.actor.body.spaceno)
+                            and not visits.occupied(world, player)):
+                        await wars.enter_cave_locked(world, player)
+        elif spaceno == world.tw.get('guild_sit_config', 588)['map_id']:
             await _guild_enter(world, session, spaceno, spaceid)
         elif coach.supported(world.tw, spaceno):
             await coach.enter(world, session, spaceno, spaceid, cntl_info)
@@ -50,6 +64,7 @@ async def handle(session, name, args):
                 async with player.lock:
                     if (world.players.get(session.entity.guid) is player and not player.pending
                             and player.actor.body.spaceno in (
+                                wars.CAVE_SPACE, wars.FORCE_SPACE,
                                 world.tw.get('guild_sit_config', 588)['map_id'],
                                 world.tw.get('zongmen_scene_birth_conf', 1)['space_no'])):
                         await world.visits.change(player, world.visits.home, reason='private_exit')

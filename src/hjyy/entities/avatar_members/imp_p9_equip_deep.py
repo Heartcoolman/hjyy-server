@@ -5,9 +5,10 @@ client/net/entities/avatar_members/imp_equip_attr.py:56/130/134/194/206/217/
 equip_attr_consts.SUCCEED, not ERR_OK. view_preview_float.py:488/500 sends
 zero arguments and observes dress_views without a *_back RPC.
 """
+import time
 from uuid import uuid4
 
-from hjyy.services import equip_upgrade as upgrade, p9_equip_deep as deep
+from hjyy.services import equip_upgrade as upgrade, p8_achieve_book, p9_equip_deep as deep
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.schema import View
 from .registry import Method
@@ -56,6 +57,8 @@ async def operate(session, name, args):
         if err in (deep.OK, deep.REFINE_FAILED) and (before is None or before != set(previous)):
             def save(state):
                 deep.publish(state, draft, world.tw)
+                if name == 'rpc_equip_mingzhui_unlock_slot':
+                    p8_achieve_book.finish_achievement(state, world.tw, 1050101, time.time())
                 return name.encode('ascii')
 
             receipt = await world.change_locked(player, uuid4().hex, save)

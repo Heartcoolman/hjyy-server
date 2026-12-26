@@ -282,6 +282,9 @@ class SystemRankGuideServer(WorldCase):
             await self.admin.execute('@lv 60', guid=guid)
             self.assertEqual(
                 player.actor.properties.snapshot_root('base', View.OWNER)['level'], 60)
+            delta = await a.expect(10, pb.AoiProp)
+            self.assertEqual(delta.guid, guid)
+            self.assertEqual(apply_area_updates(a.properties, delta.props)['base']['level'], 60)
             await self.call_collect(a, 'rpc_kefu_sprite_read_msg')
             await self.arrived(a)
             saved = a.xyz

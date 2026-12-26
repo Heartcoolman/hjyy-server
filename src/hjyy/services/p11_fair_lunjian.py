@@ -13,6 +13,7 @@ from random import SystemRandom
 import time
 from uuid import uuid4
 
+from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.growth import INTEGERS, STATS
@@ -45,18 +46,7 @@ NAME_LIMIT, INVITE_TIMEOUT = 9, 20  # create_team_new:35, team_confirm:3156
 TEAM_EVENTS = dict(battle_team_create=6, battle_team_invite=1001,
                    battle_team_deal_invite=1003, leave_battle_team=10,
                    battle_team_kick=11, change_battle_team_leader=5)
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS p11_teams(
-    tid BLOB PRIMARY KEY, name TEXT UNIQUE NOT NULL, leader BLOB NOT NULL,
-    created INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS p11_members(
-    pid BLOB PRIMARY KEY, tid BLOB NOT NULL REFERENCES p11_teams(tid) ON DELETE CASCADE,
-    nickname TEXT NOT NULL, school INTEGER NOT NULL, level INTEGER NOT NULL,
-    body_type INTEGER NOT NULL, hostnum INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS p11_members_team ON p11_members(tid);
-"""
+SCHEMA = (PROJECT_ROOT / 'migrations' / '010_p11_fair_lunjian.sql').read_text()
 
 
 class Reject(ValueError):
@@ -401,7 +391,7 @@ def select_schools(tw, data, now):
 
 
 def team(db, pid):
-    return db.execute('SELECT t.tid,t.name,t.leader FROM p11_teams t JOIN p11_members m '
+    return db.execute('SELECT t.tid,t.name,t.leader FROM p11_teams t JOIN p11_arena_members m '
                       'ON m.tid=t.tid WHERE m.pid=?', (pid,)).fetchone()
 
 
@@ -411,15 +401,15 @@ def roster(db, pid):
         return None
     tid, name, leader = result
     members = list(db.execute('SELECT pid,nickname,school,level,body_type,hostnum FROM '
-                              'p11_members WHERE tid=? ORDER BY rowid', (tid,)))
+                              'p11_arena_members WHERE tid=? ORDER BY rowid', (tid,)))
     return tid, name, leader, members
 
 
 def _add(db, tid, pid, base, capacity):
     require(not team(db, pid), 108626)
-    require(db.execute('SELECT count(*) FROM p11_members WHERE tid=?', (tid,)).fetchone()[0]
+    require(db.execute('SELECT count(*) FROM p11_arena_members WHERE tid=?', (tid,)).fetchone()[0]
             < capacity, 108627)
-    db.execute('INSERT INTO p11_members VALUES (?,?,?,?,?,?,?)',
+    db.execute('INSERT INTO p11_arena_members VALUES (?,?,?,?,?,?,?)',
                (pid, tid, base['nickname'], base['school'], base['level'], base['body_type'],
                 base['server_hostnum']))
 
@@ -454,7 +444,7 @@ def remove_or_transfer(db, pid, action, target):
     if action == 'change_battle_team_leader':
         db.execute('UPDATE p11_teams SET leader=? WHERE tid=?', (target, tid))
     else:
-        db.execute('DELETE FROM p11_members WHERE pid=? AND tid=?', (target, tid))
+        db.execute('DELETE FROM p11_arena_members WHERE pid=? AND tid=?', (target, tid))
         if len(members) == 1:
             db.execute('DELETE FROM p11_teams WHERE tid=?', (tid,))
     return [m[0] for m in members]
@@ -502,17 +492,33 @@ def projection(world, data, pid, record):
             ident = wire(raw)
             profiles[ident] = dict(pid=ident, nickname=nickname, school=school, level=level,
                                    body_type=body, hostnum=server, server_hostnum=server,
-                                   online=int(ident in world.teams.connections), locked=False)
+                                   # The owner receives this snapshot before connection registration.
+                                   online=int(raw == pid or ident in world.teams.connections), locked=False)
         root['battle_team_' + key] = dict(team_id=wire(tid), leader_id=wire(leader),
                                           capacity=capacity if key == TEAM else 1,
                                           members=list(profiles), players_base=profiles,
                                           base=ranking, combo_win=ranking['combo_win'])
 
 
-async def update_team_locked(world, player, *, now=None):
+async def update_team_locked(world, player, *, now=None, on_login=False):
     pid = player.session.char.id
     record = await world.app.db.chat(roster, pid)
     now = time.time() if now is None else now
+    if on_login:
+        # prepare() already refreshed the period and roster. Reconcile changes
+        # during login without creating a new durable revision for a read.
+        state = player.actor.properties
+        preview = dict(base=state.snapshot_root('base', View.OWNER),
+                       p11_pvp=state.snapshot_root('p11_pvp', View.STORE), battle_team={})
+        projection(world, preview, pid, record)
+        root = state.snapshot_root(ROOT, View.OWNER)
+        arena = state.snapshot_root('arena', View.OWNER)
+        due = any(root['last_finish_time' + suffix]
+                  and day_play.game_day(world.tw, root['last_finish_time' + suffix])
+                  < day_play.game_day(world.tw, now) for suffix in ('', '_1'))
+        if (not due and now < arena['arena_score_refresh_time']
+                and state.snapshot_root('battle_team', View.OWNER) == preview['battle_team']):
+            return record
 
     def mutate(data):
         refresh(data, world.tw, now)

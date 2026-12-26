@@ -5,7 +5,7 @@ from hjyy.entities import player_avatar
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.entity_id import new_id
 from hjyy.services.character import build_character, listing, normalize_nickname
-from hjyy.services import client_hotfix
+from hjyy.services import client_hotfix, level_cap
 from hjyy.services.local_auth import local_uid
 from hjyy.storage.database import DuplicateName
 
@@ -87,7 +87,7 @@ async def handle(session, name, args):
             if config.jinling_trial:
                 if config.skip_intro_rewards:
                     from hjyy.services.jinling_trial import starting_level
-                    char.level = starting_level(app.world.tw, char.school, config.level_cap)
+                    char.level = starting_level(app.world.tw, char.school, level_cap.realm_cap(app.world.tw, config))
                 else:
                     from hjyy.services.jinling_trial import LEVEL
                     char.level = LEVEL

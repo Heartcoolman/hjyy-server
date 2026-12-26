@@ -61,7 +61,7 @@ def committed(db, server_id, name=None):
     if name == 'fair_lunjian3v3' and db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='p11_teams'").fetchone():
         teams = {pid: (tid, label, leader) for pid, tid, label, leader in db.execute(
-            'SELECT m.pid,t.tid,t.name,t.leader FROM p11_members m '
+            'SELECT m.pid,t.tid,t.name,t.leader FROM p11_arena_members m '
             'JOIN p11_teams t ON t.tid=m.tid WHERE m.hostnum=?', (server_id,))}
     result = []
     for ord_, pid, nickname, school, level, document in rows:

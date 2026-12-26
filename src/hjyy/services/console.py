@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from hjyy.gameplay import training
 from hjyy.sync.schema import View
-from . import actions, chapter, equipment, friends, stacks
+from . import actions, chapter, equipment, friends, growth, level_cap, stacks
 from .catalog_console import QUERIES, query
 from .chapter import CAN_TAKE, CURRENT, INSERT, Offer, TASKS, instances, notify_locked
 from .chat import roster
@@ -138,7 +138,7 @@ class Console:
             tasks = list(item_entries(data.get(BAG, {})))
             details = {}
             if world.normal_items is not None:
-                details = dict(equipment=equipment.bonuses(data, world.tw), exp=data['base']['exp'],
+                details = dict(equipment=growth.equipment_bonuses(data, world.tw), exp=data['base']['exp'],
                                attr=data['attr'], max_xiuwei=data['base']['max_xiuwei'],
                                normal_capacity=data[NORMAL_BAG]['capacity'],
                                diamond_items=[(s['No'], s['wrap_count'], s['index'])
@@ -146,6 +146,8 @@ class Console:
                                task_capacity=data[BAG]['capacity'],
                                tracking=CURRENT in data[TASKS],
                                tasks=[(row['No'], row['state']) for _, row in instances(data[TASKS])])
+                if totals := growth.source_totals(data, world.tw):
+                    details['source_totals'] = totals
             return dict(level=data['base']['level'], hp=data['attr']['HP'],
                         hide_weapon=data['equip_views']['hide_weapon'],
                         stacks=len(normal), revision=actor.properties.revision, **details,
@@ -270,14 +272,22 @@ class Console:
                 world.wardrobe.apply(data, action, *values)
             elif name == 'lv' and world.normal_items is not None:
                 level, = map(int, args)
+                # Preserve the table diagnostic for unknown levels. A TW row
+                # being present does not authorize levels past the realm cap.
                 start = world.tw.level_start(level)
+                cap = level_cap.realm_cap(world.tw, world.app.config)
+                if not 1 <= level <= cap:
+                    raise ValueError('Level exceeds the realm limit')
                 base = data['base']
                 if level > base['level']:
-                    world.tw.grant_exp(base, start - base['exp'])
+                    level_cap.grant_exp_capped(world.tw, base, start - base['exp'], cap)
                 elif level < base['level']:
                     base.update(level=level, exp=start)
             elif name == 'exp':
-                world.tw.grant_exp(data['base'], number)
+                if number <= 0:
+                    raise ValueError('Experience must be positive')
+                level_cap.grant_exp_capped(world.tw, data['base'], number,
+                                           level_cap.realm_cap(world.tw, world.app.config))
             elif name == 'equip':
                 equipment.grant(data, world.tw, number)
             elif name in STACK_COMMANDS:

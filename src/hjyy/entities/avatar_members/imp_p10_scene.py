@@ -60,3 +60,4 @@ ROUTES['rpc_monster_swim_change'] = Method(request, (0,), 'catalog', ('eid', 'st
 # The single reviewed leading-underscore method needs the matching Registry
 # allowlist during the main-branch integration. Never accept arbitrary names.
 FEE_ROUTE = {'_interactcom_boat_get_entrance_fee': Method(request, (1,), 'catalog')}
+ROUTES.update(FEE_ROUTE)

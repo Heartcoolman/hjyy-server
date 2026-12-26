@@ -1,7 +1,7 @@
 """TW BattleNpcService:25–35. Never trust a client-supplied number by itself."""
 import math
 
-from hjyy.services import adventure, chapter, chapter_rules, island_story as island
+from hjyy.services import adventure, chapter, chapter_rules, island_story as island, p9_jianghu_adventure
 from hjyy.services.chapter_rules import NPC_RADIUS
 from hjyy.services.tables import positive
 from hjyy.sync.schema import View
@@ -47,6 +47,8 @@ async def dialog(session, name, args):
         actor = next((member.actor for member in view.members.values()
                       if member.actor.entity.kind in ('Npc', 'BattleNpc')
                       and member.actor.entity.wire_id == row['npc_id']), None)
+        if actor is None and await p9_jianghu_adventure.local_chat_locked(world, player, name, row):
+            return
         if actor is None and _local_notice(world, player, row['npc_no'], name):
             session.log('protocol', event='local_npc_notice', action=name, template=row['npc_no'],
                         scene=body.spaceno)
@@ -63,6 +65,8 @@ async def dialog(session, name, args):
             view.dialog_npc = None
             if actor is world.adventure_npc:
                 await adventure.chat_ended_locked(world, player)
+            else:
+                await p9_jianghu_adventure.chat_locked(world, player, actor)
         else:
             return
         session.log('protocol', event='npc_dialog', action=name, template=actor.template, scene=body.spaceno)

@@ -1,11 +1,15 @@
 """Client-visible combat branches, declared by common_prop/buff_base and buff_item2."""
-from .avatar import KEEP, PRIVATE, PUBLIC
+from .avatar import KEEP, PRIVATE, PUBLIC, SERVER
 from .schema import Rule
 
 DEAD_INFO = Rule(dict, PRIVATE | KEEP, children={
     'is_monster': Rule(int, PRIVATE | KEEP),
     'killer': Rule(int, PRIVATE | KEEP),
     'killer_name': Rule(str, PRIVATE),  # ephemeral, projected as killer
+    # dead_page_new._init_ui:278 and state_die:30 consume a display name.
+    # Player kills have no monsters_show key to reconstruct after relog.
+    'player_name': Rule(str, SERVER | KEEP),
+    'hostnum': Rule(int, PRIVATE | KEEP),
     'killer_id': Rule(bytes, PRIVATE | KEEP),
 })
 

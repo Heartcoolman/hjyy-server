@@ -4,7 +4,7 @@ from hjyy.protocol.area_props import assignments
 from .avatar import LOGIN, SCHEMA_VERSION
 from .delta import Delivery
 from .engine import Properties
-from . import equipment, zongmen_draw
+from . import equipment, p10_shenbing, zongmen_draw
 from .schema import View
 
 
@@ -71,6 +71,7 @@ def owner_fields(fields):
         if bag and 'capacity' in bag:
             result[name] = _bag_fields(bag)
     equipment.project(result)
+    p10_shenbing.project(result)
     return outfit_fields(result)
 
 
@@ -101,6 +102,8 @@ def creation_props(state: Properties, batch: Delivery, *, position=None, appeara
             fields['chat'] = {**fields.get('chat', {}), **social['chat']}
         if 'friends' in social:
             fields['friends'] = social['friends']
+        if 'spe_follow' in social:
+            fields['spe_follow'] = social['spe_follow']
     result.props.extend(assignments(fields))
     return result
 

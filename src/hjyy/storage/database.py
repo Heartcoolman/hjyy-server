@@ -37,7 +37,10 @@ class Database:
             self.db.execute('PRAGMA foreign_keys=ON')
             for migration in ('001_initial.sql', '002_face_drafts.sql', '003_private_chat.sql',
                               '004_friends.sql', '005_friend_groups.sql', '006_wave_p4.sql',
-                              '007_guild_assets.sql', '008_p6_trade.sql'):
+                              '007_guild_assets.sql', '008_p6_trade.sql',
+                              '009_p11_contacts.sql', '010_p11_fair_lunjian.sql',
+                              '011_p11_battlefield.sql', '012_p11_guild_bandit_pve.sql',
+                              '013_p11_treasure_guild_war.sql', '014_p8_jieyi.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

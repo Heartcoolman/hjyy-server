@@ -163,10 +163,15 @@ def grant(data, tw, items, *, bound):
     data[NORMAL_BAG] = bag
 
 
-def _resets(tw, play_no, weekday):
+def _resets(tw, play_no, previous, today):
     row = tw.rows['play_index'].get(play_no)
     days = row.get('refresh_day_time') if row else None
-    return not days or weekday in days
+    if not days or previous is None:
+        return True
+    # Refresh_day_play:387 runs every game day. Catch up on missed ticks
+    # after a logout, including the Monday-only reset in play_index[52].
+    elapsed = (today - previous).days
+    return any((today.isoweekday() - weekday) % 7 < elapsed for weekday in days)
 
 
 def refresh(data, tw, now):
@@ -179,14 +184,13 @@ def refresh(data, tw, now):
     total = sum(state['play_liveness'].values())
     state['refresh_time'] = int(now)
     new_week = last_day is None or week_of(last_day) != week_of(today)
-    weekday = today.isoweekday()
     for play_no in state['play_times']:
         if new_week:
             state['play_times_weekly'][play_no] = 0
-        if _resets(tw, play_no, weekday):
+        if _resets(tw, play_no, last_day, today):
             state['play_times'][play_no] = 0
     for play_no in state['play_liveness']:
-        if _resets(tw, play_no, weekday):
+        if _resets(tw, play_no, last_day, today):
             state['play_liveness'][play_no] = 0
     for level_id, unclaimed in state['rewards'].items():
         if unclaimed:

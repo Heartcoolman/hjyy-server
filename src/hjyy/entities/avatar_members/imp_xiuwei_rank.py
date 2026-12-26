@@ -10,7 +10,7 @@ rank_rpc_get_my_data(Dict, Str), rank_rpc_get_rank_idx(Str, Str, Int) and
 rank_rpc_get_max_level(Dict). Reads only: no request changes character state.
 """
 from hjyy.diagnostics.gaps import label
-from hjyy.services import xiuwei_rank as rank
+from hjyy.services import level_cap, xiuwei_rank as rank
 from hjyy.services.movement import movement_delivery
 from hjyy.storage import xiuwei_rank as store
 from .registry import Method
@@ -55,7 +55,7 @@ async def request(session, name, args):
         if values is None:
             app.gaps.record('xiuwei_rank', name, 'invalid_request', session=session)
             return
-        options = dict(level_cap=app.config.level_cap)
+        options = dict(level_cap=level_cap.realm_cap(world.tw, app.config))
         if name != 'rank_get_server_max_level':
             options.update(host=app.config.server_id, wire=app.codec.wire)
         if name == 'rank_get_rank_index':

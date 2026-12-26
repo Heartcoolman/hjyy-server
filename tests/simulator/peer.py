@@ -10,6 +10,9 @@ SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST'}
 VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'} | SPEEDS
 TEAM = {'team_id', 'leader_id', 'capacity', 'cs_team_tag', 'cs_team_members'}
 TITLE = {'equip_title', 'auto', 'speed'}
+FALL = {'is_disabled': int, 'is_during_recover': int, 'remain_progress': float,
+        'fall_recover_ts': int, 'help_target': bytes, 'helper_num': int,
+        'help_speedup': float, 'recover_mates': dict}
 MOBILITY = {'jump': {'InWater', 'InDeepWater'},
             'mount': {'is_riding', 'used_mount', 'is_flying', 'riding_mode'},
             'mounts_data': {'has_mounts', 'dress_mount', 'dress_mounts'}}
@@ -109,6 +112,16 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
                 require('title.' + field not in fields, 'duplicate title field')
                 fields.add('title.' + field)
             continue
+        if catalog and root == 'fall':
+            require(type(leaves) is dict and leaves and leaves.keys() <= FALL.keys(),
+                    'private fall information')
+            if initial:
+                require(not path and leaves.keys() == FALL.keys(), 'missing fall fields')
+            for field, entry in leaves.items():
+                require(type(entry) is FALL[field], 'bad fall field')
+                require('fall.' + field not in fields, 'duplicate fall field')
+                fields.add('fall.' + field)
+            continue
         if catalog and root in MOBILITY:
             require(type(leaves) is dict and leaves.keys() <= MOBILITY[root], 'private mobility field')
             if initial:
@@ -168,6 +181,8 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
         health = {'attr.' + name for name in VITALS} if catalog else {'alive'}
         if catalog:
             health.update(root + '.' + field for root in MOBILITY for field in MOBILITY[root])
+            if any(field.startswith('fall.') for field in fields):
+                health.update('fall.' + field for field in FALL)
             if any(field.startswith('team.') for field in fields):
                 health.update('team.' + field for field in TEAM)
             if any(field.startswith('title.') for field in fields):

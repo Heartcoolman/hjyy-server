@@ -119,7 +119,7 @@ async def _speed(world, player, data, flag):
     data.navigating = number if flag else 0
 
 
-def _weather(world, data):
+def _weather(world, data=None):
     current = realm(world)
     slot = int(time.time()) // _WEATHER_SECONDS
     if current.weather_slot != slot:
@@ -132,9 +132,13 @@ def _weather(world, data):
             if valid:
                 result[no] = valid[(slot + no) % len(valid)] if scene.get('weather_change_mode') else valid[0]
         current.weather, current.weather_slot = result, slot
-    if data.weather_slot != slot:
+    if data is not None and data.weather_slot != slot:
         data.override = None
     return current.weather, slot
+
+
+def initial_weather(world, scene):
+    return _weather(world)[0].get(scene) if world.tw.rows.get('weather_info') else None
 
 
 async def _refresh_weather(world, player, data, *, force=False):

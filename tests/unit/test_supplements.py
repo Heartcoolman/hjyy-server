@@ -26,6 +26,25 @@ def copy_export(stage, tables):
 
 
 class SupplementTests(unittest.TestCase):
+    def test_old_generations_are_not_retained_by_quest_and_hit_indices(self):
+        import gc
+        import weakref
+        from hjyy.services import battle_hits, story_engine, tasks
+        from hjyy.services.tw_data import TwData
+
+        first = TwData.load()
+        second = TwData.load()
+        self.assertIs(first.rows['tasks'], second.rows['tasks'])
+        self.assertIs(tasks.index(first), tasks.index(first))
+        self.assertIsNot(tasks.index(first), tasks.index(second))
+        self.assertIsNot(battle_hits._hit_points(first), battle_hits._hit_points(second))
+        self.assertEqual(story_engine._cached(first, 'test', 1, lambda: 1), 1)
+        self.assertEqual(story_engine._cached(second, 'test', 1, lambda: 2), 2)
+        previous = weakref.ref(first)
+        del first
+        gc.collect()
+        self.assertIsNone(previous())
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -43,11 +62,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=94, tables=1458, rows=324089,
-                                      bytes=107154550, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=95, tables=1459, rows=331011,
+                                      bytes=109590461, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1458)
+        self.assertEqual(len(rows), 73 + 1459)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +74,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1553)
+        self.assertEqual(len(rows), 1554)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')

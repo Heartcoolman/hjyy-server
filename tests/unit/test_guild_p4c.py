@@ -239,8 +239,12 @@ class Contract(GuildCase):
         loaded = Registry(catalog=catalog).current.by_name
         # The offline-work query belongs to the guild home, not membership.
         home = 'rpc_guild_home_world_stop_offline_work'
+        from hjyy.entities.avatar_members import imp_p11_dmj_pve, imp_p11_pvp_guild
+        war_and_trials = {n for m in (imp_p11_dmj_pve, imp_p11_pvp_guild)
+                          for n in m.ROUTES if n.startswith('rpc_guild')}
+        self.assertEqual(len(war_and_trials), 10)
         self.assertEqual({n for n in loaded if n.startswith('rpc_guild')},
-                         set(ROUTES) | {home, 'rpc_guild_pull_stub_data'})
+                         set(ROUTES) | war_and_trials | {home, 'rpc_guild_pull_stub_data'})
         self.assertEqual(loaded[home].requires, 'catalog')
         self.assertEqual(loaded[home].wire_signatures, ((0, ()),))
         self.assertEqual(len(ROUTES), 17)

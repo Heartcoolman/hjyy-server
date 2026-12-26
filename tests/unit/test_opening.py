@@ -177,12 +177,14 @@ class OpeningQueries(unittest.TestCase):
         local = [point for point in graph['npc_points'] if point[1] == 74]
         self.assertEqual(len(local), 12)
         self.assertIn([15147, 74, 63], local)
-        # These templates also appear outside the prologue, in three separate scenes.
+        # P9 also locks the reuses in scenes 28 and 21012.
         other = [point for point in graph['npc_points'] if point[1] != 74]
         self.assertCountEqual(other, [
             [3247, 10, 121], [3248, 10, 122], [3249, 10, 123],
             [3247, 6000, 123], [3248, 6000, 124], [3249, 6000, 125],
             [3247, 6001, 123], [3248, 6001, 124], [3249, 6001, 125],
+            [3247, 21012, 121], [3248, 21012, 122], [3249, 21012, 123],
+            [60136, 28, 570], [60180, 28, 571], [60184, 28, 572],
         ])
         for npc, scene, serial in other:
             self.assertEqual(self.tw.get(f'spaces.s{scene}.npc', serial)['npc_no'], npc)
@@ -191,7 +193,7 @@ class OpeningQueries(unittest.TestCase):
         self.assertEqual(graph['npcs']['battle_npcs_no'], [15908, 96005])
         self.assertEqual(graph['gaps']['no_npc_model'], [515101])
         self.assertEqual(graph['gaps']['no_static_point'], [
-            60136, 60180, 60184, 515099, 515100, 515101])
+            515099, 515100, 515101])
         self.assertNotIn('missing_post_task', graph['gaps'])
         self.assertNotIn('missing_tasks', graph['gaps'])
         self.assertNotIn('missing_traps', graph['gaps'])

@@ -98,6 +98,7 @@ P11_DMJ_PVE = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pve'
 P11_DMJ_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-dmj-pyc'
 P11_PVP_GUILD = ROOT / 'runtime/HJYY-Dev/tw-typed-p11-pvp-guild'
 P9_ADVENTURE_ENTRANCES = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-adventure-entrances'
+P9_WORLD_BUTTONS = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-world-buttons'
 P9_WORLD_TRIGGERS = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-world-triggers'
 P9_CORE_DEPENDENCIES = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-dependencies'
 P9_CORE_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-p9-core-pyc'
@@ -149,7 +150,8 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                P11_DMJ_PVE: 152, P11_DMJ_PYC: 2, P11_PVP_GUILD: 46,
                P9_CORE_DEPENDENCIES: 16, P9_CORE_PYC: 2, P10_CORE_DEPENDENCIES: 24,
                P11_LOCAL_PLAY: 54, P11_LOCAL_PYC: 4, P9_WORLD_TRIGGERS: 2, P11_FORCE_VAULT: 3,
-               P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2}
+               P9_ADVENTURE_ENTRANCES: 2, P10_SHENBING_CORE: 5, P10_P11_ENTRANCES: 2,
+               P9_WORLD_BUTTONS: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -157,7 +159,7 @@ INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQ
                   P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
                   P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD,
                   P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES,
-                  P10_SHENBING_CORE, P10_P11_ENTRANCES}
+                  P10_SHENBING_CORE, P10_P11_ENTRANCES, P9_WORLD_BUTTONS}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
@@ -326,9 +328,10 @@ def _checked(entry):
     return rows
 
 
-# The catalog now reads more than 48 tables at login. Keep a full generation
-# hot across isolated servers. Entry includes both file stamps and digests.
-_cached = lru_cache(maxsize=160)(_checked)
+# Retain the immutable bodies of one complete generation across local
+# sessions. Entry still includes file stamps and digests. A reload cannot
+# reuse a modified row, even if the relative file path did not change.
+_cached = lru_cache(maxsize=1600)(_checked)
 
 
 def catalog_files(root=EXPORT, *, extra=None, m2=False):

@@ -13,12 +13,19 @@ area_service:76 iterates the region table keys. All 27 trigger rows with
 direct actor creation place their actor inside the polygon of that ID.
 region_tag is a separate index. Trigger 627 has no matching region ID in
 scene 47 and process 1198 probability=0. Never substitute region 29.
+TriggerPlayerExpression:42/49 checks player_expression and sends one int.
+WorldCommonService:535/671/681 reads [graph, clip], dialogs_no and black_text.
+Processes 54..61 use status 37 (s7 region 1) and the expression critic at
+spaces.s7.npc[300339]. world_function achievements have type 25 and unit 1.
+Scene 7 process 218 issues npc_emails[3835] independently of favor thresholds.
 
 SERVER_DRAFT_POLICY: use Taipei game-day boundaries, [low, high) sections,
 seconds for cooldowns, per-character NPC state, first eligible process by
 ID and one real transition per region edge. Unsupported conditions never
 match, unsupported effects cancel the whole draft. No implicit success or
 automatic task completion. The archive is not a runtime data source.
+Require an active permitted expression, an actual nearby critic and no
+duplicate reward. Use game days for simple reward_group_limit.limit only.
 """
 from datetime import datetime
 import math
@@ -30,7 +37,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.p9_jianghu import JOURNAL, WORLD
 from hjyy.sync.schema import View
-from . import day_play, story_engine
+from . import day_play, mail, p8_achieve_book, story_engine
 from .p9_jianghu import Observed, Rejected, require
 from .movement import movement_delivery
 from .tables import positive, position
@@ -43,16 +50,17 @@ TRIGGERS, STATUS, PROCESSES, EFFECTS, PLAYERS, NPCS, BASIC = TABLES
 CLIENT = 'world_common_new_trigger_info'
 _CONDITIONS = frozenset("""
 id player_attribute player_attribute_section npc_no npc_attribute npc_attribute_section
-player_school date scene_range item_have
+player_school date scene_range item_have weather player_buff
 """.split())
 _FUNCTIONS = frozenset("""
 id npc_no npc_popo npc_popo_duration npc_dialog npc_dialog_duration npc_anmi
 npc_attribute npc_attribute_change player_attribute player_attribute_change
 player_popo player_popo_duration goto_id cutscene range_max fetch_task_no
 npc_local_create npc_coordinate npc_yaw lifetime npc_delete
+achievement reward mail_id black_text black_text_duration dialogs_no player_anmi player_buff
 """.split())
 _PATH = re.compile(r'([a-z_]+)\.([A-Za-z_]+)(?:\[([0-9]+)\])?')
-_NAMES = {'enter_space': 'scene_in', 'enter_range': 'npc_range',
+_NAMES = {'enter_space': 'scene_in', 'enter_range': 'npc_range', 'play_expression': 'player_expression',
           'chat_with_npc': 'npc_chat', 'enter_region_in_space': 'scene_range_in',
           'leave_region_in_space': 'scene_range_out'}
 
@@ -182,6 +190,10 @@ def _eligible(data, tw, seen, number, npc):
         return False
     if row.get('npc_no') and row['npc_no'] != npc:
         return False
+    if row.get('weather') and data.get('weather', {}).get('current_weather') not in row['weather']:
+        return False
+    if row.get('player_buff') and seen.buffs.isdisjoint(row['player_buff']):
+        return False
     if row.get('date'):
         start, end = (datetime(*t, tzinfo=day_play.TZ).timestamp() for t in row['date'])
         if not start <= seen.now < end:
@@ -202,7 +214,47 @@ def _eligible(data, tw, seen, number, npc):
     return True
 
 
-def _effect(plan, tw, seen, number, source_wire, source_npc):
+def _reward(plan, tw, seen, reward, rng):
+    from .kill_rewards import daily_group
+    group = daily_group(tw, reward)
+    if not group:
+        raise Rejected('unknown_world_reward_limit')
+    key, limit = group
+    ledger = plan.data.setdefault(JOURNAL, {})
+    days = ledger.setdefault('world_reward_day', {})
+    counts = ledger.setdefault('world_reward_count', {})
+    day = day_play.game_day(tw, seen.now).toordinal()
+    if days.get(key, 0) > day or days.get(key) == day and counts.get(key, 0) >= limit:
+        raise Rejected('world_reward_limit')
+    try:
+        day_play.roll(tw, reward, plan.data['base']['level'], rng, plan.drops)
+    except day_play.Unsupported as exc:
+        raise Rejected('unverified_world_reward') from exc
+    counts[key] = counts.get(key, 0) + 1 if days.get(key) == day else 1
+    days[key] = day
+
+
+def _world_letter(plan, tw, seen, no):
+    from .p9_jianghu_favor import index_mail
+    sent = plan.data.setdefault(JOURNAL, {}).setdefault('world_mail', {})
+    if no in sent:
+        return
+    row = tw.get('npc_emails', no)
+    # These are story mail, including authors with no NPC favor pattern.
+    if (row.get('mail_type') != 1 or set(row) - {
+            'id', 'sender_npc', 'title', 'content', 'mail_type', 'if_top', 'display'}):
+        raise Rejected('unverified_world_mail')
+    sender = tw.get('npcs', row['sender_npc'])['npc_name']
+    key = f'world:{mail.owner_key(seen.character)}:{no}'
+    plan.letters.append(mail.prepare_record(
+        tw, seen.character, title=row['title'], content=row['content'], sender=sender,
+        sender_npc=row['sender_npc'], template_no=no, source='npc_favor',
+        idempotency_key=key, now=seen.now))
+    index_mail(plan.data, tw, no, seen.now)
+    sent[no] = seen.now
+
+
+def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
     from . import p9_jianghu_guide as guide
     row = tw.get(EFFECTS, number)
     if set(row) - _FUNCTIONS:
@@ -229,6 +281,23 @@ def _effect(plan, tw, seen, number, source_wire, source_npc):
                 _change(plan.data, tw, seen, key, delta, npc if field == 'npc_attribute' else None)
     if 'fetch_task_no' in row:
         guide.offer(plan.data, tw, seen, row['fetch_task_no'])
+    if aid := row.get('achievement'):
+        achievement = tw.get('achievement', aid)
+        if (achievement.get('world_function') != 1 or achievement.get('type') != 25
+                or achievement.get('unit') != 1):
+            raise Rejected('unverified_world_achievement')
+        plan.data.setdefault('achievement', {})
+        p8_achieve_book.finish_achievement(plan.data, tw, aid, seen.now)
+    if reward := row.get('reward'):
+        _reward(plan, tw, seen, reward, rng)
+    if template := row.get('mail_id'):
+        _world_letter(plan, tw, seen, template)
+    for no in row.get('player_buff', ()):
+        effect = tw.get('buffs', f'{no}_1')
+        if (effect.get('offline_delete') != 1 or effect.get('rm_cond') not in (1, 15)
+                or effect.get('rm_param', 0) <= 0):
+            raise Rejected('unverified_world_buff')
+        plan.buffs.append(no)
     if local := row.get('npc_local_create'):
         spec = tw.get('npcs', local)
         seconds = row.get('lifetime', tw.get(BASIC, 1)['lifetime'])
@@ -257,6 +326,14 @@ def _effect(plan, tw, seen, number, source_wire, source_npc):
         reply('npc_anmi', dict(npc_id=wire, anim=list(row['npc_anmi'])))
     if row.get('player_popo'):
         reply('player_popo', dict(player_popo=list(row['player_popo']), duration=row['player_popo_duration']))
+    if row.get('black_text'):
+        reply('black_text', dict(black_text=row['black_text'], black_text_duration=row['black_text_duration']))
+    if row.get('player_anmi'):
+        reply('player_anmi', list(row['player_anmi']))
+    if row.get('dialogs_no'):
+        if row['dialogs_no'] not in tw.rows.get(f'spaces.s{seen.scene}.dialog', {}):
+            raise Rejected('unverified_world_dialog')
+        reply('dialogs_no', row['dialogs_no'])
     for key in ('goto_id', 'cutscene'):
         if row.get(key):
             reply(key, row[key])
@@ -276,7 +353,7 @@ def _process(plan, tw, seen, number, wire, npc, rng, visited):
     effects = row.get('function' if passed else 'fail_function', ())
     applied = False
     for effect in effects:
-        if _effect(plan, tw, seen, effect, wire, npc):
+        if _effect(plan, tw, seen, effect, wire, npc, rng):
             applied = True
     if passed and row.get('next_process'):
         children = row['next_process']
@@ -305,6 +382,8 @@ def trigger(plan, tw, seen, kind, match, rng):
             return False
         if kind == 'scene_in' and arg not in allowed:
             return False
+        if kind == 'player_expression' and arg not in allowed:
+            return False
         if kind == 'npc_gift' and not any(arg in gift for gift in allowed.get(str(npc), ())):
             return False
         if kind.startswith('scene_range_') and arg[1] not in allowed.get(str(arg[0]), ()):
@@ -329,16 +408,62 @@ def trigger(plan, tw, seen, kind, match, rng):
     return False
 
 
+def _watchman(plan, tw, seen, args, rng):
+    """npc_func.transport_and_navigate:458 -> goto_btn_config[3948..3951]
+    -> WorldCommonService.trigger_btn_event:398..435 (process_no, btn_cd).
+    Compare the four literal call strings only. No script is ever evaluated.
+    """
+    number, delay = args
+    default = tw.get(BASIC, 1)['button_cd']
+    if (seen.scene != 7 or not positive(number) or number not in range(171, 175)
+            or type(delay) not in (int, float) or delay != default or 112285 in seen.buffs):
+        raise Rejected('invalid_watchman_button')
+    npc = seen.target(seen.dialog_id)
+    row = tw.get('npcs', npc)
+    if (npc not in {tw.get('spaces.s7.npc', i)['npc_no'] for i in range(282, 286)}
+            or row.get('button_1_function') != 14 or len(row.get('button_1_params', ())) != 1):
+        raise Rejected('invalid_watchman_speaker')
+    entry = tw.get('goto_btn_config', row['button_1_params'][0])
+    if (entry['id'] not in range(3948, 3952) or
+            entry.get('exec_func') != f'G.service.world_common.trigger_btn_event({number})'):
+        raise Rejected('unmatched_watchman')
+    if not _process(plan, tw, seen, number, seen.dialog_id, npc, rng, set()):
+        raise Rejected('invalid_watchman_process')
+    if plan.buffs != [112285]:
+        raise Rejected('unverified_watchman_buff')
+    ledger = plan.data.setdefault(JOURNAL, {}).setdefault('process_until', {})
+    ledger[number] = float(seen.now + default)
+
+
 def request(plan, tw, seen, name, args, rng):
     operation = name.removeprefix('rpc_bigjianghu_')
     kind = _NAMES.get(operation)
     journal = plan.data.get(JOURNAL, {})
     wire = npc = None
-    if kind == 'npc_range':
+    if operation == 'button_click':
+        return _watchman(plan, tw, seen, args, rng)
+    if kind == 'player_expression':
+        arg, = args
+        if not positive(arg) or arg != seen.expression:
+            raise Rejected('invalid_world_expression')
+        # The client sends only the expression number. Never take a target
+        # supplied in an unrelated dialogue or another scene.
+        npc = tw.get('spaces.s7.npc', 300339)['npc_no']
+        if seen.scene != 7 or not _inside(tw, seen, 1):
+            raise Rejected('invalid_expression_region')
+        nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
+        wire = next((w for w, no in nearby.items() if no == npc), None)
+        if not wire:
+            raise Rejected('missing_expression_npc')
+    elif kind == 'npc_range':
         wire, arg = args
         if type(arg) not in (int, float) or not math.isfinite(arg) or arg <= 0:
             raise Rejected('invalid_world_radius')
         npc = seen.target(wire, arg)
+        if npc == 22837 and 112285 not in seen.buffs:
+            # Processes 191..195 all require status 63. A local thief can
+            # outlive the watchman's offline_delete buff on reconnect.
+            raise Rejected('watch_shift_ended')
     elif kind == 'npc_chat':
         wire, = args
         npc = seen.target(wire)

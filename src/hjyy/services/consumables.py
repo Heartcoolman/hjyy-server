@@ -422,7 +422,7 @@ def playtest_kind(row):
     kind, subtype = row.get('type'), row.get('subtype')
     if kind == ORDINARY_TYPE and subtype == TITLE_SUBTYPE:
         return 'title'
-    if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE and row.get('no') == 371097:
+    if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE:
         return 'emotion'
     if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE and row.get('no') == 3105167:
         return 'chat_custom'
@@ -468,13 +468,21 @@ def plan_title_item(state, tw, row, now=None):
     )
 
 
-def plan_emotion_item(state, row):
-    """ActionPanel checks action_no membership in emotion.unlock_emotions."""
+def plan_emotion_item(state, tw, row):
+    """ActionPanel checks action_no membership in emotion.unlock_emotions.
+
+    stuff_items[371012].action_no=48 and action_infos[48].unlock_stuff
+    point to each other, just as 371097 and 748 do. Require both directions.
+    """
     if not _level_ok(state, row):
         return _refused('emotion', 'level_too_low')
     action_no = row.get('action_no')
     if type(action_no) is not int or action_no <= 0:
         return _refused('emotion', 'missing_action_no')
+    action = tw.rows.get('action_infos', {}).get(action_no)
+    if (not action or action.get('no') != action_no or action.get('unlock_stuff') != row.get('no')
+            or not 1 <= state.get('base', {}).get('level', 0) <= 129):
+        return _refused('emotion', 'unverified_action_item')
     unlocked = state.setdefault('emotion', {}).setdefault('unlock_emotions', {})
     if action_no in unlocked:
         return _refused('emotion', 'already_owned')
@@ -535,7 +543,7 @@ def plan_playtest_item(state, tw, row, now=None):
     if kind == 'title':
         return plan_title_item(state, tw, row, now)
     if kind == 'emotion':
-        return plan_emotion_item(state, row)
+        return plan_emotion_item(state, tw, row)
     if kind == 'chat_custom':
         return plan_chat_custom_item(state, row)
     if kind == 'book':

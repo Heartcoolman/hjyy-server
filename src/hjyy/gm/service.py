@@ -11,6 +11,7 @@ from hjyy.config import ROOT
 from hjyy.services import diamonds, mail as mail_service
 from hjyy.storage import emails as email_store
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN as EQUIP_WORN
+from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.services.chapter import CURRENT, instances
 from hjyy.services.movement import MoveError
 from hjyy.services.tables import TableError
@@ -98,8 +99,8 @@ def _equipment_detail(state: Mapping, cat: GmCatalog) -> list[dict]:
         if not isinstance(container, Mapping):
             continue
         rows = []
-        for raw_id, item in container.items():
-            if raw_id == 'capacity' or not isinstance(item, Mapping):
+        for raw_id, item in iter_items(container):
+            if not isinstance(item, Mapping):
                 continue
             no = item.get('No')
             name = cat.item_name(no)[0] if type(no) is int else None

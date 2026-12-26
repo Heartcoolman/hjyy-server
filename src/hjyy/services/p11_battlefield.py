@@ -24,6 +24,7 @@ import time
 from uuid import uuid4
 
 from generated import common_pb2 as pb
+from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.growth import ATTRS
 from hjyy.sync.nested import child_writes
@@ -43,14 +44,7 @@ from .p11_fair_lunjian import Reject, require
 from .tw_contracts import sync_event
 from .visibility import Actor, Stationary, frame
 
-SCHEMA = fair.SCHEMA + """
-CREATE TABLE IF NOT EXISTS p11_results(
-    battle TEXT NOT NULL, pid BLOB NOT NULL, verdict TEXT NOT NULL,
-    settled INTEGER NOT NULL DEFAULT 0, reward TEXT, claimed INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY(battle,pid)
-);
-CREATE INDEX IF NOT EXISTS p11_outstanding ON p11_results(pid,claimed);
-"""
+SCHEMA = fair.SCHEMA + (PROJECT_ROOT / 'migrations' / '011_p11_battlefield.sql').read_text()
 
 OLD, NEW, MOBA, CHIJI = 'battlefield', 'battlefield_new', 'battlefield_moba', 'chiji'
 FIELDS = (OLD, NEW, MOBA)
@@ -498,16 +492,15 @@ def _window(tw, key, size, now):
 
 
 def _check(world, key, group, peers, now, *, queued=False):
+    from .visits import occupied
     tw = world.tw
-    ordinary = lunjian_battle.peek(world)
     bases = []
     for p in peers:
         require(_live(world, p) and not p.pending and not p.combat.dead
                 and not p.combat.in_battle and lunjian.is_main_world(tw, p.actor.body.spaceno),
                 fair.NOT_WORLD)
         require(queued or not busy(world, p), fair.BUSY)
-        require(not ordinary or (p.actor.guid not in ordinary.queue
-                                 and p.actor.guid not in ordinary.by_guid), fair.BUSY)
+        require(not occupied(world, p, 'arena'), fair.BUSY)
         require(world.teams.by_member.get(p.session.entity.wire_id) is group, fair.WRONG_TEAM)
         require(p.actor.properties.snapshot_root('attr', View.OWNER)['HP'] > 0, fair.NOT_WORLD)
         bases.append(p.actor.properties.snapshot_root('base', View.OWNER))
@@ -2582,7 +2575,7 @@ async def recover_locked(world, player):
         return
     await _recover_results(world, player)
     await season_refresh_locked(world, player)
-    await fair.update_team_locked(world, player, now=time.time())
+    await fair.update_team_locked(world, player, now=time.time(), on_login=True)
     raw = player.session.char.id
     room = state(world).by_pid.get(raw)
     if room:

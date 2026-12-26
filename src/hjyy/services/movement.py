@@ -112,10 +112,12 @@ class Travel:
         roll = self.roll
         if not roll:
             return None
+        from . import p11_battlefield as pvp
         body = player.actor.body
         jitter = self.limits.burst / self.limits.max_speed
         if (player.combat.cast is not roll.cast or roll.cast.epoch != player.view.epoch
                 or player.pending or player.air.active or player.combat.forbid_move
+                or pvp.forbid_move(player.session.app.world, player)
                 or body.school != 4 or body.body_type != roll.body_type or body.spaceno != roll.scene
                 or not 0 <= now - roll.start <= min(1.467, roll.duration + jitter)):
             self.roll = None

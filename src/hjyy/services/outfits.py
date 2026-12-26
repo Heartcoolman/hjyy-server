@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from hjyy.sync.schema import View
+from . import p9_equip_deep
 from .tables import positive
 from .task_items import NORMAL_BAG
 
@@ -210,8 +211,13 @@ class Outfits:
         self._identity(base)
         _require(isinstance(owned, (Mapping, Set, tuple, list))
                  and all(map(positive, owned)), 'invalid_ownership')
-        _require(isinstance(worn, Mapping) and len(worn) <= len(_SUBTYPES), 'invalid_worn')
-        current = self._selected(base, owned, worn)
+        _require(isinstance(worn, Mapping) and len(worn) <= len(_SUBTYPES) + 1, 'invalid_worn')
+        links = {no for no in worn if positive(no) and p9_equip_deep.is_mingzhui_view(self.tw, no)}
+        _require(len(links) <= 1 and len(worn) - len(links) <= len(_SUBTYPES), 'invalid_worn')
+        for no in links:
+            index = self.tw.get('mingzhui_misc', 1)['mingzhui_view_type']
+            _require(no not in owned and worn[no] == {'index': index}, 'invalid_worn')
+        current = self._selected(base, owned, (no for no in worn if no not in links))
         for style in current:
             entry = worn[style.view_no]
             _require(isinstance(entry, Mapping) and entry.keys() == {'index'}
@@ -241,7 +247,10 @@ class Outfits:
         else:
             result = [s for s in current if not any(s.conflicts(n) for n in requested)]
             result.extend(requested)
-        return {style.view_no: {'index': style.view_type} for style in result}
+        updated = {style.view_no: {'index': style.view_type} for style in result}
+        updated.update((no, dict(entry)) for no, entry in worn.items()
+                       if p9_equip_deep.is_mingzhui_view(self.tw, no))
+        return updated
 
     def validate_live(self, state):
         equip = state['equip_views']
@@ -254,6 +263,8 @@ class Outfits:
         dyeing.validate(self.tw, state)
         self.validate(state['base'], owned, self.slots(state))
         for no, item in equip['dress_views'].items():
+            if p9_equip_deep.is_mingzhui_view(self.tw, no):
+                _require(p9_equip_deep.mingzhui_view(state, self.tw) == no, 'invalid_projection')
             plan = equip.get('dyeing', {}).get(no)
             public = dyeing.projection(self.tw, state['base'], no, plan)
             _require(item == dict(index=item['index'], **public), 'invalid_projection')

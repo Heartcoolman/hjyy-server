@@ -933,10 +933,10 @@ class JingmaiRuntimeTests(JingmaiCase, unittest.IsolatedAsyncioTestCase):
 
             db.load_properties = load_properties
             app.db = db
-            app.codec = None
             char = Character(new_id(), '经脉测试', 30, 1, 1, {}, 74,
                              (0.0, 0.0, 0.0), 0.0, 1)
-            avatar = SimpleNamespace(guid=91, wire_id=b'x' * 12)
+            # Login includes the owner's arena profile in the same snapshot.
+            avatar = SimpleNamespace(guid=91, wire_id=app.codec.wire(char.id))
             session = SimpleNamespace(session_id='s1', is_simulator=False, state='IN_GAME')
             player, delivery, props = await world.prepare(session, char, avatar)
             owner = player.actor.properties.snapshot(View.OWNER)

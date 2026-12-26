@@ -6,10 +6,13 @@ from hjyy.services.chapter import instance_key
 from hjyy.services.movement import movement_delivery
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
+from . import imp_p10_shenbing
 from .registry import Method
 
 
 async def equip(session, name, args):
+    if await imp_p10_shenbing.try_shared(session, name, args):
+        return
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
     if player is None or player.session is not session:
@@ -17,7 +20,8 @@ async def equip(session, name, args):
     async with player.lock:
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:
             return
-        state = player.actor.properties.snapshot(View.OWNER)
+        state = player.actor.properties.snapshot(View.STORE)
+        state['base']['school'] = session.char.school
         removing = name == 'rpc_take_off_equip'
         try:
             equipment.move(state, world.tw, instance_key(args[0]), remove=removing)

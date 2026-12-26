@@ -99,7 +99,14 @@ async def query(session, name, args):
                 day_play.gap(session, name, 'unsupported_auction_flag')
                 return
             # These flags are separate from player consignments (auction_sale_*).
-            reply = 'auction_rpc_event', 0, {'event': 3, 'data': {'flag': flag, 'auctions': []}}
+            auctions = []
+            if flag == b'world_boss_':
+                world = session.app.world
+                if getattr(world, 'p11_pve', None):
+                    await world.p11_pve.start()
+                if getattr(world, 'world_boss', None):
+                    auctions = world.world_boss.auction_entries()
+            reply = 'auction_rpc_event', 0, {'event': 3, 'data': {'flag': flag, 'auctions': auctions}}
         elif name == 'hongbao_get_current_visible':
             reply = 'hongbao_do_event', {'event': 5, 'errcode': 0, 'data': {}}
         elif name == 'rpc_trader_stock_pull_info':

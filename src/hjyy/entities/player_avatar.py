@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
 from hjyy.services import actions, chapter, story_navigation, trades, world_traps
+from hjyy.services import p9_jianghu_adventure, p10_scene, p11_battlefield as pvp
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
@@ -51,7 +52,10 @@ async def enter(session, char):
     if app.world:
         app.world.activate(player)
         if app.config.catalog_items:
+            from .avatar_members import imp_p10_inventory, imp_p10_shenbing
             await trades.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p10_inventory.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            await imp_p10_shenbing.confirm_snapshot(session, state.entity_id, snapshot.revision)
             # The role is now active; surviving instances can restore their
             # return panel and flow snapshot using this new session's lock.
             await app.world.dungeons.on_relogin(player)
@@ -84,7 +88,9 @@ async def move(session, msg):
             if player:
                 char = player.actor.body
             xyz, yaw = read_move(session.entity, char, msg)
-            if player and not player.pending and player.combat.forbid_move:
+            if player and not player.pending and (
+                    player.combat.forbid_move or session.app.config.catalog_items and (
+                        p10_scene.anchored(player) or pvp.forbid_move(world, player))):
                 if player.travel:
                     player.travel.roll = None
                 # Compare the same float32 representation the client received.
@@ -138,6 +144,8 @@ async def move(session, msg):
         previous = char.position
         char.position, char.yaw = xyz, yaw
         if player:
+            if session.app.config.catalog_items:
+                p10_scene.observe(world, player, now)
             arriving = player.pending
             if arriving:
                 world.visits.landed(player)
@@ -162,6 +170,7 @@ async def move(session, msg):
                     await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
                 await world_traps.step_traps_locked(world, player)
+                await p9_jianghu_adventure.movement_locked(world, player)
                 if player.task_arrival:
                     await chapter.resolve_arrival_locked(world, player, now, moved=True)
     if msg.pos.HasField('stamp'):

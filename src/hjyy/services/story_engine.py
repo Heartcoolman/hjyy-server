@@ -7,6 +7,7 @@ from collections import deque
 import math
 
 from .tables import position, positive
+from .tw_data import generation_index as _cached
 
 PROLOGUE_SCENE = 74
 PROLOGUE_END = 15250
@@ -54,28 +55,6 @@ def _int_list(param):
         return tuple(int(str(v)) for v in param)
     except (TypeError, ValueError):
         return ()
-
-
-def _cached(tw, namespace, key, build):
-    """Memoize pure table-derived structures per TwData instance.
-
-    Keeps a strong reference to tw in the entry so id(tw) can never be reused
-    while cached. Never caches caller-mutated dicts.
-    """
-    cache = _CACHE.get(namespace)
-    if cache is None:
-        cache = _CACHE.setdefault(namespace, {})
-    bucket = cache.get(id(tw))
-    if bucket is None or bucket[0] is not tw:
-        bucket = (tw, {})
-        cache[id(tw)] = bucket
-    memo = bucket[1]
-    if key not in memo:
-        memo[key] = build()
-    return memo[key]
-
-
-_CACHE = {}
 
 
 def _walk_debate(tw, ques_argue_no):
@@ -367,15 +346,16 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
     return result
 
 
-def justify_history(tw, school, done) -> bool:
+def justify_history(tw, school, done, *, historical_schools=None) -> bool:
     """True iff generic main nodes in done form one reachable path set from 15250."""
     done_set = set(done or ())
     if PROLOGUE_END not in done_set:
         return False
     graph = _main_graph(tw)
     gen_done = done_set & graph['main_nos']
+    historical_schools = historical_schools or {}
     for n in gen_done:
-        if not _school_match(_task(tw, n), school):
+        if not _school_match(_task(tw, n), historical_schools.get(n, school)):
             return False
 
     # Mutual exclusion on branch entries: at most one mutex group root per fork.
@@ -386,7 +366,7 @@ def justify_history(tw, school, done) -> bool:
 
     children = graph['children']
     adj = {PROLOGUE_END: {n for n in (_task(tw, PROLOGUE_END) or {}).get('post_task') or ()
-                          if n in gen_done and _school_match(_task(tw, n), school)}}
+                          if n in gen_done and _school_match(_task(tw, n), historical_schools.get(n, school))}}
     for m in gen_done:
         adj[m] = {n for n in children.get(m, ()) if n in gen_done}
     seen = {PROLOGUE_END}

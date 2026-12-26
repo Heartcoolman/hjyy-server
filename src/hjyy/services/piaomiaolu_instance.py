@@ -270,6 +270,10 @@ class Instances:
                     or player.pending or session.state != 'IN_GAME'):
                 return
             dungeons = getattr(world, 'dungeons', None)
+            from .visits import occupied
+            if occupied(world, player):
+                await self._refuse(session, spaceno, ERR_ENTER_SPACE_OF_SWITCH_IN_TWO_FUBEN)
+                return
             if (self.instance_for_player(player) is not None
                     or dungeons is not None and dungeons.instance_for_player(player) is not None):
                 if player.actor.body.spaceno != spaceno:

@@ -10,6 +10,14 @@ from .tables import BUILD, TableError, positive
 from .tw_export import EXPORT, SUPPLEMENTS, TABLE_NAME, ExportRows
 
 
+def generation_index(tw, namespace, key, build):
+    """Memoize pure indices without pinning old catalogs across reloads."""
+    memo = getattr(tw, '_derived', {}).setdefault(namespace, {})
+    if key not in memo:
+        memo[key] = build()
+    return memo[key]
+
+
 @dataclass(frozen=True, slots=True)
 class ChatPrice:
     minimum: int
@@ -32,6 +40,11 @@ class ChatPrice:
 @dataclass(frozen=True)
 class TwData:
     rows: Mapping
+
+    @cached_property
+    def _derived(self):
+        """Pure derived indices live exactly as long as this table generation."""
+        return {}
 
     @classmethod
     def load(cls, *, root=EXPORT):

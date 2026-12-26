@@ -3,6 +3,7 @@ import time
 from uuid import uuid4
 
 from hjyy.sync.live import FieldError
+from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
 from .formula import evaluate
 from .task_items import NORMAL_BAG
@@ -65,7 +66,7 @@ def _speeds(tw, mount, data):
 def validate(state, tw):
     mount, data = state['mount'], state['mounts_data']
     table = tw.rows['ride_data']
-    if (set(data) != {'has_mounts', 'dress_mount', 'dress_mounts'}
+    if (set(data) - MOUNTS_DATA_CHILDREN.keys() != {'has_mounts', 'dress_mount', 'dress_mounts'}
             or any(no not in table or (end != -1 and end <= 0)
                    for no, end in data['has_mounts'].items())):
         raise FieldError(('mounts_data', 'has_mounts'), 'invalid_mount')
@@ -75,7 +76,7 @@ def validate(state, tw):
     no = data['dress_mount']
     if no != -1 and no not in data['dress_mounts'].values():
         raise FieldError(('mounts_data', 'dress_mount'), 'not_equipped')
-    if (set(mount) != {'is_riding', 'is_flying', 'used_mount', 'riding_mode'}
+    if (set(mount) - MOUNT_CHILDREN.keys() != {'is_riding', 'is_flying', 'used_mount', 'riding_mode'}
             or mount['is_flying']
             or mount['is_riding'] and (
                 no == -1 or mount['used_mount'] != str(no)

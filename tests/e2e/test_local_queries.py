@@ -62,7 +62,19 @@ class LocalQueries(WorldCase):
                 self.assertEqual(msg['e_c'], code)
                 self.assertEqual(msg['data']['owner_id'], player.session.entity.wire_id)
             info = await self.request(c, 'weather_get_all_spaces_data', callback_id=-1)
-            self.assertEqual(info['weather_do_event'], [dict(event=1, data={})])
+            # weather_service:109,130,200,275. Only selector 0 requests event 1.
+            packet, = info['weather_do_event']
+            self.assertEqual(set(packet), {'data'})
+            self.assertEqual(set(packet['data']), {'weather'})
+            weather = packet['data']['weather']
+            rows = self.world.tw.rows
+            choices = {no: ({row.get('weather_type'), *row.get('weather_id', ())}
+                            & rows['weather_info'].keys())
+                       for no, row in rows['scene_info'].items() if row.get('is_weather_displayed')}
+            self.assertTrue(weather)
+            self.assertEqual(set(weather), {no for no, valid in choices.items() if valid})
+            for no, value in weather.items():
+                self.assertIn(value, choices[no])
             self.assertEqual(revision, player.actor.properties.revision)
             self.assertFalse(player.session.unknown_counts)
 

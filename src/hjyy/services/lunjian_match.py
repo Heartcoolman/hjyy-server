@@ -85,7 +85,8 @@ async def match_locked(world, player, now=None):
         world.app.gaps.record('lunjian', 'lunjian_match', 'unsupported_or_dead',
                               session=player.session)
         return
-    if guid in current.queue or arena.battle_for(world, player) is not None:
+    from .visits import occupied
+    if guid in current.queue or arena.battle_for(world, player) is not None or occupied(world, player, current):
         await _event(world, player, rules.E_MATCH, rules.ERR_IN_MAP)
         return
     code = rules.match_error(tw, player.actor.body.spaceno, _in_team(world, player), now)
@@ -275,7 +276,9 @@ def _compatible(tw, a, b):
 
 
 def _eligible(world, player, epoch):
+    from .visits import occupied
     if (not _live(world, player) or player.pending or player.combat.dead
+            or occupied(world, player, arena.peek(world))
             or player.view.epoch != epoch or _in_team(world, player)
             or not rules.is_main_world(world.tw, player.actor.body.spaceno)
             or not rules.in_challenge_time(world.tw, time.time())):
