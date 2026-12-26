@@ -16,6 +16,12 @@ from hjyy.protocol.rpc_index import calculate_rpc_index
 
 # text_msg[168038], HD/bin_table/index110#0. imp_notice:15–18
 # rpc_notice_pop(Int msg_no, List args) calls gui_service.pop_err_msg.
+# skill_create_handler:476, zhenfa_data_handle:937, canbing_page_base:32,
+# equip_cuifeng:624. common/errcode.ERR_LACK_LEVEL, text_msg[112006].
+CAP_CATEGORY = '等级上限'
+LEVEL = 112006
+HOME_FROZEN = True  # SERVER_DRAFT_POLICY: same switch as the armory gate.
+HOME_CATEGORY = '宅邸、家园及装修'
 CLOSED = 168038  # 功能暂时关闭，请少侠耐心等待。
 _GROUPS = (
     ('宅邸、家园及装修', 0, """
@@ -313,6 +319,9 @@ _GROUPS = (
     ('停工休闲玩法', 5, """
         pageant_final_vote pageant_pass_lend
     """),
+    (CAP_CATEGORY, 0, 'canbing_open_menu'),
+    (CAP_CATEGORY, 1, 'rpc_created_skill_by_seg rpc_formation_activate'),
+    (CAP_CATEGORY, 2, 'rpc_equip_cuifeng'),
     ('面对面交易', 5, """
         rpc_cancel_face_deal rpc_launch_face_deal rpc_receive_face_deal rpc_reject_face_deal
     """),
@@ -346,7 +355,9 @@ def eligible(installed=None, *, active=(), catalog=None):
     """Constrain declarations to the local diagnostic names and verified calls."""
     if installed is None:
         installed = load_rpc_names(ROOT / 'data/rpc_names.json')
-    for name, (_, shapes) in DECLARATIONS.items():
+    for name, (category, shapes) in DECLARATIONS.items():
+        if not HOME_FROZEN and category == HOME_CATEGORY:
+            continue
         if name in active or installed.get(calculate_rpc_index(name)) != name:
             continue
         if catalog is not None:
@@ -394,7 +405,9 @@ async def reject(session, name, args):
         return
     category, _ = DECLARATIONS[name]
     session.log('world', event='frozen_feature_rejected', category_name=category,
-                rpc_name=name, reason='level_cap' if name in _FACE else 'frozen')
+                rpc_name=name, reason='level_cap' if name in _FACE or category == CAP_CATEGORY else 'frozen')
+    if category == CAP_CATEGORY:
+        return await session.reply('rpc_notice_pop', LEVEL, [])
     if name in _PARTY:
         return await session.reply('rpc_xy_party_operation_callback', _PARTY[name], CLOSED, {})
     if name == 'rpc_xy_double_instance_reply_adventure':

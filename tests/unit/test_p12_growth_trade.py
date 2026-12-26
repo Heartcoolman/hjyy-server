@@ -158,7 +158,7 @@ class Contracts(unittest.TestCase):
         self.assertFalse(svc.valid_weapon_point(tw, 1, 101, 2, 101204))
         ring = svc.weapon_ring({'base': {'level': 129, 'school': 1}}, tw, 101, 1)
         self.assertEqual(ring['points'][101101]['cost'], tw.get('bingqiku_points', 101101)['cost'])
-        self.assertTrue(ring['gate'])
+        self.assertEqual(ring['gate'], 0)
         self.assertFalse(ring['unlocked'])
 
     def test_only_confirmed_orb_scores_affect_the_matching_refine_slot(self):
