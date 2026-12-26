@@ -43,11 +43,11 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=90, tables=1446, rows=323921,
-                                      bytes=107104203, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=91, tables=1449, rows=324014,
+                                      bytes=107140472, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 1446)
+        self.assertEqual(len(rows), 73 + 1449)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
@@ -55,7 +55,7 @@ class SupplementTests(unittest.TestCase):
 
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 1541)
+        self.assertEqual(len(rows), 1544)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -311,6 +311,17 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(len(rows['shopping_cart_sales']), 11)
         self.assertEqual(len(rows['spaces.s11000.monster']), 38)
         self.assertEqual(len(rows['components']), 4225)
+        self.assertEqual(rows['guild_force_battle_interact']['78_1']['baozang_point'], 1)
+        rewards = rows['guild_force_battle_rewards'][1]
+        for n in (*rewards['winner_treasure'], *rewards['loser_treasure']):
+            self.assertGreater(rows['baoku_data'][rewards[f'treasure_{n}']]['per_max'], 0)
+        for size, config in rows['guild_force_battle_secret_treasure'].items():
+            if size:
+                for n in range(1, rows['guild_force_battle_base'][1]['baozang_upper_limit'] + 1):
+                    for item, amount in config.get(f'treasure_{n}', ()):
+                        self.assertIn(item, rows['baoku_data'])
+                        self.assertGreater(amount, 0)
+                    self.assertIn(config[f'treasure_{n}_mail'], rows['npc_emails'])
         self.assertEqual(set(rows['dummy_stat_spaces'][1]['spaces']), set(range(810, 820)))
         for name in ('fair_lunjian_equip', 'fair_lunjian_diamond'):
             self.assertEqual(rows.entries[name].key_type, ('int', 'tuple'))
