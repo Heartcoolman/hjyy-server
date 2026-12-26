@@ -37,13 +37,13 @@ jieyi_season_reward, jieyi_achievement, jieyi_achievement_season, jieyi_team,
 jieyi_people, jieyi_mount_sysd.
 
 SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
-- Team registry lives in memory on the world object
-  (getattr/setattr(world, '_p8_jieyi_state'), never in runtime.py). Each team
+- Team and recruit directories are restored from the same realm's SQLite
+  database. The local cache is rebuilt before the first request. Each team
   is mirrored into every online member's jieyi_data root on every mutation so
   the client properties stay coherent; leaving / being kicked / disband resets
   the member's jieyi_data root to the schema defaults. Offline members get
-  the mirrored root on their next mutation. Team state is not reloaded from a
-  persisted root on relogin in this draft.
+  the mirrored root on their next mutation. Unfinished invitation votes are
+  transient. Old saves without a team directory do not fabricate recruit posts.
 - Locking: every handler takes the per-world jieyi lock first, then locks all
   involved online players in ascending guid order (AsyncExitStack), commits
   through World.change_locked for each held player and flushes them. No other
@@ -92,12 +92,15 @@ from collections.abc import Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 import copy
 from datetime import datetime
+import json
 import time
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import p8_social
 from hjyy.sync.schema import View
+from hjyy.sync.store import _dump, _unpack
+from hjyy.storage.guild import atomic
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/jieyi_consts.py, TW 63.1.1.79)
@@ -249,6 +252,8 @@ def _now():
 class _JieyiState:
     def __init__(self):
         self.lock = asyncio.Lock()
+        self.revision = 0
+        self.saved = None
         self.teams = {}         # jid text -> team dict
         self.by_member = {}     # raw pid -> jid text
         self.invites = {}       # target raw -> {jid: invite entry}
@@ -267,6 +272,80 @@ def _state(world):
         state = _JieyiState()
         setattr(world, '_p8_jieyi_state', state)
     return state
+
+
+# jieyi_service.py:870/928 looks up recruit IDs and publishes personal and
+# team advertisements. Persist these together with the authoritative team.
+# SERVER_DRAFT_POLICY: one document per offline realm, with compare-and-swap
+# to prevent a second World with stale state from erasing a newer posting.
+SCHEMA = """CREATE TABLE IF NOT EXISTS jieyi_directory (
+    hostnum INTEGER PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL)"""
+_PERSISTED = ('teams', 'recruits', 'person_posts', 'team_posts', 'new_invites', 'new_requests')
+
+
+def _document(state):
+    return _dump({name: getattr(state, name) for name in _PERSISTED})
+
+
+def _directory(db, host):
+    db.execute(SCHEMA)
+    return db.execute('SELECT revision,document FROM jieyi_directory WHERE hostnum=?', (host,)).fetchone()
+
+
+def _replace_directory(db, host, revision, document):
+    if revision:
+        changed = db.execute("""UPDATE jieyi_directory SET document=?,revision=revision+1
+                              WHERE hostnum=? AND revision=?""", (document, host, revision))
+    else:
+        changed = db.execute('INSERT OR IGNORE INTO jieyi_directory VALUES (?,1,?)', (host, document))
+    if changed.rowcount != 1:
+        raise RuntimeError('Concurrent jieyi update')
+
+
+async def _load_directory(world):
+    state = _state(world)
+    async with state.lock:
+        if state.saved is not None:
+            return
+        row = await world.app.db.chat(_directory, world.app.config.server_id)
+        if row is not None:
+            state.revision, state.saved = row
+            saved = _unpack(json.loads(state.saved))
+            for name in _PERSISTED:
+                setattr(state, name, saved[name])
+            state.by_member = {raw: jid for jid, team in state.teams.items() for raw in team['members']}
+            state.post_keys = {post['key']: ('person', raw) for raw, post in state.person_posts.items()}
+            state.post_keys.update({jid: ('team', jid) for jid in state.team_posts})
+        else:
+            for name in _PERSISTED:
+                setattr(state, name, {})
+            state.by_member = {}
+            state.post_keys = {}
+            state.revision = 0
+            state.saved = _document(state)
+
+
+async def _persist(world, change=None):
+    """Save before delivery, atomically with a paid member edit when present."""
+    state = _state(world)
+    payload = _document(state)
+    if payload == state.saved:
+        return await change(None) if change else None
+    host, previous = world.app.config.server_id, state.revision
+    try:
+        if change:
+            def extra(db, *_):
+                _replace_directory(db, host, previous, payload)
+            receipt = await change(extra)
+        else:
+            await world.app.db.chat(atomic, _replace_directory, host, previous, payload)
+            receipt = None
+    except BaseException:
+        state.saved = None  # reload the actual transaction outcome on next access
+        raise
+    state.saved = payload
+    state.revision += 1
+    return receipt
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +611,8 @@ def _fresh_list(value):
 
 
 async def _respond(session, event, errcode=0, data=None, is_self=True):
+    if errcode == 0:
+        await _persist(session.app.world)
     await session.reply('rpc_jieyi_event', {
         'event': int(event), 'errcode': int(errcode),
         'data': copy.deepcopy(dict(data or {})), 'is_self': bool(is_self)})
@@ -542,7 +623,10 @@ async def _event(player, event, errcode=0, data=None, is_self=False):
 
 
 async def _save(world, player, op, mutate):
-    receipt = await world.change_locked(player, f'p8_jieyi:{op}:{uuid4().hex}', mutate)
+    async def commit(extra):
+        return await world.change_locked(player, f'p8_jieyi:{op}:{uuid4().hex}', mutate,
+                                         extra_commit=extra)
+    receipt = await _persist(world, commit)
     await world.app.db.delivered(receipt)
 
 
@@ -621,6 +705,8 @@ async def _commit_mirror(world, held, team, reset=(), extra=None, op='mirror'):
     """Persist the team view (or a reset default) into every held player root."""
     tag = ('p8_jieyi:' + op).encode()
     reset_set = set(reset)
+    if extra is not None and team:
+        held = sorted(held, key=lambda p: p.session.char.id != team['leader'])
     for player in held:
         raw = player.session.char.id
         if team is not None and raw in team['members']:
@@ -2239,4 +2325,5 @@ async def handle(session, name, args):
     fn = HANDLERS.get(name)
     if fn is None:
         return
+    await _load_directory(world)
     await fn(world, session, list(args))

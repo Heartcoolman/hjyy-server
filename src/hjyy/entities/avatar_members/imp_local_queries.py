@@ -82,13 +82,8 @@ async def local(session, name, args):
     elif name == 'rpc_yigui_fetch_friend_event':
         await session.reply('rpc_yigui_fetch_friend_event_back', 0, [])
     elif name == 'mentor_pull_recruitment':
-        filters, = args
-        # The UI indexes its cache by the first filter value.
-        valid = (type(filters) is dict and len(filters) <= 16 and all(
-            type(x) is int or type(x) in (str, bytes) and len(x) <= 128
-            for x in (*filters, *filters.values())))
-        await session.reply('mentor_do_event', dict(event=1, errcode=0 if valid else NOT_OPEN,
-                            filter=filters if valid else {}, data=[]))
+        from hjyy.services import p8_mentor
+        await p8_mentor.handle(session, name, args)
     elif name == 'change_space_weather':
         # ChangeWeather.py:19 calls change_space_weather(int(WeatherNo)) with no callback.
         weather_no, = args

@@ -34,6 +34,7 @@ from hjyy.entities.avatar_members import imp_p8_social
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.entities.base import Entity
 from hjyy.protocol.entity_id import IdCodec, new_id
+from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import p8_jieyi, p8_mentor
 from hjyy.services.runtime import World
 from hjyy.services.tw_data import TwData
@@ -145,16 +146,20 @@ class SocialCase(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         cls.tw = TwData.load()
+        cls.registry = Registry(catalog=RpcCatalog.load(EXPORT)).current
 
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.db = Database(Path(temp.name) / 'social.db')
         await self.db.open()
-        self.addAsyncCleanup(self.db.close)
+        self.addAsyncCleanup(self.close_current)
         await self.db.enable_properties()
         self.world = Host(self.db, self.tw)
         self.guids = 1000
+
+    async def close_current(self):
+        await self.db.close()
 
     async def load(self, char, guid, base):
         data = defaults(char, guid, HOST)
@@ -185,17 +190,30 @@ class SocialCase(unittest.IsolatedAsyncioTestCase):
         player.base = dict(base, gold=gold)
         return player
 
+    async def cold_start(self, *players):
+        path = self.db.path
+        await self.db.close()
+        self.db = Database(path)
+        await self.db.open()
+        await self.db.enable_properties()
+        self.world = Host(self.db, self.tw)
+        result = []
+        for old in players:
+            self.guids += 1
+            char = old.session.char
+            document = await self.load(char, self.guids, old.base)
+            p = self.connect(char, document, old.actor.body.spaceno)
+            p.base = old.base
+            result.append(p)
+        return result
+
     async def call(self, player, name, *args):
-        # mentor_pull_recruitment lives in imp_local_queries for the router; the
-        # p8_mentor handler is still exercised here through p8_mentor.handle.
-        method = ROUTES.get(name)
-        if method is not None:
-            self.assertEqual(method.match_keywords(len(args), {}), ())
-            self.assertIn(len(args), method.arity)
-            handler = method.handler
-        else:
-            self.assertEqual(len(args), p8_mentor.ARITY[name])
-            handler = p8_mentor.handle
+        routed = self.registry.by_index[calculate_rpc_index(name)]
+        self.assertEqual(routed, name)
+        method = self.registry.by_name[routed]
+        self.assertEqual(method.match_keywords(len(args), {}), ())
+        self.assertIn(len(args), method.arity)
+        handler = method.handler
         start = len(player.session.sent)
         await handler(player.session, name, list(args))
         self.assertFalse(player.lock.locked())
@@ -296,6 +314,30 @@ class Contract(unittest.TestCase):
 
 
 class MentorFlow(SocialCase):
+    async def test_recruitment_filters_via_registry_require_active_poster(self):
+        teacher, student = await self.player(level=62), await self.player(level=10)
+        await self.player(level=73)  # eligible but has never published
+        async def pull(filters):
+            event = self.ment(await self.call(student, 'mentor_pull_recruitment', filters))
+            self.assertEqual((event['event'], event['errcode']), (p8_mentor.E_PULL_RECRUITMENT, 0))
+            return event['data']
+
+        with clock(p8_mentor) as now:
+            self.assertEqual(await pull({'school': 0}), {})
+            await self.call(teacher, 'master_post_recruitment', '收徒')
+            self.assertEqual(await pull({'school': 1}), {})
+            self.assertEqual(await pull({'nickname': '無此人'}), {})
+            result = await pull({'school': 3})
+            self.assertEqual(len(result), 1)
+            (row,) = result.values()
+            self.assertEqual(row['id'], self.wire(teacher))
+            self.assertEqual(row['nickname'], teacher.session.char.nickname.encode())
+            self.assertEqual(row['msg'], '收徒'.encode())
+            teacher, student = await self.cold_start(teacher, student)
+            self.assertEqual(await pull({'school': 3}), result)
+            now[0] += p8_mentor.POSTER_EXPIRE_GAP
+            self.assertEqual(await pull({'school': 0}), {})
+
     async def relate(self, master, student):
         rows = await self.call(student, 'student_apply_master', self.wire(master), '')
         self.assertEqual(self.ment(rows)['errcode'], 0)
@@ -340,9 +382,9 @@ class MentorFlow(SocialCase):
             ev = self.ment(rows)
             self.assertEqual((ev['event'], ev['errcode']), (p8_mentor.E_PULL_RECRUITMENT, 0))
             self.assertEqual(ev['filter'], {})
-            listed = {row['pid']: row for row in ev['data']['list']}
+            listed = {row['id']: row for row in ev['data'].values()}
             self.assertIn(self.wire(teacher), listed)
-            self.assertEqual(listed[self.wire(teacher)]['content'], '收徒'.encode())
+            self.assertEqual(listed[self.wire(teacher)]['msg'], '收徒'.encode())
 
             rows = await self.call(student, 'student_apply_master', self.wire(teacher), '')
             self.assertEqual(self.ment(rows)['errcode'], 0)
@@ -350,7 +392,7 @@ class MentorFlow(SocialCase):
             ev = self.ment(rows)
             self.assertEqual((ev['event'], ev['errcode']), (p8_mentor.E_PULL_APPLICATION, 0))
             self.assertEqual(ev['filter'], {'level': 10})
-            self.assertEqual([row['pid'] for row in ev['data']['list']], [self.wire(student)])
+            self.assertEqual([row['id'] for row in ev['data'].values()], [self.wire(student)])
 
     async def test_apply_relation_refusals_and_accept_flow(self):
         teacher = await self.player(level=62)
@@ -919,6 +961,32 @@ class MentorFlow(SocialCase):
 
 
 class JieyiFlow(SocialCase):
+    async def test_person_team_and_legacy_recruit_survive_cold_start(self):
+        leader, mate, poster = await self.player(level=62), await self.player(), await self.player()
+        with clock(p8_jieyi):
+            jid = await self.create(leader)
+            await self.add_member(leader, [leader], mate)
+            args = ([], [9, 115], 0, [], [0, 999999], [], [], '招賢納士')
+            entry = self.jie(await self.call(leader, 'jieyi_recruit_create', *args))
+            rid = self.text(entry['data']['recruit_id'])
+            for player, flag in ((leader, 2), (poster, 1)):
+                ev = self.jie(await self.call(player, 'jieyi_recruit_new_publish', flag, 1, '招募', 1))
+                self.assertEqual(ev['errcode'], 0)
+            leader, mate, poster = await self.cold_start(leader, mate, poster)
+            for flag, key in ((1, self.wire(poster)), (2, jid.encode())):
+                rows = await self.call(mate, 'jieyi_recruit_new_get_info', flag, 0, 0, 0, 0, '', 0, 0)
+                self.assertEqual([row['key'] for row in self.jie(rows)['data']['list']], [key])
+            rows = await self.call(poster, 'jieyi_recruit_find', [], [1, 200], [0, 999999], [], [])
+            self.assertIn(rid, self.jie(rows)['data'])
+            ev = self.jie(await self.call(leader, 'jieyi_recruit_new_publish', 2, 1, '重發', 1))
+            self.assertEqual(ev['errcode'], p8_jieyi.ERR_REPUBLISH)
+            ev = self.jie(await self.call(leader, 'jieyi_recruit_new_delete'))
+            self.assertEqual(ev['errcode'], 0)
+            (mate,) = await self.cold_start(mate)
+            rows = await self.call(mate, 'jieyi_recruit_new_get_info', 2, 0, 0, 0, 0, '', 0, 0)
+            self.assertEqual(self.jie(rows)['data']['total'], 0)
+            self.assertEqual(p8_jieyi._state(self.world).by_member[mate.session.char.id], jid)
+
     async def create(self, leader):
         rows = await self.call(leader, 'jieyi_create_team')
         ev = self.jie(rows)

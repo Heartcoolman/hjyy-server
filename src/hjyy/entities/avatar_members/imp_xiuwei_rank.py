@@ -60,8 +60,9 @@ async def request(session, name, args):
             options.update(host=app.config.server_id, wire=app.codec.wire)
         if name == 'rank_get_rank_index':
             options['parse'] = app.codec.parse
-        # One SELECT on the SQLite worker: every committed character, online or not.
-        rows = await app.db.chat(store.committed, app.config.server_id)
+        # One SQLite worker turn for committed characters and local team IDs.
+        rows = await app.db.chat(store.committed, app.config.server_id,
+                                 values[0] if values else None)
         if (world.players.get(guid) is not player or player.session is not session
                 or session.state != 'IN_GAME' or player.pending):
             return

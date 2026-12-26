@@ -8,9 +8,12 @@ from .chat import Profile, wall_ms
 from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
 
 
-async def refresh(session):
+async def refresh(session, *, include_contacts=False):
     app = session.app
-    fields = await app.world.chat.restore(app.db, session.char.id, app.codec)
+    online = frozenset(p.session.char.id for p in app.world.players.values()
+                       if p.session.char and p.session.state == 'IN_GAME' and not p.pending)
+    fields = await app.world.chat.restore(app.db, session.char.id, app.codec,
+                                          online=online, clear=include_contacts)
     player = app.world.players.get(session.entity.guid)
     if player is None or player.session is not session:
         return

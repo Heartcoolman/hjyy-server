@@ -22,16 +22,20 @@ Inference
 SERVER_DRAFT_POLICY
 - One offline server: the PvE board is every baibang row of that level, once per
   day per character. A client finish request settles it without proof of the
-  fight. Player bounties live on an in-memory board; the fee and the publisher's
-  record persist, the board itself does not.
+  fight. assassination_service.py:172,334 reads pages and publishes a single
+  order. The shared page is a projection of the publisher's durable receipts.
+  There is no second write after network delivery.
 
 Gaps
 - Publish limits, bounty settlement and refunds, reputation, the PvP instance,
   target positions and the task-system objective are not in the client.
 """
+import json
+
 from hjyy.services import day_play, xingdang_growth as growth
 from hjyy.services.cycled_tasks import _consume
 from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.sync.store import _unpack
 
 ROOT = 'assassination'
 OK = 1
@@ -57,8 +61,26 @@ MAX_PVE_INDEX, MAX_PVP_INDEX, PAGE_RANGE = 19, 22, 15
 SELF_PUBLISH = -2
 PVP_OFFSET = 19
 
-# SERVER_DRAFT_POLICY: {bounty id: record}. Lost on restart.
-BOARD = {}
+def public_orders(db):
+    """Read only the assassination root, never publish another player's save.
+
+    sync.store._pack uses arrays of [key,value] for maps. The private
+    published ledger and the silver debit already share one checkpoint.
+    This also recovers pre-P11 orders whose original reply never reached
+    the publisher. A different SQLite realm cannot contribute entries.
+    """
+    result = {}
+    for (packed,) in db.execute("""
+        SELECT json_extract(root.value, '$[1]')
+          FROM sync_state AS s, json_each(s.document, '$.map') AS root
+         WHERE instr(s.document, '"published"')>0
+           AND json_extract(root.value, '$[0]')='assassination'
+        """):
+        for ident, record in _unpack(json.loads(packed)).get('published', {}).items():
+            if (PVP_OFFSET < record.get('task_lv', 0) <= MAX_PVP_INDEX
+                    and record.get('price', 0) > 0 and record.get('target')):
+                result[ident] = {key: record[key] for key in ('task_lv', 'target', 'price')}
+    return result
 
 
 def state_of(data, tw, now):
@@ -97,7 +119,7 @@ def _pve_rows(tw, task_lv):
                    if row['task_level'] == task_lv), key=lambda row: row['task_id'])
 
 
-def get_tasks(data, tw, task_lvs, star, page, now, board=BOARD):
+def get_tasks(data, tw, task_lvs, star, page, now, board):
     state = state_of(data, tw, now)
     if type(task_lvs) not in (list, tuple):
         task_lvs = [task_lvs]
@@ -138,7 +160,7 @@ def _held(data, number):
                if item['No'] == number)
 
 
-def pickup(data, tw, task_lv, task_id, now, board=BOARD):
+def pickup(data, tw, task_lv, task_id, now, board):
     state = state_of(data, tw, now)
     lv = _level(task_lv)
     rules = None if lv is None or lv < 1 else _rules(tw, lv)
@@ -226,7 +248,7 @@ def bounty_range(tw, task_lv, repeat):
     return row['least_award'], row['most_award'], row
 
 
-def publish(data, tw, order, now, task_id, board=BOARD):
+def publish(data, tw, order, now, task_id):
     state = state_of(data, tw, now)
     lv = _level(order.get('task_lv'))
     if lv is None or lv - PVP_OFFSET not in tw.rows['assassination_pvp']:
@@ -254,11 +276,6 @@ def publish(data, tw, order, now, task_id, board=BOARD):
     if lv == PVP_OFFSET + 1:
         state['publish_week_count'] += 1
     return OK, {'task_lv': lv, 'task_id': task_id, 'target_id': target, 'award': award}
-
-
-def post(record, task_id, board=BOARD):
-    """Put a committed order on the board."""
-    board[task_id] = dict(record)
 
 
 def target_state(data, tw, now):

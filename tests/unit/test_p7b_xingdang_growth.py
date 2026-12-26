@@ -130,6 +130,9 @@ class Harness:
     async def delivered(self, receipt):
         self.db.delivered(receipt)
 
+    async def chat(self, operation, *args):
+        return operation(self.db.db, *args)
+
     def record(self, category, subject, reason, *, session=None):
         self.gaps.append((subject, reason))
 

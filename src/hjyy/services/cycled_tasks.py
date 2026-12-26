@@ -268,6 +268,9 @@ def finish_task(data, tw, tid, task_no, now, *, rng=RANDOM, bound=False):
     entry['ring_task_no'] = 0
     entry['total_cnt'] += 1
     finished = entry['total_cnt'] % loop['loop_num_in_each_round'] == 0
+    if finished and entry['No'] == GUILD_LOOP:
+        from .beginner_treasury import record_action
+        record_action(data, tw, 'task_gang_num')
     if finished and entry['total_cnt'] < _limit(tw, entry['No']):
         entry['round'] += 1
     return finished

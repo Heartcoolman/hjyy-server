@@ -160,14 +160,14 @@ class Chat:
         self._messages = {}
         self._read = {}
 
-    async def restore(self, db, pid, codec):
+    async def restore(self, db, pid, codec, *, online=(), clear=False):
         """avatar/{chat,friends}.py:84/12 mark these properties owner-only."""
         blocked, recent, unread, requests = await db.chat(store.snapshot, pid)
         groups, group_order_list = await db.chat(group_store.snapshot, pid)
         self._blocks = {pair for pair in self._blocks if pair[0] != pid}
         self._blocks.update((pid, other) for other in blocked)
         self.persistent = True
-        return dict(friends=dict(friend_requests=[[codec.wire(k), *r] for k, *r in requests],
+        result = dict(friends=dict(friend_requests=[[codec.wire(k), *r] for k, *r in requests],
                                  blacklist={codec.wire(k): self.hostnum for k in blocked},
                                  chat_history=[codec.wire(k) for k in recent],
                                  groups=[dict(group_id=group['group_id'], name=group['name'],
@@ -175,6 +175,11 @@ class Chat:
                                          for group in groups],
                                  group_order_list=group_order_list),
                     chat=dict(personal_unread={codec.wire(k): n for k, n in unread.items()}))
+        from hjyy.storage import p11_contacts
+        extra = await db.chat(p11_contacts.snapshot, pid, codec, int(time.time()), online, clear)
+        for key, fields in extra.items():
+            result.setdefault(key, {}).update(fields)
+        return result
 
     def remember(self, pid):
         """Call on character activation, or with a trusted local character list."""
