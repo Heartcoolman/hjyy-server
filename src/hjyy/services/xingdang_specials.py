@@ -747,6 +747,11 @@ def drink_phase(data, tw, now, phase_idx, choice, pid, *, bound, rng=growth.RAND
                                        bound=bound, rng=rng)
         state['drink'] = {}
         state['task_num_today'] += 1
+        # play_index[544].gameplay_info: daily first participation in
+        # 狂饮豪拳. SERVER_DRAFT_POLICY: count a concluded round (win or
+        # loss) so opening the UI, quitting or replaying a phase never pays.
+        if day_play.DAY_PLAY in data:
+            day_play.credit(data, tw, 544, now)
         if won:
             state['last_win_ts'] = now
         else:

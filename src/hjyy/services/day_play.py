@@ -23,8 +23,9 @@ Inference
 Gaps
 - Server crediting of gameplay is not in the client; only credit() adds
   liveness, and only from server completion events.
-- The title and body of the mail for unclaimed boxes are not in the archive.
-  Their contents are kept in day_play.expired_rewards and are not delivered.
+- SERVER_DRAFT_POLICY: the previous day's rolled, unclaimed boxes are queued
+  in expired_rewards and delivered once by local mail. Historic compensation
+  templates 2349/2350 (npc_emails) have event-specific bodies, not reused.
 - No reader of play_switch was found in the client.
 """
 from contextlib import asynccontextmanager
@@ -205,6 +206,18 @@ def liveness(data):
     return sum(data[DAY_PLAY]['play_liveness'].values())
 
 
+def activity_points(row, level):
+    """schedule2_main._update_schedule_items:753 tests [low, high).
+
+    schedule2_item:127 and schedule2_detail:185 display the matching
+    huoyue_change_total. The per-completion column is huoyue_change.
+    """
+    for index, (low, high) in enumerate(row.get('huoyue_level_range', ())):
+        if low <= level < high:
+            return row['huoyue_change'][index], row['huoyue_change_total'][index]
+    return row.get('active_reward', 0), row.get('active_point', 0)
+
+
 def credit(data, tw, play_no, now, rng=RANDOM):
     """One completion reported by a server gameplay event. Never call from an RPC.
 
@@ -212,7 +225,7 @@ def credit(data, tw, play_no, now, rng=RANDOM):
     """
     row = tw.get('play_index', play_no)
     level = data['base']['level']
-    if level < max(row.get('open_level', 1), row.get('require_level', 1)):
+    if type(level) is not int or not max(row.get('open_level', 1), row.get('require_level', 1)) <= level <= 129:
         return False
     if level > row.get('max_in_level', level) or (
             row.get('school') and data['base']['school'] not in row['school']):
@@ -228,7 +241,8 @@ def credit(data, tw, play_no, now, rng=RANDOM):
     weekly = state['play_times_weekly'].get(play_no, 0)
     gain = 0
     if (not daily_max or times < daily_max) and (not weekly_max or weekly < weekly_max):
-        gain = max(0, min(row.get('active_reward', 0), row.get('active_point', 0) - current))
+        reward, cap = activity_points(row, level)
+        gain = max(0, min(reward, cap - current))
     for key in ('play_times', 'play_times_weekly', 'total_play_times'):
         state[key][play_no] = state[key].get(play_no, 0) + 1
     state['play_liveness'][play_no] = current + gain
@@ -241,6 +255,49 @@ def credit(data, tw, play_no, now, rng=RANDOM):
             state['rewards'][level_id] = 1
             state['reward_details'][level_id] = dict(stuffs=stuffs, tokens={})
     return True
+
+
+async def settle_expired_locked(world, player, now):
+    """Call at login and daily refresh while holding the player lock.
+
+    The email and removal of the debt commit in the same database transaction.
+    A failed delivery never rerolls or destroys an item, even a bound alias.
+    """
+    from . import mail
+    from .piaomiaolu import announce_mail, post_mail
+    from hjyy.sync.schema import View
+    props = player.actor.properties
+    if not props.has_root(DAY_PLAY):
+        return False
+    before = props.snapshot_root(DAY_PLAY, View.STORE)
+    last = before.get('refresh_time')
+    if not before.get('expired_rewards') and last and game_day(world.tw, now) <= game_day(world.tw, last):
+        return False
+    pid = player.session.char.id
+    key = f'p9:day:{pid.hex()}:{game_day(world.tw, now).toordinal()}:{props.revision}'
+    queued = []
+
+    def rollover(state):
+        refresh(state, world.tw, now)
+        due = state[DAY_PLAY]['expired_rewards']
+        if due:
+            queued.append(mail.prepare_record(
+                world.tw, pid, title='活跃度奖励补领', content='未领取的活跃度宝箱奖励已随信补发。',
+                source='day_play', idempotency_key=key, expire_days=-1, now=int(now),
+                reward={'stuffs': [[no, count] for no, count in sorted(due.items())]}))
+            due.clear()
+        return b'day_play_refresh'
+
+    def enqueue(db, entity, saved):
+        for record in queued:
+            post_mail(db, record)
+
+    receipt = await world.change_locked(player, key, rollover, extra_commit=enqueue)
+    await world.app.db.delivered(receipt)
+    if queued and getattr(player, 'mail_login_task', None) is not None:
+        async with movement_delivery(player.session):
+            await announce_mail(world, player.session, queued[0])
+    return bool(queued)
 
 
 def receive_reward(data, tw, level_id, *, bound):

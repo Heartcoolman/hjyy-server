@@ -22,7 +22,7 @@ Gaps: per-行当 levels, skills, 绝活 production and energy recovery.
 from datetime import datetime, time, timedelta
 
 from .cycled_tasks import _consume
-from .day_play import TZ, game_day
+from .day_play import DAY_PLAY, TZ, credit, game_day
 
 OPEN_RULE = 152
 IDENTITIES = (1, 2, 3, 4)
@@ -89,6 +89,9 @@ def confirm(data, tw, identity, kind, now):
         number, count = row['cost_change_identity']
         if not _consume(data, number, count):
             return LACK_STUFF
+    # play_index[48] 加入行当. SERVER_DRAFT_POLICY: pay only on a first
+    # successful join. A paid switch, re-login or panel visit is not a join.
+    first = not state['new_identity'] and not state['history_new_identity']
     state['new_identity'] = identity
     ensure_level(state)
     if identity not in state['history_new_identity']:
@@ -99,4 +102,6 @@ def confirm(data, tw, identity, kind, now):
     if not state['jingli_last_check_ts']:
         state['new_identity_jingli'] = row['start_jingli']
         state['jingli_last_check_ts'] = int(now)
+    if first and DAY_PLAY in data:
+        credit(data, tw, 48, now)
     return OK

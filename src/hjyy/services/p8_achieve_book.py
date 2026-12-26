@@ -51,6 +51,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 import random
+import time
 
 from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
 from . import day_play, level_cap
@@ -249,6 +250,76 @@ def _add_base(base, gold, silver):
 
 
 # ---------------------------------------------------------------- achievement
+
+# TW avatar/achievement.py:12 and achievement_service.py:207,232,386,557.
+# The history is chronological. The dictionary uses decimal text keys, and
+# "reward" changes only on a separate achievement_get_reward transaction.
+# SERVER_DRAFT_POLICY: backfill a verifiable milestone on the first transaction
+# that observes it. The old snapshot does not store its exact completion time.
+_milestones = None
+
+
+def _milestone_rows(table):
+    global _milestones
+    current = _milestones
+    if current is not None and current[0] is table:
+        return current[1]
+    result = []
+    for aid, row in sorted(table.items()):
+        if row.get('old_task_spec_hide') or row.get('sequence') or row.get('senior'):
+            continue
+        key = row.get('type'), row.get('group')
+        if key == (1, 1) and 0 < row.get('level', 0) <= level_cap.HARD_CAP:
+            result.append((aid, 'level', row['level'], None))
+        elif key == (1, 1) and row.get('cultivation', 0) > 0:
+            result.append((aid, 'cultivation', row['cultivation'], None))
+        elif key == (3, 2) and row.get('lunjian_join', 0) > 0:
+            result.append((aid, 'lunjian', row['lunjian_join'], None))
+        elif row.get('type') == 2 and row.get('task_id') and row.get('task_num') == 1:
+            result.append((aid, 'task', row['task_id'], row.get('school')))
+    current = table, tuple(result)
+    _milestones = current
+    return current[1]
+
+
+def finish_achievement(state, tw, aid, now):
+    """Server observations only. Never accept a client completion flag."""
+    root = state.get('achievement')
+    if root is None or aid not in tw.rows.get('achievement', {}):
+        return False
+    entries = root.setdefault('achievements', {})
+    entry = entries.get(str(aid), {})
+    if entry.get('finish') or entry.get('reward'):
+        return False
+    entries[str(aid)] = dict(finish=1, reward=0, time=int(now))
+    history = root.setdefault('finish_achievements', [])
+    if aid not in history:
+        history.append(aid)
+    return True
+
+
+def sync_achievements(state, tw, now=None):
+    """Run after growth has applied XP, task results and max_xiuwei."""
+    base = state.get('base', {})
+    level = base.get('level', 0)
+    if ('achievement' not in state or type(level) is not int
+            or not 1 <= level <= level_cap.HARD_CAP or base.get('rebirth_level')):
+        return ()
+    totals = state.get('day_play', {}).get('total_play_times', {})
+    values = {'level': level, 'cultivation': base.get('max_xiuwei', 0),
+              'lunjian': totals.get(24, 0)}
+    tasks = state.get('tasks_finish_map', {})
+    now = time.time() if now is None else now
+    completed = []
+    for aid, field, target, school in _milestone_rows(tw.rows.get('achievement', {})):
+        if field == 'task':
+            if not tasks.get(target) or (school and base.get('school') != school):
+                continue
+        elif values[field] < target:
+            continue
+        if finish_achievement(state, tw, aid, now):
+            completed.append(aid)
+    return tuple(completed)
 
 ACHIEVEMENT_EVENT_REWARD = 2   # achievement_consts.E_GET_ACHIEVEMENT_REWARD
 ACHIEVEMENT_EVENT_SHOWING = 3  # achievement_consts.E_SET_SHOWING_ACHIEVEMENT
