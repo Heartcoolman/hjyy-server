@@ -101,17 +101,28 @@ def _field(new=False):
     return Rule(dict, OWN, children=fields)
 
 
+# avatar/chiji.ChijiProp:28, BagHandler.equip_item:48 and
+# get_all_bag_items:258. IDs are scoped to this match and cannot be stored.
+_GROUND_ITEM = Rule(dict, PRIVATE, children={
+    'ID': Rule(str, PRIVATE), **_fields('No wc index bind durability durability_max', int, PRIVATE),
+})
 CHIJI = Rule(dict, OWN, children={
     **_fields('feiting_begin_time kill_num survial_time duquan_time live_num feiting_num '
               'attend_num route_id season_score season_score_level max_season_score_level '
-              'battlefield_score rank reward_No'),
+              'battlefield_score rank reward_No season_refresh_time new_season_score '
+              'new_season_score_time'),
+    **_fields('first_season_level new_season_score_tag', bool),
     **_fields('camp_id bag_capacity', int, PRIVATE),
     **_fields('is_in_chiji fake_dead is_in_feiting', bool, OTHER),
     'state': Rule(str, OWN),
     'center_pos': Rule(list, OWN, item=_list(float)),
     'flag_pos': _list(float, OTHER),
+    'quick_launch_bar': _map(flags=PRIVATE),
+    'equip_stuffs_data': Rule(dict, PRIVATE, keys=(str,), item=_GROUND_ITEM),
+    'backup_equip': _GROUND_ITEM,
     'chiji_stuffs_data': Rule(dict, PRIVATE, keys=(str,), item=Rule(
-        dict, PRIVATE, children=_fields('No wrap_count index', int, PRIVATE))),
+        dict, PRIVATE, children={'ID': Rule(str, PRIVATE),
+                                  **_fields('No wc wrap_count index', int, PRIVATE)})),
 })
 
 
@@ -150,7 +161,7 @@ ROOTS = {
     'p11_hunt': _npc_bag(LOCAL),
     # SERVER_DRAFT_POLICY: only local accounting is kept here. Never project it.
     'p11_pvp': Rule(dict, LOCAL, children={
-        key: _map(str, int, LOCAL) for key in ('1v1', '3v3', 'chiji', 'bonus_1v1', 'bonus_3v3')
+        key: _map(str, int, LOCAL) for key in ('1v1', '3v3', 'chiji', 'battlefield_moba', 'bonus_1v1', 'bonus_3v3')
     }),
 }
 
@@ -180,7 +191,7 @@ def clear_room(data, root):
         data.setdefault('arena', {}).update(_blank(ARENA_CHILDREN))
     elif root == 'chiji':
         fields.update(state='wait', season_score=1000, season_score_level=1,
-                      max_season_score_level=1, is_in_feiting=True)
+                      max_season_score_level=1, is_in_feiting=True, new_season_score=-1)
         data['match'] = dict(match_dict={}, battle_pids=[], battle_to_pids=[], match_idx=-1)
     else:
         fields['season_score'] = 1000
@@ -192,7 +203,8 @@ def clear_room(data, root):
             'last_finish_time', 'last_finish_time_1', 'week_score_limit', 'week_refresh_time',
             'attend_num', 'reward_day_limit', 'reward_time', 'leave_time', 'rank', 'reward_No',
             'battlefield_score', 'battlefield_reward_times_weekly', 'total_kill_num',
-            'season_kill_num')
+            'season_kill_num', 'season_refresh_time', 'new_season_score',
+            'new_season_score_time', 'first_season_level', 'new_season_score_tag')
     for key, value in fields.items():
         if key not in keep or key not in saved:
             saved[key] = value
@@ -207,7 +219,7 @@ def restore(data):
     schools.setdefault('select_schools', [])
     schools.setdefault('day_time', 0)
     ledger = data.setdefault('p11_pvp', {})
-    for mode in ('1v1', '3v3', 'chiji', 'bonus_1v1', 'bonus_3v3'):
+    for mode in ('1v1', '3v3', 'chiji', 'battlefield_moba', 'bonus_1v1', 'bonus_3v3'):
         ledger.setdefault(mode, {})
     data['battle_team'] = {key: _blank(rule.children)
                            for key, rule in ROOTS['battle_team'].children.items()}

@@ -8,7 +8,7 @@ subscriptions before resolve_hit. As in lunjian_battle, HP and battle buffs
 belong to the room. Death never overwrites the persistent character.
 
 SERVER_DRAFT_POLICY: no external matchmaking, AI substitutes, global ranks
-or season mail. Without a full local pool, allow equal smaller sides after
+or ranking-only promotions. Allow smaller local sides after
 the configured wait. Empty matches, incomplete loads and walks out give no
 credit. Verdict rows are immutable; claim markers share the character commit.
 """
@@ -23,19 +23,24 @@ import math
 import time
 from uuid import uuid4
 
+from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
+from hjyy.sync.growth import ATTRS
+from hjyy.sync.nested import child_writes
+from hjyy.sync.snapshot import owner_fields
 from hjyy.storage import guild as store
 from hjyy.sync import p11_pvp_guild as props
 from hjyy.sync.adventure import COLLECTED
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
-from . import battle_effects, battle_math, day_play, lunjian, lunjian_battle
+from . import battle_effects, battle_math, day_play, equipment, kill_rewards, lunjian
+from . import lunjian_battle, mail, piaomiaolu
 from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
 from .monsters import MonsterPoint
 from .movement import MoveError, movement_delivery
 from .p11_fair_lunjian import Reject, require
-from .visibility import Actor, Stationary
+from .visibility import Actor, Stationary, frame
 
 SCHEMA = fair.SCHEMA + """
 CREATE TABLE IF NOT EXISTS p11_results(
@@ -52,12 +57,28 @@ PLAY = {OLD: 25, NEW: 314, MOBA: 272, CHIJI: 124}
 MAP = {OLD: 1, NEW: 3, MOBA: 2}
 GROUND = 'battle_grounds_config'
 POLL = .2
-# BattleMobaService.sys_d:115/get_stuck_pos:680: zhulu_time[1].scene_no;
-# the two end points are spaces.s24001.navipoint[1,3]. No inferred siege lane.
-ZHULU = 24001
-ZHULU_ENTRY = {1: (385.4173, 6.8401, 119.3535), 2: (379.4265, 6.4234, 431.1228)}
-# MatchService.start_match:24 -> match_param[10]: 12 groups of up to 5.
-GROUND_LIMIT, GROUND_SIZE, GROUND_WAIT = 12, 5, 30
+# BattleMobaService.sys_d:115/get_stuck_pos:680; navipoint and p_born
+# describe the same entrances. The latter also has the facing direction.
+def _zhulu_entry(tw, side, index=0):
+    ids = tw.get('zhulu_time', 1)['chuansong_start']
+    entrances = ids[:len(ids)//2] if side == 1 else ids[len(ids)//2:]
+    # BattleMobaService.get_stuck_pos:680: pid index // MAX_TEAM_NUMBER (5).
+    no = entrances[index // tw.get(fair.TEAM_CONFIG, 1)['team_3v3_num']]
+    point = tw.get('spaces.s24001.navipoint', no)['position']
+    pose = tw.get('zhulu_position', 1)[f'p_born{no}']
+    require(pose[:3] == point, fair.DB_ERROR)
+    return point, pose[3]
+
+
+class _Entrances:
+    """Read-only convenience view of the default team leader positions."""
+
+    def __getitem__(self, side):
+        from .tw_data import TwData
+        return _zhulu_entry(TwData.load(), side)[0]
+
+
+ZHULU_ENTRY = _Entrances()
 LOADING, PREPARE, FIGHT, ENDED, VOID, DONE = (
     'loading', 'prepare', 'fight', 'ended', 'void', 'done')
 
@@ -107,10 +128,22 @@ class Member:
     flying: bool = False
     last_position: tuple = ()
     revision: int = -1
+    worn: dict = field(default_factory=dict)
+    deaths: int = 0
+    healed: int = 0
+    taken: int = 0
+    siege: int = 0
+    capture: int = 0
+    flag: tuple = ()
+    spare: dict = field(default_factory=dict)
+    backup: dict = field(default_factory=dict)
+    shown: dict = field(default_factory=dict)
+    restoring: bool = False
 
     @property
     def maximum(self):
-        return int(self.attrs['HP_MAX'])
+        bonus = sum(fx.row.get('HP_MAX', 0) * fx.stacks for fx in self.effects.values())
+        return int(self.attrs['HP_MAX'] + bonus)
 
 
 @dataclass(eq=False)
@@ -137,6 +170,9 @@ class Room:
     boss_spawned: bool = False
     boxes: dict = field(default_factory=dict)
     centers: list = field(default_factory=list)
+    route: int = 0
+    band: int = 0
+    loot: dict = field(default_factory=dict)
     revision: int = 0
     notices: list = field(default_factory=list)
     results: dict = field(default_factory=dict)
@@ -229,7 +265,7 @@ def _scene(tw, key):
     if key in fair.MODES:
         return tw.get('pvp_battle', fair.PROFILES[key])['match_space_no']
     if key == MOBA:
-        return ZHULU
+        return tw.get('zhulu_time', 1)['scene_no']
     if key == CHIJI:
         return tw.get(GROUND, 1)['space_id']
     return tw.get(key + '_space', 1)['battle_space_no']
@@ -249,9 +285,96 @@ def candidates_for(world, scene_id, viewer):
         return {}
     actors = {m.player.actor.guid: m.player.actor for m in room.members.values()
               if m.player is not viewer and _present(world, room, m)}
+    if room.key == CHIJI:
+        _reveal_areas(world, room, viewer.actor.body.position)
     for group in (room.points, room.bosses, room.boxes):
         actors.update((actor.guid, actor) for actor in group.values())
     return actors
+
+
+def _visible_layers(world, room, member, owner, now):
+    """View-only overlays. No writes to attr, equipped inventory or buffs_data.
+
+    TW common_prop/attr_base exposes HP/HP_MAX, avatar/equips is owner
+    only. Keep the full normal inventory in Properties for every checkpoint.
+    """
+    state = member.player.actor.properties
+    role = View.OWNER if owner else View.OBSERVER
+    roots = {}
+    try:
+        public = state.snapshot_root('attr', role)
+    except KeyError:
+        public = {}
+    keys = ATTRS if owner else ('HP', 'HP_MAX')
+    roots['attr'] = {key: public[key] for key in keys if key in public}
+    attrs = _attributes(world, room, member, now)
+    changed = {'attr': {key: ATTRS[key].kind(attrs.get(key, value))
+                        for key, value in roots['attr'].items()}}
+    if owner and state.has_root('buffs_data'):
+        roots['buffs_data'] = state.snapshot_root('buffs_data', role)
+        active = battle_effects.active(member.effects, now, room.scene, battle=True)
+        changed['buffs_data'] = battle_effects.fields(active)
+    if owner and room.key in (*fair.MODES, CHIJI) and state.has_root(equipment.WORN):
+        current = state.snapshot_root(equipment.WORN, role)
+        worn = {item['ID']: item for item in member.worn.values()}
+        roots.update(owner_fields({equipment.WORN: current}))
+        changed.update(owner_fields({equipment.WORN: worn}))
+    return roots, changed
+
+
+async def flush_visible(world, player):
+    """Call immediately after World.flush_owner's view.flush, under the viewer lock.
+
+    Each observer sees only the vitals allowed by the observer schema for
+    a currently subscribed actor. The ordinary delivery cursor stays intact,
+    and a real character edit underneath a temporary stat is covered again.
+    """
+    room = battle_for(world, player)
+    if room is None:
+        return
+    viewer = room.members[player.session.char.id]
+    if not _present(world, room, viewer):
+        return
+    now = time.time()
+    keep = set()
+    for target in room.members.values():
+        if not _present(world, room, target):
+            continue
+        actor = target.player.actor
+        owner = viewer is target
+        subscription = player.view if owner else player.view.members.get(actor.guid)
+        if not owner and getattr(subscription, 'actor', None) is not actor:
+            continue
+        keep.add(actor.guid)
+        cached = viewer.shown.get(actor.guid)
+        if cached and cached[0] is not subscription:
+            cached = None
+        token = (getattr(actor.properties, 'revision', None), target.hp, id(target.attrs),
+                 tuple((n, fx.start, fx.stacks) for n, fx in target.effects.items()),
+                 viewer.restoring, target.restoring)
+        if cached and cached[1] == token:
+            continue
+        original, overlay = _visible_layers(world, room, target, owner, now)
+        if viewer.restoring or target.restoring:
+            overlay = original
+        packet = pb.AoiProp(guid=actor.guid)
+        for root, current in original.items():
+            before = current
+            if cached:
+                old, sent = cached[2][root], cached[3][root]
+                before = sent.copy()
+                for name in old.keys() | current.keys():
+                    if old.get(name) != current.get(name):
+                        if name in current:
+                            before[name] = current[name]
+                        else:
+                            before.pop(name, None)
+            packet.props.extend(child_writes(root, before, overlay[root]))
+        if packet.props:
+            await player.session.conn.send(*frame('update_aoi_props', packet))
+        viewer.shown[actor.guid] = (subscription, token, original, overlay)
+    for guid in viewer.shown.keys() - keep:
+        viewer.shown.pop(guid)
 
 
 def on_player_offline(world, player):
@@ -262,6 +385,7 @@ def on_player_offline(world, player):
     if room:
         member = room.members[player.session.char.id]
         member.last_position = tuple(player.actor.body.position)
+        member.shown.clear()
         member.channel = None
         member.epoch = None
         member.player = None
@@ -315,7 +439,8 @@ def _party(world, player):
     if group is None:
         return None, (player,)
     require(group.leader == wire, fair.NOT_LEADER)
-    require(len(group.slots) == fair.CAPACITY, fair.TEAM_SIZE)
+    require(len(group.slots) == world.tw.get(fair.TEAM_CONFIG, 1)['team_3v3_num'],
+            fair.TEAM_SIZE)
     peers = tuple(world.teams.active(pid) for pid in group.slots if pid)
     require(all(peers) and player in peers and len({p.session.char.id for p in peers}) == len(peers),
             fair.NO_TEAM)
@@ -336,8 +461,7 @@ def _window(tw, key, size, now):
         return not start <= (local.hour, local.minute, local.second) < end
     if not p11_schedule.active_window(tw, PLAY[key], now):
         return False
-    cfg = tw.get(NEW if key == MOBA else key, 1)
-    # SERVER_DRAFT_POLICY: use the common battlefield clock for local 逐鹿.
+    cfg = tw.get('zhulu_time' if key == MOBA else key, 1)
     # BattleMobaService:594 and the two field match panels gate party matches at 20.
     return (size == 1 or local.hour >= 20) and (
         cfg['begin_time'] <= (local.hour, local.minute) < cfg['end_time'])
@@ -365,9 +489,14 @@ def _check(world, key, group, peers, now, *, queued=False):
         for base in bases:
             reason = p11_schedule.admission(tw, {'base': base}, PLAY[key], now, party_size=len(peers))
             require(not reason, fair.LOW if reason == 'level' else fair.CLOSED)
-        limit = GROUND_SIZE if key == CHIJI else tw.get(
-            (NEW if key == MOBA else key) + '_space', 1)['team_match_max']
-        require(1 <= len(peers) <= limit, fair.TEAM_SIZE)
+        if key == CHIJI:
+            match = tw.get('match_param', tw.get(GROUND, 1)['match_id'])
+            require(match['gameplay_id'] == PLAY[key] and not match[
+                'forbid_team' if group else 'forbid_single'], fair.CLOSED)
+            require(any(lo <= len(peers) <= hi for lo, hi in match['require_people']), fair.TEAM_SIZE)
+        else:
+            limit = tw.get('zhulu_time' if key == MOBA else key + '_space', 1)['team_match_max']
+            require(1 <= len(peers) <= limit, fair.TEAM_SIZE)
         require(_window(tw, key, len(peers), now), fair.CLOSED)
     bands = {_band(tw, key, b['level']) for b in bases}
     require(len(bands) == 1 and None not in bands, fair.TEAM_TYPE)
@@ -431,6 +560,7 @@ async def enqueue(world, player, key, now):
         # Finish older durable results before taking a pre-match rating.
         async with p.lock:
             await _recover_results(world, p)
+            await season_refresh_locked(world, p, now)
     band = _check(world, key, group, peers, now)
     entry = Entry(key, group, peers, tuple(p.view.epoch for p in peers), band, now, tid)
     for p in peers:
@@ -461,9 +591,30 @@ def _select(tw, entries, now):
                 return [(1, head), (2, other)]
         return []
     if head.key == CHIJI:
-        if len(entries) < 2 or len(entries) < GROUND_LIMIT and now - head.queued < GROUND_WAIT:
+        cfg = tw.get(GROUND, 1)
+        match = tw.get('match_param', cfg['match_id'])
+        cap = match['group_number']
+        seats = match['group_people'][:cap]
+        camps = cfg['camp_id'][:cap]
+        require(len(seats) == len(camps) == cap, fair.DB_ERROR)
+        count = sum(len(e.peers) for e in entries)
+        if len(entries) < 2 or count < sum(seats) and now - head.queued < match['time_node']:
             return []
-        return list(zip(tw.get(GROUND, 1)['camp_id'], entries[:GROUND_LIMIT]))
+        # SERVER_DRAFT_POLICY: place intact parties before solo players. At
+        # time_node allow a smaller game with at least two hostile camps.
+        # Never count one solo player as an entire five-person match group.
+        remaining = list(seats)
+        result = []
+        for entry in sorted(entries, key=lambda e: -len(e.peers)):
+            index = max(range(cap), key=lambda i: remaining[i])
+            if remaining[index] >= len(entry.peers):
+                remaining[index] -= len(entry.peers)
+                result.append((camps[index], entry))
+        if head not in [e for _, e in result] or len({c for c, _ in result}) < 2:
+            return []
+        if any(remaining) and now - head.queued < match['time_node']:
+            return []
+        return result
     cfg = tw.get('battlefield_map', MAP[head.key])
     cap = cfg['team_num']
     choices = {(len(head.peers), 0): [(1, head)]}
@@ -497,16 +648,17 @@ def _spawn(tw, room, member, *, revive=False):
         pos = tw.get('spaces.s4006.navipoint', 2)['position']
         require((pos[0], pos[2]) == tw.get(GROUND, 1)['start_point'])
         return pos, yaw
-    return ZHULU_ENTRY[member.camp], yaw
+    return _zhulu_entry(tw, member.camp, room.side(member.camp).index(member))
 
 
 def _assemble(world, key, selected, now):
     tw = world.tw
     scene = _scene(tw, key)
     tw.get('scene_info', scene)
-    room = Room(new_id(), key, scene, now, {})
+    room = Room(new_id(), key, scene, now, {}, band=selected[0][1].band)
     level = min(p.actor.body.level for _, e in selected for p in e.peers)
     pool = fair.teji_pool(tw) if key in fair.MODES else {}
+    gems = fair.gemstone_index(tw) if key in fair.MODES else {}
     for camp, entry in selected:
         for peer in entry.peers:
             body = peer.actor.body
@@ -515,7 +667,8 @@ def _assemble(world, key, selected, now):
             base = peer.actor.properties.snapshot_root('base', View.OWNER)
             # SERVER_DRAFT_POLICY: fair, 平起 and 剑冢 use normalized templates.
             normalized = key in (*fair.MODES, NEW, CHIJI)
-            attrs = fair.normalized(tw, base, level) if normalized else attr
+            worn = fair.loadout(tw, base, gems) if key in fair.MODES else {}
+            attrs = fair.normalized(tw, base, level, worn=worn) if normalized else attr
             if key in fair.MODES:
                 ledger = peer.actor.properties.snapshot_root('p11_pvp', View.STORE)
                 rating = fair.current_stats(ledger, key, entry.tid).get(
@@ -525,7 +678,9 @@ def _assemble(world, key, selected, now):
             origin = body.spaceno, tuple(body.position), float(body.yaw)
             member = Member(raw, peer.session.entity.wire_id, peer, base, camp, origin, attrs,
                             rating, int(attr.get('XIUWEI', 0)), entry.tid or raw,
-                            int(attrs['HP_MAX']), available=pool.copy())
+                            int(attrs['HP_MAX']), available=pool.copy(), worn=worn)
+            for item in worn.values():
+                item['ID'] = new_id().hex()
             if key == CHIJI:
                 member.capacity = tw.get(GROUND, 1)['bag_init_num']
                 member.flying = True
@@ -534,9 +689,13 @@ def _assemble(world, key, selected, now):
         _objectives(world, room)
     if key == CHIJI:
         cfg = tw.get(GROUND, 1)
-        # SERVER_DRAFT_POLICY: concentric safe zones about the archived start.
-        room.centers = [list(cfg['start_point']) for _ in cfg['circle_radius']]
-        _medicine_chest(world, room)
+        # SERVER_DRAFT_POLICY: rotate the route per locally created room. Do
+        # not accept a selected route or arbitrary landing from the client.
+        landing = tw.get('battle_grounds_landing', 1)
+        room.route = getattr(world, '_p11_route', 0) % len(landing['pos'])
+        world._p11_route = room.route + 1
+        room.centers = _centers(tw)
+        _seed_areas(world, room)
     world.visits.instances.setdefault(scene, new_id())
     return room
 
@@ -566,16 +725,19 @@ def _projection(tw, room, member):
         participants = room.members.values()
         cfg = tw.get(GROUND, 1)
         # chiji_stuffs_data uses stable per-item string keys for temporary stacks.
-        bag = {str(no): dict(No=no, wrap_count=count, index=i)
-               for i, (no, count) in enumerate(member.bag.items())}
+        bag = {str(no): dict(ID=str(no), No=no, wc=count, wrap_count=count, index=i)
+               for i, (no, count) in enumerate(member.bag.items(), 1)}
+        spare = {uid: _bag_item(item, i) for i, (uid, item) in enumerate(member.spare.items(), 1)}
         phase = 'wait' if room.phase == LOADING else 'before' if room.phase == PREPARE else (
             'suoquan' if room.last_tick - room.starts >= cfg['circle_time'][0][0] else 'battle')
         ground = dict(camp_id=member.camp, state=phase, is_in_chiji=True,
                       is_in_feiting=member.flying, fake_dead=False, kill_num=member.kills,
-                      feiting_begin_time=int(room.starts - cfg['wait_time']) if room.starts else 0,
+                      feiting_begin_time=int(room.starts),
                       live_num=sum(m.hp > 0 and not m.left for m in participants),
                       feiting_num=sum(m.flying for m in participants), center_pos=deepcopy(room.centers),
-                      bag_capacity=member.capacity, chiji_stuffs_data=bag, route_id=0)
+                      bag_capacity=member.capacity, chiji_stuffs_data=bag, route_id=room.route,
+                      equip_stuffs_data=spare, flag_pos=list(member.flag),
+                      backup_equip=_bag_item(member.backup, 1) if member.backup else {})
         return {CHIJI: ground, 'match': dict(match_dict={}, match_idx=member.camp,
                                              battle_pids=sides['battle_pids'],
                                              battle_to_pids=sides['battle_to_pids'])}
@@ -620,6 +782,7 @@ async def _transfer_locked(world, room, member, *, reconnect=False, revive=False
         xyz = member.last_position
     await _sync_locked(world, room, member)
     if not revive:
+        member.shown.clear()
         await _push(world, player, _match_event(world.tw, room.key, 3, idx=member.camp,
                                                  space_no=room.scene))
     await world.visits.story_transfer(player, room.scene, xyz, yaw, 'p11-enter',
@@ -664,7 +827,7 @@ def _prepare(world, room, now):
     else:
         if room.key == MOBA:
             # zhulu_time[1].time_start. Locked scene duration bounds the match.
-            warmup = 20
+            warmup = tw.get('zhulu_time', 1)['time_start']
             duration = tw.get('scene_info', room.scene)['duration'] - warmup
         else:
             cfg = tw.get(room.key, 1)
@@ -709,7 +872,8 @@ async def _broadcast(world, room):
                 continue
             try:
                 await _sync_locked(world, room, member)
-                await _push(world, p, *(_notice(room, member, e, data) for e, data in notices))
+                await _push(world, p, *(_notice(room, member, e, data) for e, data in notices
+                                         if 'flying_pid' not in data or data['flying_pid'] == member.wire))
             except OSError as exc:
                 world.app.gaps.error(exc, p.session)
 
@@ -720,22 +884,16 @@ async def _broadcast(world, room):
 # [1,8,9,14]. Only referenced entrances, never a replacement placement table.
 def _beacon(world, room, index, *, dropped=None):
     space = world.tw.get(room.key + '_space', 1)
+    placement = world.tw.get(f'spaces.s{room.scene}.collection_stuffs', index)
     if dropped is not None:
         no, xyz = space['fire_lost'], dropped
-    elif index == space['fire_target_pos_1']:
-        no, xyz = 7003, (376.4128, 2.4021, 192.9447)
-    elif index == space['fire_target_pos_2']:
-        no, xyz = 7005, (380.0887, 2.04, 325.0634)
-    elif index == space['fire_pos']:
-        no, xyz = 7008 if room.key == OLD else 7001, (419.834, 3.4706, 251.6297)
     else:
-        require(index == 14 and room.key == NEW)
-        no, xyz = 7007, (367.949, 3.4706, 258.3768)
+        no, xyz = placement['collection_stuffs_no'], placement['position']
     world.tw.get('collection_stuffs', no)
     entity = world.app.entity('CollectedEntity', new_id())
     fields = dict(No=no, collect_tag=index, collector_num=0)
     obj = Actor(entity, Properties(entity.guid, COLLECTED, LIVE_VERSION, fields),
-                Stationary(xyz, 2.2754), index, no)
+                Stationary(xyz, placement['orientation']), index, no)
     room.points[index] = obj
 
 
@@ -921,11 +1079,22 @@ def valid_party(player, actor, row):
 
 def _attributes(world, room, member, now):
     effects = battle_effects.active(member.effects, now, room.scene, battle=True)
-    return battle_effects.adjust(dict(member.attrs, HP=member.hp), effects, player_tw=world.tw)
+    # The ordinary adjustment helper handles rate changes but not HP_MAX.
+    result = battle_effects.adjust(dict(member.attrs, HP=member.hp), effects, player_tw=world.tw)
+    result['HP_MAX'] = member.maximum
+    if room.key == MOBA:
+        # buffs[19138_1] scales additive toughness with its charge level.
+        no = world.tw.get('zhulu_warcraft', 1)['zhulu_buff']
+        if no in effects:
+            fx = effects[no]
+            result['PVP_DMG_RE'] += fx.row['PVP_DMG_RE'] * fx.stacks - battle_effects.modifier(
+                {no: fx}, 'PVP_DMG_RE')
+    return result
 
 
 def _dead(world, room, target, now, attacker=None):
     target.died = now
+    target.deaths += 1
     target.hp = 0
     target.channel = None
     target.effects.clear()
@@ -934,7 +1103,8 @@ def _dead(world, room, target, now, attacker=None):
     if room.key in FIELDS:
         if room.key == MOBA:
             # BattleMobaService.get_revive_time:536, zhulu_reborn_param[1].
-            duration = min(10, 4 + (now - room.starts) * .01)
+            cfg = world.tw.get('zhulu_reborn_param', 1)
+            duration = min(cfg['reborn_z'], cfg['reborn_x'] + (now - room.starts) * cfg['reborn_y'])
         else:
             cfg = world.tw.get(room.key, 1)
             _drop_fire(world, room, target, now)
@@ -942,17 +1112,30 @@ def _dead(world, room, target, now, attacker=None):
             for pid, hit_time in target.hits.items():
                 if attacker and pid != attacker.raw and now - hit_time <= cfg['kill_help_time']:
                     room.members[pid].assists += 1
+        if room.key == MOBA:
+            window = world.tw.get('zhulu_pingfen', 1)['help_time1']
+            for pid, stamp in target.hits.items():
+                if attacker and pid != attacker.raw and now - stamp <= window:
+                    room.members[pid].assists += 1
         target.respawn = now + duration
         if attacker:
-            # SERVER_DRAFT_POLICY: local 逐鹿 records player kills only.
+            # SERVER_DRAFT_POLICY: a tie at timeout uses confirmed kills.
+            # Missing BattleNPC health templates must never award a siege kill.
             points = 1 if room.key == MOBA else cfg['kill_score']
             room.score[attacker.camp] += points
             room.touch(10, score=room.score.copy(), pid=attacker.wire)
     elif room.key == CHIJI:
         target.rank = 1 + sum(bool(m.hp) for m in room.members.values() if not m.left)
-        if target.bag:
-            _drop_box(world, room, target, target.bag.copy())
-            target.bag.clear()
+        dropped = Counter(target.bag)
+        dropped.update(item['No'] for item in (*target.spare.values(), *target.worn.values()))
+        if target.backup:
+            dropped[target.backup['No']] += 1
+        if dropped:
+            _drop_box(world, room, target, dropped)
+        target.bag.clear()
+        target.spare.clear()
+        target.worn.clear()
+        target.backup.clear()
         room.touch(12, to_pid=target.wire, pid=attacker.wire if attacker else b'', fake_dead=False)
     target.hits.clear()
     room.touch()
@@ -997,11 +1180,13 @@ def resolve_hit(world, player, targets, cast, point, now):
                 continue
             _boss_damage(world, room, source, actor, amount, wall)
         elif hit.heal:
+            source.healed += min(dest.maximum - dest.hp, amount)
             dest.hp = min(dest.maximum, dest.hp + amount)
         elif amount:
             room.activity = True
             dest.hits[source.raw] = wall
             source.damage += min(amount, dest.hp)
+            dest.taken += min(amount, dest.hp)
             dest.channel = None
             dest.hp = max(0, dest.hp - amount)
             if not dest.hp:
@@ -1019,6 +1204,15 @@ STUFF = {'rpc_pick_up_chiji_stuff': 'pick_one', 'rpc_pick_up_all_chiji_stuff': '
          'rpc_use_chiji_stuff': 'use', 'rpc_abandon_chiji_stuff': 'abandon'}
 
 
+GEAR = {
+    'rpc_equip_chiji_stuff': 'equip_stuff',
+    'rpc_equip_backup_chiji_stuff': 'equip_backup_stuff',
+    'rpc_switch_backup_chiji_equip': 'switch_backup_equip',
+    'rpc_take_off_chiji_equip': 'chiji_take_off_zhuangbei',
+    'rpc_take_off_backup_chiji_equip': 'chiji_take_off_backup_zhuangbei',
+}
+
+
 def _box(world, room, number, serial, position, contents):
     entity = world.app.entity('InteractComEntity', new_id())
     data = dict(No=f'{number}_1', Origin_No=number, com_serial_id=serial, chiji_stuffs=dict(contents))
@@ -1026,17 +1220,118 @@ def _box(world, room, number, serial, position, contents):
     room.boxes[entity.guid] = Actor(entity, fields, Stationary(position, 0.0), serial, number)
 
 
-def _medicine_chest(world, room):
-    # SERVER_DRAFT_POLICY: one validated medicine chest near the landing.
-    # spaces.s4006.interactAreaStuff[82] permits 25022. InteractComEntity.sys_d:34
-    # reads components['25022_1'].reward_list=68092. Do not reinterpret the
-    # horses, columns and traps in interactPointStuff as treasure boxes.
-    pack = treasure._roll(world.tw, 68092)
-    subtypes = world.tw.get('chiji_bag_config', 1)['subtype_list']
-    contents = {no: n for no, n in pack['stuffs']
-                if world.tw.get('stuff_items', no)['subtype'] in subtypes}
-    if contents:
-        _box(world, room, 25022, 82, (985.7673, -210.272705078125, 1193.9196), contents)
+def _centers(tw):
+    # SERVER_DRAFT_POLICY: pick an archived area centre within the previous
+    # circle minus the new radius. Start near the landing, keep all subsequent
+    # zones nested. CounterHandler.get_two_circle_info interpolates both axes.
+    cfg = tw.get(GROUND, 1)
+    radii = cfg['circle_radius']
+    centers = [list(cfg['start_point'])]
+    areas = tw.rows['spaces.s4006.interactAreaStuff']
+    points = [(r['center_coordinate'][0], r['center_coordinate'][2]) for r in areas.values()]
+    for a, b in zip(radii, radii[1:]):
+        prior = centers[-1]
+        choices = [point for point in points if math.dist(point, prior) <= min(a-b, b or a)]
+        centers.append(list(min(choices, key=lambda p: math.dist(p, prior))
+                            if len(centers) == 1 and choices else fair.RANDOM.choice(choices)
+                            if choices else prior))
+    return centers
+
+
+def _seed_areas(world, room):
+    """One immutable draw per area, materialized once when a player approaches.
+
+    SERVER_DRAFT_POLICY: choose one point at the validated region centre
+    instead of guessing floor heights for scattered spawns. Reserve the
+    nearest medicine chest for the starting sector, use the regional weights
+    elsewhere. InteractPointStuff also contains mounts and traps, not boxes.
+    """
+    tw = world.tw
+    cfg = tw.get(GROUND, 1)
+    areas = tw.rows['spaces.s4006.interactAreaStuff']
+    for serial, row in areas.items():
+        if row['inter_region_max'] <= 0 or row.get('allow_condition'):
+            continue
+        ids = row['inter_stuff_list']
+        weights = row['inter_stuff_rate']
+        require(len(ids) == len(weights) and sum(weights) > 0, fair.DB_ERROR)
+        if serial == 82:
+            no = 25022  # components['25022_1'].reward_list: 三和丹
+            require(no in ids and weights[ids.index(no)] > 0, fair.DB_ERROR)
+        else:
+            no = fair.RANDOM.choices(ids, weights=weights)[0]
+        status = row['inter_stuff_state_list'][ids.index(no)]
+        obj = tw.get('components', f'{no}_{status}')
+        require(status == 1 and obj['stuff_id'] == no, fair.DB_ERROR)
+        reward = tw.get('rewards', obj['reward_list'])
+        require(reward['id'] == obj['reward_list'], fair.DB_ERROR)
+        room.loot[serial] = (no, row['center_coordinate'], obj['reward_list'])
+    _reveal_areas(world, room, tw.get(f"spaces.s{cfg['space_id']}.navipoint", 2)['position'])
+
+
+def _reveal_areas(world, room, position):
+    if not room.loot:
+        return
+    tw = world.tw
+    reach = tw.get(GROUND, 1)['aoi_distance']
+    # The initial chest is still resolved from its area + component.
+    for serial in sorted(tuple(room.loot), key=lambda n: n != 82):
+        no, xyz, reward = room.loot[serial]
+        if math.hypot(position[0] - xyz[0], position[2] - xyz[2]) > reach:
+            continue
+        contents = dict(treasure._roll(tw, reward)['stuffs'])
+        if contents:
+            _box(world, room, no, serial, xyz, contents)
+        del room.loot[serial]
+
+
+def _bag_item(item, index):
+    return {key: item[key] for key in ('No', 'ID', 'durability', 'durability_max', 'bind')} | {
+        'wc': 1, 'index': index}
+
+
+def _ground_equip(world, room, member, name, item_id):
+    # BagHandler:48–113 uses string instance IDs, switch_weapon:1013
+    # passes the current main weapon id or the literal '0'.
+    require(type(item_id) in (bytes, str))
+    key = fair.text(item_id)
+    require(key or item_id in ('', b''), fair.INVALID)
+    tw = world.tw
+    bag, worn, backup = member.spare.copy(), member.worn.copy(), member.backup
+    if name == 'rpc_switch_backup_chiji_equip':
+        main = worn.get(1)
+        require(backup and key == (main['ID'] if main else '0'), 127206)
+        worn[1], backup = backup, main or {}
+    elif name == 'rpc_take_off_backup_chiji_equip':
+        require(backup and key in ('', backup['ID']), 127206)
+        key = backup['ID']
+        bag[key], backup = backup, {}
+    elif name == 'rpc_take_off_chiji_equip':
+        slot = next((i for i, v in worn.items() if v['ID'] == key), None)
+        require(slot, 127206)
+        bag[key] = worn.pop(slot)
+    else:
+        require(key in bag, 127206)
+        item = bag.pop(key)
+        slot = tw.get('equips', item['No'])['subtype']
+        if name == 'rpc_equip_backup_chiji_stuff':
+            require(slot == 1)
+            if backup:
+                bag[backup['ID']] = backup
+            backup = item
+        else:
+            if slot in worn:
+                bag[worn[slot]['ID']] = worn[slot]
+            worn[slot] = item
+    require(len(bag) + len(member.bag) <= member.capacity, fair.FULL)
+    attrs = fair.normalized(tw, member.base, member.attrs['level'], worn=worn)
+    member.spare, member.worn, member.backup = bag, worn, backup
+    member.attrs = attrs
+    member.hp = min(member.hp, member.maximum)
+    room.touch()
+    if name.startswith('rpc_take_off'):
+        return name, 0, key.encode()
+    return 'chiji_stuff_operation_back', GEAR[name], 0, dict(id=key, ID=key)
 
 
 def _drop_box(world, room, member, contents):
@@ -1054,26 +1349,45 @@ def _pick(world, room, member, cid, number=None):
     else:
         taken, items = items, {}
     require(taken, 127206)
-    bag = member.bag.copy()
+    # BagHandler.get_current_bag_items_count:240 counts entries, not units.
+    bag, spare = member.bag.copy(), member.spare.copy()
     for no, count in taken.items():
+        require(type(count) is int and count > 0)
+        if no in tw.rows['equips']:
+            require(len(spare) + len(bag) + count <= member.capacity, fair.FULL)
+            row = tw.get('equips', no)
+            for _ in range(count):
+                uid = new_id().hex()
+                spare[uid] = dict(equipment._entry(row), ID=uid)
+            continue
         row = tw.get('stuff_items', no)
         require(row['subtype'] in tw.get('chiji_bag_config', 1)['subtype_list'])
         bag[no] = count + bag.get(no, 0)
         require(bag[no] <= row.get('wraplimit', 1), fair.FULL)
-    require(sum(bag.values()) <= member.capacity, fair.FULL)
-    # Atomic within an event loop turn, no overlap between two simultaneous picks.
-    member.bag = bag
+    require(len(bag) + len(spare) <= member.capacity, fair.FULL)
+    # Atomic within an event loop turn, no overlap between simultaneous picks.
+    member.bag, member.spare = bag, spare
     if items:
         with obj.properties.edit() as fields:
             fields['chiji_stuffs'] = items
     else:
         room.boxes.pop(obj.guid)
     room.touch()
-    return dict(box_id=cid, item_no=number or 0, stuffs=taken)
+    # BattleGroundPickupFloat._do_event:399 calls get('No') on a single
+    # pickup and iteritems() on added_no for an all-items pickup.
+    return dict(box_id=cid, No=number or 0, item_no=number or 0, added_no=taken, stuffs=taken)
 
 
 def _consume(world, room, member, number, abandon, now):
-    require(type(number) is int and number in member.bag, 127206)
+    require(type(number) is int, 127206)
+    if abandon and number in world.tw.rows['equips']:
+        uid = next((i for i, v in member.spare.items() if v['No'] == number), None)
+        require(uid, 127206)
+        _drop_box(world, room, member, {number: 1})
+        del member.spare[uid]
+        room.touch()
+        return dict(No=number, id=uid)
+    require(number in member.bag, 127206)
     tw = world.tw
     row = tw.get('stuff_items', number)
     if abandon:
@@ -1098,24 +1412,48 @@ def _consume(world, room, member, number, abandon, now):
     if not member.bag[number]:
         del member.bag[number]
     room.touch()
-    return dict(item_no=number, wrap_count=member.bag.get(number, 0))
+    return dict(No=number, item_no=number, wrap_count=member.bag.get(number, 0))
 
 
-def _jump(room, member, reported, now):
+def _aircraft(tw, room, elapsed):
+    # flying_state.init_aircraft:99 indexes pos[route_id], zero based.
+    cfg = tw.get('battle_grounds_landing', 1)
+    start, end = cfg['pos'][room.route]
+    fraction = min(1., max(0, elapsed) * cfg['fly_speed'] / math.dist(start, end))
+    x, z = (a + (b-a) * fraction for a, b in zip(start, end))
+    return x, cfg['height'], z
+
+
+def _jump(tw, room, member, reported, now):
     require(member.flying and room.phase == FIGHT and fair.location(reported))
-    # flying_state._init_aircraft and counter_handler.get_two_circle_info:50
-    # read battle_grounds_landing[1].pos[0], height, fly_speed.
-    # SERVER_DRAFT_POLICY: only route zero. Never accept a free teleport from
-    # client coordinates. Allow one synchronization interval on either side.
-    start, end = (126., 380.), (1823., 1501.)
-    length = math.dist(start, end)
-    t = min(1., (now - room.starts) * 15. / length)
-    x, z = (a + (b - a) * t for a, b in zip(start, end))
-    point = (x, 75., z)
-    require(math.dist(point, reported) <= 15. * 2, fair.FAR)
+    cfg = tw.get('battle_grounds_landing', 1)
+    elapsed = now - room.starts
+    require(0 <= elapsed <= cfg['max_time'], fair.NOT_FIGHTING)
+    point = _aircraft(tw, room, elapsed)
+    # SERVER_DRAFT_POLICY: accept two seconds of flight latency but always
+    # use the server position. BattleGroundsService:712 installs data.pos.
+    require(math.dist(point, reported) <= cfg['fly_speed'] * 2, fair.FAR)
     member.flying = False
+    member.last_position = point
+    member.player.actor.body.position = point
     room.touch()
     return point
+
+
+def _ground_flag(tw, room, member, args):
+    # BattleGroundsAreaMap.on_map_click_ended:3129 sends x, nav height, z.
+    if args:
+        pos, = args
+        require(fair.location(pos))
+        cfg = tw.get(GROUND, 1)
+        require(math.dist((pos[0], pos[2]), cfg['start_point']) <= cfg['circle_radius'][0]
+                and abs(pos[1]) <= cfg['circle_radius'][0], fair.FAR)
+        member.flag = tuple(map(float, pos))
+    else:
+        require(member.flag)
+        member.flag = ()
+    room.touch()
+    return _event(CHIJI, 8 if args else 9, dict(pid=member.wire, pos=list(member.flag)))
 
 
 def circle(cfg, elapsed):
@@ -1133,12 +1471,16 @@ def circle(cfg, elapsed):
 def _poison(world, room, now):
     cfg = world.tw.get(GROUND, 1)
     # The client looks up hp_percent buff IDs, not literal HP percentages.
-    # SERVER_DRAFT_POLICY: if there is no jump, finish the timed flight at
-    # the server landing point. Never grant a win solely for staying aboard.
+    # SERVER_DRAFT_POLICY: finish an unclaimed flight when the locked route
+    # timer expires. Never grant a win solely for staying aboard.
+    landing = world.tw.get('battle_grounds_landing', 1)
     for member in room.members.values():
-        if member.flying and now >= room.starts + 100:  # battle_grounds_landing.max_time
+        if member.flying and now >= room.starts + landing['max_time']:
             member.flying = False
-            room.touch()
+            member.last_position = _aircraft(world.tw, room, landing['max_time'])
+            if _present(world, room, member):
+                member.player.actor.body.position = member.last_position
+            room.touch(1, pos=list(member.last_position), flying_pid=member.wire)
     while room.last_tick + 1 <= now and room.phase == FIGHT:
         room.last_tick += 1
         elapsed = room.last_tick - room.starts
@@ -1146,6 +1488,11 @@ def _poison(world, room, now):
         if elapsed == cfg['circle_time'][0][0]:
             room.touch(4, state='suoquan')
         center = room.centers[i]
+        if i < len(cfg['circle_time']):
+            start, end = cfg['circle_time'][i]
+            if elapsed > start:
+                fraction = min(1., (elapsed-start) / (end-start))
+                center = [a + fraction*(b-a) for a, b in zip(center, room.centers[i+1])]
         interval, rate = world.tw.get('buffs', f"{cfg['hp_percent'][i]}_1")['timer_add_HP_RATE']
         if int(elapsed) % interval:
             continue
@@ -1230,6 +1577,7 @@ def _advance(world, room, now):
             active = battle_effects.active(member.effects, now, room.scene, battle=True)
             if len(active) != len(member.effects):
                 member.effects = active
+                member.hp = min(member.maximum, member.hp)
                 room.touch()
     if room.key == CHIJI:
         _poison(world, room, min(now, room.deadline))
@@ -1239,37 +1587,236 @@ def _advance(world, room, now):
 
 
 
-def _rating(tw, key, before, own, other, verdict):
+def chiji_level(tw, score):
+    # Levels 12..15 require an actual ranking, not just high season points.
+    return max(n for n, row in tw.rows['chiji_season_level'].items()
+               if 'lower' in row and score >= row['lower'])
+
+
+def chiji_score(tw, rank, score, kills, total, players):
+    """avatar/chiji.ChijiProp.get_new_season_score:145–181, including ceil."""
+    level = chiji_level(tw, score)
+    cfg = tw.get('chiji_season_level_param', level)
+    placement = tw.get('chiji_season_param', rank)[f'dw_{level}']
+    mean = total / players
+    bonus = cfg['base_value'] * (mean - score) / max(1, score, mean)
+    delta = (cfg['A'] * placement + min(cfg['kill_max'], cfg['B'] * kills)
+             + max(cfg['base_value_min'], bonus))
+    bound = cfg['max_score']
+    return max(0, math.ceil(score + max(-bound, min(bound, delta))))
+
+
+def season_end(tw, key, now, opened=0):
+    """TW ChijiProp.get_next_season_time:119 and FairLunjianService:517.
+
+    The quarterly client cutoff is 05:30 on the following first of month.
+    The client function does not use the distinct 05:45 refresh_time field.
+    """
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    if key == CHIJI:
+        months = tw.get('chiji_season', 1)['cal_time']
+        return next(int(dt.timestamp()) for year in (local.year - 1, local.year, local.year + 1)
+                    for m in months
+                    if (dt := datetime(year + m // 12, m % 12 + 1, 1, 5, 30,
+                                       tzinfo=day_play.TZ)) > local)
+    row = tw.get(fair.ROOT, 1)
+    require(row['season_type'] == 1, fair.DB_ERROR)
+    refresh = tw.get('refresh_config', 1)['default_refresh_time']
+    year, month = local.year, local.month
+    while True:
+        dt = datetime(year, month, 1, *refresh, tzinfo=day_play.TZ)
+        if dt > local and (not opened or (
+                day_play.game_day(tw, dt.timestamp()) - day_play.game_day(tw, opened)
+                ).days > row['season_no_reward']):
+            return int(dt.timestamp())
+        year, month = year + month // 12, month % 12 + 1
+
+
+def _season_record(world, data, key, finished):
+    row = data['p11_pvp'][key]
+    opened = getattr(getattr(world.app, 'config', None), 'server_open_ts', 0) or 0
+    if not row.get('season_end'):
+        row['season_end'] = season_end(world.tw, key, finished, opened)
+    row['season_games'] = row.get('season_games', 0) + 1
+    if key == CHIJI:
+        data[key]['season_refresh_time'] = row['season_end']
+
+
+def _season_mail(world, data, pid, key, end, now):
+    tw = world.tw
+    row = data['p11_pvp'][key]
+    if key == CHIJI:
+        root = data[key]
+        stage = root['max_season_score_level']
+        level = tw.get('chiji_season_level', stage)
+        notice = level['email_id']
+        score = level.get('jiangduan_score', tw.get('chiji_season', 1)['initial_score'])
+        current = chiji_level(tw, score)
+        root.update(season_score=score, season_score_level=current,
+                    max_season_score_level=current, new_season_score=score,
+                    new_season_score_time=now, new_season_score_tag=True,
+                    first_season_level=False, season_refresh_time=0)
+    else:
+        cfg = tw.get(fair.ROOT, 1)
+        stage = row['max_map_level']
+        notice = cfg['season_reward_email' + fair.suffix(key)][stage - 1]
+        # SERVER_DRAFT_POLICY: use the peak stage of the completed season.
+        # Apply the locked loss only above its protection floor. Keep the
+        # historical game and win counters and the original private team id.
+        floor = cfg['lose_score_limite']
+        score = row['score']
+        if score > floor:
+            score = max(floor, score - cfg['lose_score'])
+        row.update(score=score, max_map_level=1, map_level=1, combo_win=0, delta_score=0)
+        row.pop('win_tag', None)
+        row.pop('last_win_tag', None)
+        data[fair.ROOT]['score'] = score
+    row.update(season_end=0, season_games=0, last_reward_season=end)
+    template = tw.get('npc_emails', notice)
+    pack = _reward_pack(tw, template['reward_no_list'], data['base']['level'])
+    tokens = [[number, pack[field]] for number, field in mail.TOKEN_FIELDS.items() if pack.get(field)]
+    require(pack['stuffs'] or tokens, fair.DB_ERROR)
+    return mail.prepare_record(
+        tw, pid, title=template['title'], content=template['content'],
+        sender=tw.get('npcs', template['sender_npc'])['npc_name'], sender_npc=template['sender_npc'],
+        template_no=notice, source='p11_arena_season', reward=dict(stuffs=pack['stuffs'], tokens=tokens),
+        idempotency_key=f'p11:season:{pid.hex()}:{key}:{end}', now=now)
+
+
+async def season_refresh_locked(world, player, now=None):
+    """Login or pre-queue rollover. Save mail and demotion in one transaction."""
+    now = int(time.time() if now is None else now)
+    ledger = player.actor.properties.snapshot_root('p11_pvp', View.STORE)
+    due = {key: ledger[key]['season_end'] for key in (*fair.MODES, CHIJI)
+           if ledger[key].get('season_games') and 0 < ledger[key].get('season_end', 0) <= now}
+    if not due:
+        return
+    pid = player.session.char.id
+    pending = {}
+
+    def change(data):
+        for key, end in due.items():
+            row = data['p11_pvp'][key]
+            require(row.get('season_end') == end and row.get('season_games'), fair.DB_ERROR)
+            pending[key] = _season_mail(world, data, pid, key, end, now)
+        return b'p11-season'
+
+    def post(db, entity, saved):
+        require(entity == pid, fair.DB_ERROR)
+        for fields in pending.values():
+            exists = db.execute('SELECT character_id, template_no FROM character_emails '
+                                'WHERE idempotency_key=?', (fields['idempotency_key'],)).fetchone()
+            if exists:
+                require(tuple(exists) == (fields['character_id'], fields['template_no']), fair.DB_ERROR)
+            else:
+                piaomiaolu.post_mail(db, fields)
+
+    await _write(world, player, change, extra=post)
+
+
+def _moba_stats(tw, room):
+    """BattleMobaService._assemble_helper:318 and _assemble_result_helper:378.
+
+    SERVER_DRAFT_POLICY: order each camp by a weighted sum of the six
+    zhulu_pingfen dimensions. Normalize positive values by in-team rank,
+    giving tied performances the same rank. No guessed global leaderboard.
+    """
+    cfg = tw.get('zhulu_pingfen', 1)
+    results = {}
+    for camp in room.score:
+        squad = room.side(camp)
+        for m in squad:
+            results[m.raw] = dict(
+                id=m.wire, xiuwei=m.wei, kill_num=m.kills, dead_num=m.deaths,
+                assist_num=m.assists, gongzhan=m.capture, shuchu=m.damage,
+                shengcun=m.taken, zhiliao=m.healed, gongcheng=m.siege,
+                kda_score=(m.kills + cfg['c_kda'] * m.assists) / max(1, m.deaths),
+                total_score=0, season_score_change=0, jifen=m.score,
+                bingfa_buff=sum(fx.stacks for fx in m.effects.values()
+                                if fx.row.get('No') == tw.get('zhulu_warcraft', 1)['zhulu_buff']))
+        rows = [results[m.raw] for m in squad]
+        for k in ('kda_score', 'shuchu', 'shengcun', 'zhiliao', 'gongcheng', 'gongzhan'):
+            weight = cfg['kda' if k == 'kda_score' else k]
+            for row in rows:
+                if row[k] > 0:
+                    index = sum(other[k] > row[k] for other in rows)
+                    row['total_score'] += weight * cfg['paiming'][index]
+        for row in rows:
+            row['rank'] = 1 + sum(other['total_score'] > row['total_score'] for other in rows)
+    return results
+
+
+def _moba_result(room):
+    # event 28 carries a list of statistics keyed by 'id', unlike event 272
+    # which sends a {pid: stats} dictionary. Never read rankings from a caller.
+    return [dict(room.results[m.raw]['stats'], id=m.wire) for m in room.members.values()]
+
+
+def _moba_titles(tw, room, requested):
+    require(type(requested) in (list, tuple) and 0 < len(requested) <= len(room.members))
+    peers = {m.wire: m for m in room.members.values()}
+    require(all(type(pid) is bytes and pid in peers for pid in requested))
+    require(len(set(requested)) == len(requested))
+    titles = tw.get('zhulu_time', 1)['title_show']
+    result = {}
+    for pid in requested:
+        peer = peers[pid].player
+        if not peer:
+            continue
+        state = peer.actor.properties
+        public = state.snapshot_root('title', View.OBSERVER) if state.has_root('title') else {}
+        wearing = {t['tid'] for t in public.get('equip_title', ())}
+        result[pid] = next((n for n in titles if str(n) in wearing), 0)
+    require(result, fair.NOT_WORLD)
+    return result
+
+
+def _rating(tw, key, before, own, other, verdict, idx=0):
     if not verdict or key == CHIJI:
-        # avatar/chiji.py:145 also requires chiji_season_param and
-        # chiji_season_level_param. Do not invent a season delta.
         return before
     if key in fair.MODES:
         return fair.score(tw, before, own, other, verdict)
     # avatar/{battlefield:118,battlefield_new:69}. Both point at row 1.
-    # SERVER_DRAFT_POLICY: 逐鹿 uses only the verified row-2 base calculation,
-    # without zhulu_pingfen MVP/statistic adjustments.
+    # avatar/battlefield_moba.set_map_score:53 uses the individual score
+    # against the other camp's mean, then adds the per-position adjustment.
     row = tw.get('battlefield_score', 2 if key == MOBA else 1)
-    expected = 1. / (1. + 10 ** ((other - own) / row['M']))
+    base = before if key == MOBA else own
+    expected = 1. / (1. + 10 ** ((other - base) / row['M']))
     k = row['K'][bisect_left(row['score_seq'], before)]
-    return min(row['final_score'], max(0, int(before + k * (int(verdict > 0) - expected))))
+    score = min(row['final_score'], max(0, int(before + k * (int(verdict > 0) - expected))))
+    if key == MOBA:
+        cfg = tw.get('zhulu_pingfen', 1)
+        if verdict > 0:
+            score += cfg['win_zhulu'][idx]
+        else:
+            score = before - max(before - score - cfg['lose_zhulu'][idx], 0)
+    return score
 
 
 def _verdicts(tw, room):
-    levels = tw.rows['chiji_season_level']
+    total = sum(m.score for m in room.members.values())
+    stats = _moba_stats(tw, room) if room.key == MOBA else {}
     for m in room.members.values():
         team = room.side(m.camp)
         rivals = [r for r in room.members.values() if r.camp != m.camp]
         own = sum(a.score for a in team) / len(team)
         other = sum(a.score for a in rivals) / len(rivals)
         verdict = (1 if m.camp == room.winner else -1) if room.winner else 0
-        after = _rating(tw, room.key, m.score, own, other, verdict)
+        idx = stats[m.raw]['rank'] - 1 if stats else 0
+        after = _rating(tw, room.key, m.score, own, other, verdict, idx)
+        detail = {}
+        if stats:
+            detail = stats[m.raw]
+            detail.pop('id')  # immutable SQLite verdict contains no wire ids
+            detail.update(season_score_change=after-m.score, jifen=after)
         rank = m.rank or (1 if verdict > 0 else 0)
-        level = next((i for i, row in levels.items() if row['lower'] <= m.score < row['upper']), 1)
+        if room.key == CHIJI and verdict and rank:
+            after = chiji_score(tw, rank, m.score, m.kills, total, len(room.members))
+        level = chiji_level(tw, after) if room.key == CHIJI else 0
         yield m.raw, dict(key=room.key, finished=room.end, result=verdict, allied=own, enemy=other,
                           before=m.score, after=after, level=m.base['level'], kill=m.kills,
                           fires=m.fires, damage=m.damage, assist=m.assists, rank=rank,
-                          season_level=level, tid=m.tid.hex(), duration=max(0, int((m.died or room.end) - room.starts)))
+                          season_level=level, stats=detail, tid=m.tid.hex(), duration=max(0, int((m.died or room.end) - room.starts)))
 
 
 def _reserve(db, battle, rows):
@@ -1330,6 +1877,74 @@ def _reward_pack(tw, numbers, level):
     return pack
 
 
+def _limited(tw, ledger, no, day):
+    group = kill_rewards.daily_group(tw, no)
+    if group is None:
+        return True
+    number, limit = group
+    slot = f'count{number}'
+    if ledger.get(f'day{number}') != day:
+        ledger[f'day{number}'] = day
+        ledger[slot] = 0
+    if ledger[slot] >= limit:
+        return False
+    ledger[slot] += 1
+    return True
+
+
+def _moba_rewards(tw, data, report):
+    # BattleMobaService.check_daily_first:545 and reward_no_group.
+    # 83167/83171 share one daily participation grant; 83168 is first win.
+    if not report['result']:
+        return ()
+    cfg = tw.get('zhulu_time', 1)
+    ledger = data['p11_pvp'][MOBA]
+    now = report['finished']
+    day = day_play.game_day(tw, now).toordinal()
+    numbers = cfg['reward_win' if report['result'] > 0 else 'reward_lose']
+    items, credit = [], 0
+    limit = tw.get('top_limit_wanfa', 15)
+    field = data[OLD]
+    if now >= field['week_refresh_time']:
+        field.update(week_refresh_time=lunjian.next_week(now), week_score_limit=0)
+    if now >= ledger.get('week', 0):
+        ledger.update(week=lunjian.next_week(now), earned=0)
+    for number in numbers:
+        if not _limited(tw, ledger, number, day):
+            continue
+        row = tw.get('rewards', number)
+        if any(row.get(k) for k in ('fixed_stuff', 'gold', 'silver', 'random_stuff_list')):
+            items.append(number)
+            continue
+        for (lo, hi), children in zip(row['reward_level_limit'], row['extra_reward_list'], strict=True):
+            if not lo <= report['level'] <= hi:
+                continue
+            for n in children:
+                if not _limited(tw, ledger, n, day):
+                    continue
+                pool = tw.get('rewards', n)
+                for ident, low, high in pool['gamescore']:
+                    require(ident == limit['link_id'] and low == high, fair.DB_ERROR)
+                    credit += low
+    credit = max(0, min(credit, limit['max'] - ledger['earned'],
+                        tw.get('top_limit_wanfa', 1)['max'] - field['week_score_limit']))
+    field['week_score_limit'] += credit
+    ledger['earned'] += credit
+    field['score'] += credit
+    return tuple(items)
+
+
+def _promotion_rewards(tw, root, report):
+    # SERVER_DRAFT_POLICY: each newly attained tier once per season.
+    # A demotion and recovery cannot re-award the same tier.
+    peak, stage = root['max_season_score_level'], report['season_level']
+    root.update(season_score_level=stage, max_season_score_level=max(peak, stage))
+    if stage > peak:
+        root['first_season_level'] = True
+    return tuple(tw.get('chiji_season_level', n)['reward_list']
+                 for n in range(peak + 1, stage + 1))
+
+
 def _field_outcome(tw, data, report):
     key, now, outcome = report['key'], report['finished'], report['result']
     root, field = data[key], data[OLD]
@@ -1341,8 +1956,7 @@ def _field_outcome(tw, data, report):
         root['total_kill_num'] += report['kill']
         root['season_kill_num'] += report['kill']
         root['battlefield_reward_times_weekly'] += 1
-        # Level 160 required for weekly combine; no unverified item bands.
-        return ()
+        return _moba_rewards(tw, data, report)
     if key == CHIJI:
         cfg = tw.get(GROUND, 1)
         ledger = data['p11_pvp'][CHIJI]
@@ -1351,13 +1965,16 @@ def _field_outcome(tw, data, report):
             ledger.update(week=lunjian.next_week(now), earned=0)
         limit = tw.get('top_limit_wanfa', 7)
         no = cfg['chiji_reward']
+        if not _limited(tw, ledger, no, day_play.game_day(tw, now).toordinal()):
+            root['battlefield_score'] = root['reward_No'] = 0
+            return _promotion_rewards(tw, root, report)
         ident, low, high = tw.get('rewards', no)['gamescore'][0]
         require(ident == limit['link_id'] and low == high)
         grant = min(low, max(0, limit['max'] - ledger['earned']))
         ledger['earned'] += grant
         root['battlefield_score'] = grant
         field['score'] += grant
-        return (no,)
+        return (no, *_promotion_rewards(tw, root, report))
     cfg = tw.get(key, 1)
     if now >= field['week_refresh_time']:
         field.update(week_refresh_time=lunjian.next_week(now), week_score_limit=0)
@@ -1395,6 +2012,8 @@ async def _settle_locked(world, player, battle, report):
             fair.projection(world, data, pid, record)
         else:
             numbers = _field_outcome(tw, data, report)
+        if key in (*fair.MODES, CHIJI):
+            _season_record(world, data, key, report['finished'])
         if 'day_play' in data:
             day_play.credit(data, tw, _play(tw, key), report['finished'])
         pack.update(_reward_pack(tw, numbers, report['level']))
@@ -1451,18 +2070,22 @@ def _result(room, member):
     if room.key in fair.MODES:
         return _notice(room, member, 4, dict(tie=not room.winner, map_pvp_type=room.key,
                                             win=list(winners.values()), lose=list(losers.values())))
+    if room.key == MOBA:
+        return _event(MOBA, 28, _moba_result(room))
     if room.key == CHIJI:
         report = room.results[member.raw]
         if report['result'] <= 0:
             return _event(CHIJI, 6, dict(rank=report['rank'], kill=member.kills, time=report['duration'],
-                                         season_score=report['after'], season_score_delta=0,
+                                         season_score=report['after'],
+                                         season_score_delta=report['after'] - report['before'],
                                          season_score_level=report['season_level']))
         data = {}
         for m in room.side(member.camp):
             item, detail = winners[m.wire], room.results[m.raw]
             item.update(team_rank=1, score=detail['after'], person_rank=detail['rank'],
                         live_time=detail['duration'], season_score=detail['after'],
-                        season_score_delta=0, season_score_level=detail['season_level'])
+                        season_score_delta=detail['after'] - detail['before'],
+                        season_score_level=detail['season_level'])
             data[m.wire] = item
         data['is_competition'] = False
         return _event(CHIJI, 5, data)
@@ -1478,12 +2101,17 @@ async def _return_locked(world, room, member):
         return b'p11-return'
 
     await _write(world, p, reset)
+    member.restoring = True
     await _push(world, p)
     if p.space_id == room.raw and p.actor.body.spaceno == room.scene:
         dest, xyz, yaw = world.visits.return_point(p, member.origin)
         await world.visits.story_transfer(p, dest, xyz, yaw, 'p11-return')
     member.left = True
     member.bag.clear()
+    member.spare.clear()
+    member.backup.clear()
+    member.worn.clear()
+    member.shown.clear()
     room.returned.add(member.raw)
 
 
@@ -1515,6 +2143,7 @@ async def recover_locked(world, player):
     if not player.actor.properties.has_root('p11_pvp'):
         return
     await _recover_results(world, player)
+    await season_refresh_locked(world, player)
     await fair.update_team_locked(world, player, now=time.time())
     raw = player.session.char.id
     room = state(world).by_pid.get(raw)
@@ -1594,10 +2223,13 @@ REQUESTS = {
     'fair_lunjian_match': 1, 'fair_lunjian_remove_match': 1, 'fair_lunjian_reward': 1,
     'fair_lunjian_collect_teji': 2, 'match_match': 1, 'match_remove_match': 1,
     'chiji_leave_feiting': 1, 'chiji_leave_space': 0, 'rpc_pick_up_chiji_stuff': 2,
+    'chiji_set_flag': 1, 'chiji_unset_flag': 0, 'chiji_remove_first_season_level': 0,
+    **{name: 1 for name in GEAR},
     'rpc_pick_up_all_chiji_stuff': 1, 'rpc_use_chiji_stuff': 1, 'rpc_abandon_chiji_stuff': 1,
     'battlefield_collect_lose_fire': 1, 'battlefield_fire_fire': 1,
     'revive_in_battlefield': 1, 'revive_in_battlefield_moba': 0,
     'battlefield_moba_get_weekly_combine_reward': 0,
+    'get_battlefield_moba_ping_fen': 0, 'rpc_battlefield_moba_get_titles': 1,
     **{key + ending: 0 for key in FIELDS for ending in ('_match', '_remove_match')},
     **{key + ending: arity for key in (OLD, NEW) for ending, arity in (
         ('_collect_start', 1), ('_collect_buff', 2), ('_get_battle_state', 0), ('_leave_space', 0))},
@@ -1605,7 +2237,7 @@ REQUESTS = {
 
 
 def _key(name):
-    if name in STUFF or name.startswith(('chiji_', 'match_')):
+    if name in STUFF or name in GEAR or name.startswith(('chiji_', 'match_')):
         return CHIJI
     if name.startswith('fair_lunjian'):
         return fair.SINGLE
@@ -1619,6 +2251,10 @@ def _key(name):
 def _failure(tw, name, key, code):
     if name in fair.TEAM_EVENTS:
         return 'battle_team_event', fair.TEAM_EVENTS[name], code, dict(battle_team_type=fair.TEAM)
+    if name in GEAR:
+        if name.startswith('rpc_take_off'):
+            return name, code, b''
+        return 'chiji_stuff_operation_back', GEAR[name], code, dict(operation=GEAR[name])
     if name in STUFF:
         return 'chiji_stuff_operation_back', STUFF[name], code, dict(operation=STUFF[name])
     if name == 'school_pvp_get_select_schools':
@@ -1630,6 +2266,8 @@ def _failure(tw, name, key, code):
     action = {'fair_lunjian_collect_teji': 5, 'fair_lunjian_reward': 4,
               'battlefield_fire_fire': 14, 'battlefield_collect_lose_fire': 15,
               'chiji_leave_feiting': 1, 'chiji_leave_space': 7,
+              'chiji_set_flag': 8, 'chiji_unset_flag': 9,
+              'get_battlefield_moba_ping_fen': 28, 'rpc_battlefield_moba_get_titles': 38,
               'battlefield_moba_get_weekly_combine_reward': 37}.get(name)
     if action is None:
         action = 5 if name.endswith('collect_start') else 13 if name.endswith('collect_buff') else 12
@@ -1645,15 +2283,25 @@ async def _personal(world, player, name, args, now):
         # Offline only. Do not dispatch a cross-server query or fabricate a list.
         await _push(world, player, ('rpc_check_cross_pvp_rank_back', rank, False),
                     ('rpc_show_client_tip', {'text_id': fair.CLOSED}))
+    elif name == 'chiji_remove_first_season_level':
+        # BattleFieldMatchNew.show_battle_battle_grounds_score:872 clears
+        # the first-promotion tip. No independent success RPC exists.
+        if player.actor.properties.snapshot_root(CHIJI, View.OWNER)['first_season_level']:
+            def clear(data):
+                data[CHIJI]['first_season_level'] = False
+                return b'p11-first-season-tip'
+            await _write(world, player, clear)
+        await _push(world, player)
     elif name == 'school_pvp_get_select_schools':
         result = {}
 
         def schools(data):
-            require(data['base']['level'] >= tw.get('play_index', 42)['open_level'], fair.LOW)
+            require(data['base']['level'] >= minimum, fair.LOW)
             result['select_schools'] = fair.select_schools(tw, data, now)
             return b'p11-school-pvp'
 
-        require(player.actor.body.level >= tw.get('play_index', 42)['open_level'], fair.LOW)
+        minimum = max(tw.get('play_index', 42)['open_level'], tw.get('school_pvp', 1)['level'])
+        require(player.actor.body.level >= minimum, fair.LOW)
         await _write(world, player, schools)
         await _push(world, player, _event('school_pvp', 6, result))
     else:
@@ -1693,6 +2341,11 @@ async def _in_room(world, player, room, name, args, now):
         return
     if name.startswith('revive_'):
         return await _revive_locked(world, room, member, args, now)
+    if name == 'get_battlefield_moba_ping_fen':
+        require(room.phase == DONE and room.results, fair.NOT_FIGHTING)
+        return await _push(world, player, _event(MOBA, 28, _moba_result(room)))
+    if name == 'rpc_battlefield_moba_get_titles':
+        return await _push(world, player, _event(MOBA, 38, _moba_titles(world.tw, room, args[0])))
     if name.endswith('_get_battle_state'):
         await _sync_locked(world, room, member)
         await _push(world, player, _event(key, 12, dict(score=room.score.copy(), idx=member.camp,
@@ -1704,11 +2357,15 @@ async def _in_room(world, player, room, name, args, now):
         room.touch()
         frame = _event(key, 5, detail)
     elif name == 'chiji_leave_feiting':
-        pos = _jump(room, member, args[0], now)
+        pos = _jump(world.tw, room, member, args[0], now)
         frame = _event(CHIJI, 1, dict(pos=list(pos)))
     else:
         require(_can_act(world, room, member, now), fair.NOT_FIGHTING)
-        if name in STUFF:
+        if name in ('chiji_set_flag', 'chiji_unset_flag'):
+            frame = _ground_flag(world.tw, room, member, args)
+        elif name in GEAR:
+            frame = _ground_equip(world, room, member, name, args[0])
+        elif name in STUFF:
             if STUFF[name].startswith('pick'):
                 require(len(args) == 1 or type(args[1]) is int)
                 detail = _pick(world, room, member, *args)
@@ -1757,10 +2414,12 @@ async def handle(session, name, args):
             async with player.lock:
                 require(_live(world, player) and not player.pending, fair.NOT_WORLD)
                 if name in ('rpc_check_cross_pvp_rank', 'school_pvp_get_select_schools',
-                            'fair_lunjian_reward'):
+                            'fair_lunjian_reward', 'chiji_remove_first_season_level'):
                     return await _personal(world, player, name, args, now)
                 if name == 'battlefield_moba_get_weekly_combine_reward':
-                    raise Reject(129298)  # battlefield_moba_consts.BATTLE_FIELD_MOBA_WEEK_REWARD_LEVEL
+                    cfg = world.tw.get('zhulu_time', 1)
+                    require(player.actor.body.level >= cfg['reward_week_level'], 129298)
+                    raise Reject(fair.CLOSED)  # level 160 is outside the offline level cap
                 room = battle_for(world, player)
                 require(room, fair.NOT_FIGHTING)
                 # The two BattleField services share submit, lost-fire and revive RPCs.

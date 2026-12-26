@@ -8,7 +8,6 @@ fair_lunjian_service.py:411 compares common.errcode.ERR_OK (0), whereas
 battle_team_event uses battle_team.ERR_OK (1). The result comes through
 arena_do_event, never through an incoming result or damage report.
 """
-from datetime import datetime
 import math
 from random import SystemRandom
 import time
@@ -18,7 +17,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.schema import View
-from . import battle_effects, day_play, growth, lunjian, p11_treasure_guild_war as treasure
+from . import battle_effects, day_play, equipment, growth, lunjian, p11_treasure_guild_war as treasure
 from .formula import evaluate
 from .movement import movement_delivery
 
@@ -41,7 +40,7 @@ FAR, SAME_SCHOOL, DUPLICATE, IN_TEAM = 108671, 108672, 108682, 108827
 # battle_team_config[1] (HD/bin_table/index24#34). Single entrance/cost
 # constants verified in FairLunJianCreateTeamNew._confirm_create:137 and
 # FairLunjianService._handle_create_team:255; money_type=3 is base.gold.
-TEAM_PRICE, CAPACITY = 50000, 5
+TEAM_CONFIG = 'battle_team_config'
 NAME_LIMIT, INVITE_TIMEOUT = 9, 20  # create_team_new:35, team_confirm:3156
 TEAM_EVENTS = dict(battle_team_create=6, battle_team_invite=1001,
                    battle_team_deal_invite=1003, leave_battle_team=10,
@@ -102,22 +101,75 @@ def check_entry(tw, key, bases, now):
     require(treasure.activity_open(tw, number, now), CLOSED)
     require(len(bases) == tw.get('pvp_battle', PROFILES[key])['battle_num'], TEAM_SIZE)
     require(len({b['school'] for b in bases}) == len(bases), SAME_SCHOOL)
+    for base in bases:
+        template_key(tw, base)
     require(len({lunjian.level_map(tw, b['level']) for b in bases}) == 1, TEAM_TYPE)
 
 
-def normalized(tw, base, level):
-    """SERVER_DRAFT_POLICY: one shared combat level, original school.
+def template_key(tw, base):
+    """TW mixed keys: 1..9 or (关山, pre-conversion school), never the integer 10."""
+    school = base['school']
+    key = (school, base.get('old_school', 0)) if school in tw.rows[
+        'second_school_base_config'] else school
+    require(key in tw.rows['fair_lunjian_equip'] and key in tw.rows['fair_lunjian_diamond'],
+            TEAM_TYPE)
+    return key
 
-    Use the same formula_player and school_attrs as growth.recalculate,
-    omitting permanent gear, titles, AP, books, guild and personal points.
-    fair_lunjian_equip and fair_lunjian_diamond exist but are not locked.
-    Never rewrite attr, equipment or learned skills on the real character.
+
+def gemstone_index(tw):
+    # pvp_battle.gem_ids includes expiring stones and lacks defence gems.
+    # The fair table holds gem_prop, not inventory item numbers.
+    return {(row['gem_prop'], row['gem_level']): no
+            for no, row in tw.rows['stuff_items'].items()
+            if row.get('gem_prop') and row.get('gem_level') and not row.get('is_temporary')
+            and not row.get('stone_add_buff') and not row.get('gem_level_skip')}
+
+
+def loadout(tw, base, gems=None):
+    """Ephemeral replacement for all twelve worn items, including all 72 slots.
+
+    TW fair_lunjian_equip.cloth1..12 and fair_lunjian_diamond.partN_gem
+    are identified by school. Equipment._entry checks Equip.init_base_attr:190.
+    SERVER_DRAFT_POLICY: no archived instance roll. Give both sides the upper
+    endpoint of each native range, no enhance/refine, normal gem_level_max
+    from the garment. Fair socket arrays take precedence over everyday
+    diamond_mode restrictions. None of these items has an inventory identity.
     """
+    key = template_key(tw, base)
+    config = tw.get('fair_lunjian_equip', key)
+    stones = tw.get('fair_lunjian_diamond', key)
+    gems = gemstone_index(tw) if gems is None else gems
+    worn = {}
+    for slot in range(1, 13):
+        row = tw.get('equips', config[f'cloth{slot}'])
+        require(row['subtype'] == slot, DB_ERROR)
+        item = equipment._entry(row, {k: row.get(k + '_MAX') for k in equipment.ATTRS})
+        props = stones[f'part{slot}_gem']
+        require(len(props) == 6, DB_ERROR)
+        item['diamond_info'] = {i: gems[prop, row['gem_level_max']]
+                                for i, prop in enumerate(props, 1)}
+        worn[slot] = item
+    return worn
+
+
+def normalized(tw, base, level, *, worn=None):
+    """Re-evaluate growth using only the shared level, school and room gear.
+
+    A bare school preview may lack old_school. It cannot enter the fair queue
+    until template_key can resolve the real conversion. Pass {} for a mode
+    without the fair gear replacement (e.g. 生死剑冢).
+    """
+    if worn is None and (base['school'] not in tw.rows['second_school_base_config']
+                         or base.get('old_school')):
+        worn = loadout(tw, base)
     school = base['school']
     info = dict(school=school, level=level, old_school=base.get('old_school', 0))
     school_level, rebirth = growth.school_keys(tw, info)
     inputs = dict(school=school, school_level=school_level, school_rebirth=rebirth,
                   level=level, ID1=1, F_NAILI_QG_Value=0, _HP_INPUT=1)
+    if worn:
+        bonuses = equipment.bonuses({equipment.WORN: worn}, tw)
+        inputs.update({'EQUIP_' + key: value for key, value in bonuses.items()})
     values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
     values.update(level=level, old_school=info['old_school'], m_school=school)
     for resource in ('HP', 'MP', 'GP'):
@@ -204,7 +256,7 @@ def _advance(tw, row, outcome):
     # client/util/util.parse_win_tag:1376 reads stage*30 + level*10 + circle.
     # fair_lunjian_left_widget: MAX_LEVEL=2, MAX_CIRCLE=10, LEVEL_STAGE=5.
     # SERVER_DRAFT_POLICY: one circle per decisive game, protected at lock_rank.
-    # No guessed hero leaderboard promotion or automatic season mail.
+    # Hero leaderboard promotion is not inferred from the number of games.
     scale = 10 * len(tw.rows['fair_lunjian_sub_stage'])
     previous = row.get('win_tag', scale)
     boundary = tw.get(ROOT, 1)['lock_rank'] * scale
@@ -240,9 +292,9 @@ def outcome(tw, data, key, report):
     refresh(data, tw, now)
     row = data['p11_pvp'][key]
     season = tw.get('lunjian_season', 1)
-    local = datetime.fromtimestamp(now, day_play.TZ)
-    # SERVER_DRAFT_POLICY: calendar grouping for history only. The precise
-    # season rollover/demotion cutoff is not part of the client score formula.
+    # FairLunjianService.get_next_season_time:517, use the TW game
+    # day's month so 00:00–04:59 on the first still belongs to the old one.
+    local = day_play.game_day(tw, now)
     row['season'] = (local.year * 12 + local.month - 1) // season['duration']
     before = row.get('score', tw.get('lunjian', 1)['init_score'])
     new = score(tw, before, report['allied'], report['enemy'], result)
@@ -303,15 +355,16 @@ def select_schools(tw, data, now):
     SERVER_DRAFT_POLICY: stable rotating pairs in school_show key order,
     shared across all local players on the same TW game day. No NPC scores.
     """
+    count = tw.get('school_pvp', 1)['school_num']
     root = data['school_pvp']
     day = day_play.game_day(tw, now)
     schools = sorted(tw.rows['school_show'])
     chosen = root['select_schools']
     if (not root['day_time'] or day_play.game_day(tw, root['day_time']) != day
-            or len(chosen) != 2 or len(set(chosen)) != 2 or not set(chosen) <= set(schools)):
-        require(len(schools) >= 2, 800004)
-        first = day.toordinal() * 2 % len(schools)
-        chosen = [schools[first], schools[(first + 1) % len(schools)]]
+            or len(chosen) != count or len(set(chosen)) != count or not set(chosen) <= set(schools)):
+        require(0 < count <= len(schools), 800004)
+        first = day.toordinal() * count % len(schools)
+        chosen = [schools[(first + offset) % len(schools)] for offset in range(count)]
         root.update(day_time=int(now), select_schools=chosen)
     return list(chosen)
 
@@ -331,10 +384,10 @@ def roster(db, pid):
     return tid, name, leader, members
 
 
-def _add(db, tid, pid, base):
+def _add(db, tid, pid, base, capacity):
     require(not team(db, pid), 108626)
     require(db.execute('SELECT count(*) FROM p11_members WHERE tid=?', (tid,)).fetchone()[0]
-            < CAPACITY, 108627)
+            < capacity, 108627)
     db.execute('INSERT INTO p11_members VALUES (?,?,?,?,?,?,?)',
                (pid, tid, base['nickname'], base['school'], base['level'], base['body_type'],
                 base['server_hostnum']))
@@ -345,16 +398,16 @@ def check_name(db, pid, name):
     require(not db.execute('SELECT 1 FROM p11_teams WHERE name=?', (name,)).fetchone(), 108647)
 
 
-def create(db, tid, pid, name, now, base):
+def create(db, tid, pid, name, now, base, capacity):
     check_name(db, pid, name)
     db.execute('INSERT INTO p11_teams VALUES(?,?,?,?)', (tid, name, pid, now))
-    _add(db, tid, pid, base)
+    _add(db, tid, pid, base, capacity)
 
 
-def join(db, pid, leader, tid, base):
+def join(db, pid, leader, tid, base, capacity):
     row = team(db, leader)
     require(row and row[0] == tid and row[2] == leader, 108643)
-    _add(db, tid, pid, base)
+    _add(db, tid, pid, base, capacity)
 
 
 def remove_or_transfer(db, pid, action, target):
@@ -394,10 +447,11 @@ def projection(world, data, pid, record):
     wire = world.app.codec.wire
     base, ledger = data['base'], data['p11_pvp']
     root = data['battle_team']
+    capacity = world.tw.get(TEAM_CONFIG, 1)['team_3v3_num']
     for key in MODES:
         if key == TEAM:
             if not record:
-                root['battle_team_3v3'] = dict(team_id=b'', leader_id=b'', capacity=CAPACITY,
+                root['battle_team_3v3'] = dict(team_id=b'', leader_id=b'', capacity=capacity,
                                                members=[], players_base={}, base={}, combo_win=0)
                 continue
             tid, name, leader, members = record
@@ -419,7 +473,7 @@ def projection(world, data, pid, record):
                                    body_type=body, hostnum=server, server_hostnum=server,
                                    online=int(ident in world.teams.connections), locked=False)
         root['battle_team_' + key] = dict(team_id=wire(tid), leader_id=wire(leader),
-                                          capacity=CAPACITY if key == TEAM else 1,
+                                          capacity=capacity if key == TEAM else 1,
                                           members=list(profiles), players_base=profiles,
                                           base=ranking, combo_win=ranking['combo_win'])
 
@@ -443,7 +497,7 @@ def _valid_peer(world, player):
     require(player is not None and world.players.get(player.actor.guid) is player
             and player.session.state == 'IN_GAME' and not player.pending, NOT_WORLD)
     data = player.actor.properties.snapshot_root('base', View.OWNER)
-    require(data['level'] >= world.tw.get('play_index', play(world.tw, TEAM))['open_level'], LOW)
+    require(data['level'] >= world.tw.get(TEAM_CONFIG, 1)['team_3v3_join_level'], LOW)
     return data
 
 
@@ -466,28 +520,33 @@ async def team_request(world, player, action, args, now, hub):
     db = world.app.db
     pid, wire = player.session.char.id, world.app.codec.wire
     require(not busy(world, player), BUSY)
+    conf = world.tw.get(TEAM_CONFIG, 1)
+    capacity = conf['team_3v3_num']
     changed = [pid]
     info = dict(battle_team_type=TEAM, pid=wire(pid))
     notice = None
     async with player.lock:
         base = _valid_peer(world, player)
         if action == 'battle_team_create':
+            require(base['level'] >= conf['team_3v3_create_level'], LOW)
+            require(conf['money_type'] == 3, DB_ERROR)
+            price = conf['money_num']
             value, = args
             require(type(value) is dict and text(value.get('type', value.get(b'type'))) == TEAM)
             name = text(value.get('name', value.get(b'name'))).strip()
             require(0 < len(name) <= NAME_LIMIT and name.isprintable(), 108636)
-            require(base.get('gold', 0) >= TEAM_PRICE, 108637)
+            require(base.get('gold', 0) >= price, 108637)
             await db.chat(check_name, pid, name)
             tid = new_id()
 
             def debit(data):
-                require(data['base'].get('gold', 0) >= TEAM_PRICE, 108637)
-                data['base']['gold'] -= TEAM_PRICE
+                require(data['base'].get('gold', 0) >= price, 108637)
+                data['base']['gold'] -= price
                 return b'p11-team-create'
 
             def insert(conn, entity, saved):
                 require(entity == pid, DB_ERROR)
-                create(conn, tid, entity, name, int(now), base)
+                create(conn, tid, entity, name, int(now), base, capacity)
 
             receipt = await world.change_locked(player, 'p11:team:' + tid.hex(), debit,
                                                 extra_commit=insert)
@@ -498,7 +557,7 @@ async def team_request(world, player, action, args, now, hub):
             require(target != pid)
             row = await db.chat(roster, pid)
             require(row and row[2] == pid, 108629)
-            require(len(row[3]) < CAPACITY, 108627)
+            require(len(row[3]) < capacity, 108627)
             peer = world.teams.active(wire(target))
             other = _valid_peer(world, peer)
             require(not busy(world, peer), BUSY)
@@ -522,7 +581,7 @@ async def team_request(world, player, action, args, now, hub):
             info.update(opt=option, nickname=base['nickname'], team_id=wire(invite[0]))
             if option == '0':
                 require(not busy(world, peer), BUSY)
-                await db.chat(store.atomic, join, pid, leader, invite[0], base)
+                await db.chat(store.atomic, join, pid, leader, invite[0], base, capacity)
                 changed = [m[0] for m in (await db.chat(roster, pid))[3]]
             else:
                 changed = []
