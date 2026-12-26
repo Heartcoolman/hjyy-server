@@ -114,6 +114,8 @@ async def query(session, name, args):
                 {'identity': props.snapshot_root('identity', View.STORE)}
                 if props.has_root('identity') else {},
                 session.app.world.tw, int(time.time()))
+            if stock_replies[0][2] == xingdang_specials.ERR_STOCK_UNKNOWN:
+                day_play.gap(session, name, 'incomplete_stock_account')
             if updates:
                 receipt = await session.app.world.change_locked(
                     player, uuid4().hex,

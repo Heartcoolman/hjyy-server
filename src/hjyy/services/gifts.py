@@ -19,19 +19,35 @@ def login(data, now):
     data.setdefault(MALL, {}).setdefault('ts_gift_fetch', {})
     data.setdefault(BANK, dict(principal=0, interest=0, principal_jy=0,
                                interest_jy=0, open_jieyuan_fund=False))
-    data.setdefault(RED, dict(hongbao_refresh_time=0, hongbao_current_get={},
-                              hongbao_current_send={}))
-    state = data.setdefault(ONLINE, dict(ts_day_refresh=0, ts_last_cal=0,
-                                         online_time=0, fetched_gifts={}))
+    # avatar/hongbao.py:11. An undated legacy claim remains counted until
+    # the next refresh, instead of being forgotten on the first refresh RPC.
+    red = data.setdefault(RED, {})
+    received = red.setdefault('hongbao_current_get', {})
+    sent = red.setdefault('hongbao_current_send', {})
+    if not red.get('hongbao_refresh_time'):
+        red['hongbao_refresh_time'] = now if received or sent else 0
+
+    # OnlineGiftProp:18–45. A present root can lack individual fields.
+    # Anchor an undated claim to the last calculation, or today if unknown.
+    state = data.setdefault(ONLINE, {})
+    state.setdefault('online_time', 0)
+    state.setdefault('fetched_gifts', {})
+    if not state.get('ts_day_refresh'):
+        last = state.get('ts_last_cal') or now
+        state['ts_day_refresh'] = int((_midnight(min(last, now)) + timedelta(days=1)).timestamp())
     state['ts_last_cal'] = now
     advance(state, now)
+
+
+def _midnight(now):
+    return datetime.fromtimestamp(now, day_play.TZ).replace(hour=0, minute=0, second=0)
 
 
 def advance(state, now):
     """OnlineGiftProp.check_refresh, extended to a server login spanning several days."""
     if now >= state['ts_day_refresh']:
         # OnlineGiftService subscribes to SignService's midnight E_DAY_CHANGE.
-        start = datetime.fromtimestamp(now, day_play.TZ).replace(hour=0, minute=0, second=0)
+        start = _midnight(now)
         state['online_time'] = 0
         state['fetched_gifts'].clear()
         state['ts_last_cal'] = max(int(start.timestamp()), state['ts_last_cal'])

@@ -433,6 +433,8 @@ async def _stock(session, name, event, operate):
         settled = [('stock_trade_do_event', specials.E_ORDER_SETTLE, specials.OK, row)
                    for row in payload.pop('events', ())]
         code = payload.pop('error', code)
+        if code == specials.ERR_STOCK_UNKNOWN:
+            day_play.gap(session, name, 'incomplete_stock_account')
         return settled + [('stock_trade_do_event', event, code, payload)]
 
     await _send(session, name, STOCK_NEED, operate, replies)

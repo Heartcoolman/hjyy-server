@@ -101,6 +101,7 @@ ERR_NOT_TRADER = 152520
 ERR_INVEST_FUND_NOT_ENOUGH = 152521
 ERR_INVALID_SC_ID = 152522
 ERR_ORDER_NOT_EXIST = 152523
+ERR_STOCK_UNKNOWN = 152524  # trader_consts.ERR_UNKONWN; imp_daheng_business.py:12
 ERR_NOT_ENOUGH_STOCK = 152525
 ERR_LACK_GG_FOOD = 152526
 ERR_NOT_TURTLE = 152527
@@ -393,9 +394,18 @@ def market_open(tw, now):
 def _account(identity, tw):
     """The stored account (identity.stock_account), opened on first use."""
     account = identity.setdefault('stock_account', {})
-    if not account.get('stock_has_inited'):
-        account.update(invest_fund=tw.rows['trader_stock_config'][1]['money_start'], freeze_fund=0,
-                       stock_has_inited=1, invest_order={}, order_records=[], stock_info={})
+    # IdentityProp.decode_to_trade_info:505 defaults absent amounts to
+    # zero and containers to empty. Only a new account receives money_start.
+    if not account or account == {'stock_has_inited': 0}:
+        account['invest_fund'] = tw.rows['trader_stock_config'][1]['money_start']
+    if not _orders_backed(account, tw):
+        return None
+    account['stock_has_inited'] = 1
+    account.setdefault('invest_fund', 0)
+    account.setdefault('freeze_fund', 0)
+    account.setdefault('invest_order', {})
+    account.setdefault('order_records', [])
+    account.setdefault('stock_info', {})
     return account
 
 
@@ -405,6 +415,31 @@ def _price(tw, stock_id):
 
 def _shares(state, stock_id):
     return state.get('stock_info', {}).get(stock_id, {}).get('num', 0)
+
+
+def _orders_backed(account, tw):
+    # Check the same reservations as pend_buy/pend_sell before settling any
+    # order. Never reconstruct a balance or holdings from a partial receipt.
+    orders = account.get('invest_order', {})
+    if orders and not {'invest_fund', 'freeze_fund'} <= account.keys():
+        return False
+    reserved, sales = 0, {}
+    for key, order in orders.items():
+        stock_id = order.get('stock_id')
+        if (order.get('order_id') != key or stock_id not in tw.rows['trader_stock_info']
+                or order.get('type') not in ('buy', 'sell')
+                or not {'pend_ts', 'stock_value', 'sell_num'} <= order.keys()):
+            return False
+        amount, count = order['stock_value'], order['sell_num']
+        if order['type'] == 'buy':
+            if amount < _price(tw, stock_id) or count != 0:
+                return False
+            reserved += amount
+        else:
+            sales[stock_id] = sales.get(stock_id, 0) + count
+            if count < 1 or amount != 0 or sales[stock_id] > _shares(account, stock_id):
+                return False
+    return reserved == account.get('freeze_fund', 0) and reserved <= account.get('invest_fund', 0)
 
 
 def settle(state, tw, now, level):
@@ -442,6 +477,8 @@ def _trading(data, tw, now):
     """(account, settled payloads). The caller shows the account again after edits."""
     identity = data.setdefault('identity', {})
     account = _account(identity, tw)
+    if account is None:
+        return None, []
     events = settle(account, tw, now, max(1, identity.get('trader_level', 1)))
     show_stock_account(identity)
     return account, events
@@ -449,6 +486,8 @@ def _trading(data, tw, now):
 
 def _pend(data, tw, now, stock_id, order):
     state, events = _trading(data, tw, now)
+    if state is None:
+        return ERR_STOCK_UNKNOWN, {}
     if stock_id not in tw.rows['trader_stock_info']:
         return ERR_INVALID_SC_ID, {}
     if not market_open(tw, now):
@@ -503,6 +542,8 @@ def discard_order(data, tw, now, order_id):
     if growth.current(data) != TRADER:
         return ERR_NOT_TRADER, {}
     state, events = _trading(data, tw, now)
+    if state is None:
+        return ERR_STOCK_UNKNOWN, {}
     orders = dict(state.get('invest_order', {}))
     order = orders.pop(order_id, None)
     if order is None:
@@ -534,7 +575,9 @@ def build_stock_pull_info(state, tw, now):
     if identity.get('new_identity') != TRADER:
         return {}, replies
     trial = {'identity': deepcopy(dict(identity))}
-    _, events = _trading(trial, tw, now)
+    account, events = _trading(trial, tw, now)
+    if account is None:
+        return {}, [('stock_trade_do_event', E_PULL_INFO, ERR_STOCK_UNKNOWN, {})]
     trial = trial['identity']
     updates = {key: value for key, value in trial.items()
                if key not in identity or identity[key] != value}
