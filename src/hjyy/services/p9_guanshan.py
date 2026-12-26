@@ -261,31 +261,20 @@ def _cultivate(state, tw, cfg, args, *, donating):
 
 
 def _makeup_skills(tw, cfg, school, weapon, owner):
-    """SERVER_DRAFT_POLICY: select only unique, client-proven rows in locked skill.
-
-    sub_school_makeup, independently read in the TW archive, associates
-    1001/1002 with nine ordered blade/spear pairs. The order agrees with
-    school_change_data.school_id and the skill_begin_buff cancellation set.
-    No arithmetic skill IDs or new table dependencies.
-    """
-    schools = tw.get('school_change_data', 1)['school_id']
-    icon = cfg[f'skill_{weapon}_icon']
-    candidates, endings = [], []
-    for row in tw.rows['skill'].values():
-        if row.get('graph') != 'sub_school_graph' or row.get('level') != 1:
-            continue
-        if (row.get('makeup_cannot_use') and row.get('icon_paths') == icon
-                and row['id'] != owner):
-            candidates.append(row)
-        if row.get('remove_buff_skill_begin'):
-            endings.append(row)
-    _require(len(candidates) == len(schools) and school in schools, WRONG_TYPE, 'unknown_makeup')
-    candidates.sort(key=lambda row: row['id'])
-    chosen = candidates[schools.index(school)]
-    cancel = [r['id'] for r in endings if all(
-        set(c['skill_begin_buff']).intersection(r['remove_buff_skill_begin']) for c in candidates)]
-    _require(len(cancel) == 1, WRONG_TYPE, 'unknown_makeup_cancel')
-    return chosen['id'], cancel[0]
+    """TW sub_school_makeup[1001/1002] maps blade/spear by original school."""
+    _require(school in tw.get('school_change_data', 1)['school_id'], WRONG_TYPE, 'unknown_school')
+    row = tw.get('sub_school_makeup', {1: 1001, 2: 1002}[weapon])
+    chosen = row.get(f'makeup_skill_school_{school}')
+    cancel = row['cancel_makeup_skill']
+    _require(positive(chosen) and chosen != owner, WRONG_TYPE, 'unknown_makeup')
+    skill = tw.get('skill', f'{chosen}_1')
+    ending = tw.get('skill', f'{cancel}_1')
+    _require(skill.get('graph') == 'sub_school_graph' and skill.get('makeup_cannot_use')
+             and skill.get('icon_paths') == cfg[f'skill_{weapon}_icon'], WRONG_TYPE, 'unknown_makeup')
+    _require(ending.get('graph') == 'sub_school_graph'
+             and set(skill['skill_begin_buff']).intersection(ending['remove_buff_skill_begin']),
+             WRONG_TYPE, 'unknown_makeup_cancel')
+    return chosen, cancel
 
 
 def second_skills(tw, base):
