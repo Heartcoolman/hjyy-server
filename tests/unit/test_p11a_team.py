@@ -585,7 +585,13 @@ class Training(Case):
         self.manager.heal(first, first, 5, 101)
         await self.call(first, 'rpc_dummy_stat_stop_manual')
         self.assertIsNone(room.stat)
-        self.assertEqual(events(first, 'rpc_dummy_stat_end')[0][1]['sum_heal'], 5)
+        result = events(first, 'rpc_dummy_stat_end')[0][1]
+        self.assertEqual((result['sum_heal'], result['time_limit']), (5, 0))
+        self.assertEqual(root(first, 'dummy_stat_data')['time_limit'], 1)
+        await self.call(first, 'rpc_dummy_stat_start', 0, 0)
+        self.world.now += 7
+        await self.call(first, 'rpc_dummy_stat_stop_manual')
+        self.assertEqual(root(first, 'dummy_stat_data')['time_limit'], 7)
         self.assertFalse(self.manager.dummy.best)
         await self.call(first, 'rpc_dummy_stat_start', 60, 0)
         self.manager.hit(first, actor, 1, 101)

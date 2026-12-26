@@ -213,7 +213,15 @@ class Dummies:
         stat = deepcopy(room.stat)
         if manual:
             stat['ts_end'] = max(stat['ts_start'], int(self.manager.clock()))
-        await self.manager.commit(room.player, lambda data: data.update(dummy_stat_data=stat))
+        # imp_dummy_stat:20 -> dummy_stat_service:127 dispatches before
+        # storing the result. damage_test_show:66-76 divides by the OWNER
+        # time_limit at end, using elapsed time during the unlimited run.
+        # Preserve mode 0 in history/rank keys. Use one tick of the integral
+        # seconds clock as the minimum display interval for a same-tick stop.
+        display = stat
+        if manual and not stat['time_limit']:
+            display = dict(stat, time_limit=max(1, stat['ts_end'] - stat['ts_start']))
+        await self.manager.commit(room.player, lambda data: data.update(dummy_stat_data=display))
         room.stat, room.dirty = None, False
         if manual:
             self.manager.send(pid, 'rpc_dummy_stat_stop_manual', 0)
