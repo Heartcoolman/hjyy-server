@@ -214,6 +214,38 @@ async def _reply_success(world, player, session, item_no, receipt):
     return OK
 
 
+async def use_new_attr_locked(world, player, key, number):
+    """Use the owner's 博山明玉. The mail-sent flag is not an activation."""
+    rule = world.tw.rows.get('new_attr_unlock', {}).get(1)
+    if not rule or rule['item'] != number:
+        return False
+    session, props = player.session, player.actor.properties
+    item = world.tw.get('stuff_items', number)
+    effect = world.tw.rows['buffs'].get(f"{item.get('buff_no')}_1")
+    if props.snapshot_root('base', View.OWNER)['level'] < rule['level']:
+        await _reply_error(session, 112006, number)
+        return True
+    if (not effect or effect.get('DMG_DC_FIRST') != 1
+            or props.snapshot_root('attr', View.STORE).get('DMG_DC_FIRST')):
+        await _reply_error(session, BAD_ITEM, number)
+        return True
+
+    def activate(draft):
+        _deduct(draft, key, number, 1)
+        draft['attr']['DMG_DC_FIRST'] = effect['DMG_DC_FIRST']
+        return b'use_new_attr'
+
+    receipt = await world.change_locked(player, uuid4().hex, activate)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        # CharacterPropertyBase._on_stuff_event:653 checks that the lock is
+        # still visible before playing its animation. Refresh the cache next.
+        await session.reply('rpc_stuff_operation_back', USE, OK, {'No': number})
+        await session.reply('rpc_get_attr_back', {'DMG_DC_FIRST': 1, 'IS_DMG_DC': 1})
+    await world.app.db.delivered(receipt)
+    return True
+
+
 def _owner_item(props, key):
     if type(key) is bytes:
         key = instance_key(key)

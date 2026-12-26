@@ -79,8 +79,11 @@ async def apply_outfit(session, name, args):
                 # Keep unsupported task-item requests in the existing redacted diagnostics.
                 session.unknown('entity', session.app.rpc_catalog.get(name).index, None, name, args)
                 return
-            if state[NORMAL_BAG][key]['No'] in world.tw.rows['juexue_enhance_items']:
+            number = state[NORMAL_BAG][key]['No']
+            if number in world.tw.rows['juexue_enhance_items']:
                 await use_ultimate_locked(world, player, state, key)
+                return
+            if await consumables.use_new_attr_locked(world, player, key, number):
                 return
             if await unlock_mount_locked(world, player, key):
                 return
@@ -93,6 +96,12 @@ async def apply_outfit(session, name, args):
             if await title.use_item_locked(world, player, key):
                 return
             if await consumables.use_box_locked(world, player, key, 1):
+                return
+            row = world.tw.get('stuff_items', number)
+            if row.get('type') != 2 or row.get('subtype') not in (1, 2, 3, 21):
+                session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
+                session.log('protocol', event='unsupported_item', rpc_name=name, No=number)
+                await session.reply('rpc_stuff_operation_back', 1, _DEFAULT_USE_ERROR, {'No': number})
                 return
         try:
             event = _apply(world.outfits, state, name, args, int(time.time()))
