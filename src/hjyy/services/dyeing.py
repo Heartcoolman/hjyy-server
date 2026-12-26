@@ -158,10 +158,13 @@ def validate(tw, state):
 def refresh(tw, state):
     """Regenerate public transforms only from the selected owner's plan."""
     equip = state['equip_views']
+    from . import b3_collect_look
     validate(tw, state)
     for no, entry in equip['dress_views'].items():
         plan = equip.get('dyeing', {}).get(no)
-        equip['dress_views'][no] = dict(index=entry['index'], **projection(tw, state['base'], no, plan))
+        equip['dress_views'][no] = dict(index=entry['index'],
+                                        **projection(tw, state['base'], no, plan),
+                                        **b3_collect_look.public_view(equip, no))
 
 
 def _consume(bag, number, amount):

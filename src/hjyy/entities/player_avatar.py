@@ -62,6 +62,8 @@ async def enter(session, char):
             await imp_p12_festival.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_b1_skills_wuxue.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await imp_b1_bag_daily.confirm_snapshot(session, state.entity_id, snapshot.revision)
+            from .avatar_members import imp_b3_collect_look
+            await imp_b3_collect_look.confirm_snapshot(session, state.entity_id, snapshot.revision)
             await app.world.festivals.on_relogin(player)
             # The role is now active; surviving instances can restore their
             # return panel and flow snapshot using this new session's lock.

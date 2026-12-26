@@ -43,6 +43,9 @@ def outfit_fields(fields):
     wire = dict(equip, dress_views={str(item['index']): no for no, item in worn.items()})
     for no, item in worn.items():
         wire[str(no)] = entry = dict(ID=str(no), No=no)
+        for field in ('hair_cur_plan', 'attach_offset'):
+            if field in item:
+                entry[field] = item[field]
         if 'dyeing_param' in item:
             param = item['dyeing_param']
             entry.update(dyeing_param=param['meshes'] + param['transform'],

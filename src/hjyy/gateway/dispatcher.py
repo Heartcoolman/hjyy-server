@@ -120,6 +120,11 @@ async def dispatch(session, method, payload):
     if member:
         if keys:
             args.extend(kwargs[key] for key in keys)
-        await member.handler(session, name, args)
+        if session.entity.kind == 'Account' and name in (
+                'face_info_share', 'face_info_fetch_data', 'account_reset_face_info'):
+            from hjyy.entities.avatar_members import imp_b3_collect_look
+            await imp_b3_collect_look.account(session, name, args)
+        else:
+            await member.handler(session, name, args)
     else:
         await account.handle(session, name, args)
