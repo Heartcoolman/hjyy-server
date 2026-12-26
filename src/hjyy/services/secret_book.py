@@ -1,8 +1,8 @@
 """TW secret book progression: bag, operations, plan slots and BOOK_* bonuses.
 
 All game numbers come from the locked TW 63.1.1.79 tables. The six public
-operations mutate only the detached draft they receive and return the client
-E_SECRET_BOOK_* result code.
+operations mutate only the detached draft. Convert internal results to the
+specific client callback's errcode only at the wire boundary.
 """
 from collections.abc import Mapping
 from copy import deepcopy
@@ -43,6 +43,27 @@ E_OP_ENHANCE = 4
 E_OP_COMPOUND = 5
 E_OP_LEVEL_UP = 8
 E_OP_PLAN_SWITCH = 12
+
+# common/errcode.py and text_msg. The book UI uses different success codes
+# from plan switching and recycling. See docs/playtest_r4.md, R5.
+ERR_SECRET_BOOK_OK = 30101
+ENHANCE_NOT_IN_LEVEL, ALREADY_ENHANCED = 30116, 30117
+ENHANCE_GOLD, ENHANCE_PIECE = 30118, 30119
+LEVEL_MAX, NEED_ENHANCE, LEVEL_GOLD, LEVEL_STUFF = 30120, 30121, 30122, 108857
+_BOOK_UI = frozenset((E_OP_ACTIVATE, E_OP_ENHANCE, E_OP_COMPOUND, E_OP_LEVEL_UP,
+                      6, 7, 11, 15, 18))  # refine, confirm, swap, dunwu and revert
+
+
+def callback_code(action, result):
+    """imp_secret_book:13 forwards errcode untouched to SecretBookService."""
+    if result == E_SECRET_BOOK_OK:
+        return ERR_SECRET_BOOK_OK if action in _BOOK_UI else 0
+    # secret_book_consts values 1..14 have matching ERR_SECRET_BOOK_* entries
+    # 30102..30115. Preserve already-specific errors and non-book operations.
+    if (action in _BOOK_UI or action == E_OP_EQUIP) and 1 <= result <= 14:
+        return ERR_SECRET_BOOK_OK + result
+    return result
+
 
 # Exact suffix set of BOOK_* leaves in tw-formulas.json (47).
 BOOK_FIELDS = frozenset("""
@@ -494,12 +515,14 @@ def level_up(state, tw, raw_id):
     if not sys_d:
         return E_SECRET_BOOK_LEVEL_UP_FAILED
     level = book.get('level', 1)
-    if type(level) is not int or level < 1 or level >= sys_d.get('level', 50):
+    if type(level) is not int or level < 1:
         return E_SECRET_BOOK_LEVEL_UP_FAILED
+    if level >= sys_d['level']:
+        return LEVEL_MAX
     enhanced_levels = sys_d.get('enhanced_secret_level', ()) or ()
     if (level in enhanced_levels
             and book.get('enhance_level', 0) < level):
-        return E_SECRET_BOOK_LEVEL_UP_FAILED
+        return NEED_ENHANCE
     try:
         money_row = tw.rows['secret_book_money'][sys_d['upgrade_money_mode']]
         stuff_row = tw.rows['secret_book_level_stuff'][sys_d['upgrade_stuff_num_mode']]
@@ -518,10 +541,10 @@ def level_up(state, tw, raw_id):
         return E_SECRET_BOOK_LEVEL_UP_FAILED
     gold = base.get('gold', 0)
     if type(gold) is not int or gold < money:
-        return E_SECRET_BOOK_LEVEL_UP_FAILED
+        return LEVEL_GOLD
     new_bag = _deduct_normal_bag(state, material, material_count)
     if new_bag is None:
-        return E_SECRET_BOOK_LEVEL_UP_FAILED
+        return LEVEL_STUFF
     base['gold'] = gold - money
     state[NORMAL_BAG] = new_bag
     book['level'] = level + 1
@@ -539,8 +562,10 @@ def enhance(state, tw, raw_id):
         return E_SECRET_BOOK_CANNOT_ENHANCE
     level = book.get('level', 1)
     levels = sys_d.get('enhanced_secret_level', ()) or ()
-    if type(level) is not int or level not in levels or book.get('enhance_level', 0) >= level:
-        return E_SECRET_BOOK_CANNOT_ENHANCE
+    if type(level) is not int or level not in levels:
+        return ENHANCE_NOT_IN_LEVEL
+    if book.get('enhance_level', 0) >= level:
+        return ALREADY_ENHANCED
     idx = list(levels).index(level)
     base = state.get('base')
     base = base if type(base) is dict else {}
@@ -562,10 +587,10 @@ def enhance(state, tw, raw_id):
     bag = SecretBookBag.load(tw)
     new_bag = _deduct_secret_bag(state, bag, piece_type, pieces)
     if new_bag is None:
-        return E_SECRET_BOOK_NO_ENOUGH_PIECE
+        return ENHANCE_PIECE
     gold = base.get('gold', 0)
     if type(gold) is not int or gold < money:
-        return E_SECRET_BOOK_CANNOT_ENHANCE
+        return ENHANCE_GOLD
     base['gold'] = gold - money
     state[BAG] = new_bag
     book['enhance_level'] = level

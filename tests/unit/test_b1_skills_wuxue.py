@@ -377,13 +377,13 @@ class Skills(unittest.IsolatedAsyncioTestCase):
             await self.grant(p, stuff, count)
         await self.fails(p, ENLIGHTEN, books.E_SECRET_BOOK_NO_ENOUGH_PIECE, key)
         await self.grant(p, *materials[-1])
-        self.assertEqual(await self.call(p, ENLIGHTEN, key), ('rpc_secret_book_operation_back', [15, 0, {}]))
+        self.assertEqual(await self.call(p, ENLIGHTEN, key), ('rpc_secret_book_operation_back', [15, 30101, {}]))
         self.assertEqual(self.base(p)['gold'], 0)
         self.assertEqual(self.state(p)[books.BOOK_ROOT][key]['dunwu_level'], 1)
         self.assertEqual(svc.source_totals(self.state(p), self.tw)['dunwu_collection'], 1)
         again = await self.relogin(p)
         self.assertEqual(await self.call(again, ENLIGHTEN + '_revert', key),
-                         ('rpc_secret_book_operation_back', [18, 0, {}]))
+                         ('rpc_secret_book_operation_back', [18, 30101, {}]))
         self.assertEqual(self.state(again)[books.BOOK_ROOT]['dunwu_total_times'], 0)
         for no, count in zip(row['upgrade_stuff_no'], row['return_number']):
             self.assertEqual(self.count(again, no, 1), count)
@@ -400,7 +400,7 @@ class Skills(unittest.IsolatedAsyncioTestCase):
         await self.fails(p, confirm, svc.REFINE_FAILED, key)
         await self.fails(p, 'rpc_secret_book_refine', books.E_SECRET_BOOK_NO_ENOUGH_PIECE, key)
         await self.grant(p, *price['pieces'], book=True)
-        self.assertEqual((await self.call(p, 'rpc_secret_book_refine', key))[1], [6, 0, {}])
+        self.assertEqual((await self.call(p, 'rpc_secret_book_refine', key))[1], [6, 30101, {}])
         self.assertEqual(self.base(p)['gold'], 0)
         book = self.state(p)[books.BOOK_ROOT][key]
         self.assertFalse(book['refine_attr'])
@@ -411,7 +411,7 @@ class Skills(unittest.IsolatedAsyncioTestCase):
         for no, value in zip(roll[::2], roll[1::2]):
             low, high = options[no]
             self.assertTrue(low <= value <= high)
-        self.assertEqual((await self.call(p, confirm, key))[1], [7, 0, {}])
+        self.assertEqual((await self.call(p, confirm, key))[1], [7, 30101, {}])
         await self.fails(p, confirm, svc.REFINE_FAILED, key)
         self.assertEqual(self.state(p)[books.BOOK_ROOT][key]['refine_attr'], roll)
         again = await self.relogin(p)
@@ -433,14 +433,14 @@ class Skills(unittest.IsolatedAsyncioTestCase):
         await self.grant(p, scroll, count - 1)
         await self.fails(p, SWAP + '_with_No', svc.NO_SCROLL, old, new_no)
         await self.grant(p, scroll)
-        self.assertEqual((await self.call(p, SWAP + '_with_No', old, new_no))[1], [11, 0, {}])
+        self.assertEqual((await self.call(p, SWAP + '_with_No', old, new_no))[1], [11, 30101, {}])
         self.assertEqual(self.state(p)[books.BOOK_ROOT][old]['No'], new_no)
         self.assertEqual(self.count(p, scroll), 0)
         await self.fails(p, SWAP + '_with_No', svc.NO_CHANGE, old, new_no)
         key = await self.activate(p, 320001)
         await self.grant(p, scroll, count)
         await self.fails(p, SWAP + '_with_No', svc.NO_CHANGE, key, new_no)
-        self.assertEqual((await self.call(p, SWAP, old, key))[1], [11, 0, {}])
+        self.assertEqual((await self.call(p, SWAP, old, key))[1], [11, 30101, {}])
         records = self.state(await self.relogin(p))[books.BOOK_ROOT]
         self.assertEqual((records[old]['level'], records[key]['level']), (1, 2))
         self.assertEqual(self.count(p, scroll), 0)

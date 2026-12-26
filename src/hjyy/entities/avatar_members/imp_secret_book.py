@@ -84,11 +84,18 @@ async def handle(session, name, args):
                 return name.encode('ascii')
 
             receipt = await world.change_locked(player, uuid4().hex, apply)
+        code = secret_book.callback_code(action, err)
+        if action in (secret_book.E_OP_LEVEL_UP, secret_book.E_OP_ENHANCE):
+            book, _ = secret_book._book_target(draft, args[0])
+            session.log('protocol', event='secret_book_progress', action=action, err=code,
+                        template=book['No'] if book else None,
+                        level=book.get('level') if book else None,
+                        enhance_level=book.get('enhance_level') if book else None)
         async with movement_delivery(session):
             if receipt:
                 await world.flush_owner(player)
             # SecretBookService.rpc_callback -> imp_secret_book.py:13.
-            await session.reply('rpc_secret_book_operation_back', action, err, {})
+            await session.reply('rpc_secret_book_operation_back', action, code, {})
         if receipt:
             await session.app.db.delivered(receipt)
 

@@ -246,7 +246,7 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(state)
         self.assert_unchanged(state, before,
                               secret_book.level_up(state, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_LEVEL_UP_FAILED)
+                              secret_book.NEED_ENHANCE)
 
         # Breakthrough: level 10 -> enhance_level stores the level (10), not 1.
         self.bag.grant(state, PIECE, 5)
@@ -263,7 +263,7 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(state)
         self.assert_unchanged(state, before,
                               secret_book.enhance(state, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_CANNOT_ENHANCE)
+                              secret_book.ALREADY_ENHANCED)
         # Level 11 is allowed once the level-10 gate is broken.
         gold_before = state['base']['gold']
         self.assertEqual(secret_book.level_up(state, self.tw, book_id),
@@ -295,7 +295,7 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(state)
         self.assert_unchanged(state, before,
                               secret_book.level_up(state, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_LEVEL_UP_FAILED)
+                              secret_book.LEVEL_MAX)
         for bad in ('0' * 24, b'0' * 24, None, 1, True, 'book'):
             before = deepcopy(state)
             self.assert_unchanged(state, before,
@@ -307,13 +307,13 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(no_mats)
         self.assert_unchanged(no_mats, before,
                               secret_book.level_up(no_mats, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_LEVEL_UP_FAILED)
+                              secret_book.LEVEL_STUFF)
         poor = deepcopy(state)
         poor['base']['gold'] = 0
         before = deepcopy(poor)
         self.assert_unchanged(poor, before,
                               secret_book.level_up(poor, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_LEVEL_UP_FAILED)
+                              secret_book.LEVEL_GOLD)
 
     def test_enhance_level_and_resource_gates(self):
         state = self.character(60, 1, gold=10_000_000)
@@ -322,7 +322,7 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(state)
         self.assert_unchanged(state, before,
                               secret_book.enhance(state, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_CANNOT_ENHANCE)
+                              secret_book.ENHANCE_NOT_IN_LEVEL)
         state[BOOK][book_id]['level'] = 10
         # Character level 59 is below the level-60 limit.
         low = deepcopy(state)
@@ -335,14 +335,14 @@ class SecretBookTests(unittest.TestCase):
         before = deepcopy(state)
         self.assert_unchanged(state, before,
                               secret_book.enhance(state, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_NO_ENOUGH_PIECE)
+                              secret_book.ENHANCE_PIECE)
         self.bag.grant(state, PIECE, 5)
         poor = deepcopy(state)
         poor['base']['gold'] = 1_499_999
         before = deepcopy(poor)
         self.assert_unchanged(poor, before,
                               secret_book.enhance(poor, self.tw, book_id),
-                              secret_book.E_SECRET_BOOK_CANNOT_ENHANCE)
+                              secret_book.ENHANCE_GOLD)
         # Unknown instance never mutates.
         for bad in ('0' * 24, None, 3, b'\xff'):
             before = deepcopy(state)

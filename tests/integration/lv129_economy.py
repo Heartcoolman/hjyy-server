@@ -174,7 +174,7 @@ class Economy(Loopback):
         self.assertEqual(await operate('rpc_equip_mingzhui_unlock_slot', armor), [112026])
         self.assertEqual(await operate('rpc_equip_mingzhui_take_on', armor, gem), [112026])
         self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', 320001,
-                                        back='rpc_secret_book_operation_back'), [1, 0, {}])
+                                        back='rpc_secret_book_operation_back'), [1, 30101, {}])
         self.assertEqual(await self.rpc(peer, 'rpc_jm_unlock', 1, 1001, back='rpc_jm_unlock'), [0, [1, 1001]])
         equip_plan = {k: dict(refine_plan=0, teji_no=v.get('passive_skill', -1))
                       for k, v in self.snapshot(role)[WORN].items()}

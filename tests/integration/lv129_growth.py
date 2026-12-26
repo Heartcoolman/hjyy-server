@@ -301,7 +301,7 @@ class Growth(Loopback):
 
         await self.edit(role, prepare)
         self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', 320001,
-                                        back='rpc_secret_book_operation_back'), [1, 0, {}])
+                                        back='rpc_secret_book_operation_back'), [1, 30101, {}])
         book, = (k for k, v in self.snapshot(role)[secret_book.BOOK_ROOT].items()
                  if isinstance(v, dict) and v.get('No') == 320001)
         route = next(p for p in paths(1, zp.CHANGE) if p[-1][0] == 70246)
@@ -332,7 +332,7 @@ class Growth(Loopback):
         previous = self.item_count(role, scroll)
         swap = 'rpc_secret_book_swap_book_with_No'
         self.assertEqual(await self.rpc(peer, swap, book, target, back='rpc_secret_book_operation_back'),
-                         [11, 0, {}])
+                         [11, 30101, {}])
         self.assertEqual(self.item_count(role, scroll), previous - cost)
         paid = self.snapshot(role)
         self.assertEqual(paid[secret_book.BOOK_ROOT][book]['No'], target)
