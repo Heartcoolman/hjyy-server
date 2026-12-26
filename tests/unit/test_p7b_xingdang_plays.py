@@ -116,6 +116,19 @@ class Hunt(Play):
                                   'assassination_enter_pvp', 'target-1')
         self.assertEqual(code, assassination.ERR_NO_TASK)
 
+    async def test_legacy_publish_count_recovered_from_paid_receipts(self):
+        amount = TW.get('assassination_pvp', 1)['least_award']
+        game = self.harness(character(silver=2 * amount))
+        order = dict(task_lv=assassination.PVP_OFFSET + 1, target_id='target-1', award=amount)
+        name = 'assassination_publish_task'
+        await self.hunt(game, assassination.E_PUBLISH_TASK, name, order)
+        await game.server_event('legacy', lambda data: data['assassination'].pop('publish_week_count'))
+        game.relog()
+        code, _ = await self.hunt(game, assassination.E_PUBLISH_TASK, name, order)
+        self.assertEqual(code, assassination.OK)
+        self.assertEqual(game.state()['assassination']['publish_week_count'], 2)
+        self.assertEqual(game.state()['base']['silver'], 0)
+
     async def test_failed_delivery_and_cold_restart_keep_one_paid_listing(self):
         publisher = self.harness(character(silver=3000))
         publisher.session.conn = Mock()
@@ -146,6 +159,19 @@ class Escort(Play):
         data = await self.body(game, reply, name, *args)
         self.assertEqual(data['event'], event)
         return data['errcode'], data['data']
+
+    async def test_partial_escort_receipt_cannot_grant_rewards_or_consume_cargo(self):
+        game = self.harness(character())
+        put(game.defaults, TW.get('yabiao_mache_normal', 1)['need_goods'])
+        game.relog()
+        await game.call('yabiao_request')
+        await game.server_event('legacy', lambda data: data['yabiao']['run'].pop('milestone'))
+        game.relog()
+        before = game.state()
+        for name in ('yabiao_arrive_milestone', 'yabiao_finish_xingshang'):
+            self.assertEqual(await game.call(name), [])
+            self.assertEqual(game.gaps[-1], (name, 'incomplete_escort_receipt'))
+            self.assertEqual(game.state(), before)
 
     async def test_one_player_can_run_the_special_escort(self):
         game = self.harness(character())
@@ -355,6 +381,75 @@ class Stocks(Play):
         sent = await game.call(name, *args)
         self.assertEqual({reply for reply, _ in sent}, {'stock_trade_do_event'}, game.gaps)
         return [values for _, values in sent]
+
+    async def test_partial_stock_account_cannot_receive_starting_funds_twice(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        for saved, money in (({'stock_has_inited': 1}, 0), ({'invest_fund': price}, price)):
+            state = character(identity=specials.TRADER)
+            state['identity']['stock_account'] = saved
+            game = self.harness(state, post_restore=p7.initialize)
+            for _ in range(2):
+                self.assertEqual(await self.trade(game, 'rpc_trader_stock_pull_info'),
+                                 [[specials.E_PULL_INFO, specials.OK, {}]])
+                game.relog()
+                account = game.state()['identity']['stock_account']
+                self.assertEqual((account['invest_fund'], account['freeze_fund']), (money, 0))
+            (_, code, _), = await self.trade(game, 'rpc_trader_stock_pend_order', 1, price)
+            self.assertEqual(code, specials.OK if money else specials.ERR_INVEST_FUND_NOT_ENOUGH)
+
+    async def test_partial_pending_order_cannot_settle_buy_or_refund(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        for missing in ('freeze_fund', 'invest_fund', 'pend_ts', 'underpriced', 'unreserved'):
+            game = self.harness(character(identity=specials.TRADER), post_restore=p7.initialize)
+            (_, code, payload), = await self.trade(game, 'rpc_trader_stock_pend_order', 1, price)
+            self.assertEqual(code, specials.OK)
+            key = payload['order_id'].decode()
+
+            def damage(data):
+                ledger = data['identity']['stock_account']
+                if missing == 'underpriced':
+                    ledger['invest_order'][key]['stock_value'] = ledger['freeze_fund'] = price - 1
+                elif missing == 'unreserved':
+                    ledger['freeze_fund'] = 0
+                elif missing == 'pend_ts':
+                    del ledger['invest_order'][key][missing]
+                else:
+                    del ledger[missing]
+
+            await game.server_event('legacy', damage)
+            game.relog()
+            before = game.state()
+            game.now += specials.SETTLE_SECONDS
+            for rpc, args in (('rpc_trader_stock_pull_info', ()), ('rpc_trader_stock_discard_order', (key,)),
+                              ('rpc_trader_stock_pend_order', (1, price)), ('rpc_trader_stock_sell_out', (1, 1))):
+                (_, code, _), = await self.trade(game, rpc, *args)
+                self.assertEqual(code, specials.ERR_STOCK_UNKNOWN)
+                self.assertEqual(game.gaps[-1], (rpc, 'incomplete_stock_account'))
+                self.assertEqual(game.state(), before)
+
+    async def test_pending_sale_needs_positive_quantity_and_combined_holdings(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        game = self.harness(character(identity=specials.TRADER), post_restore=p7.initialize)
+        await self.trade(game, 'rpc_trader_stock_pend_order', 1, price * 2)
+        game.now += specials.SETTLE_SECONDS
+        for _ in range(2):
+            (_, code, _), = (await self.trade(game, 'rpc_trader_stock_sell_out', 1, 1))[-1:]
+            self.assertEqual(code, specials.OK)
+        account = game.state()['identity']['stock_account']
+        self.assertEqual(len(account['invest_order']), 2)
+        for key, edit in (('no_shares', lambda a: a.pop('stock_info')),
+                          ('overbooked', lambda a: a['stock_info'][1].update(num=1)),
+                          ('zero', lambda a: next(iter(a['invest_order'].values())).update(sell_num=0))):
+            with self.subTest(key=key):
+                state = character(identity=specials.TRADER)
+                fresh = game.state()['identity']['stock_account']
+                edit(fresh)
+                state['identity']['stock_account'] = fresh
+                trial = self.harness(state, post_restore=p7.initialize)
+                trial.now = game.now + specials.SETTLE_SECONDS
+                (_, code, _), = await self.trade(trial, 'rpc_trader_stock_pull_info')
+                self.assertEqual(code, specials.ERR_STOCK_UNKNOWN)
+                self.assertEqual(trial.state()['identity']['stock_account'], fresh)
 
     async def test_orders_settle_after_the_delay_and_the_account_survives_login(self):
         game = self.harness(character(identity=3), post_restore=p7.initialize)

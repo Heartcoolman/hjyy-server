@@ -142,6 +142,34 @@ class Gifts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state['online_gift_data']['online_time'], 0)
         self.assertFalse(state['online_gift_data']['fetched_gifts'])
 
+    async def test_legacy_partial_roots_keep_claims_without_offline_credit(self):
+        from hjyy.services import gifts
+        state = character()
+        state.update(online_gift_data={}, hongbao={})
+        gifts.login(state, self.now)
+        self.assertEqual(state['online_gift_data']['online_time'], 0)
+        self.assertEqual(state['hongbao']['hongbao_refresh_time'], 0)
+        self.assertEqual(state['hongbao']['hongbao_current_get'], {})
+        game = Harness(self.path, state=state)
+        self.addCleanup(lambda: game.db.__exit__())
+        seconds = TW.get('online_gifts', 1)['online_time'] * 60
+        await self.call(game, 'online_gift_fetch', 1, elapsed=seconds)
+        await self.call(game, 'hongbao_refresh_ts', elapsed=seconds)
+        def legacy(data):
+            del data['online_gift_data']['ts_day_refresh']
+            del data['hongbao']['hongbao_current_send']
+        await game.server_event('legacy', legacy)
+        game.relog()
+        await game.server_event('login', lambda data: gifts.login(data, self.now + seconds * 2))
+        self.assertEqual(game.state()['online_gift_data']['online_time'], seconds)
+        self.assertEqual(game.state()['hongbao']['hongbao_refresh_time'], self.now + seconds)
+        self.assertEqual(game.state()['hongbao']['hongbao_current_send'], {})
+        self.assertEqual(await self.call(game, 'online_gift_fetch', 1, elapsed=seconds * 2),
+                         [('rpc_online_gift', [b'fetch', 20302, {}])])
+        self.assertEqual(count(game.state(), 302003), 10)
+        await game.server_event('next_day', lambda data: gifts.login(data, self.now + 86400))
+        self.assertEqual(game.state()['online_gift_data']['fetched_gifts'], {})
+
     async def test_local_queries_match_client_event_envelopes(self):
         game = self.start()
         self.assertEqual(await game.call('get_auction_bid_with_flag', b'gold_box'),

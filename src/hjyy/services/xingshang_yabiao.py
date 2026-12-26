@@ -114,6 +114,10 @@ def escort_of(data, tw, now):
     state = data.setdefault(YABIAO, {})
     for name, value in (('task_count', 0), ('reward_count', 0), ('run', {})):
         state.setdefault(name, value)
+    # A partial local escort receipt is not evidence of arrival or a
+    # completed milestone. Do not overwrite it with an unearned new trip.
+    if running(data) and not {'dest', 'arrived', 'milestone'} <= state['run'].keys():
+        raise day_play.Unsupported('incomplete_escort_receipt')
     today = day_play.game_day(tw, now).toordinal()
     if state.get('day') != today:
         state['day'] = today

@@ -262,10 +262,17 @@ def publish(data, tw, order, now, task_id):
     nickname = data['base'].get('nickname')
     if nickname and order.get('target_nickname') == nickname:
         return ERR_TARGET_WRONG, {}
-    week = day_play.week_of(day_play.game_day(tw, now))
-    week = week[0] * 100 + week[1]
+    current_week = day_play.week_of(day_play.game_day(tw, now))
+    week = current_week[0] * 100 + current_week[1]
     if state.get('publish_week') != week:
         state['publish_week'], state['publish_week_count'] = week, 0
+    if 'publish_week_count' not in state:
+        # Recover the repeat-price tier only from this week's durable
+        # publication receipts, never from requests or the public page.
+        orders = (row for row in state['published'].values() if row.get('task_lv') == PVP_OFFSET + 1)
+        state['publish_week_count'] = sum(
+            day_play.week_of(day_play.game_day(tw, receipt['ts'])) == current_week
+            for receipt in orders if receipt.get('ts'))
     low, high, row = bounty_range(tw, lv, state['publish_week_count'])
     if data['base']['level'] < row['level_req']:
         return ERR_LEVEL_LIMIT, {}

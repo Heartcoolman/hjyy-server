@@ -46,5 +46,7 @@ def restore(data):
     force = data.setdefault('forces', {})
     for key in ROOTS['forces'].children:
         force.setdefault(key, 0 if key == 'force_task_num' else {})
-    data.setdefault(LOCAL, {'refreshed': 0, 'read': {}})
+    local = data.setdefault(LOCAL, {})
+    local.setdefault('refreshed', 0)
+    local.setdefault('read', {})
     return data
