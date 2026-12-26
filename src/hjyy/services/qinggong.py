@@ -230,15 +230,16 @@ async def _water(world, player, code, scene):
     if (water, deep) != (jump['InWater'], jump['InDeepWater']):
         if deep != jump['InDeepWater']:
             await mounts.check_ground_locked(world, player, deep)
-        # Settle the old interval exactly once. A second rate-only packet
-        # would race the next ride or jump acknowledgement.
-        jump.update(InWater=water, InDeepWater=deep)
-        school, attrs, _, battle = _context(player)
-        speed = _movement_rate(world.tw, player, school, attrs, battle, jump)
-        if speed != jump['JP_resume_speed']:
-            now = time.time()
-            jump.update(JP=current_jp(jump, attrs['QINGGONG_VALUE'], now),
-                        JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
+            # Only entering or leaving deep water changes the movement rate.
+            # Settle it together with the water flags before the next ride.
+            jump['InDeepWater'] = deep
+            school, attrs, _, battle = _context(player)
+            speed = _movement_rate(world.tw, player, school, attrs, battle, jump)
+            if speed != jump['JP_resume_speed']:
+                now = time.time()
+                jump.update(JP=current_jp(jump, attrs['QINGGONG_VALUE'], now),
+                            JP_resume_speed=speed, JP_resume_accelerated_speed=0., JP_resume_ts=now)
+        jump['InWater'] = water
         await _publish(world, player, jump, refresh=False)
 
 

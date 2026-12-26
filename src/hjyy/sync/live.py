@@ -5,7 +5,7 @@ from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.services import item_settings
 from .avatar import AVATAR, LOGIN, KEEP, PRIVATE, PUBLIC, SERVER, WARDROBE
-from . import adventure, battle, equipment, growth, guides, mobility, recovery, teams
+from . import adventure, b3_scene_interact, battle, equipment, growth, guides, mobility, recovery, teams
 from . import personal_plans, phone_cleanup
 from . import title as title_sync
 from . import gifts, trade, welfare, zongmen_draw
@@ -539,8 +539,8 @@ def validate_live(data, schema=LIVE):
         jump = data.get('jump', {})
         # The two B3 wall-run fields appear only during the action. _validate
         # above rejects undeclared keys and enforces types on present fields.
-        required = mobility.ROOTS['jump'] if schema is CATALOG else schema.children['jump']
-        if (not required.children.keys() <= jump.keys()
+        required = schema.children['jump'].children.keys() - b3_scene_interact.JUMP.keys()
+        if (not required <= jump.keys()
                 or not 0 < cap < 2**31 or not 0 <= jump['JP'] <= cap):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:

@@ -246,6 +246,11 @@ class Raids(Loopback):
 
     async def test_s4_ten(self):
         leader = await self.group(10, 10)
+        # group() checks server membership before the last roster update
+        # reaches the client. Observe that separate event before timing the
+        # reward-mode RPC. Keep the original RPC deadline and assertions.
+        await leader.wait_for(lambda: leader.props['team']['members'] == self.ids,
+                              timeout=10, desc='ten-player roster delivered')
         self.listen('team_start_auction_notify', 'auction_rpc_event')
         self.mgr.rng = Random(31)  # Reproducible successful 2% lot draw, fuben_rewards[2127].
         for scene in TEN:

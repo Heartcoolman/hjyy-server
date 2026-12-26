@@ -289,13 +289,12 @@ class Live(OfflineTest):
         prior = self.snapshot(role)
         args = transfer_args(10, prior['base']['body_type'])
         response = 'rpc_change_body_type_by_stuff_back'
-        role.combat.in_battle = True
-        try:
+        # This fixture has no hostile actors. Otherwise Combat.tick clears
+        # the injected battle state while the request is still in transit.
+        with patch.object(role.combat, 'tick'), patch.object(role.combat, 'in_battle', True):
             self.assertEqual((await self.rpc(peer, gs.CHANGE, *args, back=response))[0], gs.IN_BATTLE)
             self.assertEqual(self.snapshot(role)[WORN], prior[WORN])
             self.assertEqual(self.snapshot(role)[NORMAL_BAG], prior[NORMAL_BAG])
-        finally:
-            role.combat.in_battle = False
         self.assertEqual((await self.rpc(peer, gs.CHANGE, *args, back=response))[0], 0)
         kind = self.tw.get('school_attrs_summary', 1)['atk_type']
         mapped = self.tw.get('equip_to_guanshan', f'10_{kind}_1_27')['cast_equip_no']

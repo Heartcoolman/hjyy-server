@@ -370,7 +370,11 @@ def candidates(world, viewer, scene_id):
     result = {}
     if scene_id == _PASTURE:
         result.update((a.guid, a) for a in _pasture(world).values())
-    local = _local(viewer)
+    # Visibility probes can represent an actor before the live interaction
+    # session exists. A read must not create state or clear a different epoch.
+    local = getattr(viewer, 'b3_scene_runtime', None)
+    if not local or local.get('scope') != (viewer.view.epoch, scene_id, viewer.space_id):
+        return result
     for obj in local.get('objects', {}).values():
         if not obj.held and obj.expires > time.monotonic():
             result[obj.actor.guid] = obj.actor
