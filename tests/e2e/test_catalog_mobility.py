@@ -428,6 +428,7 @@ class CatalogMobility(WorldCase):
             duplicate = await self.item(a, 206001)
             revision = player.actor.properties.revision
             await a.call(use, duplicate)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 108618, {'No': 206001})
             await a.call(DRESS, 1, 2)
             await a.call(DRESS, 39, 1)
             await a.call(DRESS, '1', 1)
@@ -439,6 +440,25 @@ class CatalogMobility(WorldCase):
             self.assertEqual(a.properties[NORMAL_BAG]['count'], 1)
             self.assertEqual(b.peer['mount']['is_riding'], 0)
             self.assertEqual(b.peer['mounts_data']['dress_mounts'], {1: 1})
+
+    async def test_xiaoyaoyou_timed_and_permanent_share_one_mount(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.enter(a)
+            use = self.server.rpc_catalog.get('rpc_use_stuff').index
+            end = await self.unlock(a, 206102, 82)
+            self.assertGreater(end, time.time())
+            key = await self.item(a, 206102)
+            before = player.actor.properties.snapshot(View.STORE)
+            await a.call(use, key)
+            await self.rpc(a, 'rpc_notice_pop', 152216,
+                           ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'.encode()])
+            self.assertEqual(player.actor.properties.snapshot(View.STORE), before)
+            self.assertEqual(await self.unlock(a, 206099, 82), -1)
+            before = player.actor.properties.snapshot(View.STORE)
+            await a.call(use, key)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 108618, {'No': 206102})
+            self.assertEqual(player.actor.properties.snapshot(View.STORE), before)
 
     async def test_expiry_and_dress_change_dismount_every_viewer(self):
         await self.start()

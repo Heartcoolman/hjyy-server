@@ -46,3 +46,9 @@
 - fast-3.jsonl 第二跳 119 毫秒上升 2.824 米、水平 2.009 米。jump402.json 为 wudang_jumpcrash02.anim 全 54 帧，333 到 366 毫秒上升 2.25 米，266 到 633 毫秒上升 10.81 米。只在该段上升时核对纵向额度，水平限速不变。4101 请求后有数个尾帧同时到达，改用结束时冻结的坐标和总额度，不随帧数增加，下降即停止。
 - 金陵城门台阶 stairs-before.jsonl：原地三跳后千斤坠落点下移约 0.30 米，末帧水平 0.246 米。仅已离地、确认千斤坠且接地的武当允许向下踏阶，限起点三维 0.5 米到达半径。仍需两次稳定采样，拒绝跨距、向上或未确认的阶差。
 - 离线安卓独立副本 verified。verified-play/protocol.jsonl 和 jump-final.png 记录跑步 401、402、403、0、4101、4102，空落地确认且未拉回。该次后续原地跳到台阶仍拉回一次。6b7623e 修复后同位置 steps-play/protocol.jsonl 与 stair-end.png 记录 305、306、307 后落到 -3.03179，零拒绝、纠正及超时。定向 stair-before.log 和 stair-after.log。
+
+## R5 重复激活坐骑（server-only draft）
+
+- 台服 63.1.1.79 的 stuff_items[206099,206102] 均指向 horse_change=82，后者 effect_time=72。mounts_data.has_mounts 记录永久或到期时间，判断同一坐骑时不以物品编号区分。
+- 永久重复激活按 stuff_consts.E_ERROR_MOUNT_HAS_UNLOCK 和 text_msg[108618]，用 imp_stuffs.py:14 的 rpc_stuff_operation_back(1,108618,{No}) 回应，StuffService.rpc_callback:219 显示原始文案。
+- 限时重复激活用 imp_notice.py:15 的 rpc_notice_pop(Int, List) 经 common/gui_service.py:12 和 common/errcode.py:5803 格式化 text_msg[152216] 的 `{0}`。本地服仅向本人说明已拥有或暂不支持续期，不扣物、不更改到期时间。限时转永久沿用原规则。

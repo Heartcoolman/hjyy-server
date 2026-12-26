@@ -6,11 +6,13 @@ from hjyy.sync.live import FieldError
 from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
 from .formula import evaluate
+from .movement import movement_delivery
 from .task_items import NORMAL_BAG
 from .tw_contracts import sync_event
 
 LAND, WATER = 1, 2
 DEFAULT_MODE = 1
+ALREADY_PERMANENT = 108618  # stuff_consts.E_ERROR_MOUNT_HAS_UNLOCK
 ERR_NO_MOUNT = 34001
 ERR_STATE_FORBIDDEN = 34010
 ERR_SPACE_FORBIDDEN = 34011
@@ -159,6 +161,13 @@ async def unlock_mount_locked(world, player, key):
         reason = 'unsupported_mount_item'
     elif _valid(data, no, now) and (data['has_mounts'][no] == -1 or hours):
         reason = 'already_owned'
+        async with movement_delivery(player.session):
+            if data['has_mounts'][no] == -1:
+                await player.session.reply('rpc_stuff_operation_back', 1, ALREADY_PERMANENT, {'No': number})
+            else:
+                # No verified renewal rule. Retain the stack and existing expiry.
+                await player.session.reply('rpc_notice_pop', 152216,
+                                           ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'])
     else:
         data['has_mounts'][no] = now + hours * 3600 if hours else -1
         await _publish(world, player, mount, data, key=key)
