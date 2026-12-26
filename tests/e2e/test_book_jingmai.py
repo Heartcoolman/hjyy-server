@@ -27,7 +27,7 @@ class BookAndMeridians(ChapterCase):
             before = c.properties['attr']['XIUWEI']
             await self.call(c, 'rpc_secret_book_activate', 320001)
             await self.delta(c)
-            self.assertEqual(await self.packet(c, 'rpc_secret_book_operation_back'), [1, 0, {}])
+            self.assertEqual(await self.packet(c, 'rpc_secret_book_operation_back'), [1, 30101, {}])
             book_score = c.properties['attr']['XIUWEI']
             self.assertGreater(book_score, before)
             await self.call(c, 'rpc_jm_unlock', 1, 1001)

@@ -22,7 +22,7 @@ class WaveB1(Loopback):
         level = self.tw.get('secret_book', no)['enhanced_secret_level'][step['enhanced_level'] - 1]
         await self.grant(role, no)
         reply = 'rpc_secret_book_operation_back'
-        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', no, back=reply), [1, 0, {}])
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', no, back=reply), [1, 30101, {}])
         key, = secret_book._book_items(self.snapshot(role)[secret_book.BOOK_ROOT])
 
         def prepare(state):
@@ -34,9 +34,9 @@ class WaveB1(Loopback):
         await self.edit(role, prepare)
         toggle = 'rpc_auto_recycle_stuff'
         self.assertEqual((await self.rpc(peer, toggle, '2_2_5', True, back=toggle + '_back'))[0], 0)
-        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu', key, back=reply), [15, 0, {}])
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu', key, back=reply), [15, 30101, {}])
         self.assertFalse(list(item_entries(self.snapshot(role)[secret_book.BAG])))
-        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu_revert', key, back=reply), [18, 0, {}])
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_dunwu_revert', key, back=reply), [18, 30101, {}])
         saved = self.snapshot(role)
         pearl = 320999
         refunds = dict(zip(step['upgrade_stuff_no'], step['return_number'], strict=True))

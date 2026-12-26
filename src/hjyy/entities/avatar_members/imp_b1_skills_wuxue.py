@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from generated import common_pb2 as pb
 from hjyy.protocol.prop_codec import decode, encode, encode_args
-from hjyy.services import b1_skills_wuxue as svc, day_play, trade
+from hjyy.services import b1_skills_wuxue as svc, day_play, secret_book, trade
 from hjyy.services.tables import TableError
 from hjyy.sync.live import FieldError
 from .registry import Method
@@ -31,7 +31,8 @@ def _reply(name, code, data):
     if name == svc.BOX:
         return 'rpc_secret_book_bao_xia', 102, code, data  # imp_secret_book:23
     if name in svc.BOOK_ACTIONS:
-        return 'rpc_secret_book_operation_back', svc.BOOK_ACTIONS[name], code, data
+        action = svc.BOOK_ACTIONS[name]
+        return 'rpc_secret_book_operation_back', action, secret_book.callback_code(action, code), data
     return 'memory_do_event', dict(event=svc.MEMORY_EVENTS[name], errcode=code, data=data)
 
 

@@ -45,8 +45,9 @@ class SecretBookLoopback(Loopback):
         self.assertFalse(list(item_entries(saved[NORMAL_BAG])))
 
         async def check(name, action, *args):
+            success = 0 if name in ('plan_save', 'plan_switch') else 30101
             self.assertEqual(await self.rpc(peer, 'rpc_secret_book_' + name, *args,
-                                            back='rpc_secret_book_operation_back'), [action, 0, {}])
+                                            back='rpc_secret_book_operation_back'), [action, success, {}])
 
         initial = peer.props['attr']['XIUWEI']
         await check('compound', 5, 320047)
@@ -82,3 +83,63 @@ class SecretBookLoopback(Loopback):
         self.assertEqual(peer.props['base']['gold'], 10000000 - cost)
         self.assertEqual(peer.props[NORMAL_BAG]['count'], 0)
         self.assertEqual([s['No'] for _, s in item_entries(peer.props[BAG])], [320028])
+
+    async def test_r5_long_press_two_books_and_breakthrough_replies(self):
+        peer, role = await self.new_peer(0, level=89, school=4)
+        back = 'rpc_secret_book_operation_back'
+        await self.edit(role, lambda s: s['base'].update(gold=100_000_000))
+        await self.grant(role, 301401, 10000)
+        await self.grant(role, 321013, 250)
+        await self.grant(role, 320014)
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_compound', 320013, back=back),
+                         [5, 30101, {}])
+        keys = {}
+        for no in (320013, 320014):
+            self.assertEqual(await self.rpc(peer, 'rpc_secret_book_activate', no, back=back),
+                             [1, 30101, {}])
+            keys[no], = [k for k, v in peer.props[BOOK_ROOT].items()
+                         if isinstance(v, dict) and v.get('No') == no]
+
+        def progression():
+            # HP regenerates independently while the long-press packets arrive.
+            state = self.snapshot(role)
+            return state[BOOK_ROOT], state[BAG], state[NORMAL_BAG], state['base']['gold']
+
+        # Use the observed burst sizes. The original log did not record instance IDs.
+        for no, target, extra in ((320013, 10, 2), (320013, 20, 2), (320013, 30, 11),
+                                  (320013, 40, 7), (320014, 10, 25)):
+            key = keys[no]
+            while peer.props[BOOK_ROOT][key]['level'] < target:
+                level = peer.props[BOOK_ROOT][key]['level']
+                self.assertEqual(await self.rpc(peer, 'rpc_secret_book_level_up', key, back=back),
+                                 [8, 30101, {}])
+                self.assertEqual(peer.props[BOOK_ROOT][key]['level'], level + 1)
+            before = progression()
+            for _ in range(extra):
+                self.assertEqual(await self.rpc(peer, 'rpc_secret_book_level_up', key, back=back),
+                                 [8, 30121, {}])
+            self.assertEqual(progression(), before)
+            if no == 320013 and target < 40:
+                self.assertEqual(await self.rpc(peer, 'rpc_secret_book_enhance', key, back=back),
+                                 [4, 30101, {}])
+                self.assertEqual(peer.props[BOOK_ROOT][key]['enhance_level'], target)
+        self.assertEqual(self.item_count(role, 301401), 9721)
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(self.snapshot(role)[BAG])
+                             if v['No'] == 321013), 170)
+        # 39 + 9 steps and three breakthroughs. No charges for excess packets.
+        self.assertEqual(self.base(role)['gold'], 100_000_000 - 60_154_357 - 664_096 - 7_300_000)
+        records = [json.loads(line) for line in (self.root / 'logs' / 'protocol.jsonl').read_text().splitlines()]
+        progress = [r for r in records if r['event'] == 'secret_book_progress']
+        self.assertEqual(len(progress), 98)
+        self.assertEqual(sum(r['err'] == 30121 for r in progress), 47)
+        self.assertEqual({r['template'] for r in progress}, {320013, 320014})
+        for key in keys.values():
+            self.assertNotIn(key, str(progress))
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_enhance', keys[320014], back=back),
+                         [4, 30119, {}])
+        await self.level(role, 90)
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_enhance', keys[320013], back=back),
+                         [4, 30101, {}])
+        self.assertEqual(await self.rpc(peer, 'rpc_secret_book_level_up', keys[320013], back=back),
+                         [8, 108857, {}])
+        self.assertEqual(self.item_count(role, 301401), 9721)
