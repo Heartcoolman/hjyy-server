@@ -142,6 +142,16 @@ def _point(tw, cast, key):
     # skill_dmg level. Dream variants can explicitly name the base skill.
     if type(key) is bytes and key.isascii():
         key = key.decode('ascii')
+    # AvatarSkillItemBase.get_hit_point:116–121 and SkillHelper._sync_hit:
+    # 677–687 preserve the current combo in the string key. A replacement
+    # such as skill[301001_1] references 301's animation and its 30101 cue.
+    # Only bind that exact absent key to its declared source. Both encodings
+    # share one cast.points entry and cannot deal a second hit.
+    source = cast.row.get('skill_id')
+    if positive(source) and type(key) is str:
+        prefix = f"{cast.row['id']}_1_"
+        if key.startswith(prefix) and key not in tw.rows['hit_points']:
+            key = f'{source}_1_' + key[len(prefix):]
     for combo in (cast.row['id'], cast.row.get('skill_id')):
         if not positive(combo):
             continue
@@ -201,7 +211,7 @@ def _targets(world, player, cast, point, rows, selected):
         if not valid_party(player, actor, cast.row):
             return 'hit_target_party'
         if actor.entity.kind == 'Monster' and actor.body.resolving:
-            return 'hit_target_busy'
+            return getattr(actor.body, 'resolution', None) or 'hit_target_busy'
         if actor.entity.kind == 'Monster':
             from . import p11_guild_bandit_pve
             if not p11_guild_bandit_pve.can_hit(world, player, actor):
@@ -267,6 +277,18 @@ async def report(world, player, args, now):
     if not point or point['hit_point'] in cast.points:
         return 'invalid_hit_point'
     targets = _targets(world, player, cast, point, data[4], data[5])
+    while isinstance(targets, asyncio.Event):
+        # A teammate's SQLite commit or the monster's outgoing attack may
+        # yield between two otherwise simultaneous TCP cues. Wait for that
+        # incarnation only. Recheck all IDs, AOI, distance, and the original
+        # cast before consuming its point or claiming another kill.
+        await targets.wait()
+        if (state.cast is not cast or state.dead or cast.epoch != player.view.epoch
+                or point['hit_point'] in cast.points or player.pending
+                or player.session.state != 'IN_GAME' or buffs.has(state.effects, 'fb_skill')
+                or world.players.get(player.actor.guid) is not player):
+            return 'unmatched_hit'
+        targets = _targets(world, player, cast, point, data[4], data[5])
     if isinstance(targets, str):
         return targets
     cast.points.add(point['hit_point'])
@@ -463,13 +485,27 @@ async def _functional_hit(world, player, targets, cast, point, now):
         await finish(world, owner, ally_receipt)
 
 
+def _reserve(body):
+    body.resolving = True
+    if getattr(body, 'private_space', None) is not None:
+        body.resolution = asyncio.Event()
+
+
+def _release(body):
+    body.resolving = False
+    event = getattr(body, 'resolution', None)
+    if event is not None:
+        body.resolution = None
+        event.set()
+
+
 async def strike(world, player, targets, cast, point, now):
     from . import p11_guild_bandit_pve
     if any(not p11_guild_bandit_pve.can_hit(world, player, actor) for actor in targets):
         return 'hit_target_unavailable'
     # No second viewer may consume an incarnation during the owner's commit.
     for actor in targets:
-        actor.body.resolving = True
+        _reserve(actor.body)
     # A disconnect must not let a second player kill an incarnation while
     # SQLite has committed the first kill but its in-memory HP is still live.
     pending = asyncio.create_task(_strike(world, player, targets, cast, point, now))
@@ -486,7 +522,7 @@ async def strike(world, player, targets, cast, point, now):
         return result
     finally:
         for actor in targets:
-            actor.body.resolving = False
+            _release(actor.body)
 
 
 async def _heal(world, player, ally, cast, point, now):
@@ -687,14 +723,14 @@ async def _strike(world, player, targets, cast, point, now):
 
 async def monster_strike(world, player, mob, now):
     body = mob.body
-    body.resolving = True
+    _reserve(body)
     try:
         if boss_ai.instance_of(world, player, mob) is not None:
             await boss_ai.boss_strike(world, player, mob, now)
         else:
             await _monster_strike(world, player, mob, now)
     finally:
-        body.resolving = False
+        _release(body)
 
 
 def _invincible(effects):
@@ -874,7 +910,7 @@ def _buff_targets(world, player, cast, skill):
     if candidates is not None:
         try:
             actors.update(candidates(scene, simulator=getattr(
-                player.session, 'is_simulator', False)))
+                player.session, 'is_simulator', False), viewer=player))
         except TypeError:
             actors.update(candidates(scene))
     else:

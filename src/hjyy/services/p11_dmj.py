@@ -41,7 +41,7 @@ from hjyy.sync.p11_dmj_pve import ROSTER, SKILLS, SOLO, TEAM
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_math, day_play, dungeon, level_cap, mail, welfare
 from .consumables import roll_reward
-from .monsters import MonsterPoint, Stationary, _attack
+from .monsters import MonsterPoint, Stationary, _attack, expire_corpses, instances_visible
 from .movement import MoveError, movement_delivery
 from .piaomiaolu import announce_mail, post_mail
 from .tables import TableError
@@ -434,7 +434,7 @@ def _spawn(world, scene, serial, number, xyz, yaw, level, effects, now):
     proto = tw.get('proto_monsters', template['prototype_id'])
     innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
     point = MonsterPoint(scene, serial, number, Stationary(tuple(xyz), float(yaw)), template,
-                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto),
+                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto, template),
                          proto.get('death_remain_time', 8), None, watch=True)
     mob = point.create(world.app)
     for buff in effects:
@@ -731,8 +731,9 @@ class Instances:
             return {}
         others = {p.actor.guid: p.actor for p in self.world.players.values()
                   if p is not player and not p.pending and self.instance_for_player(p) is run}
-        return {**others, **{k: a for k, a in run.monsters.items() if not a.body.retired
-                             and (not run.jinling or not run.jinling.hidden(a))}}
+        mobs = instances_visible(self.private_monster_pool(run), player, run.space_id)
+        others.update((actor.guid, actor) for actor in mobs)
+        return others
 
     def private_monster_pool(self, run):
         return [mob for mob in run.monsters.values() if not mob.body.retired
@@ -859,6 +860,8 @@ class Instances:
                 if now >= vote.deadline:
                     await self._cancel(vote, dungeon.ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
             for run in list(self.runs.values()):
+                if run.mode in TRIALS or run.mode == GUILD:
+                    expire_corpses(run.monsters.values(), now)
                 await self._step(run, now)
             stamp = week_start(self.world.tw, now)
             if stamp > self._last_week:

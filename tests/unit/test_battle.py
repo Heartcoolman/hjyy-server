@@ -166,6 +166,21 @@ class BattleTables(unittest.TestCase):
         for key in [10101, b'101_1_10101', b'102_2_10201', True, [], b'\xff']:
             self.assertIsNone(_point(self.tw, cast, key))
 
+    def test_dream_replacement_keeps_its_own_wire_key_and_original_cue(self):
+        pairs = self.tw.get('buffs', '3003_1')['skill_replace']
+        for original, replacement in zip(pairs[::2], pairs[1::2]):
+            row = self.tw.get('skill', f'{replacement}_1')
+            self.assertEqual(row['skill_id'], original)
+            cast = Cast(row, self.tw.get('skill_dmg', '301_1'), 301, 1, 1, b'', 0)
+            cue = original * 100 + 1
+            key = f'{replacement}_1_{cue}'.encode()
+            expected = self.tw.get('hit_points', f'{original}_1_{cue}')
+            self.assertIs(_point(self.tw, cast, key), expected)
+            self.assertIs(_point(self.tw, cast, expected['sid'].encode()), expected)
+            self.assertIs(_point(self.tw, cast, cue), expected)
+            self.assertIsNone(_point(self.tw, cast, f'{replacement}_2_{cue}'.encode()))
+            self.assertIsNone(_point(self.tw, cast, f'{replacement}_1_10101'.encode()))
+
     def test_first_page_direct_hits_and_field_only_skills(self):
         # The three 五岳为倾 stages share skill_dmg[133] but not their cues.
         for no, count in ((130, 3), (115, 6), (133, 3), (134, 5), (135, 1), (136, 6),

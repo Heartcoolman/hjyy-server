@@ -32,18 +32,32 @@ MONSTER = Rule(dict, PUBLIC, children={
 })
 
 
-def _attack(tw, proto):
+def positive_skills(template, proto):
+    # common/property_define/monster/skills.py:64–70 uses the combatant's
+    # own list first. Several different AIs share the same prototype.
+    return template.get('skill_list') or proto.get('posi_skill', ())
+
+
+def _attack(tw, proto, template=None):
     """Select the first direct, repeatable attack from the prototype's positive skills."""
-    for no in proto.get('posi_skill', ()):
+    for no in positive_skills(template or {}, proto):
         row = tw.rows['skill'].get(f'{no}_1')
         if not row or not row.get('atk_type'):
+            continue
+        if template and template.get('skill_list') and not row.get('SKILL_POWER'):
+            # The school list can include Avatar moves with no monster
+            # formula. Do not borrow a player's skill_dmg level.
             continue
         delay = max(row.get('cd', 0), row.get('common_cd', 0))
         points = tw.rows['hit_points']
         # Some story prototypes (e.g. 23108) omit the array even though
         # hit_points contains a single cue with this exact skill_id.
-        numbers = row.get('hitpoint') or tuple(p['hit_point'] for p in points.values()
-                                                if p.get('skill_id') == no)
+        numbers = row.get('hitpoint') or ()
+        if not numbers or (template and template.get('skill_list')
+                           and not any(f'{no}_1_{number}' in points for number in numbers)):
+            # 201301 still lists the points of 200603. Keep only a direct
+            # binding to the current skill's own hit_points.
+            numbers = tuple(p['hit_point'] for p in points.values() if p.get('skill_id') == no)
         for number in numbers:
             point = points.get(f'{no}_1_{number}')
             if not point or not point.get('damage_pct') or point['skill_id'] != no:
@@ -144,6 +158,7 @@ class Monster:
     retired: bool = False
     returning: bool = False
     resolving: bool = False
+    resolution: object | None = None
     moved: bool = False
     last_step: float = 0
     next_attack: float = 0
@@ -153,6 +168,7 @@ class Monster:
     boss_state: object | None = None
     story_ally: Actor | None = None
     drops: dict = field(default_factory=dict)   # kill_rewards rolls of this incarnation
+    private_space: bytes | None = None
 
     def public(self):
         # TW common_hp_bar.cal_hp:1221 uses Python 2 division before scaling.
@@ -257,6 +273,10 @@ class Monster:
                 or player.actor.body.spaceno != self.point.scene
                 or buffs.has(player.combat.effects, 'invisible_self')):
             return False
+        if self.private_space is not None:
+            raw = player.space_id
+            if not raw or player.session.app.codec.wire(raw) != self.private_space:
+                return False
         pos = player.actor.body.position
         row = self.point.template
         # 172 rows, among them weather monsters 72001/72002, have no release_range.
@@ -267,7 +287,7 @@ class Monster:
 
     def advance(self, world, viewer, actor, now):
         """At most the selected player's locked watcher can land an attack."""
-        if self.resolving or self.died is not None:
+        if self.retired or self.resolving or self.died is not None:
             return False
         effects = buffs.active(self.effects, now, self.point.scene, battle=bool(self.target))
         changed = effects != self.effects
@@ -291,6 +311,12 @@ class Monster:
             return False
         if not self.target or not self.point.attack or leader is None:
             return False
+        if self.boss_state is not None:
+            animation = self.boss_state.animation
+            if animation is not None and now < animation.until:
+                # A telegraphed attack keeps the announced facing. A moving
+                # target can leave the box or fan before the actual hit cue.
+                return False
         _, point, radius, _ = self.point.attack
         destination = leader.actor.body.position
         if not within(self.position, destination, radius, point['height']):
@@ -303,6 +329,29 @@ class Monster:
         return (leader is viewer and actor.guid in viewer.view.members
                 and now >= self.next_attack and not buffs.has(self.effects, 'fb_skill')
                 and not buffs.has(leader.combat.effects, 'pt_attack'))
+
+
+def instances_visible(pool, player, space_id, owners=None):
+    """Scope actors before the AOI filter. Never create a corpse on a new socket."""
+    pid, scene = player.session.entity.wire_id, player.actor.body.spaceno
+    for actor in pool:
+        body = actor.body
+        if (body.retired or body.point.scene != scene
+                or owners and owners.get(actor.guid, pid) != pid
+                or body.died is not None and actor.guid not in player.view.members):
+            continue
+        actor.instance_wide = True
+        body.private_space = space_id
+        yield actor
+
+
+def expire_corpses(pool, now):
+    """Drop only the AOI incarnation. Encounter state still owns its death and reward."""
+    for actor in pool:
+        body = actor.body
+        if (body.died is not None and not body.resolving and not body.retired
+                and now >= body.died + body.point.corpse_time):
+            body.retired = True
 
 
 def refresh(world, now):
