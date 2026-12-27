@@ -1,13 +1,15 @@
 """TW 63.1.1.79 server-only draft. TCP peers, temporary SQLite and typed TW rows."""
 import asyncio
 from itertools import count
+import json
 import math
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities import player_avatar
-from hjyy.services import b3_collect_look as look, chapter, chapter_rules as rules, p8_renwuzhi as rw, story_monsters
+from hjyy.services import (b3_collect_look as look, chapter, chapter_rules as rules, combat,
+                           p8_renwuzhi as rw, story_monsters)
 from tests.integration.lv129_support import Loopback
 
 
@@ -63,7 +65,10 @@ class Persona(Loopback):
             await peer.wait_for(lambda: math.dist(body.position, target) < .01 or
                                 self.server.counters['rejected_moves'] > rejected, timeout=10,
                                 desc=f'walking to {target}')
-        self.assertEqual(self.server.counters['rejected_moves'], rejected)
+        if self.server.counters['rejected_moves'] != rejected:
+            events = map(json.loads, (self.root / 'logs/protocol.jsonl').read_text().splitlines())
+            reasons = [row['reason'] for row in events if row['event'] == 'rejected_move']
+            self.fail((body.spaceno, start, target, body.position, reasons))
 
     async def battle(self, peer, role, token):
         await peer.wait_for(lambda: any(k[0] == token for k in role.view.private_monsters), desc='spawn')
@@ -79,8 +84,13 @@ class Persona(Loopback):
                          and r.get('school') == role.actor.body.school)
             gaps = self.server.gaps.counts
             handler = self.routes.by_name['combat_skill_begin'].handler
-            with patch.dict(handler.__globals__, time=SimpleNamespace(time=lambda: clock)):
+            # Expiration on the combat tick and the private registry's cue
+            # handler must agree even if SQLite takes longer than a swing.
+            game = SimpleNamespace(time=lambda: clock, monotonic=time.monotonic)
+            with patch.dict(handler.__globals__, time=game), patch.object(combat, 'time', game):
                 while mob.body.died is None:
+                    clock = max(clock, role.combat.deadlines.get(basic, 0))
+                    self.combat_time = clock
                     self.assertLess(clock, mob.body.expires, (mob.template, mob.body.attrs['HP']))
                     skill, seq = role.combat.combo or basic, role.combat.last_tid + 1
                     xyz, yaw = list(role.actor.body.position), role.actor.body.yaw
@@ -124,14 +134,22 @@ class Persona(Loopback):
                         42242: ([final], {18028: 1 if final == 42243 else 2}, [])}[number]
             rpc = next(name for name, field in rules.REQUESTS.items() if field == key)
             await self.objective(peer, tid, rpc, key, *args)
+        transforms = len(peer.transforms)
         await self.finish(peer, tid)
         await peer.wait_for(lambda: tid not in peer.props[chapter.TASKS], desc=str(number))
         story = peer.props[rw.TASK_ROOT]['stories'][1]
         next_no = story['continue_task_no']
         if next_no:
-            dest = self.tw.get('tasks', next_no).get('parallel_universes')
+            following = self.tw.get('tasks', next_no)
+            dest = following.get('parallel_universes')
             if dest != row['parallel_universes']:
                 await self.land(peer, role, dest)
+            elif row.get('finish_space_no') == dest or following.get('fetch_space_no') == dest:
+                # 42212 -> 42213: the task receipt precedes an in-map move
+                # of over 400 m. Wait for the new origin before walking.
+                await peer.wait_for(lambda: len(peer.transforms) > transforms, desc=f'{number} relocation')
+                async with role.lock:
+                    self.assertLess(math.dist(role.actor.body.position, peer.raw.xyz), .01)
         return next_no
 
     async def test_mowen(self):
