@@ -286,7 +286,11 @@ class DungeonCoop(OfflineTest):
         self.mgr._loop_task = None
 
     async def _flow_step(self, inst, delay=0):
-        await self.mgr._advance_flow(inst, inst.flow.last_now + delay, time.time())
+        # world_traps.press_interactive schedules the trigger against the
+        # later of real and simulated time. The second team can be idle
+        # while the first advances, so use the same origin for its next tick.
+        now = max(time.monotonic(), inst.flow.last_now)
+        await self.mgr._advance_flow(inst, now + delay, time.time())
 
     async def _flow_trap(self, inst, serial):
         player = next(self.mgr._online_player(inst, pid) for pid in inst.members_in_space

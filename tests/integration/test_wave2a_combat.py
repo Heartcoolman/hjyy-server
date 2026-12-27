@@ -109,6 +109,7 @@ class CombatWire(Loopback):
         self.assertGreater((await self.packet(peer, 606, 60603, target))[4], 0)
         await peer.call('rpc_combat_skill_end', [606, 0, player.combat.last_tid + 1])
         await self.cast(peer, player, 6203, target, error=True)
+        self.hold_combo_clock()
         for no in (6201, 6202):
             await self.cast(peer, player, no, target)
         await self.cast(peer, player, 6205, target, error=True)
@@ -117,6 +118,13 @@ class CombatWire(Loopback):
         await self.cue(peer, player, 6208, 620801, target)
         self.assertGreater((await self.packet(peer, 6208, 620801, target))[4], 0)
         await self.cast(peer, player, 6206)
+
+    def hold_combo_clock(self):
+        # skill[6201_1].common_cd < 0: only operation_config.skill_save_time
+        # separates the opener and its continuation. Keep the same game time
+        # across their TCP replies, leaving asyncio's monotonic timeouts live.
+        now = time.time()
+        self.enterContext(patch('time.time', lambda: now))
 
     async def test_canghai_friendly_branch_and_anxiang_failed_combo(self):
         peer, player = await self.new_peer(0, school=6)
@@ -131,6 +139,7 @@ class CombatWire(Loopback):
         await friend.call('team_deal_invite', peer.raw.entity.id, '0', {})
         await peer.wait_for(lambda: target in self.world.teams.by_member)
         await self.edit(ally, lambda s: s['attr'].update(HP=1))
+        self.hold_combo_clock()
         for no in (6201, 6202, 6205, 6209):
             await self.cast(peer, player, no, target)
         await self.cue(peer, player, 6209, 620901, target)

@@ -20,7 +20,7 @@ from hjyy.services.task_items import NORMAL_BAG
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import ExportRows
 from tests.integration import test_dungeon_playable_all15 as driver
-from tests.integration.dungeon_character import BASIC, HEAL, RENEW, SCHOOL, prepare_character
+from tests.integration.dungeon_character import BASIC, HEAL, MANA, RENEW, SCHOOL, prepare_character
 from tests.integration.dungeon_wire import Phone
 from tests.integration import test_wave_p9_p10_p11 as prior
 from tests.simulator.client import CHARACTER
@@ -518,9 +518,11 @@ class Encounters(driver.DungeonPlayer):
             self.reset_controls()
             self.scene = self.peer.raw.map_no
             stamp = int(self.clock.time()) - 7 * 86400
+            supplies = (*self.food, MANA)
+
             def prepare(data):
                 data['piaomiaolu']['ins_finish_before'][100] = stamp
-                for no in (*driver.FOOD, driver.MANA):
+                for no in supplies:
                     self.world.normal_items.grant(data, no, 2)
             await self.edit(self.viewer, prepare)
             await self.piaomiao('add_ins', 100)

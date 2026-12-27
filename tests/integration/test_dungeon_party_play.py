@@ -39,6 +39,7 @@ class PartyPlay(OfflineTest):
     def controller(self, phone):
         role = solo.Playable()
         role.root, role.server, role.world = self.root, self.server, self.world
+        role.audit = self.audit
         role.scene, role.tw, role.clock = self.scene, self.tw, self.clock
         role.trace, role.debug_battle = self.trace, self.debug_battle
         role.model, role.model_id = self.model, self.model_id
