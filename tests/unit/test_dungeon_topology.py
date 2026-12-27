@@ -23,6 +23,11 @@ class Topology(unittest.TestCase):
         self.assertEqual(sum(len(r['unreachable']) for r in reports), 113)
         self.assertEqual(sum(len(r['unassigned_quests']) for r in reports), 17)
         self.assertEqual(sum(len(r['unreachable_gates']) for r in reports), 8)
+        # Snow Ridge's trap 5 is only created by unreachable wait 43.
+        self.assertEqual({r['scene'] for r in reports if 43 in r['unreachable_gates']
+                          and 5 in r['inactive_traps']}, {2081, 2082, 2084})
+        self.assertEqual({r['scene']: r['inactive_revives'] for r in reports if r['inactive_revives']},
+                         {2090: [103], 2091: [103], 2092: [103]})
         portals = 0
         for report in reports:
             scene = report['scene']
