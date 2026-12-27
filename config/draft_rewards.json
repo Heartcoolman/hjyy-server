@@ -7,6 +7,16 @@
     "gold_per_level": 10,
     "daily_limit": 200
   },
+  "reward_curves": {
+    "policy": "SERVER_DRAFT_POLICY",
+    "enabled": true,
+    "exp_14120_per_level": 100,
+    "silver_14120_per_level": 5,
+    "yueli_14120_per_level": 2,
+    "token_58003_per_level": 1,
+    "exp_47201_per_level": 80,
+    "exp_47201_to_47225_step": 2
+  },
   "signin": {
     "retroactive_reset": "month"
   },

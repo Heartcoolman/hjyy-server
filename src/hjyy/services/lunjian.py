@@ -200,6 +200,17 @@ def settle_score(root, tw, opponent_score, won):
     root['score_level'] = tier
 
 
+def settle_season(arena, root):
+    """SERVER_DRAFT_POLICY: use the signed lunjian_level delta on this board.
+
+    ArenaProp.add/dec_season_score:107,124 starts at arena[1].season_score
+    and never goes negative. The fixed win/fail awards there describe 天下会武.
+    No archived rule connects that tournament to ordinary 华山论剑.
+    """
+    arena['season_score'] = max(0, arena['season_score'] + root['delta_score'])
+    arena['last_finish_time'] = root['last_finish_time']
+
+
 def record_school(root, school, won):
     if school in SCHOOLS:
         name = f'win_{school}'

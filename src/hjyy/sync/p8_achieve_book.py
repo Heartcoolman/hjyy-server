@@ -50,6 +50,11 @@ ROOTS = {
         'achievements': Rule(dict, SYNC, keys=(str,), item=_ACHIEVEMENT_STATE),
         'finish_achievements': Rule(list, SYNC, item=Rule(int, SYNC)),
         'achieve_point': Rule(int, SYNC),
+        # JieyiAchievementService:275,383 reads these through jieyi_data.
+        # Neither is an avatar/achievement.py wire property. Keep the
+        # per-character ledger even across changes of sworn team.
+        'season_to_score': Rule(dict, HIDDEN, keys=(int,), item=_ints(HIDDEN)),
+        'season_claims': Rule(dict, HIDDEN, keys=(int,), item=_ints(HIDDEN)),
         'showing_achievements': Rule(list, SYNC, item=Rule(int, SYNC)),
         'tag_achievements': Rule(list, SYNC, item=Rule(int, SYNC)),
     }),
@@ -109,6 +114,8 @@ def restore(data):
     ach.setdefault('achievements', {})
     ach.setdefault('finish_achievements', [])
     ach.setdefault('achieve_point', 0)
+    ach.setdefault('season_to_score', {})
+    ach.setdefault('season_claims', {})
     ach.setdefault('showing_achievements', [])
     ach.setdefault('tag_achievements', [])
     data.setdefault('fetch_book_reward_got', {})

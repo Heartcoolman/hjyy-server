@@ -12,6 +12,8 @@ from config/draft_rewards.json, kept apart from every locked table.
   lose and the other win with the archived score formula.
 - guild_sit.cultivation_per_tick: cultivation per 打坐 reward tick (formula not
   archived).
+- reward_curves: opt-in per-realm coefficients for named gameplay rewards
+  only. See draft_rewards.py for the allowlist and daily experience cap.
 """
 from functools import lru_cache
 import json
@@ -22,6 +24,11 @@ from .tables import TableError, unique
 
 PATH = ROOT / 'config/draft_rewards.json'
 _SECTIONS = {
+    'reward_curves': {
+        'policy': ('SERVER_DRAFT_POLICY',), 'enabled': bool,
+        'exp_14120_per_level': int, 'silver_14120_per_level': int, 'yueli_14120_per_level': int,
+        'token_58003_per_level': int, 'exp_47201_per_level': int, 'exp_47201_to_47225_step': int,
+    },
     'monster_kill': {'enabled': bool, 'exp_per_level': int, 'gold_per_level': int, 'daily_limit': int},
     'signin': {'retroactive_reset': ('month', 'never')},
     'lunjian': {'disconnect': ('void', 'forfeit')},

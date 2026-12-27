@@ -50,7 +50,7 @@ Gaps (recorded, nothing sent)
 from random import SystemRandom
 import time
 
-from hjyy.services import day_play, kill_rewards
+from hjyy.services import day_play, draft_rewards, kill_rewards
 from hjyy.services.new_identity import LEVEL_FIELDS
 from hjyy.sync import equipment
 from hjyy.sync.daily import supports_bound_items
@@ -267,7 +267,7 @@ def _scores(data, tw, row, rng, missing):
             identity[progress] = wallet[token]
 
 
-def reward(data, tw, reward_id, *, bound, rng=RANDOM, now=None):
+def reward(data, tw, reward_id, *, bound, rng=RANDOM, now=None, config=None):
     """Pay what one rewards row can pay: items, 铜钱 and 银两.
 
     Pay identity wallets and applicable divination bonus rows. Keep unknown
@@ -296,6 +296,18 @@ def reward(data, tw, reward_id, *, bound, rng=RANDOM, now=None):
     earn(data, 2, drop.silver)
     if drop.exp:
         missing.add('reward_exp_not_applied')
+    if reward_id == 14120 and row.get('source_no') == 65:
+        # Resolve before XP can change the character level. Leave the exact
+        # kill_rewards.roll diagnostics intact in pure mode.
+        base = data['base']
+        for field in ('silver_id', 'yueli_id'):
+            value = draft_rewards.amount(config, field, row.get(field), base['level'])
+            if value is not None:
+                wallet = field.removesuffix('_id')
+                base[wallet] = base.get(wallet, 0) + value
+                missing.discard('reward_curve_missing.' + field)
+        if draft_rewards.grant_routine(data, tw, config, row) is not None:
+            missing.discard('reward_curve_missing.exp_id')
     return drop.items, sorted(missing)
 
 

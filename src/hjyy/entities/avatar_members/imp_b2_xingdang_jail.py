@@ -144,7 +144,8 @@ def _execute(state, tw, now, name, args, context):
     if name in _IDENTITY:
         return 1, rules.identity(state, tw, now, name, args)
     if name in _MARKET:
-        return 1, rules.market(state, tw, now, name, args, context['scene'], position=context['pos'])
+        return 1, rules.market(state, tw, now, name, args, context['scene'],
+                               position=context['pos'], config=context['config'])
     if name in _ESCORT:
         return 1, rules.escort(state, tw, now, name, args, owner=context['wire'], target=context.get('target'))
     if name in _ALMS:
@@ -165,7 +166,8 @@ def _execute(state, tw, now, name, args, context):
 
 
 def _context(app, player, peer, name, args, now):
-    ctx = dict(wire=app.codec.wire(trade.owner_of(player)), scene=player.actor.body.spaceno, pos=player.actor.body.position)
+    ctx = dict(wire=app.codec.wire(trade.owner_of(player)), scene=player.actor.body.spaceno,
+               pos=player.actor.body.position, config=app.config)
     if name == 'paoshang_guild_money_exchange':
         rules.require(hasattr(app.world, 'rescue_runs'), 27)
     if name in _RESCUE:

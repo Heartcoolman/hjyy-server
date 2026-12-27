@@ -394,6 +394,7 @@ def _outcome(world, data, won, opponent, now):
     rules.settle_root(root, won, now)
     report = dict(won=won, begin_score=root['score'], begin_arena_score=arena['arena_score'])
     rules.settle_score(root, tw, opponent['score'], won)
+    rules.settle_season(arena, root)
     rules.record_school(root, opponent['school'], won)
     rules.add_arena_score(arena, tw, rules.config(tw)['win_arena_score' if won
                                                       else 'fail_arena_score'], now)

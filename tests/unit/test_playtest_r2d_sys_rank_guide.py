@@ -379,9 +379,9 @@ class SystemRankGuideServer(WorldCase):
             self.assertEqual(events, [('rank_rpc_get_ranklist',
                                        [dict(EMPTY_BOARD, rank_name=b'rank_gold')])])
             self.assertEqual(self.server.gaps.counts[key], 1)
-            events = await self.call_collect(a, 'rank_get_ranklist', b'arena', 2)
+            events = await self.call_collect(a, 'rank_get_ranklist', b'camp_rank', 2)
             self.assertEqual(events, [('rank_rpc_get_ranklist',
-                                       [dict(EMPTY_BOARD, page=2, rank_name=b'arena')])])
+                                       [dict(EMPTY_BOARD, page=2, rank_name=b'camp_rank')])])
             self.assertEqual(self.server.gaps.counts[key], 2)
             # Names absent from rank_name_to_config stay unanswered.
             for bad in (b'xiuwei', b'wei_school0', b'wei_school11'):

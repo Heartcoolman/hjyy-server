@@ -539,7 +539,7 @@ def _expire_market(state, tw, now):
             _close_market(state)
 
 
-def market(state, tw, now, action, args, scene, *, position=None):
+def market(state, tw, now, action, args, scene, *, position=None, config=None):
     """xingshang_service:317-370,410-430. No special escort capital here.
 
     business_join:110-147 and xingshang_service:64-73,271-304. No special
@@ -606,9 +606,9 @@ def market(state, tw, now, action, args, scene, *, position=None):
     require(now < b['market_start'] + tw.get('tasks', cfg['link_paoshang_task'])['invalid_time_period'], 26)
     if action == 'paoshang_baochao_exchange':
         require(not stock and wallet.get('baochao', 0) >= cfg['money_most'], 2)
-        # rewards[14120]: same typed item/bonus resolver as white bounties.
-        # The absent reward_* curves remain explicit gaps in the RPC log.
-        _, unpaid = xingdang_growth.reward(state, tw, cfg['baochao_rewards'], bound=True, now=now)
+        # Only a completed ordinary trip (task 12001) opts into draft curves.
+        _, unpaid = xingdang_growth.reward(state, tw, cfg['baochao_rewards'], bound=True, now=now,
+                                           config=config)
         _close_market(state)
         return dict(unpaid=unpaid)
     npc = args[0]

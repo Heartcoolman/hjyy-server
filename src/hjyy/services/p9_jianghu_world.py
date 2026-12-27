@@ -38,7 +38,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.p9_jianghu import JOURNAL, WORLD
 from hjyy.sync.schema import View
-from . import day_play, mail, p8_achieve_book, story_engine
+from . import day_play, draft_rewards, mail, p8_achieve_book, story_engine
 from .p9_jianghu import Observed, Rejected, TriggerFailure, require
 from .movement import movement_delivery
 from .chapter_rules import NPC_RADIUS
@@ -214,6 +214,47 @@ def _eligible(data, tw, seen, number, npc):
             if value is None or not low <= value < high:
                 return False
     return True
+
+
+async def settle_xiayi_rescue_locked(world, player):
+    """Server clear hook only. No collision or RPC may supply a verdict.
+
+    TW spaces.s11985..11998.event: 18 unlocks the captive, 19 starts
+    escort, 29 requires five kills, 30 starts the ending, 37 is OVER.
+    xiayi_service:99 uses identity.craft_cultivate_level for xiayi_value.
+    SERVER_DRAFT_POLICY: once per eligible member of a completed rescue.
+    No entry or instance event tables for these scenes are installed yet.
+    """
+    inst = world.dungeons.instance_for_player(player)
+    pid = player.session.entity.wire_id
+    if (not inst or inst.destroyed or inst.spaceno not in world.tw.rows['xiayi_rescue']
+            or not inst.clear_time or pid not in inst.clear_pending or pid not in inst.members_in_space
+            or pid in inst.departed or player.pending or not inst.flow
+            or not {18, 19, 29, 30, 31} <= inst.flow.fired
+            or not {15, 16, 17, 18, 19} <= inst.flow.killed or not inst.flow.ready_for_clear()):
+        raise Rejected('xiayi_rescue_requires_instance_completion')
+    props = player.actor.properties
+    skill = props.snapshot_root('identity', View.STORE).get('craft_cultivate_level')
+    rule = world.tw.rows['xiayi_value'].get(skill)
+    if not rule or rule.get('award_no') != 17106:
+        raise Rejected('xiayi_rescue_unknown_award')
+    row = world.tw.get('rewards', rule['award_no'])
+    level = props.snapshot_root('base', View.STORE)['level']
+    config = world.app.config
+    if (row.get('exp_id') != 14120 or row.get('source_no') != 68 or row.get('exp_mode')
+            or draft_rewards.amount(config, 'exp_id', row['exp_id'], level) is None):
+        raise Rejected('reward_curve_missing.exp_id')
+
+    def pay(data):
+        credited = draft_rewards.grant_routine(data, world.tw, config, row)
+        return str(credited).encode('ascii')
+
+    key = 'xiayi:rescue:' + inst.space_id.hex()
+    receipt = await world.change_locked(player, key, pay)
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+    await world.app.db.delivered(receipt)
+    return receipt
 
 
 def _reward(plan, tw, seen, reward, rng):

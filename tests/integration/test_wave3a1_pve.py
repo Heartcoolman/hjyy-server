@@ -408,7 +408,7 @@ class Encounters(driver.DungeonPlayer):
         self.assertEqual(event['errcode'], pm.ERR_OK, (action, args, event))
         return event
 
-    async def play_stage(self, number, scene, *, full=False):
+    async def play_stage(self, number, scene, *, full=False, repeat=False):
         p, manager = self.peer, self.world.piaomiaolu
         await p.call('apply_enter_space', scene, b'', {})
         await self.transfer(scene)
@@ -463,8 +463,9 @@ class Encounters(driver.DungeonPlayer):
             self.assertTrue({1, 2, 3} <= killed)
         self.assertFalse(full)
         events = [r[0]['event'] for r in p.take('piaomiaolu_do_event')]
-        self.assertEqual(events, [pm.E_BOSS_RESULT] if number in pm.BOSS_TASKS else
-                         [pm.E_REWARD, pm.E_INS_RESULT], (scene, self.server.gaps.counts))
+        expected = [pm.E_INS_RESULT] if repeat else [pm.E_REWARD, pm.E_INS_RESULT]
+        self.assertEqual(events, [pm.E_BOSS_RESULT] if number in pm.BOSS_TASKS else expected,
+                         (scene, self.server.gaps.counts))
         await p.call('apply_exit_space')
         await self.transfer()
 
@@ -508,6 +509,27 @@ class Encounters(driver.DungeonPlayer):
         await self.piaomiao('get_ins')
         self.assertTrue(self.peer.props['piaomiaolu']['all_boss_finished'])
         self.assertEqual(len(self.peer.props['piaomiaolu']['ins_finish_before']), 21)
+
+    async def test_piaomiaolu_repeat_real_hits_in_both_reward_modes(self):
+        from hjyy.services import draft_rewards
+        for index, enabled in enumerate((False, True), 1):
+            self.server.config = replace(self.server.config, draft_kill_rewards=enabled)
+            self.peer, self.viewer = await self.login(index, create=True, level=100)
+            self.reset_controls()
+            self.scene = self.peer.raw.map_no
+            stamp = int(self.clock.time()) - 7 * 86400
+            def prepare(data):
+                data['piaomiaolu']['ins_finish_before'][100] = stamp
+                for no in (*driver.FOOD, driver.MANA):
+                    self.world.normal_items.grant(data, no, 2)
+            await self.edit(self.viewer, prepare)
+            await self.piaomiao('add_ins', 100)
+            before = self.peer.props['base']['exp']
+            await self.play_stage(*pm.CHAPTERS[1][0], repeat=True)
+            amount = draft_rewards.amount(self.server.config, 'exp_id', 47201, 100) or 0
+            self.assertEqual(self.peer.props['base']['exp'] - before, amount)
+            self.assertEqual(self.peer.props['piaomiaolu']['fragment'], 0)
+            await self.peer.close()
 
     async def reboot(self, *other):
         await asyncio.gather(*(p.close() for p in (self.peer, *other)))
