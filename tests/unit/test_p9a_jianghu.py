@@ -148,7 +148,7 @@ class Contracts(unittest.TestCase):
 
 class Adventures(unittest.TestCase):
     def test_matching_spatial_edge_chance_and_eligibility(self):
-        self.assertEqual(set(adv._catalog(TW)[0]), {22, 340, 341, 375, 376, 459})
+        self.assertEqual(set(adv._catalog(TW)[0]), {22, 178, 179, 180, 181, 182, 340, 341, 375, 376, 459})
         self.assertIsNone(adv.observe(player(54), TW, 5, trap(), NOW, rng=Random(31)))
         self.assertIsNone(adv.observe(player(130), TW, 5, trap(), NOW, rng=Random(31)))
         self.assertIsNone(adv.observe(player(), TW, 7, trap(), NOW, rng=Random(31)))

@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, life_skills, miwen, title
+from hjyy.services import consumables, dyeing, life_skills, miwen, p8_mingge, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import ITEM_SUBTYPES, OutfitError
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
@@ -90,6 +90,32 @@ async def apply_outfit(session, name, args):
                 await session.reply('rpc_stuff_operation_back', USE, BAD_ID, {})
                 return
             number = state[NORMAL_BAG][key]['No']
+            # TW stuff_func.use_stuff → StuffService:1125; subtype 45 grants
+            # stuff_items.face_id. CharacterService:183 reads the ID directly.
+            # Only the five audited guide faces are supported (server-only draft).
+            stuff = world.tw.get('stuff_items', number)
+            if (stuff.get('type') == 3 and stuff.get('subtype') == 45
+                    and stuff.get('face_id') and any(
+                        target.get('type') == 1 and target.get('face_character') == stuff['face_id']
+                        for target in world.tw.rows['character_yushe_data'].values())):
+                face = stuff['face_id']
+                if (state[NORMAL_BAG][key]['wrap_count'] != 1 or face in state['character']['faces']
+                        or face not in world.tw.rows['character_face']):
+                    await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {'No': number})
+                    return
+
+                def learn_face(draft):
+                    del draft[NORMAL_BAG][key]
+                    draft['character']['faces'][face] = dict(ID=face, passive_skill_id='')
+                    return b'character.face'
+
+                receipt = await world.change_locked(player, uuid4().hex, learn_face)
+                await world.flush_owner(player)
+                await session.reply('rpc_character_event', dict(
+                    event=p8_mingge.EVENT_OBTAIN_FACE, error_code=0, data=face))
+                await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
+                await session.app.db.delivered(receipt)
+                return
             if number in world.tw.rows['juexue_enhance_items']:
                 await use_ultimate_locked(world, player, state, key)
                 return

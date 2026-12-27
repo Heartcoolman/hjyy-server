@@ -22791,6 +22791,62 @@
         "sha256": "ead58e2b49ca5512906ba8a70aae7553113a519fdaf6783260ffd9ead06fe761",
         "file_sha256": "21f992f49c593b8a13e41c2ea4f87c313d44cc73f8e187ca7a99ab66b79bd3e8"
       }
+    },
+    "tw-typed-wave5c-mingge-bridge": {
+      "task_bottom_exp": {
+        "source_ref": "HD/bin_table/index216#50",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 2,
+        "bytes": 337,
+        "sha256": "2475072cd7542ff8010e7ffdfb8e5f7ef522d1a7e74670bac7cf34ecd7c2a963",
+        "file_sha256": "628353c1b9d98cb7f808dc4f8bc566bc43b1ad9900988082eb0dea22257903fa"
+      },
+      "character_yushe_data": {
+        "source_ref": "HD/bin_table/index97#80",
+        "key_type": "int",
+        "row_count": 139,
+        "col_count": 27,
+        "bytes": 71121,
+        "sha256": "1a33adbe50dcdeb3d40b367d109413c331bae6c391f5db77e7f1b443689b3390",
+        "file_sha256": "c694bddbaa09e3de6c2e513e4b33c884610c2c5e664c0485de7929584a1b6bd9"
+      },
+      "character_yushe_finish": {
+        "source_ref": "HD/bin_table/index182#150",
+        "key_type": "int",
+        "row_count": 139,
+        "col_count": 2,
+        "bytes": 12417,
+        "sha256": "40221078180027815e6dec0e5fda2da11e5a3a98609aecca51e39bb9d2d05b27",
+        "file_sha256": "c1a6a587c799dd0519384b22edf79284428fca1274fddce2e66c223ee7c03e91"
+      },
+      "character_yushe_str": {
+        "source_ref": "HD/bin_table/index30#168",
+        "key_type": "str",
+        "row_count": 139,
+        "col_count": 2,
+        "bytes": 13158,
+        "sha256": "fcd05dd79598791c8f6cbbf00568fb67d8fdf72510b2c109f9a20c4cf4e4cebd",
+        "file_sha256": "2e376bc1f91ced0d94bb6d64171bd446bac1ca12605435adc0960d7efaa209f5"
+      },
+      "character_face": {
+        "source_ref": "HD/bin_table/index41#98",
+        "key_type": "int",
+        "row_count": 151,
+        "col_count": 32,
+        "bytes": 94879,
+        "sha256": "910e45a4559389a01b8d6f53ac9e823e7a261cbd9e2a7c168c80fbcf2beb0a7b",
+        "file_sha256": "0126d9e7fa8b887e6c62038a125ea4421902d9fcc4115f6c8b308efa572f9fc5"
+      },
+      "character_face_resource": {
+        "source_ref": "HD/bin_table/index57#58",
+        "key_type": "int",
+        "row_count": 138,
+        "col_count": 6,
+        "bytes": 22544,
+        "sha256": "fcf7683d8d53bc479e3774986e6c3e11fcaa123d759884fa6b3fbf3a129a1a0c",
+        "file_sha256": "9e31340f7cc719d7dad539f12d10ecb86d8ba12aa0625abebddfcf5f97049ae2"
+      }
     }
   }
 }

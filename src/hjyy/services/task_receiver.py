@@ -82,3 +82,8 @@ def refresh(state, tw):
             # Keep required and held counts in the same revision as purchases
             # and material transfers to the next task.
             chapter._refresh_material_progress(state, tw, tid)
+        elif row.get('task_type') == 5 and row.get('seller_stuff_no'):
+            # TW task_checker:285–290 reads even zero-count seller entries.
+            from . import p9_jianghu_adventure
+            if p9_jianghu_adventure.goal_task(tw, item['No']):
+                chapter._refresh_material_progress(state, tw, tid)
