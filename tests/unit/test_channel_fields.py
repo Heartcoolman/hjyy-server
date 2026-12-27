@@ -38,6 +38,35 @@ class ChannelFields(fixture.Case):
         self.world.now = self.start + offset
         return battle_fields.create(self.world, self.caster, data, self.world.now)
 
+    async def test_replaced_attack_reports_the_opening_skill_once_for_all_three_hits(self):
+        await self.encounter()
+        player = self.caster
+        # The normal support cast turns on 3003, changing the next attack.
+        self.assertIsNone(await self.start_skill(324, player.actor))
+        self.world.now += 1.3
+        self.assertIsNone(self.state.end(player, [324, 0, 2], self.world.now))
+        self.assertIsNone(self.state.start_cd([324], self.world.now))
+        main, opener, _, second, _, third = self.tw.get('buffs', '3003_1')['skill_replace']
+        self.assertEqual(await self.start_skill(third, self.mob, 3), 'unavailable_skill')
+        model = self.tw.get('school_show', 3)['model_id_2'][0]
+        for tid, number in enumerate((opener, second, third), 3):
+            self.assertIsNone(await self.start_skill(number, self.mob, tid))
+            cast = self.state.cast
+            self.assertEqual((cast.main, cast.row['id']), (main, number))
+            self.assertEqual(self.state.pending_cd, main)
+            self.assertNotIn(main, self.state.deadlines)
+            clip = dungeon_cues.timeline(cast.row['skill_id'], model)
+            self.world.now += clip['min_duration']
+        end = self.world.now
+        self.assertEqual(self.state.start_cd([second], end), 'unmatched_cooldown')
+        self.assertEqual(self.state.end(player, [second, 0, 6], end), 'unmatched_skill_end')
+        self.assertIsNone(self.state.end(player, [opener, 0, 6], end))
+        self.assertIsNone(self.state.start_cd([opener], end))
+        self.assertIsNone(self.state.start_cd([opener], end + .1))
+        self.assertEqual(self.state.deadlines[main], end + self.tw.get('skill', f'{main}_1')['cd'])
+        self.assertNotIn(opener, self.state.deadlines)
+        self.assertEqual(await self.start_skill(opener, self.mob, 6), 'cooldown')
+
     async def test_self_heal_is_one_paid_cast_with_ten_authoritative_buff_hits(self):
         await self.encounter()
         player = self.caster

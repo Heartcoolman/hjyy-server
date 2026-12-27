@@ -53,7 +53,7 @@ def _rejected_cue(session, state, name, args, reason):
         if name == 'combat_skill_begin' and len(data) == 13 and type(data[8]) is int:
             details['requested_skill'] = data[8]
         if name == 'rpc_combat_skill_end' and len(data) == 3 and cast:
-            details.update(same_skill=data[0] in (cast.main, cast.row['id']),
+            details.update(same_skill=data[0] in (cast.main, cast.row['id'], state.started_skill),
                            same_sequence=data[2] == cast.tid + 1)
         if name in ('combat_hit', 'combat_magic_field'):
             slot = 5 if name == 'combat_hit' else 8
