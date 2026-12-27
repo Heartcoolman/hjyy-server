@@ -16,6 +16,7 @@ from hjyy.storage import emails as email_store
 from hjyy.sync.schema import View
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.services.item_routing import destination
+from tests.integration.dungeon_character import clear_box
 from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
 from tests.e2e.support import OfflineTest
 
@@ -411,6 +412,39 @@ class DungeonCoop(OfflineTest):
         # Restore config for teardown consistency.
         self.world.app.config = self.config
 
+    async def test_bonus_item_sorting_before_the_box_cannot_consume_the_batch(self):
+        # Deterministically replay the observed rewards[3013] + [53240]
+        # inventory. This checks bag transactions only, without an encounter.
+        tw = self.world.tw
+        peer, player = await self.new_peer(0, level=129)
+        parent = tw.get('rewards', tw.get('fuben_rewards', 2042)['one_time_bonus'])
+        group, = parent['extra_reward_list']
+        pool, = tw.get('rewards', group[0])['random_stuff_list']
+        extra, amount, _ = next(x for x in pool if x[0] == 395027)
+        box = clear_box(tw, 2042)
+        grant = dmod.as_reward_pairs({box: 1, extra: amount})
+        self.assertEqual([n for n, _ in grant], [extra, box])
+
+        def delivered(state):
+            mail.apply_reward(self.world, state, {'stuffs': grant})
+            return b'bonus_with_extra'
+
+        async with player.lock:
+            await self.world.change_locked(player, 'box-with-extra', delivered)
+            await self.world.flush_owner(player)
+        props = player.actor.properties
+        ids = [next(key for key, item in props.snapshot_root(destination(tw, n), View.STORE).items()
+                    if isinstance(item, dict) and item.get('No') == n) for n in (box, extra)]
+        before = self._count_item(player, extra)
+        await peer.call('rpc_use_multi_stuffs', ids, [1, 1])
+        self.assertEqual((await peer.wait_rpc('rpc_stuff_operation_back'))[:2], [1, 105097])
+        self.assertEqual(self._count_item(player, box), 1)
+        self.assertEqual(self._count_item(player, extra), before)
+        await peer.call('rpc_use_multi_stuffs', ids[:1], [1])
+        self.assertEqual((await peer.wait_rpc('rpc_stuff_operation_back'))[:2], [1, 0])
+        self.assertEqual(self._count_item(player, box), 0)
+        self.assertGreaterEqual(self._count_item(player, extra), before)
+
     async def test_open_all_formal_first_clear_boxes_over_single_and_batch_rpc(self):
         # Isolate the inventory side after delivery. This fixture uses the
         # original first-clear rows and neither enters nor advances a scene.
@@ -420,7 +454,13 @@ class DungeonCoop(OfflineTest):
             peer, player = await self.new_peer(start // 5, level=129)
             grants = [self.mgr._reward_payload(tw.get('fuben_rewards', scene)['one_time_bonus'], 129)
                       for scene in scenes[start:start + 5]]
-            boxes = [reward['stuffs'][0][0] for reward in grants]
+            # Rewards 3013/3033 can also give a lower-numbered item
+            # through pool 53240. It is not a box in either wire request.
+            boxes = [clear_box(tw, scene) for scene in scenes[start:start + 5]]
+            extras = set()
+            for no, reward in zip(boxes, grants, strict=True):
+                self.assertIn([no, 1], reward['stuffs'])
+                extras.update(k for k, _ in reward['stuffs'] if k != no)
 
             def delivered(state):
                 for reward in grants:
@@ -431,6 +471,7 @@ class DungeonCoop(OfflineTest):
                 await self.world.change_locked(player, f'first-boxes:{start}', delivered)
                 await self.world.flush_owner(player)
             props = player.actor.properties
+            reserved = {n: self._count_item(player, n) for n in extras}
             ids = [next(key for key, stack in props.snapshot_root(destination(tw, no), View.STORE).items()
                         if isinstance(stack, dict) and stack.get('No') == no) for no in boxes]
             before = props.snapshot_root('character', View.STORE)['character_values'].get(1, 0)
@@ -449,6 +490,9 @@ class DungeonCoop(OfflineTest):
                 minimum += sum(v for key, v in row.get('zhijie_zengjia_guding_xingge', ()) if key == 1)
             self.assertGreaterEqual(after - before, minimum)
             self.assertLessEqual(after - before, len(boxes))
+            for n, count in reserved.items():
+                self.assertGreater(count, 0)
+                self.assertGreaterEqual(self._count_item(player, n), count)
 
     async def test_solo_entry_all_three_dungeons_and_dynamic_clamp(self):
         levels_expect = {2040: (40, 70), 2041: (50, 75), 2050: (60, 90)}

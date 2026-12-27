@@ -13,6 +13,14 @@ BASIC, RENEW, HEAL, CLEANSE = 301, 310, 324, 325
 FOOD, POTION, MANA = (313058, 314062, 313055), 315006, 316004
 
 
+def clear_box(tw, scene):
+    """Only the fixed box, never an earlier-sorting random item in the same grant."""
+    reward = tw.get('fuben_rewards', scene)['one_time_bonus']
+    box, = [no for no, low, high in tw.get('rewards', reward)['fixed_stuff']
+            if low == high == 1 and tw.rows['stuff_items'].get(no, {}).get('item_box')]
+    return box
+
+
 def meridians(tw):
     """Walk the actual line graph and charge every step, including switch groups."""
     state = dict(base=dict(school=SCHOOL, gold=0))

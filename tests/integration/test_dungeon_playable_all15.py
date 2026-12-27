@@ -34,7 +34,7 @@ from scripts.dungeon_topology import inspect
 from tests.e2e.support import OfflineTest
 from tests.integration.dungeon_wire import GameTime, Phone, text
 from tests.integration.dungeon_character import (
-    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, prepare_character)
+    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, clear_box, prepare_character)
 from tests.simulator.client import CHARACTER
 
 
@@ -66,7 +66,9 @@ class ProtocolAudit:
         return True
 
 
-class Playable(OfflineTest):
+class DungeonPlayer(OfflineTest):
+    report_environment = 'HJYY_DUNGEON_REPORT'
+
     async def asyncSetUp(self):
         asyncio.get_running_loop().set_debug(False)
         self.config = replace(self.config, framework=True, catalog_items=True, spaceno=74,
@@ -109,7 +111,7 @@ class Playable(OfflineTest):
         handler = self.server.avatar_members.current.by_name['combat_hit'].handler
         self.enterContext(patch.dict(handler.__globals__, time=self.clock))
         self.run_speed = self.tw.get('move_speed', 1)['run']
-        Playable.reset_controls(self)
+        DungeonPlayer.reset_controls(self)
         self.danger = {}
         for field in self.tw.rows['magic_fields'].values():
             if (field.get('use_skill_num') and field.get('movement') == 1 and field.get('center') in (2, 5)
@@ -769,6 +771,9 @@ class Playable(OfflineTest):
             self.note('fighting', self.tid, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
                       'dodges', self.dodges, 'stacks', stacks, 'skill', sid, 'damage', before - mob.hp)
 
+    def choose_room(self, rooms):
+        return next(i for i, (state, ids) in rooms.items() if state == 1 and not ids)
+
     async def dialogue(self, params):
         p = self.peer
         who = next(e for e in p.entries.values() if e.kind in ('BattleNpc', 'Npc')
@@ -781,7 +786,7 @@ class Playable(OfflineTest):
             await p.call('space_wanfa_yesu_get_house_status')
             ok, rooms = await p.wait_rpc('rpc_space_wanfa_yesu_get_house_status_back')
             self.assertTrue(ok)
-            room = next(i for i, (state, ids) in rooms.items() if state == 1 and not ids)
+            room = self.choose_room(rooms)
             await p.call('space_wanfa_yesu_try_enter_house', room)
             ok, info = await p.wait_rpc('rpc_space_wanfa_yesu_enter_house_back')
             self.assertTrue(ok)
@@ -929,9 +934,7 @@ class Playable(OfflineTest):
     async def open_bonus(self):
         """Open the actual delivered box after returning to the original map."""
         p = self.peer
-        reward = self.tw.get('fuben_rewards', self.scene)['one_time_bonus']
-        number, = [no for no, low, high in self.tw.get('rewards', reward)['fixed_stuff']
-                   if low == high == 1 and self.tw.rows['stuff_items'].get(no, {}).get('item_box')]
+        number = clear_box(self.tw, self.scene)
         bag = destination(self.tw, number)
         def boxes():
             return [k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number]
@@ -1032,10 +1035,12 @@ class Playable(OfflineTest):
                             for r in self.tw.rows[f'spaces.s{scene}.event'].values()))
         first_health = {n: p.initial_hp[wire][0] for m, kind, _, n, wire in p.created
                         if m == scene and kind == 'Monster' and n in bosses}
+        defeated = sorted({n for m, kind, _, n, wire in p.created if m == scene and kind == 'Monster'
+                           and n in p.battles and wire in p.kills})
         record = dict(scene=scene, seconds=round(clear_time, 2), initial=self.initial,
                       creates=Counter(kind for _, kind, *_ in p.created), removals=len(p.gone),
                       quests=list(dict.fromkeys(p.stages)), kills=len(p.kills), bosses=bosses,
-                      boss_hp=first_health, attacks=self.tid, skills=self.skills_used,
+                      boss_hp=first_health, defeated=defeated, attacks=self.tid, skills=self.skills_used,
                       omitted_elements=events['damage_component_unavailable'],
                       hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
                       notices=p.receipts['rpc_skill_notify'], evades=self.dodges, steps=p.frame,
@@ -1049,7 +1054,7 @@ class Playable(OfflineTest):
                       rejected_moves=self.server.counters['rejected_moves'], jumps=events['jump_settled'],
                       jump_recoveries=events['jump_recovery'], npc_dialogs=events['npc_dialog'])
         self.note('verified', json.dumps(record, ensure_ascii=False))
-        if report := os.environ.get('HJYY_DUNGEON_REPORT'):
+        if report := os.environ.get(self.report_environment):
             with open(report, 'a', encoding='utf-8') as out:
                 print(json.dumps(record, ensure_ascii=False), file=out)
 
@@ -1111,6 +1116,10 @@ class Playable(OfflineTest):
             else:
                 await self.step(.5)
         self.note('clear', len(p.kills), p.stages, self.flights, self.buttons, self.opens)
+
+
+class Playable(DungeonPlayer):
+    """One full single-character route through every formal dungeon."""
 
 
 def _case(scene):
