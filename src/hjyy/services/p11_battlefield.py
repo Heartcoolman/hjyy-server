@@ -1506,7 +1506,8 @@ def resolve_hit(world, player, targets, cast, point, now):
         boss = monster and (room.key != MOBA or actor.body.point.template.get('base_type') == 'BOSS')
         hit = battle_math.calculate(world.tw, 'player', _attributes(world, room, source, wall),
                                     actor.body.attrs if monster else _attributes(world, room, dest, wall),
-                                    cast.row, growth, point, pvp=not monster, boss=boss)
+                                    cast.row, growth, point, pvp=not monster, boss=boss,
+                                    config=battle_math.battle_config(world))
         if dest is not None and (
                 hit.heal and (6 in dest.effects or battle_effects.has(dest.effects, 'fb_skill_heal'))
                 or not hit.heal and battle_hits._invincible(dest.effects)):

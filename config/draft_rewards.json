@@ -1,6 +1,13 @@
 {
   "policy": "SERVER_DRAFT_POLICY",
   "note": "私服草稿，不是台服实表或官方公式。只补归档确实查无的规则，改完重启生效。",
+  "elemental_damage": {
+    "policy": "SERVER_DRAFT_POLICY",
+    "note": "私服草稿估算，非台服实表 school_c_pro_atk；--pure 纯净模式强制关闭；若未来接入实表，实表始终优先。",
+    "enabled": true,
+    "primary_coefficient": 1.0,
+    "secondary_coefficient": 0.5
+  },
   "monster_kill": {
     "enabled": true,
     "exp_per_level": 10,
