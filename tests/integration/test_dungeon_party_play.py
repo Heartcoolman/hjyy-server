@@ -232,11 +232,8 @@ class PartyPlay(OfflineTest):
         self.check_rewards(bosses)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
         self.assertEqual(self.server.counters['position_corrections'], 0)
-        bad = {'rejected_move', 'position_correction', 'observer_sync_rejected', 'action_rejected',
-               'jump_recovery', 'combat_cue_rejected', 'avatar_died', 'npc_dialog_rejected', 'boss_hit_failed'}
-        with (self.root / 'logs/protocol.jsonl').open() as stream:
-            self.assertFalse([(r['event'], r.get('reason')) for line in stream
-                              if (r := json.loads(line)).get('event') in bad])
+        self.assertFalse(self.audit.rejections)
+        self.assertEqual(self.audit.events['skill_begin'], sum(role.tid // 2 for role in self.party))
 
     async def test_2050_two_players_separate_rooms_and_shared_clear(self):
         self.leader = self.controller(self.peer)

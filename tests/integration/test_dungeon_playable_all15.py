@@ -40,6 +40,31 @@ from tests.simulator.client import CHARACTER
 SCENES = (2040, 2041, 2042, 2050, 2060, 2070, 2081, 2082, 2084, 2085, 2090, 2091, 2092, 2126, 2127)
 
 
+class ProtocolAudit:
+    """Read all journal records before rotation, retaining only aggregate counts.
+
+    A long raid exceeds the journal's 4 MiB limit many times. Always let
+    the real handler write the record and leave its retention policy intact.
+    These counters are only read at the end, never used to drive the phone.
+    """
+    def __init__(self):
+        self.events = Counter()
+        self.relocations = Counter()
+        self.rejections = Counter()
+
+    def filter(self, record):
+        row = json.loads(record.getMessage())
+        event = row.get('event', '')
+        self.events[event] += 1
+        if event in ('rejected_move', 'position_correction', 'observer_sync_rejected',
+                     'action_rejected', 'jump_recovery', 'combat_cue_rejected', 'avatar_died',
+                     'npc_dialog_rejected', 'boss_hit_failed'):
+            self.rejections[event, row.get('reason')] += 1
+        if event == 'local_relocation':
+            self.relocations[row['source']] += 1
+        return True
+
+
 class Playable(OfflineTest):
     async def asyncSetUp(self):
         asyncio.get_running_loop().set_debug(False)
@@ -47,6 +72,10 @@ class Playable(OfflineTest):
                               travel_checks=True, share_avatars=True, tick_seconds=.04,
                               id_format='base64', level_cap=None)
         await self.start()
+        self.audit = ProtocolAudit()
+        protocol = self.server.logs.handlers['protocol']
+        protocol.addFilter(self.audit)
+        self.addCleanup(protocol.removeFilter, self.audit)
         self.world = self.server.world
         self.tw = self.world.tw
         client = await self.client().__aenter__()
@@ -853,21 +882,9 @@ class Playable(OfflineTest):
         self.assertEqual(p.receipts['rpc_instance_get_email_reward'], 1)
         self.check_ledger(bosses)
         bonus = await self.open_bonus()
-        bad = Counter()
-        relocations = Counter()
-        events = Counter()
-        with (self.root / 'logs/protocol.jsonl').open() as stream:
-            for line in stream:
-                row = json.loads(line)
-                event = row.get('event', '')
-                events[event] += 1
-                if event in ('rejected_move', 'position_correction', 'observer_sync_rejected',
-                             'action_rejected', 'jump_recovery', 'combat_cue_rejected', 'avatar_died',
-                             'npc_dialog_rejected', 'boss_hit_failed'):
-                    bad[event, row.get('reason')] += 1
-                if event == 'local_relocation':
-                    relocations[row['source']] += 1
-        self.assertFalse(bad)
+        self.assertFalse(self.audit.rejections)
+        events, relocations = self.audit.events, self.audit.relocations
+        self.assertEqual(events['skill_begin'], self.tid // 2)
         self.assertGreaterEqual(events['jump_settled'], 1)
         if child:
             self.assertEqual(events['npc_dialog'], 4)
@@ -884,7 +901,9 @@ class Playable(OfflineTest):
                       qfly=self.flights, fires=self.opens, chests=self.chests, room=child,
                       over=end, exit=p.raw.map_no, clears=1, bonus=bonus,
                       claimed=p.receipts['rpc_email_receive_email_reward_back'],
-                      corrections=self.server.counters['position_corrections'], deaths=p.deaths)
+                      corrections=self.server.counters['position_corrections'], deaths=p.deaths,
+                      rejected_moves=self.server.counters['rejected_moves'], jumps=events['jump_settled'],
+                      jump_recoveries=events['jump_recovery'], npc_dialogs=events['npc_dialog'])
         self.note('verified', json.dumps(record, ensure_ascii=False))
         if report := os.environ.get('HJYY_DUNGEON_REPORT'):
             with open(report, 'a', encoding='utf-8') as out:
