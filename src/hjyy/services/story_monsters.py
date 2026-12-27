@@ -8,7 +8,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.schema import View
 from .battle_math import _MONSTER_ATTRS, monster_attrs
-from . import cycled_tasks, tasks as late
+from . import b3_collect_look, cycled_tasks, p8_renwuzhi, tasks as late
 from .formula import evaluate, graphs
 from .chapter import DOING, FINISHED, TASKS, instances
 from .monsters import MonsterPoint, Stationary, _attack
@@ -80,6 +80,8 @@ def _eligible(tw, actor, number, row, tid):
                 and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))
     if pu is not None and pu != scene:
         return False
+    if row.get('task_type') == 5:
+        return p8_renwuzhi.active_task(tw, actor, number)
     if row.get('task_type') == 2:
         # Includes intermediate role steps omitted from chapter_task_order.
         return late.active_extra(tw, actor.properties, row, tid)
@@ -276,7 +278,10 @@ def reconcile(world, player, *, now=None):
         if scene == 74 and row['no'] == 50607 and no == 81022:
             mob.body.story_ally = _banquet_ally(world, row, duration)
         current[key] = mob
+    training = b3_collect_look.training_monster(world, player, now)
     for key in current.keys() - desired.keys():
+        if key == training:
+            continue
         # Let the killing blow's Die packet reach the victim before despawn.
         if current[key].body.died is None:
             del current[key]

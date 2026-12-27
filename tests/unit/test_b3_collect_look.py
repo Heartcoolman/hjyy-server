@@ -78,7 +78,7 @@ class CollectionLook(unittest.TestCase):
             self.call(action, 1)
         self.assertNotIn('collection_progress', SCHEMA.project(self.state, View.OBSERVER))
 
-    def test_comment_share_disguise_only_with_owned_card_in_instance(self):
+    def test_comment_share_and_card_alone_cannot_start_training(self):
         self.call('rpc_renwuzhi_card_interact_operation', {'type': 2})
         self.assertEqual(self.state[svc.LOCAL]['interactions'], {2: 1})
         with self.assertRaises(svc.Refused):
@@ -90,11 +90,11 @@ class CollectionLook(unittest.TestCase):
         with self.assertRaises(svc.Refused):
             self.call(start, body=body)
         self.state['renwuzhi_cards'] = {'AAAAAAAAAAAAAAAA': {'No': 10014}}
-        self.assertEqual(self.call(start, body=body)['choices'], [1])
-        self.call('rpc_renwuzhi_start_makeup', 0, True, body=body)
         with self.assertRaises(svc.Refused):
-            self.call('rpc_renwuzhi_start_makeup', 1, False, body=body)
-        self.assertEqual(self.state[svc.LOCAL]['disguise_buff'], self.tw.get('renwuzhi_fuben_data', 1)['buff_id'])
+            self.call(start, body=body)
+        with self.assertRaises(svc.Refused):
+            self.call('rpc_renwuzhi_start_makeup', 0, True, body=body)
+        self.assertNotIn('disguise_buff', self.state[svc.LOCAL])
         self.assertNotIn(svc.LOCAL, SCHEMA.project(self.state, View.OWNER))
 
     def test_discovery_needs_correct_map_clues_and_single_reward(self):

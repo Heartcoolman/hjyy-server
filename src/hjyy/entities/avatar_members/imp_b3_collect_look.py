@@ -244,7 +244,14 @@ async def handle(session, name, args):
                                if m.actor.entity.kind == 'Statue' and m.actor.entity.wire_id == raw), None)
                 data = statue.properties.snapshot(View.OBSERVER) if statue else {}
                 return await session.reply('face_info_load_statue_back', raw, data.get('face_data', {}))
-            if name in _RANK or name == _TAOLI:
+            if name in ('rpc_renwuzhi_fuben_start', 'rpc_renwuzhi_start_makeup'):
+                world, now = session.app.world, int(time.time())
+                if name == 'rpc_renwuzhi_fuben_start':
+                    receipt, result = await svc.start_training(world, player, now)
+                else:
+                    receipt, result = await svc.makeup_training(world, player, args, now)
+                receipts.append(receipt)
+            elif name in _RANK or name == _TAOLI:
                 result = await _ranking(session, player, name, args)
             elif name in ('tianjige_get_compare_info', 'tianjige_get_ratio_info'):
                 result = _compare(session.app.world, player)

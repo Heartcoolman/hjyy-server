@@ -6,14 +6,18 @@ rules below are from the same read-only HD/bin_table archive, not new
 supplements. SERVER_DRAFT_POLICY: cap opaque inputs, isolate shares per server,
 require a server-confirmed item, location or entitlement before giving credit.
 """
+from dataclasses import replace
 from datetime import datetime
 import math
 import secrets
 import sqlite3
+import time
 from uuid import uuid4
 
 from generated.common_pb2 import PropItem
 from hjyy.protocol.area_props import assignments
+from hjyy.protocol.entity_id import new_id
+from hjyy.sync.schema import View
 from hjyy.protocol.prop_codec import decode, encode
 from hjyy.sync.b3_collect_look import LOCAL
 from hjyy.sync.live import FieldError
@@ -537,36 +541,198 @@ def persona(state, tw, name, args, scene, now):
         counts = local.setdefault('interactions', {})
         counts[kind] = counts.get(kind, 0) + 1
         return {}
-    # SERVER_DRAFT_POLICY: offer the disguise stage in an already authorized
-    # 星阵历练 instance only. Never start travel or claim a win from a callback.
+    # renwuzhi_task_service:245–278, persona_makeup:104/112. play_index[292]
+    # confirms a Monday 05:00 reset, five admissions and two rewarded wins.
+    # SERVER_DRAFT_POLICY: an interrupted run retains its scene, random spawn
+    # and original timeout. The next start request resumes it without a fee.
     cfg = tw.get('renwuzhi_consts', 1)
-    require(scene in cfg['space_list'])
+    stories = state.get('renwuzhi_task', {}).get('stories', {})
+    available = {tw.rows['renwuzhi_card'].get(card['No'], {}).get('story_id')
+                 for card in state.get('renwuzhi_cards', {}).values()
+                 if type(card) is dict and positive(card.get('No'))}
+    choices = sorted(sid for sid in available if sid in tw.rows['renwuzhi_fuben_data']
+                     and set(stories.get(sid, {}).get('finish_task', ())).intersection(
+                         tw.get('renwuzhi_task_story', sid)['unlock_task']))
+    require(choices, 102356)
     if name == 'rpc_renwuzhi_fuben_start':
-        choices = set()
-        for card in state.get('renwuzhi_cards', {}).values():
-            if type(card) is not dict or not positive(card.get('No')):
-                continue
-            spec = row(tw, 'renwuzhi_card', card['No'])
-            if spec.get('story_id') in tw.rows['renwuzhi_fuben_data']:
-                choices.add(spec['story_id'])
-        require(choices and not local.get('disguise_choices'))
-        local.update(disguise_choices=sorted(choices), disguise_space=scene, disguise_ts=now)
-        return {'choices': sorted(choices)}
+        from .p8_renwuzhi import _period_start
+        require(scene and scene not in cfg['space_list'] and not tw.get('scene_info', scene).get('is_persona'))
+        fuben = state.setdefault('renwuzhi_fuben', {})
+        last = fuben.get('last_fuben_refresh_ts', 0)
+        if _period_start(tw, now, cfg['renovate_time']) > _period_start(tw, last, cfg['renovate_time']):
+            fuben.update(fuben_enter_times=0, fuben_finish_times=0, last_fuben_refresh_ts=now)
+            _clear_training(local)
+        if _live_training(local, tw, now) and not local.get('training_done'):
+            # Re-enter a disconnected run without spending a second admission.
+            if local.get('disguise'):
+                require(local['disguise'] in choices)
+                choices = [local['disguise']]
+            local['disguise_choices'] = choices
+        else:
+            require(fuben.get('fuben_enter_times', 0) < cfg['admit_num'])
+            space = secrets.choice(cfg['space_list'])
+            require(state['base']['level'] >= tw.get('scene_info', space)['level_min'])
+            serial = secrets.choice(_encounter(tw, space))
+            _clear_training(local)
+            local.update(training_id=new_id().hex(), training_serial=serial,
+                         disguise_choices=choices, disguise_space=space, disguise_ts=now)
+            fuben['fuben_enter_times'] = fuben.get('fuben_enter_times', 0) + 1
+        return {'choices': choices, 'space': local['disguise_space']}
+    require(_live_training(local, tw, now) and not local.get('training_done')
+            and scene == local.get('disguise_space') and local.get('disguise_choices'))
     choice, randomize = args
-    choices = local.get('disguise_choices')
-    require(choices and local['disguise_space'] == scene and type(choice) is int)
+    require(type(choice) is int)
     if flag(randomize):
         require(choice == 0)
-        choice = secrets.choice(choices)
-    require(choice in choices)
-    require(any(type(item) is dict and positive(item.get('No'))
-                and tw.get('renwuzhi_card', item['No']).get('story_id') == choice
-                for item in state.get('renwuzhi_cards', {}).values()))
+        choice = secrets.choice(local['disguise_choices'])
+    require(choice in choices and choice in local['disguise_choices'])
     npc = tw.get('renwuzhi_fuben_data', choice)
     local.update(disguise=choice, disguise_buff=npc['buff_id'], disguise_choices=[])
-    fuben = state.setdefault('renwuzhi_fuben', {})
-    fuben['fuben_enter_times'] = fuben.get('fuben_enter_times', 0) + 1
     return {'npc_id': choice}
+
+
+def _encounter(tw, space):
+    # TW spaces.s902*.event: 24 releases one random serial, 307 starts
+    # makeup, 23 verifies a kill of that group, then 36 clears the room.
+    events = tw.rows.get(f'spaces.s{space}.event', {})
+    points = tw.rows.get(f'spaces.s{space}.monster', {})
+    spawn, goal = events.get(3, {}), events.get(5, {})
+    serials = spawn.get('monster_id_released')
+    require(spawn.get('No') == 24 and spawn.get('monster_random_release_count') == 1
+            and events.get(4, {}).get('No') == 307 and goal.get('No') == 23
+            and goal.get('number_killed') == 1 and goal.get('monsters_id_detected') == serials
+            and events.get(6, {}).get('No') == 36 and serials and all(k in points for k in serials))
+    return serials
+
+
+def _live_training(local, tw, now):
+    scene = local.get('disguise_space')
+    return (local.get('training_id') and scene in tw.get('renwuzhi_consts', 1)['space_list']
+            and 0 <= now - local['disguise_ts'] < tw.get('scene_info', scene)['duration'])
+
+
+def _clear_training(local):
+    for key in tuple(local):
+        if key.startswith(('disguise', 'training_')):
+            del local[key]
+
+
+async def start_training(world, player, now):
+    from . import visits
+    body = player.actor.body
+    require(not player.combat.dead and not player.combat.in_battle and player.travel
+            and not world.visits.is_dungeon(body.spaceno) and not visits.occupied(world, player))
+    result = {}
+
+    def start(state):
+        local = state[LOCAL]
+        result.update(persona(state, world.tw, 'rpc_renwuzhi_fuben_start', (), body.spaceno, now))
+        scene = result['space']
+        require(scene not in player.session.missing_maps)
+        _encounter(world.tw, scene)
+        info = world.tw.get('scene_info', scene)
+        world.visits.limits_for(scene).destination(info['entrance'], info['orientation'])
+        local.update(training_origin=body.spaceno,
+                     training_pose=[float(v) for v in (*body.position, body.yaw)])
+
+    receipt = await trade.change(world, player, start)
+    scene = result['space']
+    info = world.tw.get('scene_info', scene)
+    await world.visits.story_transfer(player, scene, info['entrance'], info['orientation'],
+                                      'persona_training', space_id=world.app.codec.wire(new_id()))
+    return receipt, result
+
+
+async def makeup_training(world, player, args, now):
+    from . import battle_effects, story_monsters
+    tw = world.tw
+    scene = player.actor.body.spaceno
+    local = player.actor.properties.snapshot_root(LOCAL, View.STORE)
+    require(not player.combat.dead and local.get('disguise_choices')
+            and scene == local.get('disguise_space'))
+    choice, randomize = args
+    if flag(randomize):
+        require(type(choice) is int and choice == 0)
+        choice = secrets.choice(local['disguise_choices'])
+    require(positive(choice) and choice in local['disguise_choices'])
+    buff = tw.get('renwuzhi_fuben_data', choice)['buff_id']
+    effects = player.combat.effects.copy()
+    battle_effects.apply(effects, tw, buff, time.time(), scene)
+    require(buff in effects and effects[buff].row.get('change_model_with_skill'))
+
+    def apply_choice(state):
+        persona(state, tw, 'rpc_renwuzhi_start_makeup', (choice, False), scene, now)
+
+    receipt = await player.combat.commit(world, player, effects=effects, edit=apply_choice)
+    story_monsters.reconcile(world, player)
+    return receipt, {'npc_id': choice}
+
+
+def training_monster(world, player, now):
+    """One private spawn per live run, sharing the existing combat/kill checks."""
+    scene, tw = player.actor.body.spaceno, world.tw
+    if scene not in tw.rows.get('renwuzhi_consts', {}).get(1, {}).get('space_list', ()):
+        return None
+    from .monsters import MonsterPoint
+    local = player.actor.properties.snapshot_root(LOCAL, View.STORE)
+    if (not _live_training(local, tw, now) or scene != local.get('disguise_space')
+            or local.get('training_done') or local.get('disguise_choices')
+            or local.get('disguise_buff') not in player.combat.effects):
+        return None
+    serial = local['training_serial']
+    spawn = tw.rows.get(f'spaces.s{scene}.monster', {}).get(serial)
+    if not spawn:
+        return None
+    key = (local['training_id'], spawn['monster_no'])
+    if key not in player.view.private_monsters:
+        point = MonsterPoint.load(tw, scene, serial)
+        mob = replace(point, task_id=key[0]).create(world.app, owner_id=player.actor.entity.wire_id)
+        mob.body.expires = local['disguise_ts'] + tw.get('scene_info', scene)['duration']
+        player.view.private_monsters[key] = mob
+    return key
+
+
+def training_kill(state, tw, number, task_id, scene):
+    """Only reached via battle_hits.award after can_credit checks the actual spawn."""
+    local = state.get(LOCAL, {})
+    if (not task_id or task_id != local.get('training_id') or local.get('training_done')
+            or scene != local.get('disguise_space') or not local.get('disguise')
+            or local.get('disguise_choices') or not _live_training(local, tw, time.time())):
+        return False
+    serial = local['training_serial']
+    if (serial not in _encounter(tw, scene)
+            or tw.get(f'spaces.s{scene}.monster', serial)['monster_no'] != number):
+        return False
+    from .p8_renwuzhi import grant_persona_reward
+    from .task_items import NormalItems
+    fuben = state['renwuzhi_fuben']
+    cfg = tw.get('renwuzhi_consts', 1)
+    if fuben.get('fuben_finish_times', 0) < cfg['renovate_num']:
+        try:
+            for reward in tw.get('renwuzhi_fuben_data', local['disguise'])['reward_list']:
+                grant_persona_reward(state, tw, NormalItems.load(tw), reward, secrets.SystemRandom(), [])
+        except FieldError as exc:
+            # Roll back the killing blow together with the award. imp_combat
+            # catches TableError, so the owner can free space and try again.
+            raise TableError('renwuzhi_fuben_data', local['disguise'], reason=exc.reason) from exc
+        fuben['fuben_finish_times'] = fuben.get('fuben_finish_times', 0) + 1
+    local['training_done'] = True
+    return True
+
+
+async def exit_training(world, player):
+    local = player.actor.properties.snapshot_root(LOCAL, View.STORE)
+    if not local.get('training_id') or local.get('disguise_space') != player.actor.body.spaceno:
+        return False
+    dest = local['training_origin']
+    x, y, z, yaw = local['training_pose']
+    effects = player.combat.effects.copy()
+    effects.pop(local.get('disguise_buff'), None)
+    receipt = await player.combat.commit(world, player, effects=effects, battle=False, target=b'',
+                                         edit=lambda state: _clear_training(state[LOCAL]))
+    await trade.deliver(player.session, player, [receipt], [])
+    await world.visits.story_transfer(player, dest, (x, y, z), yaw, 'persona_training_exit')
+    return True
 
 
 def expression(state, tw, name, args, now):

@@ -64,7 +64,7 @@ SIGNATURE_BACK = 'rpc_persona_poker_signature_back'
 FANLI_EMPTY_ARGS = (7, 1, -1)
 
 _ZIWEI_ROOTS = (ZIWEI_ROOT, NORMAL_BAG, 'base')
-_DRAW_ROOTS = (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG)
+_DRAW_ROOTS = (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG, 'base')
 
 
 def _arg(args, index, default=None):
@@ -131,9 +131,13 @@ def _receive_fanli(args, state, ctx, rng):
 
 
 def _receive_monthly(args, state, ctx, rng):
-    return rw.receive_monthly_baodi_reward(state, ctx['tw'], ctx['items'],
-                                           _arg(args, 0), _arg(args, 1),
-                                           _arg(args, 2), ctx['now'], rng)
+    # persona_base_card_float:323, persona_base_card_main:251,293 send a
+    # third positional dictionary, empty for fixed and random prizes.
+    options = _arg(args, 2)
+    if type(options) is not dict or options.keys() - {'selected_stuff'}:
+        return rw._err(rw.EVENT_RECEIVE_MONTHLY_BAODI_REWARD, rw.ERR_INVALID_PARA), []
+    return rw.receive_monthly_baodi_reward(state, ctx['tw'], ctx['items'], _arg(args, 0),
+                                           _arg(args, 1), options.get('selected_stuff'), ctx['now'], rng)
 
 
 def _receive_extra(args, state, ctx, rng):
@@ -192,7 +196,7 @@ def _card_plan_switch(args, state, ctx, rng):
 
 
 def _task_start(args, state, ctx, rng):
-    return rw.task_start(state, ctx['tw'], _arg(args, 0)), []
+    return rw.task_start(state, ctx['tw'], _arg(args, 0), ctx['now']), []
 
 
 def _task_continue(args, state, ctx, rng):
@@ -306,12 +310,12 @@ _SPECS = {
                                          'card', 3, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_card_plan_switch': _Spec(_card_plan_switch, (CARDS_ROOT,),
                                            'card', 1, lambda name: rw.ERR_UNKNOWN),
-    'renwuzhi_task_start': _Spec(_task_start, (TASK_ROOT,), 'task_start', 1,
+    'renwuzhi_task_start': _Spec(_task_start, (TASK_ROOT, 'base'), 'task_start', 1,
                                  lambda name: (rw.ERR_UNKNOWN, {})),
-    'renwuzhi_task_continue': _Spec(_task_continue, (TASK_ROOT,), 'task_continue', 2,
+    'renwuzhi_task_continue': _Spec(_task_continue, (TASK_ROOT, 'base', 'tasks_data'), 'task_continue', 2,
                                     lambda name: (rw.ERR_UNKNOWN, {})),
     'renwuzhi_task_get_stage_reward': _Spec(_task_stage_reward,
-                                            (TASK_ROOT, NORMAL_BAG), 'task_stage',
+                                            (TASK_ROOT, 'base', CARDS_ROOT, NORMAL_BAG), 'task_stage',
                                             2, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_poker_exchange_token':
         _Spec(_poker_exchange, (POKER_ROOT, 'base'), 'poker_exchange', 0,
@@ -382,6 +386,21 @@ async def request(session, name, args):
         if getattr(world, 'normal_items', None) is None:
             _gap(world, session, name, 'normal_items_missing')
             return
+        if spec.reply == 'task_continue':
+            from hjyy.services import visits
+            if (player.combat.dead or not player.travel or visits.occupied(world, player)
+                    or world.visits.is_dungeon(player.actor.body.spaceno)
+                    or player.actor.body.spaceno in world.tw.get('renwuzhi_consts', 1)['space_list']):
+                await _send_replies(session, spec, name, (rw.ERR_TASK_NO_CONTINUE, {}), [])
+                return
+        now = int(time.time())
+        if spec.reply == 'draw':
+            try:
+                await rw.expire_month_locked(world, player, now)
+            except ValueError:
+                _gap(world, session, name, 'monthly_rollover_failed')
+                await _send_replies(session, spec, name, *_fallback(spec, name))
+                return
         roots = set(spec.roots)
         if NORMAL_BAG in roots:
             roots.update(children.keys() & set(GRANT_BAGS))
@@ -390,7 +409,6 @@ async def request(session, name, args):
                   for root in roots}
         trial = {root: copy.deepcopy(value) for root, value in before.items()
                  if value is not None}
-        now = int(time.time())
         if rule := _OPENINGS.get(name):
             base = trial.get('base', {})
             cap = level_cap.realm_cap(world.tw, getattr(world.app, 'config', None), now)
@@ -411,6 +429,8 @@ async def request(session, name, args):
         if not changed:
             async with movement_delivery(session):
                 await _send_replies(session, spec, name, preview[0], preview[1])
+            if spec.reply == 'task_continue' and preview[0][0] == rw.ERR_OK:
+                await rw.enter_story(world, player, preview[0][1]['fetch_task'])
             return
         captured = {}
 
@@ -420,8 +440,14 @@ async def request(session, name, args):
             return name.encode('ascii')
 
         try:
-            receipt = await world.change_locked(
-                player, f'p8b:{name}:{uuid4().hex}', mutate)
+            # The shop has no business nonce. Retries of one transport frame
+            # share a SQLite receipt, separate button clicks are separate orders.
+            token = uuid4().hex
+            if name in ('rpc_renwuzhi_draw_buy_stuff', 'rpc_renwuzhi_draw_exchange_stuff'):
+                sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
+                if sid and frame:
+                    token = f'{sid}.{frame}'
+            receipt = await world.change_locked(player, f'p8b:{name}:{token}', mutate)
         except ValueError:
             _gap(world, session, name, 'grant_failed')
             fallback = _fallback(spec, name)
@@ -433,6 +459,13 @@ async def request(session, name, args):
         async with movement_delivery(session):
             await world.flush_owner(player)
             await _send_replies(session, spec, name, result[0], result[1])
+        if spec.reply == 'task_continue' and result[0][0] == rw.ERR_OK:
+            from hjyy.services import chapter
+            number = result[0][1]['fetch_task']
+            tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
+            tid = next(key for key, entry in chapter.instances(tasks) if entry['No'] == number)
+            await chapter._announce(player, world.tw, tid, number, chapter.INSERT)
+            await rw.enter_story(world, player, number)
 
 
 ROUTES = {

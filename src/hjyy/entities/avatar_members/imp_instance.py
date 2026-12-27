@@ -11,7 +11,7 @@ Client evidence:
   saved quest by scene, :383 chooses the team's normal reward mode.
 - apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
-from hjyy.services import coach, p11_treasure_guild_war as wars, visits
+from hjyy.services import coach, p8_renwuzhi, p11_treasure_guild_war as wars, visits
 
 from .registry import Method
 
@@ -26,6 +26,8 @@ async def handle(session, name, args):
     if manager is None:
         return
     world = session.app.world
+    if await p8_renwuzhi.travel(session, name, args):
+        return
     if hasattr(world, 'p11_team') and await world.p11_team.dummy.intercept(session, name, args):
         return
     if hasattr(world, 'p11_pve') and await world.p11_pve.intercept(session, name, args):
