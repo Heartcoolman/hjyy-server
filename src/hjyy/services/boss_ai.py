@@ -106,6 +106,7 @@ class BossField:
     target: bytes = b''
     follow: str = ''         # '', 'caster' or 'target'
     index: int = 0
+    seq_id: int = 0
 
 
 @dataclass(slots=True)
@@ -117,6 +118,7 @@ class BossState:
     basic_idx: int = 0
     queued: list = field(default_factory=list)
     active_fields: list = field(default_factory=list)
+    field_sequence: int = 0
     pending_hits: list = field(default_factory=list)
     animation: BossAnimation | None = None
     variants: dict = field(default_factory=dict)
@@ -282,8 +284,10 @@ def _add_field(tw, state, skill_id, row, start, mob, target=b'', center=None):
         center = center or _offset_center(row, body.position, body.yaw)
         if row.get('movement') == 4:
             follow = 'caster'
+    state.field_sequence += 1
     state.active_fields.append(BossField(
-        skill_id, row, start, timers, lifetime, center, body.yaw, target, follow))
+        skill_id, row, start, timers, lifetime, center, body.yaw, target, follow,
+        seq_id=state.field_sequence))
     if row.get('cs_start_time') == -1.0:
         # Draft: the flight leaves its ground fire at the far end of its box.
         x, y, z = center
@@ -598,7 +602,9 @@ def _advance_fields(world, inst, mob, now):
                            damage_pct=damage, buffs=row.get('buffs') or ())
                 state.pending_hits.append(PendingBossHit(
                     now, zone.skill_id, cue, _area(row), zone.center, yaw, zone.target))
-        if elapsed >= zone.lifetime or zone.index == len(zone.timers):
+        # The damage schedule can finish before the client effect. Keep
+        # the original actor alive until the field's own expiry.
+        if elapsed >= zone.lifetime:
             state.active_fields.remove(zone)
 
 
