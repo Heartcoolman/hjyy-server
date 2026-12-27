@@ -3,7 +3,7 @@
 Client contract:
 - hexm/client/service/money/money_exchange_service.py:32 exchange(to_type, from_type, from_num)
   sends C2S rpc_money_exchange(to_type, from_type, from_num) (rpc_catalog index 636843728).
-  Note: rpc_exchange_silver_to is referenced at line 39 but absent from rpc_catalog_full.json.
+  Line 39 sends cash/bank priority to rpc_exchange_silver_to (p12_growth_trade_gaps.silver_to).
 - hexm/client/net/entities/avatar_members/imp_money.py:28 receives
   rpc_money_exchange_back(err: Int, data: Dict) (index 1367267675).
 - hexm/common/consts/money_consts.py: TYPE_DIAMOND=0, TYPE_SILVER=2, TYPE_GOLD=3,
@@ -11,12 +11,21 @@ Client contract:
   get_lack_err maps 0->21, 2->23, 3->22, others->112056.
 - hexm/common/errcode.py: ERR_MONEY_EXCHANGE_CANNOT=32001, ERR_INVALID_PARA=3.
 - HD/bin_table/index8#82 money_exchange_rate (key_type=int, key=to_type, 6 rows).
+- money_consts.MONEY_NAME/MONEY2ATTR_NAME, imp_money.get_money_by_type:13,
+  player_base.get_money_by_type:719 and util.get_money_by_type:269 agree:
+  101 is 赤金, base.com_token (owner, default 0), never auto_diamond_to_com_token.
+  money_exchange_rate[101] and [2000] both quote 1:1 from type 0.
+- mall_page_new._show_coupon_cnt:1259 uses misc.get_money_by_type:332.
+  money_consts.is_festival_coin:146 covers 2000, read from festival_coins[2000].
+  PlayerBase.total_diamond:414 sums diamond and free_diamond for type 0.
 
 SERVER_DRAFT_POLICY:
 - Only wallets backed by base properties are exchangeable here: 0 (free_diamond then diamond,
   matching mall.py / potential.py / zongmen.py), 2 (silver), 3 (gold), 2000 (free_diamond).
-- Currencies without a base wallet (1, 101, 2001) or silver bank (21, routed by client to
-  unlisted rpc_exchange_silver_to) are refused with ERR_MONEY_EXCHANGE_CANNOT without mutation.
+- 101 cannot be persisted by the current base schema. 1/2001 and bank withdrawals
+  are outside this generic route. Do not charge for unsupported conversions.
+- The existing mall/mail/auction ledger still aliases 2000 to free_diamond. Until
+  those readers migrate together, never spend that same destination as a source.
 """
 from copy import deepcopy
 from fractions import Fraction
@@ -25,6 +34,7 @@ OK, INVALID = 0, 3
 ERR_MONEY_EXCHANGE_CANNOT = 32001
 ERR_LACK_YUANBAO, ERR_LACK_GOLD, ERR_LACK_SILVER, ERR_LACK_MONEY = 21, 22, 23, 112056
 TYPE_DIAMOND, TYPE_SILVER, TYPE_GOLD, TYPE_BIND_DIAMOND = 0, 2, 3, 2000
+TYPE_TOKEN_COMMON = 101
 WALLETS = {TYPE_SILVER: 'silver', TYPE_GOLD: 'gold', TYPE_BIND_DIAMOND: 'free_diamond'}
 DEST_WALLETS = {TYPE_DIAMOND: 'diamond', **WALLETS}
 LACK = {TYPE_DIAMOND: ERR_LACK_YUANBAO, TYPE_SILVER: ERR_LACK_SILVER,
@@ -78,7 +88,8 @@ def exchange(state, tw, to_type, from_type, from_num, *, gaps=None):
         gaps.append('invalid_argument')
         return INVALID, {}
     if from_type not in LACK or to_type not in DEST_WALLETS:
-        gaps.append(f'unsupported_pair_{from_type}_{to_type}')
+        gaps.append('missing_base_com_token' if to_type == TYPE_TOKEN_COMMON else
+                    f'unsupported_pair_{from_type}_{to_type}')
         return ERR_MONEY_EXCHANGE_CANNOT, {}
     if 'money_exchange_rate' not in getattr(tw, 'rows', {}):
         gaps.append('missing_money_exchange_rate')
@@ -96,14 +107,19 @@ def exchange(state, tw, to_type, from_type, from_num, *, gaps=None):
     if type(base) is not dict:
         gaps.append('missing_base')
         return ERR_MONEY_EXCHANGE_CANNOT, {}
-    if _available(base, from_type) < from_num:
+    bind = (from_type, to_type) == (TYPE_DIAMOND, TYPE_BIND_DIAMOND)
+    available = base.get('diamond', 0) if bind else _available(base, from_type)
+    if available < from_num:
         return LACK[from_type], {}
     dest_key = DEST_WALLETS[to_type]
     if base.get(dest_key, 0) + to_num > MAX_BALANCE:
         gaps.append('balance_overflow')
         return ERR_MONEY_EXCHANGE_CANNOT, {}
     trial = deepcopy(base)
-    _charge(trial, from_type, from_num)
+    if bind:
+        trial['diamond'] -= from_num
+    else:
+        _charge(trial, from_type, from_num)
     trial[dest_key] = trial.get(dest_key, 0) + to_num
     base.clear()
     base.update(trial)

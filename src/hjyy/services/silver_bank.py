@@ -18,6 +18,7 @@ SERVER_DRAFT_POLICY:
 """
 from hjyy.sync.welfare import BANK
 from . import day_play
+from .money_exchange import MAX_BALANCE
 from .tables import TableError
 
 OK, BAG_FULL, INVALID = day_play.OK, day_play.BAG_FULL, 3
@@ -34,6 +35,16 @@ ERR_JIEYUAN_FUND_NO_INTEREST_TO_FETCH = 129201
 
 def _base(data):
     return data.setdefault('base', {})
+
+
+def _credit_cash(data, amount):
+    """Check the sync.schema.check_scalar int64 boundary before releasing escrow."""
+    base = _base(data)
+    total = base.get('silver', 0) + amount
+    if not 0 <= total <= MAX_BALANCE:
+        return False
+    base['silver'] = total
+    return True
 
 
 def _ensure(data):
@@ -111,6 +122,8 @@ def deposit(data, tw, money, now):
         return ERR_SILVER_BANK_LACK
     if bank['day_exchanged'] + money > _limit(tw, 'silver_bank_setting'):
         return ERR_SILVER_BANK_WITHDRAW_LIMIT
+    if bank['principal'] + money > MAX_BALANCE:
+        return INVALID
     base['silver'] = base.get('silver', 0) - money
     bank['principal'] += money
     bank['day_exchanged'] += money
@@ -126,9 +139,9 @@ def withdraw(data, tw, money, now):
         return ERR_SILVER_BANK_LACK
     if bank['day_exchanged'] + money > _limit(tw, 'silver_bank_setting'):
         return ERR_SILVER_BANK_WITHDRAW_LIMIT
+    if not _credit_cash(data, money):
+        return INVALID
     bank['principal'] -= money
-    base = _base(data)
-    base['silver'] = base.get('silver', 0) + money
     bank['day_exchanged'] += money
     return OK
 
@@ -138,8 +151,8 @@ def fetch_interest(data, tw, now):
     refresh_day(tw, bank, now)
     if bank['interest'] <= 0:
         return ERR_SILVER_BANK_INTEREST_ZERO
-    base = _base(data)
-    base['silver'] = base.get('silver', 0) + bank['interest']
+    if not _credit_cash(data, bank['interest']):
+        return INVALID
     bank['interest'] = 0
     return OK
 
@@ -155,6 +168,8 @@ def jieyuan_deposit(data, tw, money, now):
         return ERR_SILVER_BANK_LACK
     if bank['day_exchanged_jy'] + money > _limit(tw, 'jieyuan_fund'):
         return ERR_JIEYUAN_FUND_WITHDRAW_LIMIT
+    if bank['principal_jy'] + money > MAX_BALANCE:
+        return ERR_JIEYUAN_FUND_MONEY_ERR
     base['silver'] = base.get('silver', 0) - money
     bank['principal_jy'] += money
     bank['day_exchanged_jy'] += money
@@ -184,8 +199,8 @@ def jieyuan_fetch_interest(data, tw, now):
         return ERR_JIEYUAN_FUND_NOT_OPENED
     if bank['interest_jy'] <= 0:
         return ERR_JIEYUAN_FUND_NO_INTEREST_TO_FETCH
-    base = _base(data)
-    base['silver'] = base.get('silver', 0) + bank['interest_jy']
+    if not _credit_cash(data, bank['interest_jy']):
+        return ERR_JIEYUAN_FUND_MONEY_ERR
     bank['interest_jy'] = 0
     return OK
 
@@ -203,8 +218,8 @@ def jieyuan_try_withdraw(data, tw, money, now):
         return ERR_JIEYUAN_FUND_FUND_NOT_ENOUGH
     if bank['day_exchanged_jy'] + money > _limit(tw, 'jieyuan_fund'):
         return ERR_JIEYUAN_FUND_WITHDRAW_LIMIT
+    if not _credit_cash(data, money):
+        return ERR_JIEYUAN_FUND_MONEY_ERR
     bank['principal_jy'] -= money
-    base = _base(data)
-    base['silver'] = base.get('silver', 0) + money
     bank['day_exchanged_jy'] += money
     return OK
