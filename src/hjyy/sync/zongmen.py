@@ -38,8 +38,11 @@ def _map(flags, item):
 
 _BUILDING = Rule(dict, _STORE, children={
     **_record(_STORE, 'level', 'up_ing', 'start_up_time').children,
-    # zongmen_building_base get_zongmen_worker reads job, s_t, strength and unwork.
-    'worker': _map(_STORE, _record(_STORE, 'job', 's_t', 'strength', 'unwork')),
+    # zongmen_building_consts:96 reads s_t (deployment), not the settlement cursor.
+    'worker': _map(_STORE, Rule(dict, _STORE, children={
+        **_record(_STORE, 'job', 's_t', 'strength', 'unwork', 'settled_ts').children,
+        'output_units': _map(_STORE, Rule(int, _STORE)),
+    })),
 })
 
 ZONGMEN = Rule(dict, _OWNER, children={
@@ -56,6 +59,9 @@ ZONGMEN_OBJ = Rule(dict, _STORE, children={
        for name in ('space_idx', 'hostnum', 'seq', 'ts', 'free_modify_name_time')},
     'buildings': _map(_STORE, _BUILDING),
     'stock': _map(_STORE, Rule(int, _STORE)),
+    # Fractional production and costs. Keep legacy whole-unit wallets unchanged.
+    'stock_remainder': _map(_STORE, Rule(int, _STORE)),
+    'recruit_count': Rule(int, _STORE),  # stage progress survives a seasonal counter reset
     # P4-A reads only `level`. The other fields belong to recruitment and cultivation and may be
     # absent from older documents.
     'disciples': _map(_STORE, Rule(dict, _STORE, children={

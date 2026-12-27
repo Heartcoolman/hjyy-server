@@ -73,7 +73,7 @@ def _eligible(actor, number, row, tid=None):
         return False
     if row.get('task_type') == 3:
         # Only an owned school or guild ring with actual placements and lifetimes.
-        return (not pu and (tid == str(cycled_tasks.GUILD_LOOP)
+        return (not pu and (tid in (str(cycled_tasks.GUILD_LOOP), '70', '71')
                             or actor.body.school in row.get('school_no', ()))
                 and actor.body.level >= row.get('open_level', 1)
                 and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))
@@ -186,13 +186,21 @@ def reconcile(world, player):
             continue
         progress = task.get('kill_special_monsters_num', {})
         quotas = quotas_of(row)
+        remaining = {no: count - progress.get(no, 0) for no, count in quotas.items()}
         occurrences = {}
+        slots = []
         for no, xyz, yaw, duration in _entries(row, task['No']):
             occ = occurrences.get(no, 0)
             occurrences[no] = occ + 1
-            if occ >= quotas.get(no, 0) - progress.get(no, 0):
-                continue
             key = (tid, no) if occ == 0 else (tid, no, occ)
+            slots.append((key, no, xyz, yaw, duration))
+        # Preserve surviving siblings when a lower-index copy dies first.
+        # A corpse keeps its own key until its Die event has been delivered.
+        for key, no, xyz, yaw, duration in sorted(slots, key=lambda s: s[0] not in view.private_monsters):
+            existing = view.private_monsters.get(key)
+            if remaining.get(no, 0) <= 0 or existing and existing.body.died is not None:
+                continue
+            remaining[no] -= 1
             desired[key] = (row, no, xyz, yaw, duration)
     view.expired_monsters.intersection_update(desired)
     current = view.private_monsters

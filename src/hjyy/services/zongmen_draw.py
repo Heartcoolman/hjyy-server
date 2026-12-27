@@ -281,6 +281,14 @@ def _room(board, saiji, part_id, part, count):
         raise Refused(ERR_FULL_FLAG, 'full')
 
 
+def _placed(state, tw, flag_ids):
+    """A paid/free roll advances 9309 once, including duplicates. Collecting it cannot."""
+    state[OBJ].setdefault('recruit_count', state[DRAW]['accumulative_draw_count'])
+    state[DRAW]['accumulative_draw_count'] += len(flag_ids)
+    state[OBJ]['recruit_count'] += len(flag_ids)
+    return {'flag_ids': flag_ids, 'modified': tasks.mark(state, tw)}
+
+
 # Normal pool ---------------------------------------------------------------------------------
 
 def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, now, rng=None):
@@ -335,9 +343,9 @@ def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, n
         rare = tw.rows['zongmen_card'][card]['card_level'] in misc['normal_if']
         pity[select] = 0 if rare and count < misc['normal_baodi_num'] else count + 1
         rolls.append((card, kachi))
-    data['accumulative_draw_count'] += len(positions)
-    return {'flag_ids': _add_flags(data[BOARD], select, part_id, rolls, positions,
-                                   level=base_level(tw, season), stuff_no=stuff_no, now=now)}
+    flags = _add_flags(data[BOARD], select, part_id, rolls, positions,
+                       level=base_level(tw, season), stuff_no=stuff_no, now=now)
+    return _placed(state, tw, flags)
 
 
 def _claim_flags(state, tw, flags, ids, now):
@@ -442,9 +450,9 @@ def place_limit(state, tw, pool_no, positions, stuff_no, *, season, now, rng=Non
         record['not_get_count'] = 0 if rare and missed < row['limit_baodi_num'] else missed + 1
         rolls.append((card, kachi))
     record['draw_count'] += len(positions)
-    data['accumulative_draw_count'] += len(positions)
-    return {'flag_ids': _add_flags(data[LIMIT_BOARD], season['saiji'], area, rolls, positions,
-                                   level=base_level(tw, season), stuff_no=stuff_no, now=now)}
+    flags = _add_flags(data[LIMIT_BOARD], season['saiji'], area, rolls, positions,
+                       level=base_level(tw, season), stuff_no=stuff_no, now=now)
+    return _placed(state, tw, flags)
 
 
 def claim_limit(state, tw, area, ids, *, season, now):

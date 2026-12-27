@@ -9,22 +9,26 @@ ZONGMEN_TASK_FINISH_CONDITION_NO numbers from the instance's kaizong_finish_game
 sends the task instance id; batch claim sends (task_type_list, current_stage). The client script
 zongmen_task_condition is empty, so nothing passes without a server fact.
 
-Only two facts are provable here: a building level (kaizong_build, kaizong_build_level: 103 tasks)
-and a disciple assigned to one of kaizong_work_id (5 tasks). The other 25 tasks need pagoda,
-skill, resource, recruitment or sparring systems and are never marked. A gamescore number outside
-link_money_type is a gongfa token: zongmen_miji_mapping[token].prop_equip_no goes into the sect
+Alongside buildings and assignments, tasks[9309].kaizong_chouka counts accepted recruitment
+rolls (zongmen_draw_card.accumulative_draw_count). tasks[9313].kaizong_pata_level checks all
+three towers against saved wins only (imp_zongmen_tollgate:26,95). The isolated battle service
+cannot yet produce these wins. Entering a tower, retries and sweeps never create one.
+A gamescore number outside link_money_type is a gongfa token:
+zongmen_miji_mapping[token].prop_equip_no goes into the sect
 stock (50813 of task 9371 grants 1388 -> 3171002). An unmapped number refuses the whole reward.
 """
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError
 from hjyy.sync.zongmen import OBJ, ROOT, TASK_FIELD
+from hjyy.sync.zongmen_draw import DRAW
 from .zongmen_buildings import (ERR_ZONGMEN_TASK_NOT_FINISH_CONDITION, Refused, add_resource, level,
                                 misc, sect)
 
 STAGE_TYPE = 8
 TASKS, CURRENT, DOING = 'tasks_data', 'current_task_id', 3  # services/chapter
 # task_const.ZONGMEN_TASK_FINISH_CONDITION_NO, restricted to the provable keys.
-CONDITION_NO = {'kaizong_build': 1, 'kaizong_build_level': 2, 'kaizong_work_id': 4}
+CONDITION_NO = {'kaizong_build': 1, 'kaizong_build_level': 2, 'kaizong_chouka': 3,
+                'kaizong_work_id': 4, 'kaizong_pata_level': 14}
 _REWARD_COLUMNS = {'id', 'skip', 'is_random', 'gamescore', 'fixed_stuff', 'extra_reward_list',
                    'reward_level_limit'}
 
@@ -57,7 +61,8 @@ def _conditions(row):
     return [key for key in row if key.startswith('kaizong_') and key != 'kaizong_icon']
 
 
-def _met(obj, row):
+def _met(state, row):
+    obj = state[OBJ]
     met = set()
     built = row.get('kaizong_build')
     if built is not None and level(obj, built) >= row.get('kaizong_build_level', 1):
@@ -66,6 +71,13 @@ def _met(obj, row):
     if jobs and any(worker['job'] in jobs for info in obj['buildings'].values()
                     for worker in info.get('worker', {}).values()):
         met.add(CONDITION_NO['kaizong_work_id'])
+    draws = row.get('kaizong_chouka')
+    if draws and obj.get('recruit_count', state.get(DRAW, {}).get('accumulative_draw_count', 0)) >= draws:
+        met.add(CONDITION_NO['kaizong_chouka'])
+    towers = row.get('kaizong_pata_level')
+    if towers and all(obj.get('towers', {}).get(no, {}).get('passed', 0) >= floor
+                      for no, floor in towers):
+        met.add(CONDITION_NO['kaizong_pata_level'])
     return met
 
 
@@ -96,7 +108,7 @@ def mark(state, tw):
     changed = []
     for tid, item in stage_instances(state, tw):
         old = item.get(TASK_FIELD, [])
-        new = sorted(set(old) | _met(obj, tw.rows['tasks'][item['No']]))
+        new = sorted(set(old) | _met(state, tw.rows['tasks'][item['No']]))
         if new != sorted(old):
             item[TASK_FIELD] = new
             changed.append((tid, item['No']))
@@ -215,5 +227,5 @@ def validate_instance(data, tw, tid):
     allowed = {CONDITION_NO[key] for key in _conditions(row) if key in CONDITION_NO}
     marks = item.get(TASK_FIELD, ())
     if (len(set(marks)) != len(marks) or not set(marks) <= allowed
-            or 'kaizong_build' in row and not set(marks) <= _met(data[OBJ], row)):
+            or 'kaizong_work_id' not in row and not set(marks) <= _met(data, row)):
         raise FieldError((TASKS,), 'invalid_zongmen_task')

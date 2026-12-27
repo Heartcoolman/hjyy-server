@@ -85,6 +85,11 @@ def initialize(data, tw):
                         ('season_phase_num', 1)):
         draw.setdefault(name, value)
     obj = data.get(OBJ, {})
+    if obj:
+        # Legacy saves may already meet an offered condition before the next draw.
+        from hjyy.services import zongmen_tasks
+        obj.setdefault('recruit_count', draw['accumulative_draw_count'])
+        zongmen_tasks.mark(data, tw)
     for record in obj.get('disciples', {}).values():
         for name, value in (('exp', 0), ('star', 0), ('potential', {}), ('skills', {})):
             record.setdefault(name, value)

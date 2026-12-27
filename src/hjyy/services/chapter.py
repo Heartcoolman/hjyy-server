@@ -1173,6 +1173,8 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None):
     if not item and name != 'fetch_task':
         return 'no_owner_task'
     guild_ring = tid == str(cycled_tasks.GUILD_LOOP)
+    if item and (tid in guild_tasks.FORCE_LOOPS or guild_ring and name == 'try_transfer_to_task_inst'):
+        return await guild_tasks.force_action(world, player, name, tid, item, stuffs)
     if item and name != 'try_transfer_to_task_inst' and 'force_richang_task' in tw.rows:
         from . import b2_guild_force
         if b2_guild_force.is_force_cycle(tw, tid):
