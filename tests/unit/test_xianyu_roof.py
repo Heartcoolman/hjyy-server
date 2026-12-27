@@ -1,5 +1,6 @@
 """TW qfly edge coverage, paid landing and R5 regression with missing frames rebuilt."""
 import math
+import struct
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -7,7 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from hjyy.protocol.entity_id import IdCodec, new_id
 from hjyy.services import actions, mounts, qinggong, world_traps, xianyu_roof
 from hjyy.services.airborne import Airborne
+from hjyy.services.catalog_world import catalog_world
 from hjyy.services.movement import Limits, MoveError, Travel
+from hjyy.services.scene_catalog import SceneCatalog
 from hjyy.services.tw_data import TwData
 from hjyy.storage.models import Character
 from tests.unit.test_school_skills_p1a import _World, _character
@@ -192,6 +195,18 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
 
     def test_every_exported_flight_has_the_exact_endpoints_or_is_a_stationary_marker(self):
         graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
+        # Some open-world endpoints are outside the small unit arena. Use
+        # the catalog transport limits, including its actual maximum speed.
+        tables = catalog_world(SceneCatalog(self.tw), 74, auto_chapter=True)
+        limits = Limits.from_row(tables.get('movement', 74))
+        self.p.travel = Travel.start(limits, 0.)
+        self.world.dungeons = None
+        self.p.air.on_land = False
+        speed = self.tw.get('move_speed', 1)['riding_run']
+
+        def pose(xyz):
+            return struct.unpack('3f', struct.pack('3f', *xyz))
+
         scenes = moving = stationary = 0
         for name in self.tw.rows:
             if not name.startswith('spaces.s') or not name.endswith('.navipoint'):
@@ -202,6 +217,7 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                 continue
             scenes += 1
             scene = int(name.split('.')[1][1:])
+            self.home.spaceno = scene
             edges = xianyu_roof.edges(self.tw, scene)
             expected = set()
             for i, row in placements.items():
@@ -216,10 +232,19 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                     choice = row.get('qinggong_choice')
                     edge = xianyu_roof.Edge(i, start, end, choice)
                     expected.add(edge)
-                    data = dict(graph=graph, anim_name=b'qfly', dest=list(end), flag=choice or 0)
-                    chosen, payload = xianyu_roof.match_event(self.p, data, [edge])
-                    self.assertEqual(chosen, edge, (scene, i))
+                    self.home.position = pose(start)
+                    paths = xianyu_roof.routes(self.p, scripted=True)
+                    data = dict(graph=graph, anim_name=b'qfly', dest=list(pose(end)), flag=choice or 0)
+                    flight = xianyu_roof.ScriptedJump(paths, xianyu_roof.time.monotonic())
+                    payload = flight.arm(self.p, data)
+                    self.assertIsNotNone(payload, (scene, i, start))
                     self.assertEqual(payload['dest'], list(end))
+                    mid = pose(tuple((a + b) / 2 for a, b in zip(start, end)))
+                    duration = math.dist(start, end) / speed
+                    self.assertTrue(flight.sample(self.p, mid, 0., 0., flight.start + duration / 2))
+                    landed = flight.start + duration
+                    self.assertTrue(flight.sample(self.p, pose(end), 0., 0., landed))
+                    self.assertTrue(flight.arrived(self.p, [list(pose(end)), True], landed), (scene, i))
             self.assertSetEqual(set(edges), expected, name)
         self.assertEqual((scenes, moving, stationary), (357, 4310, 16))
 

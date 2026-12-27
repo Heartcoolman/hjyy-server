@@ -640,7 +640,7 @@ class DungeonManager:
         for inst in self.instances.values():
             if (inst.destroyed or inst.expires_at <= time.time() or inst.team_id != team.tid
                     or pid not in inst.members or inst.member_guids.get(pid) != player.actor.guid
-                    or not inst.flow or pid not in inst.flow.synced_players
+                    or not inst.flow or inst.flow.ended or getattr(player, 'dungeon_panel', None) != inst.space_id
                     or inst.flow.quest not in inst.flow.quests):
                 continue
             if self._in_copy(inst, player):
@@ -675,11 +675,13 @@ class DungeonManager:
                 async with p.lock:
                     if pid in self._sync_roster(inst):
                         continue
-                    if self._in_copy(inst, p):
-                        try:
+                    try:
+                        if self._in_copy(inst, p):
                             await self._leave_instance_locked(p, inst)
-                        except (ConnectionError, OSError, TimeoutError, MoveError):
-                            continue
+                        elif inst.flow:
+                            await inst.flow.withdraw_return_info_locked(self.world, inst, p)
+                    except (ConnectionError, OSError, TimeoutError, MoveError):
+                        continue
             inst.members.pop(pid, None)
             inst.members_in_space.discard(pid)
             inst.departed.add(pid)
@@ -1188,7 +1190,7 @@ class DungeonManager:
         """Caller holds player.lock."""
         pid = player.session.entity.wire_id
         team = self._team_of_pid(pid)
-        if (inst.destroyed or player.pending or player.session.state != 'IN_GAME'
+        if (inst.destroyed or not inst.flow or inst.flow.ended or player.pending or player.session.state != 'IN_GAME'
                 or self.world.players.get(player.actor.guid) is not player
                 or pid not in inst.members or team is None or team.tid != inst.team_id
                 or len(team.slots) != self.world.tw.get('instance_guide', inst.spaceno)['member_limit']):
@@ -1222,7 +1224,7 @@ class DungeonManager:
             state['votes'] = {}
             return b'dungeon_enter'
         await self._mutate_locked(player, f'dungeon:enter:{inst.space_id.hex()}:{uuid4().hex}', prep)
-        if inst.destroyed or self._team_of_pid(pid) is not team:
+        if inst.destroyed or inst.flow.ended or self._team_of_pid(pid) is not team:
             return
         await self.world.visits.dungeon_transfer(
             player, dest, inst.space_id, pos, yaw, 'dungeon_enter')
@@ -1256,7 +1258,7 @@ class DungeonManager:
                     world.teams.leave(team, pid, Event.LEAVE)
                 inst.members.pop(pid, None)
                 self._sync_roster(inst)
-            elif inst.flow and not inst.destroyed:
+            elif inst.flow and not inst.flow.ended and not inst.destroyed:
                 await inst.flow.send_return_info_locked(world, inst, player)
         self._schedule_maintenance(inst)
 
@@ -1413,8 +1415,8 @@ class DungeonManager:
         if inst is None or inst.destroyed:
             inst = self.instance_for_pid(pid)
         if inst is None:
-            inst = next((i for i in self.instances.values() if pid in i.departed and pid in i.members
-                         and not i.destroyed and i.expires_at > time.time()), None)
+            inst = next((i for i in reversed(self.instances.values()) if pid in i.departed and pid in i.members
+                         and not i.destroyed and i.flow and not i.flow.ended and i.expires_at > time.time()), None)
         if inst is None or inst.destroyed:
             if getattr(player, 'lock', None) is not None:
                 async with player.lock:
@@ -2456,7 +2458,11 @@ class DungeonManager:
                 async with p.lock:
                     if self._in_copy(inst, p):
                         await self._leave_instance_locked(p, inst, reason='dungeon_destroy')
-                    if notify:
+                    elif inst.flow:
+                        await inst.flow.withdraw_return_info_locked(self.world, inst, p)
+                    # imp_instance:103 unconditionally hides the current
+                    # panel. An older copy may expire during a newer run.
+                    if notify and getattr(p, 'dungeon_panel', None) is None:
                         async with movement_delivery(p.session):
                             await p.session.reply('rpc_one_team_dungeon_destroy')
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):

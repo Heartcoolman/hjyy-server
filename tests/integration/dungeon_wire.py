@@ -68,9 +68,11 @@ class Phone(Peer):
         self.created = []
         self.gone = set()
         self.kills = set()
+        self.initial_hp = {}
         self.deaths = 0
         self.space = {}
         self.stages = []
+        self.objectives = {'monster_target': [], 'trap_target': []}
         self.events = []
         self.prompts = {}
         self.receipts = Counter()
@@ -97,6 +99,8 @@ class Phone(Peer):
             self.space[key] = value
             if key == 'quest_no':
                 self.stages.append(value)
+            elif key in self.objectives:
+                self.objectives[key].append((self.raw.map_no, value))
             elif key.startswith('space_events_'):
                 self.events.append(int(key.rsplit('_', 1)[1]))
                 if isinstance(value, dict):
@@ -111,6 +115,8 @@ class Phone(Peer):
             if msg.guid in self.entries:
                 raise AssertionError(f'duplicate create {msg.guid}')
             self.entries[msg.guid] = entry
+            if entry.kind == 'Monster':
+                self.initial_hp.setdefault(entry.wire, (entry.hp, entry.data['attr']['HP_MAX']))
             self.created.append((self.raw.map_no, entry.kind, entry.serial, fields.get('No'), msg.id))
             return
         if method == 10:

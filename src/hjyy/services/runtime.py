@@ -290,6 +290,8 @@ class Player:
     pending_reward_toasts: list = field(default_factory=list, repr=False)
     pending_got_new: list = field(default_factory=list, repr=False)
     festival_stamp: tuple = field(default=(), repr=False)
+    # Last instance to project space_data.fuben_info on this connection.
+    dungeon_panel: bytes | None = None
 
     @property
     def actor(self):

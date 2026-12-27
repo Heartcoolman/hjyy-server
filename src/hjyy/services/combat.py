@@ -279,6 +279,9 @@ class Combat:
     common_end: float = 0
     combo: int | None = None
     combo_until: float = 0
+    # SkillBase.init_skill:84 keeps this id through change_next_combo:134–150.
+    # For a replaced attack it differs from both the learned slot and last hit.
+    started_skill: int | None = None
     fields: list = field(default_factory=list)
     effects: dict = field(default_factory=dict)
     shields: dict[int, float] = field(default_factory=dict)
@@ -431,11 +434,14 @@ class Combat:
             return 'unmatched_cooldown'
         # SkillBase:84,227,236–237 can report the selected variant itself.
         # Charge the owner slot exactly once, even if SkillEnd arrived first.
-        if (self.cast and value[0] == self.cast.row['id']
+        if self.pending_cd and value[0] == self.started_skill:
+            value = [self.pending_cd]
+        elif (self.cast and value[0] == self.cast.row['id']
                 and self.cast.row.get('use_same_cd') == 1):
             value = [self.cast.main]
         elif (not self.pending_cd and self.last_ended
-              and self.last_ended[2:] == (value[0], self.last_tid)
+              and self.last_ended[3] == self.last_tid
+              and value[0] in (self.started_skill, self.last_ended[2])
               and self.reported_cd == (self.last_ended[1], self.last_tid)):
             return
         if not self.pending_cd and self.reported_cd == (value[0], self.last_tid):
@@ -461,9 +467,11 @@ class Combat:
             return 'unmatched_skill_end'
         if not cast and self.last_ended:
             epoch, main, combo, tid = self.last_ended
-            if epoch == player.view.epoch and data[0] in (main, combo) and data[2] == tid + 1:
+            if (epoch == player.view.epoch and data[0] in (main, combo, self.started_skill)
+                    and data[2] == tid + 1):
                 return  # Expiry or server-side control already sent SkillEnd.
-        if (not cast or data[0] not in (cast.main, cast.row['id']) or data[2] != cast.tid + 1
+        if (not cast or data[0] not in (cast.main, cast.row['id'], self.started_skill)
+                or data[2] != cast.tid + 1
                 or cast.epoch != player.view.epoch):
             return 'unmatched_skill_end'
         # TW StateSkill.leave:197-210 clears the common timer after clear()
@@ -749,6 +757,8 @@ class Combat:
         elif not ignore_gcd and panel['skill_slot'] != 'attack':
             self.common_end = now + (row.get('common_cd') or 0) + tw.get('operation_config', 1)['skill_common_cd_time']
             self.common_id = main
+        if self.pending_cd != main or no != self.combo:
+            self.started_skill = no
         self.pending_cd, self.duration = main, first['cd']
         self.combo, self.last_tid = row.get('combo'), tid
         self.combo_until = 0

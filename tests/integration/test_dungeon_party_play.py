@@ -25,16 +25,10 @@ from tests.simulator.protocol import read_prop
 
 
 class MemberPhone(Phone):
-    def __init__(self, client):
-        self.initial_hp = {}
-        super().__init__(client)
-
     def _handle(self, method, msg):
         super()._handle(method, msg)
         if method in (11, 13) and msg.method.md5 == b'rpc_start_fuben_vote':
             self.inbox.append(('rpc_start_fuben_vote', read_prop(msg.param)))
-        if method == 12 and (mob := self.entries[msg.guid]).kind == 'Monster':
-            self.initial_hp[mob.wire] = mob.hp, mob.data['attr']['HP_MAX']
 
 
 class PartyPlay(OfflineTest):
@@ -227,13 +221,15 @@ class PartyPlay(OfflineTest):
         for role in self.party:
             await role.arrive(self.start_map)
             self.assertNotIn('quest_no', role.peer.space)
+            self.assertFalse(role.peer.space.get('fuben_info'))
+            self.assertFalse(role.peer.props['space_data'].get('fuben_info'))
             self.assertEqual(role.peer.receipts['rpc_instance_get_email_reward'], 1)
-            role.note('party clear', role.tid // 2, 'casts', len(role.peer.kills), 'kills observed')
+            role.note('party clear', role.tid, 'casts', len(role.peer.kills), 'kills observed')
         self.check_rewards(bosses)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
         self.assertEqual(self.server.counters['position_corrections'], 0)
         self.assertFalse(self.audit.rejections)
-        self.assertEqual(self.audit.events['skill_begin'], sum(role.tid // 2 for role in self.party))
+        self.assertEqual(self.audit.events['skill_begin'], sum(role.tid for role in self.party))
 
     async def test_2050_two_players_separate_rooms_and_shared_clear(self):
         self.leader = self.controller(self.peer)

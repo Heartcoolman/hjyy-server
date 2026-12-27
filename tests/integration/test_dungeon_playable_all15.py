@@ -21,7 +21,7 @@ from unittest.mock import patch
 from hjyy.entities import player_avatar
 from hjyy.entities.avatar_members import imp_bot_leader, imp_combat
 from hjyy.services import (battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
-                           equip_repair, equipment,
+                           dungeon_mechanics, equip_repair, equipment,
                            level_cap, mail, p10_scene_actions, qinggong, recovery,
                            runtime, story_navigation, visibility, visits, world_traps,
                            xianyu_roof)
@@ -34,7 +34,7 @@ from scripts.dungeon_topology import inspect
 from tests.e2e.support import OfflineTest
 from tests.integration.dungeon_wire import GameTime, Phone, text
 from tests.integration.dungeon_character import (
-    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, prepare_character)
+    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, clear_box, prepare_character)
 from tests.simulator.client import CHARACTER
 
 
@@ -66,7 +66,9 @@ class ProtocolAudit:
         return True
 
 
-class Playable(OfflineTest):
+class DungeonPlayer(OfflineTest):
+    report_environment = 'HJYY_DUNGEON_REPORT'
+
     async def asyncSetUp(self):
         asyncio.get_running_loop().set_debug(False)
         self.config = replace(self.config, framework=True, catalog_items=True, spaceno=74,
@@ -100,7 +102,7 @@ class Playable(OfflineTest):
             self.enterContext(patch.object(manager, 'clock', self.clock.time))
         self.enterContext(patch.object(self.world.dungeons, 'monotonic', self.clock.monotonic))
         for module in (player_avatar, imp_bot_leader, imp_combat, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow,
-                       dungeon_interactions, p10_scene_actions, qinggong, recovery, runtime,
+                       dungeon_interactions, dungeon_mechanics, p10_scene_actions, qinggong, recovery, runtime,
                        story_navigation, visibility, visits, world_traps, xianyu_roof):
             if getattr(module, 'time', None) is time:
                 self.enterContext(patch.object(module, 'time', self.clock))
@@ -109,7 +111,7 @@ class Playable(OfflineTest):
         handler = self.server.avatar_members.current.by_name['combat_hit'].handler
         self.enterContext(patch.dict(handler.__globals__, time=self.clock))
         self.run_speed = self.tw.get('move_speed', 1)['run']
-        Playable.reset_controls(self)
+        DungeonPlayer.reset_controls(self)
         self.danger = {}
         for field in self.tw.rows['magic_fields'].values():
             if (field.get('use_skill_num') and field.get('movement') == 1 and field.get('center') in (2, 5)
@@ -127,12 +129,14 @@ class Playable(OfflineTest):
         self.flights = []
         self.chests = []
         self.portals = []
+        self.crossings = []
         self.opens = []
         self.stamped = None
         self.reacted = 0
         self.dodges = 0
         self.avoided = set()
         self.markers = []
+        self.edge_threats = set()
 
     def note(self, *description):
         if self.trace:
@@ -258,6 +262,7 @@ class Playable(OfflineTest):
         yaw = math.atan2(dest[0] - origin[0], dest[2] - origin[2])
         old = len(p.transforms)
         for index in range(1, steps + 1):
+            doors = [e.number for e in p.entries.values() if e.kind == 'HeightTrapEntity']
             if self.prohibited('fb_move'):
                 await self.step(.25)
                 return False
@@ -273,11 +278,19 @@ class Playable(OfflineTest):
             await p.barrier()
             await self.step()
             if old != len(p.transforms):
-                for i, row in self.rows('trap').items():
-                    if row.get('type') == 6 and math.dist(row['chuansong_zuobiao'], p.raw.xyz) < .01:
-                        self.portals.append(i)
-                        self.note('portal', i)
-                        break
+                # Several effects can occupy the same entrance. The wire
+                # reports the transform, never which overlapping serial won.
+                matching = []
+                for i in sorted(doors):
+                    row = self.rows('trap').get(i, {})
+                    if (row.get('type') == 6 and abs(pos[1] - row['position'][1]) <= row['height']
+                            and math.dist(pos[::2], row['position'][::2]) <= row['radius']
+                            and math.dist(row['chuansong_zuobiao'], p.raw.xyz) < .01):
+                        matching.append(i)
+                if matching:
+                    self.crossings.append(matching)
+                    self.portals.append(matching[0])
+                    self.note('portal', matching)
                 else:
                     self.note('transform', p.raw.xyz)
                 return False
@@ -340,6 +353,24 @@ class Playable(OfflineTest):
         self.buttons.append(serial)
         self.note('press', serial)
         await self.step(.1)
+        event = row.get('trigger_event')
+        if event and self.rows('event')[event]['No'] == dungeon_flow.MODEL_REMOVE:
+            self.assertEqual(p.space.get(f'space_events_{event}'), event)
+
+    def optional_gate(self):
+        """Visit the side gates opened alongside an already pressed entrance."""
+        events, traps = self.rows('event'), self.rows('trap')
+        pressed = set(self.buttons)
+        for number in self.peer.events:
+            siblings = events.get(number, {}).get('trap_no_created', ())
+            if pressed.isdisjoint(siblings):
+                continue
+            for serial in siblings:
+                row = traps[serial]
+                if (serial not in pressed and row.get('type') == 1
+                        and events.get(row.get('trigger_event'), {}).get('No') == dungeon_flow.MODEL_REMOVE
+                        and not any(serial in q.get('trap_id', ()) for q in self.rows('quest').values())):
+                    return row['position']
 
     async def use(self, no):
         p = self.peer
@@ -370,11 +401,30 @@ class Playable(OfflineTest):
             reply = await p.wait_rpc('rpc_equip_studio')
             self.assertEqual(reply[1], 0, reply)
 
-    async def cast(self, sid, targets):
+    def opening(self, mob):
+        """Use the last visible wind-up and public recast time to plan a safe tap."""
+        if mob.wire in self.edge_threats:
+            for when, caster, args in reversed(self.peer.hostile_casts[-8:]):
+                if caster != mob.wire:
+                    continue
+                delay = self.tw.get('skill', f'{args[1]}_1').get('common_cd', 0)
+                left = when + delay - self.clock.elapsed
+                if left > 0:
+                    return left
+                break
+        return math.inf
+
+    def animation_time(self, sid):
+        row = self.tw.get('skill', f'{sid}_1')
+        clip = dungeon_cues.timeline(row.get('skill_id') or sid, self.model_id)
+        return clip.get('min_duration') or clip['end']
+
+    async def cast(self, sid, targets, *, opponent=None, opener=None):
         p = self.peer
+        opener = opener or sid
         eid = targets[0]
         xyz, yaw = list(p.raw.xyz), p.raw.yaw
-        self.tid += 2
+        self.tid += 1
         tid = self.tid
         await p.call('combat_skill_begin', [yaw, xyz, b'', 0, eid, b'', 0, 1, sid, tid, [], b'', []])
         await p.barrier()
@@ -410,10 +460,21 @@ class Playable(OfflineTest):
         if not interrupted and end > previous:
             await p.barrier()
             await self.step(end - previous)
-        # SkillBase.clear also reports the owner cooldown on interruption.
-        # Never skip leaving a cast when control arrived before its cue.
-        await p.keyword('combat_skill_start_cd', skill_id=[sid if skill.get('use_same_cd') else main])
-        await p.call('rpc_combat_skill_end', [sid, 0, tid + 1])
+        # SkillBase:134–185 changes the combo without clearing its owner.
+        # Only continue if the actual target survived and there is time to
+        # finish the next animation before a visible threat. Never re-use
+        # the original multi-target list after another actor has died.
+        follow = skill.get('combo')
+        if (opponent and follow and not interrupted and not self.controlled()
+                and opponent.guid in p.entries and opponent.hp
+                and math.dist(opponent.xyz, p.raw.xyz) <= skill['attack_distance_horizontal']
+                and not p.hostile_casts[self.reacted:]
+                and self.opening(opponent) >= self.animation_time(follow)):
+            return await self.cast(follow, [eid], opponent=opponent, opener=opener)
+        # SkillBase.clear:214–237 sends the original skill and one cooldown,
+        # even if the last input was interrupted before its hit.
+        await p.call('rpc_combat_skill_end', [opener, 0, tid + 1])
+        await p.keyword('combat_skill_start_cd', skill_id=[opener])
         await p.barrier()
         self.cd[main] = self.clock.elapsed + self.tw.get('skill', f'{main}_1')['cd']
         if interrupted:
@@ -557,6 +618,8 @@ class Playable(OfflineTest):
                 distance = math.hypot(pos[0]-p.raw.xyz[0], pos[2]-p.raw.xyz[2])
                 retreat = reach + self.model['cap_box'][0] + .12
                 remaining = when + ts - self.clock.elapsed
+                if 0 < retreat - distance < self.run_speed * ts and retreat - distance <= 3.:
+                    self.edge_threats.add(mob.wire)
                 if (point['area_type'] == 3 and point.get('width') and retreat > distance + 3
                         and 0 < remaining and distance > point['width'] / 2 + .6):
                     width = point['width'] / 2 + self.model['cap_box'][0] + .04
@@ -584,15 +647,31 @@ class Playable(OfflineTest):
 
     async def portal(self, mob):
         """Use a visible doorway at a boss approach. Confirm the exact warp on the wire."""
-        p = self.peer
-        doors = [self.rows('trap')[e.number] for e in p.entries.values()
-                 if e.kind == 'HeightTrapEntity' and self.rows('trap')[e.number].get('type') == 6
-                 and self.rows('trap')[e.number].get('boss_id', mob.number) == mob.number]
+        p, traps = self.peer, self.rows('trap')
+        numbers = self.tw.get('fuben_rewards', self.scene)['boss_no']
+        placements = [r for r in self.rows('monster').values() if r['monster_no'] in numbers]
+        doors = []
+        tried = {n for group in self.crossings for n in group}
+        for entity in p.entries.values():
+            if entity.kind != 'HeightTrapEntity' or entity.number in tried:
+                continue
+            door = traps.get(entity.number, {})
+            if door.get('type') != 6:
+                continue
+            if 'boss_id' in door:
+                if door['boss_id'] != mob.number:
+                    continue
+            else:
+                # Two serials may share a single doorway and landing.
+                dest = door['chuansong_zuobiao']
+                nearest = min(math.dist(r['position'], dest) for r in placements)
+                if not any(r['monster_no'] == mob.number and math.dist(r['position'], dest) == nearest
+                           for r in placements):
+                    continue
+            doors.append(door)
         if not doors:
             return False
         door = min(doors, key=lambda d: math.dist(mob.xyz, d['chuansong_zuobiao']))
-        if math.dist(mob.xyz, door['chuansong_zuobiao']) > 65:
-            return False
         if await self.walk(door['position']):
             self.fail(('unresponsive portal', door['serial_id'], self.where()))
         return True
@@ -601,7 +680,7 @@ class Playable(OfflineTest):
         p = self.peer
         mob = min(enemies, key=lambda m: math.dist(m.xyz, p.raw.xyz))
         if mob.wire != self.stamped:
-            self.note('target', mob.serial, mob.number, mob.hp, 'hp', p.props['attr']['HP'], 'casts', self.tid // 2)
+            self.note('target', mob.serial, mob.number, mob.hp, 'hp', p.props['attr']['HP'], 'casts', self.tid)
             self.stamped = mob.wire
             await p.call('combat_change_target', mob.wire)
             await p.barrier()
@@ -611,7 +690,7 @@ class Playable(OfflineTest):
             return
         template = self.tw.get('monsters', mob.number)
         boss = template.get('base_type') == 'BOSS'
-        if boss and not self.portals and not self.aggro() and await self.portal(mob):
+        if boss and not self.aggro() and await self.portal(mob):
             return
         if boss:
             await self.evade(mob)
@@ -636,17 +715,19 @@ class Playable(OfflineTest):
                 and attrs['MP'] >= self.tw.get('skill_dmg', f'{RENEW}_{level_cap.HARD_CAP}')['MP']):
             mode, number = self.tw.get('skill', f'{RENEW}_1')['skill_change_on_start']
             self.assertEqual(mode, 3)
-            if await self.cast(number, [p.raw.entity.id]):
-                self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
-                self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
-            return
+            if self.opening(mob) >= self.animation_time(number):
+                if await self.cast(number, [p.raw.entity.id]):
+                    self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
+                    self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
+                return
         stacks = p.props.get('buffs_data', {}).get('oc_buffs', {}).get('3168196', {}).get('charge_level', 0)
         power = self.tw.get('buffs', '3168196_1')
         boost = boss and stacks < len(power['buff_level_coefficient']) and p.props['combat']['in_battle']
         if (boost or attrs['HP'] < attrs['HP_MAX'] * .85) and self.clock.elapsed >= self.cd.get(HEAL, 0):
-            if attrs['MP'] >= self.tw.get('skill_dmg', f'{HEAL}_{level_cap.HARD_CAP}')['MP']:
-                if not await self.cast(HEAL, [p.raw.entity.id]):
-                    return
+            if (attrs['MP'] >= self.tw.get('skill_dmg', f'{HEAL}_{level_cap.HARD_CAP}')['MP']
+                    and self.opening(mob) >= self.animation_time(HEAL)):
+                await self.cast(HEAL, [p.raw.entity.id])
+                return
         sid = BASIC
         if self.clock.elapsed < self.cd.get(BASIC, 0):
             await self.step(self.cd[BASIC] - self.clock.elapsed)
@@ -654,6 +735,9 @@ class Playable(OfflineTest):
             await self.evade(mob)
         if '3003' in p.props.get('buffs_data', {}).get('oc_buffs', {}):
             sid = self.tw.get('buffs', '3003_1')['skill_replace'][1]
+        if (window := self.opening(mob)) < self.animation_time(sid):
+            await self.step(window + .01)
+            return
         # Aim the rectangle from the last accepted pose. The server independently
         # checks collision, height, range, ownership and the per-cast cue.
         target = mob.xyz
@@ -677,15 +761,18 @@ class Playable(OfflineTest):
             return
         if mob.guid not in p.entries or not mob.hp:
             return
-        if not await self.cast(sid, group):
+        if not await self.cast(sid, group, opponent=mob if boss else None):
             return
         if boss and mob.hp and mob.guid in p.entries:
             await self.evade(mob)
         await self.step(.1)
         self.assertLess(mob.hp, before, (mob.number, self.where(), self.last_rejections() if mob.hp == before else []))
-        if self.tid % 200 == 0 or self.debug_battle and boss and self.tid % 20 == 0:
-            self.note('fighting', self.tid // 2, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
+        if self.tid % 100 == 0 or self.debug_battle and boss and self.tid % 10 == 0:
+            self.note('fighting', self.tid, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
                       'dodges', self.dodges, 'stacks', stacks, 'skill', sid, 'damage', before - mob.hp)
+
+    def choose_room(self, rooms):
+        return next(i for i, (state, ids) in rooms.items() if state == 1 and not ids)
 
     async def dialogue(self, params):
         p = self.peer
@@ -699,7 +786,7 @@ class Playable(OfflineTest):
             await p.call('space_wanfa_yesu_get_house_status')
             ok, rooms = await p.wait_rpc('rpc_space_wanfa_yesu_get_house_status_back')
             self.assertTrue(ok)
-            room = next(i for i, (state, ids) in rooms.items() if state == 1 and not ids)
+            room = self.choose_room(rooms)
             await p.call('space_wanfa_yesu_try_enter_house', room)
             ok, info = await p.wait_rpc('rpc_space_wanfa_yesu_enter_house_back')
             self.assertTrue(ok)
@@ -709,6 +796,23 @@ class Playable(OfflineTest):
             await p.call('subspace_back_parent_space')
             dest = self.scene
         await self.arrive(dest)
+        if dest == self.scene:
+            # Both solo and party runs leave after all occupied rooms clear.
+            # The child cannot handle an unscoped parent sound. Read it once
+            # on return, alongside the owner's actual weather properties.
+            events = self.rows('event')
+            for gate in events.values():
+                if gate['No'] != dungeon_flow.DETECT_GAMEPLAY:
+                    continue
+                for n in gate.get('next_event', ()):
+                    row = events[n]
+                    if row['No'] == dungeon_flow.SOUND:
+                        self.assertEqual(p.events.count(n), 1)
+                        self.assertEqual(p.space.get(f'space_events_{n}'), n)
+                    elif row['No'] == dungeon_flow.WEATHER:
+                        self.assertEqual(p.props['weather']['current_weather'], row['weather_id'])
+                    elif row['No'] == dungeon_flow.CHANGE_TIME:
+                        self.assertEqual(p.props['weather']['fuben_shichen'], row['change_time'])
 
     async def light(self, point):
         p = self.peer
@@ -759,6 +863,45 @@ class Playable(OfflineTest):
                               "AND idempotency_key LIKE ?", (f'dungeon:{space}:%:clear',)).fetchone()[0]
             self.assertEqual(mail, 1)
 
+    def verify_objectives(self, graph, route):
+        """Apply the mini task panel's name and tag lookups to actual replies."""
+        labels = {r['tag'] for k, r in self.rows('trap').items() if r.get('name')
+                  and 'tag' in r and k not in graph['inactive_traps']}
+        observed = set()
+        for scene, targets in self.peer.objectives['trap_target']:
+            if scene != self.scene:
+                continue
+            for tag, (done, goal) in targets.items():
+                self.assertIn(tag, labels, (scene, tag))
+                self.assertTrue(0 <= done <= goal and goal > 0)
+                observed.add(tag)
+        self.assertEqual(observed, labels)
+        # DungeonKillRequest groups equal display names. A partial wave
+        # must not show all placements as required, even on an overkill.
+        def display(number):
+            return self.tw.get('monsters_show', number)['name']
+
+        for key in route['events']:
+            row = self.rows('event')[key]
+            watched = row.get('monsters_id_detected', ())
+            if (row['No'] != dungeon_flow.WAIT_KILL or row.get('effective_scene')
+                    or row.get('number_killed', len(watched)) >= len(watched)):
+                continue
+            names = {display(self.rows('monster')[s]['monster_no']) for s in watched}
+            if len(names) != 1:
+                continue  # Distinct twin names are checked against their shared payout.
+            quota = row['number_killed']
+            shown = []
+            for scene, targets in self.peer.objectives['monster_target']:
+                if scene != self.scene:
+                    continue
+                group = [pair for n, pair in targets.items() if display(n) in names]
+                if group:
+                    shown.append(tuple(map(sum, zip(*group))))
+            self.assertTrue(shown)
+            self.assertTrue(all(0 <= done <= goal == quota for done, goal in shown), shown)
+            self.assertEqual(shown[-1], (quota, quota))
+
     def verify_fights(self, bosses):
         p = self.peer
         by_number = {}
@@ -777,11 +920,15 @@ class Playable(OfflineTest):
             self.assertTrue(group & p.battles, (group, p.battles))
             seen = set().union(*(by_number.get(n, set()) for n in group))
             self.assertTrue(seen & p.kills & p.hits.keys(), (self.scene, group, by_number.keys()))
+            for wire in seen:
+                hp, maximum = p.initial_hp[wire]
+                self.assertEqual(hp, maximum)
+                self.assertGreater(hp, 0)
         self.assertGreater(len(p.kills), len(bosses))
         self.assertTrue(p.hostile_casts, self.where())
         self.assertGreater(p.receipts['rpc_skill_notify'], 0, self.where())
         self.assertFalse(any(k.startswith('boss_in_battle_') for k in p.space), self.where())
-        self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid // 2)
+        self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_error'], 0)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_report_in_cd'], 0)
 
@@ -826,9 +973,7 @@ class Playable(OfflineTest):
     async def open_bonus(self):
         """Open the actual delivered box after returning to the original map."""
         p = self.peer
-        reward = self.tw.get('fuben_rewards', self.scene)['one_time_bonus']
-        number, = [no for no, low, high in self.tw.get('rewards', reward)['fixed_stuff']
-                   if low == high == 1 and self.tw.rows['stuff_items'].get(no, {}).get('item_box')]
+        number = clear_box(self.tw, self.scene)
         bag = destination(self.tw, number)
         def boxes():
             return [k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number]
@@ -859,8 +1004,10 @@ class Playable(OfflineTest):
         bosses = self.tw.get('fuben_rewards', scene)['boss_no']
         graph = inspect(self.tw.rows, scene)
         child = next((m for m, _ in p.teleports if m != scene), None)
-        self.assertTrue(any(set(route['quests']) == set(p.stages) and route['over']
-                            for route in graph['scenarios']), (p.stages, graph['unassigned_quests']))
+        route, = [r for r in graph['scenarios'] if r['room'] == child]
+        self.assertTrue(route['over'])
+        self.assertEqual(set(route['quests']), set(p.stages), (p.stages, graph['unassigned_quests']))
+        self.verify_objectives(graph, route)
         if any(row['No'] == dungeon_flow.OPEN_GAMEPLAY for row in self.rows('event').values()):
             self.assertIn(child, self.tw.get('scene_info', scene)['child_ins_no'])
             self.assertEqual(p.receipts['rpc_space_wanfa_yesu_enter_house_back'], 1)
@@ -874,7 +1021,16 @@ class Playable(OfflineTest):
                   and self.tw.get('components', text(no)).get('collect') and m in (child, scene)]
         self.assertCountEqual(self.chests, set(chests))
         self.assertCountEqual(self.flights, [i for i, r in self.rows('navipoint').items() if r['No'] == 2])
+        self.assertCountEqual(self.buttons, [i for i, r in self.rows('trap').items()
+                                             if r.get('type') == 1 and i not in graph['inactive_traps']])
+        created_doors = {n for m, kind, _, n, _ in p.created if m == scene and kind == 'HeightTrapEntity'
+                         and self.rows('trap')[n].get('type') == 6}
+        self.assertEqual(created_doors, set(route['portals']))
         self.assertTrue(self.portals, (scene, p.transforms))
+        for n, row in self.rows('event').items():
+            if row.get('tele_des') is not None:
+                self.assertEqual(p.events.count(n), 1)
+                self.assertTrue(any(math.dist(xyz, row['tele_des']) < .01 for xyz, _ in p.transforms))
         self.assertCountEqual(self.opens, [i for i, row in self.rows('interactPointStuff').items()
                                            if 6 in row.get('ai_mode', ())])
         self.assertEqual(p.take('rpc_instance_get_email_reward'), [[scene]])
@@ -897,6 +1053,9 @@ class Playable(OfflineTest):
         self.assertEqual(p.raw.map_no, scene)
         await p.call('apply_quit_space')
         await self.arrive(self.start_map)
+        self.assertFalse(p.props['space_data'].get('fuben_info'))
+        self.assertFalse(p.space.get('fuben_info'))
+        await p.wait_for(lambda: not p.props.get('weather', {}).get('fuben_shichen'), desc='home time')
         self.assertNotIn('quest_no', p.space)
         self.assertFalse(p.space.get('trap_target'))
         self.assertFalse(p.space.get('monster_target'))
@@ -909,7 +1068,7 @@ class Playable(OfflineTest):
         bonus = await self.open_bonus()
         self.assertFalse(self.audit.rejections)
         events, relocations = self.audit.events, self.audit.relocations
-        self.assertEqual(events['skill_begin'], self.tid // 2)
+        self.assertEqual(events['skill_begin'], self.tid)
         self.assertGreaterEqual(events['jump_settled'], 1)
         if child:
             self.assertEqual(events['npc_dialog'], 4)
@@ -917,13 +1076,20 @@ class Playable(OfflineTest):
         self.assertEqual(relocations['navigation_flight'], len(self.flights))
         self.assertEqual(relocations['dungeon_event'], sum(bool(r.get('tele_des'))
                             for r in self.tw.rows[f'spaces.s{scene}.event'].values()))
+        first_health = {n: p.initial_hp[wire][0] for m, kind, _, n, wire in p.created
+                        if m == scene and kind == 'Monster' and n in bosses}
+        defeated = sorted({n for m, kind, _, n, wire in p.created if m == scene and kind == 'Monster'
+                           and n in p.battles and wire in p.kills})
         record = dict(scene=scene, seconds=round(clear_time, 2), initial=self.initial,
                       creates=Counter(kind for _, kind, *_ in p.created), removals=len(p.gone),
                       quests=list(dict.fromkeys(p.stages)), kills=len(p.kills), bosses=bosses,
-                      attacks=self.tid // 2, skills=self.skills_used,
+                      boss_hp=first_health, defeated=defeated, attacks=self.tid, skills=self.skills_used,
+                      omitted_elements=events['damage_component_unavailable'],
                       hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
                       notices=p.receipts['rpc_skill_notify'], evades=self.dodges, steps=p.frame,
-                      buttons=self.buttons, portals=self.portals, warps=relocations['dungeon_event'],
+                      buttons=self.buttons, portals=self.portals, doorways=sorted(created_doors),
+                      crossings=self.crossings,
+                      warps=relocations['dungeon_event'],
                       qfly=self.flights, fires=self.opens, chests=self.chests, room=child,
                       over=end, exit=p.raw.map_no, clears=1, bonus=bonus,
                       claimed=p.receipts['rpc_email_receive_email_reward_back'],
@@ -931,7 +1097,7 @@ class Playable(OfflineTest):
                       rejected_moves=self.server.counters['rejected_moves'], jumps=events['jump_settled'],
                       jump_recoveries=events['jump_recovery'], npc_dialogs=events['npc_dialog'])
         self.note('verified', json.dumps(record, ensure_ascii=False))
-        if report := os.environ.get('HJYY_DUNGEON_REPORT'):
+        if report := os.environ.get(self.report_environment):
             with open(report, 'a', encoding='utf-8') as out:
                 print(json.dumps(record, ensure_ascii=False), file=out)
 
@@ -985,12 +1151,18 @@ class Playable(OfflineTest):
                 await self.collect(chest)
             elif op == 'try_interact_npc':
                 await self.dialogue(data)
+            elif op == 'start_navigate' and (gate := self.optional_gate()):
+                await self.walk(gate)
             elif op == 'start_navigate' and math.dist(p.raw.xyz, data['pos']) > .01:
                 self.note('navigate', [round(x, 1) for x in data['pos']])
                 await self.navigate(data['pos'])
             else:
                 await self.step(.5)
         self.note('clear', len(p.kills), p.stages, self.flights, self.buttons, self.opens)
+
+
+class Playable(DungeonPlayer):
+    """One full single-character route through every formal dungeon."""
 
 
 def _case(scene):

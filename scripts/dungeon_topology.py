@@ -299,8 +299,14 @@ def inspect(rows, scene):
     stages = {k for run in runs for k in run['quests']}
     missing = sorted(events.keys() - reached)
     supported = flow._CONTROL | flow._EMIT_KINDS
-    sources = {i for e in events.values() for i in e.get('trap_no_created', ())}
-    sources.update(i for q in stages for i in data['quest'][q].get('trap_id', ()))
+    # Like DungeonFlow._arm_quest_traps, a quest must not activate a trap
+    # assigned to a creation event, even when that event is detached.
+    owned = {i for e in events.values() for i in e.get('trap_no_created', ())}
+    sources = {i for n in reached for i in events[n].get('trap_no_created', ())}
+    sources.update(i for q in stages for i in data['quest'][q].get('trap_id', ())
+                   if i not in owned and data['trap'].get(i, {}).get('type') in (None, 0, 1))
+    revives = {v for e in events.values() for v in e.get('activate_revive_point', ())}
+    activated = {v for n in reached for v in events[n].get('activate_revive_point', ())}
     inactive = sorted(i for i, t in data['trap'].items() if not t.get('is_loaded') and i not in sources)
     return dict(scene=scene, counts={k: len(v) for k, v in data.items()},
                 kinds=dict(sorted(Counter(r['No'] for r in events.values()).items())),
@@ -311,7 +317,7 @@ def inspect(rows, scene):
                             and not r.get('events_triggered_by_hp')],
                 unsupported=sorted({r['No'] for r in events.values()} - supported),
                 cycles=cycles(events), minimum_kills=alternatives(rows, scene, data, rooms, reached),
-                revives=sorted(v for e in events.values() for v in e.get('activate_revive_point', ())),
+                revives=sorted(revives), inactive_revives=sorted(revives - activated),
                 no_solo_entry=rows['scene_info'][scene].get('team_min_num', 1) > 1,
                 scenarios=runs)
 
@@ -331,6 +337,7 @@ def main():
                   'unreachable', x['unreachable'], 'gates', x['unreachable_gates'],
                   'traps', x['inactive_traps'], 'quests', x['unassigned_quests'],
                   'links', x['broken'], 'unsupported', x['unsupported'], 'revives', x['revives'],
+                  'inactive revives', x['inactive_revives'],
                   'cycles', x['cycles'], 'minimum kills', x['minimum_kills'],
                   'routes', [(r['room'], r['over'], r['waiting'], r['unrewarded']) for r in x['scenarios']])
     return int(any(x['unsupported'] or x['no_solo_entry'] or x['cycles'] or x['minimum_kills']['deadlocks'] or any(

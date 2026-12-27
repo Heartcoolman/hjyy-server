@@ -24,6 +24,7 @@ from tests.integration import test_dungeon_coop as coop
 
 EXTRA_RPCS = [
     'bot_leader_enter', 'bot_leader_operation', 'bot_fellow_enter',
+    'rpc_space_popo_event', 'rpc_instance_create_effect',
     'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
     'rpc_boss_stage_changed',
     'rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
@@ -52,6 +53,9 @@ class FlowPeer(coop.Peer):
     """Coop peer that also records every gate set_space_data frame."""
 
     def __init__(self, raw, properties):
+        # Otherwise SimulatedClient consumes weather-only deltas into its
+        # own dictionary before this peer can apply the wire update.
+        raw.filter_notices = False
         self.space_data = {}
         self.space_history = []
         super().__init__(raw, properties)
@@ -425,7 +429,7 @@ class P8EDungeonFlowTest(OfflineTest):
 
         for peer in (leader, member):
             self.assertEqual(peer.space_data['quest_no'], 1)
-            self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+            self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
             self.assertIn(2040, peer.space_data['fuben_info'])
             self.assertEqual(peer.props['space_data']['fuben_info'],
                              peer.space_data['fuben_info'])
@@ -591,7 +595,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertGreater(fuben[spaceno]['timestamp'], 0)
         self.assertEqual(peer.space_data['quest_no'], 1)
         self.assertEqual(peer.space_data['monster_target'], {})
-        self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+        self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
         # The avatar space_data map itself must expose fuben_info.
         self.assertEqual(peer.props['space_data']['fuben_info'], fuben)
 
@@ -630,6 +634,8 @@ class P8EDungeonFlowTest(OfflineTest):
         # traps 31..33 -> TRAP_CHECK 62 (4s delay) -> event63 -> release 3..11 + quest2.
         for serial in (31, 32, 33):
             await self.press_trap(peer, player, inst, serial)
+            self.assertEqual(await peer.wait_rpc('rpc_space_popo_event'),
+                             [flow.traps[serial]['trigger_event']])
         self.assertEqual(flow.quest, 33)
         await self.step(3.9)
         self.assertEqual(flow.quest, 33)
@@ -668,6 +674,10 @@ class P8EDungeonFlowTest(OfflineTest):
         for serial in range(30, 42):
             self.assertIn(serial, inst.by_serial)
 
+        # DungeonKillRequest:35–50 adds all three template counters
+        # with this same name. The goal is 11 kills from 12 placements.
+        self.assertEqual(sum(pair[1] for pair in peer.space_data['monster_target'].values()), 11)
+
         # Kill wave 30..41 -> event11 completes and event13 releases
         # 50..54/81..86 and only then arms trap 4.
         await self.kill_wave(inst, range(30, 42))
@@ -680,6 +690,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(flow.quest, 6)
         self.assert_movie(peer, 12, 204006)
         self.assertEqual(set(flow.armed), {14})
+        self.assertEqual(sum(pair[1] for pair in peer.space_data['monster_target'].values()), 9)
 
         # Kill wave 50..54,81..86 -> event14 -> event40 dialog quest7 + traps 5..9.
         await self.kill_wave(inst, (50, 51, 52, 53, 54, 81, 82, 83, 84, 85, 86))
@@ -749,6 +760,52 @@ class P8EDungeonFlowTest(OfflineTest):
         # wait_rpc already consumed the single clear receipt; OVER must not
         # send a second rpc_instance_get_email_reward / clear mail.
         self.assertFalse(peer.seen('rpc_instance_get_email_reward'))
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.drain()
+        self.assertFalse(peer.props['space_data'].get('fuben_info'))
+        await peer.call('apply_back_to_fuben_space', inst.space_id)
+        await peer.drain()
+        self.assertFalse(peer.seen('on_teleport_in'))
+        self.assertNotEqual(player.actor.body.spaceno, inst.spaceno)
+
+    async def test_abandoned_copy_withdraws_only_its_own_return_panel(self):
+        peer, player, inst = await self.enter(2040)
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        self.assertIn(inst.spaceno, peer.props['space_data']['fuben_info'])
+        await self.step()
+        self.assertIsNotNone(inst.empty_since)
+        await self.step(inst.empty_since + dmod.EMPTY_GRACE_SECONDS + .1 - self.clock)
+        await peer.wait_rpc('rpc_one_team_dungeon_destroy')
+        self.assertTrue(inst.destroyed)
+        self.assertFalse(peer.props['space_data'].get('fuben_info'))
+        self.assertNotIn('quest_no', peer.space_data)
+
+    async def test_destroy_old_copy_does_not_hide_new_instance_return_panel(self):
+        peer, player, old = await self.enter(2040, level=80)
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        await peer.call('apply_enter_space', 2050, b'', {})
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        active = self.mgr.instance_for_player(player)
+        self.assertEqual(active.spaceno, 2050)
+        await self.mgr._destroy_instance(old, notify=True)
+        await peer.drain()
+        self.assertFalse(peer.seen('rpc_one_team_dungeon_destroy'))
+        self.assertIn(active.spaceno, peer.props['space_data']['fuben_info'])
+        self.assertIs(self.mgr.panel_for_player(player), active)
 
     def assert_movie(self, peer, serial, animation):
         info = peer.space_data[f'space_events_{serial}']
@@ -792,7 +849,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(inst.by_serial, {})
         self.assertEqual(inst.boss_actors, {})
         self.assertEqual(peer.space_data['quest_no'], 1)
-        self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+        self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
         self.assertEqual(peer.space_data['space_events_2'], 2)
         self.assertIn(1, flow.created_traps)
         self.assertIn(2050, peer.space_data['fuben_info'])
@@ -877,6 +934,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(peer.space_data['space_events_15'], 15)
         self.assertEqual(flow.weather, 6)
         self.assertEqual(flow.time_setting, 1)
+        self.assertNotIn('space_events_33', peer.space_data)
         self.assertNotIn(key1, peer.props.get('space_data', {}))
         gate = flow.room_exits[1][0]
         self.move(player, gate['position'])
@@ -893,6 +951,12 @@ class P8EDungeonFlowTest(OfflineTest):
         await peer.confirm_arrival()
         await self.step()
         self.assertEqual(player.actor.body.spaceno, inst.spaceno)
+        self.assertEqual(peer.props['weather']['current_weather'], flow.events[31]['weather_id'])
+        self.assertEqual(peer.props['weather']['fuben_shichen'], flow.events[32]['change_time'])
+        self.assertEqual(peer.space_data.get('space_events_33'), 33)
+        await flow.send_snapshot(self.world, inst, player, self.mgr)
+        await peer.drain()
+        self.assertEqual(self.space_keys(peer).count('space_events_33'), 1)
 
         # trap2 -> event34 wave 30..39 + quest6 -> event35 wait10 quest7 + trap3.
         await self.step_trap(player, inst, 2)
