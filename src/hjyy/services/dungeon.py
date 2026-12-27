@@ -92,10 +92,36 @@ ROLL_ORDER = {ROLL_NEED: 3, ROLL_GREED: 2, ROLL_ABSTAIN: 1}
 ROLL_TIMEOUT = 30.0
 EMPTY_GRACE_SECONDS = 30.0
 LOOP_INTERVAL = 0.1
-LEGACY_SPACENOS = frozenset({2040, 2041, 2050})
-FIVE_PERSON = LEGACY_SPACENOS | {2042, 2060, 2070, 2085, 2090, 2091, 2092}
-TEN_PERSON = frozenset({2081, 2082, 2084, 2126, 2127})
-SUPPORTED_SPACENOS = FIVE_PERSON | TEN_PERSON
+# Independent acceptance manifest for this archive. Admission and gameplay
+# use the loaded tables, not this list. The old counter keys remain readable
+# to avoid resetting weekly limits on existing characters.
+SUPPORTED_SPACENOS = frozenset({2040, 2041, 2042, 2050, 2060, 2070, 2081, 2082,
+                                2084, 2085, 2090, 2091, 2092, 2126, 2127})
+_MONSTER_KEYED_SAVES = frozenset({2040, 2041, 2050})
+
+
+def formal_scenes(tw):
+    """The level-capped clients' play index plus matching guide and map data."""
+    from .tw_data import generation_index
+
+    def build():
+        rows = tw.rows
+        eligible = set()
+        for scene in rows.get('play_index', {}).get(37, {}).get('instance_no', ()):
+            guide = rows.get('instance_guide', {}).get(scene, {})
+            info = rows.get('scene_info', {}).get(scene, {})
+            reward = rows.get('fuben_rewards', {}).get(scene, {})
+            slots = guide.get('member_limit')
+            if (slots in (5, 10) and guide.get('level_limit', math.inf) <= level_cap.HARD_CAP
+                    and '修习一' not in guide.get('instance_name', '')
+                    and info.get('space_type') == 1 and info.get('need_team_type', 0) == int(slots == 10)
+                    and reward.get('boss_no')
+                    and len(reward['boss_no']) == len(guide.get('all_boss_id', ()))
+                    and all(rows.get(f'spaces.s{scene}.{k}') for k in ('monster', 'event', 'quest'))):
+                eligible.add(scene)
+        return frozenset(eligible)
+
+    return generation_index(tw, 'dungeon.formal_scenes', None, build)
 
 
 def is_child_scene(tw, number):
@@ -104,7 +130,7 @@ def is_child_scene(tw, number):
         return False
     scenes = tw.rows.get('scene_info', {})
     parent = scenes.get(number, {}).get('main_scene')
-    return (parent in SUPPORTED_SPACENOS
+    return (parent in formal_scenes(tw)
             and number in scenes.get(parent, {}).get('child_ins_no', ()))
 
 
@@ -279,7 +305,7 @@ def boss_reward_count(entry, boss_no, kind, now):
 
 
 def counter_key(tw, scene, boss):
-    if scene in LEGACY_SPACENOS:
+    if scene in _MONSTER_KEYED_SAVES:
         return boss
     index = tw.get('fuben_rewards', scene)['boss_no'].index(boss)
     return tw.get('instance_guide', scene)['all_boss_id'][index]
@@ -296,7 +322,7 @@ def fuben_times(tw, entry, now):
     result = {}
     if not entry.get('num_map'):
         return result
-    for scene in sorted(SUPPORTED_SPACENOS):
+    for scene in sorted(formal_scenes(tw)):
         counts = _counts(tw, entry, scene, now)
         if not any(counts.values()):
             continue
@@ -550,20 +576,8 @@ class DungeonManager:
 
     # ------------------------------------------------------------------ helpers
     def supported(self, spaceno):
-        if type(spaceno) is not int or self.world is None or spaceno not in SUPPORTED_SPACENOS:
-            return False
-        rows = self.world.tw.rows
-        guide = rows.get('instance_guide', {}).get(spaceno, {})
-        scene = rows.get('scene_info', {}).get(spaceno, {})
-        reward = rows.get('fuben_rewards', {}).get(spaceno, {})
-        capacity = 10 if spaceno in TEN_PERSON else 5
-        return (guide.get('member_limit') == capacity and guide.get('level_limit', 130) <= 129
-                and '修习一' not in guide.get('instance_name', '')
-                and scene.get('space_type') == 1
-                and scene.get('need_team_type', 0) == int(capacity == 10)
-                and bool(reward.get('boss_no'))
-                and len(reward['boss_no']) == len(guide.get('all_boss_id', ()))
-                and all(rows.get(f'spaces.s{spaceno}.{k}') for k in ('monster', 'event', 'quest')))
+        return (type(spaceno) is int and self.world is not None
+                and spaceno in formal_scenes(self.world.tw))
 
     def instance_for(self, space_id):
         if type(space_id) is str:
@@ -601,7 +615,7 @@ class DungeonManager:
 
     def instance_for_player_scene(self, player):
         scene_no = player.actor.body.spaceno
-        if scene_no not in SUPPORTED_SPACENOS and not is_child_scene(self.world.tw, scene_no):
+        if not self.supported(scene_no) and not is_child_scene(self.world.tw, scene_no):
             return None
         pid = player.session.entity.wire_id
         for inst in self.instances.values():
@@ -830,7 +844,7 @@ class DungeonManager:
         counts[boss] += 1
         if min(counts.values()) == complete:
             return True
-        for other in sorted(SUPPORTED_SPACENOS - {scene}):
+        for other in sorted(formal_scenes(tw) - {scene}):
             if not _shared_zongshi(tw, other):
                 continue
             info = tw.get('scene_info', other)

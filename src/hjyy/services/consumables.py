@@ -331,12 +331,12 @@ def box_reward(tw, row, count, level):
 
 def _clear_boxes(tw):
     """Only direct one_time_bonus -> fixed_stuff -> item_box links."""
-    from .dungeon import SUPPORTED_SPACENOS
+    from .dungeon import formal_scenes
     from .tw_data import generation_index
 
     def build():
         boxes = {}
-        for scene in SUPPORTED_SPACENOS:
+        for scene in formal_scenes(tw):
             rid = tw.rows.get('fuben_rewards', {}).get(scene, {}).get('one_time_bonus')
             parent = tw.rows['rewards'].get(rid)
             if not parent or parent.get('id') != rid:

@@ -2,7 +2,7 @@
 import unittest
 
 from hjyy.services import dungeon_flow, world_traps
-from hjyy.services.dungeon import SUPPORTED_SPACENOS
+from hjyy.services.dungeon import SUPPORTED_SPACENOS, formal_scenes
 from hjyy.services.tw_data import TwData
 from scripts import dungeon_topology as graph
 
@@ -13,6 +13,7 @@ class Topology(unittest.TestCase):
         cls.tw = TwData.load()
 
     def test_every_formal_route_has_an_exit_and_all_awards(self):
+        self.assertEqual(formal_scenes(self.tw), SUPPORTED_SPACENOS)
         reports = [graph.inspect(self.tw.rows, s) for s in sorted(SUPPORTED_SPACENOS)]
         self.assertEqual(len(reports), 15)
         self.assertEqual(sum(r['counts']['event'] for r in reports), 1069)
