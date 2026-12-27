@@ -96,6 +96,14 @@ TEN_PERSON = frozenset({2081, 2082, 2084, 2126, 2127})
 SUPPORTED_SPACENOS = FIVE_PERSON | TEN_PERSON
 
 
+def is_child_scene(tw, number):
+    """A night room is part of a dungeon but never a public entry point."""
+    scenes = tw.rows['scene_info']
+    parent = scenes.get(number, {}).get('main_scene')
+    return (parent in SUPPORTED_SPACENOS
+            and number in scenes.get(parent, {}).get('child_ins_no', ()))
+
+
 # instance_guide.all_boss_id -> fuben_rewards.boss_no -> monsters.prototype_id
 # -> proto_monsters.posi_skill. Names/P1..P3 and transitions are from skill;
 # boss_stage_change_tips_info[56001] explicitly adds 探梅踏雪 at P2.
@@ -562,14 +570,18 @@ class DungeonManager:
         return self.instance_for_player_scene(player) if player is not None else None
 
     def _in_copy(self, inst, player):
-        if player.actor.body.spaceno != inst.spaceno:
-            return False
         raw = getattr(player, 'space_id', None)
-        return not raw or self.world.app.codec.wire(raw) == inst.space_id
+        if raw and self.world.app.codec.wire(raw) != inst.space_id:
+            return False
+        scene = player.actor.body.spaceno
+        if scene == inst.spaceno:
+            return True
+        return bool(raw and inst.flow and is_child_scene(self.world.tw, scene)
+                    and inst.flow.room_scene(player.session.entity.wire_id) == scene)
 
     def instance_for_player_scene(self, player):
         scene_no = player.actor.body.spaceno
-        if scene_no not in SUPPORTED_SPACENOS:
+        if scene_no not in SUPPORTED_SPACENOS and not is_child_scene(self.world.tw, scene_no):
             return None
         pid = player.session.entity.wire_id
         for inst in self.instances.values():
@@ -600,7 +612,7 @@ class DungeonManager:
             if self._in_copy(inst, player):
                 if pid in inst.members_in_space and pid not in inst.departed:
                     return inst
-            elif player.actor.body.spaceno not in SUPPORTED_SPACENOS and pid not in inst.members_in_space:
+            elif not self.world.visits.is_dungeon(player.actor.body.spaceno) and pid not in inst.members_in_space:
                 return inst
         return None
 
@@ -1160,8 +1172,15 @@ class DungeonManager:
             await self._fail(player.session, inst.spaceno, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT)
             return
         self._sync_roster(inst)
+        dest = inst.flow.room_scene(pid) or inst.spaceno
+        if dest in player.session.missing_maps:
+            await self._fail(player.session, dest, ERR_ENTER_SPACE_MAP_NOT_DOWNLOAD)
+            return
         pos, yaw = inst.entrance, inst.orientation
-        if pid in inst.arrivals:
+        if dest != inst.spaceno:
+            child = self.world.scenes.entrance(dest)
+            pos, yaw = child['entrance'], child['yaw']
+        elif pid in inst.arrivals:
             pos, yaw = inst.flow.spawn_point(inst, reenter=True)
         # Ensure roots exist & clear stale entry votes before transfer.
         def prep(state):
@@ -1172,7 +1191,7 @@ class DungeonManager:
         if inst.destroyed or self._team_of_pid(pid) is not team:
             return
         await self.world.visits.dungeon_transfer(
-            player, inst.spaceno, inst.space_id, pos, yaw, 'dungeon_enter')
+            player, dest, inst.space_id, pos, yaw, 'dungeon_enter')
         inst.departed.discard(pid)
         inst.arrivals.add(pid)
         inst.members_in_space.add(pid)
@@ -1292,6 +1311,8 @@ class DungeonManager:
         if inst is not None:
             flow = getattr(inst, 'flow', None)
             if flow is not None:
+                from . import dungeon_interactions
+                dungeon_interactions.leave(flow, pid)
                 await flow.clear_for_player_locked(self.world, inst, player)
             try:
                 from hjyy.entities.avatar_members import imp_bot_leader
@@ -1917,28 +1938,58 @@ class DungeonManager:
             await self._finish_dungeon(inst)
 
     async def yesu(self, session, *, choose=False, room=None):
-        """imp_instance.py:140/144 (Bool, Dict), instance_service.py:139/191."""
+        """imp_instance:140–151, instance_service:139–196, npc_func:955–957.
+
+        A status query opens the room picker. A successful selection also
+        changes space, preserving the team's private copy id.
+        """
+        from . import dungeon_interactions
         player = self.world.players.get(session.entity.guid)
         if player is None or player.session is not session:
             return
         async with player.lock:
             inst = self.instance_for_player(player)
             pid = session.entity.wire_id
-            if (inst is None or inst.flow is None or pid not in inst.members_in_space
+            if (inst is None or inst.flow is None or not inst.flow.room_options
                     or session.state != 'IN_GAME' or player.pending or player.combat.dead
-                    or self.world.players.get(player.actor.guid) is not player):
+                    or inst.wipe_in_progress or player.air.active
+                    or self.world.players.get(player.actor.guid) is not player
+                    or pid not in self._sync_roster(inst)):
                 return
             flow = inst.flow
-            if 1 not in flow.gameplay_open or 1 in flow.gameplay_done:
+            game = flow.room_options['id']
+            if game not in flow.gameplay_open or game in flow.gameplay_done:
                 return
+            npc = flow.room_chooser()
+            parent = player.actor.body.spaceno == inst.spaceno
+            nearby = (parent and npc and npc['serial_id'] in flow.npcs_present
+                      and dungeon_interactions.at_npc(self.world, player, npc, 200))
+            # imp_instance:150 can auto-open for configured rooms. Normal
+            # requests originate at the room selector NPC, never a remote pose.
+            can_open = parent and (nearby or flow.room_options.get('kaiqi_dakai_jiemian'))
+            inst.members_in_space.add(pid)  # a confirmed arrival can precede the next tick
             if choose:
-                ok = flow.select_room(self.world, inst, pid, room, time.monotonic())
+                child = flow.room_options.get(f'room{room}_no') if type(room) is int else None
+                if parent:
+                    ok = bool(can_open and child and child not in session.missing_maps
+                              and flow.select_room(self.world, inst, pid, room, time.monotonic()))
+                else:
+                    ok = bool(child and child == player.actor.body.spaceno
+                              and flow.room_members.get(room) == pid)
                 name = 'rpc_space_wanfa_yesu_enter_house_back'
             else:
+                if not can_open:
+                    return
                 ok = True
                 name = 'rpc_space_wanfa_yesu_get_house_status_back'
             async with movement_delivery(session):
                 await session.reply(name, ok, flow.room_status())
+            if choose and ok and parent and self.instance_for_player(player) is inst:
+                entry = self.world.scenes.entrance(child)
+                dungeon_interactions.leave(flow, pid)
+                await self.world.visits.dungeon_transfer(
+                    player, child, inst.space_id, entry['entrance'], entry['yaw'], 'dungeon_room_enter')
+                await flow.send_snapshot_locked(self.world, inst, player)
 
     async def _advance_flow(self, inst, now_mono=None, now_wall=None):
         flow = getattr(inst, 'flow', None)
@@ -2231,7 +2282,6 @@ class DungeonManager:
     async def _reset_wipe(self, inst):
         """Reset surviving bosses to full HP and revive all members at entrance/save point."""
         try:
-            xyz, yaw = self._wipe_spawn_point(inst)
             for key in list(inst.summons):
                 _retire_wave(inst, key)
             for actor in inst.monsters.values():
@@ -2260,6 +2310,7 @@ class DungeonManager:
                     async with p.lock:
                         if not p.combat.dead or p.pending or self.instance_for_player(p) is not inst:
                             continue
+                        xyz, yaw = self._wipe_spawn_point(inst, p)
                         await self._revive_at_point_locked(p, xyz, yaw)
                         inst.departed.discard(p.session.entity.wire_id)
                         inst.members_in_space.add(p.session.entity.wire_id)
@@ -2268,8 +2319,11 @@ class DungeonManager:
         finally:
             inst.wipe_in_progress = False
 
-    def _wipe_spawn_point(self, inst):
+    def _wipe_spawn_point(self, inst, player=None):
         # Never use stale saves from a different scene, member or private copy.
+        if player and player.actor.body.spaceno != inst.spaceno and self._in_copy(inst, player):
+            child = self.world.scenes.entrance(player.actor.body.spaceno)
+            return child['entrance'], child['yaw']
         return inst.flow.spawn_point(inst) if inst.flow else (inst.entrance, inst.orientation)
 
     async def _revive_at_point_locked(self, player, xyz, yaw):
@@ -2317,6 +2371,9 @@ class DungeonManager:
             if pid in inst.members and not inst.destroyed:
                 inst.member_online[pid] = False
                 inst.members_in_space.discard(pid)
+                if inst.flow:
+                    from . import dungeon_interactions
+                    dungeon_interactions.leave(inst.flow, pid)
         try:
             from hjyy.entities.avatar_members import imp_bot_leader
             imp_bot_leader.on_player_offline(self.world, player)

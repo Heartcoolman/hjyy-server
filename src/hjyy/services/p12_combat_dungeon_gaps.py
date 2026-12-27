@@ -1439,7 +1439,11 @@ class DungeonManager(dungeon.DungeonManager):
         if name.endswith('enter_in_pause'):
             if pid in self.pauses:
                 return False
-            duration = self.world.tw.get('dungeon_bot_config', 1)['zhandouhuifu_shijian']
+            # state_pause:23,41–49,56–79. Input can replace the initial
+            # five-second timer with the default three-second timer. Only
+            # in battle does the client force dungeon_bot_config's value.
+            duration = (self.world.tw.get('dungeon_bot_config', 1)['zhandouhuifu_shijian']
+                        if player.combat.in_battle else 3)
             self.pauses[pid] = inst, _location(player), leader, self.monotonic() + duration, nav
             if leader:
                 nav['state'] = 'pause'
@@ -1450,24 +1454,13 @@ class DungeonManager(dungeon.DungeonManager):
             return False
         self.pauses.pop(pid)
         if leader:
-            pos = inst.flow.guidance_target(self.world, inst, player) if inst.flow else None
-            if pos is None:
-                await imp_bot_leader.stop_for_player_locked(self.world, player)
-            elif await imp_bot_leader._send_navigate_locked(player.session, pos, enter_state=True):
-                nav.update(state='navigate', last_target=tuple(pos))
+            await imp_bot_leader.update_locked(self.world, inst, player, nav, restart=True)
         else:
             # fellow_states/statem.py:23–30. Respect a stopped team follow.
             leader_id = self._team_of_pid(pid).leader
             follow = self.world.p11_team.follows.get(pid) == (inst.team_id, leader_id)
             self.world.p11_team.send(pid, 'bot_fellow_enter', 'follow' if follow else 'stop')
         return True
-
-    async def _refresh_bot_leaders(self, inst):
-        if (pause := self.pauses.get(inst.leader_pid)) and pause[0] is inst and pause[2]:
-            if self._navigation(inst, inst.leader_pid) is pause[4]:
-                return
-            self.pauses.pop(inst.leader_pid)
-        await super()._refresh_bot_leaders(inst)
 
     async def _open_rolls(self, inst, boss_no, items, eligible_pids, *, stuff_rid, timeout=dungeon.ROLL_TIMEOUT):
         if timeout == dungeon.ROLL_TIMEOUT and self._navigation(inst, inst.leader_pid):

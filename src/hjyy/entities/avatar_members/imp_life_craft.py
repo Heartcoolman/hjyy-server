@@ -111,7 +111,9 @@ def _stuff_initial(tw, number, fallback):
 
 async def operate(session, name, args):
     if name in ('rpc_interactcom_collect', 'rpc_ahead_finish_collect'):
-        from hjyy.services import p11_battlefield as pvp, p11_treasure_guild_war as wars
+        from hjyy.services import dungeon_interactions, p11_battlefield as pvp, p11_treasure_guild_war as wars
+        if await dungeon_interactions.request(session, name, args):
+            return
         if await pvp.intercept(session, name, args) or (
                 name == 'rpc_interactcom_collect' and await wars.collect_force(session, name, args)):
             return

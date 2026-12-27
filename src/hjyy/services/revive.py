@@ -33,7 +33,7 @@ async def revive(world, player, name, now, *, guild_point=None):
             return 'missing_revive_item'
         pos, yaw = actor.body.position, actor.body.yaw
     elif inst is not None:
-        pos, yaw = dungeons._wipe_spawn_point(inst)
+        pos, yaw = dungeons._wipe_spawn_point(inst, player)
     else:
         anchor = world.visits.scene(scene)
         pos, yaw = guild_point or anchor['spawn'], anchor['yaw']
