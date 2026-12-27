@@ -25,16 +25,10 @@ from tests.simulator.protocol import read_prop
 
 
 class MemberPhone(Phone):
-    def __init__(self, client):
-        self.initial_hp = {}
-        super().__init__(client)
-
     def _handle(self, method, msg):
         super()._handle(method, msg)
         if method in (11, 13) and msg.method.md5 == b'rpc_start_fuben_vote':
             self.inbox.append(('rpc_start_fuben_vote', read_prop(msg.param)))
-        if method == 12 and (mob := self.entries[msg.guid]).kind == 'Monster':
-            self.initial_hp[mob.wire] = mob.hp, mob.data['attr']['HP_MAX']
 
 
 class PartyPlay(OfflineTest):
