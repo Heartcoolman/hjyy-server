@@ -76,10 +76,13 @@ class SceneActors:
     def candidates(self, world, inst, player):
         from . import dungeon_fields, dungeon_interactions
         scene, flow = player.actor.body.spaceno, inst.flow
+        pid = player.session.entity.wire_id
         if scene == inst.spaceno:
-            yield from self.parent(world, flow)
+            for actor in self.parent(world, flow):
+                if (actor.entity.kind != 'HeightTrapEntity'
+                        or (pid, actor.placement) not in flow.used_portals):
+                    yield actor
         else:
-            pid = player.session.entity.wire_id
             if flow.room_scene(pid) != scene:
                 return
             for row in flow.room_exits.get(flow.room_for(pid), ()):

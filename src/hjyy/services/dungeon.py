@@ -2328,6 +2328,8 @@ class DungeonManager:
         """Reset surviving bosses to full HP and revive all members at entrance/save point."""
         from . import dungeon_mechanics
         try:
+            if inst.flow is not None:
+                inst.flow.used_portals.clear()
             for mob in list(inst.boss_actors.values()):
                 await dungeon_mechanics.clear(self.world, inst, mob)
             for key in list(inst.summons):

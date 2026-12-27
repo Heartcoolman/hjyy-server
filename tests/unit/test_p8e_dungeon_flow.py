@@ -389,6 +389,35 @@ class P8EDungeonFlowTest(OfflineTest):
             peer.teleports.clear()
         return peers, inst
 
+    async def test_event_door_consumption_is_per_player_until_close_or_wipe(self):
+        peers, inst = await self.enter_team(2042, level=129)
+        flow, row = inst.flow, inst.flow.traps[51]
+        self.assertFalse(row.get('always_live'))
+        self.assertNotIn(51, flow.created_traps)
+        # Isolate the authored release and deletion independently of a run.
+        flow._apply_action(self.world, inst, 17, flow.events[17], flow.events[17]['No'], self.clock)
+        await self.step()
+        door = inst.objects.traps[51]
+        for i, (peer, player) in enumerate(peers):
+            self.assertIn(door.guid, player.view.members)
+            self.move(player, row['position'])
+            await self.step()
+            await peer.wait_for(lambda: len(peer.transforms) == 1)
+            self.assertEqual(peer.transforms[-1][0], row['chuansong_zuobiao'])
+            self.assertNotIn(door.guid, player.view.members)
+            self.assertNotIn(51, flow.triggered_traps)
+            self.assertEqual(len(flow.used_portals), i+1)
+            await self.step()
+            self.move(player, row['position'])
+            await self.step()
+            self.assertEqual(len(peer.transforms), 1)
+        await self.mgr._reset_wipe(inst)
+        self.assertFalse(flow.used_portals)
+        flow._apply_action(self.world, inst, 137, flow.events[137], flow.events[137]['No'], self.clock)
+        await self.step()
+        self.assertNotIn(51, flow._active_trap_serials())
+        self.assertNotIn(51, inst.objects.traps)
+
     async def test_two_players_share_flow_snapshots_and_updates(self):
         peers, inst = await self.enter_team(2040, level=50)
         (leader, lp), (member, mp) = peers

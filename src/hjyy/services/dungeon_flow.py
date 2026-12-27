@@ -151,6 +151,7 @@ class DungeonFlow:
         self.released = set()          # monster serials spawned by flow/preload
         self.created_traps = {i for i, row in self.traps.items() if row.get('is_loaded')}
         self.triggered_traps = set()
+        self.used_portals = set()      # (wire pid, serial) for this attempt
         self.npcs_present = {i for i, row in self.npcs.items() if row.get('is_loaded')}
         self.teleports = []            # due time, event, recipient generation(s)
         self.entities_dirty = False
@@ -991,6 +992,7 @@ class DungeonFlow:
                 or player.session.entity.wire_id not in inst.members_in_space):
             return []
         session = player.session
+        pid = session.entity.wire_id
         memory = world_traps.memory_for(session)
         scope = (self.scene, inst.space_id)
         if memory.scope != scope:
@@ -1009,7 +1011,7 @@ class DungeonFlow:
             entered = inside - memory.active
             for serial in sorted(entered):
                 row = self.traps[serial]
-                if row.get('type') != TRAP_TELEPORT:
+                if row.get('type') != TRAP_TELEPORT or (pid, serial) in self.used_portals:
                     continue
                 target = world_traps.teleport_target(world.tw, self.scene, serial)
                 if target is None:
@@ -1018,8 +1020,12 @@ class DungeonFlow:
                 await world.transform_locked(player, target[1], player.actor.body.yaw,
                                              source='dungeon_portal')
                 memory.active = frozenset(inside)
+                # A successful warp has no shared kill/check credit. The
+                # shared trap remains available to other players until its
+                # authored DELETE_TRAP. A wipe resets personal consumption.
                 if not row.get('always_live'):
-                    self.trigger_trap(world, inst, serial, now=now)
+                    self.used_portals.add((pid, serial))
+                    self.entities_dirty = True
                 return []
             memory.active = frozenset(inside)
             for serial in sorted(inside):
@@ -1308,6 +1314,7 @@ class DungeonFlow:
         drop_prop = pid in self.synced_players
         if pid is not None:
             self.synced_players.discard(pid)
+            self.used_portals = {item for item in self.used_portals if item[0] != pid}
             self.playing.pop(pid, None)
             self.issued_movies = {item for item in self.issued_movies if item[0] != pid}
         from .world_traps import memory_for
