@@ -35,6 +35,10 @@ C2S -> S2C:
 Argument counts are defended here as well as by the catalog: a call with the
 wrong number of arguments answers the route's failure code instead of raising.
 """
+import asyncio
+import time
+
+from hjyy.sync.schema import View
 from hjyy.services import day_play, equip_forge, equipment, identity_work, life_skills
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync import p7_life_craft
@@ -109,8 +113,36 @@ def _stuff_initial(tw, number, fallback):
     return fallback
 
 
-async def operate(session, name, args):
-    if name in ('rpc_interactcom_collect', 'rpc_ahead_finish_collect'):
+async def abandon(session):
+    """mining:437. Only interrupt our own live interaction."""
+    name = 'rpc_abandon_collect'
+    async with day_play.owner(session, p7_life_craft.INTERACTCOM_SKILL, name) as player:
+        if player is None:
+            return False
+        props = player.actor.properties
+        root = props.snapshot_root(p7_life_craft.INTERACTCOM_SKILL, View.STORE)
+        if not root.get('collect_wire'):
+            return False
+
+        def cancel(state):
+            life_skills.clear_collect(state[p7_life_craft.INTERACTCOM_SKILL])
+            return OK
+
+        await day_play.transact(session, player, name, lambda state: None, cancel,
+                                lambda code, data: [])
+        return True
+
+
+async def _complete(session, wire, end_ms):
+    # Ordinary MiningWork waits for the server's finish reply. An early finish
+    # packet and the scheduled callback compete under the same player lock.
+    await asyncio.sleep(max(0, end_ms / 1000 - time.time()))
+    if session.state == 'IN_GAME' and getattr(session, 'entity', None) is not None:
+        await operate(session, 'rpc_ahead_finish_collect', (wire,), expected=end_ms)
+
+
+async def operate(session, name, args, *, expected=None):
+    if expected is None and name in ('rpc_interactcom_collect', 'rpc_ahead_finish_collect'):
         from hjyy.services import dungeon_interactions, p11_battlefield as pvp, p11_treasure_guild_war as wars
         if await dungeon_interactions.request(session, name, args):
             return
@@ -121,12 +153,19 @@ async def operate(session, name, args):
     async with day_play.owner(session, root, name) as player:
         if player is None:
             return
+        if expected is not None:
+            saved = player.actor.properties.snapshot_root(root, View.STORE)
+            if (saved.get('collect', {}).get('end_ms') != expected
+                    or saved.get('collect_wire') != args[0]):
+                return
         schema = player.actor.properties.schema
         if any(entry not in schema.children for entry in p7_life_craft.ROOTS):
             day_play.gap(session, name, 'life_craft_roots_not_integrated')
             return
         tw = session.app.world.tw
         box = {}
+        if name in ('rpc_interactcom_collect', 'rpc_ahead_finish_collect'):
+            harvest = life_skills.harvest_view(player, tw)
 
         def before(state):
             p7_life_craft.initialize(state, tw)
@@ -156,7 +195,11 @@ async def operate(session, name, args):
             if name == 'rpc_interactcom_collect':
                 if count != 2:
                     return life_skills.COLLECT_DATA_INVALID
-                return life_skills.start_collect(trial, tw, *args_list)
+                prior = trial[root].get('collect', {}).get('end_ms')
+                code = life_skills.start_collect(trial, tw, *args_list, view=harvest)
+                if code == OK and trial[root]['collect']['end_ms'] != prior:
+                    box['timer'] = trial[root]['collect']['end_ms']
+                return code
             if name == 'rpc_interactcom_collect_accelerate':
                 if count != 2:
                     box['data'] = {'collect_id': 0, 'accelerate_level': 0}
@@ -166,7 +209,7 @@ async def operate(session, name, args):
             if name == 'rpc_ahead_finish_collect':
                 if count != 1:
                     return life_skills.COLLECT_DATA_INVALID
-                code, box['data'] = life_skills.finish_collect(trial, tw, *args_list)
+                code, box['data'] = life_skills.finish_collect(trial, tw, *args_list, view=harvest)
                 return code
             if name == 'rpc_interactcom_occupy_use':
                 if count != 1:
@@ -253,7 +296,9 @@ async def operate(session, name, args):
                          box['e_no'], box['e_id'])]
             return []
 
-        await day_play.transact(session, player, name, before, run, replies)
+        code = await day_play.transact(session, player, name, before, run, replies)
+        if code == OK and box.get('timer'):
+            asyncio.create_task(_complete(session, args[0], box['timer']))
 
 
 ROUTES = {name: Method(operate, (arity,), 'catalog') for name, (_, arity) in ROUTE_INFO.items()}

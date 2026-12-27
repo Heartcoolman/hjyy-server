@@ -22,6 +22,11 @@ Client evidence
   identity_do_event reads d['event'/'errcode'/'data'].
 
 Inference
+- identity_service:593, identity_grow_main:62, business_main:118 and
+  haoxia_main_item:65 read four distinct levels. The first three reference
+  next-level costs, haoxia_cultivate.exp_level_up is on the current row.
+  rewards.gamescore triples use wealth_token_definition IDs. 50389–50393
+  grant both 49 and 50, 110169 grants 62. Only declared wallets are credited.
 - A level-up grants new_identity_attr_point[id].point free points.
 - new_identity_init_skill.init_id_skill are skill ids held at rank 1 (they are
   the two skills with an unlock_initial row).
@@ -36,8 +41,7 @@ SERVER_DRAFT_POLICY
 
 Gaps (recorded, nothing sent)
 - identity_upgrade, identity_upgrade_multi_level, identity_upgrade_attr_to_max:
-  identity_attr_base is in the client archive (data/identity_attr_base.py) but
-  is not loaded into the typed tables.
+  the B2 adapter uses the loaded identity_attr_base. No legacy fallback.
 - identity_reset_cultivate_level: refund and cooldown are unknown.
 - identity_clear_identity: fee and cooldown are unknown.
 - identity_life_produce: no product table. identity_use_skill: effects are not
@@ -167,10 +171,19 @@ async def run(session, name, *, need, operate, replies, ok=0, full=day_play.BAG_
         tw, now = session.app.world.tw, int(time.time())
         bound = supports_bound_items(schema)
         out = {}
+        roster = None
+        if need[0][0] in ('yabiao', 'xingshang'):
+            from . import xingshang_yabiao
+            roster = xingshang_yabiao.party_snapshot(session.app.world, player)
 
         def apply(data):
             try:
-                out['result'] = operate(data, tw, now, bound)
+                if roster is not None:
+                    with xingshang_yabiao.party(roster):
+                        out['result'] = operate(data, tw, now, bound)
+                    xingshang_yabiao.project_goods(data, roster)
+                else:
+                    out['result'] = operate(data, tw, now, bound)
             except FieldError:
                 out['result'] = full, {}
             return day_play.OK if out['result'][0] == ok else -1
@@ -220,7 +233,7 @@ def earn(data, kind, amount):
 
 
 def pay_yueli(data, amount):
-    """阅历 has no wallet in the integrated schema; never treat that as free."""
+    """Missing legacy wallets must not make a paid operation free."""
     if not amount:
         return True
     if 'yueli' not in data['base']:
@@ -231,14 +244,52 @@ def pay_yueli(data, amount):
     return True
 
 
-def reward(data, tw, reward_id, *, bound, rng=RANDOM):
+# identity_grow_main:62 and haoxia_main_item:65 use dedicated progress
+# properties. Keep legacy receipts with only one representation usable.
+_PROGRESS = {2: 'grave_level_progress', 4: 'haoxia_level_progress'}
+
+
+def _scores(data, tw, row, rng, missing):
+    identity = data.get(IDENTITY, {})
+    config = tw.rows['new_identity_select'].get(current(data), {})
+    for token, lo, hi in row.get('gamescore', ()):
+        if token == config.get('business_fee_type'):
+            key = 'business_fee_value'
+        elif token == config.get('business_skill_fee_type'):
+            key = 'skill_fee_value'
+        else:
+            missing.add(f'unsupported_gamescore.{token}')
+            continue
+        wallet = identity.setdefault(key, {})
+        progress = _PROGRESS.get(current(data)) if key == 'business_fee_value' else None
+        wallet[token] = wallet.get(token, identity.get(progress, 0)) + rng.randint(lo, hi)
+        if progress:
+            identity[progress] = wallet[token]
+
+
+def reward(data, tw, reward_id, *, bound, rng=RANDOM, now=None):
     """Pay what one rewards row can pay: items, 铜钱 and 银两.
 
-    Returns (items, unpaid column names). Curve, buff and score columns are not
-    paid, as for monster drops. FieldError when the bag cannot hold the items.
+    Pay identity wallets and applicable divination bonus rows. Keep unknown
+    reward curves and scores in the list of unpaid columns.
     """
     drop, missing = kill_rewards.Drop(), set()
     kill_rewards.roll(tw, reward_id, data['base']['level'], rng, drop, missing)
+    from . import fuyuan
+    row = tw.get('rewards', reward_id)
+    _scores(data, tw, row, rng, missing)
+    if row.get('gamescore'):
+        missing.discard('unsupported_reward_field.gamescore')
+    if row.get('buff_reward'):
+        missing.discard('unsupported_reward_field.buff_reward')
+    stamp = time.time() if now is None else now
+    for extra in fuyuan.bonus_rewards(data, tw, reward_id, stamp):
+        bonus = tw.get('rewards', extra)
+        kill_rewards.roll(tw, extra, data['base']['level'], rng, drop, missing)
+        if 'yueli' in bonus:
+            base = data['base']
+            base['yueli'] = base.get('yueli', 0) + rng.randint(*bonus['yueli'])
+            missing.discard('unsupported_reward_field.yueli')
     if drop.items:
         day_play.grant(data, tw, drop.items, bound=bound)
     earn(data, 3, drop.gold)
@@ -258,22 +309,36 @@ def upgrade_level(data, tw):
     identity = current(data)
     if not identity:
         return ERR_NOT_NEW_IDENTITY, {}
-    rows = tw.rows['new_identity_attr']
     level = level_of(data, identity)
-    row = rows.get(f'{identity}_{level + 1}')
-    if row is None:
-        if f'{identity}_{level}' not in rows:
-            raise day_play.Unsupported('identity_level_table_missing')
+    if identity not in LEVEL_FIELDS or level < 1:
+        return ERR_IDENTITY_NO, {}
+    table, column = {1: ('new_identity_attr', 'exp'), 2: ('grave_rob_auto_grow', 'exp_levelup'),
+                     3: ('trader_upgrade', 'exp_level'), 4: ('haoxia_cultivate', 'exp_level_up')}[identity]
+    rows = tw.rows.get(table, {})
+
+    def key(n):
+        return f'{identity}_{n}' if identity == 1 else n
+
+    if key(level) not in rows:
+        raise day_play.Unsupported('identity_level_table_missing')
+    if key(level + 1) not in rows:
         return ERR_MAX_LEVEL, {}
+    row = rows[key(level if identity == 4 else level + 1)]
+    if type(row.get(column)) is not int or row[column] <= 0:
+        raise day_play.Unsupported('identity_level_cost_missing')
     state = data[IDENTITY]
     fee_type = tw.rows['new_identity_select'][identity]['business_fee_type']
     wallet = state.get('business_fee_value', {})
-    cost = row.get('exp', 0)
-    if wallet.get(fee_type, 0) < cost:
+    cost = row[column]
+    progress = _PROGRESS.get(identity)
+    available = wallet.get(fee_type, state.get(progress, 0))
+    if available < cost:
         return ERR_NOT_ENOUGH_BUNISS_TOKEN, {}
     point = tw.rows['new_identity_attr_point'].get(identity, {}).get('point', 0)
-    state['business_fee_value'] = {**wallet, fee_type: wallet.get(fee_type, 0) - cost}
+    state['business_fee_value'] = {**wallet, fee_type: available - cost}
     state[LEVEL_FIELDS[identity]] = level + 1
+    if progress:
+        state[progress] = available - cost
     state['rest_attr_point'] = state.get('rest_attr_point', 0) + point
     return OK, {'level': level + 1}
 
@@ -409,6 +474,12 @@ def upgrade_craft_skill(data, tw, skill_no):
         return OLD_ERR_MAX_LEVEL, {}
     if state.get('craft_cultivate_level', 1) < row.get('job_level_req', 0):
         return OLD_ERR_CRAFT_LEVEL_LIMIT, {}
+    # identity_choose is the retired job list. A matching numeric ID in
+    # new_identity_select is not evidence the player owns the old profession.
+    if skill_no != 304:  # SKILL_DABAOFU is consumed by xingshang_service.get_bag_info.
+        raise day_play.Unsupported('identity_skill_effect_unknown')
+    if data['base'].get('yueli', 0) < row.get('yueli_quest', 0):
+        return OLD_ERR_YUELI_LIMIT, {}
     if not pay(data, 3, row.get('gold_quest', 0)):
         return OLD_ERR_GOLD_LIMIT, {}
     if not pay_yueli(data, row.get('yueli_quest', 0)):

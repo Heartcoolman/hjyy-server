@@ -15,8 +15,14 @@ Client evidence:
 Inference (not in the archive): the draw is a weighted pick among rows matching
 the level and weekday (Monday 1), weight plus the choose_weight increments of the
 chosen type; reward and liveness are granted on accept; the day turns at the
-refresh_config default (05:00). Gaps: char_weight and buff_id are not applied.
+refresh_config default (05:00). char_weight remains unknown.
+- fuyuan_divine_settings.buff_id -> buffs["No_1"]. All 101 referenced buffs
+  use rm_cond=3 without a duration. text_msg[118121] describes today's sign.
+  SERVER_DRAFT_POLICY: use the daily boundary as expiry, derived from the
+  persisted today_divine and ts_refresh, never from a new login timestamp.
+  Only rewards.buff_reward pairs authorize rewards, never parsed flavor text.
 """
+from datetime import datetime, time, timedelta
 import math
 
 from . import day_play
@@ -77,12 +83,44 @@ def refresh(data, tw, now):
     return state
 
 
+def active_buffs(data, tw, now):
+    """Read-only. A stale receipt is inert even before the next daily refresh."""
+    state = data.get('fuyuan_data', {})
+    if state.get('ts_refresh') != game_day(tw, now).toordinal():
+        return ()
+    row = tw.rows['fuyuan_divine_settings'].get(state.get('today_divine'))
+    if not row:
+        return ()
+    return tuple(n for n in row.get('buff_id', ())
+                 if tw.rows['buffs'].get(f'{n}_1', {}).get('No') == n)
+
+
+def summary(data, tw, now):
+    ids = active_buffs(data, tw, now)
+    if not ids:
+        return {}
+    sign = data['fuyuan_data']['today_divine']
+    row = tw.get('fuyuan_divine_settings', sign)
+    boundary = time(*tw.get('refresh_config', 1)['default_refresh_time'])
+    end = datetime.combine(game_day(tw, now) + timedelta(days=1), boundary, day_play.TZ)
+    return dict(sign=sign, effect=row['effect_des'], expires_at=int(end.timestamp()),
+                buffs=tuple((n, tw.get('buffs', f'{n}_1')['name']) for n in ids))
+
+
+def bonus_rewards(data, tw, reward_no, now):
+    active = active_buffs(data, tw, now)
+    return tuple(extra for buff, extra in tw.get('rewards', reward_no).get('buff_reward', ())
+                 if buff in active)
+
+
 def draw(data, tw, npc_no, kind, now, rng=RANDOM):
     """(errcode, drawn number). The caller has checked the teller is at hand."""
     state = refresh(data, tw, now)
     level = data['base']['level']
     if level < level_required(tw):
         return LEVEL, None
+    if type(kind) is not int or kind not in tw.rows['fuyuan_divine_price']:
+        return NONE, None
     if teller(tw, npc_no) is None:
         return NO_TELLER, None
     if state['today_divine'] >= 0:

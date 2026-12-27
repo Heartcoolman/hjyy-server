@@ -22,8 +22,8 @@ DISHES = 'elite_chef_stuffs_data'
 class Contract(unittest.TestCase):
     def test_routes_are_new_and_match_client_calls(self):
         ours = {**imp_xingdang_growth.ROUTES, **imp_xingdang_plays.ROUTES}
-        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (15, 65))
-        self.assertEqual(len(ours), 80)
+        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (16, 65))
+        self.assertEqual(len(ours), 81)
         for name in ('new_identity_confirm_identity', 'identity_get_all_count',
                      'rpc_trader_stock_pull_info'):
             self.assertNotIn(name, ours)
@@ -172,8 +172,8 @@ class Escort(Play):
         game = self.harness(character())
         put(game.defaults, TW.get('yabiao_mache_normal', 1)['need_goods'])
         game.relog()
-        await game.call('yabiao_request')
-        await game.server_event('legacy', lambda data: data['yabiao']['run'].pop('milestone'))
+        await game.server_event('legacy', lambda data: data['yabiao'].update(
+            run=dict(state=1, arrived=True, dest=1)))
         game.relog()
         before = game.state()
         for name in ('yabiao_arrive_milestone', 'yabiao_finish_xingshang'):
@@ -181,59 +181,14 @@ class Escort(Play):
             self.assertEqual(game.gaps[-1], (name, 'incomplete_escort_receipt'))
             self.assertEqual(game.state(), before)
 
-    async def test_one_player_can_run_the_special_escort(self):
-        game = self.harness(character())
-        put(game.defaults, 323009, 2)
-        game.relog()
-
-        async def escort(event, name, *args):
-            return await self.step(game, 'yabiao_do_event', event, name, *args)
-
-        async def market(event, name, *args):
-            return await self.step(game, 'xingshang_do_event', event, name, *args)
-
-        quota = TW.rows['xingshang_advance_config'][1]['guild_money_exchange_quota']
-        self.assertEqual((await escort(trade.E_TASK, 'yabiao_request'))[0], trade.YABIAO_OK)
-        self.assertEqual(game.state()['base']['yinbing'], quota)
-        self.assertEqual((await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 1))[0],
-                         trade.YABIAO_OK)
-        self.assertEqual((await escort(trade.E_ARRIVE_MILESTONE, 'yabiao_arrive_milestone'))[0],
-                         trade.YABIAO_OK)
-        code, data = await market(trade.E_NPC_INVENTORY, 'xingshang_get_npc_inventory', 1, 1)
-        self.assertEqual((code, data['buy_price'][409505]), (trade.OK, 134))
-        code, _ = await market(trade.E_BUY_GOODS, 'xingshang_buy_goods', 1, 409505, 10, 1, 1, 0)
-        self.assertEqual(code, trade.ERR_PRICE_CHANGED)
-        code, data = await market(trade.E_BUY_GOODS, 'xingshang_buy_goods', 1, 409505, 10, 134, 1, 0)
-        self.assertEqual((code, data['remain_count'], data['get_count']), (trade.OK, 20, 10))
-        game.relog()
-        self.assertEqual(game.state()['xingshang']['goods'], {409505: 10})
-        self.assertEqual(game.state()['yabiao']['run']['dest'], 1)
-        self.assertEqual(game.state()['base']['yinbing'], quota - 1340)
-        code, data = await market(trade.E_NPC_INVENTORY, 'xingshang_get_npc_inventory', 1, 1)
-        self.assertEqual(data['goods_count'][409505], 20)
-        code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
-        self.assertEqual(code, trade.ERR_INVENTORY_NOT_EMPTY)
-        await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 8)
-        await escort(trade.E_ARRIVE_MILESTONE, 'yabiao_arrive_milestone')
-        game.relog()
-        for key in ('²', '1' * 5000):
-            code, _ = await market(trade.E_SELL_GOODS, 'xingshang_sell_goods', 8, {key: 10}, 263, 1, 0)
-            self.assertEqual(code, trade.ERR_INVALID_ARGS)
-            self.assertEqual(game.state()['xingshang']['goods'], {409505: 10})
-        code, _ = await market(trade.E_SELL_GOODS, 'xingshang_sell_goods', 8, {409505: 10}, 263, 1,
-                               0)
-        self.assertEqual(code, trade.OK)
-        money = quota - 134 * 10 + 263 * 10
-        self.assertEqual(game.state()['base']['yinbing'], money)
-        code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
-        self.assertEqual((code, data['yinbing']), (trade.YABIAO_OK, money))
-        saved = game.state()
-        self.assertEqual(saved['day_play']['play_times'][33], 1)
-        self.assertEqual((saved['base']['yinbing'], saved['yabiao']['reward_count'],
-                          saved['yabiao']['run']), (0, 1, {}))
-        self.assertEqual((await escort(trade.E_TASK, 'yabiao_request'))[0],
-                         trade.ERR_QUOTA_EXCEED)
-        self.assertEqual(count(game.state(), 323009), 1)
+    async def test_solo_rejection_keeps_ticket_and_money(self):
+        state = character()
+        put(state, 323009, 2)
+        game = self.harness(state)
+        code, _ = await self.step(game, 'yabiao_do_event', trade.E_TASK, 'yabiao_request')
+        self.assertEqual(code, trade.ERR_NOT_IN_TEAM)
+        self.assertEqual(count(game.state(), 323009), 2)
+        self.assertEqual(game.state()['base']['yinbing'], 0)
 
     async def test_ordinary_market_and_unknown_rules_are_gaps(self):
         game = self.harness(character())
@@ -337,11 +292,15 @@ class Chef(Play):
         self.assertEqual(code, specials.ERR_NOT_PARAM)
         code, data = await self.shop(game, specials.E_SHOP_SELL, 'rpc_elite_chef_shop_sell',
                                      item_id, price, [])
-        self.assertEqual(code, specials.OK)
-        sid = data['sid'].decode()
-        saved = game.state()
-        self.assertNotIn(item_id, saved[DISHES])
-        self.assertLess(saved['base']['silver'], 1000)
+        self.assertEqual(code, 136195)
+        self.assertIn(item_id, game.state()[DISHES])
+        self.assertEqual(game.state()['base']['silver'], 1000)
+        # A pre-existing sale can still be withdrawn after the adapter is disabled.
+        sid = item_id
+        def old_listing(data):
+            data[DISHES].pop(item_id)
+            data[specials.SHOP][sid] = dict(sid=sid, price=price, No=3158001, wrap_count=1)
+        await game.server_event('previous_sale', old_listing)
         game.relog()
         code, _ = await self.shop(game, specials.E_SHOP_BUY, 'rpc_elite_chef_shop_buy',
                                   'someone', sid, 1, price)
@@ -654,14 +613,21 @@ class Bounty(Play):
 
         self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 17, 1),
                          [specials.ERR_XUANSHANG_STUFF_COST_NUM])
-        self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 18, 1), [specials.OK])
+        before = game.state()
         self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 18, 1),
-                         [specials.ERR_XUANSHANG_DAY_PLAY_NUM])
-        saved = game.state()
-        item_id = next(key for key in saved['xuanshang']
-                       if key not in ('num_map', 'instance_num_map'))
-        self.assertEqual((count(saved, specials.TOKEN_LOW), count(saved, specials.TOKEN_HIGH),
-                          saved['xuanshang']['num_map']), (0, 18, {33: 1}))
+                         [specials.ERR_XUANSHANG_CANNOT_XUANSHANG])
+        self.assertEqual(game.state(), before)
+        item_id = specials._new_id()
+        def old_order(data):
+            specials.take(data, specials.TOKEN_LOW, 18)
+            data['xuanshang'].update(num_map={33: 1}, instance_num_map={1: 1})
+            data['xuanshang'][item_id] = dict(ID=item_id, No=33, num=1, cost=18, inst_no=1,
+                fetch=0, paid_low=18, paid_high=0, start_ts=game.now,
+                end_ts=specials.next_refresh(TW, game.now))
+        await game.server_event('previous_order', old_order)
+        page = specials.bounty_page({'play_index': 33}, boards=[(item_id, game.state()['xuanshang'])],
+                                    now=game.now)[1]
+        self.assertEqual((page['total_task_num'], page['data'][0]['ID']), (1, item_id))
         game.relog()
         self.assertEqual((await back('rpc_xuanshang_fetch', item_id, 1))[0],
                          specials.ERR_XUANSHANG_CANNOT_FETCH_SELF)

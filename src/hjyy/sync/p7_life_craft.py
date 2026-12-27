@@ -134,6 +134,12 @@ ROOTS = {
         'fish_buff_no': Rule(int, SERVER_ONLY),
         'has_reward_collect': Rule(bool, OWN),
         'collect': Rule(dict, HIDDEN, keys=(str,), item=Rule(int, HIDDEN)),
+        # mining:248 / interact_com_service:1047 use the server wire ID.
+        'collect_wire': Rule(bytes, HIDDEN),
+        'collect_tool': Rule(str, HIDDEN),
+        'harvest_until': Rule(dict, HIDDEN, keys=(str,), item=Rule(int, HIDDEN)),
+        'harvest_count': Rule(dict, HIDDEN, keys=(str,), item=Rule(int, HIDDEN)),
+        'craft_until': Rule(int, HIDDEN),
         'occupy': Rule(dict, HIDDEN, keys=(int,), item=Rule(int, HIDDEN)),
     }),
     # stuffs.EliteChefStuffs (bases NormalStuffs): bag keyed by INSTANCE_ID.
@@ -186,6 +192,13 @@ def initialize(data, tw=None, now=None):
     """Add missing roots and fields to a stored character without replacing values."""
     for root in ROOTS:
         ensure(data, root)
+    base = data.get('base', {})
+    if tw is not None and 'vitality' not in base and base.get('school') and base.get('level'):
+        from hjyy.services.growth import school_keys
+        key, _ = school_keys(tw, base)
+        maximum = tw.rows['avatar_attrs'].get(key, {}).get('tili_max')
+        if maximum:
+            base['vitality'] = maximum
 
 
 def prepare(data, tw, root):

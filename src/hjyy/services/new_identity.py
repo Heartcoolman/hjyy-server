@@ -17,7 +17,7 @@ Inference (not in the archive): text_msg[152116] "每周只能切换一次" is a
 paid switches as a cooldown ending at next Monday 05:00; start_jingli is set on
 the first join only; every confirmed choice counts in version_two_switch_times;
 each 行当 starts at level 1 (new_identity_attr["1_1"].exp is 0).
-Gaps: per-行当 levels, skills, 绝活 production and energy recovery.
+Gaps: 绝活 production and energy recovery.
 """
 from datetime import datetime, time, timedelta
 
@@ -94,6 +94,9 @@ def confirm(data, tw, identity, kind, now):
     first = not state['new_identity'] and not state['history_new_identity']
     state['new_identity'] = identity
     ensure_level(state)
+    # chef_cook_process.get_activity_need indexes learned skills directly.
+    for skill in tw.rows['new_identity_init_skill'].get(identity, {}).get('init_id_skill', ()):
+        state.setdefault('new_skill_cultivate', {}).setdefault(skill, 1)
     if identity not in state['history_new_identity']:
         state['history_new_identity'].append(identity)
     state['version_two_switch_times'] += 1
