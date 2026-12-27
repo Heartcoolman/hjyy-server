@@ -183,7 +183,16 @@ async def move(session, msg):
                 if session.app.config.auto_chapter:
                     await chapter.begin_locked(world, player, initial_load=arriving)
                 await chapter.check_trap_locked(world, player)
-                await world_traps.step_traps_locked(world, player)
+                # DungeonFlow owns both its dynamic and initial traps. A
+                # second world-only scan would treat is_loaded=0 as a leave,
+                # closing and reopening the prompt on every position packet.
+                inst = world.dungeons.instance_for_player(player) if world.dungeons else None
+                if inst and inst.flow:
+                    # Sample short crossings under this same lock. Enqueue
+                    # events now, leave graph execution to the instance tick.
+                    await inst.flow.check_position_locked(world, inst, player, now)
+                else:
+                    await world_traps.step_traps_locked(world, player)
                 await p9_jianghu_adventure.movement_locked(world, player)
                 if player.task_arrival:
                     await chapter.resolve_arrival_locked(world, player, now, moved=True)

@@ -249,7 +249,8 @@ async def handle_locked(world, player, name, args):
             return _reject(player, name, 'invalid_ground_state')
         # Android may notify ground contact before LAND and the last height.
         # This is never enough to publish a new pose or charge another stage.
-        player.air.on_land = bool(args[0])
+        if player.air.contact(player, bool(args[0]), time.monotonic()):
+            actions.settled(player)
     elif name == WATER:
         await _water(world, player, *args)
     elif name == actions.JUMP:

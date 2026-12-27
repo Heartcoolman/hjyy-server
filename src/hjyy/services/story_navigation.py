@@ -29,6 +29,24 @@ class Flight:
     anchor: tuple | None = None
     last: tuple | None = None
     passed: bool = False
+    announced: bool = False
+
+    @property
+    def nav(self):
+        return ROUTES[self.number]
+
+    def arm(self, player, data):
+        # Chapter flights retain their task-specific ground and rollback rules.
+        # Apply the same immutable animation check to the observer event only.
+        world = player.session.app.world
+        if (self.announced or not _valid(world, player, time.monotonic())
+                or math.dist(player.actor.body.position, self.source) > player.travel.limits.burst):
+            return None
+        choices = (e for e in xianyu_roof.edges(world.tw, player.actor.body.spaceno)
+                   if e.nav == self.nav and e.dest == self.air_end)
+        _, payload = xianyu_roof.match_event(player, data, choices)
+        self.announced = payload is not None
+        return payload
 
     def starts_at(self, actor, xyz, limits):
         """The first qfly sample may already be climbing from the accepted pose."""
@@ -175,15 +193,11 @@ async def local_move(session, name, args):
             return
         now = time.monotonic()
         body = player.actor.body
-        if body.spaceno in xianyu_roof.SCENES:
-            return await xianyu_roof.local_locked(world, player, name == START, args, now)
-        if not session.app.config.auto_chapter:
-            return
         if name == START:
-            player.roof = player.roof_retry = None
+            player.roof = player.roof_retry = player.air.scripted = None
             key = _current(world, player)
             if not key:
-                return
+                return await xianyu_roof.local_locked(world, player, True, args, now)
             space_id, = args
             number = key[1]
             expected = session.app.codec.wire(world.visits.instances[rules.SHIP])
@@ -214,13 +228,17 @@ async def local_move(session, name, args):
                     player.roof_retry = Flight(*key, now, source, dest, ground, radius,
                                                anchor=body.position)
                 _trace(player, number, 'outside_start')
+                if not player.roof_retry:
+                    # Another real navigation point on the same map cannot
+                    # complete this objective, but may start its own qfly.
+                    return await xianyu_roof.local_locked(world, player, True, args, now)
                 return
             player.roof = Flight(*key, now, source, dest, ground, radius)
             _trace(player, number, 'start')
             return
         flight = player.roof
         if not flight:
-            return
+            return await xianyu_roof.local_locked(world, player, False, args, now)
         pos, change = args
         valid_pos = type(pos) is list and position(tuple(pos))
         if (type(change) not in (int, bool) or change != 1 or not valid_pos

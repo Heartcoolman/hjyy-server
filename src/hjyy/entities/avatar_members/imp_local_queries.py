@@ -270,11 +270,11 @@ async def _publish(session, event, payload):
         if event == sync_event('ChangePos'):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         if event == sync_event('JumpDes'):
-            jump = player.air.scripted
+            jump = player.air.scripted or player.roof
             payload = jump.arm(player, payload) if jump else None
             if payload is None:
                 session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
-                            sync=event, scene=actor.body.spaceno, nav=jump.path.nav if jump else None)
+                            sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None)
                 return
         actor.sync(event, payload, owner=False)
 
