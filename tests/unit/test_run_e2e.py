@@ -18,6 +18,8 @@ class Runner(unittest.TestCase):
             return type('Sample', (unittest.TestCase,), {'__module__': module})()
 
         regular = sample('tests.unit.test_regular')
+        self.assertEqual(len(run_e2e.SLOW_MODULES), 5)
+        self.assertIn('tests.integration.test_dungeon_branches', run_e2e.SLOW_MODULES)
         long_runs = [sample(name) for name in run_e2e.SLOW_MODULES]
         found = unittest.TestSuite([regular, *long_runs])
         with patch.object(unittest.defaultTestLoader, 'discover', return_value=found), \
@@ -36,6 +38,8 @@ class Runner(unittest.TestCase):
                 self.assertEqual(run_e2e.group_cases(iter([a, b, c, a]), jobs, mode), groups)
 
     def test_discovery_and_priority(self):
+        branches = 'tests.integration.test_dungeon_branches'
+        self.assertEqual(run_e2e.discover([branches]).countTestCases(), 14)
         path = 'tests/integration/test_dungeon_playable_all15.py'
         cases = list(run_e2e.case_ids(run_e2e.discover([path])))
         self.assertEqual(len(cases), 15)

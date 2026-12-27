@@ -1,17 +1,13 @@
 """TW 63.1.1.79 server-only draft. Recheck the pinned resource decisions offline."""
-import ctypes
-from ctypes.util import find_library
 import json
 from pathlib import Path
 import re
-import struct
-import tarfile
 import unittest
-from uuid import UUID
 
 from hjyy.services import b3_scene_interact, mounts, p10_scene
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import FieldError
+from scripts.client_in_audit import TWResources
 from tests.unit import requires_archive
 
 
@@ -80,126 +76,6 @@ class MountSafety(unittest.TestCase):
             self.assertEqual(data['dressed_mount_saddles'], {})
             with self.assertRaises(p10_scene.Refused):
                 b3_scene_interact.saddle(self.tw, s['mount'], data, 1, saddle, True, 1)
-
-
-def _u16(data, at):
-    return struct.unpack_from('<H', data, at)[0]
-
-
-def repository(data):
-    """Version 3 directory and type dictionaries, followed by GUID dependency records."""
-    version, count = struct.unpack_from('<II', data)
-    if version != 3:
-        raise ValueError('unexpected repository version')
-    end = 12 + _u16(data, 10)
-    types = data[12:end].decode().split(';')
-    if _u16(data, end) != 0xffff:
-        raise ValueError('expected extended directory length')
-    pos = end + 6 + struct.unpack_from('<I', data, end + 2)[0]
-    folders = data[end+6:pos].decode().split(';')
-    for _ in range(count):
-        pos += 5
-        guid, length = struct.unpack_from('<16sH', data, pos)
-        pos += 18
-        name = data[pos:pos+length].decode()
-        pos += length
-        folder, kind, refs = struct.unpack_from('<HHH', data, pos)
-        pos += 6
-        yield guid, folders[folder] + '/' + name, types[kind], struct.unpack_from('<' + '16s' * refs, data, pos)
-        pos += refs * 16
-    if pos != len(data):
-        raise ValueError('repository record length mismatch')
-
-
-def material_shaders(data):
-    """MESSIAH material name followed by count and (submaterial, shader, flags, settings)."""
-    if not data.startswith(b'.MESSIAH'):
-        raise ValueError('unexpected material format')
-    pos = 14 + _u16(data, 12)
-    count = data[pos]
-    pos += 1
-    for _ in range(count):
-        pos += 2 + _u16(data, pos)
-        size = _u16(data, pos)
-        pos += 2
-        yield data[pos:pos+size]
-        pos += size
-        pos += 6 + _u16(data, pos + 4)
-    if pos != len(data):
-        raise ValueError('material record length mismatch')
-
-
-def shader_cache(data):
-    library = find_library('lzo2') or next((p for p in (
-        Path('/opt/homebrew/opt/lzo/lib/liblzo2.dylib'), Path('/usr/local/opt/lzo/lib/liblzo2.dylib')
-    ) if p.is_file()), None)
-    if not library:
-        raise unittest.SkipTest('liblzo2 is required for the offline shader audit')
-    if data[:4] != b'ZZZZ':
-        raise ValueError('unexpected shader cache')
-    size = ctypes.c_size_t(struct.unpack_from('<I', data, 4)[0])
-    buf = ctypes.create_string_buffer(size.value)
-    decompress = ctypes.CDLL(library).lzo1x_decompress_safe
-    decompress.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
-                           ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p]
-    if decompress(data[8:], len(data)-8, buf, ctypes.byref(size), None) or size.value != len(buf):
-        raise ValueError('invalid LZO shader cache')
-    return buf.raw
-
-
-class TWResources:
-    """Read-only index for physical files and virtual Messiah paths. Never extract the tar."""
-
-    def __init__(self, backup, stream):
-        self.stream = stream
-        prefix = 'LocalData/Patch/'
-        listed = {s.removeprefix(prefix) for s in (backup / 'resources.list').read_text().splitlines()}
-        with tarfile.open(fileobj=stream, mode='r:', stream=True) as archive:
-            self.files = {m.name.removeprefix(prefix): (m.offset_data, m.size) for m in archive
-                          if m.isfile() and m.size and m.name.startswith(prefix)}
-        self.anims = {Path(p).stem.lower() for p in self.files if p.endswith('.anim')}
-        self.assets, self.by_id = {}, {}
-        for guid, path, kind, refs in repository(self.read('resource.repository')):
-            uid = str(UUID(bytes=guid))
-            key = uid[:2] + '/' + uid
-            candidates = (key + '.4', key + '.1') if kind == 'Texture2D' else (key,)
-            physical = next((k for k in candidates if k in self.files and k in listed), None)
-            if physical is None:
-                raise ValueError(f'{path}: missing {candidates}')
-            self.assets[path] = kind, physical, refs
-            self.by_id[guid] = path
-        self.cache = shader_cache(self.read('ShaderCache/____.binx'))
-        self.shaders = {}
-        self.available = {}
-
-    def read(self, name):
-        from compression import zstd
-        offset, size = self.files[name]
-        self.stream.seek(offset)
-        raw = self.stream.read(size).removeprefix(b'CCCC')
-        if raw.startswith(b'ZSTD'):
-            # resource.repository has additional bytes following the first frame.
-            expected = struct.unpack_from('<I', raw, 4)[0]
-            raw = zstd.ZstdDecompressor().decompress(raw[8:])
-            if len(raw) != expected:
-                raise ValueError(f'{name}: truncated Zstd frame')
-        return raw
-
-    def missing_shaders(self, roots):
-        pending, seen = set(roots), set()
-        while pending:
-            path = pending.pop()
-            seen.add(path)
-            kind, physical, refs = self.assets[path]
-            pending.update(self.by_id[g] for g in refs if self.by_id[g] not in seen)
-            if kind == 'Material':
-                if path not in self.shaders:
-                    self.shaders[path] = tuple(material_shaders(self.read(physical)))
-                for shader in self.shaders[path]:
-                    if shader not in self.available:
-                        self.available[shader] = struct.pack('<H', len(shader)) + shader in self.cache
-                    if not self.available[shader]:
-                        yield path, shader
 
 
 def fields(row, keys):

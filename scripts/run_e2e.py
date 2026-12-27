@@ -1,4 +1,4 @@
-"""Run local loopback tests from any working directory."""
+"""Run local loopback tests from any working directory (server-only draft)."""
 
 import argparse
 from collections import Counter
@@ -13,6 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve()
 SLOW_MODULES = frozenset({
+    'tests.integration.test_dungeon_branches',
     'tests.integration.test_dungeon_playable_all15',
     'tests.integration.test_dungeon_coop',
     'tests.integration.test_dungeon_party_play',

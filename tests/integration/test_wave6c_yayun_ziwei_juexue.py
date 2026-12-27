@@ -161,8 +161,8 @@ class Wave6C(Loopback):
         notice = 'rpc_yayun_achieve_finish'
         IDX_MAP[calculate_rpc_index(notice)] = notice
         # yayun_achievement[532] pays 6 for the crown, 20 for both pieces.
-        # stuff_items[206143] has button 1611 and grants ride 121 (1409).
-        for number, score, aid in ((201444, 6, None), (202444, 20, 532), (206143, 100, 1409)):
+        # yayun_achievement[152] pays 80 for permanent ride 39 (桃花驹).
+        for number, score, aid in ((201444, 6, None), (202444, 20, 532), (206043, 100, 152)):
             key = await self.grant(role, number)
             self.assertEqual(await self.rpc(peer, 'rpc_use_stuff', key, back='rpc_stuff_operation_back'),
                              [1, 0, {'No': number}])
@@ -171,7 +171,7 @@ class Wave6C(Loopback):
                 self.assertEqual(await self.read_event(peer, notice), [aid, []])
                 self.assertEqual(peer.props['yayun_achieve']['achievements'][str(aid)]['finish'], 1)
             self.assertEqual(self.count(role, number), 0)
-        self.assertEqual(peer.props['mounts_data']['has_mounts'][121], -1)
+        self.assertEqual(peer.props['mounts_data']['has_mounts'][39], -1)
         saved = deepcopy(peer.props['yayun_achieve'])
         await self.rpc(peer, 'rpc_get_attr', [b'XIUWEI'], back='rpc_get_attr_back')
         self.assertEqual(peer.take(notice), [])

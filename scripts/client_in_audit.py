@@ -1,19 +1,24 @@
-"""Read-only Client-in preflight for the local TW 63.1.1.79 export.
+"""Read-only Client-in preflight for the local TW 63.1.1.79 export (server-only draft).
 
 Run python3 -B scripts/client_in_audit.py [--json]. No client execution, network,
-save, generated report or new archive cache. A static route is a review lead,
-not evidence of successful settlement, visibility or a playable feature.
+save, generated report or new archive cache. Exit 1 if a hazardous view can
+still be equipped. Missing local backups are reported as skipped.
 """
 import argparse
 import ast
 from collections import Counter, defaultdict
+import ctypes
+from ctypes.util import find_library
 from functools import cache, partial
 from importlib import import_module
 import inspect
 import json
 from pathlib import Path
+import struct
 import sys
+import tarfile
 import textwrap
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == '__main__':
@@ -28,9 +33,15 @@ from hjyy.services import b1_bag_daily, consumables, growth, item_routing, mount
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync.live import CATALOG
-from scripts import preflight_client as client
-from scripts.inspect_tw_archive import BinTableReader, tw_archive
 from scripts.preflight_server import accesses, name
+
+try:
+    from scripts import preflight_client as client
+    from scripts.inspect_tw_archive import BinTableReader, tw_archive
+except ModuleNotFoundError as exc:
+    if exc.name not in ('pyc_tool', 'tw_archive', 'export_tw_tables'):
+        raise
+    client = tw_archive = None
 
 UI = 'hexm/client/gui/controller/'
 STATUS = {'implemented': '已实装（静态路由）', 'p13_frozen_fallback': '冻结拒返',
@@ -38,14 +49,155 @@ STATUS = {'implemented': '已实装（静态路由）', 'p13_frozen_fallback': '
 SHORTCUTS = ('multi', 'quick', 'batch', 'onekey')
 
 
+def _u16(data, at):
+    return struct.unpack_from('<H', data, at)[0]
+
+
+def repository(data):
+    """Version 3 directory and type dictionaries, followed by GUID dependency records."""
+    version, count = struct.unpack_from('<II', data)
+    if version != 3:
+        raise ValueError('unexpected repository version')
+    end = 12 + _u16(data, 10)
+    types = data[12:end].decode().split(';')
+    if _u16(data, end) != 0xffff:
+        raise ValueError('expected extended directory length')
+    pos = end + 6 + struct.unpack_from('<I', data, end + 2)[0]
+    folders = data[end+6:pos].decode().split(';')
+    for _ in range(count):
+        pos += 5
+        guid, length = struct.unpack_from('<16sH', data, pos)
+        pos += 18
+        name = data[pos:pos+length].decode()
+        pos += length
+        folder, kind, refs = struct.unpack_from('<HHH', data, pos)
+        pos += 6
+        yield guid, folders[folder] + '/' + name, types[kind], struct.unpack_from('<' + '16s' * refs, data, pos)
+        pos += refs * 16
+    if pos != len(data):
+        raise ValueError('repository record length mismatch')
+
+
+# The eight TW 63.1.1.79 hair materials below each have one byte after
+# both complete PBR_Hair records. Do not ignore general trailing garbage.
+_HAIR_TAILS = {
+    'C/F/zhz_L/PBR_zhz_L_hair_mat': b'\x10',
+    'C/F/zhz_W/PBR_zhz_W_hair_mat': b'\x10',
+    'C/F/xmg_W/PBR_xmg_W_hair_matnew1': b'\x70',
+    'C/F/xmg_L/PBR_xmg_L_hair_matnew1': b'\x70',
+    'C/F/taishan_L/PBR_taishan_L_hair_mat': b'\xd0',
+    'C/F/taishan_W/PBR_taishan_W_hair_mat': b'\x50',
+    'C/M/taishan_Z/PBR_taishan_Z_hair_mat': b'\x10',
+    'C/M/taishan_M/PBR_taishan_M_hair_mat': b'\xe0',
+}
+
+
+def material_shaders(data, path=None):
+    """MESSIAH material name followed by count and (submaterial, shader, flags, settings)."""
+    if not data.startswith(b'.MESSIAH'):
+        raise ValueError('unexpected material format')
+    pos = 14 + _u16(data, 12)
+    count = data[pos]
+    hair = path in _HAIR_TAILS
+    if hair and count != 2:
+        raise ValueError('unexpected hair material count')
+    pos += 1
+    for _ in range(count):
+        pos += 2 + _u16(data, pos)
+        size = _u16(data, pos)
+        pos += 2
+        shader = data[pos:pos+size]
+        if hair and shader != b'PBR_Hair':
+            raise ValueError('unexpected hair material shader')
+        yield shader
+        pos += size
+        pos += 6 + _u16(data, pos + 4)
+    if pos > len(data) or data[pos:] != _HAIR_TAILS.get(path, b''):
+        raise ValueError('material record length mismatch')
+
+
+def shader_cache(data):
+    library = find_library('lzo2') or next((p for p in (
+        Path('/opt/homebrew/opt/lzo/lib/liblzo2.dylib'), Path('/usr/local/opt/lzo/lib/liblzo2.dylib')
+    ) if p.is_file()), None)
+    if not library:
+        raise RuntimeError('liblzo2 is required for the offline shader audit')
+    if data[:4] != b'ZZZZ':
+        raise ValueError('unexpected shader cache')
+    size = ctypes.c_size_t(struct.unpack_from('<I', data, 4)[0])
+    buf = ctypes.create_string_buffer(size.value)
+    decompress = ctypes.CDLL(library).lzo1x_decompress_safe
+    decompress.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
+                           ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p]
+    if decompress(data[8:], len(data)-8, buf, ctypes.byref(size), None) or size.value != len(buf):
+        raise ValueError('invalid LZO shader cache')
+    return buf.raw
+
+
+class TWResources:
+    """Read-only index for physical files and virtual Messiah paths. Never extract the tar."""
+
+    def __init__(self, backup, stream):
+        self.stream = stream
+        prefix = 'LocalData/Patch/'
+        with (backup / 'resources.list').open('rb') as listing:
+            listed = {s.rstrip().decode().removeprefix(prefix) for s in listing}
+        with tarfile.open(fileobj=stream, mode='r:', stream=True) as archive:
+            self.files = {m.name.removeprefix(prefix): (m.offset_data, m.size) for m in archive
+                          if m.isfile() and m.size and m.name.startswith(prefix)}
+        self.anims = {Path(p).stem.lower() for p in self.files if p.endswith('.anim')}
+        self.assets, self.by_id = {}, {}
+        for guid, path, kind, refs in repository(self.read('resource.repository')):
+            uid = str(UUID(bytes=guid))
+            key = uid[:2] + '/' + uid
+            candidates = (key + '.4', key + '.1') if kind == 'Texture2D' else (key,)
+            physical = next((k for k in candidates if k in self.files and k in listed), None)
+            if physical is None:
+                raise ValueError(f'{path}: missing {candidates}')
+            self.assets[path] = kind, physical, refs
+            self.by_id[guid] = path
+        self.cache = shader_cache(self.read('ShaderCache/____.binx'))
+        self.shaders = {}
+        self.available = {}
+
+    def read(self, name):
+        from compression import zstd
+        offset, size = self.files[name]
+        self.stream.seek(offset)
+        raw = self.stream.read(size).removeprefix(b'CCCC')
+        if raw.startswith(b'ZSTD'):
+            # resource.repository has additional bytes following the first frame.
+            expected = struct.unpack_from('<I', raw, 4)[0]
+            raw = zstd.ZstdDecompressor().decompress(raw[8:])
+            if len(raw) != expected:
+                raise ValueError(f'{name}: truncated Zstd frame')
+        return raw
+
+    def missing_shaders(self, roots):
+        pending, seen = set(roots), set()
+        while pending:
+            path = pending.pop()
+            seen.add(path)
+            kind, physical, refs = self.assets[path]
+            pending.update(self.by_id[g] for g in refs if self.by_id[g] not in seen)
+            if kind == 'Material':
+                if path not in self.shaders:
+                    self.shaders[path] = tuple(material_shaders(self.read(physical), path))
+                for shader in self.shaders[path]:
+                    if shader not in self.available:
+                        self.available[shader] = struct.pack('<H', len(shader)) + shader in self.cache
+                    if not self.available[shader]:
+                        yield path, shader
+
+
 def resource_paths(path):
     # Only explicit, named files can be checked. Mesh handles and icon IDs
     # cannot be compared with the hashed entries in resources.list.
     found = set()
-    with path.open(encoding='utf8') as stream:
-        for line in stream:
-            line = line.strip()
-            if line.endswith(('.skeleton', '.graph')):
+    with path.open('rb') as stream:
+        for raw in stream:
+            line = raw.strip().decode()
+            if line.endswith(('.skeleton', '.graph', '.iworld.bin')):
                 found.add(line.removeprefix('LocalData/Patch/').removeprefix('LocalData/Package/'))
     if not all(any(f.endswith(ext) for f in found) for ext in ('.skeleton', '.graph')):
         raise ValueError('resources.list 缺少可核对的骨骼或动画图路径')
@@ -56,25 +208,122 @@ def values(value):
     return value if isinstance(value, (tuple, list)) else (value,)
 
 
-def scan_resources(tw, files):
-    """ride_data.model and equip_views.accessory_id -> attach_info -> model."""
-    tables = tw.rows
-    # HD/bin_table/index125#88 is indexed but not part of the runtime lock.
-    # Read the entire auxiliary table in memory, never supplement TwData.
-    effects = tables.get('model_effect')
-    if effects is None:
+def _view_tables(tables):
+    # 63.1.1.79 HD/bin_table index125#88, 7#0, 94#124, 155#138.
+    # Read full tables in memory only. Never supplement the runtime lock.
+    names = ('model_effect', 'effects', 'part_info_white', 'part_info_earrings')
+    result = {k: tables[k] for k in names if k in tables}
+    if len(result) < len(names):
         with client.reader() as archive:
-            effects = dict(BinTableReader(archive).read_table('model_effect')['rows'])
+            reader = BinTableReader(archive)
+            for key in names:
+                if key not in result:
+                    result[key] = dict(reader.read_table(key)['rows'])
+    return result
+
+
+def _leaves(value):
+    # anim_cue_handler:836-856 includes nested effect_*_collection tuples.
+    if isinstance(value, (tuple, list)):
+        for child in value:
+            yield from _leaves(child)
+    elif value:
+        yield value
+
+
+def _view_refs(tables, aux, row, refs, files_seen, issues):
+    # attach_view._get_attach_equip:172, _insert_attach_view:389-390.
+    # "accesscory" is the spelling in the TW table.
+    links = set(row.get('jewelry_id', ()))
+    if row.get('accessory_id'):
+        links.add(row['accessory_id'])
+    attachments = tables['attach_info']
+    for key in tuple(links):
+        if other := attachments.get(key, {}).get('multi_state_id'):
+            links.add(other)
+    for key in sorted(links):
+        attach = attachments.get(key)
+        if not attach:
+            issues.setdefault('missing_attachment', []).append(key)
+            continue
+        refs.update(v for k in ('accesscory_model_id', 'body_type_accesscory_model_id')
+                    for v in _leaves(attach.get(k)))
+    if links and not refs:
+        issues['no_model'] = True
+    if not aux:
+        return
+    effect_ids = {v for key in ('model_effect_id', *(f'model_effect_id_{i}' for i in range(4)))
+                  for v in _leaves(row.get(key))}
+    for effect_id in sorted(effect_ids):
+        effect = aux['model_effect'].get(effect_id)
+        if not effect:
+            issues.setdefault('missing_model_effect', []).append(effect_id)
+            continue
+        refs.update(effect[k] for k in ('model_id', 'zs_model_id') if effect.get(k))
+        if effect.get('trigger_graph'):
+            files_seen.add(effect['trigger_graph'])
+    foot = {v for k, val in row.items() if k.startswith(('effect_jy', 'effect_yg'))
+            and not k.endswith('_delay') for v in _leaves(val)}
+    if missing := sorted(v for v in foot if v not in aux['effects']):
+        issues['missing_effects'] = missing
+
+
+def _meshes(row):
+    # Include all body keys, normal/cut/white hair and material overrides.
+    return {v for key, field in row.items() if key.startswith(('meshes', 'shaders', 'lod_mesh'))
+            for v in _leaves(field) if isinstance(v, str)}
+
+
+def _shader_issues(assets, paths):
+    # equip_function_handler._hide_fx_set:760-762 appends _orig and
+    # checks the batch. Inspect the base as well when the variant is
+    # absent, without claiming that the client can load the variant.
+    roots = {p if p in assets.assets else p.removesuffix('_orig') for p in paths}
+    materials = defaultdict(set)
+    for path, shader in assets.missing_shaders(roots & assets.assets.keys()):
+        materials[shader.decode()].add(path)
+    return {k: sorted(materials[k]) for k in sorted(materials)}
+
+
+def _wearable(catalog, no, bases):
+    # Exercise the actual single/suit planner, including the ownership path
+    # used by old saves. No real player or unlock transaction is involved.
+    owned = {no: -1}
+    if parent := catalog.tw.get('equip_views', no).get('update_id'):
+        owned[parent] = -1
+    for base in bases:
+        try:
+            catalog.plan(base, owned, {}, [no])
+        except outfits.OutfitError:
+            continue
+        return True
+    return False
+
+
+def scan_resources(tw, files, *, assets=None):
+    """Join all TW model, part and attachment references before applying policy."""
+    tables = tw.rows
+    aux = _view_tables(tables) if files is not None else {}
+    # face_service.white_hairs:356 indexes mesh_dict by mesh path, not view ID.
+    white = aux['part_info_white'][1]['mesh_dict'] if aux else {}
+    earrings = aux.get('part_info_earrings', {})
+    styles = outfits.Outfits(tw)
+    level = max(tables['player_exp_level'])
+    bases = [dict(school=school, body_type=b, level=level)
+             for school, r in tables['school_show'].items() for b in r['bodytype']]
     report = {}
     for table in ('ride_data', 'equip_views'):
         rides = table == 'ride_data'
         findings = []
         unresolved = []
         counts = Counter(missing_files=0, no_model=0, missing_model=0, no_skeleton_field=0,
-                         missing_model_effect=0, missing_attachment=0)
+                         missing_model_effect=0, missing_attachment=0, missing_effects=0,
+                         missing_theme=0, missing_shaders=0, high_risk_wearable=0,
+                         resource_blocked=0, blocked_shaders=0, blocked_model_effect=0)
         for no, row in sorted(tables[table].items()):
             issues = {}
             files_seen = set()
+            paths = _meshes(row)
             refs = {v for key in ('model', 'models_id', 'foot_duck_model', 'foot_duck_model_faster',
                                   'empty_seat_model', 'follow_model', 'other_model_no', 'depth_model')
                     for v in values(row.get(key)) if v}
@@ -85,27 +334,19 @@ def scan_resources(tw, files):
                     issues['hidden'] = True
                 if row.get('riding_mode') and row['riding_mode'] != (mounts.DEFAULT_MODE,):
                     issues['special_mode'] = row['riding_mode']
-            elif row.get('accessory_id'):
-                # The misspelling accesscory_model_id is in the original table.
-                attach = tables['attach_info'].get(row['accessory_id'])
-                if not attach:
-                    issues['missing_attachment'] = row['accessory_id']
-                else:
-                    refs.update(v for key in ('accesscory_model_id', 'body_type_accesscory_model_id')
-                                for v in values(attach.get(key)) if v)
-                    if not refs:
-                        issues['no_model'] = True
-            if not rides:
-                effect_ids = {v for key in ('model_effect_id', *(f'model_effect_id_{i}' for i in range(4)))
-                              for v in values(row.get(key)) if v}
-                for effect_id in sorted(effect_ids):
-                    effect = effects.get(effect_id)
-                    if not effect:
-                        issues.setdefault('missing_model_effect', []).append(effect_id)
-                        continue
-                    refs.update(effect[k] for k in ('model_id', 'zs_model_id') if effect.get(k))
-                    if effect.get('trigger_graph'):
-                        files_seen.add(effect['trigger_graph'])
+            else:
+                _view_refs(tables, aux, row, refs, files_seen, issues)
+                if row.get('theme_iworld') and files is not None:
+                    scene = row['theme_iworld'] + '.bin'
+                    if scene not in files or (assets is not None and scene not in assets.files):
+                        issues['missing_theme'] = scene
+                # equip_function_handler:722, view_change_color_handler:227-229.
+                paths.update(_meshes(tables['part_info'].get(no, {})))
+                paths.update(_meshes(earrings.get(no, {})))
+                counts['part_info'] += no in tables['part_info']
+                counts['earrings'] += no in earrings
+                counts['white_hair'] += any(p in white for p in paths)
+                counts['jewelry'] += bool(row.get('jewelry_id'))
                 if not refs:
                     unresolved.append(no)
             for mid in sorted(refs):
@@ -115,21 +356,41 @@ def scan_resources(tw, files):
                     continue
                 if not model.get('skeleton'):
                     issues.setdefault('no_skeleton_field', []).append(mid)
+                paths.update(_meshes(model))
+                paths.update(p.split(':')[0] for p in model.get('attach_effect_list', ()))
                 for key, field in model.items():
                     if 'graph' in key or 'skeleton' in key:
                         files_seen.update(v for v in values(field)
                                           if isinstance(v, str) and v.endswith(('.skeleton', '.graph')))
-            if files_seen:
+            if files_seen and files is not None:
                 counts['checked_files_rows'] += 1
-            if missing := sorted(files_seen - files):
-                issues['missing_files'] = missing
+                if missing := sorted(files_seen - files):
+                    issues['missing_files'] = missing
+            if assets is not None and paths:
+                counts['shader_rows'] += 1
+                if shaders := _shader_issues(assets, paths):
+                    issues['missing_shaders'] = shaders
             if issues:
                 counts.update(issues.keys())
+                if rides:
+                    issues['ride_available'] = mounts.ride_available(tw, no)
+                elif issues.keys() - {'no_skeleton_field'}:
+                    issues['resource_blocked'] = not outfits.view_safe(tw, no)
+                    issues['wearable'] = _wearable(styles, no, bases)
+                    counts['high_risk_wearable'] += issues['wearable']
+                    if issues['resource_blocked']:
+                        counts['resource_blocked'] += 1
+                        counts['blocked_shaders'] += 'missing_shaders' in issues
+                        counts['blocked_model_effect'] += 'missing_model_effect' in issues
                 findings.append(dict(no=no, name=row.get('name') or row.get('view_name'),
                                      models=sorted(refs), **issues))
         counts['no_direct_model_reference'] = len(unresolved)
         report[table] = dict(total=len(tables[table]), counts=counts, findings=findings,
                              no_direct_model_reference=unresolved)
+    if assets is not None:
+        report['equip_views']['native'] = dict(
+            repository=len(assets.assets), shader_cache_bytes=len(assets.cache),
+            white_meshes=len(white), white_missing_shaders=_shader_issues(assets, white))
     return report
 
 
@@ -254,11 +515,17 @@ def scan_items(tw, registered):
             groups[key] = dict(type=key[0], subtype=key[1], click_button_config=button_id,
                                button=button.get('button1_words'), function=button.get('button1_function'),
                                missing_button_config=bool(button_id and not button), count=0,
-                               handlers=Counter(), gaps=[], example=[no, row['name']], panels=[])
+                               handlers=Counter(), gaps=[], resource_blocked=[],
+                               example=[no, row['name']], panels=[])
         group = groups[key]
         handlers = list(routes(no, row, button))
         group['count'] += 1
         group['handlers'].update(handlers)
+        # Static ownership links remain useful diagnostics even when the
+        # locked RPC must reject the item before consumption.
+        if (('imp_outfits.permanent_mount' in handlers and not mounts.ride_available(tw, row['horse_change']))
+                or ('mounts.saddle_deadline' in handlers and not mounts.saddle_available(tw, row['saddle']))):
+            group['resource_blocked'].append(no)
         if not handlers:
             group['gaps'].append(no)
         counts['handled' if handlers else 'gap'] += 1
@@ -596,24 +863,53 @@ def scan_growth():
                 leaves=formula_leaves(), unresolved=unresolved)
 
 
+def resource_report(tw):
+    """Allow table-only checks on isolated checkouts. A corrupt archive still fails."""
+    if tw_archive is not None:
+        backup = Path(tw_archive.DEFAULT_BACKUP_DIR)
+        tar, listing = backup / 'resources.tar', backup / 'resources.list'
+        index = client.standard.INDEX
+        if all(p.is_file() for p in (tar, listing, index, index.with_name('.tw_tar_index.json'))):
+            with tar.open('rb') as stream:
+                assets = TWResources(backup, stream)
+                return scan_resources(tw, resource_paths(listing), assets=assets)
+    report = scan_resources(tw, None)
+    report['equip_views']['native'] = dict(skipped='缺少本地台服备份、只读索引或归档读取工具')
+    return report
+
+
 def audit():
     tw = TwData.load()
     catalog = RpcCatalog.load(EXPORT)
     handlers = handler_info(Registry(catalog=catalog).current)
-    files = resource_paths(Path(tw_archive.DEFAULT_BACKUP_DIR) / 'resources.list')
+    resources = resource_report(tw)
+    skipped = resources['equip_views']['native'].get('skipped')
     active = {rpc for rpc, route in handlers.items() if route['status'] == 'implemented'}
-    return dict(build=catalog.build, registered=len(handlers), resources=scan_resources(tw, files),
+    return dict(build=catalog.build, registered=len(handlers), resources=resources,
                 scope=dict(items='指定模块静态处理分支，含辅助操作。未验证按钮可用性、奖励结算或穿戴结果',
                            ui='按控制器直接调用点计数，动态候选单列。已注册且未识别为拒返的路径仍需实测',
                            growth='根属性是源码读取证据，属性与修为的公式输入另列，未验证实际数值变化'),
-                items=scan_items(tw, active), ui=scan_ui(catalog, handlers),
+                items=scan_items(tw, active), ui=dict(skipped=skipped) if skipped else scan_ui(catalog, handlers),
                 growth=scan_growth(), shortcuts=shortcut_routes(handlers))
 
 
 def summary(report):
     print('Client-in 静态预检', report['build'], '· 仅统计源码与归档证据，未实机验证')
+    views = report['resources']['equip_views']
+    native, counts = views['native'], views['counts']
+    if 'skipped' in native:
+        print(f"已跳过原生资源和界面扫描，{native['skipped']}。以下只核对已导出的表和源码。")
+    else:
+        print(f"原生资源 {native['repository']} 条，全表缺着色器外观 {counts['missing_shaders']} 件，"
+              f"其中 {counts['blocked_shaders']} 件由资源检查拦截。")
+        print(f"资源拦截共 {counts['resource_blocked']} 件，含缺悠游特效 {counts['blocked_model_effect']} 件，"
+              f"缺踏云特效 {counts['missing_effects']} 件，缺主题场景 {counts['missing_theme']} 个。"
+              f"高危可穿戴外观={counts['high_risk_wearable']}")
     for table, result in report['resources'].items():
         counts = result['counts']
+        if 'skipped' in native:
+            print(f"{table} 共 {result['total']} 行，模型表缺行 {counts['missing_model']}")
+            continue
         print(f"{table} 共 {result['total']} 行，模型表缺行 {counts['missing_model']}，"
               f"骨骼字段空 {counts['no_skeleton_field']}，清单缺文件 {counts['missing_files']}，"
               + (f"show=0 有 {counts['hidden']} 行，特殊模式 {counts['special_mode']}" if table == 'ride_data'
@@ -627,12 +923,12 @@ def summary(report):
     print(f"另有 {counts['quick_only']} 行仅有快捷或使用字段。含这些物品，指定模块未命中数 / 候选数　" + '　'.join(
         f"{k} {v['gap']}/{v['total']}" for k, v in items['panels'].items()))
     ui = report['ui']
-    print(f"界面控制器 {ui['modules']} 个，直接调用 {len(ui['calls'])} 处，去重 {ui['unique_names']} 个，"
-          f"动态调用 {len(ui['unresolved'])} 处，名录遗漏 {len(ui['missing_from_catalog'])} 个。按调用点统计　" +
-          '　'.join(f"{v} {ui['counts'][s]}" for s, v in STATUS.items()))
-    print('未注册调用点最多的目录　' + '　'.join(
-        f"{k} {v['unknown_rpc']}" for k, v in sorted(ui['directories'].items(),
-                                                  key=lambda item: -item[1]['unknown_rpc'])[:8]))
+    if 'skipped' not in ui:
+        print(f"界面控制器 {ui['modules']} 个，直接调用 {len(ui['calls'])} 处，去重 {ui['unique_names']} 个，"
+              f"动态调用 {len(ui['unresolved'])} 处，名录遗漏 {len(ui['missing_from_catalog'])} 个。按调用点统计　" +
+              '　'.join(f"{v} {ui['counts'][s]}" for s, v in STATUS.items()))
+        unknown = Counter({k: v.get('unknown_rpc', 0) for k, v in ui['directories'].items()})
+        print('未注册调用点最多的目录　' + '　'.join(f"{k} {n}" for k, n in unknown.most_common(8)))
     roots = report['growth']
     print(f"目录根属性 {len(roots['roots'])}，公式输入路径读取 {roots['counts']['formula']}，"
           f"成就 {roots['counts']['achievement']}，雅韵计分 {roots['counts']['yayun']}，仅诊断出现　"
@@ -649,3 +945,5 @@ if __name__ == '__main__':
         print(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':')))
     else:
         summary(result)
+    if result['resources']['equip_views']['counts']['high_risk_wearable']:
+        raise SystemExit(1)

@@ -110,8 +110,9 @@ class Contracts(unittest.TestCase):
         self.assertEqual(self.buy(state, 5, 3), 0)  # 软烟罗 is a material, not a theme.
 
     def test_all_seven_slots_and_each_effect_stack_use_their_own_expiry(self):
+        from hjyy.services.outfits import view_safe
         counts = Counter()
-        timed = 0
+        timed = refused = 0
         for number, item in self.tw.rows['stuff_items'].items():
             if item.get('subtype') not in (11, 15, 16) or not is_outfit_item(item):
                 continue
@@ -119,6 +120,13 @@ class Contracts(unittest.TestCase):
                 state = self.fresh()
                 self.items.grant(state, number, 1)
                 (key, _), = item_entries(state[NORMAL_BAG])
+                if not view_safe(self.tw, item['meshes']):
+                    before = deepcopy(state)
+                    with self.assertRaisesRegex(OutfitError, 'unsafe_resource'):
+                        self.outfits.unlock(state, key, NOW)
+                    self.assertEqual(state, before)
+                    refused += 1
+                    continue
                 no = self.outfits.unlock(state, key, NOW)
                 self.assertEqual(no, item['meshes'])
                 self.assertIn(number, self.tw.get('equip_view_to_items', no)['unlock_stuff_no'])
@@ -145,8 +153,8 @@ class Contracts(unittest.TestCase):
                     self.assertNotIn(no, equip['dress_views'])
                 else:
                     self.assertEqual(equip['has_views'][no], -1)
-        self.assertEqual(counts, {13: 15, 15: 25, 16: 22, 17: 28, 18: 8, 19: 3, 26: 3})
-        self.assertEqual(timed, 9)
+        self.assertEqual(counts, {13: 7, 15: 17, 16: 14, 17: 17, 18: 6, 19: 3, 26: 3})
+        self.assertEqual((timed, refused), (7, 37))
 
     def test_restore_rejects_forged_duration_and_wrong_effect_slot(self):
         state = self.fresh()
