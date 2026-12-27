@@ -126,7 +126,10 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
     else:
         slots[slot] = no
     state[diamonds.BAG] = trial[diamonds.BAG]
-    item['diamond_info'] = slots
+    if slots:
+        item['diamond_info'] = slots
+    else:
+        item.pop('diamond_info', None)
     if not remove:
         from .beginner_treasury import record_action
         record_action(state, tw, 'set_gem_num')
@@ -231,16 +234,19 @@ def combine(state, tw, no, count, source, purchases=None, *, quick=False, now,
             return BAD_RECIPE, {}
         # JewelCompoundFast:315,386,504 rounds up the last bag grade and
         # stops further clicks once full. The two maps carry no click order.
-        total = largest = 0
-        for group in (source, purchases):
-            for n, qty in group.items():
-                if qty:
-                    total += qty * ingredients[n]
-                    largest = max(largest, ingredients[n])
         required = 2 ** (target['gem_level'] - 1)
-        if total < required:
+        selected = sum(qty * ingredients[n] for n, qty in source.items())
+        bought = sum(qty * ingredients[n] for n, qty in purchases.items())
+        if selected + bought < required:
             return NOT_ENOUGH, {}
-        if total - largest >= required:
+        # Only selected bag gems can round up. The shop must fill the
+        # actual shortfall, even if the request omitted available gems.
+        if bought:
+            held = sum(stack['wrap_count'] * ingredients.get(stack['No'], 0)
+                       for _, stack in diamonds.item_entries(state[diamonds.BAG]))
+            if bought > required - held or bought + selected > required:
+                return INVALID, {}
+        elif selected - max(ingredients[n] for n, qty in source.items() if qty) >= required:
             return INVALID, {}
     else:
         if (not positive(source) or source not in ingredients

@@ -672,13 +672,21 @@ class Transaction:
             self.ledger.add('cloth', clothing, 1)
 
     def box(self, no, key, count):
-        stack = self.state.get(NORMAL_BAG, {}).get(key)
-        require(stack and stack['No'] == no and not stack.get('lock')
-                and stack['wrap_count'] >= count, stacks.BAD_COUNT, 'box_not_owned')
+        # Only the inventory dispatcher constructs a tuple of validated
+        # sources. Ordinary box calls still carry one instance ID.
+        sources = key if type(key) is tuple else ((key, count),)
+        require(0 < len(sources) <= 5 and all(type(k) is str and positive(n) for k, n in sources)
+                and len({k for k, _ in sources}) == len(sources)
+                and sum(n for _, n in sources) == count, stacks.BAD_COUNT, 'box_sources')
+        for source, quantity in sources:
+            stack = self.state.get(NORMAL_BAG, {}).get(source)
+            require(stack and stack['No'] == no and not stack.get('lock')
+                    and stack['wrap_count'] >= quantity, stacks.BAD_COUNT, 'box_not_owned')
         item = self.tw.get('stuff_items', no)
         require(count <= item.get('maxopen_limit', count), stacks.BAD_COUNT, 'box_count')
         shop = self.catalog.box_shop(no)
-        consumables._deduct(self.state, key, no, count)
+        for source, quantity in sources:
+            consumables._deduct(self.state, source, no, quantity)
         self._open_boxes(shop, no, count)
         self.ledger.add('box', no, count)
         self.detail['count'] = count

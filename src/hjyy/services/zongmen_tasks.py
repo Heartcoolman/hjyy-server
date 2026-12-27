@@ -17,12 +17,15 @@ A gamescore number outside link_money_type is a gongfa token:
 zongmen_miji_mapping[token].prop_equip_no goes into the sect
 stock (50813 of task 9371 grants 1388 -> 3171002). An unmapped number refuses the whole reward.
 """
+from copy import deepcopy
+
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError
 from hjyy.sync.zongmen import OBJ, ROOT, TASK_FIELD
 from hjyy.sync.zongmen_draw import DRAW
+from .item_routing import GRANT_BAGS
 from .zongmen_buildings import (ERR_ZONGMEN_TASK_NOT_FINISH_CONDITION, Refused, add_resource, level,
-                                misc, sect)
+                                misc, sect, stock_limits)
 
 STAGE_TYPE = 8
 TASKS, CURRENT, DOING = 'tasks_data', 'current_task_id', 3  # services/chapter
@@ -146,6 +149,14 @@ def grant(state, tw, number, normal_items):
         raise Refused(None, 'unverified_reward')
     resources, items = parsed
     obj = sect(state)
+    # imp_zongmen_building.add_resource_by_type clamps production to
+    # stock_limit. A one-time task award must fit in its entirety.
+    limits = stock_limits(tw, obj)
+    projected = obj['stock'].copy()
+    for resource, count in resources:
+        projected[resource] = projected.get(resource, 0) + count
+        if resource in misc(tw)['link_money_type'] and projected[resource] > limits.get(resource, 0):
+            raise Refused(103009, 'stock_full')  # text_msg[103009] 仓库已满
     for resource, count in resources:
         add_resource(tw, obj, resource, count)
     if items and normal_items is None:
@@ -182,9 +193,31 @@ def _claim(state, tw, tid, normal_items):
 
 def claim(state, tw, tid, normal_items):
     sect(state)
-    number, offered = _claim(state, tw, tid, normal_items)
-    mark(state, tw)
-    return {'claimed': [number], 'offered': offered}
+    return _settle(state, tw, [tid], normal_items)
+
+
+def _settle(state, tw, tids, normal_items):
+    # The last claim may also give finish_reward and offer the next phase.
+    # Stage everything, including routed stacks, before changing any task.
+    # Keep live worker and building objects shared. The only sect fields
+    # touched here are stock and its fractional carry.
+    obj = state[OBJ]
+    trial = {**state, OBJ: {**obj, 'stock': obj['stock'].copy()},
+             ROOT: deepcopy(state[ROOT]), TASKS: deepcopy(state[TASKS])}
+    if 'stock_remainder' in obj:
+        trial[OBJ]['stock_remainder'] = obj['stock_remainder'].copy()
+    for bag in GRANT_BAGS:
+        if bag in state:
+            trial[bag] = deepcopy(state[bag])
+    claimed, offered = [], []
+    for tid in tids:
+        number, new = _claim(trial, tw, tid, normal_items)
+        claimed.append(number)
+        offered.extend(new)
+    mark(trial, tw)
+    obj.update(trial.pop(OBJ))
+    state.update(trial)
+    return {'claimed': claimed, 'offered': offered}
 
 
 def claim_batch(state, tw, task_types, stage, normal_items):
@@ -199,18 +232,11 @@ def claim_batch(state, tw, task_types, stage, normal_items):
     ready = []
     for tid, item in stage_instances(state, tw):
         row = tw.rows['tasks'][item['No']]
-        if (item['No'] in links(tw, phase) and complete(row, item.get(TASK_FIELD, ()))
-                and parse_reward(tw, row['reward_hand']) is not None):
+        if item['No'] in links(tw, phase) and complete(row, item.get(TASK_FIELD, ())):
             ready.append((item['No'], tid))
     if not ready:
         raise Refused(ERR_ZONGMEN_TASK_NOT_FINISH_CONDITION, 'nothing_to_claim')
-    claimed, offered = [], []
-    for _, tid in sorted(ready):
-        number, new = _claim(state, tw, tid, normal_items)
-        claimed.append(number)
-        offered += new
-    mark(state, tw)
-    return {'claimed': claimed, 'offered': offered}
+    return _settle(state, tw, [tid for _, tid in sorted(ready)], normal_items)
 
 
 def validate_instance(data, tw, tid):

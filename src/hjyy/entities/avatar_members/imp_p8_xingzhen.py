@@ -32,18 +32,20 @@ server-only draft. Client evidence for every argument list and callback name:
 Every request runs under player.lock, checks the merged schema declares the
 touched roots and that world.normal_items exists, previews on a copy of the
 View.STORE snapshots with a seeded RNG, and only when the preview changed state
-commits through world.change_locked with the same seed and timestamp. On
-success it awaits db.delivered(receipt), then inside movement_delivery flushes
-the owner projection before sending the S2C reply. Errors and no-op answers
+commits through world.change_locked with the same seed and timestamp. Framed
+draws and dismantling settle once inside the checkpoint and replay its result. On
+success it flushes the owner projection and replies before marking delivery. Errors and no-op answers
 reply without committing or flushing.
 """
 import copy
 import random
 import secrets
 import time
+from hashlib import sha256
 from uuid import uuid4
 
-from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei
+from hjyy.protocol.prop_codec import encode_args
+from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei, trade
 from hjyy.services.movement import movement_delivery
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG
@@ -367,6 +369,32 @@ def _has_festival_coins(props):
     return 'festival_coins' in base.children
 
 
+async def _settle_cards(player, spec, name, args, ctx, seed):
+    """Return the original draw (including generated card IDs) on frame replay."""
+    session = player.session
+    fingerprint = sha256(encode_args(args).SerializeToString()).hexdigest()
+
+    def operate(state):
+        payload, informs = spec.operation(args, state, ctx, random.Random(seed))
+        code = payload['e_c'] if spec.reply == 'draw' else payload
+        return code, (payload, informs)
+
+    try:
+        receipts, code, result = await trade.settle_wallet_locked(player, name, [fingerprint], operate)
+    except ValueError:
+        _gap(session.app.world, session, name, 'grant_failed')
+        receipts, code = [], rw.ERR_UNKNOWN
+    if code:
+        payload = rw._err(_DRAW_EVENT_BY_NAME[name], code) if spec.reply == 'draw' else code
+        result = payload, []
+    async with movement_delivery(session):
+        if receipts:
+            await session.app.world.flush_owner(player)
+        await _send_replies(session, spec, name, *result)
+    for receipt in receipts:
+        await session.app.db.delivered(receipt)
+
+
 async def request(session, name, args):
     world = session.app.world
     guid = session.entity.guid
@@ -420,11 +448,19 @@ async def request(session, name, args):
         seed = secrets.randbits(64)
         ctx = {'tw': world.tw, 'items': world.normal_items, 'now': now,
                'festival_coins': _has_festival_coins(props)}
+        # Use the bounded frame-receipt transaction for paid draws and
+        # dismantling. A replay can arrive after the last ticket was spent.
+        if (getattr(session, 'session_id', None) and getattr(session, 'frame_number', 0)
+                and spec.operation in (_draw_once, _draw_ten, _draw_100, _card_resolve)
+                and (spec.operation is not _card_resolve or args[0])):
+            return await _settle_cards(player, spec, name, args, ctx, seed)
         try:
             preview = spec.operation(args, trial, ctx, random.Random(seed))
         except ValueError:
             _gap(world, session, name, 'grant_failed')
-            preview = _fallback(spec, name)
+            async with movement_delivery(session):
+                await _send_replies(session, spec, name, *_fallback(spec, name))
+            return
         changed = any(trial.get(root) != before.get(root) for root in roots)
         if not changed:
             async with movement_delivery(session):
@@ -440,10 +476,10 @@ async def request(session, name, args):
             return name.encode('ascii')
 
         try:
-            # The shop has no business nonce. Retries of one transport frame
-            # share a SQLite receipt, separate button clicks are separate orders.
+            # Draw and card RPCs have no business nonce. Redelivery of one
+            # transport frame shares a receipt, separate clicks remain distinct.
             token = uuid4().hex
-            if name in ('rpc_renwuzhi_draw_buy_stuff', 'rpc_renwuzhi_draw_exchange_stuff'):
+            if spec.reply in ('draw', 'card'):
                 sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
                 if sid and frame:
                     token = f'{sid}.{frame}'
@@ -454,11 +490,11 @@ async def request(session, name, args):
             async with movement_delivery(session):
                 await _send_replies(session, spec, name, fallback[0], fallback[1])
             return
-        await world.app.db.delivered(receipt)
         result = captured.get('result', preview)
         async with movement_delivery(session):
             await world.flush_owner(player)
             await _send_replies(session, spec, name, result[0], result[1])
+        await world.app.db.delivered(receipt)
         if spec.reply == 'task_continue' and result[0][0] == rw.ERR_OK:
             from hjyy.services import chapter
             number = result[0][1]['fetch_task']

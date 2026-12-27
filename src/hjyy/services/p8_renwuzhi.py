@@ -68,8 +68,8 @@ SERVER_DRAFT_POLICY (all offline choices, no client verification):
 - refine has no persisted cooldown field in RenWuZhiCardRefine, so 129332 is
   never emitted; type 2/3 exclude/include card lists are checked against the
   card number as 129334.
-- resolve ignores random_card entries of dismantle rewards (all archived
-  dismantle rewards are fixed stuff).
+- All 456 dismantle rewards point to fixed_stuff rows 83202–83205.
+  Refuse empty or unsupported returns before removing namesakes.
 - task_stage_reward's no-arg S2C callback does not exist on the client; the
   handler commits and flushes without replying on success (errors also do not
   reply, matching the client which sends without waiting).
@@ -378,12 +378,16 @@ def _grant_rolled(state, tw, items, cards, stuffs, rng):
             continue
         if is_auto_open_box(tw, number):
             box_cards, box_stuffs = open_box(tw, number, count, rng)
+            if not box_cards and not box_stuffs:
+                raise ValueError('empty auto-open reward')
             for no, amount in box_cards.items():
                 result[no] = result.get(no, 0) + amount
             for no, amount in box_stuffs.items():
                 pending[no] = pending.get(no, 0) + amount
         else:
             items.grant(state, number, count)
+    if pending:
+        raise ValueError('recursive auto-open reward')
     return result
 
 
@@ -618,11 +622,13 @@ def _incr_total(row, pool, now, delta):
 
 def _single_draw(work, tw, items, row, pool, now, rng, informs, reward_no,
                  reject_stuff, deal_no_rarity):
-    if reward_no and reward_no in tw.rows['rewards']:
-        cards = grant_reward(work, tw, items, reward_no, rng)
-        obtain_cards(work, tw, cards, rng, informs)
-    else:
-        cards = {}
+    cards, stuffs = roll_reward(tw, reward_no, rng)
+    if not cards and not stuffs:
+        raise ValueError('empty draw reward')
+    cards = _grant_rolled(work, tw, items, cards, stuffs, rng)
+    if any(no not in tw.rows['renwuzhi_card'] for no in cards):
+        raise ValueError('invalid draw card')
+    obtain_cards(work, tw, cards, rng, informs)
     if deal_no_rarity:
         _deal_no_rarity_times(tw, pool, row, cards, reject_stuff)
     trigger = row.get('latest_trigger')
@@ -1334,23 +1340,33 @@ def _card_enhance(work, tw, items, card_id, materials):
     allowed = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get('enhance_stuff') or ()
     if not isinstance(materials, dict) or not materials:
         return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+    # renwuzhi_card_qianghua:404–433,455–461,732–754. The UI
+    # rounds up the final material (text_msg[102373]) and stops there.
+    mode = enh.get('enhance_exp_mode', 1)
+    curve = tw.rows['renwuzhi_card_enhance_exp'].get(mode, {})
+    steps = [curve.get(f'exp_{i}') for i in range(1, limit + 1)]
+    if not all(type(n) is int and n > 0 for n in steps):
+        return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+    remaining = sum(steps) - card.get('power', 0)
+    if remaining <= 0:
+        return ERR_ENHANCE_TO_LIMIT, False
     stuffs = tw.rows['stuff_items']
     totals = {}
     for stuff_no, count in materials.items():
         if (type(stuff_no) is not int or stuff_no not in allowed
                 or stuff_no not in stuffs or type(count) is not int or count <= 0):
             return ERR_ENHANCE_MATERIAL_ILLEGAL, False
-        totals[stuff_no] = totals.get(stuff_no, 0) + count
+        unit = stuffs[stuff_no].get('enhance_card_exp')
+        if type(unit) is not int or unit <= 0 or (count - 1) * unit >= remaining:
+            return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+        remaining -= unit * count
+        totals[stuff_no] = count
     for stuff_no, count in totals.items():
         if _bag_count(work, stuff_no) < count:
             return ERR_MATERIAL_INSUFFICIENT, False
-    total_exp = sum(stuffs[no].get('enhance_card_exp', 0) * count
-                    for no, count in totals.items())
     if not _pay(work, totals):
         return ERR_MATERIAL_INSUFFICIENT, False
-    new_power = card.get('power', 0) + total_exp
-    level, power = enhance_level_and_power(
-        tw, new_power, enh.get('enhance_exp_mode', 1), limit)
+    level, power = enhance_level_and_power(tw, sum(steps) - remaining, mode, limit)
     card['enhance_level'] = level
     card['power'] = power
     return ERR_OK, True
@@ -1424,16 +1440,29 @@ def _card_resolve(work, tw, items, card_id_num, rng):
         card_row = tw.rows['renwuzhi_card'].get(card.get('No'))
         if card_row is None:
             return ERR_NO_CARD, False
-        rewards = list(card_row.get('dismantle_reward') or ()) * piece
+        rewards = card_row.get('dismantle_reward')
+        if not rewards:
+            return ERR_RESOLVE_NOTHING, False
         plans.append((card, piece, rewards))
     if not plans:
         return ERR_OK, False
-    for card, piece, rewards in plans:
+    totals = {}
+    for _, piece, rewards in plans:
         for reward_no in rewards:
-            _cards, stuffs = roll_reward(tw, reward_no, rng)
-            for no, count in stuffs.items():
-                items.grant(work, no, count)
-        card['namesake'] = card.get('namesake', 0) - piece
+            row = tw.rows['rewards'].get(reward_no, {})
+            if (row.get('id') != reward_no or not row.get('fixed_stuff')
+                    or row.get('is_random') or row.get('extra_reward_list')
+                    or set(row) - {'id', 'source_no', 'skip', 'is_random', 'extra_reward_list',
+                                   'reward_level_limit', 'fixed_stuff'}):
+                return ERR_RESOLVE_NOTHING, False
+            for no, low, high in row['fixed_stuff']:
+                if low != high or low <= 0 or no not in tw.rows['stuff_items']:
+                    return ERR_RESOLVE_NOTHING, False
+                totals[no] = totals.get(no, 0) + low * piece
+    for no, count in totals.items():
+        items.grant(work, no, count)
+    for card, piece, _ in plans:
+        card['namesake'] -= piece
     return ERR_OK, True
 
 

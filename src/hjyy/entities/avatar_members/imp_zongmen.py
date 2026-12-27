@@ -213,7 +213,9 @@ async def request(session, name, args):
                 await handler(session, world, player, args)
         except Refused as exc:
             session.app.gaps.record('zongmen', name, exc.reason, session=session)
-            if back is not None and exc.code is not None:
+            if name in _CLAIMS and exc.reason in ('stock_full', 'bag_full', 'over_limit'):
+                await session.reply('rpc_notice_pop', exc.code or 30, [])
+            elif back is not None and exc.code is not None:
                 await session.reply(back, exc.code, '', {})
 
 

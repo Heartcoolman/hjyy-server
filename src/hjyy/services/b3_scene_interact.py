@@ -1032,8 +1032,10 @@ async def _props(world, player, name, args):
         args = packet['entity_id'], packet['pos'], packet['yaw']
     if name == 'rpc_interactcom_get_spaceno_multi':
         # world_map:460,523-583 expects component -> scene -> count.
-        require(type(args[0]) is list and all(_text(k) in world.tw.rows['components'] for k in args[0]))
+        # area_map_lifeskill_search.LifeSkillSearch:61,74,77.
+        require(type(args[0]) is list and 0 < len(args[0]) <= 3)
         keys = {_text(k) for k in args[0]}
+        require(len(keys) == len(args[0]) and all(k in world.tw.rows['components'] for k in keys))
         counts = {}
         for no in world.visits.instances:
             for key, _, _ in map_points(world, player, no, keys):
@@ -1202,8 +1204,9 @@ async def _vehicle(world, player, name, args):
                 and close_to(actor.body.position, player.actor.body.position, 3),
                 'invalid_vehicle', 'multi_mount_do_event', dict(event=1, errcode=127195, data={}))
         available = (*row.get('button1_para', ()), *row.get('button2_para', ()))
-        require(type(positions) is list and positions and all(
-            type(i) is int and i in available and 0 <= i < row['max_num'] for i in positions),
+        require(type(positions) is list and 0 < len(positions) <= row['max_num'] and all(
+            type(i) is int and i in available and 0 <= i < row['max_num'] for i in positions)
+            and len(set(positions)) == len(positions),
             'invalid_seat', 'multi_mount_do_event', dict(event=1, errcode=127199, data={}))
         taken = {m['multi_mount_pos_idx'] for p in world.players.values()
                  if (m := root(p, 'mount')).get('multi_mount_id') == wire}

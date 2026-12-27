@@ -227,7 +227,7 @@ def temporary(state, tw, name, *args):
     bag['count'] = sum(1 for _ in entries(bag))
 
 
-def use_multi(world, state, ids, counts, *, player=None):
+def _selections(world, state, ids, counts):
     """stuff_service.py:1263 sends parallel lists. RewardBoxBatch:369,378,446
     groups at most 5 stacks and splits at 300 units, respecting maxopen_limit.
     instance_service.py:407 groups five units. rpc_use_stuff_multi remains
@@ -254,21 +254,70 @@ def use_multi(world, state, ids, counts, *, player=None):
         require(count <= stack['wrap_count'] and count <= row.get('maxopen_limit', count),
                 stacks.BAD_COUNT)
         require(consumables._level_ok(state, row), trade.ERR_LACK_LEVEL)
-        require(row.get('item_box') or row.get('related_box_num'), stacks.BAD_ITEM)
+        require(consumables.is_box(row), stacks.BAD_ITEM)
         selected.append((key, row, count))
-    level = state['base']['level']
+    return selected
+
+
+def _festival(world, selected):
+    engine = getattr(world, 'festivals', None)
+    if engine is not None:
+        catalog = engine.catalog
+    else:
+        # An absent event engine must not turn festival goods into free boxes.
+        from .p12_festival_catalog import Catalog
+        from .tw_data import generation_index
+        catalog = generation_index(world.tw, 'inventory.festival', None, lambda: Catalog(world.tw))
+    return any(row['no'] in catalog.boxes.values() or catalog.box_shop(row['no']) is not None
+               for _, row, _ in selected)
+
+
+async def festival_batch_locked(world, player, state, ids, counts):
+    # Only inspect the route here. A repeated ordinary frame can arrive
+    # after its sources have been consumed and must reach its receipt.
+    if type(ids) is not list or not 0 < len(ids) <= 5:
+        return False
+    engine = getattr(world, 'festivals', None)
+    if not engine:
+        return False
+    for raw in ids:
+        stack = state.get(NORMAL, {}).get(_key(raw, stacks.BAD_ID))
+        no = stack.get('No') if isinstance(stack, dict) else None
+        if no in engine.catalog.boxes.values() or engine.catalog.box_shop(no) is not None:
+            break
+    else:
+        return False
+    selected = _selections(world, state, ids, counts)
+    no = selected[0][1]['no']
+    # One event ledger and one eligibility check for the entire request.
+    require(all(row['no'] == no for _, row, _ in selected), stacks.BAD_INPUT)
+    sources = tuple((key, count) for key, _, count in selected)
+    key = sources[0][0] if len(sources) == 1 else sources
+    handled = await world.festivals.use_box_locked(player, key, no, sum(counts))
+    require(handled, stacks.BAD_ITEM)
+    return True
+
+
+def use_multi(world, state, ids, counts, *, player=None, effects=None):
+    selected = _selections(world, state, ids, counts)
+    require(not _festival(world, selected), stacks.BAD_ITEM)
+    tw, base = world.tw, state['base']
     try:
-        award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), level, player)
-        # Debit only private copies of the selected stacks. Even a direct
-        # preflight caller must retain every source on a refused refund.
-        trial = state.copy()
+        selected = consumables.limit_experience(world, state, selected)
+        award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), base['level'],
+                                            player, school=base.get('school'))
+        if award.funds and effects is None:
+            raise mail.MailError('guild commit required')
+        # Include all touched bags and ledgers in the isolated draft, even
+        # for service callers that are outside World.change_locked.
+        trial = deepcopy(state)
         for key, row, count in selected:
             root = destination(tw, row['no'])
-            if trial[root] is state[root]:
-                trial[root] = state[root].copy()
-            trial[root][key] = state[root][key].copy()
             consumables._deduct(trial, key, row['no'], count, root=root)
-        award.apply(world, trial)
+        informs = []
+        award.apply(world, trial, informs=informs)
+        if effects is not None:
+            effects.update(award=award, informs=informs)
         state.update(trial)
     except (ValueError, TypeError) as exc:
         raise Refused(consumables._reward_error(exc), {'No': selected[0][1]['no']}) from None

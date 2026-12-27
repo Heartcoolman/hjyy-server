@@ -1067,24 +1067,26 @@ class Workshop:
                     and all(positive(n) and n == 1 for n in counts), BAD_INPUT)
         keys = [_id(raw) for raw in raw_ids]
         require(len(keys) == len(set(keys)), BAD_INPUT)
-        rewards, artifacts = Counter(), []
+        # dragon_diamond_decompose is keyed by gem star only. There is no
+        # verified return for a weapon itself, even after removing its gems.
+        # Check the whole batch before taking the first gem.
+        for key in keys:
+            if key not in self.gems:
+                _artifact(self.state, key)
+                require(key in self.bag, 150192)
+                raise Refused(BAD_INPUT)
+        rewards = Counter()
         first = None
         for key in keys:
-            if key in self.gems:
-                _, item = _gem(self.state, key, loose=True)
-                star = self.tw.get('shenbing_stuff_cfg', item['No'])['level']
-                n = self.tw.get('dragon_diamond_decompose', star)['level_num']
-                rewards[self.misc['fenjie_item'], item['bind']] += n
-                rewards[self.misc['qianghua_item'], item['bind']] += item['enhance_progress']
-                del self.gems[key]
-            else:
-                _, item = _artifact(self.state, key)
-                require(key in self.bag, 150192)
-                artifacts.append(self.bag.pop(key))
+            _, item = _gem(self.state, key, loose=True)
+            star = self.tw.get('shenbing_stuff_cfg', item['No'])['level']
+            n = self.tw.get('dragon_diamond_decompose', star)['level_num']
+            require(positive(n), BAD_INPUT)
+            rewards[self.misc['fenjie_item'], item['bind']] += n
+            rewards[self.misc['qianghua_item'], item['bind']] += item['enhance_progress']
             first = first or item['No']
-        for item in artifacts:
-            for slot, _, _ in list(_inlaid(item)):
-                _detach(self.state, item, slot)
+        for key in keys:
+            del self.gems[key]
         returned = Counter()
         for (no, bind), n in rewards.items():
             if n:

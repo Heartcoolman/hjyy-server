@@ -28,7 +28,7 @@ class WorkerChecks(unittest.TestCase):
         self.obj = self.state[OBJ]
 
     def recruit(self, count):
-        result = draw.place(self.state, self.tw, 3171046, 1, [[0., 0.]] * count, False, 1,
+        result = draw.place(self.state, self.tw, 3171046, 1, [[float(i), 0.] for i in range(count)], False, 1,
                             season=self.season, now=self.now)
         draw.claim(self.state, self.tw, 1, result['flag_ids'], 1, season=self.season, now=self.now)
         return next(iter(self.obj['disciples']))

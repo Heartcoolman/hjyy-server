@@ -691,7 +691,12 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
                 from .p12_pvp_guild_gaps import claim_bank_return
                 claim_bank_return(world.tw, state, row, pack)
             else:
+                before = state['base'].get('exp')
                 apply_reward(world, state, pack)
+                # A seal or rebirth can make a pure EXP attachment worthless.
+                # Abort before the SQLite claim marker is written.
+                if pack.keys() == {'exp'} and state['base']['exp'] == before:
+                    raise MailError('experience capped')
 
         # 1) Full precheck on a detached draft: zero partial grants on any failure.
         draft = player.actor.properties.snapshot(View.STORE)
@@ -754,9 +759,9 @@ class _NullLock:
 
 
 def _clean_eids(eids):
-    if not isinstance(eids, (list, tuple)):
+    if not isinstance(eids, (list, tuple)) or len(eids) > EMAIL_NUM_DELETE_OR_GET:
         return None
-    out = []
+    out = {}
     for e in eids:
         if type(e) is bytes:
             try:
@@ -765,14 +770,13 @@ def _clean_eids(eids):
                 return None
         if type(e) is not str or not e:
             return None
-        if e not in out:
-            out.append(e)
-    return out
+        out[e] = None
+    return list(out)
 
 
 def _echo_eids(eids):
     """Text-only echo list for non-zero callbacks (client ignores it on e_c != 0)."""
-    if not isinstance(eids, (list, tuple)):
+    if not isinstance(eids, (list, tuple)) or len(eids) > EMAIL_NUM_DELETE_OR_GET:
         return []
     out = []
     for e in eids:
