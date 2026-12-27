@@ -73,8 +73,71 @@ def _with_jinling_skip(cfg):
                    jinling_trial=True, skip_intro_rewards=True)
 
 
+def add_trial_options(parser):
+    parser.add_argument('--pure', action='store_true', help='纯净开荒，关闭跳章、试玩充值和草稿击杀补偿')
+    for flag, label in (('skip-intro', '从金陵开始并补历史任务奖励'),
+                        ('trial-charge', '允许本地试玩充值'),
+                        ('draft-kill-rewards', '启用无实表掉落的野怪击杀补偿')):
+        parser.add_argument('--' + flag, action=argparse.BooleanOptionalAction, help=label)
+
+
+def trial_options(args):
+    return dict(pure=args.pure, skip_intro=args.skip_intro, trial_charge=args.trial_charge,
+                draft_kill_rewards=args.draft_kill_rewards)
+
+
+def trial_settings(cfg):
+    return dict(skip_intro=cfg.jinling_trial, trial_charge=cfg.trial_charge,
+                draft_kill_rewards=cfg.draft_kill_rewards)
+
+
+def _fresh_settings(cfg, explicit, *, resume):
+    # Reopening a pure run without CLI flags must not silently enable trials.
+    path = cfg.runtime / '.lab-switches.json'
+    settings = dict(skip_intro=True, trial_charge=cfg.trial_charge_enabled is not False,
+                    draft_kill_rewards=cfg.draft_kill_rewards)
+    if resume:
+        if path.is_symlink():
+            raise ValueError('实验开关文件不能是链接')
+        legacy = any((cfg.runtime / name).exists() for name in (
+            '.banquet-trial.json', '.banquet-debug.json', '.jinling-trial.json'))
+        if path.exists():
+            saved = json.loads(path.read_text())
+            if (legacy or not isinstance(saved, dict) or saved.pop('realm', None) != cfg.runtime.name
+                    or saved.keys() != settings.keys() or any(type(v) is not bool for v in saved.values())):
+                raise ValueError('实验开关与副本不匹配')
+            settings = saved
+        elif legacy:
+            if explicit:
+                raise ValueError('专用试玩副本不能改作开荒验收')
+            return cfg
+        if any(settings[key] != value for key, value in explicit.items()):
+            raise ValueError('续档开关与建档时不一致，请重新建立独立空库')
+    else:
+        settings.update(explicit)
+    if settings['skip_intro']:
+        cfg = _with_jinling_skip(cfg)
+    cfg = replace(cfg, trial_charge_enabled=settings['trial_charge'],
+                  draft_kill_rewards=settings['draft_kill_rewards'])
+    if not resume and explicit:
+        with path.open('x') as stream:
+            json.dump(dict(realm=cfg.runtime.name, **settings), stream)
+    return cfg
+
+
 def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_copy=False,
-               catalog_fresh=False, catalog_resume=None):
+               catalog_fresh=False, catalog_resume=None, pure=False, skip_intro=None,
+               trial_charge=None, draft_kill_rewards=None):
+    requested = dict(skip_intro=skip_intro, trial_charge=trial_charge, draft_kill_rewards=draft_kill_rewards)
+    if any(v is not None and type(v) is not bool for v in requested.values()) or type(pure) is not bool:
+        raise ValueError('实验开关必须为布尔值')
+    if pure:
+        if any(requested.values()):
+            raise ValueError('纯净开荒不能同时开启试玩选项')
+        requested = dict.fromkeys(requested, False)
+    explicit = {k: v for k, v in requested.items() if v is not None}
+    if explicit and not (catalog_fresh or catalog_resume and catalog_resume.startswith('catalog-fresh-')):
+        raise ValueError('开荒选项仅适用于独立新档或其续档')
     if sum((catalog_copy, catalog_fresh, catalog_resume is not None)) > 1:
         raise ValueError('一次只能选择一个新档或副本')
     isolated = catalog_copy or catalog_fresh or catalog_resume is not None
@@ -136,24 +199,23 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
     if catalog_resume:
         from scripts.jinling_trial import configure
         cfg = configure(cfg)
-    if catalog_fresh or (catalog_resume is not None and catalog_resume.startswith('catalog-fresh-')
-                         and not (cfg.runtime / '.banquet-trial.json').exists()
-                         and not (cfg.runtime / '.jinling-trial.json').exists()):
-        cfg = _with_jinling_skip(cfg)
+    if catalog_fresh or (catalog_resume and catalog_resume.startswith('catalog-fresh-')):
+        cfg = _fresh_settings(cfg, explicit, resume=catalog_resume is not None)
     return cfg, keys
 
 
 async def main(pair=False, *, travel=False, tour=False, catalog=False, catalog_copy=False,
-               catalog_fresh=False, catalog_resume=None, gm_port=None):
+               catalog_fresh=False, catalog_resume=None, gm_port=None, **options):
     isolated = catalog_copy or catalog_fresh or catalog_resume is not None
     if gm_port is not None and (not isolated or not 1 <= gm_port <= 65535):
         raise ValueError('Web GM 仅允许隔离实验副本，端口范围 1 至 65535')
     os.umask(0o077)
     cfg, keys = lab_config(LAB, pair, travel=travel, tour=tour, catalog=catalog,
                            catalog_copy=catalog_copy, catalog_fresh=catalog_fresh,
-                           catalog_resume=catalog_resume)
+                           catalog_resume=catalog_resume, **options)
     if isolated:
         print('本轮独立实验目录', cfg.runtime, flush=True)
+        print('开服配置', trial_settings(cfg), flush=True)
         catalog = True
     done = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -200,7 +262,8 @@ if __name__ == '__main__':
     mode.add_argument('--catalog-fresh', action='store_true', help='全新隔离的实表空库，从创建角色开始')
     mode.add_argument('--catalog-resume', metavar='DIRNAME', help='仅重开工具新建的实验副本，传入目录名')
     parser.add_argument('--gm-port', type=int, help='仅在独立副本上开启本机 Web GM')
+    add_trial_options(parser)
     options = parser.parse_args()
     asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
                      catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
-                     catalog_resume=options.catalog_resume, gm_port=options.gm_port))
+                     catalog_resume=options.catalog_resume, gm_port=options.gm_port, **trial_options(options)))

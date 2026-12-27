@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from hjyy.storage.lunjian import save_opponent
 from hjyy.sync.schema import View
-from hjyy.sync.store import _dump
+from hjyy.sync.store import Conflict, _dump
 from .movement import movement_delivery
 
 
@@ -197,6 +197,29 @@ def _apply(state, patch):
     return b'scene'
 
 
+async def finish_locked(coro, name):
+    """Keep the caller's locks until SQLite and all live publications finish."""
+    pending = asyncio.create_task(coro, name=name)
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = pending.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+def _invalidate(player):
+    # Closing the session disables further RPCs while the normal disconnect
+    # path retires its subscriptions. Never write old logout data on top.
+    player.session.checkpoint_invalid = True
+    player.session.state = 'CLOSED'
+    player.session.conn.abort()
+
+
 async def commit(world, writes):
     """Validate detached mirrors. An exception before commit publishes none."""
     if not writes:
@@ -207,13 +230,18 @@ async def commit(world, writes):
     if not all(active(world, p) and p.lock.locked() for p, _ in writes):
         raise Refused('expired_participant')
     operation = 'scene:' + uuid4().hex
-    mirrors = [(p.actor.properties, p.actor.properties.fork(), patch) for p, patch in others]
+    if not others:
+        return (await world.change_locked(first, operation, lambda doc: _apply(doc, updates)),)
+    mirrors = [(p, p.actor.properties.fork(), patch) for p, patch in others]
     receipts = []
+    checking = first
 
     def save(db, entity, saved):
+        nonlocal checking
         # save_opponent performs version/revision comparison in the same DB
         # transaction. No inventory or level changes are made on peer mirrors.
-        for _, draft, patch in mirrors:
+        for player, draft, patch in mirrors:
+            checking = player
             if not draft.revision:
                 # An online recipient may never have made a first change.
                 # Seed revision zero in this transaction only, never overwrite
@@ -223,11 +251,50 @@ async def commit(world, writes):
             receipts.append(save_opponent(db, draft, operation,
                                           lambda doc, patch=patch: _apply(doc, patch)))
 
-    primary = await world.change_locked(first, operation, lambda doc: _apply(doc, updates),
-                                         extra_commit=save if mirrors else None)
-    for state, draft, _ in mirrors:
-        state.publish(draft)
-    return (primary, *receipts)
+    def publish():
+        failures = []
+        for player, draft, _ in mirrors:
+            try:
+                player.actor.properties.publish(draft)
+            except (Exception, asyncio.CancelledError) as exc:
+                _invalidate(player)
+                failures.append(exc)
+        if failures:
+            raise failures[0]
+
+    async def write():
+        state = first.actor.properties
+        previous = state.revision
+        try:
+            primary = await world.change_locked(first, operation, lambda doc: _apply(doc, updates),
+                                                extra_commit=save)
+        except Conflict:
+            # The failed CAS rolls back every write. Only the stale participant
+            # needs a new login snapshot before another attempt.
+            _invalidate(checking)
+            raise
+        except (Exception, asyncio.CancelledError):
+            # The DB call can itself raise after commit. A prepared opponent
+            # receipt alone does not prove commit: the transaction may roll back.
+            if state.revision == previous + 1:
+                publish()
+            elif receipts and hasattr(world.app.db, 'chat'):
+                try:
+                    committed = await world.app.db.chat(lambda db: db.execute(
+                        'SELECT 1 FROM sync_results WHERE entity=? AND operation=?',
+                        (state.entity_id, operation)).fetchone())
+                except (Exception, asyncio.CancelledError):
+                    for player, _ in writes:
+                        _invalidate(player)
+                    raise
+                if committed:
+                    _invalidate(first)
+                    publish()
+            raise
+        publish()
+        return (primary, *receipts)
+
+    return await finish_locked(write(), 'scene-commit')
 
 
 async def finish(world, receipts, *people):

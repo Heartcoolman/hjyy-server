@@ -38,17 +38,26 @@ class Config:
     # An explicit test fixture is only used by isolated historical regression tests.
     world_table: Path | None = None
     tick_seconds: float = 0.1
+    # jinling_trial selects the chapter. Only legacy configs without an
+    # explicit billing switch inherit its local trial credit permission.
+    trial_charge_enabled: bool | None = None
+    draft_kill_rewards: bool = True
 
     def __post_init__(self):
         if any(type(v) is not bool for v in (self.framework, self.share_avatars,
                                              self.travel_checks, self.chat_tariff, self.catalog_items,
-                                             self.auto_chapter)):
+                                             self.auto_chapter, self.draft_kill_rewards)):
             raise ValueError('Invalid framework switches')
         if type(self.jinling_trial) is not bool or self.jinling_trial and (
                 self.spaceno != 7 or not self.auto_chapter or not self.runtime.name.startswith('catalog-fresh-')):
             raise ValueError('Jinling trial requires an isolated catalog realm')
         if type(self.skip_intro_rewards) is not bool or (self.skip_intro_rewards and not self.jinling_trial):
             raise ValueError('skip_intro_rewards requires jinling_trial')
+        if self.trial_charge_enabled is not None and type(self.trial_charge_enabled) is not bool:
+            raise ValueError('Invalid trial charge switch')
+        if self.trial_charge_enabled and not (
+                self.auto_chapter and self.runtime.name.startswith('catalog-fresh-')):
+            raise ValueError('Trial charge requires an isolated catalog realm')
         if self.auto_chapter and not self.catalog_items:
             raise ValueError('Automatic chapters require a TW catalog')
         if self.level_cap is not None and (type(self.level_cap) is not int or not 1 <= self.level_cap <= 129):
@@ -98,6 +107,10 @@ class Config:
     @classmethod
     def for_test(cls, tmpdir: Path):
         return cls.load(ROOT / 'config/test.toml', tmpdir)
+
+    @property
+    def trial_charge(self):
+        return self.jinling_trial if self.trial_charge_enabled is None else self.trial_charge_enabled
 
     @property
     def exported_world(self):

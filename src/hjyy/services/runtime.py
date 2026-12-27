@@ -1,6 +1,7 @@
 """Local world runtime. One event-loop owner per character, a snapshot per viewer."""
 import asyncio
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import count
 from uuid import uuid4
@@ -19,7 +20,7 @@ from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
-from . import adventure, entrance_npcs, friends, task_collection
+from . import adventure, entrance_npcs, friends, kill_rewards, task_collection
 from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
@@ -352,13 +353,12 @@ class World:
             self._war_task = asyncio.create_task(self._war_loop(), name='p11-guild-and-treasure')
 
     async def _war_loop(self):
-        while True:
-            try:
-                await self.festivals.tick()
-                await wars.tick(self, time.time())
-            except Exception as exc:
-                self.app.gaps.error(exc, None)
-            await asyncio.sleep(self.app.config.tick_seconds)
+        interval = self.app.config.tick_seconds
+        async with asyncio.TaskGroup() as group:
+            group.create_task(self.app.periodic('festivals', interval, lambda: self.festivals.tick(),
+                                                immediate=True), name='festival-refresh')
+            group.create_task(self.app.periodic('wars', interval, lambda: wars.tick(self, time.time()),
+                                                immediate=True), name='guild-war-tick')
 
     async def stop_activities(self):
         if self._war_task:
@@ -807,7 +807,8 @@ class World:
         self.players[key] = player
         if self.app.config.catalog_items:
             self.teams.online(player)
-        player.task = asyncio.create_task(self._watch(player), name=f'world-view-{key}')
+        login_revision = player.actor.properties.revision
+        player.task = asyncio.create_task(self._watch(player, login_revision), name=f'world-view-{key}')
 
     def candidates(self, scene_id=None, *, simulator=None, viewer=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
@@ -917,7 +918,7 @@ class World:
                 for fast_type, payload in events:
                     await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
-    async def _watch(self, player):
+    async def _watch(self, player, login_revision):
         session = player.session
         try:
             if self.app.config.catalog_items:
@@ -928,6 +929,7 @@ class World:
                 async with player.lock:
                     if self.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
                         return
+                    await kill_rewards.recover_locked(self, player, login_revision=login_revision)
                     receipts = [await trade.claim(self, player)]
                     for kind in (trade.PEDDLER, trade.MARKET):
                         receipts.append(await trade.refresh(self, player, kind))
@@ -1010,44 +1012,63 @@ class World:
         if player is None or player.session is not session:
             return
         del self.players[session.entity.guid]
+        failures = []
+
+        @contextmanager
+        def attempt():
+            try:
+                yield
+            except Exception as exc:
+                failures.append(exc)
+
         if self.app.config.catalog_items:
-            self.piaomiaolu.on_player_offline(player)
-            self.p11_pve.on_player_offline(player)
-            pvp.on_player_offline(self, player)
-            b2_pvp_social.leave(self, player)
-            p10_scene.leave(self, player)
-            lunjian_battle.on_player_offline(self, player)
-            guild_sit.hall(self).seats.pop(session.char.id, None)
+            for offline in (self.piaomiaolu.on_player_offline, self.p11_pve.on_player_offline):
+                with attempt():
+                    offline(player)
+            for offline in (pvp.on_player_offline, b2_pvp_social.leave, p10_scene.leave,
+                            lunjian_battle.on_player_offline):
+                with attempt():
+                    offline(self, player)
+            with attempt():
+                guild_sit.hall(self).seats.pop(session.char.id, None)
         if self.dungeons is not None:
-            self.dungeons.on_player_offline(player)
+            with attempt():
+                self.dungeons.on_player_offline(player)
         if self.app.config.catalog_items:
-            self.teams.offline(player)
+            with attempt():
+                self.teams.offline(player)
         ended = time.time()
-        player.task.cancel()
-        await asyncio.gather(player.task, return_exceptions=True)
-        if player.mail_login_task is not None:
-            player.mail_login_task.cancel()
-            await asyncio.gather(player.mail_login_task, return_exceptions=True)
-        if player.mail_watch_task is not None:
-            player.mail_watch_task.cancel()
-            await asyncio.gather(player.mail_watch_task, return_exceptions=True)
-        player.view.release()
+        tasks = [t for t in (player.task, player.mail_login_task, player.mail_watch_task) if t is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with attempt():
+            player.view.release()
         if self.app.config.catalog_items:
-            await friends.offline(self, player)
+            with attempt():
+                await friends.offline(self, player)
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
-            if self.app.config.catalog_items:
-                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
-                           gifts.logout_change(player, ended),
-                           b2_xingdang_jail.logout_change(player, ended))
-                if any(changes):
-                    def save(state):
-                        return b'+'.join(change(state) for change in changes if change is not None)
-
-                    receipt = await self._commit_locked(player, uuid4().hex, save)
-                    await self.app.db.delivered(receipt)
+            if self.app.config.catalog_items and not getattr(session, 'checkpoint_invalid', False):
+                with attempt():
+                    await self._logout_locked(player, ended)
         if self.app.config.catalog_items:
-            await lunjian_battle.settle_disconnect(self, player)
+            with attempt():
+                await lunjian_battle.settle_disconnect(self, player)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise ExceptionGroup('World logout failures', failures)
+
+    async def _logout_locked(self, player, ended):
+        changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
+                   gifts.logout_change(player, ended), b2_xingdang_jail.logout_change(player, ended))
+        if any(changes):
+            def save(state):
+                return b'+'.join(change(state) for change in changes if change is not None)
+
+            receipt = await self._commit_locked(player, uuid4().hex, save)
+            await self.app.db.delivered(receipt)
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)
@@ -1176,14 +1197,4 @@ class World:
         # SQLite may already have committed when the caller is cancelled.
         # Finish publishing under the same character lock before allowing a
         # new operation or reconnect. Repeated cancellation cannot skip this.
-        pending = asyncio.create_task(commit(), name=f'world-commit-{guid}')
-        cancelled = False
-        while not pending.done():
-            try:
-                await asyncio.shield(pending)
-            except asyncio.CancelledError:
-                cancelled = True
-        receipt = pending.result()
-        if cancelled:
-            raise asyncio.CancelledError
-        return receipt
+        return await p10_scene.finish_locked(commit(), f'world-commit-{guid}')

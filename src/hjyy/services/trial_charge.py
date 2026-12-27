@@ -21,7 +21,7 @@ def _pack(tw, pid):
 
 async def purchase(session, pid):
     app = session.app
-    row = _pack(app.world.tw, pid) if app.config.jinling_trial else None
+    row = _pack(app.world.tw, pid) if app.config.trial_charge else None
     if row is None:
         # A successful privateparam event would launch the billing SDK.
         await session.reply('rpc_charge', 'privateparam', 259180, {})
