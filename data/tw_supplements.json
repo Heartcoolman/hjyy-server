@@ -22867,6 +22867,80 @@
         "sha256": "7c15f709dcb4930162b7a95bdad98ee9471a8208f9d56db5420ee8ab3e7ba524",
         "file_sha256": "33838ecc14660d3763e4c8c6affe18f9b58b8cd25044331f2457c012fcc1f2c0"
       }
+    },
+    "tw-typed-wave7d-shops-effects": {
+      "replace_effects": {
+        "source_ref": "HD/bin_table/index96#8",
+        "key_type": "str",
+        "row_count": 240,
+        "col_count": 21,
+        "bytes": 66232,
+        "sha256": "ff9551eb591c8833d4e710cdc439762ca0b1fcc5f665a2fe10b26122cb2a96ec",
+        "file_sha256": "5819587804733788a5e1c7e73f93fdc0776228911ce66807e36c9eee43f721e7"
+      },
+      "replace_effects_school_skill": {
+        "source_ref": "HD/bin_table/index193#0",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 5,
+        "bytes": 1746,
+        "sha256": "40c4244a8bf31fb32d07db3aace23279f0f70d4407470104311107f34b707cbd",
+        "file_sha256": "9654be731488449794c9917485d8909f575f0162d75433eff9a219a9a161d116"
+      },
+      "yayun_shop_item": {
+        "source_ref": "HD/bin_table/index149#0",
+        "key_type": "int",
+        "row_count": 448,
+        "col_count": 17,
+        "bytes": 84324,
+        "sha256": "c68c9e68581f4c9c1c1d6b626bf987e6469b909f53b15a692151d52c14f99cf2",
+        "file_sha256": "a12a16c5dffcef998d7646bc71e4e072e1d2c619f226fc00c9e369ac66cd1837"
+      },
+      "yayun_shop_data": {
+        "source_ref": "HD/bin_table/index183#96",
+        "key_type": "int",
+        "row_count": 448,
+        "col_count": 17,
+        "bytes": 84325,
+        "sha256": "c68c9e68581f4c9c1c1d6b626bf987e6469b909f53b15a692151d52c14f99cf2",
+        "file_sha256": "dd3a711def19d0d997f710c8d17e5a13bac0bdc106d8aba9db2c1ddcc652bc2e"
+      },
+      "yayun_shop_class": {
+        "source_ref": "HD/bin_table/index58#6",
+        "key_type": "int",
+        "row_count": 13,
+        "col_count": 7,
+        "bytes": 2445,
+        "sha256": "8f5d8d907579747f24bbfe686b3f17d28d2c7313aca79490a0c19883f1fc52a1",
+        "file_sha256": "262661e41aa0aee4a3ec1a5b9f5a004a3e70a456088b41c2ce8c6c63738ad407"
+      },
+      "yayun_shop_currency_table": {
+        "source_ref": "HD/bin_table/index131#90",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 5,
+        "bytes": 740,
+        "sha256": "893af190c484cd34cf0d1171c6a09fb5b7418e1baa6547ca73975a47a5612f8e",
+        "file_sha256": "c87dd6802dbc81f837e8555067df8d0777329c3be86129faace5e72286cbf089"
+      },
+      "yayun_shop_no_to_ids": {
+        "source_ref": "HD/bin_table/index30#206",
+        "key_type": "int",
+        "row_count": 438,
+        "col_count": 2,
+        "bytes": 38046,
+        "sha256": "8a4f7b7e7572ca71ef2d59d8936c4f2217f12829322ea6546e87ed87c1dd8da5",
+        "file_sha256": "9303676b43777cc9fe081530d10de82ec530a5382afa17a9ce2a86dec8099bf9"
+      },
+      "bind_diamond_page": {
+        "source_ref": "HD/bin_table/index76#16",
+        "key_type": "int",
+        "row_count": 3,
+        "col_count": 8,
+        "bytes": 987,
+        "sha256": "3cabd20301e5b3fa11c02fc7ff019a1678b567474409d532d0d4ebed7083f3d0",
+        "file_sha256": "6413e91ee55d8e155d4fe293fb96e434037ded65c90ce007c1c8511b94981d6a"
+      }
     }
   }
 }

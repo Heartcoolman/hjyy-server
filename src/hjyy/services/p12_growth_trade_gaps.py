@@ -313,12 +313,10 @@ def _npc_goods(tw, shop_no, target, material):
 
 
 def refresh_shop(state, tw, now):
-    # avatar/npcshop.NpcShopItem.get_refresh_type:59–60 identifies 7 as weekly.
     shop.refresh_shop(state, tw, now)
-    for k, entry in tuple(state[shop.SHOP].items()):
-        row = tw.get('npcshop_items', k)
-        if row.get('limit_time') == 7 and now >= _next_week(tw, entry['ts_refresh']):
-            del state[shop.SHOP][k]
+    if 'yayun_shop_data' in state:
+        from .p8_achieve_book import refresh_yayun_shop
+        refresh_yayun_shop(state, tw, now)
 
 
 def _grant_notes(state, tw, row, amount, real, bind):

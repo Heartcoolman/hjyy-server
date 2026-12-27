@@ -37,24 +37,23 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
   {'event': '_yayun_reback_get_reward', 'theme_id': id}; imp_yayun.rpc_yayun_reback_event
   -> yayun_service.reback_reward_back reads data['err'] then dispatches data['event'].
   yayun_jfx_exchange._ensure_goto_buy:314 sends {item_id: buy_num} to
-  yayun_bitch_buy_jinfangxiu; prices and limits are client yayun_shop_item rows
-  1/51/64/76/88 (currency_no 2000 = base.festival_coins[2000]), shop unlock class is
-  yayun_shop_class, and yayun_consts level comes from yayun_class_range[1].
-
-The client data tables yayun_shop_item, yayun_shop_class and
-yayun_reback_theme_collect are not exported into TwData, so the five JFX rows,
-the shop class map and the four reback reward rows are embedded below from those
-archived modules. Anything outside the archived rows is refused with a gap.
+  yayun_bitch_buy_jinfangxiu. Only is_jfx_item entries accept that batch.
+  yayun_service:268 and yayun_shop_item_detail:613 use rpc_shop_buy(12, id,
+  count). new_yayun_shop_service:321,392 reads class_id, price and currency.
+  avatar/yayun_shop:22–53 reads limit, count and limit_period. Shop 100
+  shares class 1. Both paths consume exactly the quoted currency and share
+  counters. Reback rewards are a separate four-row archival extract.
 """
 from bisect import bisect_right
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 import random
 import time
 
 from hjyy.protocol.prop_codec import decimal_int
-from hjyy.sync import p8_social
+from hjyy.sync import mall as mall_sync, p8_social
 from hjyy.sync.p8_achieve_book import CUSTOM_KEYS, ensure_yayun
 from . import day_play, level_cap
 from .tables import TableError
@@ -573,18 +572,98 @@ def apply_finish_read(state, tw, book, *, bound, cap):
 
 # --------------------------------------------------------------------- yayun
 
-# client/data/yayun_shop_item.py rows 1/51/64/76/88: item -> (shop_id, stuff_no, price, limit).
-JFX_ITEMS = {
-    1: (1, 301820, 100, None),
-    51: (4, 10301820, 95, 20),
-    64: (5, 10301820, 90, 20),
-    76: (6, 10301820, 85, 20),
-    88: (7, 10301820, 80, 20),
-}
-JFX_CURRENCY_NO = 2000  # wealth_token_definition[2000], PlayerBase.festival_coins
-# client/data/yayun_shop_class.py: shop_id -> class_id (shop 100 shares class 1).
-YAYUN_SHOP_CLASS = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9,
-                    10: 10, 11: 11, 12: 12, 100: 1}
+# common/errcode.ERR_YAYUN_SHOP_*.
+SHOP_COUNT, SHOP_OFFSELL, SHOP_MISSING, SHOP_LEVEL = 121441, 121442, 121443, 121444
+SHOP = 'yayun_shop_data'
+
+
+def refresh_yayun_shop(state, tw, now):
+    """Keep permanent rows. Adopt old undated counters until the next reset."""
+    bag = state.get(SHOP)
+    if not bag:
+        return
+    rows = tw.rows['yayun_shop_item']
+    for period in (1, 2):
+        stamp = mall_sync.BIND_STAMPS[period]
+        if bag.get(stamp, 0) > now:
+            continue
+        limited = [key for key in bag if type(key) is int
+                   and rows.get(key, {}).get('limit_period') == period]
+        if not limited and stamp not in bag:
+            continue
+        if bag.get(stamp):
+            for key in limited:
+                del bag[key]
+        bag[stamp] = mall_sync._boundaries(tw, now)[mall_sync.STAMPS[period]]
+
+
+def _shop_row(tw, number):
+    row = tw.rows['yayun_shop_item'].get(number)
+    if (not row or row['id'] != number or row != tw.rows['yayun_shop_data'].get(number)
+            or row['price'] <= 0 or row.get('limit_period') not in (None, 1, 2, 10)):
+        return None
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    reverse = tw.rows['yayun_shop_no_to_ids'].get(real, {})
+    if number not in reverse.get('id_list', ()) or real not in tw.rows['stuff_items']:
+        return None
+    return row
+
+
+def _shop_check(state, tw, row, count, now):
+    if not row:
+        return SHOP_MISSING
+    if row.get('onsell_time') and now < _parse_ts(row['onsell_time']):
+        return SHOP_OFFSELL
+    shop = tw.rows['yayun_shop_class'].get(row['shop_id'])
+    if not shop or shop['shop_id'] != row['shop_id']:
+        return SHOP_MISSING
+    score = state['yayun_achieve'].get('charm_score', 0)
+    if yayun_level(tw, score) < shop['class_id']:
+        return SHOP_LEVEL
+    entry = state.get(SHOP, {}).get(row['id'], {})
+    if 'limit' in row and entry.get('count', 0) + count > row['limit']:
+        return SHOP_COUNT
+    return 0
+
+
+def _record_sale(state, tw, row, count, now):
+    bag = state.setdefault(SHOP, {})
+    entry = bag.setdefault(row['id'], {'count': 0})
+    entry['count'] += count
+    period = row.get('limit_period')
+    if period in (1, 2):
+        bag[mall_sync.BIND_STAMPS[period]] = mall_sync._boundaries(tw, now)[mall_sync.STAMPS[period]]
+
+
+def buy_yayun(state, tw, item_id, count, now, *, bound):
+    """Shop 12. Consume material stacks first so their freed slots are usable."""
+    from hjyy.sync.live import FieldError
+    from . import mall, p12_festival_rules as festival
+    if type(item_id) is not int or type(count) is not int or not 0 < count <= 999:
+        return ERR_INVALID_PARA, {}
+    row = _shop_row(tw, item_id)
+    draft = deepcopy(state)
+    if 'has_views' in draft.get('equip_views', {}):
+        recalculate_yayun(draft, tw)
+    ensure_yayun(draft)
+    refresh_yayun_shop(draft, tw, now)
+    code = _shop_check(draft, tw, row, count, now)
+    if code:
+        return code, {}
+    try:
+        # yayun_shop_currency_table lists UI filters. Rows also quote silver,
+        # copper, Hongfu and the material 397276 outside those filters.
+        festival._spend(draft, tw, row['currency_no'], row['price'] * count)
+        day_play.grant(draft, tw, {row['stuff_no']: count}, bound=bound)
+    except festival.Refused as exc:
+        return exc.code, {}
+    except FieldError as exc:
+        return (mall.BAG_FULL if exc.reason in ('bag_full', 'over_limit') else SHOP_MISSING), {}
+    except (day_play.Unsupported, TableError):
+        return SHOP_MISSING, {}
+    _record_sale(draft, tw, row, count, now)
+    state.update(draft)
+    return 0, dict(No=item_id, count=count)
 
 
 def yayun_level(tw, charm_score):
@@ -757,69 +836,46 @@ class JfxBuy:
     purchases: tuple = ()  # ((item_id, number, stuff_no), ...)
 
 
-def plan_jfx_buy(state, tw, payload):
-    """Validate yayun_bitch_buy_jinfangxiu {item_id: buy_num} before charging."""
+def plan_jfx_buy(state, tw, payload, now):
+    """The shortcut accepts only the five rows flagged as JFX by the archive."""
     if not isinstance(payload, Mapping) or not payload or len(payload) > 8:
         return JfxBuy(False, ('invalid_argument',))
-    ya = state.get('yayun_achieve')
-    if not isinstance(ya, Mapping):
+    if not isinstance(state.get('yayun_achieve'), Mapping):
         return JfxBuy(False, ('missing_yayun_root',))
-    level = yayun_level(tw, ya.get('charm_score', 0))
-    shop_data = state.get('yayun_shop_data')
-    if not isinstance(shop_data, Mapping):
-        shop_data = {}
+    refresh_yayun_shop(state, tw, now)
     purchases = []
     cost = 0
     seen = set()
-    for raw_item, raw_num in payload.items():
-        item_id = _int_key(raw_item)
-        if item_id is None or type(raw_num) is not int or not 0 < raw_num <= 999:
+    for key, count in payload.items():
+        number = _int_key(key)
+        if number is None or number in seen or type(count) is not int or not 0 < count <= 999:
             return JfxBuy(False, ('invalid_argument',))
-        if item_id in seen:
-            return JfxBuy(False, ('invalid_argument',))
-        seen.add(item_id)
-        config = JFX_ITEMS.get(item_id)
-        if config is None:
+        seen.add(number)
+        row = _shop_row(tw, number)
+        if not row or not row.get('is_jfx_item') or row['currency_no'] != 2000:
             return JfxBuy(False, ('unknown_jfx_item',))
-        shop_id, stuff_no, price, limit = config
-        if YAYUN_SHOP_CLASS.get(shop_id, 99) > level:
-            return JfxBuy(False, ('jfx_shop_locked',))
-        if limit is not None:
-            entry = shop_data.get(item_id)
-            count = entry.get('count', 0) if isinstance(entry, Mapping) else 0
-            if type(count) is not int:
-                count = 0
-            if count + raw_num > limit:
-                return JfxBuy(False, ('jfx_limit_reached',))
-        cost += price * raw_num
-        purchases.append((item_id, raw_num, stuff_no))
-    base = state.get('base')
-    wallet = base.get('festival_coins') if isinstance(base, Mapping) else None
-    balance = wallet.get(JFX_CURRENCY_NO, 0) if isinstance(wallet, Mapping) else 0
-    if type(balance) is not int:
-        balance = 0
-    if balance < cost:
+        code = _shop_check(state, tw, row, count, now)
+        if code:
+            return JfxBuy(False, ('jfx_limit_reached' if code == SHOP_COUNT else 'jfx_shop_locked',))
+        cost += row['price'] * count
+        purchases.append((number, count, row['stuff_no']))
+    if state['base'].get('festival_coins', {}).get(2000, 0) < cost:
         return JfxBuy(False, ('jfx_not_enough_currency',))
     return JfxBuy(True, (), cost, tuple(purchases))
 
 
-def apply_jfx_buy(state, tw, plan, *, bound):
-    wallet = state['base'].setdefault('festival_coins', {})
-    if not plan.ok or wallet.get(JFX_CURRENCY_NO, 0) < plan.cost:
+def apply_jfx_buy(state, tw, plan, *, bound, now):
+    wallet = state['base'].get('festival_coins', {})
+    if not plan.ok or wallet.get(2000, 0) < plan.cost:
         raise day_play.Unsupported('jfx_not_enough_currency')
+    refresh_yayun_shop(state, tw, now)
     grants = {}
-    for _item_id, number, stuff_no in plan.purchases:
-        grants[stuff_no] = grants.get(stuff_no, 0) + number
-    if grants:
-        day_play.grant(state, tw, grants, bound=bound)
-    wallet[JFX_CURRENCY_NO] -= plan.cost
-    shop_data = state.setdefault('yayun_shop_data', {})
-    for item_id, number, _stuff_no in plan.purchases:
-        entry = shop_data.get(item_id)
-        if not isinstance(entry, dict):
-            entry = {'count': 0}
-            shop_data[item_id] = entry
-        entry['count'] = entry.get('count', 0) + number
+    for number, count, stuff_no in plan.purchases:
+        grants[stuff_no] = grants.get(stuff_no, 0) + count
+    day_play.grant(state, tw, grants, bound=bound)
+    wallet[2000] -= plan.cost
+    for number, count, _ in plan.purchases:
+        _record_sale(state, tw, tw.get('yayun_shop_item', number), count, now)
 
 
 REBACK_EVENT = '_yayun_reback_get_reward'

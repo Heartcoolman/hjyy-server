@@ -375,14 +375,15 @@ async def yayun_bitch_buy_jinfangxiu(session, name, args):
         props = player.actor.properties
         state = props.snapshot(View.STORE)
         await _refresh_yayun(session, player, state)
-        plan = rules.plan_jfx_buy(state, tw, args[0])
+        now = int(time.time())
+        plan = rules.plan_jfx_buy(state, tw, args[0], now)
         for reason in plan.gaps:
             _gap(session, name, reason)
         if not plan.ok:
             return
         bound = _bound(props)
         try:
-            rules.apply_jfx_buy(state, tw, plan, bound=bound)
+            rules.apply_jfx_buy(state, tw, plan, bound=bound, now=now)
         except FieldError as exc:
             _gap(session, name, 'jfx_bag_full' if exc.reason in ('bag_full', 'over_limit')
                  else f'jfx_grant_{exc.reason}')
@@ -392,7 +393,7 @@ async def yayun_bitch_buy_jinfangxiu(session, name, args):
             return
 
         def apply(live):
-            rules.apply_jfx_buy(live, tw, plan, bound=bound)
+            rules.apply_jfx_buy(live, tw, plan, bound=bound, now=now)
             return b'p8c_yayun_bitch_buy_jinfangxiu'
 
         try:

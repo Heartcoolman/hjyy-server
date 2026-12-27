@@ -39,8 +39,12 @@ SERVER_DRAFT_POLICY and gaps
 - Item numbers resolve through day_play.split_bound (bind_items and the
   10_000_000 offset) and day_play.grant into the template’s bag. Equipment
   templates would use equipment.grant; no current mall row resolves to equips.
-- onsell_time / offsell_time / is_auto_sell / ladder_purchase_server_level are
-  client list filters. For appearance sales we also enforce both timestamps.
+- MallService._check_auto_sell:183 and _check_lv_limit:202. Enforce both
+  timestamps across tabs, plus stuff_items.level_require and the realm cap.
+  Furniture (3/903), realpet cubs (3/131, pet_function_type=9) and 207001
+  (unlock_mode=3 shared duration) have no usable local redemption path.
+- basic_shop_consts: shop 12 belongs to yayun_service:268. Shop 222 needs
+  a partner approval and is closed before any debit.
 """
 from copy import deepcopy
 from datetime import datetime
@@ -48,7 +52,7 @@ from datetime import datetime
 from hjyy.sync import mall as mall_sync
 from hjyy.sync.gifts import MALL
 from hjyy.sync.live import FieldError
-from . import day_play, equipment
+from . import day_play, equipment, level_cap, replace_effects
 from .money_exchange import LACK as EXCHANGE_LACK, _available, _charge
 from .outfits import OutfitError, Outfits, is_outfit_item
 from .tables import TableError, positive
@@ -60,7 +64,7 @@ LACK_LEVEL, LACK_MONEY, BUY_LIMIT = 112006, 112056, 112065
 LACK = {**EXCHANGE_LACK, 1: 24}
 CURRENCIES = frozenset(LACK)
 # basic_shop_consts.py SHOP_TYPE_BIND_DIAMOND; coupon_buy sends this as arg 0.
-SHOP_TYPE_BIND_DIAMOND = 15
+SHOP_TYPE_YAYUN, SHOP_TYPE_BIND_DIAMOND, SHOP_TYPE_JIEYUAN = 12, 15, 222
 BIND_LIMIT = 709111
 PERIOD_VALUES = (0, 1, 2, mall_sync.ALL_TIME)
 
@@ -109,6 +113,12 @@ def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None, shop=
             or type(count) is not int or not 1 <= count <= 999):
         gaps.append('invalid_argument')
         return INVALID, {}
+    if shop and type_no == SHOP_TYPE_YAYUN:
+        from . import p8_achieve_book
+        return p8_achieve_book.buy_yayun(state, tw, item_no, count, int(now), bound=bound)
+    if shop and type_no == SHOP_TYPE_JIEYUAN:
+        gaps.append('jieyuan_requires_partner')
+        return FORBIDDEN, {}
     if shop and type_no != SHOP_TYPE_BIND_DIAMOND:
         gaps.append('unsupported_shop')
         return FORBIDDEN, {}
@@ -134,11 +144,13 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
     row = table_rows.get(item_no)
     if row is None or row.get('id') != item_no:
         return MALL_NO, {}
-    if coupon and row.get('is_auto_sell'):
-        start, end = row.get('onsell_time'), row.get('offsell_time')
-        if ((start and now < datetime(*start, tzinfo=mall_sync.TZ).timestamp())
-                or (end and now > datetime(*end, tzinfo=mall_sync.TZ).timestamp())):
-            return FORBIDDEN, {}
+    if coupon and row.get('tab_id') not in rows['bind_diamond_page']:
+        return FORBIDDEN, {}
+    start, end = row.get('onsell_time'), row.get('offsell_time')
+    if ((start and now < datetime(*start, tzinfo=mall_sync.TZ).timestamp())
+            or (end and now > datetime(*end, tzinfo=mall_sync.TZ).timestamp())):
+        gaps.append('appearance_off_sale' if table == 'mall_items_view' else 'off_sale')
+        return FORBIDDEN, {}
     mall_sync.initialize(state, now, tw=tw)
 
     base = state.get('base')
@@ -150,7 +162,7 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
         if type(need) is not int or need < 0:
             gaps.append('invalid_level_limit')
             return FORBIDDEN, {}
-        if base.get('level', 1) < need:
+        if min(base.get('level', 1), level_cap.HARD_CAP) < need:
             return LACK_LEVEL, {}
 
     price = unit_price(row)
@@ -196,9 +208,6 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
     if total >= 2**63:
         gaps.append('invalid_price')
         return FORBIDDEN, {}
-    if _available(base, currency_no) < total:
-        return LACK[currency_no], {}
-
     stuff_no = row.get('stuff_no')
     if type(stuff_no) is not int or stuff_no <= 0:
         gaps.append('invalid_stuff_no')
@@ -212,6 +221,26 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
         gaps.append(str(exc))
         return FORBIDDEN, {}
     item = rows.get('stuff_items', {}).get(real, {})
+    if not item and real not in rows.get('equips', {}):
+        gaps.append('missing_template')
+        return FORBIDDEN, {}
+    if item.get('type') == 3 and item.get('subtype') == 903:
+        gaps.append('unsupported_furniture')
+        return FORBIDDEN, {}
+    if item.get('type') == 3 and item.get('subtype') == 131 and item.get('pet_function_type') == 9:
+        gaps.append('unsupported_realpet')
+        return FORBIDDEN, {}
+    if real == 207001:
+        gaps.append('unsupported_shared_duration')
+        return FORBIDDEN, {}
+    if item.get('level_require', 1) > min(base.get('level', 1), level_cap.HARD_CAP):
+        return LACK_LEVEL, {}
+    if item.get('effect_change'):
+        code, _ = replace_effects.check_item(state, tw, item, buying=True, count=count)
+        if code:
+            return code, {}
+    if _available(base, currency_no) < total:
+        return LACK[currency_no], {}
     if item.get('saddle'):
         from .mounts import saddle_deadline
         no = item['saddle']
@@ -220,12 +249,6 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
             gaps.append('invalid_or_owned_saddle')
             return FORBIDDEN, {}
     if table == 'mall_items_view' or is_outfit_item(item):
-        # TW mall_items_view.stuff_no can be bound. The calendar and entitlement
-        # use one Taipei timestamp. Never charge on a failed wardrobe preview.
-        for key, opening in (('onsell_time', True), ('offsell_time', False)):
-            if key in row and (now >= datetime(*row[key], tzinfo=mall_sync.TZ).timestamp()) != opening:
-                gaps.append('appearance_off_sale')
-                return FORBIDDEN, {}
         try:
             Outfits(tw).check_purchase(state, real, count, now)
         except OutfitError as exc:

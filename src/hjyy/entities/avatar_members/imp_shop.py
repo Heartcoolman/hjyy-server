@@ -1,9 +1,9 @@
 """TW NPC shop and ordinary bag recycling, both owner-only."""
 import time
 
-from hjyy.services import trades
+from hjyy.services import equipment, trades
 from hjyy.services.movement import movement_delivery
-from hjyy.services.shop import OK, SHOP, buy, sell
+from hjyy.services.shop import OK, SHOP, TOKENS, buy, sell
 from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
 from .registry import Method
@@ -40,6 +40,16 @@ async def trade(session, name, args):
                 apply_stacks(state, draft)
                 if purchase:
                     state[SHOP] = draft[SHOP]
+                    row = items.data.get('npcshop_items', args[0])
+                    wallet = TOKENS.get(row['currency_type'])
+                    if wallet:
+                        root, field = wallet
+                        state[root][field] = draft[root][field]
+                        if row['prop_equip_no'] in items.data.rows['equips']:
+                            # Preserve transient fields of pre-existing instances.
+                            bag = state[equipment.BAG]
+                            for key in draft[equipment.BAG].keys() - bag.keys():
+                                bag[key] = draft[equipment.BAG][key]
                 return name.encode('ascii')
 
             receipt = await trades.settle_locked(world, player, operation, apply)

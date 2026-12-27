@@ -240,6 +240,9 @@ def _consume(state, number, count, err=LACK_STUFF):
 
 
 def balance(tw, base, currency):
+    # money_consts:38,224 TYPE_TOKEN_HONGFu is a dedicated base field.
+    if currency == 25:
+        return base.get('token_hongfu', 0)
     if currency in mall.CURRENCIES:
         return mall._available(base, currency)
     require(currency in tw.rows['wealth_token_definition'], mall.FORBIDDEN, 'unknown_token')
@@ -249,7 +252,7 @@ def balance(tw, base, currency):
 def _spend(state, tw, currency, price):
     # festival_sale_service:686–691 chooses a currency, otherwise a stuff count.
     require(type(currency) is int and positive(price) and price < 2**63)
-    if currency not in mall.CURRENCIES and currency not in tw.rows['wealth_token_definition']:
+    if currency != 25 and currency not in mall.CURRENCIES and currency not in tw.rows['wealth_token_definition']:
         require(currency in tw.rows['stuff_items'], mall.FORBIDDEN, 'unknown_currency')
         _consume(state, currency, price)
     else:
@@ -258,6 +261,8 @@ def _spend(state, tw, currency, price):
                 'insufficient_currency')
         if currency in mall.CURRENCIES:
             mall._charge(base, currency, price)
+        elif currency == 25:
+            base['token_hongfu'] -= price
         else:
             base['festival_coins'][currency] -= price
 

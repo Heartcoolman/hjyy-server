@@ -1,14 +1,23 @@
-"""Ordinary TW NPC goods. All changes are to a detached character draft."""
+"""TW 63.1.1.79 NPC goods and earned tokens. server-only draft.
+
+NpcshopService:167,254 and avatar/npcshop:42–81 use goods_no, price,
+currency_type and limit_max. npcshop_consts.level_limit_headers names
+school_limit, level_limit and mentorship_level_limit. money_consts and
+the four earning services keep counters on the respective player roots.
+"""
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from hjyy.sync.live import FieldError
 from .chapter import DOING, instance_key
-from .tables import positive
+from .tables import positive, TableError
 from .task_items import NORMAL_BAG
 
 # common/consts/money_consts: TYPE_SILVER, TYPE_GOLD. No token substitution.
 CURRENCIES = {2: 'silver', 3: 'gold'}
+TOKENS = {5: ('arena', 'arena_score'), 6: ('battlefield', 'score'),
+          20: ('school_play', 'gongxun'), 27: ('mentor', 'taolizhi')}
+SCHOOL, MENTOR_LEVEL = 112187, 120001  # errcode.ERR_NPCSHOP_{SCHOOL,MENTOR_LEVEL}
 # Reject all unfamiliar cost, promotion, entitlement and combined-limit columns.
 COLUMNS = frozenset(('goods_no', 'prop_equip_no', 'price', 'currency_type', 'npcshop_np',
                      'limit_time', 'limit_max', 'sort_id', 'skip', 'level_limit'))
@@ -26,6 +35,15 @@ def _day(tw, now):
     return (datetime.fromtimestamp(now, TW) - timedelta(hours=h, minutes=m, seconds=s)).date()
 
 
+def _expired(tw, period, stamp, now):
+    # NpcshopItem.get_refresh_type:49–72: 7 is weekly, 9999 never.
+    # 3 is neither monthly pass (100) nor AFK (1001), so defaults to day.
+    if period not in (1, 3, 7):
+        return False
+    old, today = _day(tw, stamp), _day(tw, now)
+    return old < today and (period != 7 or old.isocalendar()[:2] != today.isocalendar()[:2])
+
+
 def refresh_shop(state, tw, now):
     """Called on login. Keep server-only timestamps out of the owner projection."""
     entries = state.setdefault(SHOP, {})
@@ -35,7 +53,7 @@ def refresh_shop(state, tw, now):
                 or entry['count'] > row.get('limit_max', 0)
                 or type(entry.get('ts_refresh')) is not int or not 0 < entry['ts_refresh'] <= now):
             raise FieldError((SHOP,), 'invalid_count')
-        if row['limit_time'] == 1 and _day(tw, entry['ts_refresh']) < _day(tw, now):
+        if _expired(tw, row['limit_time'], entry['ts_refresh'], now):
             del entries[no]
 
 
@@ -114,6 +132,62 @@ def _buy_guide_face(state, bag, row, count, body, now):
     return FORBIDDEN
 
 
+def _buy_token(state, bag, row, count, now, body):
+    from . import equipment
+
+    tw, base = bag.data, state['base']
+    no, vendor = row['goods_no'], row['npcshop_np']
+    # Shops 65–67 are indexed but have no calendar. NpcshopService:167
+    # uses {} for absent calendars. Never relax this for a cash shop.
+    group = tw.rows['npcshop_type_items'].get(vendor, {})
+    if (not row.keys() <= COLUMNS | {'school_limit', 'mentorship_level_limit'}
+            or no not in group.get('items_no', ()) or not positive(row.get('price'))
+            or row.get('limit_time') not in (1, 3, 7, 9999) or not positive(row.get('limit_max'))):
+        return FORBIDDEN
+    opening = tw.rows['npcshop_open_time'].get(vendor)
+    if opening is not None and opening != {'npcshop_no': vendor}:
+        return CLOSED
+    school = body.school if body else base.get('school')
+    if 'school_limit' in row and school not in row['school_limit']:
+        return SCHOOL
+    if base['level'] < row.get('level_limit', 0):
+        return LEVEL
+    if state.get('mentor', {}).get('mentor_level', 0) < row.get('mentorship_level_limit', 0):
+        return MENTOR_LEVEL
+    previous = state.get(SHOP, {}).get(no)
+    bought = 0
+    if previous and not _expired(tw, row['limit_time'], previous['ts_refresh'], now):
+        bought = previous['count']
+    if bought + count > row['limit_max']:
+        return LIMIT
+    root, field = TOKENS[row['currency_type']]
+    cost = row['price'] * count
+    if state.get(root, {}).get(field, 0) < cost:
+        return LACK
+    template = row['prop_equip_no']
+    try:
+        if template in tw.rows['equips']:
+            # Roll once. A failed multi-grant must leave even the draft intact.
+            trial = state.copy()
+            equipment.initialize(trial, tw)
+            trial[equipment.BAG] = trial[equipment.BAG].copy()
+            for _ in range(count):
+                equipment.grant(trial, tw, template)
+            state[equipment.BAG] = trial[equipment.BAG]
+            state.setdefault(equipment.WORN, trial[equipment.WORN])
+        else:
+            # NormalItems resolves both bind_items and the 10,000,000 offset,
+            # then dispatches typed stacks (including identity item 341118).
+            bag.grant(state, template, count)
+    except FieldError as exc:
+        return FULL if exc.reason in ('bag_full', 'over_limit') else FORBIDDEN
+    except TableError:
+        return FORBIDDEN
+    state[root][field] -= cost
+    state.setdefault(SHOP, {})[no] = dict(ID=no, count=bought + count, ts_refresh=now)
+    return OK
+
+
 def buy(state, bag, no, count, now, *, body=None):
     # NpcshopService.buy:254, check_npc_shop_open:167; NpcshopItem.get_price:81,
     # get_refresh_type:49, can_buy:42 and NpcshopProp.get_or_create:239.
@@ -124,6 +198,8 @@ def buy(state, bag, no, count, now, *, body=None):
     if (row and row.get('goods_no') == no and row.get('npcshop_np') == 59
             and tw.rows['stuff_items'].get(row.get('prop_equip_no'), {}).get('face_id')):
         return _buy_guide_face(state, bag, row, count, body, now)
+    if row and row.get('goods_no') == no and row.get('currency_type') in TOKENS:
+        return _buy_token(state, bag, row, count, now, body)
     task_good = row and row.get('prop_equip_no') in tw.rows.get('task_stuffs', {})
     columns = COLUMNS | {'school_limit'} if task_good else COLUMNS
     if (not row or row['goods_no'] != no or not row.keys() <= columns

@@ -76,8 +76,10 @@ ROOTS = {
         'ver': Rule(int, SYNC),
         'd_dyeing_used': _ints(HIDDEN),
     }),
-    'yayun_shop_data': Rule(dict, SYNC, keys=(int,), item=Rule(
-        dict, SYNC, children={'count': Rule(int, SYNC)})),
+    # avatar/yayun_shop.shopBag inherits CommonShop's private refresh stamps.
+    'yayun_shop_data': Rule(dict, SYNC, keys=(int,), children={
+        'ts_refresh_week': Rule(int, SYNC), 'ts_refresh_month': Rule(int, SYNC),
+    }, item=Rule(dict, SYNC, children={'count': Rule(int, SYNC)})),
     # Server-only reading progress for rpc_finish_read_book. The reward flag stays in
     # the R2 book_reward_got root; neither is read by the client.
     'book_read_got': _ints(HIDDEN),
@@ -109,6 +111,7 @@ PERMISSIONS_GROUPS = {
     'chat': ('avatar/chat.Chat', 'other_avatar/chat.Chat'),
     'achievement': ('avatar/achievement.AchievementProp',),
     'yayun_achieve': ('avatar/yayun.YayunAchieve',),
+    'yayun_shop_data': ('avatar/common_shop_item.CommonShop', 'avatar/yayun_shop.shopBag'),
 }
 
 

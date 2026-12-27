@@ -516,6 +516,9 @@ class DungeonShop(unittest.TestCase):
 
     def test_recent_completion_adds_quota_and_trial_requires_actual_progress(self):
         row = self.tw.get('fuben_shops_items', 278)
+        self.assertEqual(self.bag['level_refresh_week'], 129)
+        # Legacy 160+ snapshot uses unlock_* (conditions 2 and 8).
+        self.bag['level_refresh_week'] = 160
         finished = self.state['instance_data']['finished_inst_no']
         for stamp in (1, self.now - 7 * 86400, self.now + 1):
             finished[2084] = stamp
@@ -532,11 +535,16 @@ class DungeonShop(unittest.TestCase):
         self.assertEqual(self.purchase(269), shop.LOCKED)
         self.state['trial']['trial_max_level_data'][0] += 1
         self.assertEqual(self.purchase(269), shop.OK)
-        self.bag['level_refresh_week'] = 129
+        shop.refresh(self.state, self.tw, self.now + 7 * 86400)
+        self.assertEqual(self.bag['level_refresh_week'], 129)
+        self.assertEqual(self.purchase(269), shop.LOCKED)
         self.assertEqual(shop.quota(self.state, self.tw, row, self.now), 1)
         self.bag['jf_level_up_time'] = self.now
         self.state['trial_single'] = {'duanwei': 4, 'trial_week_max_level': 70}
         self.assertEqual(shop.quota(self.state, self.tw, row, self.now), 7)
+        self.state['trial_single']['duanwei'] = 9
+        self.base['fuben_low'] = 5000
+        self.assertEqual(self.purchase(269), shop.OK)
 
     def test_focus_black_market_and_self_reliant_rewards(self):
         self.assertEqual(shop.attention(self.state, self.tw, [1, 1, 2], 1), shop.OK)

@@ -14,7 +14,7 @@ common/consts/instance_reward_consts.py:51,80 and fuben_reward_mode[1]:
 ordinary self-reliant play uses fuben_rewards.ziqiang_reward -> rewards.gamescore.
 
 SERVER_DRAFT_POLICY: no ladder override or invented trial progress. The shop
-uses each restored level_refresh_* value (TW default zero). Refresh the black
+takes the character level at each period boundary and repairs legacy zeroes. Refresh the black
 market by weighted draws without replacement, resetting only period 99.
 High-token accrual and milestones reset with shop week; no guessed token cap,
 newbie/mentor bonus, auction rate or premium roll. Currency is never inferred
@@ -56,6 +56,9 @@ def refresh(data, tw, now):
     rows = tw.rows['fuben_shops_items']
     for period, unit in _PERIODS.items():
         key = 'ts_refresh_' + unit
+        level_key = 'level_refresh_' + unit
+        if not bag.get(level_key):
+            bag[level_key] = data['base']['level']
         prior = bag[key]
         if prior:
             old = day_play.game_day(tw, prior)
@@ -76,6 +79,7 @@ def refresh(data, tw, now):
                     if tw.rows['scene_info'].get(scene, {}).get(key_type):
                         del saves[scene]
         bag[key] = int(now)
+        bag[level_key] = data['base']['level']
 
 
 def _condition(data, tw, row, condition, prefix, i, now):
@@ -113,7 +117,7 @@ def _condition(data, tw, row, condition, prefix, i, now):
 def quota(data, tw, row, now):
     """Return the total permitted count, or zero for a locked offer."""
     unit = _PERIODS.get(row['limit_period'])
-    level = data[ROOT]['level_refresh_' + unit] if unit else 0
+    level = (data[ROOT].get('level_refresh_' + unit) or data['base']['level']) if unit else 0
     prefix = 'limit_' if 0 < level < 160 else ''
     total = row['limit']
     for i in range(1, 7):
