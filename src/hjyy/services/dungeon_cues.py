@@ -14,7 +14,7 @@ from hjyy.config import ROOT
 from .tables import BUILD, TableError, _freeze, unique
 
 FILE = ROOT / 'data/tw_dungeon_skill_cues.json'
-DIGEST = 'a490b3d70d2f39e41712032344b306a8b5b140bd6218ec482ae6f45ec682bd94'
+DIGEST = 'f8fa0ee6f851d8282604d8a89d96002ee347da24a4ee536698908e033c7479bf'
 HIT, MAGIC = 104, 5  # common/consts/cue_consts.py:39,18
 
 

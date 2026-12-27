@@ -130,12 +130,22 @@ def _pairs(tw):
             monsters.update(summons.get(skill, set()))
     for row in tw.rows['skill_panel'].values():
         models = tw.get('school_show', row['school_id'])['model_id_2']
-        skill = row['default_skill']
+        skills = [row['default_skill']]
         combo = set()
-        while skill and skill not in combo:
+        while skills:
+            skill = skills.pop()
+            if not skill or skill in combo:
+                continue
             combo.add(skill)
             pairs.update((skill, model) for model in models)
-            skill = tw.rows['skill'].get(f'{skill}_1', {}).get('combo')
+            spec = tw.rows['skill'].get(f'{skill}_1', {})
+            skills.append(spec.get('combo'))
+            # SkillUseHelper:481–513 chooses a variant before reporting
+            # a cast. On-start is (mode,id), on-end is (id,seconds).
+            if change := spec.get('skill_change_on_start'):
+                skills.append(change[1])
+            if change := spec.get('skill_change_on_end'):
+                skills.append(change[0])
     return pairs
 
 
