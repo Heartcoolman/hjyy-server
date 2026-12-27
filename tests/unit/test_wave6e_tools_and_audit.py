@@ -193,6 +193,8 @@ class ClientInAudit(unittest.TestCase):
         self.assertTrue(all(items['group_counts'][k] for k in ('handled', 'partial', 'gap')))
         mounts = next(g for g in groups if (g['type'], g['subtype'], g['click_button_config']) == (2, 6, 1611))
         self.assertEqual(mounts['count'], 30)
+        self.assertEqual(mounts['handlers']['imp_outfits.permanent_mount'], 28)
+        self.assertEqual(len(mounts['gaps']), 2)
         self.assertIn('坐骑', mounts['panels'])
         self.assertIn('技能书和武学', next(g for g in groups if g['example'][0] == 3106012)['panels'])
 
@@ -217,6 +219,12 @@ class ClientInAudit(unittest.TestCase):
         self.assertTrue(roots['jingmai_data']['formula'])
         self.assertTrue(roots['renwuzhi_cards']['diagnostics'])
         self.assertTrue(roots['character']['achievement'])
+        for root in ('bqk_data', 'dragon_diamond_stuffs_data', 'memory_wuxue',
+                     'renwuzhi_cards', 'shenbing_data', 'ziwei_info'):
+            self.assertTrue(roots[root]['diagnostics'], root)
+            self.assertTrue(roots[root]['formula'], root)
+        for root in ('equip_views', 'mounts_data'):
+            self.assertTrue(any('recalculate_yayun:' in site for site in roots[root]['yayun']), root)
         self.assertIn('SKILL_ZONGPAI_SCORE', self.report['growth']['leaves']['xiuwei'])
         routes = audit.Registry().current.by_name
         expected = {n for n in routes if any(w in n.lower() for w in ('multi', 'quick', 'batch', 'onekey'))}

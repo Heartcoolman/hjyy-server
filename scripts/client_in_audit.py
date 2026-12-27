@@ -22,6 +22,7 @@ if __name__ == '__main__':
 
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import FROZEN_OWNER
+from hjyy.entities.avatar_members.imp_outfits import permanent_mount
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.services import b1_bag_daily, consumables, growth, item_routing, mounts, outfits, recovery, title
 from hjyy.services.tw_data import TwData
@@ -189,14 +190,17 @@ def item_routes(tw, registered):
             if row.get('saddle') and mounts.saddle_deadline(tw, row, 0) is not None:
                 yield 'mounts.saddle_deadline'
             # mounts.unlock_mount_locked / bag_new/stuff_func.activate_mount:1293.
-            if ride := row.get('horse_change'):
+            if permanent_mount(tw, row) is not None:
+                yield 'imp_outfits.permanent_mount'
+            elif ride := row.get('horse_change'):
                 link = rows['mount_stuffs'].get(ride, {})
+                hours = row.get('effect_time', 0)
                 if (no != 206116 and button.get('button1_function') == 65
                         and link.get('mount_no') == ride and no in link.get('stuff_nos', ())
-                        and rows['ride_data'].get(ride, {}).get('no') == ride
-                        and row.get('effect_time', 0) >= 0):
+                        and mounts.ride_available(tw, ride)
+                        and type(hours) is int and hours >= 0):
                     yield 'mounts.unlock_mount_locked'
-            if kind == 2 and sub in outfits.ITEM_SUBTYPES and has_outfit(no, row):
+            if outfits.is_outfit_item(row) and has_outfit(no, row):
                 yield 'outfits.eligible_items'
         # These are secondary actions, not proof of activation or equipping.
         if ('rpc_upgrade_stuff' in registered and row.get('upgraded_stuff_no') in rows['stuff_items']
@@ -469,7 +473,21 @@ def root_reads(entry):
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(value := resolve(node), str):
                 constants[node.attr] = value
-        for root in accesses(tree, constants)[pos]:
+        reads = accesses(tree, constants)[pos]
+        # Filtered projections such as {key: state[key] for key in (A, B) if key in state}
+        # read the named roots only, not the entire dictionary accepted by their consumer.
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.DictComp) or len(node.generators) != 1:
+                continue
+            gen = node.generators[0]
+            if (isinstance(gen.iter, (ast.Tuple, ast.List)) and isinstance(gen.target, ast.Name)
+                    and isinstance(node.value, ast.Subscript) and name(node.value.value) == state
+                    and name(node.value.slice) == gen.target.id):
+                for key in gen.iter.elts:
+                    root = key.value if isinstance(key, ast.Constant) else resolve(key)
+                    if isinstance(root, str):
+                        reads.add(root)
+        for root in reads:
             if root in CATALOG.children:
                 references[root].add(f'{fn.__module__.split(".")[-1]}.{fn.__name__}:{tree.lineno}')
         for call in ast.walk(tree):
@@ -509,6 +527,15 @@ def progress_links():
                         and any(isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store)
                                 and isinstance(n.slice, ast.Constant)
                                 and n.slice.value in ('charm_score', 'achievements') for n in nodes)):
+                    writes.add('yayun')
+                # ensure_yayun returns the private root. Count an actual score/progress
+                # update on that alias, never a read, refresh timestamp or shop query.
+                aliases = {target.id for n in nodes if isinstance(n, ast.Assign)
+                           and isinstance(n.value, ast.Call) and name(n.value.func) == 'ensure_yayun'
+                           for target in n.targets if isinstance(target, ast.Name)}
+                if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                       and n.func.attr == 'update' and name(n.func.value) in aliases
+                       and any(k.arg in ('charm_score', 'achievements') for k in n.keywords) for n in nodes):
                     writes.add('yayun')
                 for kind in writes:
                     evidence = f'{path.stem}.{tree.name}:{tree.lineno}'
