@@ -771,6 +771,7 @@ class DungeonFlow:
         self.room_owners.update((actor.guid, pid) for actor in actors.values())
         self.room_members[room] = pid
         self.room_targets[room] = set(actors)
+        self.entities_dirty = self.guidance_dirty = True
         self.outbox.extend(self.room_ops())
         self.fired.add(wait_id)
         self.fired_order.append(wait_id)
@@ -833,6 +834,7 @@ class DungeonFlow:
                 event_id = self.room_options['wanfa_jieshu_jianting_event'][room - 1]
                 npcs = world.tw.rows[f'spaces.s{child}.npc']
                 self.room_exits[room] = tuple(npcs[n] for n in self.events[event_id]['npc_put'])
+                self.entities_dirty = self.guidance_dirty = True
                 self.outbox.extend(self.room_ops())
                 self.fired.add(event_id)
                 self.fired_order.append(event_id)

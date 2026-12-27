@@ -43,7 +43,7 @@ def _npc(world, player, scene, row, *, exit_room=False):
     return _navigate(pos, radius, state)
 
 
-def _fight(inst, player, serials, origin, *, child=False):
+def _fight(inst, player, serials, origin, *, child=False, approach_only=False):
     actors = []
     for serial in sorted(serials):
         actor = inst.by_serial.get(serial)
@@ -53,9 +53,13 @@ def _fight(inst, player, serials, origin, *, child=False):
     if not actors:
         return
     target = min(actors, key=lambda a: math.dist(origin, a.body.position))
+    if approach_only:
+        # Until the entry event fires, do not call in another group beyond
+        # the next fight, even when both waves have already been streamed.
+        actors = [target]
     visible = player.view.members if player else {}
     group = [a for a in actors if a.guid in visible and visible[a.guid].actor is a]
-    if target not in group:
+    if not any(a is target for a in group):
         # A distant release will enter view on the way. Never give local
         # combat an ID which has not yet been created on this connection.
         return _navigate(target.body.point.location.position)
@@ -86,6 +90,26 @@ def _trap(flow, inst, player, serial, nav, origin):
     if nav and world_traps.inside(row, nav) and math.dist(origin, nav) > 2:
         return _navigate(nav, 2.)
     return _navigate(pos)
+
+
+def _advances(flow, event):
+    """Ignore a portal or ambient dialogue that cannot advance a stage."""
+    from .dungeon_flow import (DETECT_GAMEPLAY, INTER_PUT, MONSTER_GAMEPLAY,
+                               OPEN_GAMEPLAY, OVER, TRAP_CHECK, WAIT_KILL)
+    pending, seen = [event], set()
+    while pending:
+        number = pending.pop()
+        if number in seen or number in flow.fired:
+            continue
+        seen.add(number)
+        row = flow.events.get(number, {})
+        if (row.get('No') in (INTER_PUT, WAIT_KILL, TRAP_CHECK, MONSTER_GAMEPLAY,
+                               OPEN_GAMEPLAY, DETECT_GAMEPLAY, OVER)
+                or row.get('is_quest_updated') or row.get('trap_no_created')
+                or row.get('monster_id_released')):
+            return True
+        pending.extend(row.get('next_event', ()))
+    return False
 
 
 def order(world, inst, player=None):
@@ -120,7 +144,7 @@ def order(world, inst, player=None):
     waiting = {s for row in flow.trap_checks.values() for s in row.get('check_trap_id', ())}
     for point in sorted(flow.interactive - flow.used_points):
         row = flow.interact_points[point]
-        if 6 in row.get('ai_mode', ()):
+        if flow.point_event(world, point) is not None:
             # InteractComEntity has a separate client button, not the simple
             # trap UI. The server may guide to it but cannot click it.
             return _navigate(row['position'])
@@ -134,9 +158,15 @@ def order(world, inst, player=None):
         # enters combat. Use its published entity, not its event number.
         starts = {s for s in flow.released if (event := flow.monsters.get(s, {}).get(
             'jinzhan_chufa_event')) and event not in flow.fired}
-        attack = _fight(inst, player, starts, origin)
+        attack = _fight(inst, player, starts, nav or origin, approach_only=True)
         if attack:
             return attack
+        # Waiting for an authored successor is intentional. Do not route
+        # backwards during a channel, a cutscene or the next wave's delay.
+        if (flow.triggered_traps or flow.killed) and any(
+                _advances(flow, n) for _, _, n in flow.scheduled):
+            return
+        active = {s for s in active if _advances(flow, flow.traps[s].get('trigger_event'))}
         # Several optional callbacks can stay active indefinitely. Prefer
         # a newly unlocked set to buttons left behind by a previous quest.
         for number in reversed(flow.fired_order):
