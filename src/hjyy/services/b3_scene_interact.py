@@ -119,6 +119,8 @@ def saddle(tw, mount, data, no, number, equip, now):
     row = tw.rows['ride_data'].get(no, {})
     check(type(number) is int and row.get('if_couple_saddle')
           and number in row.get('saddle_id', ()), 111067)
+    if equip:
+        check(number not in mounts.UNAVAILABLE_SADDLES and mounts.ride_available(tw, no), 111067)
     saddle_row = tw.rows['saddle_items'].get(number, {})
     check(number in data.get('has_saddles', {}) and saddle_row.get('stuff_no')
           in tw.rows['saddle_stuffs'].get(number, {}).get('stuff_nos', ()), 111070)

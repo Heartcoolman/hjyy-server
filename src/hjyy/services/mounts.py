@@ -20,13 +20,57 @@ ERR_NO_MOUNT = 34001
 ERR_STATE_FORBIDDEN = 34010
 ERR_SPACE_FORBIDDEN = 34011
 
+# 63.1.1.79 only. test_wave6a_mounts_safety re-derives this set from all
+# ride_data -> model rows, resource.repository, graphs and ShaderCache/____.binx.
+# Do not infer availability from show or putout_time. SaddleHorse:34-36,62,84,
+# MountService:486-516 and Ride:334-351,395-404,456,642-661 load the actual
+# equipped model even on login (ride_mainplayer:43-46, ride_otherplayer:28-33).
+# In particular 31110 -> PBR_baxia_billboard_mat -> absent PBR_Billboard.
+# Both dumps: ShaderMaterial ctor 0x239701c -> 0x22a6204 -> ldr [x0], x0=0.
+_AUDITED_MODELS = frozenset({
+    10000, 10006, 10007, 10008, 10009, 10010, 10011, 10012, 10013, 10014,
+    10015, 10017, 10018, 10019, 10021, 10027, 10028, 10031, 10035, 10039,
+    10049, 10052, 10053, 10054, 10055, 10058, 10059, 10060, 10061, 10062,
+    10064, 10066, 10067, 10068, 10069, 10070, 10071, 10072, 10073, 10074,
+    10075, 10076, 10077, 10079, 10081, 10082, 10083, 10085, 10086, 10087,
+    10088, 10089, 10091, 10092, 10094, 10097, 10098, 10100, 10104, 10105,
+    10107, 10108, 10111, 10113, 10116, 10117, 10120, 31002, 31003, 31004, 31006,
+})
+# SaddleHorse.reset_saddle_effect:151-173, Ride.get_mount_riding_graph:374-376.
+# Missing E/common/zuoqi/yxm_01 and Char/graph/riding/zhounian.graph respectively.
+UNAVAILABLE_SADDLES = frozenset({14, 17})
+_UNAVAILABLE = '此版本的坐騎資源不完整，請改選其他坐騎。'
+
 
 def _supports(row, slot):
     return slot in row.get('riding_type', (LAND,))
 
 
 def _modes(row):
-    return row.get('riding_mode', (DEFAULT_MODE,))
+    # Ride:740-749,764-777 uses idle/run defaults for 5 and 7. The paired
+    # 6/8 rows use together_* actions. MountService:254-275 only toggles 1/2
+    # and resets orphaned 4 to 3. No TW row declares 3/4. Mode 9 (qian_*)
+    # has no corresponding manual request. Never restore it as a solo ride.
+    return tuple(m for m in row.get('riding_mode', (DEFAULT_MODE,)) if m in (1, 2, 5, 7))
+
+
+def ride_available(tw, no):
+    """Ordinary inventory mounts only. Keep legacy ownership separate from equip eligibility."""
+    if type(no) is not int:
+        return False
+    row = tw.rows['ride_data'].get(no, {})
+    model = row.get('model')
+    # 79 shares model 10061 with 42 but has no mount_stuffs link of its own.
+    if (row.get('no') != no or model not in _AUDITED_MODELS
+            or tw.rows['mount_stuffs'].get(no, {}).get('mount_no') != no):
+        return False
+    info = tw.rows['model'].get(model, {})
+    return (info.get('model_id') == model and bool(_modes(row))
+            and all(info.get(k) for k in ('meshes', 'skeleton', 'base_graph', 'char_riding_graph')))
+
+
+def _has_passengers(mount):
+    return bool(mount.get('couple_riding_follower') or mount.get('couple_riding_followers'))
 
 
 def _valid(data, no, now):
@@ -151,13 +195,15 @@ def validate(state, tw):
                    for no, end in data['has_mounts'].items())):
         raise FieldError(('mounts_data', 'has_mounts'), 'invalid_mount')
     for pos, no in data['dress_mounts'].items():
-        if no not in data['has_mounts'] or not _supports(table[no], pos):
+        if (no not in data['has_mounts'] or not ride_available(tw, no)
+                or not _supports(table[no], pos)):
             raise FieldError(('mounts_data', 'dress_mounts'), 'invalid_slot')
     owned = data.get('has_saddles', {})
     worn = data.get('dressed_mount_saddles', {})
     if (any(key not in tw.rows['saddle_items'] or end != -1 and end <= 0
             for key, end in owned.items()) or len(set(worn.values())) != len(worn)
             or any(ride not in data['has_mounts'] or key not in owned
+                   or key in UNAVAILABLE_SADDLES or not ride_available(tw, ride)
                    or key not in table[ride].get('saddle_id', ()) for ride, key in worn.items())):
         raise FieldError(('mounts_data', 'has_saddles'), 'invalid_saddle')
     no = data['dress_mount']
@@ -175,15 +221,40 @@ def validate(state, tw):
 
 
 def initialize(state, tw, scene, now):
+    """Repair before either creation snapshot. Return whether the checkpoint needs rewriting."""
     mount = state.setdefault('mount', dict(is_riding=False, used_mount='', riding_mode=0))
     mount['is_flying'] = False
     data = state.setdefault('mounts_data', dict(has_mounts={}, dress_mount=-1, dress_mounts={}))
-    validate(state, tw)
-    _purge(mount, data, now)
-    if (tw.get('scene_info', scene).get('fb_riding')
-            or data['dress_mounts'].get(LAND) != data['dress_mount']):
+    repaired = _purge(mount, data, now)
+    slots = data['dress_mounts']
+    for pos, no in list(slots.items()):
+        if (no not in data['has_mounts'] or not ride_available(tw, no)
+                or not _supports(tw.get('ride_data', no), pos)):
+            del slots[pos]
+            repaired = True
+    worn = data.get('dressed_mount_saddles', {})
+    for no, saddle in list(worn.items()):
+        if saddle in UNAVAILABLE_SADDLES or not ride_available(tw, no):
+            del worn[no]
+            repaired = True
+    no = data['dress_mount']
+    if no != -1 and no not in slots.values():
+        data['dress_mount'] = no = -1
+        repaired = True
+    # Deep water and shared seats are session-only. Do not synthesize a
+    # passenger, promote another owned mount, or replay event 41 on login.
+    if mount['is_riding']:
+        if (slots.get(LAND) != no or tw.get('scene_info', scene).get('fb_riding')
+                or mount['used_mount'] != str(no)
+                or mount['riding_mode'] not in _modes(tw.get('ride_data', no))):
+            _clear(mount, data)
+            repaired = True
+    elif mount['used_mount'] or mount['riding_mode']:
         _clear(mount, data)
+        repaired = True
+    validate(state, tw)
     state['attr'].update(_speeds(tw, mount, data))
+    return repaired
 
 
 def logout_change(player, tw):
@@ -299,7 +370,7 @@ async def unlock_mount_locked(world, player, key):
     mount, data = _snapshot(player)
     if (number == 206116 or button.get('button1_function') != 65
             or link.get('mount_no') != no or number not in link.get('stuff_nos', ())
-            or tw.rows['ride_data'].get(no, {}).get('no') != no
+            or not ride_available(tw, no)
             or type(hours) is not int or hours < 0):
         reason, code = 'unsupported_mount_item', BAD_ITEM
     elif _valid(data, no, now) and (data['has_mounts'][no] == -1 or hours):
@@ -386,6 +457,14 @@ async def request(session, name, args):
             return
         if name == 'rpc_dress_mount_by_No':
             no, pos = args
+            if _has_passengers(mount):  # MountService.dress_mount:207-209
+                session.app.gaps.record('mount', name, 'has_passengers', session=session)
+                await session.reply('rpc_notice_pop', 152216, ['請先結束共騎再更換坐騎。'])
+                return
+            if type(no) is int and _valid(data, no, now) and not ride_available(tw, no):
+                session.app.gaps.record('mount', name, 'unavailable_mount', session=session)
+                await session.reply('rpc_notice_pop', 152216, [_UNAVAILABLE])
+                return
             if (type(no) is not int or type(pos) is not int or not _valid(data, no, now)
                     or not _supports(tw.get('ride_data', no), pos)):
                 session.app.gaps.record('mount', name, 'bad_selection', session=session)
@@ -408,6 +487,9 @@ async def request(session, name, args):
             if mount['is_riding']:
                 return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'already_riding',
                                            '目前已在騎乘中。')
+            if mount.get('couple_riding_master') or mount.get('multi_mount_id'):
+                return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'passenger',
+                                           '請先離開目前的坐騎或載具。')
             if blocked(player) or getattr(player.combat, 'in_battle', False):
                 return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'combat_or_control',
                                            '目前狀態無法騎乘，請在脫離戰鬥並恢復行動後再試。')
@@ -420,21 +502,28 @@ async def request(session, name, args):
             slot = _slot(jump)
             no = data['dress_mounts'].get(slot)
             if not _valid(data, no, now):
-                compatible = any(_supports(tw.get('ride_data', number), slot)
-                                 for number in data['has_mounts'])
+                compatible = [number for number in data['has_mounts']
+                              if _supports(tw.get('ride_data', number), slot)]
                 terrain = '水上' if slot == WATER else '陸地'
-                if compatible:
+                if any(ride_available(tw, number) for number in compatible):
                     return await _ride_failure(world, player, ERR_NO_MOUNT, 'slot_empty',
                                                f'請先裝備{terrain}坐騎。')
+                if compatible:
+                    return await _ride_failure(world, player, ERR_NO_MOUNT, 'unavailable_mount', _UNAVAILABLE)
                 return await _ride_failure(world, player, ERR_NO_MOUNT, 'no_compatible_mount',
                                            f'尚未擁有可用的{terrain}坐騎，請先啟用並裝備。')
+            if not ride_available(tw, no) or not _supports(tw.get('ride_data', no), slot):
+                return await _ride_failure(world, player, ERR_NO_MOUNT, 'unavailable_mount', _UNAVAILABLE)
             ride = tw.get('ride_data', no)
             data['dress_mount'] = no
             mount.update(is_riding=True, used_mount=str(no), riding_mode=_modes(ride)[0])
+            # SyncRide:26-40, StateRideOn:61 and RideOtherPlayer:61 use the
+            # integer model_id. Mode comes from mount, not the Ride payload.
             event = ('Ride', {'model_id': ride['model'], 'e_c': 0})
         elif name == 'rpc_change_riding_mode':
             mode, = args
             if (not mount['is_riding'] or blocked(player) or type(mode) is not int
+                    or _has_passengers(mount)
                     or mode not in (1, 2)
                     or mode not in _modes(tw.get('ride_data', data['dress_mount']))):
                 return session.app.gaps.record('mount', name, 'bad_mode', session=session)
