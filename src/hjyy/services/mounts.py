@@ -70,6 +70,11 @@ def ride_available(tw, no):
             and all(info.get(k) for k in ('meshes', 'skeleton', 'base_graph', 'char_riding_graph')))
 
 
+def saddle_available(tw, no):
+    return (type(no) is int and no not in UNAVAILABLE_SADDLES
+            and tw.rows['saddle_items'].get(no, {}).get('no') == no)
+
+
 def _has_passengers(mount):
     return bool(mount.get('couple_riding_follower') or mount.get('couple_riding_followers'))
 
@@ -204,7 +209,7 @@ def validate(state, tw):
     if (any(key not in tw.rows['saddle_items'] or end != -1 and end <= 0
             for key, end in owned.items()) or len(set(worn.values())) != len(worn)
             or any(ride not in data['has_mounts'] or key not in owned
-                   or key in UNAVAILABLE_SADDLES or not ride_available(tw, ride)
+                   or not saddle_available(tw, key) or not ride_available(tw, ride)
                    or key not in table[ride].get('saddle_id', ()) for ride, key in worn.items())):
         raise FieldError(('mounts_data', 'has_saddles'), 'invalid_saddle')
     no = data['dress_mount']
@@ -235,7 +240,7 @@ def initialize(state, tw, scene, now):
             repaired = True
     worn = data.get('dressed_mount_saddles', {})
     for no, saddle in list(worn.items()):
-        if saddle in UNAVAILABLE_SADDLES or not ride_available(tw, no):
+        if not saddle_available(tw, saddle) or not ride_available(tw, no):
             del worn[no]
             repaired = True
     no = data['dress_mount']
@@ -345,7 +350,7 @@ async def _unlock_saddle(world, player, key, item):
     end = saddle_deadline(world.tw, item, now)
     owned = data.setdefault('has_saddles', {})
     code = BAD_ITEM
-    if end is not None:
+    if end is not None and saddle_available(world.tw, no):
         if owned.get(no) == -1 or owned.get(no, 0) > now:
             code = 6
         else:

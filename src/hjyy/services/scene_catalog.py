@@ -149,7 +149,9 @@ class SceneCatalog(SceneLayers):
                           if type(k) is str and k.startswith('chang_task_')}
             if conditions:
                 blocked.append('task_condition')
-        if model is None:
+        # TW 63.1.1.79 server-only draft. spaces.s7.npc[300602] still links to
+        # npcs_show[94007].model_id = 20070, absent from model.
+        if model is None or model not in self.tw.rows.get('model', {}):
             blocked.append('missing_model')
         if not all(self.tw.rows.get(name) for name in ('tasks', 'task_create_npcs')):
             blocked.append('incomplete_task_tables')

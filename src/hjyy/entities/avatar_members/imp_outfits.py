@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_achieve_book, p8_mingge, title
 from hjyy.services.chapter import instance_key
-from hjyy.services.outfits import OutfitError, is_outfit_item
+from hjyy.services.outfits import OutfitError, is_outfit_item, view_safe
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
 from hjyy.services.recovery import use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
@@ -74,7 +74,7 @@ def _apply(outfits, state, name, args, now):
         # EquipService:2382 sends the four values, equip_consts event 34
         # feeds cloth_content._on_multi_attach_state:917. No custom offsets.
         no, pos, offset, values = args
-        if (type(no) is not int or no not in equip['has_views'] or outfits.info(no).view_type != 24
+        if (not view_safe(outfits.tw, no) or no not in equip['has_views'] or outfits.info(no).view_type != 24
                 or type(pos) is not int or pos not in (0, 1)
                 or type(offset) is not int or offset != 0 or values != []):
             raise OutfitError('invalid_attachment')
@@ -165,7 +165,9 @@ async def apply_outfit(session, name, args):
                 # No automatic equip, mode change or ride event.
                 data = state['mounts_data']
                 code = mounts.ALREADY_PERMANENT
-                if data['has_mounts'].get(mount_no) != -1:
+                if not mounts.ride_available(world.tw, mount_no):
+                    code = BAD_ITEM
+                elif data['has_mounts'].get(mount_no) != -1:
                     data['has_mounts'][mount_no] = -1
                     await mounts._publish(world, player, state['mount'], data, key=key)
                     code = 0

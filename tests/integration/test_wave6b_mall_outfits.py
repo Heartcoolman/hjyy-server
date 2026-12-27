@@ -122,19 +122,19 @@ class MallOutfits(Loopback):
         self.assertEqual(peer.props['equip_views']['dress_views'], permanent)
         self.assertEqual(peer.props['equip_views']['has_views'], {str(no): -1 for no in permanent.values()})
 
-    async def test_mount_1611_entitlement_only_and_incomplete_reverse_link(self):
+    async def test_mount_1611_unavailable_and_incomplete_reverse_link(self):
         peer, player = await self.new_peer(0, level=129)
         mount = deepcopy(self.snapshot(player)['mount'])
-        await self.use(peer, await self.grant(player, 206143), 206143)
-        self.assertEqual(peer.props['mounts_data']['has_mounts'][121], -1)
-        for no, code in ((206143, mounts.ALREADY_PERMANENT), (206172, stacks.BAD_ITEM)):
+        self.assertFalse(mounts.ride_available(self.tw, 121))
+        for no in (206143, 206172):
             key = await self.grant(player, no)
-            await self.use(peer, key, no, code)
+            await self.use(peer, key, no, stacks.BAD_ITEM)
             self.assertIn(key, self.snapshot(player)[NORMAL_BAG])
         self.assertEqual(self.snapshot(player)['mount'], mount)
         await self.restart()
         peer, player = await self.resume(0)
-        self.assertEqual(peer.props['mounts_data']['has_mounts'][121], -1)
+        self.assertNotIn(121, peer.props['mounts_data']['has_mounts'])
+        self.assertEqual(self.item_count(player, 206143), 1)
         self.assertFalse(peer.props['mount']['is_riding'])
         self.assertNotIn(90001, peer.props['mounts_data']['has_mounts'])
 
