@@ -182,7 +182,17 @@ _POOL = Rule(dict, _OWN, children={
 
 RENWUZHI_DRAW = Rule(dict, _OWN, keys=(int,), item=_POOL)
 
+# Server-side state immediately before accepting a save_point task. The
+# visible now_route list and back_node_* maps retain their TW wire shapes.
+_CHECKPOINT = Rule(dict, _HIDDEN, children={
+    'route': _int_list(_HIDDEN), 'ending': _int_map(_HIDDEN),
+    'variables': Rule(dict, _HIDDEN, keys=(str,), item=Rule(int, _HIDDEN)),
+})
 _STORY = Rule(dict, _OWN, children={
+    'checkpoints': Rule(dict, _HIDDEN, keys=(int,), item=_CHECKPOINT),
+    'ending': _int_map(_HIDDEN), 'completed': _int_list(_HIDDEN),
+    'variables': Rule(dict, _HIDDEN, keys=(str,), item=Rule(int, _HIDDEN)),
+    'answers': _int_map(_HIDDEN),
     'ID': Rule(int, _OWN),
     'finish_task': _int_list(),
     'stage_reward': _int_map(),
@@ -342,7 +352,7 @@ def restore_draw_pools(data, rows):
 
 
 def restore(data):
-    """Add missing p8 roots and default fields in place. Never overwrites."""
+    """Restore missing roots without reviving nodes replaced by a breakthrough."""
     if not isinstance(data, dict):
         raise TypeError('restore expects the root state dict')
     for root, preset in defaults().items():
@@ -350,5 +360,15 @@ def restore(data):
         if not isinstance(current, dict):
             current = {}
             data[root] = current
+        if root == ZIWEI_ROOT and isinstance(current.get('level'), dict):
+            # zwds_util.check_inner_break iterates every node. Older restore()
+            # reinserted zero-level d_1_0 entries alongside the migrated d_o_s.
+            levels = current['level']
+            for initial, empty in list(preset['level'].items()):
+                if any(key != initial and key.startswith(initial[:2]) and entry.get('level', 0)
+                       for key, entry in levels.items()):
+                    del preset['level'][initial]
+                    if levels.get(initial) == empty:
+                        del levels[initial]
         _fill(current, preset)
     return data

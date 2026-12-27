@@ -12,7 +12,7 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
 from . import (adventure, beginner_treasury, chapter_rules as rules, island_story as island,
                story_engine, task_materials, task_receiver as side)
-from . import cycled_tasks, guild_tasks, level_cap, tasks as late, zongmen_tasks
+from . import cycled_tasks, guild_tasks, level_cap, p8_renwuzhi, tasks as late, zongmen_tasks
 from .movement import MoveError, movement_delivery
 from .tables import TableError, position, positive
 
@@ -267,6 +267,7 @@ def start_cycle(state, tid, number):
 
 def _story_view(data, tw):
     from . import b3_jianghu_story, piaomiaolu
+    data = p8_renwuzhi.story_view(data, tw)
     data = beginner_treasury.story_view(data, tw)
     data = b3_jianghu_story.story_view(data, tw)
     piaomiaolu.validate(data)
@@ -951,7 +952,7 @@ def on_kill(state, tw, monster_no, *, task_id, scene):
     """Credit the actual encounter, never a second copy of the same template."""
     if not positive(monster_no) or not positive(scene):
         return False
-    changed = False
+    changed = p8_renwuzhi.training_kill(state, tw, monster_no, task_id, scene)
     for tid, item in instances(state[TASKS]):
         if item['state'] != DOING or item.get('ID') != tid:
             continue
@@ -1477,6 +1478,8 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     if _dedicated(tw, item):
         return 'dedicated_task_only'
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
+    if p8_renwuzhi.owns(tw, number):
+        return await p8_renwuzhi.request_locked(world, player, name, tid, item, stuffs, *extra)
     if local.owns(tw, number):
         return await local.request_locked(world, player, name, tid, item, stuffs, *extra)
     if name in late.EXTRA_REQUESTS:
