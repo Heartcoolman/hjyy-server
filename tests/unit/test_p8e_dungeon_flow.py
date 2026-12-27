@@ -429,7 +429,7 @@ class P8EDungeonFlowTest(OfflineTest):
 
         for peer in (leader, member):
             self.assertEqual(peer.space_data['quest_no'], 1)
-            self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+            self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
             self.assertIn(2040, peer.space_data['fuben_info'])
             self.assertEqual(peer.props['space_data']['fuben_info'],
                              peer.space_data['fuben_info'])
@@ -595,7 +595,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertGreater(fuben[spaceno]['timestamp'], 0)
         self.assertEqual(peer.space_data['quest_no'], 1)
         self.assertEqual(peer.space_data['monster_target'], {})
-        self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+        self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
         # The avatar space_data map itself must expose fuben_info.
         self.assertEqual(peer.props['space_data']['fuben_info'], fuben)
 
@@ -674,6 +674,10 @@ class P8EDungeonFlowTest(OfflineTest):
         for serial in range(30, 42):
             self.assertIn(serial, inst.by_serial)
 
+        # DungeonKillRequest:35–50 adds all three template counters
+        # with this same name. The goal is 11 kills from 12 placements.
+        self.assertEqual(sum(pair[1] for pair in peer.space_data['monster_target'].values()), 11)
+
         # Kill wave 30..41 -> event11 completes and event13 releases
         # 50..54/81..86 and only then arms trap 4.
         await self.kill_wave(inst, range(30, 42))
@@ -686,6 +690,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(flow.quest, 6)
         self.assert_movie(peer, 12, 204006)
         self.assertEqual(set(flow.armed), {14})
+        self.assertEqual(sum(pair[1] for pair in peer.space_data['monster_target'].values()), 9)
 
         # Kill wave 50..54,81..86 -> event14 -> event40 dialog quest7 + traps 5..9.
         await self.kill_wave(inst, (50, 51, 52, 53, 54, 81, 82, 83, 84, 85, 86))
@@ -798,7 +803,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(inst.by_serial, {})
         self.assertEqual(inst.boss_actors, {})
         self.assertEqual(peer.space_data['quest_no'], 1)
-        self.assertEqual(peer.space_data['trap_target'], {-1: [0, 1]})
+        self.assertEqual(peer.space_data['trap_target'], {})  # No tag/name for the client to resolve.
         self.assertEqual(peer.space_data['space_events_2'], 2)
         self.assertIn(1, flow.created_traps)
         self.assertIn(2050, peer.space_data['fuben_info'])

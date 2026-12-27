@@ -29,6 +29,14 @@ R5 的 `space_data` 根替换及退本时查询不存在的任务 0 在 R6 已�
 * `common/consts/trap_consts.py:4–12` 依次定义 0 普通、1 交互、2 通知、3 事件、4 移动、5 本地、6 定点传送、7/8 编辑器普通与交互。15 本实用缺省、0、1、3、6。`net/entities/trap.py:35–57`、`entity/trap/heighttrap.py:21–65` 用 No 查场景落点特效和传送坐标。按 is_loaded 和 trap_no_created 激活，在本机按 always_live 区分持续可用和每人每次尝试一次，不据此提前激活。3 由事件 54 触发。半径与高度用表中 radius、height，边界按本机圆柱判定。imp_instance.py:125–138 两参均为字符串，simple_interact_ui.py:20–31,68–92 在 jiaohu_shijian 读条结束后才发一次按压，再关闭唯一面板。复核提示与玩家、实例、位置及活动状态。
 * monster.jinzhan_chufa_event（14 行）和 events_triggered_by_hp（25 行）是独立入口。羡鱼港怪 20、30、70 分别触发 105、10、112。绝情探谷怪 17–19 触发 52–54。血量阈值表同时用 0.4–0.7 和 50、60 表示比例与百分数，本机按区间归一，击杀跨阈值同样触发。WAIT_KILL 的 is_quest_updated 和 trap_no_created 必须等击杀条件达成，例万劫山庄事件 35 先杀满十只再开放机关 3。不能先开放下个首领或直接桥接无前置节点。
 
+### 任务栏和点击操作
+
+* `imp_space_event.py:53–79,442–453,466–496` 据键更新当前任务。quest_no 必须是本图实际任务的整数。fuben_info 用父图编号作键，内含 pos、dir、timestamp、hostnum、is_cs_fuben。本人属性和网关场景数据分开下发。退本删除任务键，同时清空目标字典。
+* `mini_task_panel/task_request_data/dungeon.py:39–48` 读取两个整数，依次代表进度和目标。`dungeon_kill.py:33–50` 按怪物模板取名后合计同名进度。旧计数把羡鱼港两波显示为 12 和 11。现用同名组内首个真实模板代表该组，分母取 number_killed 的 11 和 9，击杀进度最多显示到分母。战斗仍能选中组内全部存活实体。绝情探谷双生首领名称不同，保留两位可选对象，任意一位战败即撤去该组。
+* trap_target 以 trap.tag 作键。`dungeon_trap.py:9,23–43` 和 `dungeon_combine_trap.py:42–57` 找不到对应名称时会显示“陷阱[-1]不存在”。原来给无标签点统一造了 -1，还漏发没填 quest.trap_id 的进度。现合并当前任务和正在等待的 check_trap_id，只显示已启用的具名标签。无名机关仍有原来的提示、按压及触发逻辑。提前创建的后续火堆不应提前计入进度。
+* 启动时发 `bot_leader_enter(状态)`，再发 `bot_leader_operation(状态, 方法, 参数字典)`。导航参数为 pos、radius、cid。点击机关只传 cid，不代交读条。NPC 用 npc_sid、spaceno、cid。战斗用 ID 实体数组、No 模板数组、last_navi_point、cid。cid=0 不等待完成回调。暂停和恢复由客户端发通知，非战斗输入后的 3 秒或战斗表配置到期时重算目标。跟随者收到 follow 或 stop。finish_ui 只接受已签发的同玩家、同场景、同回调号，不能用它通关。
+* 夜宿房态 1、2、4 分别为空闲、已选、房内完成。由选择者与出口 NPC 发起对话，服务端用实际实体编号、模板与距离复核。第一间有宝箱，另四间没有。全部房间均需击杀本房五名守卫，检查更新和出口只发给对应房客。
+
 ### 事件逐类核对
 
 下表按 No 分组。“可达”取所有房间静态路径的并集，每个事件只计一次。普通事件的消息键为字符串 `space_events_<场景内序号>`，值为同一序号的整数。过场动画例外。控制节点由服务端检查条件，另发目标进度和相关实体。没有目标坐标的 16 不下发客户端位置变更。表中的实体增删均通过网关可见性消息传输。

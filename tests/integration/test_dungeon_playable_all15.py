@@ -863,6 +863,45 @@ class DungeonPlayer(OfflineTest):
                               "AND idempotency_key LIKE ?", (f'dungeon:{space}:%:clear',)).fetchone()[0]
             self.assertEqual(mail, 1)
 
+    def verify_objectives(self, graph, route):
+        """Apply the mini task panel's name and tag lookups to actual replies."""
+        labels = {r['tag'] for k, r in self.rows('trap').items() if r.get('name')
+                  and 'tag' in r and k not in graph['inactive_traps']}
+        observed = set()
+        for scene, targets in self.peer.objectives['trap_target']:
+            if scene != self.scene:
+                continue
+            for tag, (done, goal) in targets.items():
+                self.assertIn(tag, labels, (scene, tag))
+                self.assertTrue(0 <= done <= goal and goal > 0)
+                observed.add(tag)
+        self.assertEqual(observed, labels)
+        # DungeonKillRequest groups equal display names. A partial wave
+        # must not show all placements as required, even on an overkill.
+        def display(number):
+            return self.tw.get('monsters_show', number)['name']
+
+        for key in route['events']:
+            row = self.rows('event')[key]
+            watched = row.get('monsters_id_detected', ())
+            if (row['No'] != dungeon_flow.WAIT_KILL or row.get('effective_scene')
+                    or row.get('number_killed', len(watched)) >= len(watched)):
+                continue
+            names = {display(self.rows('monster')[s]['monster_no']) for s in watched}
+            if len(names) != 1:
+                continue  # Distinct twin names are checked against their shared payout.
+            quota = row['number_killed']
+            shown = []
+            for scene, targets in self.peer.objectives['monster_target']:
+                if scene != self.scene:
+                    continue
+                group = [pair for n, pair in targets.items() if display(n) in names]
+                if group:
+                    shown.append(tuple(map(sum, zip(*group))))
+            self.assertTrue(shown)
+            self.assertTrue(all(0 <= done <= goal == quota for done, goal in shown), shown)
+            self.assertEqual(shown[-1], (quota, quota))
+
     def verify_fights(self, bosses):
         p = self.peer
         by_number = {}
@@ -968,6 +1007,7 @@ class DungeonPlayer(OfflineTest):
         route, = [r for r in graph['scenarios'] if r['room'] == child]
         self.assertTrue(route['over'])
         self.assertEqual(set(route['quests']), set(p.stages), (p.stages, graph['unassigned_quests']))
+        self.verify_objectives(graph, route)
         if any(row['No'] == dungeon_flow.OPEN_GAMEPLAY for row in self.rows('event').values()):
             self.assertIn(child, self.tw.get('scene_info', scene)['child_ins_no'])
             self.assertEqual(p.receipts['rpc_space_wanfa_yesu_enter_house_back'], 1)

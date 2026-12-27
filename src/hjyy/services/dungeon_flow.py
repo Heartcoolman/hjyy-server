@@ -420,6 +420,7 @@ class DungeonFlow:
                     entry[1] += 1
         for row in (*self.armed.values(), *self.monster_checks.values()):
             detected = row.get('monsters_id_detected') or ()
+            targets = {}
             for monster_serial in detected:
                 monster = self.monsters.get(monster_serial)
                 if monster is None:
@@ -427,9 +428,22 @@ class DungeonFlow:
                               'missing_wait_kill_monster')
                     continue
                 number = monster['monster_no']
-                entry = progress.setdefault(number, [0, 0])
+                entry = targets.setdefault(number, [0, 0])
                 entry[0] += 1 if monster_serial in self.killed else 0
                 entry[1] += 1
+            # DungeonKillRequest:33–50 merges counters by displayed name.
+            # For one named group with a partial quota, show the authored
+            # goal once, without inventing a quota for any one template.
+            need = row.get('number_killed')
+            if targets and type(need) is int and 0 < need < len(detected):
+                names = {world.tw.rows['monsters_show'].get(n, {}).get('name') for n in targets}
+                if len(names) == 1 and all(names):
+                    done = sum(count for count, _ in targets.values())
+                    targets = {next(iter(targets)): [min(done, need), need]}
+            for number, (done, goal) in targets.items():
+                entry = progress.setdefault(number, [0, 0])
+                entry[0] += done
+                entry[1] += goal
         if progress != self.monster_target or force:
             self.monster_target = progress
             self._push('space', 'monster_target', copy.deepcopy(progress))
@@ -437,14 +451,22 @@ class DungeonFlow:
     def _emit_trap_target(self, world, inst, *, force=False):
         quest = self.quests.get(self.quest) or {}
         groups = {}
-        for serial in quest.get('trap_id') or ():
+        # Some difficulties bind a named group only via the active
+        # TRAP_CHECK. Do not show other, pre-created traps from later waves.
+        required = set(quest.get('trap_id') or ())
+        for check in self.trap_checks.values():
+            required.update(check.get('check_trap_id') or ())
+        for serial in sorted(required):
             row = self.traps.get(serial)
             if row is None:
                 self._gap(world, f'spaces.s{self.scene}.trap.{serial}', 'missing_quest_trap')
                 continue
-            if row.get('type') == TRAP_TELEPORT:
+            # DungeonTrapRequest._get_no:23–43 resolves a tag by scanning
+            # named rows. A synthetic -1 would display "陷阱[-1]不存在".
+            tag = row.get('tag')
+            if (row.get('type') == TRAP_TELEPORT or type(tag) is not int or not row.get('name')
+                    or serial in self.deleted_traps or serial not in self.created_traps):
                 continue
-            tag = row.get('tag', -1)
             entry = groups.setdefault(tag, [0, 0])
             entry[1] += 1
             if serial in self.triggered_traps:
@@ -652,6 +674,7 @@ class DungeonFlow:
             self._emit_targets(world, inst, force=True)
         elif kind == TRAP_CHECK:
             self.trap_checks[number] = row
+            self._emit_trap_target(world, inst)
         elif kind == DETECT_GAMEPLAY:
             self.gameplay_checks[number] = row
         elif kind == MONSTER_GAMEPLAY:

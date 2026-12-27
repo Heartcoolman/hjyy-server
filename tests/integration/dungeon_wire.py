@@ -72,6 +72,7 @@ class Phone(Peer):
         self.deaths = 0
         self.space = {}
         self.stages = []
+        self.objectives = {'monster_target': [], 'trap_target': []}
         self.events = []
         self.prompts = {}
         self.receipts = Counter()
@@ -98,6 +99,8 @@ class Phone(Peer):
             self.space[key] = value
             if key == 'quest_no':
                 self.stages.append(value)
+            elif key in self.objectives:
+                self.objectives[key].append((self.raw.map_no, value))
             elif key.startswith('space_events_'):
                 self.events.append(int(key.rsplit('_', 1)[1]))
                 if isinstance(value, dict):
