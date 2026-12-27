@@ -185,7 +185,7 @@ class DungeonPlayer(OfflineTest):
             if hp > self.peer.props['attr']['HP']:
                 self.note('hurt', hp - self.peer.props['attr']['HP'], 'hp', self.peer.props['attr']['HP'],
                           'dodges', self.dodges)
-        self.assertEqual(self.server.counters['rejected_moves'], 0, self.where())
+        self.assertEqual(self.server.counters['rejected_moves'], 0, (self.where(), self.audit.rejections))
         self.assertEqual(self.server.counters['position_corrections'], 0, self.where())
 
     async def observe(self):

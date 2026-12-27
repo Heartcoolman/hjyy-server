@@ -9,7 +9,7 @@ from collections import Counter
 import math
 
 from hjyy.services import dungeon_cues
-from tests.integration.dungeon_character import BASIC, CLEANSE, HEAL, HUASHAN, RENEW, SCHOOL, WUDANG
+from tests.integration.dungeon_character import BASIC, CLEANSE, HEAL, HUASHAN, POTION, RENEW, SCHOOL, WUDANG
 from tests.integration.dungeon_wire import Phone
 from tests.simulator.protocol import read_prop
 
@@ -440,6 +440,7 @@ class RaidFormation:
         self.bait = None
         self.angle = None
         self.beam = None
+        self.web_cast = None
 
     def web_route(self, origin, safe):
         """Keep 10183 -> 10184 -> 10185 on the perimeter, in one place.
@@ -461,15 +462,22 @@ class RaidFormation:
         seq, sid, yaw = current[:3]
         webs = {e.wire for e in self.lead.peer.entries.values() if e.kind == 'MagicFieldEntity'
                 and e.number == 10185 and e.data.get('owner_id') == self.mob.wire}
-        if sid == 190203 and self.beam != seq:
-            self.beam = seq
+        # A phase change can put 190204 first, without a 190203 warning.
+        # Never start another gather after the projectiles have landed.
+        prepare = sid == 190203 and self.beam != seq
+        if prepare:
+            self.beam, self.bait = seq, None
+        if sid == 190204 and self.web_cast != seq:
+            self.web_cast = seq
+            prepare = self.bait is None
+        if prepare:
             choices = [(i * math.tau / 7, polar(i * math.tau / 7, self.ranged)) for i in range(7)]
             open_lanes = [(angle, pt) for angle, pt in choices if safe(pt)]
             if open_lanes:
                 self.angle, self.bait = min(open_lanes, key=lambda opt: max(math.dist(a, opt[1]) for a in origin))
                 self.known = webs
                 self.lead.note('gather for webs')
-        if self.bait and sid in (190203, 190204) and not webs - self.known:
+        if self.bait and sid in (190203, 190204) and not webs - self.known and safe(self.bait):
             return [self.bait] * 3
         self.bait = None
         if self.angle is None:
@@ -483,8 +491,12 @@ class RaidFormation:
         side = point['width'] / 2 + self.margin
         radius = self.ranged - self.lead.tw.get('magic_fields', '10185_1')['radius'] - self.margin - .05
         delta = math.asin(side / radius)
-        return [polar(self.angle + delta, radius), polar(self.angle + math.pi, self.melee),
-                polar(self.angle - delta, radius)]
+        route = [polar(self.angle + delta, radius), polar(self.angle + math.pi, self.melee),
+                 polar(self.angle - delta, radius)]
+        # The carriers track each player until impact. A web laid short of
+        # the perimeter can cover the nominal inner ring for another minute.
+        if all(map(safe, route)):
+            return route
 
     def warnings(self):
         circles = list(self.battle.circles(self.lead))
@@ -588,6 +600,11 @@ class RaidFormation:
         while covered < longest:
             if any(r.prohibited('fb_move') for r in self.group):
                 return
+            for role in self.group:
+                attr = role.peer.props['attr']
+                role.assertGreater(attr['HP'], 0, role.where())
+                if attr['HP'] < .7 * attr['HP_MAX'] and self.lead.clock.elapsed >= role.cd.get(POTION, 0):
+                    await role.use(POTION)
             effects = (fx for r in self.group for fx in r.peer.props['buffs_data']['oc_buffs'].values())
             slow = min((self.lead.tw.get('buffs', f"{fx['No']}_{fx['level']}").get('SPD_SLOW_RATE', 0)
                         for fx in effects), default=0)
@@ -599,7 +616,7 @@ class RaidFormation:
             self.lead.clock.elapsed += stride / self.lead.run_speed / (1 + min(0, slow))
             covered += stride
             for r, start, end, length in zip(self.group, origins, dest, lengths):
-                if length:
+                if length > covered - stride:
                     await r.peer.pose(tuple(a + (b-a)*min(1, covered/length) for a, b in zip(start, end)))
             for r in self.group:
                 await r.peer.barrier()
