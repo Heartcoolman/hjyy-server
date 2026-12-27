@@ -322,6 +322,7 @@ def _members(world, inst):
             continue
         player = world.dungeons._online_player(inst, pid)
         if (player is not None and player.session.state == 'IN_GAME' and not player.pending
+                and player.actor.body.spaceno == inst.spaceno
                 and world.dungeons.instance_for_player(player) is inst):
             result.append(player)
     return result
@@ -473,7 +474,7 @@ async def tick(world, inst, now):
         body = mob.body
         if body.boss_state is None:
             continue
-        if body.died is not None:
+        if body.died is not None or body.retired or body.returning:
             body.boss_state.reset()
             continue
         _advance_fields(world, inst, mob, now)

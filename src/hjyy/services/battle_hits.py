@@ -874,7 +874,7 @@ def _buff_targets(world, player, cast, skill):
     if candidates is not None:
         try:
             actors.update(candidates(scene, simulator=getattr(
-                player.session, 'is_simulator', False)))
+                player.session, 'is_simulator', False), viewer=player))
         except TypeError:
             actors.update(candidates(scene))
     else:

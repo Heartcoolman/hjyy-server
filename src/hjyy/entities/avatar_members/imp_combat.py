@@ -97,7 +97,7 @@ async def combat(session, name, args):
                 selected = visible(world, player, target, selection=True) if target and not state.dead else None
                 if type(target) is not bytes or (target and selected is None):
                     reason = 'invalid_target'
-                elif selected is not None and selected.entity.kind == 'Npc':
+                elif selected is not None and selected.entity.kind in ('Npc', 'BattleNpc'):
                     # SelectTargetService._show_select:313 also runs for dialogue.
                     # Only chat_with_npc_begin may actually open that dialogue.
                     session.log('protocol', event='npc_selected', template=selected.template,

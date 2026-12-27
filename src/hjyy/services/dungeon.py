@@ -62,7 +62,8 @@ from .team_contract import Event
 from .battle_math import monster_attrs
 from . import boss_ai
 from . import dungeon_flow
-from .monsters import MonsterPoint, Stationary, _attack
+from .dungeon_actors import SceneActors
+from .monsters import MonsterPoint, Stationary, _attack, expire_corpses, instances_visible
 from .movement import MoveError, movement_delivery
 from .tw_contracts import sync_event
 
@@ -345,7 +346,7 @@ def dungeon_point(tw, scene_no, serial, number, level, *, placement=None):
     return MonsterPoint(scene_no, serial, number, Stationary(xyz, yaw), tpl,
                         monster_attrs(tw, tpl), innate,
                         boss_ai.engage_attack(tw, number) or _attack(tw, proto),
-                        proto.get('death_remain_time', 8), None)
+                        proto.get('death_remain_time', 8), None, watch=True)
 
 
 def _summon_position(inst, mob, point, target, index):
@@ -382,7 +383,7 @@ def summon_boss_wave(world, inst, mob, point, aggro):
     for this team encounter. Dynamic actors cannot satisfy static quest IDs.
     """
     if (inst is None or inst.destroyed or inst.flow is None
-            or inst.spaceno in LEGACY_SPACENOS or inst.boss_actors.get(mob.template) is not mob
+            or inst.boss_actors.get(mob.template) is not mob or mob.body.retired
             or mob.body.died is not None or point.get('csw_type') != 1
             or not point.get('csw_number') or point.get('csw_no') in inst.boss_numbers):
         return ()
@@ -508,6 +509,7 @@ class DungeonInstance:
     summons: dict = field(default_factory=dict)
     last_summon_serial: int = 0
     b1_encounters: dict = field(default_factory=dict)
+    objects: SceneActors = field(default_factory=SceneActors)
 
 
 class DungeonManager:
@@ -1653,17 +1655,21 @@ class DungeonManager:
 
     def notify_monster_dead(self, inst, actor):
         """Called by combat when a private monster's HP hits zero. Non-blocking."""
-        if inst is None or inst.destroyed or actor.body.died is None:
+        if (inst is None or inst.destroyed or inst.monsters.get(actor.guid) is not actor
+                or actor.body.died is None or actor.body.attrs['HP'] > 0):
             return
         flow = getattr(inst, 'flow', None)
         if flow is not None:
             flow.record_kill(self.world, inst, actor)
-        if actor.template not in inst.boss_actors:
+        if inst.boss_actors.get(actor.template) is not actor:
             return
         self._schedule_coro(self._settle_boss_death(inst, actor))
 
     async def on_monster_killed(self, inst, actor, killer=None):
         """Explicit synchronous-awaited boss settlement (also used by tests/tools)."""
+        if (inst is None or inst.destroyed or inst.monsters.get(actor.guid) is not actor
+                or actor.body.attrs['HP'] > 0):
+            return
         if actor.body.died is None:
             actor.body.died = time.time()
         flow = getattr(inst, 'flow', None)
@@ -1674,32 +1680,33 @@ class DungeonManager:
             await self._advance_flow(inst)
 
     async def _settle_boss_death(self, inst, actor):
-        # s2127[80] releases 2+3 (乐生、乐心). [81] waits for ONE real
-        # death, then [68] pays the single 28060 encounter, in either order.
-        paired = inst.spaceno == 2127 and actor.template in (28060, 28061) and inst.flow is not None
-        if paired:
-            wait, reward = inst.flow.events[81], inst.flow.events[68]
-            if (wait.get('number_killed') != 1 or actor.placement not in wait['monsters_id_detected']
-                    or 68 not in wait['next_event'] or inst.by_serial.get(actor.placement) is not actor):
+        number, siblings = actor.template, ()
+        if inst.flow is not None:
+            encounter = dungeon_flow.boss_encounter(inst.flow, actor.placement)
+            if encounter is None or inst.by_serial.get(actor.placement) is not actor:
                 return
-        number = reward['corresponding_boss_id'] if paired else actor.template
+            number, siblings = encounter
         if (inst.destroyed or number not in inst.boss_numbers or number in inst.settling
                 or number in inst.settled_bosses
-                or inst.boss_actors.get(actor.template) is not actor or actor.body.died is None):
+                or inst.boss_actors.get(actor.template) is not actor or actor.body.died is None
+                or actor.body.attrs['HP'] > 0):
             return
         # The combat callback, polling and OVER can coincide. Reserve before
         # awaiting any character and mark settled only after all the drops.
         inst.settling.add(number)
         try:
-            if paired:
-                # SERVER_DRAFT_POLICY: withdraw the survivor, never record a
-                # second death or leave a hostile actor beyond the closed gate.
-                for serial in wait['monsters_id_detected']:
-                    twin = inst.by_serial.get(serial)
-                    if twin is not None and twin is not actor:
-                        boss_ai.reset(twin.body)
-                        twin.body.retired = True
-                        inst.flow.quit_boss_battle(twin.template)
+            # Withdraw surviving alternatives without manufacturing kills.
+            for serial in siblings:
+                twin = inst.by_serial.get(serial)
+                if twin is not None and twin.body.died is None:
+                    boss_ai.reset(twin.body)
+                    twin.body.hate.clear()
+                    twin.body.target = b''
+                    twin.body.retired = True
+                    for key in list(inst.summons):
+                        if key[0] == twin.guid:
+                            _retire_wave(inst, key)
+                    inst.flow.quit_boss_battle(twin.template)
             await self._pay_boss(inst, actor, number)
             inst.payouts.pop(number, None)
             inst.opening_rolls.pop(number, None)
@@ -1721,7 +1728,8 @@ class DungeonManager:
         for key in list(inst.summons):
             if key[0] == actor.guid:
                 _retire_wave(inst, key)
-        inst.boss_in_combat = False
+        inst.boss_in_combat = any(b.body.died is None and not b.body.retired
+                                  and (b.body.hate or b.body.target) for b in inst.boss_actors.values())
         boss_idx = inst.boss_numbers.index(number)
         inst.stage_index = max(inst.stage_index, boss_idx + 1)
         ind_rid = inst.boss_rewards_ind[boss_idx] if boss_idx < len(inst.boss_rewards_ind) else 0
@@ -2129,14 +2137,8 @@ class DungeonManager:
                 await self._destroy_instance(inst, notify=True)
                 continue
 
-            # Combat timestamps deaths in wall time. Keep bosses for encounter tracking.
-            for actor in inst.monsters.values():
-                body = actor.body
-                if (body.died is not None and not body.resolving and not body.retired
-                        and actor.template not in inst.boss_actors
-                        and now_wall >= body.died + body.point.corpse_time):
-                    body.retired = True
-
+            # A boss stays in the encounter ledger after its display timeout.
+            expire_corpses(inst.monsters.values(), now_wall)
             present = self._present_members(inst)
             for pid in list(inst.members):
                 inst.member_online[pid] = self._online_player(inst, pid) is not None
@@ -2191,8 +2193,8 @@ class DungeonManager:
     async def _track_boss_and_wipe(self, inst, present):
         alive_bosses = []
         in_combat = False
-        for no, actor in inst.boss_actors.items():
-            if actor.body.retired:
+        for no, actor in list(inst.boss_actors.items()):
+            if actor.body.retired and actor.body.died is None:
                 continue
             # Do not let the polling fallback settle a kill before combat finishes.
             if actor.body.resolving and actor.body.died is not None:
@@ -2361,6 +2363,7 @@ class DungeonManager:
         for actor in inst.boss_actors.values():
             boss_ai.reset(actor.body)
         inst.monsters.clear()
+        inst.objects = SceneActors()
         inst.summons.clear()
         inst.by_serial.clear()
         inst.boss_actors.clear()
@@ -2372,12 +2375,14 @@ class DungeonManager:
         if inst is None or inst.destroyed:
             return None
         owners = inst.flow.room_owners if inst.flow is not None else {}
-        pid = player.session.entity.wire_id
-        result = {actor.guid: actor for actor in inst.monsters.values()
-                  if not actor.body.retired and (owners.get(actor.guid, pid) == pid
-                                                 or owners.get(actor.guid) in inst.departed)}
+        mobs = instances_visible(inst.monsters.values(), player, inst.space_id, owners)
+        result = {mob.guid: mob for mob in mobs}
+        if inst.flow is not None:
+            result.update((actor.guid, actor)
+                          for actor in inst.objects.candidates(self.world, inst, player))
         for other in self.world.players.values():
             if (other is not player and not other.pending
+                    and other.actor.body.spaceno == player.actor.body.spaceno
                     and self._in_copy(inst, other)
                     and other.session.entity.wire_id in inst.members
                     and other.session.entity.wire_id not in inst.departed
@@ -2386,4 +2391,4 @@ class DungeonManager:
         return result
 
     def private_monster_pool(self, inst):
-        return list(inst.monsters.values())
+        return [actor for actor in inst.monsters.values() if not actor.body.retired]

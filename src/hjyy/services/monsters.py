@@ -153,6 +153,7 @@ class Monster:
     boss_state: object | None = None
     story_ally: Actor | None = None
     drops: dict = field(default_factory=dict)   # kill_rewards rolls of this incarnation
+    private_space: bytes | None = None
 
     def public(self):
         # TW common_hp_bar.cal_hp:1221 uses Python 2 division before scaling.
@@ -257,6 +258,10 @@ class Monster:
                 or player.actor.body.spaceno != self.point.scene
                 or buffs.has(player.combat.effects, 'invisible_self')):
             return False
+        if self.private_space is not None:
+            raw = player.space_id
+            if not raw or player.session.app.codec.wire(raw) != self.private_space:
+                return False
         pos = player.actor.body.position
         row = self.point.template
         # 172 rows, among them weather monsters 72001/72002, have no release_range.
@@ -267,7 +272,7 @@ class Monster:
 
     def advance(self, world, viewer, actor, now):
         """At most the selected player's locked watcher can land an attack."""
-        if self.resolving or self.died is not None:
+        if self.retired or self.resolving or self.died is not None:
             return False
         effects = buffs.active(self.effects, now, self.point.scene, battle=bool(self.target))
         changed = effects != self.effects
@@ -303,6 +308,29 @@ class Monster:
         return (leader is viewer and actor.guid in viewer.view.members
                 and now >= self.next_attack and not buffs.has(self.effects, 'fb_skill')
                 and not buffs.has(leader.combat.effects, 'pt_attack'))
+
+
+def instances_visible(pool, player, space_id, owners=None):
+    """Scope actors before the AOI filter. Never create a corpse on a new socket."""
+    pid, scene = player.session.entity.wire_id, player.actor.body.spaceno
+    for actor in pool:
+        body = actor.body
+        if (body.retired or body.point.scene != scene
+                or owners and owners.get(actor.guid, pid) != pid
+                or body.died is not None and actor.guid not in player.view.members):
+            continue
+        actor.instance_wide = True
+        body.private_space = space_id
+        yield actor
+
+
+def expire_corpses(pool, now):
+    """Drop only the AOI incarnation. Encounter state still owns its death and reward."""
+    for actor in pool:
+        body = actor.body
+        if (body.died is not None and not body.resolving and not body.retired
+                and now >= body.died + body.point.corpse_time):
+            body.retired = True
 
 
 def refresh(world, now):
