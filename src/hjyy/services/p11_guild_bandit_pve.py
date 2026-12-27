@@ -38,7 +38,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, INSTANCE_ID, LIVE_VERSION, NPC
 from . import chapter, dungeon_flow
 from .visibility import Actor
-from . import bandit_boss as bandit, battle_math, day_play, dungeon, guild, mail
+from . import bandit_boss as bandit, battle_math, day_play, dungeon, guild, level_cap, mail
 from . import p11_dmj as dmj, world_boss as boss
 from .consumables import roll_reward
 from .monsters import Monster, MonsterPoint, Stationary, _attack
@@ -118,7 +118,20 @@ def enrich_guild(db, codec, gid, data, now):
     return data
 
 
-def _open(db, tw, cid, scene, week):
+def _trial_candidates(world, scene):
+    """Opening is guild-wide. The entry vote still checks the actual party and slots."""
+    row = world.tw.rows['guild_fuben_data'].get(scene)
+    if not row or row['level_limit'] > 129:
+        return set()
+    minimum = world.tw.get('scene_info', scene)['level_min']
+    if level_cap.realm_cap(world.tw, world.app.config) < minimum:
+        return set()
+    return {pid for pid, p in guild.online(world).items()
+            if not p.pending and p.travel and not p.combat.dead and not p.combat.in_battle
+            and scene not in p.session.missing_maps and dmj.owner(p, 'base')['level'] >= minimum}
+
+
+def _open(db, tw, cid, scene, week, candidates):
     row = tw.rows['guild_fuben_data'].get(scene)
     if not row or row['level_limit'] > 129:
         return 109281
@@ -134,6 +147,11 @@ def _open(db, tw, cid, scene, week):
     if db.execute('SELECT 1 FROM p11_pve_open WHERE gid=? AND week=? AND scene=?',
                   (gid, week, scene)).fetchone():
         return 109284
+    # Recheck membership in the fee transaction. imp_guild:31,540 displays
+    # text_msg[10408] (ERR_CREATE_SPACE_OF_TEAM_MEMBERS_LACK) on failure.
+    minimum = tw.get('scene_info', scene)['team_min_num']
+    if len(candidates.intersection(store.member_ids(db, gid))) < minimum:
+        return 10408
     fee = row['open_fee']
     if not db.execute('UPDATE guild_assets SET found=found-? WHERE gid=? AND found>=?',
                       (fee, gid, fee)).rowcount:
@@ -327,8 +345,15 @@ async def guild_request(manager, player, name, args):
         if type(scene) is not int:
             return
         async with guild.guild_lock(world):
-            code = await guild.transact(world, player, _open, world.tw, player.session.char.id, scene,
-                                        dmj.week_start(world.tw, now))
+            # Same lock order and caller check as guild.transact. Take the online
+            # snapshot only after both waits: a member may have left meanwhile.
+            async with player.lock:
+                if not guild.present(world, player) or player.pending:
+                    raise guild.GuildError(guild.NEED_REFRESH)
+                now = manager.clock()
+                code = await world.app.db.chat(store.atomic, _open, world.tw, player.session.char.id,
+                                               scene, dmj.week_start(world.tw, now),
+                                               _trial_candidates(world, scene))
             data = await guild.viewer_data(world, player.session.char.id)
             gid = data.get('__cc_gid__')
             if gid:

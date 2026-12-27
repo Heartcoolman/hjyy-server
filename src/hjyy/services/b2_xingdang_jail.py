@@ -639,10 +639,9 @@ def rescue(state, tw, now, action, args, *, owner, prisoners):
         minimum = tw.get('scene_info', row['scene'])['team_min_num']
         require(len(set(filter(None, team.get('members', ())))) >= minimum, 3)
         require(not info.get('in_jieyu') and not state['jail']['is_in_jail'], 10)
-        trade.debit(state, trade.TYPE_GOLD, row['real_money'], 22)
-        info.update(in_jieyu=True, is_guard=False)
-        book.update(rescue_pid=target, rescue_ts=now, rescue_phase=0)
-        return {}
+        # jieyu_consts.E_START_JIEYU_FUBEN_FAILED, jieyu_service:156 HINT_MSG.
+        # No battle drives STATE_FUBEN to STATE_BOSS_DEAD yet. Never take real_money.
+        raise Refused(29)
     if action == 'jieyu_apply_help':
         scene, space, attacker = args
         require(type(scene) is int and scene == row['scene'] and type(space) is bytes and space

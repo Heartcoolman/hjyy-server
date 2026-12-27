@@ -96,60 +96,68 @@ class Hunt(Play):
                                      'assassination_get_tasks_by_page', [1], 0, 1)
         self.assertNotIn(task_id, [row['task']['ID'].decode() for row in data['tasks']])
 
-    async def test_publish_charges_once_and_posts_to_the_board(self):
-        game = self.harness(character(silver=3000))
-        order = {'task_lv': 20, 'target_id': 'target-1', 'award': 2600, 'target_nickname': 'x'}
-        code, data = await self.hunt(game, assassination.E_PUBLISH_TASK,
-                                     'assassination_publish_task', order)
-        self.assertEqual(code, assassination.OK)
-        task_id = data['task_id'].decode()
-        self.assertEqual(game.state()['base']['silver'], 400)
-        game.relog()
-        orders = await game.chat(assassination.public_orders)
-        self.assertEqual(orders[task_id]['price'], 2600)
-        code, _ = await self.hunt(game, assassination.E_PUBLISH_TASK,
-                                  'assassination_publish_task', order)
-        self.assertNotEqual(code, assassination.OK)
-        self.assertEqual((game.state()['base']['silver'], len(await game.chat(assassination.public_orders))),
-                         (400, 1))
+    async def test_paid_publication_rejected_before_any_debit_or_checkpoint(self):
+        # A paid listing used to count as success despite having no settlement path.
+        game = self.harness(character(silver=TW.get('assassination_pvp', 1)['most_award']))
+        before = game.state()
+        for tier, row in TW.rows['assassination_pvp'].items():
+            order = dict(task_lv=assassination.PVP_OFFSET + tier, target_id='target-1',
+                         award=row['least_award'])
+            for _ in range(2):
+                self.assertEqual(await self.hunt(game, 5, 'assassination_publish_task', order), (3, {}))
+                game.relog()
+                self.assertEqual(game.state(), before)
+                self.assertEqual(game.player.actor.properties.revision, 0)
+                self.assertEqual(await game.chat(assassination.public_orders), {})
         code, _ = await self.hunt(game, assassination.E_ENTER_PVP,
                                   'assassination_enter_pvp', 'target-1')
         self.assertEqual(code, assassination.ERR_NO_TASK)
 
-    async def test_legacy_publish_count_recovered_from_paid_receipts(self):
+    async def test_disconnect_and_retry_do_not_reserve_silver(self):
         amount = TW.get('assassination_pvp', 1)['least_award']
-        game = self.harness(character(silver=2 * amount))
-        order = dict(task_lv=assassination.PVP_OFFSET + 1, target_id='target-1', award=amount)
-        name = 'assassination_publish_task'
-        await self.hunt(game, assassination.E_PUBLISH_TASK, name, order)
-        await game.server_event('legacy', lambda data: data['assassination'].pop('publish_week_count'))
-        game.relog()
-        code, _ = await self.hunt(game, assassination.E_PUBLISH_TASK, name, order)
-        self.assertEqual(code, assassination.OK)
-        self.assertEqual(game.state()['assassination']['publish_week_count'], 2)
-        self.assertEqual(game.state()['base']['silver'], 0)
-
-    async def test_failed_delivery_and_cold_restart_keep_one_paid_listing(self):
-        publisher = self.harness(character(silver=3000))
+        publisher = self.harness(character(silver=amount))
         publisher.session.conn = Mock()
-        order = dict(task_lv=20, target_id='target-1', award=2600)
+        order = dict(task_lv=20, target_id='target-1', award=amount)
+        before = publisher.state()
         with patch.object(publisher.session, 'reply', new=AsyncMock(side_effect=ConnectionError)):
             with self.assertRaises(ConnectionError):
                 await publisher.call('assassination_publish_task', order)
         publisher.session.conn.abort.assert_called_once()
         publisher.relog()
-        self.assertEqual(publisher.state()['base']['silver'], 400)
-        (paid,) = publisher.state()['assassination']['published']
+        self.assertEqual(await self.hunt(publisher, 5, 'assassination_publish_task', order), (3, {}))
+        self.assertEqual(publisher.state(), before)
+        self.assertEqual(await publisher.chat(assassination.public_orders), {})
+
+    async def test_legacy_listing_is_read_only_after_restart(self):
+        publisher = self.harness(character(silver=3000))
+        paid = 'a' * 24
+        row = TW.get('assassination_pvp', 1)
+        legacy = dict(task_lv=20, target='target-1', price=row['least_award'],
+                      ts=publisher.now, money_type=row['money_type'])
+        await publisher.server_event('legacy', lambda data: data['assassination'].update(
+            published={paid: legacy}))
+        publisher.relog()
+        before = publisher.state()
+        order = dict(task_lv=20, target_id=legacy['target'], award=legacy['price'])
+        self.assertEqual(await self.hunt(publisher, 5, 'assassination_publish_task', order), (3, {}))
+        self.assertEqual(publisher.state(), before)
+        code, data = await self.hunt(publisher, 4, 'assassination_get_tasks_by_page', [-2], 0, 1)
+        self.assertEqual((code, data['tasks'][0]['task']['ID']), (1, paid.encode()))
         with patch('tests.unit.test_p7b_xingdang_growth.ENTITY', b'p7b-hang-002'):
             second = Harness(publisher.path, character())
             self.addCleanup(second.db.__exit__)
-            code, data = await self.hunt(second, assassination.E_GET_TASKS,
-                                         'assassination_get_tasks_by_page', [20], 0, 1)
+            code, data = await self.hunt(second, 4, 'assassination_get_tasks_by_page', [20], 0, 1)
             self.assertEqual(code, assassination.OK)
             (visible,) = data['tasks']
             self.assertEqual(visible['task']['ID'], paid.encode())
-            self.assertEqual(visible['task']['award'], 2600)
+            self.assertEqual(visible['task']['award'], legacy['price'])
             self.assertEqual(second.state()['assassination']['published'], {})
+            before = second.state()
+            self.assertEqual(await self.hunt(second, 1, 'assassination_pickup_task', 20, paid, 0), (3, {}))
+            self.assertEqual(second.state(), before)
+        publisher.relog()
+        self.assertEqual(publisher.state()['assassination']['published'], {paid: legacy})
+        self.assertEqual(publisher.state()['base']['silver'], 3000)
         isolated = self.harness(character())
         self.assertEqual(await isolated.chat(assassination.public_orders), {})
 

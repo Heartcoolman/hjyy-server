@@ -10,7 +10,7 @@ from hjyy.protocol.prop_codec import decode_args, encode_args
 from hjyy.services import b1_bag_daily, b2_xingdang_jail as rules, equipment, item_routing, mounts, qinggong, trade
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
-from hjyy.sync import b2_xingdang_jail as fields, p7_xingdang, tw_permissions
+from hjyy.sync import b2_xingdang_jail as fields, p7_xingdang, teams, tw_permissions
 from hjyy.sync.live import CATALOG, LIVE_VERSION, defaults
 from hjyy.sync.schema import View
 from tests.unit import test_trade_auction_p6b as support
@@ -91,8 +91,15 @@ class Rules(unittest.TestCase):
         self.s['team'] = dict(team_id=new_id(), leader_id=owner,
                               members=[owner] + [new_id() for _ in range(minimum-1)])
         self.s['base']['gold'] = row['real_money']
-        act('jieyu_start_jieyu', [target])
-        self.assertEqual(self.s['base']['gold'], 0)
+        with self.assertRaises(rules.Refused) as err:
+            act('jieyu_start_jieyu', [target])
+        self.assertEqual(err.exception.code, 29)
+        self.assertEqual(self.s['base']['gold'], row['real_money'])
+        self.assertFalse(self.s['jieyu']['in_jieyu'])
+        self.assertNotIn('rescue_phase', self.s[fields.LOCAL])
+        # A pre-existing instance still requires an authoritative boss/key state.
+        self.s['jieyu'].update(in_jieyu=True, is_guard=False)
+        self.s[fields.LOCAL].update(rescue_phase=0, rescue_ts=self.now, rescue_pid=target)
         key = row['key_random'][0]
         with self.assertRaises(rules.Refused):
             act('jieyu_start_collect', [key])
@@ -185,6 +192,29 @@ class Transactions(unittest.IsolatedAsyncioTestCase):
         await imp.handle(player.session, name, decode_args(encode_args(args))[0])
         replies = [(k, v) for k, v in player.session.sent[offset:] if k != 'properties']
         return replies[-1] if replies else None
+
+    async def test_rescue_start_fails_with_intact_party_balances(self):
+        rescue = self.tw.get('jieyu_data', 1)
+        self.assertEqual(rescue['real_money'], 10000)
+        size = self.tw.get('scene_info', rescue['scene'])['team_min_num']
+        team = [await self.player(level=43, gold=rescue['real_money']) for _ in range(size)]
+        leader = team[0]
+        target = await self.player(level=43)
+        wire = self.world.app.codec.wire
+        ids = [wire(p.session.char.id) for p in team]
+        await self.edit(leader, lambda s: s.setdefault('team', teams.empty()).update(
+            team_id=wire(new_id()), leader_id=ids[0], members=ids))
+        await self.edit(target, lambda s: rules._sentence(
+            s, self.now, self.tw.get('jail_data', 1)['time'] * 60, 0))
+        before = [self.state(p) for p in (*team, target)]
+        for _ in range(2):
+            method, args = await self.call(leader, 'jieyu_start_jieyu', wire(target.session.char.id))
+            self.assertEqual((method, args), ('rpc_jieyu_event', [dict(event=2, errcode=29, data={})]))
+            self.assertEqual([self.state(p) for p in (*team, target)], before)
+        for p in team:
+            again = await support.TradeCase.relogin(self, p)
+            self.assertEqual(self.base(again)['gold'], rescue['real_money'])
+            self.assertFalse(self.state(again)['jieyu']['in_jieyu'])
 
     async def test_bail_exact_minute_and_restart(self):
         c = self.tw.get('jail_data', 1)

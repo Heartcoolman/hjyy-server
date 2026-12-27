@@ -13,10 +13,12 @@ Client evidence for the replies answered here
   E_ELITE_CHEF_FREE_COOK.
 - delivery_shop_main._on_search_back reads the recommendation data as a map.
 """
-from uuid import uuid4
+import time
 
 from hjyy.services import assassination, day_play, xingdang_growth as growth
 from hjyy.services import xingdang_specials as specials, xingshang_yabiao as trade
+from hjyy.services.movement import movement_delivery
+from hjyy.sync.schema import View
 from .registry import Method
 
 
@@ -138,12 +140,19 @@ async def assassination_publish_task(session, name, args):
     values = growth.parse(session, name, args, growth.mapping(16))
     if values is None:
         return
-    order, task_id = values[0], uuid4().hex[:24]
+    order = values[0]
     if type(order.get('target_id')) is bytes:
-        order['target_id'] = order['target_id'].hex()
-
-    await _hunt(session, name, assassination.E_PUBLISH_TASK,
-                lambda data, tw, now, bound: assassination.publish(data, tw, order, now, task_id))
+        order = dict(order, target_id=order['target_id'].hex())
+    # No checkpoint or operation receipt for a disabled purchase, even on retry.
+    async with day_play.owner(session, assassination.ROOT, name) as player:
+        if player is None:
+            return
+        data = {root: player.actor.properties.snapshot_root(root, View.STORE)
+                for root in ('base', assassination.ROOT)}
+        code, payload = assassination.publish(data, session.app.world.tw, order, int(time.time()))
+        async with movement_delivery(session):
+            await session.reply('assassination_do_event',
+                                dict(event=assassination.E_PUBLISH_TASK, errcode=code, data=payload))
 
 
 async def assassination_get_target_state(session, name, args):

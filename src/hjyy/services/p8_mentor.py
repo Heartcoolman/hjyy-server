@@ -30,14 +30,13 @@ mentor_master_level, mentor_level_reward, mentor_task_data.
 
 SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
 - Online-only relationship actions: personal relations, chuangong invites and
-  sessions, delete-confirm flags live in a per-world registry attached with
+  sessions live in a per-world registry attached with
   getattr/setattr(world, '_p8_mentor_state'), never in runtime.py. Persistent
   relationship state (my_students, my_master, requests, posters, effects,
   skills, tasks, chuangong counters) lives in the avatar mentor roots.
-- Locking: each handler takes the per-world mentor lock, settles due chuangong
-  sessions, then holds the involved online players' locks in ascending guid
-  order. Caller locks are always acquired after the registry lock; no other
-  module is called while holding a player lock, so no cycle can form.
+- Locking: registry first, then both players in ascending guid order. The two
+  checkpoints and receipts share one transaction. Keep both locks until both
+  online revisions and any corresponding registry changes are published.
 - Personal relation recruiting is transient by TW design (fields mask 2).
 - Chuangong rewards: one completed session grants mentor_task_data[1].taoli
   and shimen_exp once (the locked tables give the same values for every task
@@ -61,8 +60,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 import time
 from uuid import uuid4
 
+from hjyy.storage.lunjian import save_opponent
 from hjyy.sync import p8_social
 from hjyy.sync.schema import View
+from hjyy.sync.store import _dump
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/mentor_consts.py, TW 63.1.1.79)
@@ -74,7 +75,6 @@ POSTER_TYPE_RECRUIT = 2
 POSTER_EXPIRE_GAP = 86400
 MAX_REQUEST_LEN = 10
 REQUEST_EXPIRE_GAP = 3600
-DELETE_RELATION_COST = 1000
 MAX_POSTER_LEN = 200
 MAX_NICK_LEN = 40
 MAX_ATTENTION_NUM = 4
@@ -272,7 +272,6 @@ class _MentorState:
         self.personal_applies = {}   # master_raw -> {student_raw: ts}
         self.personal_recruits = {}  # student_raw -> {master_raw: ts}
         self.personal_pairs = {}     # master_raw -> student_raw
-        self.delete_flags = {}       # (target_raw, requester_raw) -> {'with_money': bool, 'ts': int}
         self.last_invite = {}        # (master_raw, student_raw) -> ts
         self.last_pull = {}          # (raw, event) -> ts
 
@@ -434,6 +433,56 @@ async def _save(world, player, op, mutate):
     await world.app.db.delivered(receipt)
 
 
+async def _save_pair(world, op, first, change_first, second, change_second, *, on_commit=None):
+    """Put any wallet edit on the primary. The peer changes mentor fields only."""
+    primary, peer = first.actor.properties, second.actor.properties
+    if primary.entity_id == peer.entity_id or not (first.lock.locked() and second.lock.locked()):
+        raise RuntimeError('Expected two locked mentor participants')
+    operation = f'p8_mentor:{op}:{uuid4().hex}'
+    revision = primary.revision
+    draft = peer.fork()
+    peer_receipt = None
+
+    def save_peer(db, entity, saved):
+        nonlocal peer_receipt
+        # A first-time apprentice may have never saved. Seed only revision zero
+        # inside this transaction. save_opponent checks avatar, version and revision.
+        if draft.revision == 0:
+            db.execute('INSERT OR IGNORE INTO sync_state VALUES (?,?,?,?)',
+                       (draft.entity_id, draft.version, 0, _dump(draft.snapshot(View.STORE))))
+        peer_receipt = save_opponent(db, draft, operation, change_second)
+
+    async def commit():
+        if not all(_live(world, p) and p.actor.properties.entity_id == p.session.char.id
+                   for p in (first, second)):
+            raise ValueError('Expired mentor participant')
+        try:
+            receipt = await world.change_locked(first, operation, change_first, extra_commit=save_peer)
+        finally:
+            # The runtime may re-raise cancellation after publishing the primary.
+            # The peer receipt alone is not proof: SQL can still roll back after save_peer.
+            if primary.revision == revision + 1 and peer_receipt is not None:
+                peer.publish(draft)
+                if on_commit is not None:
+                    on_commit()
+        await world.app.db.delivered(receipt)
+        if peer_receipt is not None:
+            await world.app.db.delivered(peer_receipt)
+
+    # A disconnected caller must not release either character lock while the
+    # worker is still committing, even if the caller is cancelled more than once.
+    pending = asyncio.create_task(commit())
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            cancelled = True
+    pending.result()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 @asynccontextmanager
 async def _held(world, *players):
     """Lock online players by ascending guid. Yields the list or None if stale."""
@@ -565,86 +614,99 @@ def _chuangong_reward(world):
     return int(row.get('taoli', 0)), int(row.get('shimen_exp', 0))
 
 
-async def _start_chuangong(world, state, master, student, master_state, student_state):
-    now = _now()
-    row = _chuangong_row(world)
-    duration = int(row.get('last_time', 0))
-    mwire = _wire(world, master.session.char.id)
-    swire = _wire(world, student.session.char.id)
-    for pstate, other in ((master_state, swire), (student_state, mwire)):
-        mentor = pstate['mentor']
-        mentor['chuangonging'] = True
-        mentor['chuangong_other_id'] = other
-        mentor['chuangong_time'] = now
-    key = (master.session.char.id, student.session.char.id)
-    state.chuangong[key] = {
-        'master': master.session.char.id, 'student': student.session.char.id,
-        'start': now, 'end': now + duration, 'duration': duration,
-    }
+def _forget_pair(state, master, student):
+    key = (master, student)
     state.chuangong_invite.pop(key, None)
     state.chuangong_confirm.pop(key, None)
-    data = {'change_space_flag': 0, 'master_id': mwire, 'student_id': swire,
+    state.chuangong.pop(key, None)
+
+
+async def _start_chuangong(world, state, master, student):
+    now = _now()
+    duration = int(_chuangong_row(world).get('last_time', 0))
+    key = (master.session.char.id, student.session.char.id)
+    mwire, swire = (_wire(world, pid) for pid in key)
+
+    def begin(doc, other):
+        p8_social.restore(doc)
+        _clear_chuangong_fields(doc, other)
+        doc['mentor'].update(chuangonging=True, chuangong_other_id=other, chuangong_time=now)
+        return b'p8_mentor:chuangong_begin'
+
+    def started():
+        state.chuangong[key] = {
+            'master': key[0], 'student': key[1],
+            'start': now, 'end': now + duration, 'duration': duration,
+        }
+        state.chuangong_invite.pop(key, None)
+        state.chuangong_confirm.pop(key, None)
+
+    await _save_pair(world, 'chuangong_begin', master, lambda doc: begin(doc, swire),
+                     student, lambda doc: begin(doc, mwire), on_commit=started)
+    return {'change_space_flag': 0, 'master_id': mwire, 'student_id': swire,
             'master_nick': _nick(master), 'student_nick': _nick(student),
             'other_id': swire, 'last_time': duration, 'start_time': now,
             'end_time': now + duration}
-    await master.session.reply('mentor_chuangong_begin_notify', dict(data))
-    await student.session.reply('mentor_chuangong_begin_notify', dict(data))
-    return data
 
 
 async def _end_chuangong(world, state, key, finished):
-    session = state.chuangong.pop(key, None)
+    session = state.chuangong.get(key)
     if session is None:
-        return
+        return False
     m_raw, s_raw = key
     master = _online(world, m_raw)
     student = _online(world, s_raw)
-    players = [p for p in (master, student) if p is not None]
-    if not players:
-        return
-    async with _held(world, *players) as held:
+    # Never settle just the remaining player. A pending session can be retried
+    # once both characters are available or after a failed database commit.
+    if master is None or student is None:
+        return False
+    async with _held(world, master, student) as held:
         if held is None:
-            return
+            return False
         now = _now()
         mwire = _wire(world, m_raw)
         swire = _wire(world, s_raw)
         taoli, exp = _chuangong_reward(world) if finished else (0, 0)
         level_up = None
-        for player in held:
-            raw = player.session.char.id
-            other = swire if raw == m_raw else mwire
 
-            def mutate(doc, raw=raw, other=other, player=player):
-                p8_social.restore(doc)
-                _clear_chuangong_fields(doc, other)
-                if finished and raw == m_raw:
-                    mentor = doc['mentor']
-                    mentor['taolizhi'] += taoli
-                    mentor['today_add_taolizhi'] += taoli
-                    mentor['mentor_point'] += exp
-                    mentor['today_add_point'] += exp
-                    mentor['chuangong_info'][swire] = mentor['chuangong_info'].get(swire, 0) + 1
-                    mentor['chuangong_time'] = now
-                    old = mentor['mentor_level']
-                    new = _mentor_level_for(world, mentor['mentor_point'])
-                    mentor['mentor_level'] = new
-                    if new > old:
-                        nonlocal level_up
-                        level_up = new
-                return b'p8_mentor:chuangong_end'
+        def mutate_master(doc):
+            nonlocal level_up
+            p8_social.restore(doc)
+            _clear_chuangong_fields(doc, swire)
+            if finished:
+                mentor = doc['mentor']
+                mentor['taolizhi'] += taoli
+                mentor['today_add_taolizhi'] += taoli
+                mentor['mentor_point'] += exp
+                mentor['today_add_point'] += exp
+                mentor['chuangong_info'][swire] = mentor['chuangong_info'].get(swire, 0) + 1
+                mentor['chuangong_time'] = now
+                old = mentor['mentor_level']
+                new = _mentor_level_for(world, mentor['mentor_point'])
+                mentor['mentor_level'] = new
+                if new > old:
+                    level_up = new
+            return b'p8_mentor:chuangong_end'
 
-            await _save(world, player, 'chuangong_end', mutate)
+        def mutate_student(doc):
+            p8_social.restore(doc)
+            _clear_chuangong_fields(doc, mwire)
+            return b'p8_mentor:chuangong_end'
+
+        await _save_pair(world, 'chuangong_end', master, mutate_master, student, mutate_student,
+                         on_commit=lambda: state.chuangong.pop(key))
         await _flush(world, held)
         data = {'master_id': mwire, 'student_id': swire,
                 'reason': 'finish' if finished else 'stop',
                 'taoli': taoli, 'shimen_exp': exp, 'duration': session['duration']}
         for player in held:
             await player.session.reply('mentor_chuangong_end_notify', dict(data))
-        if finished and master is not None and master in held:
+        if finished:
             await _event(master, E_ADD_TAOLIZHI, 0, {'num': taoli})
             await _event(master, E_ADD_MENTOR_POINT, 0, {'delta': exp})
             if level_up is not None:
                 await _event(master, E_MENTOR_LEVEL_UP, 0, {'level': level_up})
+        return True
 
 
 async def _settle_locked(world, state):
@@ -923,8 +985,7 @@ async def _op_student_tackle_recruitment(world, session, args):
                 mentor['delete_request'].pop(mwire, None)
                 return b'p8_mentor:accept_recruitment_student'
 
-            await _save(world, master, 'accept_recruitment', mutate_master)
-            await _save(world, caller, 'accept_recruitment', mutate_student)
+            await _save_pair(world, 'accept_recruitment', master, mutate_master, caller, mutate_student)
             await _flush(world, held)
             data = {'relation_cmd': ADD_RELATION_CMD, 'master_id': mwire,
                     'student_id': cwire, 'master_nick': _nick(master),
@@ -1018,8 +1079,7 @@ async def _op_master_tackle_application(world, session, args):
                 mentor['delete_request'].pop(mwire, None)
                 return b'p8_mentor:accept_application_student'
 
-            await _save(world, caller, 'accept_application', mutate_master)
-            await _save(world, student, 'accept_application', mutate_student)
+            await _save_pair(world, 'accept_application', caller, mutate_master, student, mutate_student)
             await _flush(world, held)
             data = {'relation_cmd': ADD_RELATION_CMD, 'master_id': mwire,
                     'student_id': swire, 'master_nick': _nick(caller),
@@ -1163,10 +1223,12 @@ async def _op_master_tackle_personal_application(world, session, args):
                 mentor['apply_request'].pop(cwire, None)
                 return b'p8_mentor:accept_personal_apply_student'
 
-            await _save(world, caller, 'accept_personal_apply', mutate_master)
-            await _save(world, student, 'accept_personal_apply', mutate_student)
-            pending.pop(s_raw, None)
-            state.personal_pairs[c_raw] = s_raw
+            def accepted():
+                pending.pop(s_raw, None)
+                state.personal_pairs[c_raw] = s_raw
+
+            await _save_pair(world, 'accept_personal_apply', caller, mutate_master,
+                             student, mutate_student, on_commit=accepted)
             await _flush(world, held)
             data = {'relation_cmd': ADD_PERSONAL_RELATION_CMD,
                     'master_id': cwire, 'student_id': swire,
@@ -1310,10 +1372,12 @@ async def _op_student_tackle_personal_recruitment(world, session, args):
                 mentor['recruit_request'].pop(mwire, None)
                 return b'p8_mentor:accept_personal_recruit_student'
 
-            await _save(world, master, 'accept_personal_recruit', mutate_master)
-            await _save(world, caller, 'accept_personal_recruit', mutate_student)
-            pending.pop(m_raw, None)
-            state.personal_pairs[m_raw] = c_raw
+            def accepted():
+                pending.pop(m_raw, None)
+                state.personal_pairs[m_raw] = c_raw
+
+            await _save_pair(world, 'accept_personal_recruit', master, mutate_master,
+                             caller, mutate_student, on_commit=accepted)
             await _flush(world, held)
             data = {'relation_cmd': ADD_PERSONAL_RELATION_CMD,
                     'master_id': mwire, 'student_id': cwire,
@@ -1564,11 +1628,8 @@ async def _op_mentor_begin_out_of_mentor(world, session, args):
                 mentor['delete_request'].pop(cwire, None)
                 return b'p8_mentor:graduate_student'
 
-            await _save(world, caller, 'graduate', mutate_master)
-            await _save(world, student, 'graduate', mutate_student)
-            state.chuangong.pop((c_raw, chosen), None)
-            state.delete_flags.pop((chosen, c_raw), None)
-            state.delete_flags.pop((c_raw, chosen), None)
+            await _save_pair(world, 'graduate', caller, mutate_master, student, mutate_student,
+                             on_commit=lambda: _forget_pair(state, c_raw, chosen))
             await _flush(world, held)
             data = {'master_id': cwire, 'student_id': swire,
                     'master_nick': _nick(caller), 'student_nick': _nick(student),
@@ -1631,7 +1692,7 @@ async def _op_mentor_request_delete_relation(world, session, args):
             if cwire in troot.get('delete_request', {}):
                 await _respond(session, ev, ERR_TOO_MUCH_REQUEST, {})
                 return
-            cost = int(basic.get('break_up_silver', DELETE_RELATION_COST)) if with_money else 0
+            cost = int(basic['break_up_silver']) if with_money else 0
             silver = int(_base(caller).get('silver', 0))
             if with_money and silver < cost:
                 await _respond(session, ev, ERR_NOT_ENOUGH_MONEY, {})
@@ -1649,11 +1710,7 @@ async def _op_mentor_request_delete_relation(world, session, args):
                 doc['mentor']['delete_request'][cwire] = 1 if with_money else 0
                 return b'p8_mentor:delete_request_target'
 
-            if with_money:
-                await _save(world, caller, 'delete_request', mutate_caller)
-            await _save(world, target, 'delete_request_target', mutate_target)
-            state.delete_flags[(target_raw, c_raw)] = {
-                'with_money': with_money, 'cost': cost, 'ts': now}
+            await _save_pair(world, 'delete_request', caller, mutate_caller, target, mutate_target)
             await _flush(world, held)
             master_id, student_id = (cwire, twire) if caller_is_master else (twire, cwire)
             data = {'master_id': master_id, 'student_id': student_id,
@@ -1714,11 +1771,6 @@ async def _op_mentor_confirm_delete_relation_request(world, session, args):
             if mroot.get('my_students', {}).get(swire) != 0 or sroot.get('my_master') != mwire:
                 await _respond(session, ev, ERR_NOT_IN_RELATION, {})
                 return
-            # Delete flags and the master/student partner's request entries.
-            state.delete_flags.pop((c_raw, requester_raw), None)
-            state.delete_flags.pop((requester_raw, c_raw), None)
-            state.chuangong_invite.pop((master_raw, student_raw), None)
-            state.chuangong_confirm.pop((master_raw, student_raw), None)
 
             def mutate_master(doc):
                 p8_social.restore(doc)
@@ -1756,9 +1808,8 @@ async def _op_mentor_confirm_delete_relation_request(world, session, args):
                     mentor['chuangong_other_id'] = b''
                 return b'p8_mentor:delete_relation_student'
 
-            await _save(world, master, 'delete_relation', mutate_master)
-            await _save(world, student, 'delete_relation', mutate_student)
-            state.chuangong.pop((master_raw, student_raw), None)
+            await _save_pair(world, 'delete_relation', master, mutate_master, student, mutate_student,
+                             on_commit=lambda: _forget_pair(state, master_raw, student_raw))
             await _flush(world, held)
             data = {'relation_cmd': DELETE_RELATION_CMD, 'master_id': mwire,
                     'student_id': swire, 'master_nick': _nick(master),
@@ -1791,11 +1842,13 @@ async def _op_mentor_abort_delete_relation_request(world, session, args):
             c_raw = caller.session.char.id
             cwire = _wire(world, c_raw)
             troot = _root(target)
-            info = state.delete_flags.get((target_raw, c_raw))
-            if info is None or cwire not in troot.get('delete_request', {}):
+            # The durable request records the paid flag in the debit transaction.
+            # Only this build's 0/1 receipts can be cancelled, including after restart.
+            paid = troot.get('delete_request', {}).get(cwire)
+            if paid not in (0, 1):
                 await _respond(session, ev, ERR_NO_SUCH_REQUEST, {})
                 return
-            cost = int(info.get('cost', 0)) if info.get('with_money') else 0
+            cost = int(_basic(world)['break_up_silver']) if paid else 0
 
             def mutate_target(doc):
                 p8_social.restore(doc)
@@ -1809,10 +1862,7 @@ async def _op_mentor_abort_delete_relation_request(world, session, args):
                     base['silver'] = int(base.get('silver', 0)) + cost
                 return b'p8_mentor:abort_delete_request'
 
-            await _save(world, target, 'abort_delete_request_target', mutate_target)
-            if cost:
-                await _save(world, caller, 'abort_delete_request', mutate_caller)
-            state.delete_flags.pop((target_raw, c_raw), None)
+            await _save_pair(world, 'abort_delete_request', caller, mutate_caller, target, mutate_target)
             await _flush(world, held)
             data = {'pid': cwire, 'target_id': _wire(world, target_raw)}
             await _respond(session, ev, 0, data)
@@ -2029,38 +2079,23 @@ async def _op_mentor_confirm_chuangong(world, session, args):
                 await _event(master, ev, ERR_STUDENT_DONT_AGREE, data)
                 return
             confirmed = state.chuangong_confirm.setdefault(key, set())
-            confirmed.add(c_raw)
+            if m_raw not in confirmed:
+                confirmed.add(c_raw)
+                await _respond(session, ev, 0, data)
+                await _event(master, ev, 0, {**data, 'confirmed': 1, 'waiting_master': 1})
+                return
+            if croot.get('chuangonging') or mroot.get('chuangonging'):
+                await _respond(session, ev, ERR_ALREADY_IN, {})
+                return
+            begin = await _start_chuangong(world, state, master, caller)
+            await _flush(world, held)
             await _respond(session, ev, 0, data)
-            await _event(master, ev, 0, {**data, 'confirmed': 1,
-                                        'waiting_master': 1})
-            if m_raw in confirmed:
-                master_state = {'mentor': mroot}
-                student_state = {'mentor': croot}
-
-                def mutate_master(doc):
-                    p8_social.restore(doc)
-                    _clear_chuangong_fields(doc, cwire)
-                    doc['mentor']['chuangonging'] = True
-                    doc['mentor']['chuangong_other_id'] = cwire
-                    doc['mentor']['chuangong_time'] = _now()
-                    return b'p8_mentor:chuangong_begin'
-
-                def mutate_student(doc):
-                    p8_social.restore(doc)
-                    _clear_chuangong_fields(doc, mwire)
-                    doc['mentor']['chuangonging'] = True
-                    doc['mentor']['chuangong_other_id'] = mwire
-                    doc['mentor']['chuangong_time'] = _now()
-                    return b'p8_mentor:chuangong_begin_student'
-
-                await _save(world, master, 'chuangong_begin', mutate_master)
-                await _save(world, caller, 'chuangong_begin', mutate_student)
-                await _flush(world, held)
-                await _start_chuangong(world, state, master, caller, master_state, student_state)
-                await _respond(session, E_APPLY_CHUANGONG_CONFIRM_FROM_MASTER, 0, {
-                    **data, 'state': 1})
-                await _event(master, E_APPLY_CHUANGONG_CONFIRM_FROM_MASTER, 0, {
-                    **data, 'state': 1})
+            await master.session.reply('mentor_chuangong_begin_notify', dict(begin))
+            await caller.session.reply('mentor_chuangong_begin_notify', dict(begin))
+            await _respond(session, E_APPLY_CHUANGONG_CONFIRM_FROM_MASTER, 0, {
+                **data, 'state': 1})
+            await _event(master, E_APPLY_CHUANGONG_CONFIRM_FROM_MASTER, 0, {
+                **data, 'state': 1})
 
 
 async def _op_mentor_confirm_chuangong_by_master(world, session, args):
@@ -2108,33 +2143,17 @@ async def _op_mentor_confirm_chuangong_by_master(world, session, args):
                 await _event(student, E_APPLY_CHUANGONG_NOTIFY, ERR_MASTER_DONT_AGREE, data)
                 return
             confirmed = state.chuangong_confirm.setdefault(key, set())
-            confirmed.add(c_raw)
             if s_raw not in confirmed:
+                confirmed.add(c_raw)
                 await _respond(session, ev, 0, {**data, 'waiting_student': 1})
                 return
-            master_state = {'mentor': croot}
-            student_state = {'mentor': sroot}
-
-            def mutate_master(doc):
-                p8_social.restore(doc)
-                _clear_chuangong_fields(doc, swire)
-                doc['mentor']['chuangonging'] = True
-                doc['mentor']['chuangong_other_id'] = swire
-                doc['mentor']['chuangong_time'] = _now()
-                return b'p8_mentor:chuangong_begin'
-
-            def mutate_student(doc):
-                p8_social.restore(doc)
-                _clear_chuangong_fields(doc, cwire)
-                doc['mentor']['chuangonging'] = True
-                doc['mentor']['chuangong_other_id'] = cwire
-                doc['mentor']['chuangong_time'] = _now()
-                return b'p8_mentor:chuangong_begin_student'
-
-            await _save(world, caller, 'chuangong_begin', mutate_master)
-            await _save(world, student, 'chuangong_begin', mutate_student)
+            if croot.get('chuangonging') or sroot.get('chuangonging'):
+                await _respond(session, ev, ERR_ALREADY_IN, {})
+                return
+            begin = await _start_chuangong(world, state, caller, student)
             await _flush(world, held)
-            await _start_chuangong(world, state, caller, student, master_state, student_state)
+            await caller.session.reply('mentor_chuangong_begin_notify', dict(begin))
+            await student.session.reply('mentor_chuangong_begin_notify', dict(begin))
             await _respond(session, ev, 0, {**data, 'state': 1})
             await _event(student, ev, 0, {**data, 'state': 1})
 
@@ -2156,7 +2175,9 @@ async def _op_mentor_stop_chuangong(world, session, args):
         if key is None:
             await _respond(session, ev, ERR_NOT_IN_RELATION, {})
             return
-        await _end_chuangong(world, state, key, False)
+        if not await _end_chuangong(world, state, key, False):
+            await _respond(session, ev, ERR_NOT_ONLINE, {})
+            return
         await _respond(session, ev, 0, {'reason': 'stop', 'state': 0})
 
 
