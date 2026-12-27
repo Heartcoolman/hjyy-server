@@ -402,8 +402,11 @@ class Roles(Loopback):
         scroll = next(k for k, v in item_entries(self.snapshot(seller)['normal_stuffs_data']) if v['No'] == 343052)
         self.assertEqual((await self.rpc(chef, 'rpc_use_stuff', scroll, back='rpc_stuff_operation_back'))[:2], [1, 0])
         await self.rpc(chef, 'interact_com_learn_skill', 1, 2, 1, back='interact_com_learn_skill_back')
-        reply = await self.rpc(chef, 'rpc_formula_synthetic', 3, 2032, '-1', back='rpc_stuff_operation_back')
-        self.assertEqual(reply[:2], [13, 0])
+        # com_formula[2032] succeeds 90% of the time. Exercise the successful
+        # wire result here; test_wave3d1_tables also verifies a failed roll.
+        with patch.object(life.day_play.RANDOM, 'random', return_value=0.0):
+            reply = await self.rpc(chef, 'rpc_formula_synthetic', 3, 2032, '-1', back='rpc_stuff_operation_back')
+        self.assertEqual(reply, [13, 0, {'No': 315001, 'formula_id': 2032}])
         self.assertEqual(self.item_count(seller, 315001), 1)
         await self.arrive(chef, seller, 5)
         world_nos = {a.template for a in self.world.candidates(5, viewer=seller).values()}
