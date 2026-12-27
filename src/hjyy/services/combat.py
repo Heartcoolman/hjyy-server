@@ -126,6 +126,10 @@ def visible(world, player, eid, *, selection=False):
                 if getattr(actor, 'instance_wide', False) and world.tw.get('npcs', actor.template).get('forbid_to_click'):
                     return
                 return actor
+            if actor.entity.kind == 'BattleNpc':
+                from . import assassination
+                if assassination.is_target(world, player, actor):
+                    return actor
             if actor.entity.kind == 'Monster' and actor.body.died is None:
                 if getattr(actor, 'instance_wide', False) and actor.body.point.template.get('is_able_choosed') == 0:
                     return
@@ -175,6 +179,11 @@ def _teammates(world, player, actor):
 def valid_party(player, actor, row):
     if actor is None:
         return False
+    world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
+    if world is not None:
+        from . import assassination
+        if assassination.permitted(world, player, actor, row):
+            return True
     from . import p11_battlefield, p11_spar
     decision = p11_battlefield.valid_party(player, actor, row)
     if decision is not None:
@@ -851,10 +860,11 @@ class Combat:
                     if (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
                             and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))
                             and not (3 in row.get('target_party', ()) and _teammates(world, player, locked))):
-                        from . import lunjian_battle, p11_spar, p11_treasure_guild_war as wars
+                        from . import assassination, lunjian_battle, p11_spar, p11_treasure_guild_war as wars
                         victim = world.players.get(locked.guid)
                         if (not lunjian_battle.battle_for(world, player)
                                 and not p11_spar.battle_for(world, player)
+                                and not assassination.can_damage(world, player, victim)
                                 and not (wars.war_pair(world, player, victim)
                                          and await wars.opposed(world, player, victim))):
                             return 'cast_target_party'
@@ -1039,7 +1049,7 @@ class Combat:
         await finish(world, player, receipt)
 
     async def tick(self, player):
-        from . import battle_fields, battle_rewards, story_monsters
+        from . import assassination, battle_fields, battle_rewards, story_monsters
         from .battle_hits import monster_strike, tick_buff_hits
         world, now = player.session.app.world, time.time()
         actor, scene = player.actor, player.actor.body.spaceno
@@ -1052,7 +1062,7 @@ class Combat:
         if self.fields:
             await battle_fields.tick(world, player, now)
         await tick_buff_hits(world, player, now)
-        battle = False
+        battle = assassination.fighting(world, player)
         dungeons = monster_manager(world, player)
         inst = dungeons.instance_for_player(player) if dungeons is not None else None
         pool = (dungeons.private_monster_pool(inst) if inst is not None

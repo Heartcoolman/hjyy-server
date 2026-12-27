@@ -68,9 +68,12 @@ def requirements(tw, number, level):
     if (not positive(number) or row.get('no') != number or not positive(level)
             or 'need_collection_stuff_no_cumulative' in row):
         raise TableError('tasks', number, reason='unsupported_materials')
+    from . import cycled_tasks
     result = {}
     for key in _MATERIALS:
-        values = _list(row, key.removesuffix('_num'), level)
+        values = (cycled_tasks.supply_materials(tw, row, level)
+                  if key == 'normal_stuffs_num' and cycled_tasks.is_school_supply(tw, row)
+                  else _list(row, key.removesuffix('_num'), level))
         if values:
             for no in values:
                 _catalog(tw, no).load(tw).limits(no)

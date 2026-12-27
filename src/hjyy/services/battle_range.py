@@ -9,6 +9,8 @@ def collision_radius(tw, actor):
     # common/misc.py:2568,3062. Ordinary scene monsters have no stage override.
     if actor.entity.kind == 'Monster':
         model = tw.get('monsters_show', actor.template)['model_id']
+    elif actor.entity.kind == 'BattleNpc':
+        model = tw.get('npcs_show', actor.template)['model_id']
     else:
         school = tw.get('school_show', actor.body.school)
         try:

@@ -61,6 +61,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'today_max_server_exp': Rule(int, PRIVATE | KEEP),
         'yingfu_exp': Rule(int, PRIVATE | KEEP),
         'dead_client_info': battle.DEAD_INFO,
+        '_combat_timers': Rule(bytes, SERVER | KEEP),
         'max_xiuwei': Rule(int, PRIVATE | KEEP),
         'old_school': Rule(int, PRIVATE | KEEP),
         'rebirth_level': Rule(int, PRIVATE | KEEP),

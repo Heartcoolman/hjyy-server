@@ -1,12 +1,8 @@
 """TW 63.1.1.79, server-only draft. Disposable real TCP peers and SQLite."""
-from collections import ChainMap
 import time
-from unittest.mock import patch
 
-from hjyy.config import ROOT
-from hjyy.services import assassination as hunt, b2_xingdang_jail as jobs, battle_hits, battle_range, chapter
-from hjyy.services import combat, equipment, p11_spar, p11_treasure_guild_war as wars, xingshang_yabiao as escort
-from hjyy.services.tw_data import TwData
+from hjyy.services import assassination as hunt, b2_xingdang_jail as jobs
+from hjyy.services import equipment, p11_spar, xingshang_yabiao as escort
 from tests.integration import test_wave3b_pvp, test_wave3d1_roles
 from tests.integration.lv129_support import Loopback
 
@@ -14,79 +10,6 @@ from tests.integration.lv129_support import Loopback
 class Encounters(Loopback):
     swing = test_wave3b_pvp.Battles.swing
     team = test_wave3d1_roles.Roles.team
-
-    async def asyncSetUp(self):
-        await super().asyncSetUp()
-        self.connect_services()
-
-    def connect_services(self):
-        # Temporary adapters for the shared modules owned by the integrator.
-        # Only route authorised targets. No patch supplies a hit or a verdict.
-        world = self.world
-        if hasattr(world, 'bounties'):
-            return
-        jobs.install(world)
-        from hjyy.services import p11_guild_bandit_pve as pve
-        limit, record = pve.limit_health, pve.record_hit
-        self.enterContext(patch.object(pve, 'limit_health',
-            lambda w, p, a, hp: jobs.limit_health(w, p, a, limit(w, p, a, hp))))
-        async def record_hit(w, p, a, damage):
-            await record(w, p, a, damage)
-            jobs.record_hit(w, p, a)
-        self.enterContext(patch.object(pve, 'record_hit', record_hit))
-        original_commit = combat.Combat.commit
-        async def commit(state, w, p, **params):
-            if not params.get('edit') and params.get('battle') is False and hunt.fighting(w, p):
-                params['battle'] = True
-            return await original_commit(state, w, p, **params)
-        self.enterContext(patch.object(combat.Combat, 'commit', commit))
-        original = world.candidates
-        def candidates(scene=None, *, viewer=None, simulator=None):
-            if scene == world.tw.get('jieyu_data', 1)['scene']:
-                return jobs.rescue_candidates(world, viewer, scene)
-            actors = original(scene, viewer=viewer, simulator=simulator)
-            if viewer is not None:
-                actors.update(hunt.candidates(world, viewer, scene))
-                actors.update(jobs.bowl_candidates(world, viewer, scene))
-            return actors
-        self.enterContext(patch.object(world, 'candidates', candidates))
-
-        view = chapter._story_view
-        self.enterContext(patch.object(chapter, '_story_view', lambda s, t: view(jobs.story_view(s, t), t)))
-        visible, allowed, radius = combat.visible, combat.valid_party, battle_range.collision_radius
-        def lookup(w, p, eid, **kw):
-            actor = visible(w, p, eid, **kw)
-            if not actor:
-                npc = visible(w, p, eid, selection=True)
-                if npc and hunt.is_target(w, p, npc):
-                    return npc
-            return actor
-        def legal(p, actor, row):
-            return allowed(p, actor, row) or actor is not None and hunt.permitted(world, p, actor, row)
-        def collision(tw, actor):
-            if actor.entity.kind == 'BattleNpc':
-                model = tw.get('npcs_show', actor.template)['model_id']
-                return tw.get('model', model)['cap_box'][0]
-            return radius(tw, actor)
-        self.enterContext(patch.object(battle_range, 'collision_radius', collision))
-        ns = self.routes.by_name['combat_hit'].handler.__globals__
-        self.enterContext(patch.dict(ns, visible=lookup, valid_party=legal))
-        for module in (battle_hits, combat):
-            self.enterContext(patch.object(module, 'visible', lookup))
-            self.enterContext(patch.object(module, 'valid_party', legal))
-        pair, opposed = wars.war_pair, wars.opposed
-        async def eligible(w, p, other, **kw):
-            return hunt.can_damage(w, p, other) or await opposed(w, p, other, **kw)
-        self.enterContext(patch.object(wars, 'war_pair', lambda w, p, o: hunt.can_damage(w, p, o) or pair(w, p, o)))
-        self.enterContext(patch.object(wars, 'opposed', eligible))
-        def route(original):
-            async def dispatch(w, p, actors, cast, point, now):
-                if actors and hunt.permitted(w, p, actors[0], cast.row) and point.get('damage_pct'):
-                    return await hunt.resolve_hit(w, p, actors, cast, point, now)
-                return await original(w, p, actors, cast, point, now)
-            return dispatch
-        for name in ('_guild_hits', '_functional_hit'):
-            self.enterContext(patch.object(battle_hits, name, route(getattr(battle_hits, name))))
 
     async def bounty(self, peer, name, *args, ok=1):
         result, = await self.rpc(peer, 'assassination_' + name, *args, back='assassination_do_event')
@@ -268,10 +191,6 @@ class Encounters(Loopback):
         self.assertEqual(self.item_count(role, 506013), 2)
 
     async def jail_setup(self):
-        if 'spaces.s4900.event' not in self.tw.rows:
-            root = ROOT / 'runtime/HJYY-Dev/tw-typed-wave3d2-jail'
-            extra = TwData.load(root=root)
-            self.world.tw = self.tw = TwData(ChainMap(extra.rows, self.tw.rows))
         self.cfg = self.tw.get('jieyu_data', 1)
         self.roles = [await self.new_peer(i, level=129) for i in range(3)]
         self.peers, self.players = zip(*self.roles)
@@ -299,6 +218,7 @@ class Encounters(Loopback):
         self.assertTrue(all(p.space_id == self.run_state.space for p in self.players))
 
     async def rescue_rpc(self, name, *args, ok=0):
+        self.leader.take('rpc_jieyu_event')
         event, = await self.rpc(self.leader, 'jieyu_' + name, *args, back='rpc_jieyu_event')
         self.assertEqual(event['errcode'], ok, event)
         return event['data']

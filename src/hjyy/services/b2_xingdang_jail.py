@@ -910,7 +910,7 @@ class Rescue:
     waves: list
     key: object
     phase: int = 0
-    announced: int = -1
+    announced: int = 0
     carrier: object = None
     collecting: object = None
     ready: float = 0
@@ -1053,7 +1053,7 @@ def rescue_candidates(world, viewer, scene):
 
 def limit_health(world, player, actor, hp):
     """Preserve jieyu_consts.STATE_BOSS_LOW_HP even for a large first strike."""
-    run = getattr(world, 'rescue_runs', {}).get(player.space_id)
+    run = getattr(world, 'rescue_runs', {}).get(getattr(player, 'space_id', None))
     if run and run.phase == 0 and len(run.waves) == 1 and run.waves[0].get(actor.guid) is actor:
         return max(hp, ceil(actor.body.attrs['HP_MAX'] * world.tw.get('jieyu_data', 1)['pvp_start_blood_rate']))
     return hp
@@ -1061,7 +1061,7 @@ def limit_health(world, player, actor, hp):
 
 def record_hit(world, player, actor):
     """After battle_hits._strike published HP/death. Never accept a client kill count."""
-    run = getattr(world, 'rescue_runs', {}).get(player.space_id)
+    run = getattr(world, 'rescue_runs', {}).get(getattr(player, 'space_id', None))
     if (not run or not run.waves or run.waves[0].get(actor.guid) is not actor
             or not any(p is player for p in run.members)):
         return

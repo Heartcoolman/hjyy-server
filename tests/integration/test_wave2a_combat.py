@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import chapter, chapter_rules as rules, cycled_tasks as cycles, day_play
-from hjyy.services import p9_guanshan as gs, story_monsters, task_materials, tasks
+from hjyy.services import p9_guanshan as gs, task_materials, tasks
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.services.tw_contracts import sync_event
 from hjyy.sync.schema import View
@@ -167,25 +167,6 @@ class CombatWire(Loopback):
         # formula_player node 464 scales the skill component before flat additions.
         self.assertAlmostEqual(hits[1] / hits[0], 2., delta=.05)
 
-    def tutorial_bridge(self):
-        # Before the parent merges story_monsters, supply just its type-5 hook.
-        # All spawn, range, kill-credit and task completion paths are production.
-        original = story_monsters._eligible
-
-        def eligible(tw, actor, number, row, tid):
-            return original(tw, actor, number, row, tid) or (
-                row.get('task_type') == 5 and gs.tutorial_eligible(tw, actor, row))
-
-        self.enterContext(patch.object(story_monsters, '_eligible', eligible))
-        original_list = task_materials._list
-
-        def materials(row, name, level=None):
-            if name == 'normal_stuffs' and cycles.is_school_supply(self.tw, row):
-                return cycles.supply_materials(self.tw, row, level)
-            return original_list(row, name, level)
-
-        self.enterContext(patch.object(task_materials, '_list', materials))
-
     def earn_supplies(self, state):
         # Accelerated days. Fixture only the first four rings, the requested
         # materials and the ordinary coin balance. No army item or contract grant.
@@ -318,7 +299,6 @@ class CombatWire(Loopback):
         return sub, formal
 
     async def test_guanshan_two_schools_damage_tutorial_and_formal_return(self):
-        self.tutorial_bridge()
         physical = await self.school_roundtrip(0, 1)
         magical = await self.school_roundtrip(1, 3)
         # Lv89 native 1/3 have different attacks. The formal school rows

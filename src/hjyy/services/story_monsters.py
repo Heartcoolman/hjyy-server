@@ -81,7 +81,8 @@ def _eligible(tw, actor, number, row, tid):
     if pu is not None and pu != scene:
         return False
     if row.get('task_type') == 5:
-        return p8_renwuzhi.active_task(tw, actor, number)
+        from . import p9_guanshan
+        return p8_renwuzhi.active_task(tw, actor, number) or p9_guanshan.tutorial_eligible(tw, actor, row)
     if row.get('task_type') == 2:
         # Includes intermediate role steps omitted from chapter_task_order.
         return late.active_extra(tw, actor.properties, row, tid)

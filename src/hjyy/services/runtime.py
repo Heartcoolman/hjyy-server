@@ -49,7 +49,7 @@ from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
+from . import assassination, b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
 from . import b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
@@ -349,6 +349,8 @@ class World:
         self.tables = None
         self._wardrobe = None
         self.reload_tables()
+        if app.config.catalog_items:
+            b2_xingdang_jail.install(self)
 
     async def start_activities(self):
         """Schedules belong to the local realm, independent of individual sessions."""
@@ -364,6 +366,9 @@ class World:
                                                 immediate=True), name='festival-refresh')
             group.create_task(self.app.periodic('wars', interval, lambda: wars.tick(self, time.time()),
                                                 immediate=True), name='guild-war-tick')
+            group.create_task(self.app.periodic('bounty-jail', interval,
+                                                lambda: b2_xingdang_jail.tick(self, time.time()),
+                                                immediate=True), name='bounty-jail-tick')
 
     async def stop_activities(self):
         if self._war_task:
@@ -645,6 +650,8 @@ class World:
                 weather = p10_scene_actions.initial_weather(self, char.spaceno)
                 festival_view = await self.festivals.login_view(char.id)
 
+            combat = Combat()
+
             def restore(data):
                 repaired = False
                 if wardrobe is not None:
@@ -697,7 +704,7 @@ class World:
                         stamp = int(time.time())
                         b1_bag_daily.refresh(data, tw, stamp, login=True)
                         b2_guild_force.refresh(data, tw, stamp)
-                        b2_xingdang_jail.login(data, tw, stamp)
+                        repaired |= bool(b2_xingdang_jail.login(data, tw, stamp))
                         b2_pvp_social.refresh(data, tw, stamp, login=True)
                         festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
@@ -719,6 +726,7 @@ class World:
                             data.pop(key, None)
                     growth.initialize(data, tw)
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
+                    repaired |= combat.restore_checkpoint(tw, data, char.spaceno, time.time())
 
                     now = time.time()
                     gifts.login(data, now)
@@ -767,7 +775,7 @@ class World:
             # later would call the two-argument scene listener with just old.
             props.props.extend(assignments({'reverse_aggro_table': {}, 'space_data': {}}))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
-        player = Player(session, view, travel)
+        player = Player(session, view, travel, combat=combat)
         if self.app.config.catalog_items:
             player.festival_stamp = festival_view['_stamp']
             if restored['base'].get('dead_client_info'):
@@ -860,6 +868,8 @@ class World:
     def candidates(self, scene_id=None, *, simulator=None, viewer=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
         if self.app.config.catalog_items:
+            if scene_id == self.tw.get('jieyu_data', 1)['scene']:
+                return b2_xingdang_jail.rescue_candidates(self, viewer, scene_id)
             if self.piaomiaolu.supported(scene_id):
                 return (self.piaomiaolu.candidates_for(viewer) or {}) if viewer else {}
             for manager in (self.p11_pve, self.p11_team.dummy):
@@ -915,6 +925,8 @@ class World:
             result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
             result.update(life_skills.candidates(self, viewer, scene_id))
             result.update(xingshang_yabiao.scene_candidates(self, viewer, scene_id))
+            result.update(assassination.candidates(self, viewer, scene_id))
+            result.update(b2_xingdang_jail.bowl_candidates(self, viewer, scene_id))
             if point := wars.visible_treasure(self, viewer):
                 result[point.guid] = point
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
@@ -1013,6 +1025,7 @@ class World:
                                 day = today
                             await zongmen.tick_locked(self, player)
                             await b2_pvp_social.tick_locked(self, player, stamp)
+                            await b2_xingdang_jail.tick_locked(self, player, stamp)
                             await self._load_world_monsters(player)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
@@ -1113,7 +1126,8 @@ class World:
 
     async def _logout_locked(self, player, ended):
         changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
-                   gifts.logout_change(player, ended), b2_xingdang_jail.logout_change(player, ended))
+                   gifts.logout_change(player, ended), b2_xingdang_jail.logout_change(player, ended),
+                   player.combat.logout_change(player, ended))
         if any(changes):
             def save(state):
                 return b'+'.join(change(state) for change in changes if change is not None)

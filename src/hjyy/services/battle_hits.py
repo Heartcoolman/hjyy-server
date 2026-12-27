@@ -376,6 +376,9 @@ async def report(world, player, args, now):
         return await _functional_hit(world, player, targets, cast, point, now)
     if not targets:
         return
+    from . import assassination
+    if assassination.permitted(world, player, targets[0], cast.row):
+        return await assassination.resolve_hit(world, player, targets, cast, point, now)
     if any(target.entity.kind != 'Monster' for target in targets):
         from . import lunjian_battle, p11_spar
         duel = lunjian_battle if lunjian_battle.battle_for(world, player) else p11_spar
@@ -650,7 +653,7 @@ def _wearable(player):
 
 
 async def _strike(world, player, targets, cast, point, now):
-    from . import p11_guild_bandit_pve
+    from . import b2_xingdang_jail, p11_guild_bandit_pve
     state, source, tw = player.combat, player.actor, world.tw
     scene = source.body.spaceno
     effects = state.effects.copy()
@@ -666,6 +669,7 @@ async def _strike(world, player, targets, cast, point, now):
             hit = story_monsters.entry_hit(tw, player, target, effects, hit, now)
         health = max(0, body.attrs['HP'] - hit.amount)
         health = p11_guild_bandit_pve.limit_health(world, player, target, health)
+        health = b2_xingdang_jail.limit_health(world, player, target, health)
         gp_damage = _skill_gp_damage(cast, point)
         if gp_damage:
             gp = body.attrs.get('GP')
@@ -747,6 +751,7 @@ async def _strike(world, player, targets, cast, point, now):
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
         await p11_guild_bandit_pve.record_hit(world, player, actor, actual)
+        b2_xingdang_jail.record_hit(world, player, actor)
     await finish(world, player, receipt)
     await kill_rewards.deliver(world, player, drops)
     manager = monster_manager(world, player) if defeated else None

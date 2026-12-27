@@ -14,10 +14,13 @@ class Safety(Loopback):
         rescue = self.tw.get('jieyu_data', 1)
         size = self.tw.get('scene_info', rescue['scene'])['team_min_num']
         leader = await raid.RaidSockets.group(self, size, 5)
-        _, prisoner = await self.new_peer(size, level=129)
+        captive, prisoner = await self.new_peer(size, level=129)
         target = prisoner.session.entity.wire_id
+        jail_cfg = self.tw.get('jail_data', 1)
         await self.edit(prisoner, lambda d: jail._sentence(
-            d, int(time.time()), self.tw.get('jail_data', 1)['time'] * 60, 0))
+            d, int(time.time()), jail_cfg['time'] * 60, jail_cfg['non_rescue_time'][1] * 60))
+        await self.acknowledge_transfer([captive], [prisoner])
+        self.assertEqual(prisoner.actor.body.spaceno, jail_cfg['scene'])
         scene = 2044
         fee = self.tw.get('guild_fuben_data', scene)['open_fee']
         gid = await self.found_guild(self.players[:1], funds=fee)
@@ -26,12 +29,12 @@ class Safety(Loopback):
             await self.edit(role, lambda d: d['base'].update(gold=rescue['real_money'], silver=amount))
         order = dict(task_lv=20, target_id=target, award=amount)
         for _ in range(2):
-            self.assertEqual(await self.rpc(leader, 'assassination_publish_task', order,
-                                            back='assassination_do_event'),
-                             [dict(event=5, errcode=3, data={})])
-            self.assertEqual(await self.rpc(leader, 'jieyu_start_jieyu', target,
-                                            back='rpc_jieyu_event'),
-                             [dict(event=2, errcode=29, data={})])
+            pub, = await self.rpc(leader, 'assassination_publish_task', order,
+                                  back='assassination_do_event')
+            self.assertEqual(pub, dict(event=5, errcode=3, data={}))
+            res, = await self.rpc(leader, 'jieyu_start_jieyu', target, back='rpc_jieyu_event')
+            self.assertEqual((res['event'], res['errcode']), (2, 116743))
+            self.assertGreater(res['data']['left_time'], 0)
             code, method, info = await self.rpc(leader, 'rpc_guild_open_fuben', scene,
                                                 back='rpc_guild_open_fuben_back')
             self.assertEqual((code, method, info['__para__']),

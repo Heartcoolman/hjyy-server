@@ -771,8 +771,9 @@ async def _resolve_hit(world, player, targets, cast, point, now):
             others = jobs.Companions(world, operation, [(player, pay), (issuer, settle)])
         effects = hits.buffs.active(state.effects, now, actor.body.spaceno, battle=not fatal, death=fatal)
         if fatal:
-            await hits.cancel_flight_locked(world, peer)
-            await hits.dismount(world, peer)
+            from . import combat, qinggong
+            await qinggong.cancel_flight_locked(world, peer)
+            await combat.dismount(world, peer)
         if not order.valid(world, trade.clock()):
             return 'hunt_expired'
         receipt = await state.commit(world, peer, effects=effects, battle=not fatal, target=b'' if fatal else None,

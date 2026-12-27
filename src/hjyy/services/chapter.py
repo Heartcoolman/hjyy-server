@@ -266,7 +266,8 @@ def start_cycle(state, tid, number):
 
 
 def _story_view(data, tw):
-    from . import b3_jianghu_story, piaomiaolu
+    from . import b2_xingdang_jail, b3_jianghu_story, piaomiaolu
+    data = b2_xingdang_jail.story_view(data, tw)
     data = p8_renwuzhi.story_view(data, tw)
     data = beginner_treasury.story_view(data, tw)
     data = b3_jianghu_story.story_view(data, tw)
@@ -1412,7 +1413,8 @@ def cycle_ready(tw, item, row, body, *, confirmed=()):
     if (row.get('task_type') != 3 or item.get('state') != DOING
             or body.school not in row.get('school_no', ()) or body.level < row['open_level']):
         return False
-    if (row.get('reward_table_no') or row.get('parallel_universes')
+    if ((row.get('reward_table_no') and not cycled_tasks.is_school_supply(tw, row))
+            or row.get('parallel_universes')
             or row.get('talk_npc_no') and not item.get(guild_tasks.TALKED)):
         return False
     objectives = set(rules.requirements(tw, row))

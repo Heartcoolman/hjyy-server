@@ -1,38 +1,17 @@
 """TW 63.1.1.79 server-only draft. TCP peers, temporary SQLite and typed TW rows."""
 import asyncio
-from collections import ChainMap
 from itertools import count
 import math
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from hjyy.config import ROOT
 from hjyy.entities import player_avatar
-from hjyy.services import b3_collect_look as look, chapter, chapter_rules as rules, p8_renwuzhi as rw
-from hjyy.services.tw_data import TwData
-from hjyy.services.tw_table_loader import load_table
+from hjyy.services import b3_collect_look as look, chapter, chapter_rules as rules, p8_renwuzhi as rw, story_monsters
 from tests.integration.lv129_support import Loopback
 
 
 class Persona(Loopback):
-    async def start(self):
-        server = await super().start()
-        world = server.world
-        rows = world.tw.rows
-        extra = ROOT / 'runtime/HJYY-Dev/tw-typed-wave2d2-renwuzhi/tables'
-        missing = {}
-        for scene in rows['renwuzhi_consts'][1]['space_list']:
-            for kind in ('monster', 'event'):
-                key = f'spaces.s{scene}.{kind}'
-                if key not in rows:
-                    missing[key] = load_table(extra / f'{key}.json')
-        if 'renwuzhi_base_card_show' not in rows:
-            missing['renwuzhi_base_card_show'] = load_table(extra / 'renwuzhi_base_card_show.json')
-        if missing:
-            world.tw = TwData(ChainMap(missing, rows))
-        return server
-
     async def draw(self, peer, action, *args, error=0):
         event, = await self.rpc(peer, 'rpc_renwuzhi_draw_' + action, *args,
                                 back='rpc_persona_drawcard_draw')
@@ -75,12 +54,15 @@ class Persona(Loopback):
         steps = math.ceil(delta / min(1.8, role.travel.limits.burst * .8))
         yaw = math.atan2(target[0] - start[0], target[2] - start[2])
         rejected = self.server.counters['rejected_moves']
-        for i in range(1, steps + 1):
-            pos = [a + (b - a) * i / steps for a, b in zip(start, target)]
-            await peer.raw.send(peer.raw.movement(*pos, yaw=yaw, speed=0 if i == steps else 4))
-        await peer.wait_for(lambda: math.dist(body.position, target) < .01 or
-                            self.server.counters['rejected_moves'] > rejected, timeout=10,
-                            desc=f'walking to {target}')
+        interval = role.travel.limits.burst / role.travel.limits.max_speed
+        clock = count(max(role.travel.updated, time.monotonic()) + interval, interval)
+        with patch.object(player_avatar, 'time', SimpleNamespace(monotonic=clock.__next__)):
+            for i in range(1, steps + 1):
+                pos = [a + (b - a) * i / steps for a, b in zip(start, target)]
+                await peer.raw.send(peer.raw.movement(*pos, yaw=yaw, speed=0 if i == steps else 4))
+            await peer.wait_for(lambda: math.dist(body.position, target) < .01 or
+                                self.server.counters['rejected_moves'] > rejected, timeout=10,
+                                desc=f'walking to {target}')
         self.assertEqual(self.server.counters['rejected_moves'], rejected)
 
     async def battle(self, peer, role, token):
@@ -91,10 +73,11 @@ class Persona(Loopback):
             await self.walk(peer, role, mob.body.position)
             await peer.wait_for(lambda: mob.guid in peer.scene_objects)
             target = mob.entity.wire_id
-            clock = max(time.time(), getattr(self, 'combat_time', 0))
+            clock = max(time.time(), self.combat_time)
             basic = next(n for n, r in self.tw.rows['avatar_skill_base'].items()
                          if r.get('auto_attack') and not r.get('main_skill')
                          and r.get('school') == role.actor.body.school)
+            gaps = self.server.gaps.counts
             handler = self.routes.by_name['combat_skill_begin'].handler
             with patch.dict(handler.__globals__, time=SimpleNamespace(time=lambda: clock)):
                 while mob.body.died is None:
@@ -112,6 +95,7 @@ class Persona(Loopback):
                     await peer.call('rpc_combat_skill_end', [skill, role.combat.combo or 0, seq + 1])
                     async with asyncio.timeout(3):
                         while role.combat.last_tid != seq or role.combat.cast:
+                            self.assertFalse([k for k in gaps if k[0] == 'combat'], (skill, seq, gaps))
                             await asyncio.sleep(.001)
                     self.assertLess(mob.body.attrs['HP'], was, (mob.template, was, self.server.gaps.counts))
                     clock += self.tw.get('avatar_skill_base', basic)['cd']
@@ -152,6 +136,11 @@ class Persona(Loopback):
 
     async def test_mowen(self):
         peer, role = await self.new_peer(0, school=1, level=129)
+        # Wave 2A persists absolute skill deadlines across restarts. Anchor each
+        # new task monster's lifetime to the same accelerated clock as its hits.
+        self.combat_time = time.time()
+        self.enterContext(patch.object(story_monsters, 'time', SimpleNamespace(
+            time=lambda: max(time.time(), self.combat_time))))
         ticks = count(time.monotonic() + 1, .5)
         self.enterContext(patch.object(player_avatar, 'time', SimpleNamespace(
             monotonic=lambda: next(ticks), time=time.time)))
@@ -266,13 +255,11 @@ class Persona(Loopback):
             await peer.call('renwuzhi_task_get_stage_reward', 1, index)
             await peer.wait_for(lambda: index in peer.props[rw.TASK_ROOT]['stories'][1]['stage_reward'])
 
-        self.combat_time = 0
         await run_path(42216, 42240, 42218)
         await run_path(42216, 42228, 42219)
         for value, end, alternate in ((-1, 42244, 42225), (-2, 42257, 42229)):
-            # A relog resets the fight clock and resumes from the stored save.
+            # A relog resumes from the stored save; keep the simulated combat clock monotonic.
             peer, role = await self.reconnect(peer, role)
-            self.combat_time = 0
             await run_path(42275, end, 42218, value)
             if value == -1:
                 await stage(2)
