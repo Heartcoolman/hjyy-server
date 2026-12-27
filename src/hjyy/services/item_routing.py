@@ -27,6 +27,27 @@ _ROUTES = {
 }
 GRANT_BAGS = (NORMAL_BAG, BAG, *(root for root, _ in _ROUTES.values()))
 
+# Cleanup can inspect an existing instance without authorizing its creation.
+# stuff_consts:991-995,1018. BAG_CONF_SCS_VIEW is 10 (not the row named 摹印).
+# These five paths have no live checkpoint rule in this branch.
+EXISTING_TABS = {
+    **{kind: (_NON_STACK[kind], config) for kind, config in
+       ((389, 9), (394, 10), (301616, 10), (3192, 36))},
+    3102: ('activity_stuffs_data', 12),
+}
+SPECIAL_TABS = {**{kind: _ROUTES[kind] for kind in (341, 375, 384, 3103, 3113, 3158, 3171)},
+                **EXISTING_TABS}
+
+
+def matches_existing_tab(tw, kind, number):
+    if kind == 3102:
+        # ActivityStuffs:1003 -> stuff_config[12].item_subtype. These rows
+        # still say type 3 in stuff_item_no_to_type. Do not migrate them.
+        row = tw.get('stuff_items', number)
+        return (row.get('type') == 3 and row.get('subtype') in tw.get('stuff_config', 12)['item_subtype']
+                and destination(tw, number) == NORMAL_BAG)
+    return destination(tw, number) == SPECIAL_TABS[kind][0]
+
 
 def is_secret(row):
     return row.get('type') == 32 and row.get('subtype') in (20, 21)
@@ -146,8 +167,12 @@ def restore_tabs(state, tw):
     return bool(tabs)
 
 
-def grant_stacks(state, tw, stacks, *, bind):
+def grant_stacks(state, tw, stacks, *, bind, recycle=False):
     """Route (template, quantity) pairs together on the caller's transaction draft."""
+    if recycle:
+        from .bag_disposal import recycling
+        with recycling(state, tw) as draft:
+            return grant_stacks(draft, tw, stacks, bind=bind)
     catalog = NormalItems.load(tw)
     trial = state.copy()
     for no, count in stacks:

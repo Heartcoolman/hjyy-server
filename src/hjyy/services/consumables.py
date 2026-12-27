@@ -6,17 +6,19 @@ from random import randint
 import time
 from uuid import uuid4
 
+from hjyy.sync.b1_bag_daily import LOCAL
 from hjyy.sync.live import FieldError
+from hjyy.sync.p10_inventory import STACK_TABS
 from hjyy.sync.schema import View
 from . import title as title_service
+from .bag_disposal import grant_reward
 from .chapter import instance_key
-from .mail import MailError, apply_reward
+from .item_routing import destination
+from .mail import MailError, normalize_reward
 from .movement import movement_delivery
 from .stacks import BAD_COUNT, BAD_ID, BAD_INPUT, BAD_ITEM, OK, USE
-from .tables import TableError
+from .tables import TableError, positive
 from .task_items import BAG, NORMAL_BAG
-from .item_routing import destination
-from hjyy.sync.p10_inventory import STACK_TABS
 
 # common/errcode.py: ERR_BAG_TOO_FULL.
 FULL = 30
@@ -44,13 +46,17 @@ def _normalize_item_no(tw, number):
 
 
 def _add_stuff(stuffs, number, count):
-    if type(number) is int and number > 0 and type(count) is int and count > 0:
+    if type(number) is not int or number < 0 or type(count) is not int or count < 0:
+        raise MailError('invalid box entry')
+    if number and count:
         # Retain the bound ID (misc.py:43). mail.grant_item splits it at delivery.
         stuffs[number] = stuffs.get(number, 0) + count
 
 
 def _add_token(tokens, token, amount):
-    if type(amount) is int and amount > 0:
+    if type(token) is not int or token < 0 or type(amount) is not int or amount < 0:
+        raise MailError('invalid currency entry')
+    if amount:
         tokens[token] = tokens.get(token, 0) + amount
 
 
@@ -64,7 +70,7 @@ def _add_token(tokens, token, amount):
 # Unsupported conditional or side-effect columns stop ordinary box opening.
 _BOX_KEYS = frozenset((
     'id', 'source_no', 'skip', 'is_random', 'fixed_stuff', 'random_stuff_list',
-    'gold', 'silver', 'blackcoin', 'diamond', 'gamescore', 'exp', 'sub_reward_list',
+    'gold', 'silver', 'blackcoin', 'diamond', 'gamescore', 'exp', 'exp_mode', 'exp_id', 'sub_reward_list',
     'extra_reward_list', 'reward_level_limit', 'reward_display_type', 'performance_type',
     'fixed_rewards_display', 'random_rewards_display', 'paomadeng_stuff_no',
     'paomadeng_no', 'notice_id', 'if_festival_show',
@@ -93,7 +99,35 @@ def _pick(pool):
     raise ValueError('invalid roll')
 
 
-def _roll_once(tw, reward, stuffs, tokens, level, depth=0):
+@dataclass(slots=True)
+class _BoxRoll:
+    daily_exp: int = 0
+
+
+def _experience(tw, reward, level, roll):
+    # reward_pack:1094–1099,1223–1230. exp_mode selects add_exp instead
+    # of add_richang_exp. It is neither a multiplier nor a curve ID.
+    mode = reward.get('exp_mode', 0)
+    if type(mode) is not int or mode < 0:
+        raise MailError('invalid experience mode')
+    amount = _roll_range(reward['exp']) if 'exp' in reward else 0
+    if 'exp_id' in reward:
+        # The client-side preview at :1183 uses the ID itself. The server
+        # branch needs reward_exp[(id, level)]. No such curve in 63.1.1.79
+        # MTableReader/HD manifest or module index. Never pay just the gold.
+        curve = reward['exp_id']
+        if not positive(curve) or not positive(level):
+            raise MailError('invalid experience curve')
+        value = tw.get('reward_exp', (curve, level)).get('value')
+        if not positive(value):
+            raise MailError('invalid experience amount')
+        amount += value
+    if not mode and roll is not None:
+        roll.daily_exp += amount
+    return amount
+
+
+def _roll_once(tw, reward, stuffs, tokens, level, depth=0, *, roll=None):
     if depth > 4 or reward.get('choose_reward_id'):
         raise ValueError('nested or unselected reward')
     if level is not None and set(reward) - _BOX_KEYS:
@@ -108,7 +142,7 @@ def _roll_once(tw, reward, stuffs, tokens, level, depth=0):
             _add_token(tokens, token, _roll_range(reward[field]))
     for token, low, high in reward.get('gamescore', ()):
         _add_token(tokens, token, _roll_range((low, high)))
-    exp = _roll_range(reward['exp']) if 'exp' in reward else 0
+    exp = _experience(tw, reward, level, roll)
     children = []
     if level is not None:
         extras = reward.get('extra_reward_list', ())
@@ -126,7 +160,7 @@ def _roll_once(tw, reward, stuffs, tokens, level, depth=0):
         row = tw.get('rewards', child)
         if row.get('id') != child:
             raise ValueError('wrong child reward')
-        exp += _roll_once(tw, row, stuffs, tokens, level, depth + 1)
+        exp += _roll_once(tw, row, stuffs, tokens, level, depth + 1, roll=roll)
     return exp
 
 
@@ -141,10 +175,10 @@ def _payload(stuffs, tokens, exp=0):
     return payload
 
 
-def roll_reward(tw, reward, count, *, level=None):
+def roll_reward(tw, reward, count, *, level=None, roll=None):
     """Roll a rewards row. Existing callers without level own conditional extras."""
     stuffs, tokens = {}, {}
-    exp = sum(_roll_once(tw, reward, stuffs, tokens, level) for _ in range(count))
+    exp = sum(_roll_once(tw, reward, stuffs, tokens, level, roll=roll) for _ in range(count))
     return _payload(stuffs, tokens, exp)
 
 
@@ -307,13 +341,15 @@ def _related_boxes(tw, row):
     return rewards, weights
 
 
-def box_reward(tw, row, count, level):
+def box_reward(tw, row, count, level, *, roll=None):
     """Use either the direct item_box or its related_box_num alternative once."""
+    if not positive(count) or not positive(level):
+        raise MailError('invalid box quantity or level')
     if row.get('item_box'):
         _, reward = _box_row(tw, row['no'])
         if not reward:
             raise MailError('unknown box')
-        result = roll_reward(tw, reward, count, level=level)
+        result = roll_reward(tw, reward, count, level=level, roll=roll)
     else:
         rewards, weights = _related_boxes(tw, row)
         if rewards is None:
@@ -322,11 +358,11 @@ def box_reward(tw, row, count, level):
         stuffs, tokens, exp = {}, {}, 0
         for _ in range(count):
             reward, _ = _pick(pool)
-            exp += _roll_once(tw, reward, stuffs, tokens, level)
+            exp += _roll_once(tw, reward, stuffs, tokens, level, roll=roll)
         result = _payload(stuffs, tokens, exp)
     if not result:
         raise MailError('empty box')
-    return result
+    return normalize_reward(tw, result, catalog_tokens=True)
 
 
 def _clear_boxes(tw):
@@ -354,6 +390,7 @@ def _clear_boxes(tw):
 class BoxAward:
     reward: dict
     character: dict
+    daily_exp: int = 0
 
     def apply(self, world, state):
         from hjyy.sync import p8_mingge
@@ -367,7 +404,27 @@ class BoxAward:
                     or not row['down_limit'] <= former <= row['up_limit']):
                 raise MailError('invalid box character attribute')
             values[no] = min(row['up_limit'], former + amount)
-        apply_reward(world, state, self.reward)
+        reward = self.reward
+        if self.daily_exp:
+            # PlayerBase:28–35, schedule2_main:48–50,588–596. The existing
+            # catalog has no today_richang_exp wire field. Track box XP in
+            # the private daily ledger only. No catch-up bonus is inferred.
+            base = state['base']
+            earned = state.get(LOCAL, {}).get('events', {}).get('today_richang_exp', 0)
+            limit = world.tw.get('player_max_exp', base['level'])['routine_exp_max_init']
+            limit += base.get('today_max_server_exp', 0)
+            daily = min(self.daily_exp, max(0, limit - earned))
+            total = self.reward['exp'] - self.daily_exp + daily
+            if not total and not self.reward.keys() - {'exp'}:
+                raise MailError('daily box experience exhausted')
+            reward = dict(self.reward, exp=total)
+            previous = base['exp']
+        grant_reward(world, state, reward)
+        if self.daily_exp and LOCAL in state:
+            # Realm and 129 seals still apply through mail.apply_reward.
+            credited = min(daily, max(0, state['base']['exp'] - previous - (total - daily)))
+            if credited:
+                state[LOCAL].setdefault('events', {})['today_richang_exp'] = earned + credited
         if self.character:
             p8_mingge.restore(state)
             state['character']['character_values'] = values
@@ -378,10 +435,11 @@ def inventory_boxes(tw, selections, level, player):
     from . import battle_effects
     boxes = _clear_boxes(tw)
     packs, attrs = [], {}
+    roll = _BoxRoll()
     for row, count in selections:
         no = row.get('no')
         if no not in boxes:
-            packs.append(box_reward(tw, row, count, level))
+            packs.append(box_reward(tw, row, count, level, roll=roll))
             continue
         item, reward = _box_row(tw, no)
         if item is not row or not reward or reward['id'] != boxes[no]:
@@ -433,7 +491,7 @@ def inventory_boxes(tw, selections, level, player):
                 if attr:
                     attrs[attr] = attrs.get(attr, 0) + amount
         packs.append(_payload(stuffs, tokens))
-    return BoxAward(combine(packs), attrs)
+    return BoxAward(combine(packs), attrs, roll.daily_exp)
 
 
 async def use_box_locked(world, player, key, count=1):
@@ -533,19 +591,21 @@ async def use_choose_locked(world, player, key, count, choose):
     if total != count:
         return await _reply_error(session, BAD_INPUT, item_no)
     try:
-        payload = combine(roll_reward(world.tw, child, pick, level=draft['base']['level'])
+        roll = _BoxRoll()
+        payload = combine(roll_reward(world.tw, child, pick, level=draft['base']['level'], roll=roll)
                           for child, pick in picks)
+        award = BoxAward(normalize_reward(world.tw, payload, catalog_tokens=True), {}, roll.daily_exp)
     except (TypeError, ValueError):
         return await _reply_error(session, BAD_ITEM, item_no)
     try:
         _deduct(draft, key, item_no, count, root=root)
-        apply_reward(world, draft, payload)
+        award.apply(world, draft)
     except (FieldError, MailError, TableError) as exc:
         return await _reply_error(session, _reward_error(exc), item_no)
 
     def apply(state):
         _deduct(state, key, item_no, count, root=root)
-        apply_reward(world, state, payload)
+        award.apply(world, state)
         return b'use_choose_reward'
 
     receipt = await world.change_locked(player, _use_operation(session), apply)

@@ -22,7 +22,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import (
     BANK, FORMATION, GEM, INITIAL, NORMAL, PAGES, ROOTS, SOURCES, TEMP, TEMP_CAP, detail)
 from hjyy.sync.p10_shenbing import entries
-from . import consumables, day_play, equipment, mail, stacks, trade
+from . import bag_disposal, consumables, day_play, equipment, mail, stacks, trade
 from .tables import TableError, positive
 from .task_items import _Items
 from .item_routing import GRANT_BAGS, destination
@@ -259,9 +259,17 @@ def use_multi(world, state, ids, counts, *, player=None):
     level = state['base']['level']
     try:
         award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), level, player)
+        # Debit only private copies of the selected stacks. Even a direct
+        # preflight caller must retain every source on a refused refund.
+        trial = state.copy()
         for key, row, count in selected:
-            consumables._deduct(state, key, row['no'], count, root=destination(tw, row['no']))
-        award.apply(world, state)
+            root = destination(tw, row['no'])
+            if trial[root] is state[root]:
+                trial[root] = state[root].copy()
+            trial[root][key] = state[root][key].copy()
+            consumables._deduct(trial, key, row['no'], count, root=root)
+        award.apply(world, trial)
+        state.update(trial)
     except (ValueError, TypeError) as exc:
         raise Refused(consumables._reward_error(exc), {'No': selected[0][1]['no']}) from None
     return {'No': selected[0][1]['no']}
@@ -322,7 +330,7 @@ def settle(world, state, selected, now):
     require(positive(cost) and total <= mail.INT64_MAX, CART_PRICE)
     require(mall._available(base, 0) >= cost, CART_MONEY)
     try:
-        mail.apply_reward(world, state, {'stuffs': items})
+        bag_disposal.grant_reward(world, state, {'stuffs': items})
     except FieldError as exc:
         raise Refused(FULL if exc.reason in ('bag_full', 'over_limit') else CART_CONFIG) from None
     except (TableError, mail.MailError):
@@ -460,6 +468,9 @@ class Overflow:
             left = _overflow_item(draft, tw, number, count, self.now)
             if left:
                 remainders[number] = left
+        # Only the portion delivered directly to inventory is new here.
+        # TempBag retrieval is a move and mailed attachments are still pending.
+        bag_disposal.apply_recycle(draft, tw, bag_disposal.recycle_sources(state))
         if remainders:
             records = []
             for n, pack in enumerate(_mail_packs(draft, tw, remainders), len(self.records)):
