@@ -958,10 +958,12 @@ class RaidSockets(RaidProgress, OfflineTest):
             self.kill(inst.by_serial[serial])
         await self.step()
         self.assertFalse(flow.gameplay_done)
-        await second.call('apply_quit_space')
-        await second.wait_rpc('on_teleport_in', lambda a: a[0] == self.config.spaceno)
-        await second.confirm_arrival()
-        await self.stop_loop()
+        # enter() stopped the real clock. Keep the manual tick below as the only
+        # maintenance pass: cancelling a restarted loop mid-send aborts the first peer.
+        with mock.patch.object(self.mgr, 'ensure_loop'):
+            await second.call('apply_quit_space')
+            await second.wait_rpc('on_teleport_in', lambda a: a[0] == self.config.spaceno)
+            await second.confirm_arrival()
         await self.step()
         self.assertEqual(flow.gameplay_done, {1})
         self.assertTrue(all(inst.by_serial[n].body.retired for n in flow.room_targets[2]))

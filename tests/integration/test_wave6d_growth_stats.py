@@ -108,12 +108,20 @@ class Progression(unittest.TestCase):
         for node, expected in [('1_1_0', 4035), ('1_2_0', 4127), ('1_3_0', 4356), ('1_1_1', 4436)]:
             root = ziwei.ensure(state)
             row = tw.get('ziwei_upgrade_base', node)
-            costs = tw.get('ziwei_upgrade_exp_cost', row['level_up_exp'])
-            levels = range(row['unlock_level'] + 1, row['level'] + 1)
-            times = sum(costs[f'level_{i}'] for i in levels) // fees['item_exp']
+            # zwds_peiyang:109-110 grants each dose to one eligible chart.
+            # Fund every active chart so the result is independent of draw order.
+            times = 0
+            for key, entry in root['level'].items():
+                chart = tw.get('ziwei_upgrade_base', key)
+                costs = tw.get('ziwei_upgrade_exp_cost', chart['level_up_exp'])
+                levels = range(entry['level'] + 1, chart['level'] + 1)
+                times += sum(costs[f'level_{i}'] for i in levels) // fees['item_exp']
             qty, state['base']['gold'] = ziwei.lvup_cost(tw, root['upgrade_daily_times'], times)
             self.items.grant(state, fees['level_up_item'][0], qty)
-            self.assertEqual(ziwei.upgrade(state, tw, times, NOW)['errcode'], 0)
+            result = ziwei.upgrade(state, tw, times, NOW)
+            self.assertEqual((result['errcode'], result['data']['count']), (0, times))
+            self.assertEqual([v['level'] for v in state[ziwei.ROOT]['level'].values()],
+                             [row['level']] * len(ziwei.DIRECTIONS))
             trained = self.sheet()
             self.assertEqual(trained['XIUWEI'], expected)
             if row['level'] == 25:
