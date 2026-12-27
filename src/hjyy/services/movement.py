@@ -32,6 +32,15 @@ class MoveError(ValueError):
     """A short reason suitable for diagnostics. Never include a raw packet."""
 
 
+def slope_step(old, new, limit):
+    """A bounded step with at least as much horizontal as vertical travel.
+
+    This is a local filter on consecutive poses, not extra travel credit.
+    The normal 3-D speed budget applies to the whole step.
+    """
+    return abs(new[1] - old[1]) <= min(limit, math.dist(old[::2], new[::2]))
+
+
 @dataclass(frozen=True, slots=True)
 class Limits:
     minimum: tuple[float, float, float]
