@@ -351,7 +351,7 @@ async def rpc_sort_yayun_group(session, name, args):
 
 
 async def yayun_bitch_buy_jinfangxiu(session, name, args):
-    """Buy JFX items with free_diamond; no S2C callback."""
+    """Buy JFX items with festival_coins[2000]. No S2C callback."""
     if len(args) != 1:
         _gap(session, name, 'invalid_argument')
         return

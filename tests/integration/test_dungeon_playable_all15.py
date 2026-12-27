@@ -1144,6 +1144,9 @@ class DungeonPlayer(OfflineTest):
         p = self.peer
         self.assertFalse(self.audit.rejections)
         events, relocations = self.audit.events, self.audit.relocations
+        if len(self.party) > 1:
+            self.assertTrue(self.config.draft_kill_rewards)
+            self.assertEqual(events['damage_component_unavailable'], 0)
         self.assertEqual(events['skill_begin'], sum(r.tid for r in self.party))
         self.assertGreaterEqual(events['jump_settled'], 1)
         if child:
