@@ -12,6 +12,7 @@ from uuid import UUID
 from hjyy.services import b3_scene_interact, mounts, p10_scene
 from hjyy.services.tw_data import TwData
 from hjyy.sync.live import FieldError
+from tests.unit import requires_archive
 
 
 class MountSafety(unittest.TestCase):
@@ -207,6 +208,7 @@ def fields(row, keys):
         yield from (value,) if isinstance(value, str) else value
 
 
+@requires_archive
 class ArchiveSafety(unittest.TestCase):
     def test_client_mode_membership_fallback_and_manual_switch(self):
         if not (Path(__file__).resolve().parents[3] / 'hjyy-server-research/tools/pyc_tool.py').is_file():

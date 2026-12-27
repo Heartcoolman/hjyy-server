@@ -15,6 +15,7 @@ from hjyy.sync.tw_permissions import verify_permissions
 from scripts import preflight_client, preflight_routing, preflight_server
 from scripts.client_preflight_audit import critical, history
 from tests.integration.preflight_realm import SAMPLE, snapshots
+from tests.unit import requires_archive
 
 
 class Contracts(unittest.TestCase):
@@ -32,6 +33,7 @@ class Contracts(unittest.TestCase):
             'p9_zongpai.py', 'p9_jianghu_adventure.py', 'p9_jianghu_guide.py',
         })
 
+    @requires_archive
     def test_real_bytecode_tracks_aliases_dotted_paths_and_variable_subscripts(self):
         paths = [p for p in preflight_client.standard.module_paths() if p.endswith((
             '/valentine_service.py', '/persona_drawcard_main.py', '/persona_xy_lottery.py',
@@ -108,6 +110,7 @@ def query(props, tw, now):
         self.assertEqual(before['renwuzhi_draw_card'][1]['total_draw_times_reward']['draw_times'], 11)
         self.assertFalse(CATALOG.project(data, View.OBSERVER).keys() & panel_defaults.ROOTS.keys())
 
+    @requires_archive
     def test_all_typed_tabs_and_all_rank_names_match_the_archive(self):
         report = preflight_routing.audit(self.tw)
         self.assertEqual(report['violations'], [])

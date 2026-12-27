@@ -15,7 +15,7 @@ from hjyy.services import b3_jianghu_story as story, chapter, day_play, p9_jiang
 from hjyy.services import p9_jianghu_adventure as adventure, p9_jianghu_world as world
 from hjyy.services import xiuwei_rank as rank
 from hjyy.services.tw_data import TwData
-from tests.unit import test_p9a_jianghu as old, test_rank_p4e as base
+from tests.unit import requires_archive, test_p9a_jianghu as old, test_rank_p4e as base
 
 TW = old.TW
 
@@ -125,6 +125,7 @@ class Contracts(unittest.TestCase):
                          [22, 24, 16])
         self.assertFalse(TW.get('npcs', 9231).get('route_id'))
 
+    @requires_archive
     def test_frozen_routes_pause_and_resume(self):
         # The shared export registry may not yet include the optional patrol
         # tables. Verify with the original read-only TW exporter where installed.

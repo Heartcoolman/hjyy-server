@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from hjyy.config import ROOT
 from hjyy.sync.live import CATALOG
 from scripts import client_in_audit as audit, phone_wifi as wifi
+from tests.unit import requires_archive
 
 
 class PhoneInterfaces(unittest.IsolatedAsyncioTestCase):
@@ -159,6 +160,7 @@ globalThis.fetch = async (url, opts) => {
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
+@requires_archive
 class ClientInAudit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
