@@ -79,6 +79,17 @@ class Playable(OfflineTest):
         handler = self.server.avatar_members.current.by_name['combat_hit'].handler
         self.enterContext(patch.dict(handler.__globals__, time=self.clock))
         self.run_speed = self.tw.get('move_speed', 1)['run']
+        Playable.reset_controls(self)
+        self.danger = {}
+        for field in self.tw.rows['magic_fields'].values():
+            if (field.get('use_skill_num') and field.get('movement') == 1 and field.get('center') in (2, 5)
+                    and 0 < field.get('radius', 0) < 15 and field.get('use_skill_num_per')):
+                self.danger.setdefault(field['use_skill_num'], []).append(field)
+        self.trace = bool(os.environ.get('HJYY_DUNGEON_TRACE'))
+        self.debug_battle = bool(os.environ.get('HJYY_DUNGEON_BATTLE'))
+
+    def reset_controls(self):
+        """Each connection owns its own inputs, cooldowns and observed hazards."""
         self.cd = {}
         self.tid = 0
         self.buttons = []
@@ -91,13 +102,6 @@ class Playable(OfflineTest):
         self.dodges = 0
         self.avoided = set()
         self.markers = []
-        self.danger = {}
-        for field in self.tw.rows['magic_fields'].values():
-            if (field.get('use_skill_num') and field.get('movement') == 1 and field.get('center') in (2, 5)
-                    and 0 < field.get('radius', 0) < 15 and field.get('use_skill_num_per')):
-                self.danger.setdefault(field['use_skill_num'], []).append(field)
-        self.trace = bool(os.environ.get('HJYY_DUNGEON_TRACE'))
-        self.debug_battle = bool(os.environ.get('HJYY_DUNGEON_BATTLE'))
 
     def note(self, *description):
         if self.trace:

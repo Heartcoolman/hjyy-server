@@ -50,9 +50,7 @@ class PartyPlay(OfflineTest):
         role.model, role.model_id = self.model, self.model_id
         role.run_speed, role.danger = self.run_speed, self.danger
         role.peer, role.viewer = phone, self.world.players[phone.raw.entity.guid]
-        role.cd, role.tid, role.stamped = {}, 0, None
-        role.buttons, role.flights, role.chests, role.portals, role.opens = [], [], [], [], []
-        role.reacted, role.dodges, role.markers = 0, 0, []
+        role.reset_controls()
         role.step = self.step
         return role
 
