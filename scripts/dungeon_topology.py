@@ -7,6 +7,7 @@ tests/integration/test_dungeon_playable_all15.py.
 """
 import argparse
 from collections import Counter
+from itertools import combinations, product
 import json
 from pathlib import Path
 import sys
@@ -131,7 +132,7 @@ def _usable_point_events(rows, row, present, npcs):
             yield action
 
 
-def simulate(rows, scene, data, chosen=None):
+def simulate(rows, scene, data, chosen=None, *, survivors=frozenset()):
     """Saturate causal edges. A blocked gate may become feasible in a later pass."""
     events, quests, traps, monsters, npcs, _, _, points, _ = (data[k] for k in TABLES)
     pending = {i for i, r in events.items() if r['No'] == flow.START}
@@ -154,6 +155,10 @@ def simulate(rows, scene, data, chosen=None):
                 continue
             if row.get('jinzhan_chufa_event'):
                 pending.add(row['jinzhan_chufa_event'])
+            # A living placement may be engaged. Do not give the route
+            # credit for its death, or require damage to cross an HP gate.
+            if sid in survivors:
+                continue
             pending.update(row.get('events_triggered_by_hp', ()))
             killed.add(sid)
         for sid in active:
@@ -237,6 +242,53 @@ def simulate(rows, scene, data, chosen=None):
                     set(rows['fuben_rewards'][scene]['boss_no']) - bonuses))
 
 
+def alternatives(rows, scene, data, rooms, reached):
+    """Enumerate all minimum-sized kill subsets, holding other placements alive."""
+    choices = {}
+    for i in reached:
+        row = data['event'][i]
+        if row['No'] != flow.WAIT_KILL or row.get('effective_scene'):
+            continue
+        pool = row['monsters_id_detected']
+        goal = row.get('number_killed', len(pool))
+        if 0 < goal < len(pool):
+            choices[i] = tuple(combinations(pool, len(pool) - goal))
+    count, blocked = 0, []
+    for room in rooms.values() or [None]:
+        for variant in product(*choices.values()):
+            count += 1
+            if not variant:
+                continue  # Already simulated this room above.
+            alive = frozenset().union(*variant)
+            run = simulate(rows, scene, data, room, survivors=alive)
+            if run['waiting'] or run['unrewarded'] or not run['over']:
+                blocked.append(dict(room=run['room'], alive=sorted(alive), waiting=run['waiting'],
+                                    unrewarded=run['unrewarded'], over=run['over']))
+    return dict(combinations=count, choices={i: len(v) for i, v in sorted(choices.items())},
+                deadlocks=blocked)
+
+
+def cycles(events):
+    """Return back edges, including cycles not reachable from START."""
+    stack, visited, result = [], set(), []
+
+    def visit(i):
+        if i in stack:
+            result.append(stack[stack.index(i):] + [i])
+            return
+        if i in visited:
+            return
+        stack.append(i)
+        visited.add(i)
+        for child in events.get(i, {}).get('next_event', ()):
+            visit(child)
+        stack.pop()
+
+    for i in events:
+        visit(i)
+    return result
+
+
 def inspect(rows, scene):
     data = {t: rows.get(f'spaces.s{scene}.{t}', {}) for t in TABLES}
     events = data['event']
@@ -258,6 +310,7 @@ def inspect(rows, scene):
                 unbound_hp=[i for i, r in data['monster'].items() if r.get('trigger_hp_percent')
                             and not r.get('events_triggered_by_hp')],
                 unsupported=sorted({r['No'] for r in events.values()} - supported),
+                cycles=cycles(events), minimum_kills=alternatives(rows, scene, data, rooms, reached),
                 revives=sorted(v for e in events.values() for v in e.get('activate_revive_point', ())),
                 no_solo_entry=rows['scene_info'][scene].get('team_min_num', 1) > 1,
                 scenarios=runs)
@@ -278,8 +331,9 @@ def main():
                   'unreachable', x['unreachable'], 'gates', x['unreachable_gates'],
                   'traps', x['inactive_traps'], 'quests', x['unassigned_quests'],
                   'links', x['broken'], 'unsupported', x['unsupported'], 'revives', x['revives'],
+                  'cycles', x['cycles'], 'minimum kills', x['minimum_kills'],
                   'routes', [(r['room'], r['over'], r['waiting'], r['unrewarded']) for r in x['scenarios']])
-    return int(any(x['unsupported'] or x['no_solo_entry'] or any(
+    return int(any(x['unsupported'] or x['no_solo_entry'] or x['cycles'] or x['minimum_kills']['deadlocks'] or any(
         r['waiting'] or r['unrewarded'] or not r['over'] for r in x['scenarios']) for x in reports))
 
 

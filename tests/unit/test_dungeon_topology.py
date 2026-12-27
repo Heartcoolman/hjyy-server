@@ -19,6 +19,7 @@ class Topology(unittest.TestCase):
         self.assertEqual(sum(r['counts']['event'] for r in reports), 1069)
         self.assertEqual(sum(r['counts']['quest'] for r in reports), 279)
         self.assertEqual(sum(len(r['scenarios']) for r in reports), 27)
+        self.assertEqual(sum(r['minimum_kills']['combinations'] for r in reports), 2005)
         self.assertEqual(sum(len(r['unreachable']) for r in reports), 113)
         self.assertEqual(sum(len(r['unassigned_quests']) for r in reports), 17)
         self.assertEqual(sum(len(r['unreachable_gates']) for r in reports), 8)
@@ -27,6 +28,8 @@ class Topology(unittest.TestCase):
             scene = report['scene']
             with self.subTest(scene=scene):
                 self.assertFalse(report['unsupported'])
+                self.assertFalse(report['cycles'])
+                self.assertFalse(report['minimum_kills']['deadlocks'])
                 self.assertFalse(report['no_solo_entry'])
                 locations = self.tw.rows[f'spaces.s{scene}.navipoint']
                 for serial in report['revives']:
