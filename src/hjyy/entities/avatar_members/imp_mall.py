@@ -15,7 +15,8 @@ never redeclared here.
 """
 import time
 
-from hjyy.services import day_play, mall
+from hjyy.services import day_play, mall, trade
+from hjyy.services.tables import TableError
 from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.gifts import MALL
 from .registry import Method
@@ -28,19 +29,16 @@ async def handle_buy(session, name, args):
             return
         tw, now = session.app.world.tw, int(time.time())
         bound = supports_bound_items(player.actor.properties.schema)
-        seen, payload = [], {}
+        seen = []
 
         def operate(data):
             if len(args) != 3:
                 seen.append('invalid_argument')
-                return mall.INVALID
-            code, result = mall.buy(data, tw, args[0], args[1], args[2], now,
-                                    bound=bound, gaps=seen)
-            payload.update(result)
-            return code
+                return mall.INVALID, {}
+            return mall.buy(data, tw, *args, now, bound=bound, gaps=seen)
 
-        def replies(code, state):
-            result = [('rpc_mall', 'buy', code, dict(payload) if code == mall.OK else {})]
+        def replies(code, payload):
+            result = [('rpc_mall', 'buy', code, payload)]
             if code and seen and seen[-1].startswith('appearance_'):
                 # imp_notice:15, text_msg[152216] substitutes one string.
                 tip = {
@@ -52,7 +50,12 @@ async def handle_buy(session, name, args):
                 result.append(('rpc_notice_pop', 152216, [tip]))
             return result
 
-        await day_play.transact(session, player, name, lambda _: None, operate, replies)
+        try:
+            receipts, code, payload = await trade.settle_wallet_locked(player, name, args, operate)
+        except (day_play.Unsupported, TableError) as exc:
+            day_play.gap(session, name, str(exc))
+            return
+        await trade.deliver(session, player, receipts, replies(code, payload))
         for reason in seen:
             day_play.gap(session, name, reason)
 

@@ -290,7 +290,7 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(seller, 'draw_money', sale['ID']),
                          {'money': 920, 'tax_rate': 80})
         seller = await self.relogin(seller)
-        self.assertEqual(self.base(seller)['free_diamond'], 920)
+        self.assertEqual(self.base(seller)['festival_coins'][2000], 920)
         self.assertEqual(self.base(seller)['diamond'], 0)
         await self.call(seller, 'draw_money', sale['ID'], code=150127)
 

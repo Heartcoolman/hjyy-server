@@ -31,15 +31,15 @@ class Limits(unittest.TestCase):
         entries = {(kind, n) for kind, table in TYPE_TO_TABLE.items()
                    for n, row in self.tw.rows[table].items() if row['currency_no'] == 101}
         self.assertEqual(entries, {(0, 1), (2, 2), (5, 4), (5, 5), (5, 6)})
-        state = {'base': dict(diamond=7, free_diamond=5, auto_diamond_to_com_token=1)}
-        before, gaps = deepcopy(state), []
-        self.assertEqual(exchange.exchange(state, self.tw, 101, 0, 1, gaps=gaps), (32001, {}))
-        self.assertEqual(gaps, ['missing_base_com_token'])
-        self.assertEqual(state, before)
+        state = {'base': dict(diamond=8, festival_coins={2000: 5}, auto_diamond_to_com_token=1)}
+        self.assertEqual(exchange.exchange(state, self.tw, 101, 0, 1)[0], 0)
+        self.assertEqual((state['base']['diamond'], state['base']['com_token']), (7, 1))
+        self.assertEqual(state['base']['auto_diamond_to_com_token'], 1)
+        before = deepcopy(state)
         self.assertEqual(exchange.exchange(state, self.tw, 2000, 0, 8), (21, {}))
         self.assertEqual(state, before)
         self.assertEqual(exchange.exchange(state, self.tw, 2000, 0, 7)[0], 0)
-        self.assertEqual((state['base']['diamond'], state['base']['free_diamond']), (0, 12))
+        self.assertEqual((state['base']['diamond'], state['base']['festival_coins'][2000]), (0, 12))
 
     def test_personal_and_joint_bank_overflow_and_single_reset(self):
         state = {'base': {'silver': exchange.MAX_BALANCE}}

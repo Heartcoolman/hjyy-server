@@ -39,7 +39,7 @@ from hjyy.sync.gifts import BANK
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.sync.trade import SALE_ID
-from . import day_play, mail, silver_bank
+from . import day_play, mail, money_exchange, silver_bank
 from .chat import TariffRejected
 from .movement import movement_delivery
 from .tables import TableError
@@ -49,14 +49,13 @@ from .item_routing import GRANT_BAGS, destination
 # common/consts/money_consts.
 TYPE_DIAMOND, TYPE_BLACK_COIN, TYPE_SILVER, TYPE_GOLD = 0, 1, 2, 3
 TYPE_BANK_SILVER, TYPE_BIND_DIAMOND = 21, 2000
-MONEY_ATTR = {0: 'diamond', 1: 'black_coin', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
+MONEY_ATTR = money_exchange.WALLETS
 
 # common/errcode.
 OK = 0
 ERR_NO_EARNING = 15010
 ERR_LACK_YUANBAO, ERR_LACK_GOLD, ERR_LACK_SILVER, ERR_LACK_BLACK_COIN = 21, 22, 23, 24
-LACK = {0: ERR_LACK_YUANBAO, 1: ERR_LACK_BLACK_COIN, 2: ERR_LACK_SILVER, 3: ERR_LACK_GOLD,
-        2000: ERR_LACK_YUANBAO}
+LACK = {**money_exchange.LACK, TYPE_BLACK_COIN: ERR_LACK_BLACK_COIN}
 ERR_BAG_TOO_FULL, ERR_BAG_NORMAL_FULL, ERR_BAG_EQUIP_FULL = 30, 112051, 112052
 ERR_LACK_LEVEL = 112006
 ERR_BUY_FAILED = 107063
@@ -78,7 +77,7 @@ _OMITTED = object()
 PAGE, PAGE_MAX, QUERY_MAX = 8, 50, 100
 
 # Notice wording for {price}. The templates themselves are tran_emails rows.
-MONEY_NAME = {0: '元宝', 1: '银票', 2: '银两', 3: '铜钱', 21: '银两', 2000: '绑定元宝'}
+MONEY_NAME = {0: '元宝', 1: '银票', 2: '银两', 3: '铜钱', 21: '银两', 101: '赤金', 2000: '绑定元宝'}
 
 
 class Refused(TariffRejected):
@@ -208,18 +207,19 @@ def sale_state(tw, kind, listing, now):
 def money(state, money_type):
     if money_type == TYPE_BANK_SILVER:
         return state.get(BANK, {}).get('principal', 0)
-    return state['base'].get(MONEY_ATTR[money_type], 0)
+    return money_exchange.balance(state['base'], money_type)
 
 
 def credit(state, money_type, amount):
-    if not 0 <= money(state, money_type) + amount < 1 << 63:
+    total = money(state, money_type) + amount
+    if not 0 <= total < 1 << 63:
         raise Refused(ERR_NO_EARNING)
     if money_type == TYPE_BANK_SILVER:
         if BANK not in state:
             raise Refused(ERR_NO_EARNING)
-        state[BANK]['principal'] = money(state, money_type) + amount
+        state[BANK]['principal'] = total
     else:
-        state['base'][MONEY_ATTR[money_type]] = money(state, money_type) + amount
+        money_exchange.set_balance(state['base'], money_type, total)
 
 
 def debit(state, money_type, amount, code=None):
@@ -342,6 +342,32 @@ async def change(world, player, mutate, extra=None):
         return name.encode('ascii')
 
     return await world.change_locked(player, name, apply, extra_commit=extra)
+
+
+async def settle_wallet_locked(player, name, args, operate):
+    """Replay a committed exchange or mall order once per serial Gate frame.
+
+    Neither TW call carries a client order id. A separate click gets a new
+    frame, even for identical arguments. Use the bounded trade receipt window.
+    """
+    session = player.session
+    sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
+    operation = f'trade.{sid}.{frame}' if sid and frame else uuid4().hex
+
+    def apply(state):
+        code, payload = operate(state)
+        if code:
+            raise Refused(code)
+        return store.pack([name, args, payload]).encode()
+
+    try:
+        receipt = await session.app.world.change_locked(player, operation, apply)
+    except Refused as exc:
+        return [], exc.code, {}
+    saved_name, saved_args, payload = store.unpack(receipt.result)
+    if saved_name != name or saved_args != list(args):
+        raise ValueError('Conflicting wallet frame')
+    return [receipt], OK, payload
 
 
 async def deliver(session, player, receipts, messages):

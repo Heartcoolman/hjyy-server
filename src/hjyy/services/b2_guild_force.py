@@ -31,7 +31,7 @@ PREFIX = 'rpc_guild_'
 # common/consts/{guild_consts,force_consts,shilizhan_consts}, common/errcode.
 NO_FUNDS, NO_DKP, NO_STOCK = 109095, 110003, 109040
 NOT_STARTED, NO_REGION = 116013, 116015
-MONEY = {**guild_rewards.PLAYER_TOKENS, 2000: 'free_diamond'}
+MONEY = {**guild_rewards.PLAYER_TOKENS, 2000: money_exchange.WALLETS[2000]}
 EVENTS = {
     'shilizhan_vote': 1, 'shilizhan_get_advantage': 3, 'shilizhan_apply_enter': 4,
     'shilizhan_collect_flag': 5, 'shilizhan_pull_person_one_rank': 6,
@@ -720,6 +720,10 @@ def _roll(state, tw, reward):
         item_routing.grant_stacks(state, tw, [(no, count)], bind=bind)
     for token, amount in tokens.items():
         _check(token in MONEY)
+        if token == 2000:
+            base = state['base']
+            money_exchange.set_balance(base, token, money_exchange.balance(base, token) + amount)
+            continue
         key = MONEY[token]
         state['base'][key] = state['base'].get(key, 0) + amount
 

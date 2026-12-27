@@ -251,7 +251,7 @@ class MailWireAndStorageUnitTests(unittest.TestCase):
     def test_apply_reward_precheck_atomicity_and_level_cap(self):
         state = {
             'base': {'level': 5, 'exp': self.tw.level_start(5), 'school': 1,
-                     'gold': 10, 'silver': 20, 'diamond': 3, 'free_diamond': 4},
+                     'gold': 10, 'silver': 20, 'diamond': 3, 'festival_coins': {2000: 4}},
             'normal_stuffs_data': {'capacity': 40},
             'diamond_stuffs_data': {'capacity': 200},
             'task_stuffs_data': {'capacity': 25},
@@ -283,7 +283,7 @@ class MailWireAndStorageUnitTests(unittest.TestCase):
         self.assertEqual(state['base']['exp'], level_cap.exp_ceiling(self.tw, 10))
         self.assertEqual(self.tw.level_for_exp(state['base']['exp']), 10)
         self.assertEqual((state['base']['diamond'], state['base']['silver'],
-                          state['base']['gold'], state['base']['free_diamond']), (8, 27, 19, 15))
+                          state['base']['gold'], state['base']['festival_coins'][2000]), (8, 27, 19, 15))
         self.assertEqual(bag_count(state, NORMAL_BAG, ITEM_BOX), 2)
         self.assertEqual(bag_count(state, diamonds.BAG, ITEM_GEM), 3)
         self.assertEqual(bag_count(state, TASK_BAG, ITEM_TASK), 4)
@@ -620,7 +620,8 @@ class MailLifecycleLiveTests(_MailLoopback):
         self.assertEqual(after['base']['gold'] - before['base'].get('gold', 0), 1000)
         self.assertEqual(after['base']['silver'] - before['base'].get('silver', 0), 500)
         self.assertEqual(after['base']['diamond'] - before['base'].get('diamond', 0), 12)
-        self.assertEqual(after['base']['free_diamond'] - before['base'].get('free_diamond', 0), 30)
+        self.assertEqual(after['base']['festival_coins'][2000] -
+                         before['base'].get('festival_coins', {}).get(2000, 0), 30)
         self.assertLessEqual(after['base']['exp'], level_cap.exp_ceiling(self.tw, 2))
         self.assertEqual(self.tw.level_for_exp(after['base']['exp']), after['base']['level'])
         self.assertLessEqual(after['base']['level'], 2)

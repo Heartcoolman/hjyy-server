@@ -72,6 +72,8 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         # PlayerBase OWN_CLIENT | PERSISTENT: free potential allocation and plans.
         'diamond': Rule(int, PRIVATE | KEEP),
         'free_diamond': Rule(int, PRIVATE | KEEP),
+        # TW avatar/player_base.py:183,719. 赤金 is distinct from the auto-exchange flag.
+        'com_token': Rule(int, PRIVATE | KEEP),
         'total_potential_point': Rule(int, PRIVATE | KEEP),
         'potential_point': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
         'potential_plan': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
@@ -285,12 +287,34 @@ def restore_r2(data):
     data['pvp_level'].setdefault('battle_pass_zixuan_reward', [])
 
 
+def _restore_wallets(base):
+    """server-only draft. Old checkpoints used free_diamond for token 2000.
+
+    misc.py:332 and mall_page_new.py:1259 read festival_coins[2000]. Move the
+    old credit and clear its source in the same revision-checked store repair.
+    """
+    legacy = base.get('free_diamond', 0)
+    coins = base.get('festival_coins', {})
+    bound = coins.get(2000, 0)
+    if (type(legacy) is not int or type(bound) is not int or min(legacy, bound) < 0
+            or legacy + bound >= 1 << 63):
+        raise FieldError(('base', 'festival_coins', 2000), 'range')
+    base.setdefault('com_token', 0)
+    if not legacy:
+        return False
+    base.setdefault('festival_coins', {})[2000] = bound + legacy
+    base['free_diamond'] = 0
+    return True
+
+
 def restore_p8(data, tw=None):
     """Restore TW defaults after checkpoint loading, preserving earlier unlocks."""
     repair = not _VALENTINE.keys() <= data.get('valentine', {}).keys()
     restore_r2(data)
     for module in P8_MODULES:
         module.restore(data)
+    if 'base' in data:
+        repair |= _restore_wallets(data['base'])
     if tw is not None:
         repair |= p8_xingzhen.restore_draw_pools(data, tw.rows[p8_xingzhen.DRAW_ROOT])
     return repair
@@ -560,9 +584,11 @@ def validate_live(data, schema=LIVE):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
         raise FieldError(('base', 'level'), 'range')
-    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'black_coin', 'exp'):
+    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'com_token', 'black_coin', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
+    if data['base'].get('festival_coins', {}).get(2000, 0) < 0:
+        raise FieldError(('base', 'festival_coins', 2000), 'range')
     potential_fields = (
         'total_potential_point', 'potential_point',
         'potential_plan', 'open_potential_plan', 'used_potential_plan',

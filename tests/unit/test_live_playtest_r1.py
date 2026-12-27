@@ -39,10 +39,10 @@ class MoneyExchangeUnit(unittest.TestCase):
         err, data = money_exchange.exchange(state, self.tw, 3, 0, 2)
         self.assertEqual((err, data), (0, {'to_type': 3, 'from_type': 0, 'from_num': 2, 'to_num': 20000}))
         self.assertEqual((state['base']['diamond'], state['base']['gold']), (6, 20100))
-        # to_type=2000 (free_diamond), from_type=0 (diamond), from_num=3 -> -3 diamond, +3 free_diamond.
+        # Type 2000 credits the separate bound wallet and cannot fund another type-0 exchange.
         err, data = money_exchange.exchange(state, self.tw, 2000, 0, 3)
         self.assertEqual((err, data), (0, {'to_type': 2000, 'from_type': 0, 'from_num': 3, 'to_num': 3}))
-        self.assertEqual((state['base']['diamond'], state['base']['free_diamond']), (3, 3))
+        self.assertEqual((state['base']['diamond'], state['base']['festival_coins'][2000]), (3, 3))
         # to_type=3 (gold), from_type=2 (silver), from_num=5 -> +500 gold.
         err, data = money_exchange.exchange(state, self.tw, 3, 2, 5)
         self.assertEqual((err, data), (0, {'to_type': 3, 'from_type': 2, 'from_num': 5, 'to_num': 500}))
@@ -55,7 +55,7 @@ class MoneyExchangeUnit(unittest.TestCase):
             self.assertEqual((err, data), (expected_err, {}))
             self.assertEqual(state['base'], before)
         # Unsupported pairs / invalid types leave state untouched.
-        for args in ((1, 0, 1), (101, 0, 1), (3, 21, 1)):
+        for args in ((1, 0, 1), (101, 2, 1), (3, 21, 1)):
             self.assertEqual(money_exchange.exchange(state, self.tw, *args), (32001, {}))
         for args in ((3, 3, 1), (True, 0, 1), (2, 0, 0), (2, 0, -5), (2, 0, b'1')):
             self.assertEqual(money_exchange.exchange(state, self.tw, *args), (3, {}))

@@ -24,11 +24,11 @@ Client contract (TW archive 63.1.1.79)
   services/potential.py:113 and services/zongmen.py:68 spend free_diamond
   before diamond for 元宝.
 
+- money_consts.MONEY2ATTR_NAME and client/util/util.py:269 read 101 from
+  base.com_token. mall_page_new.py:1259 and misc.py:332 read 2000 from
+  base.festival_coins[2000]. Neither contributes to total_diamond.
+
 SERVER_DRAFT_POLICY and gaps
-- Currency 0 charges free_diamond then diamond so the client's total_diamond
-  check agrees; currency 2000 charges free_diamond only. money_consts.MONEY2ATTR_NAME
-  maps 1 to base.black_coin (guild.BASE_FIELDS). 101 (TYPE_TOKEN_COMMON)
-  has no wallet in the offline schema and is refused with a recorded gap.
 - Free gifts (mall_items_gift rows 1-3, can_be_free=1 and price=0) belong to
   mall_fetch_gift (imp_gifts); mall_buy refuses them so the cooldown cannot be
   bypassed.
@@ -47,6 +47,7 @@ from hjyy.sync import mall as mall_sync
 from hjyy.sync.gifts import MALL
 from hjyy.sync.live import FieldError
 from . import day_play, equipment
+from .money_exchange import LACK as EXCHANGE_LACK, _available, _charge
 from .outfits import ITEM_SUBTYPES, OutfitError, Outfits
 from .tables import TableError, positive
 
@@ -54,8 +55,7 @@ from .tables import TableError, positive
 OK, INVALID, FORBIDDEN, BAG_FULL = 0, 3, 6, 30
 SYS_D, MALL_NO = 800004, 13001
 LACK_LEVEL, LACK_MONEY, BUY_LIMIT = 112006, 112056, 112065
-WALLETS = {1: 'black_coin', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
-LACK = {0: 21, 1: 24, 2: 23, 3: 22, 2000: 112056}
+LACK = {**EXCHANGE_LACK, 1: 24}
 CURRENCIES = frozenset(LACK)
 # basic_shop_consts.py SHOP_TYPE_BIND_DIAMOND; coupon_buy sends this as arg 0.
 SHOP_TYPE_BIND_DIAMOND = 15
@@ -92,23 +92,6 @@ def limit_of(row):
     if type(cap) is not int:
         return cap, None
     return cap, row.get('limit_period', 0)
-
-
-def _available(base, currency_no):
-    if currency_no == 0:
-        return base.get('diamond', 0) + base.get('free_diamond', 0)
-    return base.get(WALLETS[currency_no], 0)
-
-
-def _charge(base, currency_no, total):
-    if currency_no == 0:
-        free = base.get('free_diamond', 0)
-        used = min(free, total)
-        base['free_diamond'] = free - used
-        base['diamond'] = base.get('diamond', 0) - (total - used)
-    else:
-        key = WALLETS[currency_no]
-        base[key] = base.get(key, 0) - total
 
 
 def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None):

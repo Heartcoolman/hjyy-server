@@ -21,10 +21,10 @@ class Persona(Loopback):
     async def purchase(self, peer, role, qty):
         costs = {k: qty for k in self.tw.get('renwuzhi_draw_card', 1)['stuff']}
         amount = sum(self.tw.get('renwuzhi_goods_price', k)['num'] * qty for k in costs)
-        await self.edit(role, lambda s: s['base'].update(free_diamond=amount // 2, diamond=amount // 2))
+        await self.edit(role, lambda s: s['base'].update(festival_coins={2000: amount // 2}, diamond=amount // 2))
         await self.draw(peer, 'buy_stuff', False, costs, 1, error=rw.ERR_DRAW_MONEY_NOT_ENOUGH)
         await self.draw(peer, 'buy_stuff', True, costs, 1)
-        self.assertEqual((self.base(role)['diamond'], self.base(role)['free_diamond']), (0, 0))
+        self.assertEqual((self.base(role)['diamond'], self.base(role)['festival_coins'][2000]), (0, 0))
         for n in costs:
             self.assertEqual(rw._bag_count(self.snapshot(role), n), qty)
 
