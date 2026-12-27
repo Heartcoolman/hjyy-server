@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
+from hjyy.services import recovery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG
 from tests.simulator.client import CHARACTER
@@ -78,6 +79,10 @@ class IslandFlow(ChapterCase):
         return target.guid
 
     async def test_letter_resumes_before_monologue_and_full_canghai_chain_pays_once(self):
+        # Passive HP/MP regeneration can publish an unrelated owner delta and
+        # sync_by_id between two quest packets. Keep just its clock fixed so
+        # the ordered terminal state, removal and reward checks remain exact.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         await self.start()
         async with self.client() as c:
             with patch.dict(CHARACTER, school=6, body_type=2):
