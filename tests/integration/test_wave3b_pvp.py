@@ -36,9 +36,11 @@ class Battles(Loopback):
             ns = self.routes.by_name['combat_skill_begin'].handler.__globals__
             self.enterContext(patch.dict(ns, time=SimpleNamespace(time=lambda: self.cast_time)))
         await a.wait_for(lambda: source.combat.pending_cd is None, desc='previous attack ended')
-        self.cast_time = max(self.cast_time, source.combat.deadlines.get(101, 0))
         actor = getattr(target, 'actor', target)
         await self.approach(a, source, actor)
+        # Combat.tick expires stale casts on the wall clock. The defender's
+        # first attack has no previous cooldown and follows a TCP round trip.
+        self.cast_time = max(time.time(), self.cast_time, source.combat.deadlines.get(101, 0))
         eid = actor.entity.wire_id
         tid = source.combat.last_tid + 1
         xyz, yaw = list(source.actor.body.position), source.actor.body.yaw
@@ -218,6 +220,7 @@ class Battles(Loopback):
         await self.acknowledge_transfer([c], [observer])
         self.assertEqual(observer.actor.body.spaceno, 5)
         self.assertFalse(pvp.busy(self.world, observer))
+        await c.wait_for(lambda: not c.props['battle_watching'], desc='spectator state cleared')
         self.assertFalse(c.props['battle_watching'])
 
     async def test_new_guild_battle_enters_flags_gathers_and_settles(self):
