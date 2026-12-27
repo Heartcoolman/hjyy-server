@@ -126,6 +126,8 @@ def apply_damage(world, attacker, target, amount, *, skill_id=0, critical=False,
     manager.hit(attacker, target.actor, actual, skill_id, critical=critical, blocked=blocked)
     manager.taken(target, attacker.actor, actual, skill_id)
     if not battle.hp[pid]:
+        from .lunjian_battle import terminal_hit
+        terminal_hit((attacker, target), target)
         manager.spar.finish(battle, winner=_pid(attacker))
     return dict(hp=battle.hp[pid], hp_max=battle.maximum[pid], dead=not battle.hp[pid])
 
@@ -334,9 +336,14 @@ class Sparring:
         elif name == 'qiecuo_reply':
             self._reply(player, args[0])
         elif battle := battle_for(self.world, player):
-            self.finish(battle)
+            # arena_battle_end has no reported winner. Only a valid paired
+            # participant can concede, departure still voids the spar.
+            other = next(uid for uid in battle.players if uid != _pid(player))
+            self.finish(battle, winner=other if self.valid(battle) else None)
         else:
-            self._event(_pid(player), 29, 6)
+            from . import lunjian_battle
+            if not lunjian_battle.concede(self.world, player):
+                self._event(_pid(player), 29, 6)
         await self.tick_locked(player)
 
     async def tick_locked(self, player):

@@ -395,7 +395,8 @@ class Requests(WorldCase):
         async with self.client() as a, self.client() as b:
             await self.enter(a)
             await self.lv(a, 18)
-            self.assertEqual(self.events(await self.request(a, 'lunjian_match')), [])
+            self.assertEqual(self.events(await self.request(a, 'lunjian_match')),
+                             [(2, queue.ERR_MATCH_ENROLL_LEVEL_LIMIT, {})])
             self.assertEqual(self.ljroot(a)['is_in_map'], 0)
             self.assertTrue(any(k[1:] == ('lunjian_match', 'below_open_level')
                                 for k in world.app.gaps.counts))

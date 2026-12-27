@@ -311,7 +311,16 @@ async def get_force_data(session, name, args):
     data = forces_panel.force_data(tw, force_id)
     if data and 'force_richang_task' in tw.rows and getattr(session, 'entity', None):
         from hjyy.services import b2_guild_force
-        data['force_task'] = b2_guild_force.force_tasks(tw, force_id)
+        completed = {}
+        async with _owned_player(session) as player:
+            if player and player.actor.properties.has_root('cycled_tasks_data'):
+                # forces_base:34,63,121 indexes by force_richang_task.id.
+                # finish_cycle increments total_cnt only on successful turn-in.
+                cycles = player.actor.properties.snapshot_root('cycled_tasks_data', View.STORE)
+                today = day_play.game_day(tw, time.time()).toordinal()
+                completed = {c['No']: c.get('total_cnt', 0) for c in cycles.values()
+                             if c.get('game_day') == today and 'No' in c}
+        data['force_task'] = b2_guild_force.force_tasks(tw, force_id, completed)
     if not data and reason is None:
         _gap(session, name, f'unknown_force_id {force_id}')
     await session.reply('get_force_data', data)

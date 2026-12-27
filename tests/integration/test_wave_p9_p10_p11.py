@@ -1040,11 +1040,20 @@ class Live(OfflineTest):
         for other in self.peers:
             await other.call('chiji_leave_feiting', spawn)
         await peer.wait_for(lambda: not a.flying and not b.flying, desc='off aircraft')
-        box = next(iter(room.boxes.values()))
+        # Visit actual candidate areas until a medicine chest enters view.
+        for row in self.tw.rows['spaces.s4006.interactAreaStuff'].values():
+            if any(obj.template == 25022 for obj in room.boxes.values()):
+                break
+            if 25022 in row['inter_stuff_list']:
+                await self.move_to(role, row['center_coordinate'])
+                async with role.lock:
+                    await self.world.flush_owner(role)
+        box = next(obj for obj in room.boxes.values() if obj.template == 25022)
         await self.approach(peer, role, box)
         await peer.call('rpc_pick_up_chiji_stuff', box.entity.wire_id, 3106021)
         await peer.wait_for(lambda: 3106021 in a.bag, desc='temporary medicine')
         self.assertEqual(self.item_count(role, 3106021), 0)
+        await self.move_to(role, self.tw.get('spaces.s4006.interactAreaStuff', 82)['center_coordinate'])
         await self.move_to(self.players[1], (1900., -210., 1500.))
         await self.pvp_tick(300)
         self.assertEqual(b.hp, b.maximum)
@@ -1105,16 +1114,21 @@ class Live(OfflineTest):
         for member in self.players:
             self.assertEqual(self.snapshot(member)[wars.HUNT]['mine_count_day'], 1)
             self.assertEqual(day_play.liveness(self.snapshot(member)), 10)
-        npc = next(iter(self.snapshot(role)[wars.LEDGER]))
+        await leader.wait_for(lambda: leader.props.get(wars.CAVE, {}).get('npcs'))
+        npcs = leader.props[wars.CAVE]['npcs']
+        npc = next(iter(npcs.values()))['ID'].decode('ascii')
+        self.assertTrue(int(npc) > 0)
+        self.assertEqual(npcs[npc]['state'], 0)
         sacrifice, search = 'rpc_treasure_cave_sacrifice', 'rpc_treasure_cave_frisk'
         self.assertEqual((await self.rpc(leader, sacrifice, npc, False, back=sacrifice))[0], 0)
         self.assertEqual((await self.rpc(leader, search, npc, back=search))[0], 0)
+        self.assertEqual(leader.props[wars.CAVE]['npcs'][npc]['state'], 2)
         after = self.snapshot(role)
         self.assertNotEqual((await self.rpc(leader, search, npc, back=search))[0], 0)
         self.assertEqual(self.snapshot(role)[NORMAL_BAG], after[NORMAL_BAG])
         self.assertEqual(self.item_count(role, 357001), 1)
-        _, role = await self.reconnect(leader, role)
-        self.assertEqual(self.snapshot(role)[wars.LEDGER][npc]['state'], 2)
+        resumed, _ = await self.reconnect(leader, role)
+        self.assertEqual(resumed.props[wars.CAVE]['npcs'][npc]['state'], 2)
 
     async def test_guild_declaration_charges_once_real_hit_and_stable_outcome(self):
         from hjyy.storage import guild as store

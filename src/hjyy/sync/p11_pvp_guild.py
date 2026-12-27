@@ -128,7 +128,8 @@ CHIJI = Rule(dict, OWN, children={
 
 def _npc_bag(flags):
     return Rule(dict, flags, keys=(str,), item=Rule(
-        dict, flags, children=_fields('No npc_type text_no state', int, flags)))
+        dict, flags, children={'ID': Rule(str, flags),
+                               **_fields('No npc_type text_no state', int, flags)}))
 
 
 ROOTS = {

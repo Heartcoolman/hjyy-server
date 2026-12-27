@@ -1001,7 +1001,7 @@ def _force_command(tw, codec, war, gid, roster, teams, leaders, points, values, 
         command = 3
     else:
         _check(number in points, 116710)
-        point = tw.get('guild_force_battle_stronghold_position', number)
+        point = tw.get(wars._force_table(war['scene']) + '_stronghold_position', number)
         x, y, z = point['point_position']
         _check(math.dist(pos, (x, y - point['hight'], z)) <= point['radius'], 116710)
         owner = points[number].get('owner')
@@ -1039,6 +1039,14 @@ def _force_buy(tw, data, action, args, now):
         _check(_positive(item) and _positive(count))
         offer = data['shop'].get(item)
         _check(offer and offer['button_type'] == 2 and level in offer['level'], NO_MATERIAL)
+    _charge_offer(data, offer, count, now)
+    if action == 'up_level':
+        data['level'] += 1
+    else:
+        data['material'][item] = data['material'].get(item, 0) + count
+
+
+def _charge_offer(data, offer, count, now):
     _check(now >= data.get('bought_at', 0) + 1, 1060063)
     amounts = defaultdict(int)
     for token, unit in offer['cost']:
@@ -1047,10 +1055,6 @@ def _force_buy(tw, data, action, args, now):
     _check(amounts and all(data['resource'].get(k, 0) >= cost for k, cost in amounts.items()), NO_RESOURCE)
     for token, amount in amounts.items():
         data['resource'][token] -= amount
-    if action == 'up_level':
-        data['level'] += 1
-    else:
-        data['material'][item] = data['material'].get(item, 0) + count
     data['bought_at'] = now
 
 
@@ -1065,10 +1069,40 @@ def _use_material(tw, codec, war, gid, data, points, position, args, now):
         number, count = wars.point_at(tw, war, now, position), count_or_point
     _check(number in points, 116710)
     _check(points[number].get('owner') == codec.wire(gid), 116711)
-    _check(data['material'].get(item, 0) >= count, NO_MATERIAL)
-    data['material'][item] -= count
+    # guild_battle_service:319,332 and guild_battle_shop:328,394,428.
+    # Button 3 directly builds at sh_no. It never purchases an inventory
+    # stack. Button 2 remains reserved for actual buy_material offers.
+    if offer['button_type'] == 3:
+        row = tw.get('guild_battle2_shop', item)
+        _check(war['scene'] == BATTLE2_SCENE and row['button_type'] == 3
+               and data['builds'].get(number, {}).get(item, 0) < row['count_max'], 116974)
+        _charge_offer(data, offer, count, now)
+    else:
+        _check(offer['button_type'] == 2 and data['material'].get(item, 0) >= count, NO_MATERIAL)
+        data['material'][item] -= count
     built = data['builds'].setdefault(number, {})
     built[item] = built.get(item, 0) + count
+
+
+def collect_resource(db, tw, war, gid, pid, area, key, now, cycle):
+    """guild_battle2_interact.profit: (side token, amount, probability).
+    Shared harvest is unique per area and refresh, including across restarts.
+    Do not grant optional personal drops, buffs or kitchen bonuses here.
+    """
+    current = _force_current(db, pid, now, (gid, war['id']))[1]
+    _check(current['scene'] == BATTLE2_SCENE, wars.FORCE_TIME)
+    conf = tw.get('guild_battle2_interact', key)
+    data = _force_data(db, current, gid)
+    if not db.execute('INSERT OR IGNORE INTO guild_conflict_events VALUES(?,?,?,?,?)',
+                      (war['id'], f'resource:{area}:{cycle}', gid, now, 'collect')).rowcount:
+        return False
+    for token, amount, chance in conf['profit']:
+        _check(token.is_integer() and amount.is_integer() and 0 <= chance <= 1, NO_RESOURCE)
+        if chance > wars.RANDOM.random():
+            code = int(token)
+            data['resource'][code] = data['resource'].get(code, 0) + int(amount)
+    db.execute('INSERT OR REPLACE INTO p12_force_state VALUES(?,?,?)', (war['id'], gid, _dump(data)))
+    return True
 
 
 def _force_guest(tw, war, title, follower, data, now):

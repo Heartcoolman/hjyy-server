@@ -901,7 +901,7 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
     async def test_zhulu_real_entrance_timer_revive_cap_and_score(self):
         room = await self.start(pvp.MOBA)
         self.assertEqual(room.scene, 24001)
-        self.assertEqual(room.deadline - room.starts, 2080)
+        self.assertEqual(room.deadline - room.starts, self.tw.get('wanfa_events', '272_111')['e10_jishishijian'])
         self.member(self.b).hp = 1
         self.assertIsNone(self.strike(self.a, self.b.actor))
         await self.tick(4)
@@ -930,7 +930,11 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
         for p in (self.a, self.b):
             await self.rpc(p, 'chiji_leave_feiting', [126., 75., 380.])
         self.assertFalse(a.flying)
-        box = next(iter(room.boxes.values()))
+        for no, xyz, _ in list(room.loot.values()):
+            if no == 25022:
+                pvp._reveal_areas(self.world, room, xyz)
+                break
+        box = next(obj for obj in room.boxes.values() if obj.template == 25022)
         cid = box.entity.wire_id
         self.assertEqual(box.properties.snapshot_root('No', View.OBSERVER), '25022_1')
         far = await self.rpc(self.a, 'rpc_pick_up_chiji_stuff', cid, 3106021)
@@ -955,6 +959,7 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
         picked = await self.rpc(self.b, 'rpc_pick_up_all_chiji_stuff', dropped.entity.wire_id)
         self.assertEqual(picked[2], 0)
         self.assertEqual(b.bag[3106021], 1)
+        self.a.actor.body.position = self.tw.get('spaces.s4006.interactAreaStuff', 82)['center_coordinate']
         self.b.actor.body.position = (1900., -210., 1500.)
         cfg = self.tw.get(pvp.GROUND, 1)
         self.assertEqual(pvp.circle(cfg, 375), (0, 1250.))

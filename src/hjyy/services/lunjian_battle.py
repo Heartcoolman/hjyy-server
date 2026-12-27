@@ -23,13 +23,16 @@ from dataclasses import dataclass, field
 import time
 from weakref import WeakKeyDictionary
 
+from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.storage.lunjian import save_opponent
 from hjyy.sync.live import validate_live
 from hjyy.sync.lunjian import ARENA, ROOT
+from hjyy.sync.nested import child_writes
 from hjyy.sync.schema import View
 from . import draft_policy, lunjian as rules
 from .movement import MoveError, movement_delivery
+from .visibility import frame
 
 ENTERING, FIGHTING, ENDED, SETTLED, ABANDONED, CLOSED = (
     'entering', 'fighting', 'ended', 'settled', 'abandoned', 'closed')
@@ -46,6 +49,7 @@ class Side:
     point: tuple
     source_epoch: int
     source_wei: int
+    tier: int = 0
     origin: tuple | None = None
     hp: int = 0
     hp_max: int = 0
@@ -130,6 +134,70 @@ def _in_arena(world, battle, side):
             and battle_for(world, side.player) is battle)
 
 
+# hit_server.behit_packed:652 consumes hit amounts. Remaining HP is an
+# attr_base property. Keep the overlay on each specific AOI subscription,
+# separate from persistence and from the shared public event stream.
+def terminal_hit(players, target):
+    for viewer in players:
+        sub = viewer.view if viewer is target else viewer.view.members.get(target.actor.guid)
+        if sub and (viewer is target or getattr(sub, 'actor', None) is target.actor):
+            viewer.view.duel_terminal = (target.actor, sub)
+
+
+async def flush_vitals(world, viewer):
+    from . import p11_spar
+    view = viewer.view
+    previous = getattr(view, 'duel_shown', {})
+    final = getattr(view, 'duel_terminal', None)
+    if final:
+        view.duel_terminal = None
+    active = {}
+    duel = battle_for(world, viewer)
+    if duel and duel.state == FIGHTING and can_damage(world, viewer, duel.other(viewer.actor.guid).player):
+        active = {s.guid: (s.player.actor, s.hp, s.hp_max) for s in duel.sides.values()}
+    elif (spar := p11_spar.battle_for(world, viewer)) and world.p11_team.spar.valid(spar):
+        active = {p.actor.guid: (p.actor, spar.hp[pid], spar.maximum[pid])
+                  for pid, p in spar.players.items()}
+    if not (active or previous or final):
+        return
+    shown = {}
+    keys = previous.keys() | active.keys()
+    if final:
+        keys.add(final[0].guid)
+    for guid in keys:
+        owner = guid == viewer.actor.guid
+        subscription = view if owner else view.members.get(guid)
+        actor = viewer.actor if owner else getattr(subscription, 'actor', None)
+        if not actor:
+            continue
+        before = previous.get(guid)
+        if before and before[0] is not subscription:
+            before = None
+        terminal = final and final[0] is actor and final[1] is subscription
+        current = active.get(guid)
+        if current and current[0] is not actor:
+            current = None
+        if not (before or current or terminal):
+            continue
+        public = actor.properties.snapshot_root('attr', View.OWNER if owner else View.OBSERVER)
+        if not {'HP', 'HP_MAX'} <= public.keys():
+            continue
+        original = {k: public[k] for k in ('HP', 'HP_MAX')}
+        values = dict(HP=current[1], HP_MAX=current[2]) if current else original
+        stamp = (subscription, actor.properties.revision, values)
+        if current:
+            shown[guid] = stamp
+        if before == stamp and not terminal:
+            continue
+        # A fatal cue and a surrender/settlement can precede the next tick.
+        # Deliver zero before restoring, without entering persistent death.
+        for attrs in ([dict(HP=0), values] if terminal else [values]):
+            packet = pb.AoiProp(guid=guid)
+            packet.props.extend(child_writes('attr', {}, attrs))
+            await viewer.session.conn.send(*frame('update_aoi_props', packet))
+    view.duel_shown = shown
+
+
 # ------------------------------------------------------------------ adapters
 
 
@@ -154,7 +222,10 @@ def candidates_for(world, viewer):
     if viewer.actor.body.spaceno not in arenas:
         return None
     battle = battle_for(world, viewer)
-    if (battle is None or viewer.pending
+    if battle is None:
+        from . import p11_battlefield
+        return p11_battlefield.watch_candidates(world, viewer)
+    if (viewer.pending
             or not _in_arena(world, battle, battle.sides[viewer.actor.guid])):
         return {}
     opponent = battle.other(viewer.actor.guid)
@@ -175,6 +246,20 @@ def can_damage(world, attacker, target):
                and s.pid not in world.teams.by_member and s.hp > 0 for s in (one, two))
 
 
+def concede(world, player):
+    # ArenaService.battle_end:155–157 has no arguments. Local policy:
+    # only the two live paired players may concede an ongoing fight.
+    battle = battle_for(world, player)
+    if not battle or battle.state != FIGHTING:
+        return False
+    other = battle.other(player.actor.guid)
+    if not can_damage(world, player, other.player):
+        return False
+    battle.state, battle.winner, battle.reason = ENDED, other.guid, 'concede'
+    state(world).ensure_loop()
+    return True
+
+
 def apply_damage(world, attacker, target, amount):
     """Server-computed damage from the shared combat entry. Never a client total.
 
@@ -188,6 +273,7 @@ def apply_damage(world, attacker, target, amount):
     side.hp = max(0, side.hp - amount)
     dead = side.hp == 0
     if dead:
+        terminal_hit((attacker, target), target)
         battle.state = ENDED
         battle.winner = attacker.actor.guid
         battle.reason = 'death'
@@ -257,7 +343,7 @@ def open_battle(world, first, second):
     entry = world.scenes.entrance(arena)
     battle = Battle(id=raw.hex(), arena=arena, space_id=world.app.codec.wire(raw),
                     yaw=float(entry['yaw'] or 0.0), created=time.monotonic(),
-                    sides={e.guid: Side(e.guid, e.pid, e.player, points[i], e.epoch, e.xiuwei)
+                    sides={e.guid: Side(e.guid, e.pid, e.player, points[i], e.epoch, e.xiuwei, tier=e.tier)
                            for i, e in enumerate((first, second))})
     current.battles[battle.id] = battle
     for guid in battle.sides:
