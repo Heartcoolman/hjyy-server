@@ -36,6 +36,7 @@ class Seen:
     kind: str
     data: dict
     xyz: tuple
+    yaw: float = 0.
 
     @property
     def number(self):
@@ -105,7 +106,8 @@ class Phone(Peer):
             return
         if method == 12:
             fields = read_area_fields(msg.props.props)
-            entry = Seen(msg.guid, msg.id, msg.name.decode(), fields, xyz(msg.props.pos.pos))
+            entry = Seen(msg.guid, msg.id, msg.name.decode(), fields, xyz(msg.props.pos.pos),
+                         msg.props.pos.dir.yaw)
             if msg.guid in self.entries:
                 raise AssertionError(f'duplicate create {msg.guid}')
             self.entries[msg.guid] = entry
@@ -132,6 +134,8 @@ class Phone(Peer):
             for pos in msg.pos:
                 if pos.guid in self.entries and pos.HasField('pos'):
                     self.entries[pos.guid].xyz = xyz(pos.pos)
+                if pos.guid in self.entries and pos.HasField('dir'):
+                    self.entries[pos.guid].yaw = pos.dir.yaw
             return
         if method == 9:
             for guid in (*msg.leave, *msg.remove):
@@ -177,6 +181,7 @@ class Phone(Peer):
                 self.hostile_casts.append((self.now(), msg.id, args[1][0]))
         # Keep acknowledgements consumed by the driver, not thousands of motion cues.
         if name in ('rpc_enter_space_back', 'rpc_stuff_operation_back', 'rpc_equip_studio', 'rpc_bank',
+                    'rpc_email_pull_emails_back', 'rpc_email_receive_email_reward_back',
                     'rpc_instance_get_email_reward', 'rpc_interactcom_change_state_back',
                     'rpc_interactcom_collect_back', 'rpc_interactcom_finish_collect_back',
                     'rpc_space_wanfa_yesu_get_house_status_back', 'rpc_space_wanfa_yesu_enter_house_back',

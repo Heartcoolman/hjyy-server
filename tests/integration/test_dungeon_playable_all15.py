@@ -22,7 +22,7 @@ from hjyy.entities import player_avatar
 from hjyy.entities.avatar_members import imp_bot_leader, imp_combat
 from hjyy.services import (battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
                            equip_repair, equipment,
-                           level_cap, p10_scene_actions, qinggong, recovery,
+                           level_cap, mail, p10_scene_actions, qinggong, recovery,
                            runtime, story_navigation, visibility, visits, world_traps,
                            xianyu_roof)
 from hjyy.services.task_items import NORMAL_BAG
@@ -89,6 +89,7 @@ class Playable(OfflineTest):
         self.stamped = None
         self.reacted = 0
         self.dodges = 0
+        self.avoided = set()
         self.markers = []
         self.danger = {}
         for field in self.tw.rows['magic_fields'].values():
@@ -422,10 +423,41 @@ class Playable(OfflineTest):
     async def evade(self, mob):
         """Back out of an announced rectangle, circle or fan at ordinary run speed."""
         p = self.peer
+        if self.prohibited('fb_move') or self.controlled():
+            return False
+        # Some warnings have an AOI actor but no animation cue. The actual
+        # field pose is fixed even when the boss turns for a later attack.
+        for e in list(p.entries.values()):
+            if (e.kind != 'MagicFieldEntity' or e.wire in self.avoided
+                    or e.data.get('owner_id') != mob.wire):
+                continue
+            field = self.tw.get('magic_fields', f"{e.number}_{e.data['level']}")
+            if field.get('movement') != 1 or not field.get('width') or not field.get('length'):
+                continue
+            ahead = math.sin(e.yaw), math.cos(e.yaw)
+            side = ahead[1], -ahead[0]
+            dx, dz = p.raw.xyz[0]-e.xyz[0], p.raw.xyz[2]-e.xyz[2]
+            front = dx*ahead[0] + dz*ahead[1]
+            across = dx*side[0] + dz*side[1]
+            margin = self.model['cap_box'][0]
+            width = field['width'] * .5 + margin
+            if not (-margin <= front <= field['length'] + margin and abs(across) <= width):
+                continue
+            remaining = e.data['create_time'] + field.get('delay_settlement', 0) - self.clock.time()
+            shift = math.copysign(width + .55 - abs(across), across)
+            if remaining <= abs(shift) / self.run_speed:
+                continue
+            dest = (p.raw.xyz[0] + shift*side[0], p.raw.xyz[1], p.raw.xyz[2] + shift*side[1])
+            dest = self.stand_off(dest, mob.xyz, self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal'] - .08)
+            if (abs((dest[0]-e.xyz[0])*side[0] + (dest[2]-e.xyz[2])*side[1]) <= width
+                    or math.dist(dest, p.raw.xyz) > remaining * self.run_speed):
+                continue
+            if await self.walk(dest):
+                self.avoided.add(e.wire)
+                self.dodges += 1
+            return True
         recent = p.hostile_casts[self.reacted:]
         self.reacted = len(p.hostile_casts)
-        if self.prohibited('fb_move'):
-            return False
         for when, caster, args in reversed(recent):
             if caster != mob.wire or len(args) < 7:
                 continue
@@ -479,7 +511,7 @@ class Playable(OfflineTest):
                 remaining = when + ts - self.clock.elapsed
                 if (point['area_type'] == 3 and point.get('width') and retreat > distance + 3
                         and 0 < remaining and distance > point['width'] / 2 + .6):
-                    width = point['width'] / 2 + self.model['cap_box'][0] + .25
+                    width = point['width'] / 2 + self.model['cap_box'][0] + .04
                     dest = self.clear_arc(pos, width, line=True)
                     if dest and math.dist(p.raw.xyz, dest) < self.run_speed * remaining:
                         if await self.walk(dest):
@@ -589,6 +621,8 @@ class Playable(OfflineTest):
             return
         if not await self.cast(sid, group):
             return
+        if boss and mob.hp and mob.guid in p.entries:
+            await self.evade(mob)
         await self.step(.1)
         self.assertLess(mob.hp, before, (mob.number, self.where(), self.last_rejections() if mob.hp == before else []))
         if self.tid % 200 == 0 or self.debug_battle and boss and self.tid % 20 == 0:
@@ -687,10 +721,49 @@ class Playable(OfflineTest):
             self.assertTrue(seen & p.kills & p.hits.keys(), (self.scene, group, by_number.keys()))
         self.assertGreater(len(p.kills), len(bosses))
         self.assertTrue(p.hostile_casts, self.where())
+        self.assertGreater(p.receipts['rpc_skill_notify'], 0, self.where())
         self.assertFalse(any(k.startswith('boss_in_battle_') for k in p.space), self.where())
         self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid // 2)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_error'], 0)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_report_in_cd'], 0)
+
+    async def store_loot(self, keep=None):
+        """Free slots in the most crowded tabs by banking unopened loot."""
+        p = self.peer
+        page = p.props[BANK][0]
+        candidates = []
+        for tab in SOURCES:
+            items = p.props.get(tab, {})
+            if not items.get('capacity'):
+                continue
+            keys = [k for k, v in items.items() if k != keep and isinstance(v, dict)
+                    and v.get('No') and self.tw.rows['stuff_item_no_to_type'].get(
+                        v['No'], {}).get('stuff_type') not in (4, 3102)]
+            candidates.extend(((i + 1) / items['capacity'], k) for i, k in enumerate(keys))
+        free = page['capacity'] - sum(isinstance(v, dict) for v in page.values())
+        self.assertGreater(free, 0)
+        store = [k for _, k in sorted(candidates, reverse=True)[:free]]
+        self.assertTrue(store)
+        await p.call('bank_store_all', 0, store)
+        reply = await p.wait_rpc('rpc_bank')
+        self.assertEqual([text(reply[0]), reply[1]], ['store', 0], reply)
+        await p.barrier()
+        self.note('storage', len(store))
+
+    async def claim_bonus(self, number):
+        p = self.peer
+        await p.call('rpc_email_pull_emails', mail.SYS_EMAIL, 0, mail.PULL_EMAIL_NUM_LIMIT)
+        result, letters, category, offset = await p.wait_rpc('rpc_email_pull_emails_back')
+        self.assertEqual((result, category, offset), (0, mail.SYS_EMAIL, 0))
+        matching = [r for r in letters if not r['info'].get('is_re')
+                    and dict(r['info'].get('reward', {}).get('stuffs', ())).get(number) == 1]
+        self.assertEqual(len(matching), 1, ('missing bonus', self.scene, number, len(letters)))
+        eid = matching[0]['eid']
+        await self.store_loot()
+        await p.call('rpc_email_receive_email_reward', category, eid)
+        self.assertEqual(await p.wait_rpc('rpc_email_receive_email_reward_back'), [0, category, eid])
+        await p.barrier()
+        self.note('mail', number)
 
     async def open_bonus(self):
         """Open the actual delivered box after returning to the original map."""
@@ -699,7 +772,12 @@ class Playable(OfflineTest):
         number, = [no for no, low, high in self.tw.get('rewards', reward)['fixed_stuff']
                    if low == high == 1 and self.tw.rows['stuff_items'].get(no, {}).get('item_box')]
         bag = destination(self.tw, number)
-        key = next(k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number)
+        def boxes():
+            return [k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number]
+        if not boxes():
+            await self.claim_bonus(number)
+        self.assertEqual(len(boxes()), 1, number)
+        key, = boxes()
         held = dict(p.props[bag][key])
         before = dict(p.props.get('character', {}).get('character_values', {}))
         await p.call('rpc_use_stuff_multi', key, 1)
@@ -710,22 +788,7 @@ class Playable(OfflineTest):
             # very same box. Never delete an item or enlarge a test bag.
             self.assertEqual(p.props[bag][key], held)
             self.assertEqual(p.props.get('character', {}).get('character_values', {}), before)
-            page = p.props[BANK][0]
-            candidates = []
-            for tab in SOURCES:
-                items = p.props.get(tab, {})
-                if not items.get('capacity'):
-                    continue
-                keys = [k for k, v in items.items() if k != key and isinstance(v, dict)
-                        and v.get('No') and self.tw.rows['stuff_item_no_to_type'].get(
-                            v['No'], {}).get('stuff_type') not in (4, 3102)]
-                candidates.extend(((i + 1) / items['capacity'], k) for i, k in enumerate(keys))
-            store = [k for _, k in sorted(candidates, reverse=True)[:page['capacity']]]
-            self.assertTrue(store)
-            await p.call('bank_store_all', 0, store)
-            reply = await p.wait_rpc('rpc_bank')
-            self.assertEqual([text(reply[0]), reply[1]], ['store', 0], reply)
-            self.note('storage', len(store), 'box', number)
+            await self.store_loot(key)
             await p.call('rpc_use_stuff_multi', key, 1)
             result = await p.wait_rpc('rpc_stuff_operation_back')
         self.assertEqual(result[:2], [1, 0], (number, result))
@@ -745,6 +808,13 @@ class Playable(OfflineTest):
             self.assertEqual(p.receipts['rpc_space_wanfa_yesu_enter_house_back'], 1)
             self.assertTrue(any(m == child and kind == 'Monster' and wire in p.kills
                                 for m, kind, _, _, wire in p.created))
+            local = [wire for m, kind, _, _, wire in p.created if m == child and kind == 'Monster']
+            self.assertEqual(len(local), sum(bool(r.get('is_loaded')) for r in
+                                             self.tw.rows[f'spaces.s{child}.monster'].values()))
+            self.assertLessEqual(set(local), p.kills)
+        chests = [serial for m, kind, serial, no, _ in p.created if kind == 'InteractComEntity'
+                  and self.tw.get('components', text(no)).get('collect') and m in (child, scene)]
+        self.assertCountEqual(self.chests, set(chests))
         self.assertCountEqual(self.flights, [i for i, r in self.rows('navipoint').items() if r['No'] == 2])
         self.assertTrue(self.portals, (scene, p.transforms))
         self.assertCountEqual(self.opens, [i for i, row in self.rows('interactPointStuff').items()
@@ -770,6 +840,12 @@ class Playable(OfflineTest):
         await p.call('apply_quit_space')
         await self.arrive(self.start_map)
         self.assertNotIn('quest_no', p.space)
+        self.assertFalse(p.space.get('trap_target'))
+        self.assertFalse(p.space.get('monster_target'))
+        self.assertFalse(p.prompts)
+        private = {wire for m, kind, _, _, wire in p.created if m in (scene, child)
+                   and kind in ('Monster', 'Npc', 'BattleNpc', 'HeightTrapEntity', 'InteractComEntity')}
+        self.assertLessEqual(private, p.gone)
         self.assertEqual(p.receipts['rpc_instance_get_email_reward'], 1)
         self.check_ledger(bosses)
         bonus = await self.open_bonus()
@@ -803,6 +879,7 @@ class Playable(OfflineTest):
                       buttons=self.buttons, portals=self.portals, warps=relocations['dungeon_event'],
                       qfly=self.flights, fires=self.opens, chests=self.chests, room=child,
                       over=end, exit=p.raw.map_no, clears=1, bonus=bonus,
+                      claimed=p.receipts['rpc_email_receive_email_reward_back'],
                       corrections=self.server.counters['position_corrections'], deaths=p.deaths)
         self.note('verified', json.dumps(record, ensure_ascii=False))
         if report := os.environ.get('HJYY_DUNGEON_REPORT'):
