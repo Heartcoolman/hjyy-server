@@ -811,6 +811,10 @@ class Playable(OfflineTest):
 
     async def play(self, scene):
         await self.enter(scene)
+        await self.drive(scene)
+        await self.finish()
+
+    async def drive(self, scene):
         p = self.peer
         deadline = self.tw.get('scene_info', scene)['duration']
         previous = None
@@ -861,7 +865,6 @@ class Playable(OfflineTest):
             else:
                 await self.step(.5)
         self.note('clear', len(p.kills), p.stages, self.flights, self.buttons, self.opens)
-        await self.finish()
 
 
 def _case(scene):
