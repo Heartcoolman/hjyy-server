@@ -6,6 +6,7 @@ from hjyy.sync.live import CATALOG, FieldError
 from hjyy.sync.p10_inventory import FORMATION, STACK_TABS
 from . import diamonds
 from .chapter import instance_key
+from .item_routing import SPECIAL_TABS, matches_existing_tab
 from .movement import movement_delivery
 from .secret_book import SecretBookBag
 from .tables import TableError, positive
@@ -15,23 +16,6 @@ from .task_items import BAG, NORMAL_BAG, item_entries
 EQUIPMENT, ORDINARY, TASK = 1, 3, 4
 USE, CLEAR, WRAP = 1, 6, 14
 OK, BAD_COUNT, BAD_TYPE, BAD_INPUT, BAD_ID, BAD_ITEM = 0, 105077, 105093, 105094, 105096, 105097
-
-# BagMain.__init__:203–257 and _clean_up_bag:374–385 include the following
-# tabs even with no entries. stuff_consts.py:7–55,636–676,785–860 maps each
-# to a separate bag. Never redirect a request for an empty tab to normal items.
-_EXTRA_TABS = {
-    3167: 'shenbing_stuffs_data', 3168: 'dragon_diamond_stuffs_data',
-    3190: 'canbing_stuffs_data', 3192: 'mold_stuffs_data',
-    341: 'identity_stuffs_data', -1: 'homeworld_stuffs_data', 3102: 'activity_stuffs_data',
-    384: 'offline_work_stuffs_data', 3130: 'hj_stuffs_data', 375: 'mentor_stuffs_data',
-    3118: 'saodang_fuben_stuffs_data', 32: 'secret_book_stuffs_data',
-    3158: 'elite_chef_stuffs_data', 3129: 'pet_stuffs_data', 3140: 'npc_token_stuffs_data',
-    3171: 'zongmen_stuffs_data', 3191: 'tianyan_stuffs_data', 3147: 'zhenfa_stuffs_data',
-    392: 'wuji_stuffs_data', 389: 'created_skill_seg_bag', 394: 'skills.self_created_skills',
-    301616: 'scs_view_stuffs_data', 390: 'dzp_stuffs_data', 3112: 'cantie_stuffs_data',
-    3113: 'xinde_stuffs_data', 3154: 'renwuzhi_stuffs_data', 3103: 'jingmai_stuffs_data',
-}
-
 
 def _identity(item):
     # No trading transitions. Keep items with different metadata separate.
@@ -164,8 +148,79 @@ def organize(state, items, ids):
     return OK
 
 
+def _compact_special(state, items, kind):
+    """TW avatar/stuffs:39–100,499–527. Check the entire tab before moving anything."""
+    path, config = SPECIAL_TABS[kind]
+    bag, rule = state, CATALOG
+    for part in path.split('.'):
+        _require(type(bag) is dict, 'invalid_bag')
+        bag = bag.get(part, {})
+        rule = rule.children.get(part) if rule else None
+    _require(type(bag) is dict, 'invalid_bag')
+    if rule:
+        rule.validate(bag)
+        fields = rule.children
+    else:
+        # Existing detached skill/mold/activity objects only. No new grant,
+        # save schema or feature unlock. SelfCreatedSkillBag:27–28 has timers.
+        fields = {'capacity'}
+        if kind == 394:
+            fields.update(('common_cd_ts', 'common_cd_skill_id'))
+        _require(all(type(bag[k]) is int for k in fields & bag.keys()), 'invalid_metadata')
+    if not bag.keys() - fields:
+        return
+    cfg = items.data.get('stuff_config', config)
+    capacity = bag.get('capacity', cfg['initial_num'])
+    _require(positive(capacity) and cfg['initial_num'] <= capacity <= cfg['num_cap']
+             and (capacity - cfg['initial_num']) % 5 == 0, 'invalid_capacity')
+    slots, totals, groups, order = set(), {}, {}, {}
+    for key, item in bag.items():
+        if key in fields:
+            continue
+        _require(type(key) is str and artifact.INSTANCE.fullmatch(key) and type(item) is dict,
+                 'invalid_instance')
+        no, slot, count = item['No'], item['index'], item['wrap_count']
+        _require(positive(slot) and slot <= capacity and slot not in slots and positive(count)
+                 and type(item.get('bind', 0)) is int and item.get('bind', 0) in (0, 1)
+                 and positive(no) and matches_existing_tab(items.data, kind, no), 'invalid_stack')
+        slots.add(slot)
+        size, cap = items.limits(no)
+        totals[no] = totals.get(no, 0) + count
+        _require(count <= size and (cap is None or totals[no] <= cap), 'over_limit')
+        row = items.data.get('stuff_items', no)
+        order[no] = (row.get('type', 10000), row.get('subtype', 10000), -row.get('star', 1), no)
+        # Segments, skills, views and molds have wrap_limit=1. Paid notes
+        # have an instance-bound return entitlement (_paid_count).
+        identity = key if size == 1 or '_paid_count' in item else _signature(_identity(item))
+        groups.setdefault(identity, []).append((key, item))
+
+    # Keep group ties stable by previous slot. Within a group fill the
+    # largest stack from the smallest, retaining the same IDs as _wrap_items.
+    def group_order(group):
+        return order[group[0][1]['No']], min(item['index'] for _, item in group)
+
+    index = 1
+    for group in sorted(groups.values(), key=group_order):
+        group.sort(key=lambda pair: (-pair[1]['wrap_count'], pair[1]['index']))
+        limit = items.limits(group[0][1]['No'])[0]
+        low = 0
+        while low < len(group) - 1:
+            target, (key, source) = group[low][1], group[-1]
+            moved = min(limit - target['wrap_count'], source['wrap_count'])
+            target['wrap_count'] += moved
+            source['wrap_count'] -= moved
+            if not source['wrap_count']:
+                del bag[key]
+                group.pop()
+            else:
+                low += 1
+        for _, item in group:
+            item['index'] = index
+            index += 1
+
+
 def compact(state, items, kind):
-    """Preserve relative order. Quest items and equipment only close empty slots."""
+    """Clean one requested tab. Quest items and equipment only close empty slots."""
     if type(kind) is not int:
         return BAD_TYPE
     if kind == 32:
@@ -183,7 +238,9 @@ def compact(state, items, kind):
         for index, (_, item) in enumerate(_ordered(bag), start=1):
             item['index'] = index
         return OK
-    if kind == 3147 and state.get(FORMATION):
+    if kind == 3147:
+        if state.get(FORMATION, {}) == {}:
+            return OK
         from .p10_inventory import FormationItems
         formation = FormationItems.load(items.data)
         try:
@@ -197,7 +254,7 @@ def compact(state, items, kind):
         return OK
     if kind in (3167, 3168):
         # stuff_consts.get_bag_name_by_type:785. Only object IDs are items.
-        root = _EXTRA_TABS[kind]
+        root = artifact.BAG if kind == 3167 else artifact.DIAMONDS
         bag = state.get(root, {})
         if type(bag) is not dict:
             return BAD_TYPE
@@ -215,7 +272,7 @@ def compact(state, items, kind):
                     item['index'] = index
             except (KeyError, TypeError, ValueError):
                 return BAD_TYPE
-            return OK
+        return OK
     if kind in STACK_TABS:
         from .item_routing import _Tab
         root, config = STACK_TABS[kind]
@@ -231,24 +288,11 @@ def compact(state, items, kind):
         for index, (_, stack) in enumerate(_ordered(bag), 1):
             stack['index'] = index
         return OK
-    if kind in _EXTRA_TABS:
-        extra = state
-        rule = CATALOG
-        for key in _EXTRA_TABS[kind].split('.'):
-            if type(extra) is not dict:
-                return BAD_TYPE
-            extra = extra.get(key, {})
-            rule = rule.children.get(key) if rule is not None else None
-        # TW StuffsBagBase/derived bags also contain initialization flags and
-        # counters. Declared metadata alone is an empty tab, not an item.
-        fields = set(rule.children) if rule is not None else {'capacity'}
-        if type(extra) is not dict or extra.keys() - fields:
+    if kind in SPECIAL_TABS:
+        try:
+            _compact_special(state, items, kind)
+        except (KeyError, TypeError, ValueError):
             return BAD_TYPE
-        if rule is not None:
-            try:
-                rule.validate(extra)
-            except ValueError:
-                return BAD_TYPE
         return OK
     if kind == diamonds.KIND:
         bag = state.get(diamonds.BAG, {})

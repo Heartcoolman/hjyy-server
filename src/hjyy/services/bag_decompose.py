@@ -19,7 +19,8 @@ from hjyy.sync.live import FieldError
 from . import equipment
 from .chapter import instance_key
 from .consumables import roll_reward
-from .mail import MailError, apply_reward
+from .bag_disposal import grant_reward
+from .mail import MailError
 from .stacks import BAD_COUNT, BAD_ID, BAD_INPUT, BAD_ITEM, OK
 from .tables import TableError
 from .task_items import BAG, NORMAL_BAG
@@ -110,7 +111,7 @@ def _apply(world, state, sources, payload):
             state[root][key]['wrap_count'] -= count
         else:
             del state[root][key]
-    apply_reward(world, state, payload)
+    grant_reward(world, state, payload)
 
 
 def _decompose(world, state, requests):

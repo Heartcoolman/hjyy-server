@@ -5,7 +5,6 @@ gift, claim key or appearance is committed before replying. An unsupported
 cost, delivery route, calendar or answer key fails the whole transaction.
 """
 from collections import Counter
-from copy import deepcopy
 from datetime import date, datetime
 import math
 import unicodedata
@@ -17,11 +16,12 @@ from hjyy.sync.equipment import WORN
 from hjyy.sync.gifts import ONLINE
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import FORMATION
-from . import consumables, day_play, gifts, item_routing, item_settings, life_skills, mail, mall
+from . import bag_disposal, consumables, day_play, gifts, item_routing, item_settings, life_skills, mail, mall
 from . import p9_zongpai, p10_inventory, potential, secret_book, shop, trade
 from .chat_contract import BODY_TYPE_GENDER
 from .tables import TableError, positive
 from .task_items import BAG as TASK_BAG, NORMAL_BAG, NormalItems, item_entries
+from .tw_data import generation_index
 
 Refused = trade.Refused
 require = p10_inventory.require
@@ -110,57 +110,25 @@ def _reward(world, state, number, count=1):
     row = _row(tw, 'rewards', number)
     pack = consumables.roll_reward(tw, row, count, level=state['base']['level'])
     require(pack, shop.FORBIDDEN)
-    prev = deepcopy(state.get(NORMAL_BAG, {})) if state[LOCAL].get('recycle') else None
-    for token, amount in pack.pop('tokens', ()):
-        _credit(state, tw, token, amount)
-    if pack:
-        mail.apply_reward(world, state, pack)
-    if prev is not None:
-        apply_recycle(state, tw, prev)
+    with bag_disposal.recycling(state, tw) as trial:
+        for token, amount in pack.pop('tokens', ()):
+            _credit(trial, tw, token, amount)
+        if pack:
+            mail.apply_reward(world, trial, pack)
 
 
-def _totals(bag):
-    result = Counter()
-    for _, entry in item_entries(bag):
-        result[entry['No'], bool(entry.get('bind'))] += entry['wrap_count']
-    return result
+_totals = bag_disposal.stack_totals
 
 
 def apply_recycle(state, tw, previous):
-    """Only a confirmed reward can call this. Stacking or splitting is neutral.
+    """Compatibility entry for callers holding an ordinary-bag snapshot."""
+    if previous is not None:
+        bag_disposal.apply_recycle(state, tw, {NORMAL_BAG: previous})
 
-    bag_auto_recycle_float:135–166,259,272 and recycle_stuff_items_condition.
-    SERVER_DRAFT_POLICY: only player_select, never infer conditional progress.
-    Paid components, locked stacks and old holdings are left intact.
-    """
-    selected = state.get(LOCAL, {}).get('recycle')
-    if not selected or previous is None:
-        return
-    bag = state.get(NORMAL_BAG, {})
-    allowed = {n for k, on in selected.items() if on == 1
-               for n in tw.get('recycle_stuff_items_type', k)['stuff_list']}
-    gained = _totals(bag) - _totals(previous)
-    for iid, obj in list(item_entries(bag)):
-        no = obj['No']
-        if no not in allowed or obj.get('is_lock') or obj.get('locked'):
-            continue
-        cfg = tw.get('recycle_stuff_items', no)
-        condition = tw.get('recycle_stuff_items_condition', cfg['back_condition'])
-        bound = bool(obj.get('bind'))
-        if (condition['condition_name'] != 'player_select' or cfg.get('only_lock') and not bound
-                or not (cfg.get('back_item') or cfg.get('back_token'))):
-            continue
-        before = previous.get(iid, {})
-        prior = before.get('wrap_count', 0) if before.get('No') == no else 0
-        num = min(obj['wrap_count'] - prior, gained[no, bound])
-        if num <= 0:
-            continue
-        _take(state, no, num, key=iid)
-        gained[no, bound] -= num
-        for currency, value in cfg.get('back_token', ()):
-            _credit(state, tw, currency, value * num)
-        for target, value in cfg.get('back_item', ()):
-            mail.grant_item(state, tw, target, value * num)
+
+def _grant_item(state, tw, number, count):
+    with bag_disposal.recycling(state, tw) as trial:
+        mail.grant_item(trial, tw, number, count)
 
 
 def set_recycle(state, tw, kind, enabled):
@@ -217,7 +185,7 @@ def formula(state, tw, platform, number, entity, now, *, rng=None):
     item = recipe['stuff_no'] if success else recipe.get('fail_stuff_no')
     if item:
         qty = recipe['stuff_count'] if success else 1
-        item_routing.grant_stacks(state, tw, [(item, qty)], bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(item, qty)], bind=int(bound), recycle=True)
     elif not success:
         require(not recipe.get('final_fail_stuff'), shop.FORBIDDEN)
     # SERVER_DRAFT_POLICY: reserve the station time until the next call.
@@ -244,8 +212,9 @@ def free_formula(state, tw, platform, materials, entity, duration):
                 and sum(supplied.values()) >= row.get('all_stuff_total_min', 0)):
             matches.append(no)
     require(len(matches) == 1, life_skills.CANNOT_FIND_SYNTHETIC)
-    code, items = life_skills.free_compose(state, tw, matches[0], supplied)
-    require(not code, code)
+    with bag_disposal.recycling(state, tw) as trial:
+        code, items = life_skills.free_compose(trial, tw, matches[0], supplied)
+        require(not code, code)
     return dict(formula_id=matches[0], stuffs=items)
 
 
@@ -371,7 +340,7 @@ def item_change(state, tw, name, args):
         consume, count = row['catalyst_no'][0]
         bound = _take(state, no, 1, key=key)
         bound |= _take(state, consume, count)
-        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound), recycle=True)
         return dict(No=target)
     if name == 'rpc_swap_stuff':
         # stuff_func.swap_stuff:2177–88. No generic cross-school exchange
@@ -381,7 +350,7 @@ def item_change(state, tw, name, args):
         require(positive(target) and target == cfg.get('school_%d' % state['base']['school']),
                 shop.FORBIDDEN)
         bound = _take(state, no, 1, key=key)
-        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound), recycle=True)
         return dict(No=target)
     if name == 'rpc_gadget_trans_from_stuff':
         # imp_homeworld_gadget:19 requires a real furniture instance. The
@@ -403,7 +372,7 @@ def item_change(state, tw, name, args):
         require(used.get(tag, 0) + option['count'] <= recipe['exchange_time'], shop.LIMIT)
         bound = _take(state, no, recipe['parts_num'] * option['count'], key=key)
         target, = recipe['cloth_id']
-        item_routing.grant_stacks(state, tw, [(target, option['count'])], bind=int(bound))
+        item_routing.grant_stacks(state, tw, [(target, option['count'])], bind=int(bound), recycle=True)
         used[tag] = used.get(tag, 0) + option['count']
         return dict(No=no)
     # stuff_service:1820 and custom_badge_modify:115,123. No badge text can
@@ -488,7 +457,7 @@ def buy_limited(state, tw, raw, count, now):
     history = state[LOCAL].setdefault('shop_last', {})
     require(sid not in history or now - history[sid] >= row.get('purchase_cd', 0), gifts.COOLDOWN)
     _pay(state, tw, row['currency_type'], row['real_price'] * count)
-    mail.grant_item(state, tw, row['stuff_no'], count)
+    _grant_item(state, tw, row['stuff_no'], count)
     token, qty = row['purchase_gift']
     if qty:
         require(token == cfg['huachuan_fanli_currency_id'], shop.FORBIDDEN)
@@ -517,7 +486,7 @@ def cheap_gift(state, tw):
     book = state[LOCAL]
     require(book.get('cheap', 0) < row['limit_num'], p10_inventory.CART_USED)
     _pay(state, tw, *row['price'])
-    mail.grant_item(state, tw, *row['thbox_stuffs'])
+    _grant_item(state, tw, *row['thbox_stuffs'])
     book['cheap'] = book.get('cheap', 0) + 1
     return {}
 
@@ -588,16 +557,23 @@ def refresh(data, tw, now, *, login=False):
             for key in ('ren_answers', 'di_answers', 'chests', 'dishi_pause', 'pve_claims'):
                 book.pop(key, None)
             pve = data.get('pvp_level', {})
-            if 'pve_score' in pve:
+            if any(k in pve for k in ('pve_score', 'pve_tasks', 'pve_box')):
                 pve.update(pve_score=0, pve_tasks={}, pve_box={}, pve_last_refresh=now)
         book.update(week=week, pursue_limit=pursue_limit(tw, now))
     if day > book.get('day', 0):
+        book.get('events', {}).pop('today_richang_exp', None)
         if book.get('day'):
             cfg = tw.get('tlshop_settings', 1)
             if cfg['huachuan_fanli_reset_cycle'] == 1:
                 data[fields.LIMITED]['reward_stages'].clear()
                 data['base'].get('festival_coins', {}).pop(cfg['huachuan_fanli_currency_id'], None)
         book.update(day=day, cheap=0)
+    ren = data[fields.REN]
+    if (not ren['quests'] and not ren['right_count'] and not ren['has_fetch_stuff']
+            and not book.get('ren_answers') and _exam_available(data, tw, now, 29)):
+        cfg = tw.get('keju_config', 0)
+        _issue_questions(tw, book, ren, 'ren_answers', cfg['first_question_bank'],
+                         cfg['first_question_number'])
     limited = data[fields.LIMITED]
     if limited['ts_end'] > 0 and limited['ts_end'] <= now:
         data[fields.LIMITED] = dict(ts_start=-1, ts_end=-1,
@@ -728,7 +704,7 @@ def recycle_box(state, tw, no, count, now):
     prices = dict(zip(cfg['item_name'], cfg['price'], strict=True))
     require(positive(count) and positive(no) and no in prices, shop.BAD_COUNT)
     _pay(state, tw, cfg['currency_type'], prices[no] * count)
-    mail.grant_item(state, tw, no, count)
+    _grant_item(state, tw, no, count)
     return dict(No=no)
 
 
@@ -738,9 +714,17 @@ def coupon(world, state, stage, now):
     # Only server-booked coupon counts may vest, never grant on item possession.
     limits = (100, 250, 400, 550, 700)
     require(positive(stage) and stage <= len(limits), shop.BAD_ID)
-    window = world.tw.get('welfare_newperson_help_config', 1)['activity_valid_time']
+    cfg = world.tw.get('welfare_newperson_help_config', 1)
+    window = cfg['activity_valid_time']
     start, end = (datetime(*v, tzinfo=day_play.TZ).timestamp() for v in window)
-    require(start <= now <= end, shop.CLOSED)
+    # welfare_newperson_fund_util:17–28,123–131 uses an open interval,
+    # and days from server opening to creation (05:00), not days since login.
+    require(start < now < end, shop.CLOSED)
+    opened = getattr(getattr(getattr(world, 'app', None), 'config', None), 'server_open_ts', None)
+    created = state['base'].get('create_time')
+    require(positive(opened) and positive(created) and opened <= created <= now
+            and (day_play.game_day(world.tw, created) - day_play.game_day(world.tw, opened)).days
+            >= cfg['behind_days'], shop.CLOSED)
     book = state[LOCAL]
     require(stage == book.get('coupon', 0) + 1, gifts.ALREADY)
     require(state.get('misc', {}).get('coupon_liveness', 0) >= limits[stage - 1], gifts.NOT_READY)
@@ -752,7 +736,7 @@ def coupon(world, state, stage, now):
         if qty:
             grants[world.tw.get('coupon_id2stuff', idx)['stuff_related']] = qty
     require(grants, gifts.NOT_READY)
-    mail.apply_reward(world, state, {'stuffs': grants})
+    bag_disposal.grant_reward(world, state, {'stuffs': grants})
     book['coupon'] = stage
     return {}
 
@@ -760,45 +744,70 @@ def coupon(world, state, stage, now):
 def pve_progress(world, state, task, progress, *, take_box=None):
     """Server-only completion hook. No inbound wanfa event can award a box.
 
-    pve_task: finish_require, menpai, level, jindu, score; pve_box: rank,
-    score, reward. SERVER_DRAFT_POLICY: reset weekly; one box per ID/week.
+    aojian_service:211–228 reads ONE box_id/score and tasks[k].finish.
+    The current projection stores integer progress and claims only. Neither
+    pve_task.refresh_task weights nor a shared threshold identify a player's
+    assigned task or box. Both must come from trusted server activity code.
     """
     tw = world.tw
     row = _row(tw, 'pve_task', task)
-    pve = state['pvp_level']
+    pve = state.get('pvp_level', {})
     require(state['base']['school'] in row['menpai'] and state['base']['level'] >= row['level']
             and positive(progress) and task in pve.get('pve_tasks', {}), shop.FORBIDDEN)
-    current = pve['pve_tasks'][task]
-    if current < row['jindu']:
-        current = min(row['jindu'], current + progress)
-        pve['pve_tasks'][task] = current
-        if current == row['jindu']:
-            pve['pve_score'] = pve.get('pve_score', 0) + row['score']
+    current, score = pve['pve_tasks'][task], pve.get('pve_score', 0)
+    require(type(current) is int and 0 <= current <= row['jindu']
+            and type(score) is int and score >= 0, shop.FORBIDDEN)
+    updated = min(row['jindu'], current + progress)
+    if current < updated == row['jindu']:
+        score += row['score']
     if take_box is not None:
         box = _row(tw, 'pve_box', take_box)
-        require(box['rank'] == pve.get('pve_level', 1)
-                and pve.get('pve_score', 0) >= box['score'], gifts.NOT_READY)
-        claimed = pve.setdefault('pve_box', {})
-        require(take_box not in claimed, gifts.ALREADY)
+        require(box['rank'] == pve.get('pve_level', 1) and score >= box['score'], gifts.NOT_READY)
+        require(not pve.get('pve_box'), gifts.ALREADY)
+        week = state[LOCAL]['week']
         _reward(world, state, box['reward'])
-        claimed[take_box] = state[LOCAL]['week']
+        pve['pve_box'] = {take_box: week}
+    pve['pve_tasks'][task] = updated
+    pve['pve_score'] = score
 
 
-def _exam_open(state, tw, now, play):
+def _exam_available(state, tw, now, play):
     # play_index[29,30,31]: 天选初试、复试、终试. Never accept client time.
     cfg = tw.get('play_index', play)
     local = datetime.fromtimestamp(now, day_play.TZ)
-    require(state['base']['level'] >= cfg['require_level']
+    return (state['base']['level'] >= cfg['require_level']
             and local.isoweekday() in cfg['require_open_date'] and any(
                 0 <= now - local.replace(hour=h, minute=m, second=0, microsecond=0).timestamp()
-                < cfg['require_duration'] * 3600 for h, m in cfg['require_open_time']), shop.CLOSED)
+                < cfg['require_duration'] * 3600 for h, m in cfg['require_open_time']))
+
+
+def _issue_questions(tw, book, target, key, banks, count):
+    # common/util/answers:23–36,72–98 samples normal questions without
+    # replacement. The client shuffles labels but submits the original
+    # one-based index (chushi_panel:64,272–277; dishi_panel_new:138–140).
+    def pool():
+        prefixes = tuple(f'{n}_' for n in banks)
+        return tuple(qid for qid, row in tw.rows['quest_data'].items()
+                     if qid.startswith(prefixes) and row.get('question_bank_no') == qid
+                     and not row.get('timu_leixing') and row.get('question')
+                     and row.get('right_answer') and row.get('wrong_answer_1'))
+
+    candidates = generation_index(tw, 'keju.questions', tuple(banks), pool)
+    if target['quests']:
+        candidates = [qid for qid in candidates if qid not in target['quests']]
+    if not positive(count) or count > len(candidates):
+        return
+    questions = day_play.RANDOM.sample(candidates, count)
+    target['quests'].update(dict.fromkeys(questions, 0))
+    book.setdefault(key, {}).update(dict.fromkeys(questions, 1))
 
 
 def exam(state, tw, name, args, now, scene):
     """keju_renshi_handler:46/82 and keju_dishi_handler:49/103/194/465–477.
 
-    quest_data belongs to the later quest wave. Only compare an already-issued
-    question to a server key, never infer a correct answer from the response.
+    Only compare an already-issued question to a server key. Rewards 2016/2017
+    need unavailable gold_id/exp_id curves. No simulated points, buffs, final
+    exam admission or leaderboard position follow from the answer callback.
     """
     cfg = tw.get('keju_config', 0)
     book = state[LOCAL]
@@ -806,7 +815,7 @@ def exam(state, tw, name, args, now, scene):
     if name == 'keju_tianshi_fetch_reward_info':
         return dict(reward_info=dict(score=tian['score'], collect_cnt=tian['collect_cnt']), rank_info={})
     if name == 'keju_tianshi_collect':
-        _exam_open(state, tw, now, 31)
+        require(_exam_available(state, tw, now, 31), shop.CLOSED)
         eid = _text(args[0])
         require(scene in tw.get('play_index', 31)['instance_no'] and tian['auth_ts']
                 and tian['collect_cnt'] < cfg['meiren_zuiduo_baoxiang']
@@ -815,11 +824,14 @@ def exam(state, tw, name, args, now, scene):
         tian['collect_cnt'] += 1
         return {}
     first = '_renshi_' in name
-    _exam_open(state, tw, now, 29 if first else 30)
+    require(_exam_available(state, tw, now, 29 if first else 30), shop.CLOSED)
     if name == 'rpc_keju_renshi_fetch_stuff':
-        require(ren['right_count'] >= cfg['first_pass_conditon'] and not ren['has_fetch_stuff'],
+        # chushi_panel:343–350 only fetches after the last question.
+        require(len(ren['quests']) == cfg['first_question_number'] and all(ren['quests'].values())
+                and not book.get('ren_answers') and ren['right_count'] >= cfg['first_pass_conditon']
+                and not ren['has_fetch_stuff'],
                 gifts.NOT_READY)
-        mail.grant_item(state, tw, cfg['first_pass_quest_item'], 1)
+        _grant_item(state, tw, cfg['first_pass_quest_item'], 1)
         ren['has_fetch_stuff'] = 1
         return {}
     if not first:
@@ -828,10 +840,19 @@ def exam(state, tw, name, args, now, scene):
             require(not di['start_ts'] and ren['has_fetch_stuff']
                     and any(r['No'] == cfg['second_check_item']
                             for _, r in item_entries(state.get(TASK_BAG, {}))), gifts.NOT_READY)
+            if not di['quests'] and not book.get('di_answers'):
+                _issue_questions(tw, book, di, 'di_answers', cfg['second_question_bank'],
+                                 sum(cfg['npc_dati_shuliang']))
             require(book.get('di_answers') and di['quests'], shop.FORBIDDEN)
-            di.update(start_ts=now, process=1, process_start_ts=now, process_allow_navi=0)
+            # keju_dishi_handler:182,324–325 and dishi_panel_new:70 use
+            # process directly as a zero-based index into the two tuples.
+            di.update(start_ts=now, process=0, process_start_ts=now, process_allow_navi=0,
+                      cost_ts=0, last_score=0, npc_quest_count={})
             return {}
-        require(di['start_ts'] and di['process'] in tw.rows['keju_point'], gifts.NOT_READY)
+        require(di['start_ts'] and 0 <= di['process'] < len(cfg['second_judgers_no']), gifts.NOT_READY)
+        if name != 'rpc_keju_dishi_abandon':
+            require(0 <= now - di['start_ts'] and now - di['start_ts'] + di['cost_ts']
+                    < cfg['fushi_chaoshi_shijian'], shop.CLOSED)
         if name == 'rpc_keju_dishi_start_reconfirm':
             require(book.get('dishi_pause'), gifts.NOT_READY)
             book.pop('dishi_pause')
@@ -847,7 +868,7 @@ def exam(state, tw, name, args, now, scene):
             book['dishi_pause'] = now
             return {}
         if name == 'rpc_keju_dishi_allow_navi':
-            gate = tw.get('keju_point', di['process'])['zidongxunlu_daojishi']
+            gate = cfg['fushi_zidongxunlu_fashi']
             require(now >= di['process_start_ts'] + gate, gifts.NOT_READY)
             di['process_allow_navi'] = 1
             return {}
@@ -862,6 +883,8 @@ def exam(state, tw, name, args, now, scene):
     answers = book.get('ren_answers' if first else 'di_answers', {})
     qid, answer = _text(args[0]), args[1]
     require(positive(answer) and target['quests'].get(qid) == 0 and qid in answers, shop.BAD_ID)
+    row = tw.get('quest_data', qid)
+    require(answer <= 1 + sum(bool(row.get(f'wrong_answer_{i}')) for i in (1, 2, 3)), shop.BAD_ID)
     correct = answer == answers.pop(qid)
     target['quests'][qid] = answer
     if first:
@@ -870,10 +893,13 @@ def exam(state, tw, name, args, now, scene):
         di['last_score'] += cfg['right_score'] * int(correct)
         if not correct:
             di['cost_ts'] += cfg['second_wrong_penalty']
+            # dishi_panel_new:139–141 advances the counter only for a
+            # correct choice. Replace a missed question without reusing IDs.
+            _issue_questions(tw, book, di, 'di_answers', cfg['second_question_bank'], 1)
         idx = di['process']
         counts = di['npc_quest_count']
-        counts[idx] = counts.get(idx, 0) + 1
-        if counts[idx] >= cfg['npc_dati_shuliang'][idx - 1]:
+        counts[idx] = counts.get(idx, 0) + int(correct)
+        if counts[idx] >= cfg['npc_dati_shuliang'][idx]:
             di.update(process=idx + 1, process_start_ts=now, process_allow_navi=0)
     return dict(quest_id=qid, is_right=correct)
 
@@ -1102,7 +1128,7 @@ def shop_action(state, tw, name, args, now):
     key = 'collection.' + str(number)
     require(sales.get(key, 0) + count <= row['limit'], shop.LIMIT)
     _take(state, row['currency_no'], row['price'] * count)
-    mail.grant_item(state, tw, row['stuff_no'], row['stuff_num'] * count)
+    _grant_item(state, tw, row['stuff_no'], row['stuff_num'] * count)
     sales[key] = sales.get(key, 0) + count
     return {}
 
