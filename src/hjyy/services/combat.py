@@ -109,11 +109,11 @@ def visible(world, player, eid, *, selection=False):
             if selection and actor.entity.kind in ('Npc', 'BattleNpc'):
                 # TouchPickManager._filter_entity:422–437 checks template
                 # flags. A cinematic actor may still be visible to everyone.
-                if actor.instance_wide and world.tw.get('npcs', actor.template).get('forbid_to_click'):
+                if getattr(actor, 'instance_wide', False) and world.tw.get('npcs', actor.template).get('forbid_to_click'):
                     return
                 return actor
             if actor.entity.kind == 'Monster' and actor.body.died is None:
-                if actor.instance_wide and actor.body.point.template.get('is_able_choosed') == 0:
+                if getattr(actor, 'instance_wide', False) and actor.body.point.template.get('is_able_choosed') == 0:
                     return
                 return actor
             if actor.entity.kind == 'Avatar' and not world.players[guid].combat.dead:
@@ -766,7 +766,7 @@ class Combat:
             body = mob.body
             if body.point.scene != scene or body.retired or body.died is not None:
                 continue
-            if inst is None or mob.instance_wide:
+            if inst is None or getattr(mob, 'instance_wide', False):
                 body.notice(player, mob, now)
             if not (body.hate or body.returning or body.effects or body.taunt_by is not None):
                 continue

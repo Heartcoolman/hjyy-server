@@ -444,6 +444,7 @@ async def _functional_hit(world, player, targets, cast, point, now):
     effects = state.effects.copy()
     _apply(tw, effects, point, 1, 0, now, scene, state.in_battle)
     monster_updates, ally_updates = [], []
+    friend_index = 0
     for index, target in enumerate(targets):
         if target.entity.kind == 'Monster':
             body = target.body
@@ -459,15 +460,21 @@ async def _functional_hit(world, player, targets, cast, point, now):
                 continue
             if owner is player:
                 _apply(tw, effects, point, 2, index, now, scene, state.in_battle)
-                _apply(tw, effects, point, 4, index, now, scene, state.in_battle)
             else:
                 if not owner.lock.locked():
                     return 'unlocked_heal_target'
                 applied = owner.combat.effects.copy()
                 _apply(tw, applied, point, 2, index, now,
                        owner.actor.body.spaceno, True, source_guid=source.guid)
-                _apply(tw, applied, point, 4, index, now,
-                       owner.actor.body.spaceno, True, source_guid=source.guid)
+                # combat_consts:53–62, skill[326_1].des_show and hit
+                # 32601: side 1 is self, side 4 is *other* party members.
+                # Counting the caster here also steals one of the two slots.
+                teams = getattr(world, 'teams', None)
+                team = teams and teams.by_member.get(source.entity.wire_id)
+                if team is not None and teams.by_member.get(target.entity.wire_id) is team:
+                    _apply(tw, applied, point, 4, friend_index, now,
+                           owner.actor.body.spaceno, True, source_guid=source.guid)
+                    friend_index += 1
                 if applied != owner.combat.effects:
                     ally_updates.append((owner, applied))
     receipt = await state.commit(world, player, effects=effects)

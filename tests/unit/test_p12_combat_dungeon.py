@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from hjyy.entities.avatar_members import imp_bot_leader, imp_p12_combat_dungeon as member
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import battle_fields, battle_hits, dungeon, team_contract, teams
+from hjyy.services import battle_fields, battle_hits, boss_ai, dungeon, dungeon_cues, team_contract, teams
 from hjyy.services import p12_combat_dungeon_gaps as service
 from hjyy.services.dungeon_flow import DungeonFlow
 from hjyy.services.visibility import Actor
@@ -729,6 +729,19 @@ class Combat(Case):
     async def test_receipt_for_actual_monster_skill_never_repeats_damage(self):
         p, = await self.roster(n=1)
         inst = self.instance((p,), 2040)
+        flow = inst.flow
+        self.assertFalse(inst.monsters)
+        for serial in (50, 1, 20, *flow.events[62]['check_trap_id']):
+            self.assertIn(serial, flow._active_trap_serials())
+            self.world.now += flow.traps[serial].get('jiaohu_shijian', 0.)
+            self.assertTrue(flow.trigger_trap(self.world, inst, serial, now=self.world.now))
+            flow.pump(self.world, inst, self.world.now)
+            if serial == 50:
+                self.world.now += flow.events[132]['next_event_delay'][0]
+                flow.pump(self.world, inst, self.world.now)
+        self.world.now += flow.events[62]['next_event_delay'][0]
+        flow.pump(self.world, inst, self.world.now)
+        self.assertEqual(set(inst.by_serial), set(flow.events[3]['monster_id_released']))
         mob = next(m for m in inst.monsters.values() if m.body.point.attack
                    and m.template not in inst.boss_numbers)
         p.view.members[mob.guid] = SimpleNamespace(actor=mob)
@@ -742,6 +755,13 @@ class Combat(Case):
         self.assertEqual(root(p, 'attr')['HP'], hp)
         async with p.lock:
             await battle_hits.monster_strike(self.world, p, mob, self.world.now)
+        attack = mob.body.boss_state.animation
+        offset, _, key = next(c for c in attack.events if c[1] == dungeon_cues.HIT)
+        self.assertEqual(root(p, 'attr')['HP'], hp)
+        self.assertFalse(await self.rpc(p, 'combat_monster_hit', data))
+        self.world.now += offset
+        await boss_ai.tick(self.world, inst, self.world.now)
+        data[2] = TW.get('hit_points', f"{skill['id']}_1_{key}")['sid'].encode()
         after = root(p, 'attr')['HP']
         self.assertLess(after, hp)
         self.assertTrue(await self.rpc(p, 'combat_monster_hit', data))

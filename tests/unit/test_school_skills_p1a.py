@@ -864,19 +864,26 @@ class HitTests(unittest.IsolatedAsyncioTestCase):
         p = self.world.add(_character(self.tw, school=3, level=40, guid=1))[0]
         ally = self.world.add(_character(self.tw, school=3, level=40, guid=2,
                                          pos=(1.0, 0.0, 0.0)))[0]
+        second, outsider = self.world.add(*(_character(self.tw, school=3, level=40, guid=g,
+                                                      pos=(float(g), 0., 0.)) for g in (3, 4)))
+        team = object()
+        self.world.teams = SimpleNamespace(by_member={a.actor.entity.wire_id: team
+                                                      for a in (p, ally, second)})
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self._start(p, 310))
         self.assertIsNone(await self._start(p, 326, tid=2))
-        async with p.lock, ally.lock:
+        async with p.lock, ally.lock, second.lock, outsider.lock:
             reason = await report(self.world, p, (3,
                 [326, '326_1_32601', 0, 0,
-                 [[b'a', p.actor.entity.wire_id], [b'b', ally.actor.entity.wire_id]], b''], {}),
+                 [[b'', a.actor.entity.wire_id] for a in (p, outsider, ally, second)], b''], {}),
                 self.now)
         self.assertIsNone(reason)
         self.assertIn(3019, p.combat.effects)
-        self.assertIn(3036, p.combat.effects)
-        self.assertIn(3019, ally.combat.effects)
-        self.assertIn(3036, ally.combat.effects)
+        self.assertNotIn(3036, p.combat.effects)
+        for member in (ally, second):
+            self.assertIn(3019, member.combat.effects)
+            self.assertIn(3036, member.combat.effects)
+        self.assertFalse(outsider.combat.effects)
 
     async def test_group_heal_multiple_allies_heal_immunity_and_beheal_bonus(self):
         p = self.world.add(_character(self.tw, school=9, level=40, guid=1,
