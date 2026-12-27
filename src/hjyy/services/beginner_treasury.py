@@ -16,14 +16,14 @@ TW evidence:
 - guider_activity_tab, guider_activity_task_data, guider_activity_task_complete:
   level and login gates, task groups, progress and rewards.
 
-SERVER_DRAFT_POLICY: accepting a treasury entry records intent only. No client
+SERVER_DRAFT_POLICY: except for the reviewed #27 chain, fetch records intent only. No client
 request can manufacture quest progress. Green hand stages finish after every
 listed task is finished or claimed. Unsupported counters require a saved
 server completion. There is no generic client credit endpoint.
 """
 from copy import deepcopy
 
-from hjyy.sync.live import FieldError
+from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.welfare import GREEN_HAND, LOGIN, TREASURY, project_treasury
 from . import day_play
@@ -48,6 +48,62 @@ STAGE_NOT_FINISHED, GREEN_HAND_ALREADY = 3, 4
 _REWARD_COLUMNS = frozenset(('id', 'skip', 'is_random', 'gamescore',
                              'extra_reward_list', 'reward_level_limit'))
 RANDOM = day_play.RANDOM
+# beginner_treasury_task[27] and tasks.pre_task/post_task, type 2 without
+# chapter_no. The first is auto-fetched. Each row has one dialog or event.
+SHENJI = range(31336, 31341)
+HANDBOOK = 27
+
+
+def _shenji_row(tw, number):
+    row = tw.get('tasks', number)
+    entry = tw.get('beginner_treasury_task', HANDBOOK)
+    if (entry['initiating_task'] != SHENJI.start or entry['ending_task'] != SHENJI[-1]
+            or row['no'] != number or row['task_type'] != 2
+            or row.get('pre_task', ()) != (() if number == SHENJI.start else (number - 1,))
+            or row.get('post_task', ()) != (() if number == SHENJI[-1] else (number + 1,))):
+        raise TableError('tasks', number, reason='invalid_treasury_chain')
+    return row
+
+
+def story_view(data, tw):
+    """Validate the handbook prefix separately from the main chapter history."""
+    from . import chapter, chapter_rules
+
+    tasks, history = data[chapter.TASKS], data[chapter.FINISHED]
+    done = set(SHENJI).intersection(history)
+    active = [(tid, item) for tid, item in chapter.instances(tasks) if item.get('No') in SHENJI]
+    if not active and not done:
+        return data
+    if (done != set(SHENJI[:len(done)]) or any(history[n] is not True for n in done)
+            or len(active) != int(len(done) < len(SHENJI))):
+        raise FieldError((chapter.FINISHED,), 'invalid_treasury_chain')
+    if active:
+        tid, item = active[0]
+        row = _shenji_row(tw, SHENJI[len(done)])
+        if (type(tid) is not str or not INSTANCE_ID.fullmatch(tid) or item.get('ID') != tid
+                or item['No'] != row['no'] or item.get('state') != chapter.DOING
+                or data['base']['level'] < row['open_level'] or chapter_rules.AFTER_TASKS in item):
+            raise FieldError((chapter.TASKS,), 'invalid_treasury_instance')
+        chapter_rules.validate(tw, item, row)
+        tasks = {k: v for k, v in tasks.items() if k != tid and not (k == chapter.CURRENT and v == tid)}
+    return {**data, chapter.TASKS: tasks, chapter.FINISHED: {k: v for k, v in history.items() if k not in done}}
+
+
+def _start(data, tw, number, track=False):
+    from . import chapter
+
+    _shenji_row(tw, number)
+    tasks = data[chapter.TASKS]
+    tid = chapter._offer(tasks, number)
+    tasks[tid]['state'] = chapter.DOING
+    if track or chapter.CURRENT not in tasks:
+        tasks[chapter.CURRENT] = tid
+    return tid
+
+
+def after_finish(data, tw, number, tracked):
+    for successor in _shenji_row(tw, number).get('post_task', ()):
+        _start(data, tw, successor, tracked)
 
 
 def _state(data):
@@ -128,11 +184,20 @@ def fetch_task(data, tw, task_id):
     state = _state(data)
     if state['rewarded'].get(task_id):
         return ERR_HAS_GET, {}
-    if state['tasks'].get(task_id):
+    if task_id == HANDBOOK:
+        from . import chapter
+        # A previous draft may have saved ACCEPTED without an instance.
+        # Only repair that empty case, never restart an active or paid step.
+        if (any(n in data[chapter.FINISHED] for n in SHENJI)
+                or any(item['No'] in SHENJI for _, item in chapter.instances(data[chapter.TASKS]))):
+            return ERR_TASK_HAS_BEEN_FETCH, {}
+    elif state['tasks'].get(task_id):
         return ERR_TASK_HAS_BEEN_FETCH, {}
     taken = {**state['rewarded'], **state['tasks']}
     if any(other != task_id and other in taken for other in _group(tw, row)):
         return ERR_HAS_TASK, {}
+    if task_id == HANDBOOK:
+        _start(data, tw, row['initiating_task'])
     state['tasks'][task_id] = ACCEPTED
     project_treasury(data, tw)
     return OK, {'idx': task_id, 'task_no': row['initiating_task']}

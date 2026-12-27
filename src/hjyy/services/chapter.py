@@ -10,7 +10,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.schema import View
-from . import (adventure, chapter_rules as rules, island_story as island,
+from . import (adventure, beginner_treasury, chapter_rules as rules, island_story as island,
                story_engine, task_materials, task_receiver as side)
 from . import cycled_tasks, guild_tasks, level_cap, tasks as late, zongmen_tasks
 from .movement import MoveError, movement_delivery
@@ -66,7 +66,8 @@ def _missing(tw, row, item):
 
 def _independent(tw, number):
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
-    return (number in INDEPENDENT or late.is_task(tw, number) or p9_zongpai.is_task(tw, number)
+    return (number in INDEPENDENT or number in beginner_treasury.SHENJI
+            or late.is_task(tw, number) or p9_zongpai.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or local.owns(tw, number))
 
 
@@ -231,7 +232,7 @@ def _stage(tw, number):
     if island.START <= number <= island.END:
         return island.stage(tw, number)
     from . import p9_guanshan, p9_zongpai
-    if (story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
+    if (number in beginner_treasury.SHENJI or story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or p9_zongpai.is_task(tw, number)):
         return tw.get('tasks', number)
     row = tw.get('tasks', number)
@@ -266,6 +267,7 @@ def start_cycle(state, tid, number):
 
 def _story_view(data, tw):
     from . import b3_jianghu_story, piaomiaolu
+    data = beginner_treasury.story_view(data, tw)
     data = b3_jianghu_story.story_view(data, tw)
     piaomiaolu.validate(data)
     from . import p9_guanshan, p9_jianghu_adventure, p9_zongpai, p11_guild_bandit_pve
@@ -521,6 +523,8 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
 def _story_group(tw, number):
     """Limit a completion notification to newly relevant task families."""
     from . import p9_guanshan, p9_jianghu_adventure, p9_zongpai
+    if number in beginner_treasury.SHENJI:
+        return 'shenji'
     if number in adventure.CHAIN:
         return 'adventure'
     if p9_jianghu_adventure.owns(tw, number):
@@ -1676,6 +1680,8 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                     tasks[CURRENT] = tracked
             elif number == START:
                 _offer(tasks, NEXT)
+        elif number in beginner_treasury.SHENJI:
+            beginner_treasury.after_finish(state, tw, number, tracked == tid)
         elif school_task:
             if p9_zongpai.after_finish(state, tw, number, after_tasks):
                 events.append(('rpc_zongpai_client_back', {'event': 'zongpai_join', 'e_c': 0}))

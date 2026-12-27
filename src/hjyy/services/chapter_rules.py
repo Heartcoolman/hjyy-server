@@ -320,6 +320,7 @@ def _grant_gear(state, tw, number, amount):
 
 def award(state, world, row):
     """Caller owns a detached transaction. Never mark completion before all grants succeed."""
+    from .day_play import split_bound
     tw, base = world.tw, state['base']
     config = getattr(getattr(world, 'app', None), 'config', None)
     cap = level_cap.realm_cap(tw, config)
@@ -336,8 +337,11 @@ def award(state, world, row):
         for no, amount in zip(numbers, counts, strict=True):
             if not positive(no) or not positive(amount):
                 continue
-            if no in tw.rows.get('stuff_items', {}) or no in tw.rows.get('bind_items', {}):
-                normal_items.grant(state, no, amount)
+            # TW tasks[31340] gives 13168001, absent from bind_items. Resolve
+            # the offset before membership checks and use the real 3168 tab.
+            real, bind = split_bound(no, tw)
+            if real in tw.rows.get('stuff_items', {}):
+                normal_items.grant(state, real, amount, bind=bind)
             elif no in tw.rows.get('task_stuffs', {}):
                 task_items.grant(state, no, amount)
             elif no in tw.rows.get('equips', {}):

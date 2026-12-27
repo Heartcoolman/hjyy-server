@@ -322,8 +322,16 @@ async def rpc_beginner_treasury_fetch_task(session, name, args):
 
     def replies(code, state, out, tw, now):
         payload = out.get('data', {}) if code == day_play.OK else {}
-        return [('rpc_beginner_treasury_do_event', beginner_treasury.EVENT_FETCH_TASK,
-                 code, payload)]
+        messages = []
+        if not code and task_id == beginner_treasury.HANDBOOK:
+            # Like chapter._announce(INSERT), only after the owner delta.
+            # The handbook event alone only refreshes the UI (:87–89).
+            from hjyy.services import chapter
+            number = payload['task_no']
+            tid, = (key for key, row in chapter.instances(state[chapter.TASKS]) if row['No'] == number)
+            messages.append(('task_event_from_server', tid, {'task_no': number}, chapter.INSERT, []))
+        messages.append(('rpc_beginner_treasury_do_event', beginner_treasury.EVENT_FETCH_TASK, code, payload))
+        return messages
 
     await _run(session, name, TREASURY, operate=operate, replies=replies)
 

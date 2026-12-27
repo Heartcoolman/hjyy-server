@@ -55,8 +55,8 @@ class Contracts(TestCase):
         cls.catalog = RpcCatalog.load(EXPORT)
         cls.schema = sync.extend(CATALOG)
 
-    def test_all_46_names_arities_and_keyword_forms(self):
-        self.assertEqual(len(imp.ROUTES), 46)
+    def test_all_names_arities_and_keyword_forms(self):
+        self.assertEqual(len(imp.ROUTES), 47)
         for name, route in imp.ROUTES.items():
             self.assertEqual(route.requires, 'catalog')
             row = self.catalog.get(name)
@@ -275,9 +275,10 @@ class Equipment(TestCase):
         self.assertEqual(s['base']['gold'], coin)
         for no, count in costs:
             self.items.grant(s, no, count)
-        b.auto_upgrade(s, self.tw, key)
+        result = b.auto_upgrade(s, self.tw, key)
         self.assertEqual(s['base']['gold'], 0)
-        self.assertEqual(s[BAG][key]['No'], target)
+        self.assertNotIn(key, s[BAG])
+        self.assertEqual(s[BAG][result['equip_id']]['No'], target)
         equipment.validate(s, self.tw)
 
     def test_swap_cross_school_rejects_forged_destination(self):
