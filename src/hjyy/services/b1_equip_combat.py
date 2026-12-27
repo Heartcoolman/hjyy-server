@@ -275,7 +275,10 @@ def diamond_plan(state, tw, number, now, *, unlock):
             bag.grant(trial, no, qty)
         state[diamonds.BAG] = trial[diamonds.BAG]
         for key, slots in changes.items():
-            state[WORN][key]['diamond_info'] = slots
+            if slots:
+                state[WORN][key]['diamond_info'] = slots
+            else:
+                state[WORN][key].pop('diamond_info', None)
     current.update(current_fangan=number, last_swich_ts=now)
     state[PLANS] = current
 
@@ -288,7 +291,8 @@ _SIMPLE = frozenset(('No', 'index', 'bind', 'durability', 'durability_max',
 
 
 def _plain(item):
-    return (not item.keys() - _SIMPLE and item.get('stage', 1) == 1
+    return (not item.keys() - _SIMPLE - {'diamond_info'} and item.get('diamond_info', {}) == {}
+            and item.get('stage', 1) == 1
             and item['durability'] > 0)
 
 
@@ -312,6 +316,7 @@ def pile(state, tw, raw_ids):
     for key in keys:
         item = bag[key]
         row = tw.get('equips', item['No'])
+        item.pop('diamond_info', None)
         item['BASE_ATTR'], item['BASE_ATTR_RATE'] = _min_attrs(row)
         item.update(durability=1, is_piled=1, pile_up_count=1)
         # Never merge unlike durability ceilings, bind flags or other

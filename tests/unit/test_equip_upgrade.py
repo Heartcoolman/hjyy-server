@@ -356,7 +356,14 @@ class Upgrade(unittest.TestCase):
         before = deepcopy(self.state)
         result = gems.combine(self.state, self.tw, 303020, 1, {303002: 1}, {303002: 1},
                               quick=True, now=1600000000)
-        self.assertEqual(result, (gems.FULL, {}))
+        self.assertEqual(result, (upgrade.INVALID, {}))
+        self.assertEqual(self.state, before)
+        self.state['base']['gold'] = 120000
+        next(item for _, item in item_entries(bag) if item['No'] == 303002)['No'] = 303001
+        before = deepcopy(self.state)
+        result = gems.combine(self.state, self.tw, 303020, 1, {}, {303002: 2},
+                              quick=True, now=1600000000)
+        self.assertEqual(result, (chamber.ADD_FAILED, {}))
         self.assertEqual(self.state, before)
 
     def test_same_gem_in_change_list_requires_another_owned_stone(self):

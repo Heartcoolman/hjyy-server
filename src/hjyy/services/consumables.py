@@ -1,6 +1,8 @@
-"""TW ordinary-bag boxes, gift packs and money bags. All edits use the character lock."""
+"""TW 63.1.1.79 ordinary-bag consumables. Character-locked, server-only draft."""
+from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 import random
 from random import randint
 import time
@@ -10,7 +12,7 @@ from hjyy.sync.b1_bag_daily import LOCAL
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import STACK_TABS
 from hjyy.sync.schema import View
-from . import title as title_service
+from . import day_play, level_cap, title as title_service
 from .bag_disposal import grant_reward
 from .chapter import instance_key
 from .item_routing import destination
@@ -102,6 +104,24 @@ def _pick(pool):
 @dataclass(slots=True)
 class _BoxRoll:
     daily_exp: int = 0
+    inventory: bool = False
+    character: Counter = field(default_factory=Counter)
+    cards: Counter = field(default_factory=Counter)
+    vitality: int = 0
+    funds: int = 0
+
+    def extras(self, tw, reward):
+        # RewardPack.add_reward:1030–1042,1162–1168. These are owner
+        # effects, not ordinary item or token IDs in a mail RewardPack.
+        for no, amount in reward.get('zhijie_zengjia_guding_xingge', ()):
+            if not positive(no) or type(amount) is not int or not amount:
+                raise MailError('invalid character reward')
+            self.character[no] += amount
+        if reward.get('random_card'):
+            no, count, _ = _pick(reward['random_card'])
+            if not positive(count) or no not in tw.rows['renwuzhi_card']:
+                raise MailError('unknown card reward')
+            self.cards[no] += count
 
 
 def _experience(tw, reward, level, roll):
@@ -130,8 +150,15 @@ def _experience(tw, reward, level, roll):
 def _roll_once(tw, reward, stuffs, tokens, level, depth=0, *, roll=None):
     if depth > 4 or reward.get('choose_reward_id'):
         raise ValueError('nested or unselected reward')
-    if level is not None and set(reward) - _BOX_KEYS:
-        raise ValueError('unresolved reward columns')
+    inventory = roll is not None and roll.inventory
+    if level is not None:
+        unknown = set(reward) - _BOX_KEYS
+        if inventory:
+            unknown -= {'zhijie_zengjia_guding_xingge', 'random_card'}
+        if unknown:
+            raise ValueError('unresolved reward columns')
+        if inventory:
+            roll.extras(tw, reward)
     for number, low, high in reward.get('fixed_stuff', ()):
         _add_stuff(stuffs, number, _roll_range((low, high)))
     for pool in reward.get('random_stuff_list', ()):
@@ -141,7 +168,15 @@ def _roll_once(tw, reward, stuffs, tokens, level, depth=0, *, roll=None):
         if field in reward:
             _add_token(tokens, token, _roll_range(reward[field]))
     for token, low, high in reward.get('gamescore', ()):
-        _add_token(tokens, token, _roll_range((low, high)))
+        amount = _roll_range((low, high))
+        # money_consts:22,30,217. Guild funds are not the avatar's
+        # trading currency (13). Only the guild commit may credit them.
+        if inventory and token == 9:
+            roll.funds += amount
+        elif inventory and token == 17:
+            roll.vitality += amount
+        else:
+            _add_token(tokens, token, amount)
     exp = _experience(tw, reward, level, roll)
     children = []
     if level is not None:
@@ -247,10 +282,12 @@ async def _reply_error(session, err, item_no):
     return err
 
 
-async def _reply_success(world, player, session, item_no, receipt):
+async def _reply_success(world, player, session, item_no, receipt, informs=()):
     async with movement_delivery(session):
         await world.flush_owner(player)
         await session.reply('rpc_stuff_operation_back', USE, OK, {'No': item_no})
+        for inform in informs:
+            await session.reply('rpc_renwuzhi_card_obtain_inform', *inform)
     await world.app.db.delivered(receipt)
     return OK
 
@@ -319,12 +356,24 @@ def box_item(props, key):
     return key, item
 
 
-def _related_boxes(tw, row):
+def is_box(row):
+    return bool(row.get('item_box') or row.get('related_box_num') or row.get('school_box_id'))
+
+
+def _related_boxes(tw, row, school=None):
     box_ids = row.get('related_box_num')
+    raw_weights = row.get('related_box_weight')
+    if row.get('school_box_id'):
+        # stuff_items[501064/505334]: one tuple of rewards and matching
+        # weights for each school_show ID (1..10). Never fall back across schools.
+        groups, weights = row['school_box_id'], row.get('school_box_weight', ())
+        if (not positive(school) or school not in tw.rows['school_show']
+                or not school <= len(groups) == len(weights)):
+            return None, None
+        box_ids, raw_weights = groups[school - 1], weights[school - 1]
     if (not isinstance(box_ids, (tuple, list)) or not box_ids
             or any(type(bid) is not int or bid <= 0 for bid in box_ids)):
         return None, None
-    raw_weights = row.get('related_box_weight')
     if raw_weights is None:
         weights = (1,) * len(box_ids)
     elif (isinstance(raw_weights, (tuple, list)) and len(raw_weights) == len(box_ids)
@@ -337,21 +386,25 @@ def _related_boxes(tw, row):
         reward = tw.rows['rewards'].get(bid)
         if not isinstance(reward, Mapping) or reward.get('id') != bid or reward.get('choose_reward_id'):
             return None, None
+        if row.get('school_box_id') and reward.get('mentorship_exp') == 1 and 'exp' not in reward:
+            # reward_pack:1148–1153 uses a modifier, not a points award.
+            reward = dict(reward)
+            del reward['mentorship_exp']
         rewards.append(reward)
     return rewards, weights
 
 
-def box_reward(tw, row, count, level, *, roll=None):
+def box_reward(tw, row, count, level, *, roll=None, school=None):
     """Use either the direct item_box or its related_box_num alternative once."""
     if not positive(count) or not positive(level):
         raise MailError('invalid box quantity or level')
-    if row.get('item_box'):
+    if row.get('item_box') and not row.get('school_box_id'):
         _, reward = _box_row(tw, row['no'])
         if not reward:
             raise MailError('unknown box')
         result = roll_reward(tw, reward, count, level=level, roll=roll)
     else:
-        rewards, weights = _related_boxes(tw, row)
+        rewards, weights = _related_boxes(tw, row, school)
         if rewards is None:
             raise MailError('unknown related box')
         pool = tuple(zip(rewards, weights))
@@ -360,7 +413,8 @@ def box_reward(tw, row, count, level, *, roll=None):
             reward, _ = _pick(pool)
             exp += _roll_once(tw, reward, stuffs, tokens, level, roll=roll)
         result = _payload(stuffs, tokens, exp)
-    if not result:
+    if not result and not (roll and roll.inventory and (
+            roll.character or roll.cards or roll.vitality or roll.funds)):
         raise MailError('empty box')
     return normalize_reward(tw, result, catalog_tokens=True)
 
@@ -391,8 +445,23 @@ class BoxAward:
     reward: dict
     character: dict
     daily_exp: int = 0
+    cards: dict = field(default_factory=dict)
+    vitality: int = 0
+    funds: int = 0
 
-    def apply(self, world, state):
+    def guild_commit(self, tw, db, pid):
+        from hjyy.storage import guild
+        from .trade import Refused
+        member = guild.membership(db, pid)
+        if not member:
+            raise Refused(BAD_ITEM)
+        gid = member[0]
+        limit = tw.get('guild_level', guild.guild(db, gid)['level'])['fortune_storage_max']
+        if guild.assets(db, gid)[0] + self.funds > limit:
+            raise Refused(FULL)
+        guild.add_assets(db, gid, self.funds, 0, 0, limit)
+
+    def apply(self, world, state, *, informs=None):
         from hjyy.sync import p8_mingge
         values = dict(state.get('character', {}).get('character_values', {}))
         for no, amount in self.character.items():
@@ -400,10 +469,13 @@ class BoxAward:
             # awards never spend or increase the player's allocated points.
             row = world.tw.get('character_attr', no)
             former = values.get(no, 0)
-            if (row.get('id') != no or row.get('type') != 1 or type(former) is not int
-                    or not row['down_limit'] <= former <= row['up_limit']):
+            # character_reset: type 2 axes are signed, as in
+            # p8_mingge.grant_goal_rewards. Some type 1 rows have no cap.
+            if (row.get('id') != no or row.get('type') not in (1, 2) or type(former) is not int
+                    or not row['down_limit'] <= former <= row.get('up_limit', former)):
                 raise MailError('invalid box character attribute')
-            values[no] = min(row['up_limit'], former + amount)
+            total = former + amount
+            values[no] = max(row['down_limit'], min(row.get('up_limit', total), total))
         reward = self.reward
         if self.daily_exp:
             # PlayerBase:28–35, schedule2_main:48–50,588–596. The existing
@@ -419,7 +491,17 @@ class BoxAward:
                 raise MailError('daily box experience exhausted')
             reward = dict(self.reward, exp=total)
             previous = base['exp']
-        grant_reward(world, state, reward)
+        if self.vitality:
+            # life_skills_util:220; avatar_attrs[school_level_variant].tili_max.
+            from .growth import school_keys
+            base = state['base']
+            key, _ = school_keys(world.tw, base)
+            maximum = world.tw.get('avatar_attrs', key)['tili_max']
+            if base.get('vitality', maximum) + self.vitality > maximum:
+                raise MailError('vitality full')
+            base['vitality'] += self.vitality
+        if reward:
+            grant_reward(world, state, reward)
         if self.daily_exp and LOCAL in state:
             # Realm and 129 seals still apply through mail.apply_reward.
             credited = min(daily, max(0, state['base']['exp'] - previous - (total - daily)))
@@ -428,18 +510,70 @@ class BoxAward:
         if self.character:
             p8_mingge.restore(state)
             state['character']['character_values'] = values
+        if self.cards:
+            from .p8_renwuzhi import obtain_cards
+            obtain_cards(state, world.tw, self.cards, random.SystemRandom(),
+                         informs if informs is not None else [])
 
 
-def inventory_boxes(tw, selections, level, player):
+def limit_experience(world, state, selections):
+    """Reserve both caps in stack order before rolling or debiting fixed EXP packs."""
+    tw, base = world.tw, state['base']
+    result = []
+    room = daily = None
+    for key, row, count in selections:
+        # stuff_items[500504] -> rewards[61530]. Only pure fixed EXP
+        # packs can be shortened without changing the probability of loot.
+        ids = (row['item_box'],) if row.get('item_box') else row.get('related_box_num', ())
+        reward = tw.rows['rewards'].get(ids[0], {}) if len(ids) == 1 else {}
+        pair = reward.get('exp')
+        if (pair and positive(pair[0]) and pair[0] == pair[1] and not row.get('school_box_id')
+                and not reward.get('extra_reward_list') and not set(reward) - {
+                    'id', 'exp', 'exp_mode', 'skip', 'is_random', 'extra_reward_list',
+                    'reward_level_limit', 'source_no'}):
+            if room is None:
+                config = getattr(getattr(world, 'app', None), 'config', None)
+                ceiling = level_cap.exp_ceiling(tw, level_cap.realm_cap(tw, config))
+                room = 0 if base.get('rebirth_level') else max(0, ceiling - base['exp'])
+                earned = state.get(LOCAL, {}).get('events', {}).get('today_richang_exp', 0)
+                limit = tw.get('player_max_exp', base['level'])['routine_exp_max_init']
+                daily = max(0, limit + base.get('today_max_server_exp', 0) - earned)
+            routine = not reward.get('exp_mode')
+            available = min(room, daily) if routine else room
+            unit = pair[0]
+            count = min(count, (available + unit - 1) // unit)
+            credited = min(available, count * unit)
+            room -= credited
+            if routine:
+                daily -= credited
+        if count:
+            result.append((key, row, count))
+    if not result:
+        raise MailError('experience exhausted')
+    return result
+
+
+def inventory_boxes(tw, selections, level, player, *, school=None):
     """Pre-roll once before debit, shared by single-stack and batch C2S."""
     from . import battle_effects
     boxes = _clear_boxes(tw)
-    packs, attrs = [], {}
-    roll = _BoxRoll()
+    packs = []
+    roll = _BoxRoll(inventory=True)
+    attrs = roll.character
     for row, count in selections:
         no = row.get('no')
         if no not in boxes:
-            packs.append(box_reward(tw, row, count, level, roll=roll))
+            # An earlier character/card award must never make a later
+            # empty reward row valid in the same request.
+            part = _BoxRoll(inventory=True)
+            pack = box_reward(tw, row, count, level, roll=part, school=school)
+            roll.daily_exp += part.daily_exp
+            roll.vitality += part.vitality
+            roll.funds += part.funds
+            attrs.update(part.character)
+            roll.cards.update(part.cards)
+            if pack:
+                packs.append(pack)
             continue
         item, reward = _box_row(tw, no)
         if item is not row or not reward or reward['id'] != boxes[no]:
@@ -491,7 +625,7 @@ def inventory_boxes(tw, selections, level, player):
                 if attr:
                     attrs[attr] = attrs.get(attr, 0) + amount
         packs.append(_payload(stuffs, tokens))
-    return BoxAward(combine(packs), attrs, roll.daily_exp)
+    return BoxAward(combine(packs), dict(attrs), roll.daily_exp, dict(roll.cards), roll.vitality, roll.funds)
 
 
 async def use_box_locked(world, player, key, count=1):
@@ -505,7 +639,7 @@ async def use_box_locked(world, player, key, count=1):
     if festivals and await festivals.use_box_locked(player, key, item_no, count):
         return True
     row, reward = _box_row(world.tw, item_no)
-    if row is None or (not row.get('item_box') and not row.get('related_box_num')):
+    if row is None or not is_box(row):
         return False
     draft = props.snapshot(View.STORE)
     root = destination(world.tw, item_no)
@@ -525,7 +659,9 @@ async def use_box_locked(world, player, key, count=1):
         await _reply_error(session, 112006, item_no)  # ERR_LACK_LEVEL
         return True
     try:
-        award = inventory_boxes(world.tw, [(row, count)], draft['base']['level'], player)
+        (_, _, count), = limit_experience(world, draft, [(key, row, count)])
+        award = inventory_boxes(world.tw, [(row, count)], draft['base']['level'], player,
+                                school=draft['base'].get('school'))
     except (TypeError, ValueError):
         await _reply_error(session, BAD_ITEM, item_no)
         return True
@@ -536,13 +672,24 @@ async def use_box_locked(world, player, key, count=1):
         await _reply_error(session, _reward_error(exc), item_no)
         return True
 
+    informs = []
+
     def apply(state):
         _deduct(state, key, item_no, count, root=root)
-        award.apply(world, state)
+        award.apply(world, state, informs=informs)
         return b'use_box'
 
-    receipt = await world.change_locked(player, _use_operation(session), apply)
-    await _reply_success(world, player, session, item_no, receipt)
+    def treasury(db, pid, saved):
+        award.guild_commit(world.tw, db, pid)
+
+    from . import trade
+    try:
+        extra = {'extra_commit': treasury} if award.funds else {}
+        receipt = await world.change_locked(player, _use_operation(session), apply, **extra)
+    except trade.Refused as exc:
+        await _reply_error(session, exc.code, item_no)
+        return True
+    await _reply_success(world, player, session, item_no, receipt, informs)
     return True
 
 
@@ -568,25 +715,23 @@ async def use_choose_locked(world, player, key, count, choose):
     if row and not _level_ok(draft, row):
         return await _reply_error(session, 112006, item_no)
     choose_ids = reward.get('choose_reward_id') if isinstance(reward, Mapping) else None
-    if (not isinstance(choose_ids, (tuple, list)) or not choose_ids
-            or any(type(cid) is not int or cid <= 0 for cid in choose_ids)):
+    if not isinstance(choose_ids, (tuple, list)) or not choose_ids:
         return await _reply_error(session, BAD_ITEM, item_no)
-    children = []
-    for cid in choose_ids:
-        child = world.tw.rows['rewards'].get(cid)
-        if not isinstance(child, Mapping) or child.get('id') != cid:
-            return await _reply_error(session, BAD_ITEM, item_no)
-        children.append(child)
     if type(choose) is not dict:
         return await _reply_error(session, BAD_INPUT, item_no)
     total = 0
     picks = []
     for index, pick in choose.items():
-        if type(index) is not int or not 0 <= index < len(children):
+        if type(index) is not int or not 0 <= index < len(choose_ids):
             return await _reply_error(session, BAD_INPUT, item_no)
         if type(pick) is not int or pick <= 0:
             return await _reply_error(session, BAD_INPUT, item_no)
-        picks.append((children[index], pick))
+        # rewards[3303590] has a dangling tenth option (3313501).
+        cid = choose_ids[index]
+        child = world.tw.rows['rewards'].get(cid) if positive(cid) else None
+        if not isinstance(child, Mapping) or child.get('id') != cid:
+            return await _reply_error(session, BAD_ITEM, item_no)
+        picks.append((child, pick))
         total += pick
     if total != count:
         return await _reply_error(session, BAD_INPUT, item_no)
@@ -622,7 +767,7 @@ ORDINARY_TYPE = 3
 TITLE_SUBTYPE = 39
 EMOTION_SUBTYPE = 71
 CHAT_CUSTOM_SUBTYPE = 105
-BOOK_TYPE, BOOK_SUBTYPE = 8, 2
+BOOK_TYPE = 8
 # common/consts/emotion_consts.py: ERR_OK(1), E_UNLOCK_EMOTION(2).
 EMOTION_OK, EMOTION_UNLOCK_EVENT = 1, 2
 # common/consts/chat_consts.py: E_REQUEST_UNLOCK_CUSTOM_SHOW(10).
@@ -652,9 +797,9 @@ def playtest_kind(row):
         return 'title'
     if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE:
         return 'emotion'
-    if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE and row.get('no') == 3105167:
+    if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE:
         return 'chat_custom'
-    if kind == BOOK_TYPE and subtype == BOOK_SUBTYPE and row.get('no') == 830400:
+    if kind == BOOK_TYPE and row.get('book_content'):
         return 'book'
     return None
 
@@ -723,19 +868,65 @@ def plan_emotion_item(state, tw, row):
     )
 
 
-def plan_chat_custom_item(state, row):
-    """ChatCustomService._get_custom_item_state reads [HEAD_BG_KEY][custom_no]."""
+def _custom_expiry(tw, row, link, custom, now, previous):
+    # chat_custom_service:115–140,249–270. Cross-check the display's
+    # reverse link before using either a duration or a calendar deadline.
+    no, days = row['no'], link['xianshi']
+    if link['jiezhi']:
+        for year, month, day, hour, item in custom.get('jiezhiqixian_daoju', ()):
+            if item == no:
+                return int(datetime(year, month, day, hour, tzinfo=day_play.TZ).timestamp())
+    elif link['delay']:
+        # delay_due_item: (months, day of month, local hour, item).
+        months, day, hour = link['delay']
+        if (months, day, hour, no) in custom.get('delay_due_item', ()):
+            local = datetime.fromtimestamp(max(now, previous), day_play.TZ)
+            year, index = divmod(local.month - 1 + months, 12)
+            return int(datetime(local.year + year, index + 1, day, hour, tzinfo=day_play.TZ).timestamp())
+    elif (days, no) in custom.get('xianshi_daoju', ()):
+        if days == -1:
+            return -1
+        if positive(days):
+            return max(now, previous) + days * 86400
+        if days == -3 and row.get('unlock_mode') == 99 and positive(row.get('add_time_num')):
+            # All 48 are yayun_rank_reward.rwd -> fixed_stuff, including
+            # the frame in rewards[107140]. yayun_rank_data.light_time=168h,
+            # weekly issue Monday 05:00. SERVER_DRAFT_POLICY: stacks have
+            # no issue timestamp, so use this game week's deadline.
+            days = row['add_time_num']
+            today = day_play.game_day(tw, now)
+            monday = today - timedelta(days=today.weekday())
+            reset = tw.get('refresh_config', 1)['default_refresh_time']
+            issued = datetime(monday.year, monday.month, monday.day, *reset, tzinfo=day_play.TZ)
+            return int((issued + timedelta(days=days)).timestamp())
+    return None
+
+
+def plan_chat_custom_item(state, tw, row, now=None):
+    """chat_custom_stuffs.stuff_no -> chat_custom_touxiang.id -> CUSTOM_TYPE_TO_KEY_MAP."""
+    from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
     if not _level_ok(state, row):
         return _refused('chat_custom', 'level_too_low')
-    # chat_custom_stuffs[3105167] -> chat_custom_touxiang[137], xianshi=-1.
     number = row.get('no')
-    if number != 3105167:
-        return _refused('chat_custom', 'unknown_frame')
-    expiry = state.setdefault('chat', {}).setdefault('custom_show_expire_ts', {})
-    frames = expiry.setdefault('touxiang', {})
-    if frames.get(137) == -1:
+    link = tw.rows.get('chat_custom_stuffs', {}).get(number)
+    if not link or link.get('stuff_no') != number:
+        return _refused('chat_custom', 'unknown_custom_item')
+    no = link.get('custom_no')
+    custom = tw.rows.get('chat_custom_touxiang', {}).get(no)
+    if (not custom or custom.get('id') != no or not positive(custom.get('type'))
+            or custom['type'] > len(CUSTOM_KEYS)):
+        return _refused('chat_custom', 'unknown_custom_display')
+    key = CUSTOM_KEYS[custom['type'] - 1]
+    now = int(time.time()) if now is None else now
+    previous = state.get('chat', {}).get('custom_show_expire_ts', {}).get(key, {}).get(no, 0)
+    if previous == -1:
         return _refused('chat_custom', 'already_owned')
-    frames[137] = pre_time = -1
+    end = _custom_expiry(tw, row, link, custom, now, previous)
+    if end is None or end != -1 and end <= max(now, previous):
+        return _refused('chat_custom', 'expired_or_unchanged')
+    expiry = state.setdefault('chat', {}).setdefault('custom_show_expire_ts', {})
+    expiry.setdefault(key, {})[no] = end
+    pre_time = -1 if end == -1 else previous if previous > now else 0
     return PlaytestPlan(
         kind='chat_custom', errcode=OK,
         replies=(('chat_do_event',
@@ -744,12 +935,17 @@ def plan_chat_custom_item(state, row):
     )
 
 
-def plan_book_item(state, row):
+def plan_book_item(state, tw, row):
     """BookService checks book_stuffs_got.get(No) before opening the book."""
     if not _level_ok(state, row):
         return _refused('book', 'level_too_low')
     content = row.get('book_content')
-    if type(content) is not int or content <= 0:
+    # books is keyed by the item, not the content. Several volumes
+    # share a single content ID (e.g. 810203/810204 -> 810202).
+    book = tw.rows.get('books', {}).get(row['no'])
+    if (not positive(content) or not book or book.get('no') != row['no']
+            or book.get('book_content') != content or book.get('type') != BOOK_TYPE
+            or book.get('first_rewards') != row.get('first_rewards')):
         return _refused('book', 'missing_book_content')
     owned = state.setdefault('book_stuffs_got', {})
     if owned.get(row['no']):
@@ -757,7 +953,7 @@ def plan_book_item(state, row):
     owned[row['no']] = 1
     # rewards[58002] references reward_money[58004, level]. Never mark an
     # unissued reward as claimed when the amount cannot be resolved.
-    gaps = ('book_first_reward_unavailable',) if row.get('first_rewards') else ()
+    gaps = ('book_first_reward_unavailable',) if row.get('first_rewards') == 58002 else ()
     return PlaytestPlan(
         kind='book', errcode=OK,
         replies=(('rpc_use_book_back', content),),
@@ -773,9 +969,9 @@ def plan_playtest_item(state, tw, row, now=None):
     if kind == 'emotion':
         return plan_emotion_item(state, tw, row)
     if kind == 'chat_custom':
-        return plan_chat_custom_item(state, row)
+        return plan_chat_custom_item(state, tw, row, now)
     if kind == 'book':
-        return plan_book_item(state, row)
+        return plan_book_item(state, tw, row)
     return None
 
 

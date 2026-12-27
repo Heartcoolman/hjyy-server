@@ -192,7 +192,7 @@ class Upgrade(WorldCase):
             self.assertEqual(a.properties['attr']['XIUWEI'], 3014)
             await a.call(720333513, iid, 1)
             change = await self.update(a)
-            self.assertEqual(change[WORN][key]['diamond_info'], {})
+            self.assertNotIn('diamond_info', change[WORN][key])
             self.assertEqual(change['attr']['XIUWEI'], 3010)
             self.assertEqual(a.properties['base']['max_xiuwei'], 3014)
             self.assertEqual(change[GEM_BAG]['count'], 2)
@@ -232,7 +232,7 @@ class Upgrade(WorldCase):
     async def test_compound_inventory_and_auto_purchase_atomic_rejoin(self):
         await self.start()
         async with self.client() as a:
-            owner, key = await self.prepare(a, level=40, gold=100000)
+            owner, key = await self.prepare(a, level=50, gold=100000)
             await self.admin.execute('@add 303002 3', guid=owner.actor.guid)
             await self.update(a)
             original = a.properties['attr']['XIUWEI']
@@ -243,6 +243,8 @@ class Upgrade(WorldCase):
                              [112026, 112026, {'des_No': 303020, 'des_count': 1}])
             rev = owner.actor.properties.revision
             await a.call(1243092938, 303038, 1, {303002: 1}, {303002: 3})
+            self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'), [112027, 3, {}])
+            await a.call(1243092938, 303056, 1, {303002: 1, 303020: 1}, {303002: 5})
             self.assertEqual(await self.reply(a, 'rpc_quick_sym_diamond_back'), [112027, 22, {}])
             self.assertEqual(owner.actor.properties.revision, rev)
             await a.call(1243092938, 303038, 1, {303002: 1, 303020: 1}, {303002: 1})

@@ -89,6 +89,10 @@ async def operate(session, name, args):
                 state[BAG], state[WORN] = draft[BAG], draft[WORN]
                 if 'gold' in draft['base']:
                     state['base']['gold'] = draft['base']['gold']
+                # guider_activity_task_complete[4,5,49] are updated by
+                # enhance, socket and upgrade on the same detached draft.
+                if 'green_hand' in draft:
+                    state['green_hand'] = draft['green_hand']
                 if name == 'rpc_quick_sym_diamond':
                     state[chamber.BOOK] = draft[chamber.BOOK]
                 # Preserve transient metadata on partially consumed stacks.

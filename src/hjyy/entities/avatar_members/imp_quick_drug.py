@@ -17,7 +17,9 @@ _GROUPS = (
 def _quick_drug_update(tw, drug_list, level, held, current):
     if type(drug_list) is not list or len(drug_list) not in (2, 3):
         return None
-    if any(type(drug_list[i]) is not int for i in (0, 1)):
+    # avatar/player_setting.get_quick_drug:68 has just HP and MP.
+    # The optional trailing zero is padding, never a third item.
+    if any(type(no) is not int for no in drug_list) or (len(drug_list) == 3 and drug_list[2] != 0):
         return None
     result = dict(current)
     for position, (name, _) in enumerate(_GROUPS):

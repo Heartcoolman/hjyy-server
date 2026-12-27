@@ -13,6 +13,7 @@ from uuid import uuid4
 from hjyy.protocol.prop_codec import encode_args
 from hjyy.services import p10_inventory as svc, stacks, trade
 from hjyy.services.tables import TableError
+from hjyy.sync.schema import View
 from hjyy.storage import trade as store
 from hjyy.sync.p10_inventory import BANK, TEMP
 from .registry import Method
@@ -66,6 +67,13 @@ async def handle(session, name, args):
         world, now = session.app.world, trade.clock()
         request = sha256(encode_args(args).SerializeToString()).hexdigest()
 
+        effects = {}
+
+        def treasury(db, pid, saved):
+            award = effects.get('award')
+            if award and award.funds:
+                award.guild_commit(world.tw, db, pid)
+
         def apply(state):
             extra, audit = {}, {}
             try:
@@ -76,20 +84,27 @@ async def handle(session, name, args):
                 elif name == _CART:
                     audit = svc.settle(world, state, *args, now)
                 else:
-                    extra = svc.use_multi(world, state, *args, player=player)
+                    extra = svc.use_multi(world, state, *args, player=player, effects=effects)
             except TableError as exc:
                 session.app.gaps.record('inventory', name, str(exc), session=session)
                 raise svc.Refused(svc.CART_CONFIG if name == _CART else stacks.BAD_ITEM) from None
             return store.pack([name, request, extra, audit]).encode()
 
         try:
-            receipt = await world.change_locked(player, _operation(session), apply)
+            if name == _MULTI and await svc.festival_batch_locked(
+                    world, player, doc.snapshot(View.STORE), *args):
+                return
+            receipt = await world.change_locked(player, _operation(session), apply,
+                                                extra_commit=treasury if name == _MULTI else None)
             original, fingerprint, extra, _ = store.unpack(receipt.result.decode())
             svc.require(original == name and request == fingerprint, stacks.BAD_INPUT)
         except svc.Refused as exc:
             await trade.deliver(session, player, [], [_reply(name, exc.code, exc.data)])
         else:
-            await trade.deliver(session, player, [receipt], [_reply(name, 0, extra)])
+            messages = [_reply(name, 0, extra)]
+            messages.extend(('rpc_renwuzhi_card_obtain_inform', *row)
+                            for row in effects.get('informs', ()))
+            await trade.deliver(session, player, [receipt], messages)
 
 
 ROUTES = {

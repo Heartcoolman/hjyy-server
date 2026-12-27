@@ -646,7 +646,7 @@ class Call:
         self.others.update(listing['seller'] for listing, _ in picks)
         return total
 
-    async def buy(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
+    async def _quote(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
         if hostnum is not _OMITTED and (not is_int(hostnum, 1)
                                         or hostnum != self.session.app.config.server_id):
             raise Refused(ERR_SEARCH_PARAM)
@@ -673,6 +673,10 @@ class Call:
             raise Refused(ERR_BUY_FAILED)
         if not is_int(count, 1) or count > listing['wc']:
             raise Refused(ERR_COUNT)
+        return listing
+
+    async def buy(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
+        listing = await self._quote(pid, sale_id, count, price, no, hostnum)
         total = await self._buy([(listing, count)])
         return {'sale_id': listing['sale_id'], 'ID': listing['sale_id'], 'No': no,
                 'count': count, 'price': price, 'money': total}
@@ -706,7 +710,7 @@ class Call:
         return {'No': no, 'count': count - left, 'price': price, 'money': total}
 
     async def batch_buy(self, items):
-        """One transaction per item, each reporting its own code."""
+        """Normalize each sale ID once, validate all quotes and commit a single purchase."""
         # EquipRepairHandler._try_buy_peddler_items:172 groups four-tuples
         # by item number. Validate the entire envelope before the first debit.
         keys = ('pid', 'sale_id', 'count', 'price', 'No')
@@ -729,13 +733,33 @@ class Call:
                 orders.append(item)
         else:
             raise Refused(ERR_SEARCH_PARAM)
-        results = []
+        # The repair panel may repeat a quote. A differing quote for
+        # the same sale is ambiguous. Never settle a successful prefix.
+        picks, codes = {}, {}
         for args in orders:
+            sale = text_id(args[1])
+            codes.setdefault(sale, OK)
             try:
-                results.append({'errcode': OK, **await self.buy(*args)})
+                listing = await self._quote(*args)
+                count = args[2]
+                if sale in picks and picks[sale][1] != count:
+                    raise Refused(ERR_SEARCH_PARAM)
+                picks[sale] = (listing, count)
             except Refused as exc:
-                results.append({'errcode': exc.code, 'sale_id': text_id(args[1])})
-        return {'results': results}
+                codes[sale] = exc.code
+        if not any(codes.values()):
+            try:
+                # _buy validates total cost and capacity on the detached
+                # draft, then checks every listing again inside SQLite.
+                await self._buy(list(picks.values()))
+            except Refused as exc:
+                codes = dict.fromkeys(codes, exc.code)
+        if any(codes.values()):
+            return {'results': [{'errcode': code or ERR_BUY_FAILED, 'sale_id': sale}
+                                for sale, code in codes.items()]}
+        return {'results': [dict(errcode=OK, sale_id=sale, ID=sale, No=row['stuff_no'],
+                                 count=count, price=row['price'], money=count * row['price'])
+                            for sale, (row, count) in picks.items()]}
 
     async def unsell(self, sale_id):
         listing = await self.own_listing(sale_id)
