@@ -316,7 +316,7 @@ class Equipment(Loopback):
         await self.restart()
         seller, owner = await self.resume(0)
         buyer, customer = await self.resume(1)
-        self.assertEqual(self.base(owner)['free_diamond'], income)
+        self.assertEqual(self.base(owner)['festival_coins'][2000], income)
         acquired = [r for k, r in artifacts.entries(self.snapshot(customer)[artifacts.DIAMONDS])
                     if r.get('ts_sale_lock', 0) > now]
         self.assertEqual([r['No'] for r in acquired], [listing['No']])

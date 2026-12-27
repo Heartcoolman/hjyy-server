@@ -232,17 +232,17 @@ class Store(unittest.TestCase):
         self.assertEqual(stacks(state, 205240), [(1, 1)])
         # Gift table: row 4 is paid but uses token 101; row 1 is a free gift.
         self.assertEqual(mall.lookup(TW, 5, 4)['id'], 4)
-        self.assertEqual(try_buy(state, TW, (5, 4, 1))[0], mall.FORBIDDEN)
-        state = fresh(level=40, free_diamond=100)
+        self.assertEqual(try_buy(state, TW, (5, 4, 1))[0], mall.LACK_MONEY)
+        state = fresh(level=40, festival_coins={2000: 100})
         self.assertEqual(try_buy(state, TW, (13, 7, 1)),
                          (0, {'type_no': 13, 'No': 7, 'count': 1}))
-        self.assertEqual(state['base']['free_diamond'], 75)
+        self.assertEqual(state['base']['festival_coins'][2000], 75)
         self.assertEqual(count(state, 3118022), 1)
         self.assertEqual(state[MALL]['buy_count_super_value'][7], 1)
 
     def test_black_coin_and_other_wallets_only_charge_the_mapped_field(self):
         for kind, no, field, lack in ((2, 44, 'black_coin', 24), (0, 2, 'silver', 23),
-                                       (1, 18, 'gold', 22), (13, 7, 'free_diamond', 112056)):
+                                       (1, 18, 'gold', 22), (0, 1, 'com_token', 112056)):
             state = fresh(level=40, diamond=100000)
             row = TW.get(TABLES[kind], no)
             cost = mall.unit_price(row)
@@ -256,7 +256,7 @@ class Store(unittest.TestCase):
             self.assertEqual(state['base']['diamond'], 100000)
 
     def test_two_generations_of_limits_are_counted_once(self):
-        state = fresh(level=40, black_coin=900, free_diamond=100)
+        state = fresh(level=40, black_coin=900, festival_coins={2000: 100})
         data = state[MALL]
         del data['buy_count_discount'], data['buy_count_super_value']
         data['buy_count_week'] = {1: 1}
@@ -289,7 +289,7 @@ class Store(unittest.TestCase):
         self.assertEqual(gaps, [])
         self.assertEqual(state, before)
 
-    def test_currency_zero_spends_bound_diamonds_first(self):
+    def test_currency_zero_spends_free_diamonds_first(self):
         state = fresh(free_diamond=60, diamond=50)
         self.assertEqual(try_buy(state, TW, (0, 3, 1))[0], 0)
         self.assertEqual((state['base']['free_diamond'], state['base']['diamond']), (0, 10))
@@ -304,7 +304,7 @@ class Store(unittest.TestCase):
             (fresh(silver=999), (0, 2, 1), 23),
             (fresh(gold=199999), (1, 18, 1), 22),
             (fresh(diamond=0, free_diamond=99), (0, 3, 1), 21),
-            (fresh(level=40, free_diamond=24, diamond=100000), (13, 7, 1), 112056),
+            (fresh(level=40, festival_coins={2000: 24}, diamond=100000), (13, 7, 1), 112056),
         )
         for state, args, expected in cases:
             before = deepcopy(state)
@@ -446,14 +446,14 @@ class Store(unittest.TestCase):
         self.assertEqual(state[MALL], snapshot)
 
     def test_level_gate(self):
-        state = fresh(level=39, free_diamond=100, diamond=1000)
+        state = fresh(level=39, festival_coins={2000: 100}, diamond=1000)
         before = deepcopy(state)
         code, payload = try_buy(state, TW, (13, 7, 1))
         self.assertEqual((code, payload), (mall.LACK_LEVEL, {}))
         self.assertEqual(state, before)
-        state = fresh(level=40, free_diamond=100)
+        state = fresh(level=40, festival_coins={2000: 100})
         self.assertEqual(try_buy(state, TW, (13, 7, 1))[0], 0)
-        self.assertEqual(state['base']['free_diamond'], 75)
+        self.assertEqual(state['base']['festival_coins'][2000], 75)
         self.assertEqual(count(state, 3118022), 1)
         state = fresh(level=39, diamond=1000)
         self.assertEqual(try_buy(state, TW, (0, 235, 1))[0], mall.LACK_LEVEL)
@@ -476,17 +476,14 @@ class Store(unittest.TestCase):
         self.assertEqual(state[MALL]['buy_count_normal'], {})
         self.assertEqual(state[MALL]['buy_count_discount'], {})
 
-    def test_unsupported_currencies_and_free_gifts_never_grant(self):
+    def test_missing_red_gold_and_free_gifts_never_grant(self):
         state = fresh(level=40, diamond=100000, silver=1000000, gold=500000, free_diamond=1000)
         before = deepcopy(state)
-        for type_no, item_no, reason in (
-                (2, 2, 'unsupported_currency_101'),
-                (5, 4, 'unsupported_currency_101'),
-                (0, 1, 'unsupported_currency_101')):
+        for type_no, item_no in ((2, 2), (5, 4), (0, 1)):
             gaps = []
             code, payload = try_buy(state, TW, (type_no, item_no, 1), gaps=gaps)
-            self.assertEqual((code, payload), (mall.FORBIDDEN, {}))
-            self.assertEqual(gaps, [reason])
+            self.assertEqual((code, payload), (mall.LACK_MONEY, {}))
+            self.assertEqual(gaps, [])
             self.assertEqual(state, before)
         for key in (1, 2, 3):
             gaps = []
@@ -682,9 +679,10 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         result = await self.call(game, 'mall_buy', 0, 3, -1)
         self.assertEqual(result, [('rpc_mall', [b'buy', mall.INVALID, {}])])
         self.assertEqual(game.gaps[-1], ('mall_buy', 'invalid_argument'))
+        gaps = list(game.gaps)
         result = await self.call(game, 'mall_buy', 0, 1, 1)
-        self.assertEqual(result, [('rpc_mall', [b'buy', mall.FORBIDDEN, {}])])
-        self.assertEqual(game.gaps[-1], ('mall_buy', 'unsupported_currency_101'))
+        self.assertEqual(result, [('rpc_mall', [b'buy', mall.LACK_MONEY, {}])])
+        self.assertEqual(game.gaps, gaps)
         result = await self.call(game, 'mall_buy', 0, 3)
         self.assertEqual(result, [('rpc_mall', [b'buy', mall.INVALID, {}])])
         self.assertEqual(game.gaps[-1], ('mall_buy', 'invalid_argument'))

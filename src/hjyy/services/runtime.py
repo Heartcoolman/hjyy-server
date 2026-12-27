@@ -74,8 +74,9 @@ BASE_CURRENCY_TOKENS = (
     ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
     ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
     ('token_hongfu', 25),         # money_consts:38/224 TYPE_TOKEN_HONGFu 鸿福点数
+    ('com_token', 101),           # TYPE_TOKEN_COMMON 赤金
     ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
-    ('free_diamond', 2000),       # TYPE_BIND_DIMOND 绑定元宝
+    ('festival_coins', 2000),     # TYPE_BIND_DIMOND 绑定元宝
 )
 
 
@@ -174,7 +175,10 @@ def reward_toast_payload(tw, prev_state, curr_state, prev_worn=()):
     curr_base = curr_state.get('base') or {}
     tokens = []
     for field, token_no in BASE_CURRENCY_TOKENS:
-        delta = _base_int(curr_base, field) - _base_int(prev_base, field)
+        if field == 'festival_coins':
+            delta = _base_int(curr_base.get(field), token_no) - _base_int(prev_base.get(field), token_no)
+        else:
+            delta = _base_int(curr_base, field) - _base_int(prev_base, field)
         if delta > 0 and _reward_token_allowed(tw, token_no):
             tokens.append([token_no, delta])
 

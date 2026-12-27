@@ -75,12 +75,12 @@ class RewardNoticeUnit(unittest.TestCase):
         curr = {'base': {
             'diamond': 10, 'black_coin': 7, 'silver': 20, 'gold': 30,
             'guild_dkp': 3, 'yueli': 4, 'yinbing': 6,
-            'guild_building_score': 9, 'free_diamond': 5, 'exp': 123,
+            'guild_building_score': 9, 'festival_coins': {2000: 5}, 'com_token': 1, 'exp': 123,
         }}
         payload = reward_toast_payload(self.tw, prev, curr)
         self.assertEqual(payload, {'reward': {
             'tokens': [[0, 10], [1, 7], [2, 20], [3, 30], [7, 3],
-                       [8, 4], [12, 6], [1255, 9], [2000, 5]],
+                       [8, 4], [12, 6], [101, 1], [1255, 9], [2000, 5]],
             'stuffs': [], 'special_stuffs': [], 'exp': 123,
         }})
         _client_reward_checks(self, self.tw, payload)

@@ -84,7 +84,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import day_play
+from hjyy.services import day_play, money_exchange
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import generation_index
@@ -1225,11 +1225,13 @@ def buy_stuff(state, tw, items, use_bound, stuff_dict, pool_index, now=0, rng=No
         cost += price['num'] * qty
     work = _work(state, ('base', NORMAL_BAG))
     base = work['base']
-    bound = min(cost, base.get('free_diamond', 0)) if use_bound else 0
+    # renwuzhi_goods_price.type_list=(2000, 0). Opt in to spending token
+    # 2000 first, without adding it to the ordinary type-0 wallet.
+    bound = min(cost, money_exchange.balance(base, 2000)) if use_bound else 0
     if cost - bound > base.get('diamond', 0):
         return _err(event, ERR_DRAW_MONEY_NOT_ENOUGH), []
     if bound:
-        base['free_diamond'] -= bound
+        money_exchange._charge(base, 2000, bound)
     if cost > bound:
         base['diamond'] -= cost - bound
     for no, qty in stuff_dict.items():

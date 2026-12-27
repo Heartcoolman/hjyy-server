@@ -13,7 +13,7 @@ Client contract evidence (TW archive `63.1.1.79`):
 - `hexm/common/reward_pack/reward_pack.py` (`SIMPLE_KEYS`, `DICT_KEYS` containing
   `'stuffs'`/`'tokens'`, `_dict2bivector`/`_bivector2dict` pair-list encoding).
 - `hexm/common/consts/money_consts.py` (0=TYPE_DIAMOND, 2=TYPE_SILVER, 3=TYPE_GOLD,
-  2000=TYPE_BIND_DIMOND). The operator mail whitelist remains
+  101=TYPE_TOKEN_COMMON, 2000=TYPE_BIND_DIMOND). The operator mail whitelist remains
   restricted. Catalog rewards can also carry TYPE_BLACK_COIN=1 and festival
   currencies (money_consts.is_festival_coin:146, util.get_money_by_type:269).
 - TW 63.1.1.79 common/misc.py:43, avatar/stuffs.py:542: a bound item number
@@ -30,7 +30,7 @@ from uuid import uuid4
 from hjyy.storage import emails as store
 from hjyy.sync.schema import View
 from hjyy.sync.p10_inventory import FORMATION
-from . import diamonds as diamond_service, equipment, level_cap
+from . import diamonds as diamond_service, equipment, level_cap, money_exchange
 from .diamonds import DiamondItems
 from .movement import movement_delivery
 from .task_items import NormalItems, TaskItems
@@ -66,7 +66,11 @@ ERR_EMAIL_INDEX = 16010
 
 DEFAULT_SENDER = '系统管理员'
 DEFAULT_SENDER_NPC = 8007
-TOKEN_FIELDS = {0: 'diamond', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
+TOKEN_FIELDS = {k: money_exchange.WALLETS[k] for k in (0, 2, 3, 101, 2000)}
+# Keep older operator requests readable. The persisted RewardPack uses numeric
+# keys, and "festival_coins" alone cannot identify a particular token.
+_TOKEN_NAMES = {v: k for k, v in TOKEN_FIELDS.items() if v != 'festival_coins'}
+_TOKEN_NAMES['free_diamond'] = 2000
 INT64_MAX = (1 << 63) - 1
 # RewardPack:88 also declares e.g. richang_exp and special_stuffs. We have
 # no grant path for those. A partial inbox preview is never a claim contract.
@@ -143,10 +147,9 @@ def _merge_pairs(raw, label, *, allowed_keys=None):
     merged = {}
     for key, value in items:
         if type(key) is str and label == 'tokens':
-            named = {v: k for k, v in TOKEN_FIELDS.items()}
-            if key not in named:
+            if key not in _TOKEN_NAMES:
                 raise MailError(f'unsupported token key {key!r}')
-            key = named[key]
+            key = _TOKEN_NAMES[key]
         key = _integer(key, f'{label} key')
         value = _integer(value, f'{label} count')
         if value <= 0:
