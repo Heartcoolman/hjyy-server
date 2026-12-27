@@ -670,7 +670,7 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
                           else self.world.add(_character(self.tw, guid=2))[0].actor)
                 self.assertIsNone(await self.begin(p, no, target=target.entity.wire_id))
 
-    async def test_on_end_replacement_211_228_and_310_326(self):
+    async def test_on_end_combo_and_pre_cast_target_replacement(self):
         p = self.world.add(_character(self.tw, school=2, level=40))[0]
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self.begin(p, 211, now=100.0))
@@ -682,9 +682,9 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
 
         p = self.world.add(_character(self.tw, school=3, level=40))[0]
         p.state['attr']['MP'] = 10**6
-        self.assertIsNone(await self.begin(p, 310, now=100.0))
-        self.assertEqual(p.combat.replaced_skills[310][0], 326)
-        self.assertIsNone(await self.begin(p, 326, now=100.1, tid=2))
+        self.assertEqual(await self.begin(p, 310, now=100.0), 'cast_target_not_visible')
+        self.assertNotIn(310, p.combat.replaced_skills)
+        self.assertIsNone(await self.begin(p, 326, now=100.1, target=p.actor.entity.wire_id))
         self.assertEqual(p.combat.cast.row['id'], 326)
 
     async def test_ignore_gcd_and_same_cd_bookkeeping(self):
@@ -870,8 +870,7 @@ class HitTests(unittest.IsolatedAsyncioTestCase):
         self.world.teams = SimpleNamespace(by_member={a.actor.entity.wire_id: team
                                                       for a in (p, ally, second)})
         p.state['attr']['MP'] = 10**6
-        self.assertIsNone(await self._start(p, 310))
-        self.assertIsNone(await self._start(p, 326, tid=2))
+        self.assertIsNone(await self._start(p, 326, target=p.actor.entity.wire_id, tid=2))
         async with p.lock, ally.lock, second.lock, outsider.lock:
             reason = await report(self.world, p, (3,
                 [326, '326_1_32601', 0, 0,
