@@ -119,7 +119,10 @@ class PartyBattle:
             # Refresh the party's 20 s HoT and heal the group before
             # spending the remaining mana on a single-target top-up.
             wave = role.scene == 2126 and not boss and len(group) == 3
-            if ((wave or self.spread) and mob.number != 22125 and attrs['HP'] < .78 * attrs['HP_MAX']
+            # Before the ice-prison phase, 190403 hits the whole party.
+            # Save 325 for the 30063 warning as the boss approaches half HP.
+            ice = mob.number == 22125 and mob.hp <= .55 * mob.data['attr']['HP_MAX']
+            if ((wave or self.spread) and not ice and attrs['HP'] < .78 * attrs['HP_MAX']
                     and self.ready(role, CLEANSE)):
                 return CLEANSE, p.raw.entity.id
             if wave and self.ready(role, RENEW):
@@ -488,14 +491,17 @@ class RaidFormation:
         # the boss. Keep all three inside the clear inner ring and more
         # than 10181.radius + collision radius apart for the next blast.
         point = self.lead.tw.get('hit_points', '190210_1_19021001')
-        side = point['width'] / 2 + self.margin
+        side = point['width'] / 2 + self.margin + .05
         radius = self.ranged - self.lead.tw.get('magic_fields', '10185_1')['radius'] - self.margin - .05
         delta = math.asin(side / radius)
         route = [polar(self.angle + delta, radius), polar(self.angle + math.pi, self.melee),
                  polar(self.angle - delta, radius)]
         # The carriers track each player until impact. A web laid short of
         # the perimeter can cover the nominal inner ring for another minute.
-        if all(map(safe, route)):
+        # Hold this formation through the short 190208/190209 pulses. A
+        # second dash to the rim would cross webs and interrupt the healer.
+        fields = list(self.battle.circles(self.lead))
+        if all(math.dist(pt[::2], center[::2]) > gap for pt in route for center, gap in fields):
             return route
 
     def warnings(self):
