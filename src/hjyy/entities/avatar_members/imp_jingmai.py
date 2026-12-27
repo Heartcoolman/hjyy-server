@@ -16,7 +16,10 @@ async def handle(session, name, args):
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
             return
-        draft = player.actor.properties.snapshot(View.OWNER)
+        # Progression recalculates on the draft. OWNER hides acupoints and
+        # rewrites numeric secret-book refine IDs to presentation strings.
+        # Only the validated meridian changes below are copied back.
+        draft = player.actor.properties.snapshot(View.STORE)
         if name == 'rpc_jm_line_exp_by_stuff':
             err = jingmai.line_exp_by_stuff(
                 draft, world.tw, args[0], args[1], args[2], args[3])

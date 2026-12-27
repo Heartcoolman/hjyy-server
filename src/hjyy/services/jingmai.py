@@ -1,4 +1,16 @@
-"""TW 63.1.1.79 meridian (经脉) progression on detached character copies."""
+"""TW 63.1.1.79 meridian (经脉) progression on detached character copies.
+
+Entry is distinct from these progression operations. JingMaiService.check_open
+(:75–80) checks check_wanfa_forbid and looks up button_id='jingmai'. The only
+gameplay_opening_rule (also indexed in gameplay_opening_btn_rule) is 105,
+level 160, hide 0, no task. GameplayOpeningService:80–88,117–142,154–160
+requires avatar.base.level >= level. has_open only marks notices (:165–171).
+UnlockService:31,185–187,268–274 uses a local override, set by GMPanel:3681
+or SkipGuildMgr:38–73 debug_init_data. No ordinary Lv129 entry was found.
+BagMain:423, CharacterPropertyInfo:197, CharacterPropertyPlus:217, PlanSetMain:1417,
+YunJinMain:221, EquipFumo:184, MujuMain:340 and ThemeTagMain:204 all call check_open.
+Direct offline service/RPC tests do not demonstrate access from a TW client.
+"""
 from collections.abc import Mapping
 
 from .tables import TableError, positive
@@ -129,6 +141,39 @@ def _active(plan, xuewei_id):
     point = plan['points'].get(xuewei_id)
     return bool(isinstance(point, dict) and point.get('is_unlocked') == 1
                 and point.get('is_active') == 1)
+
+
+def _condition_met(state, rows, point):
+    """JingMaiService.check_active_condition:102–106 reads the decimal string key."""
+    condition = point.get('xuewei_unlock_condition_id')
+    if not condition:
+        return True
+    rule = rows.get('jingmai_upgrade_cost', {}).get(condition, {})
+    aid = rule.get('require_finish_achievement')
+    if not positive(aid):
+        return False
+    entries = (state.get('achievement') or {}).get('achievements') or {}
+    return entries.get(str(aid), {}).get('finish') == 1
+
+
+def sync_unlock_achievements(state, tw, now):
+    """Observe the positive character thresholds required by meridian points.
+
+    achievement[9030103] 千面玲珑 requires all five character_id values
+    to reach their paired character_num. Persist completion independently
+    of claiming the reward or attempting to unlock a point.
+    """
+    values = state.get('character', {}).get('character_values')
+    if not values or 'achievement' not in state:
+        return
+    from .p8_achieve_book import finish_achievement
+    for rule in tw.rows['jingmai_upgrade_cost'].values():
+        aid = rule.get('require_finish_achievement')
+        row = tw.rows['achievement'].get(aid, {})
+        ids, thresholds = row.get('character_id', ()), row.get('character_num', ())
+        if (row.get('type') == 9 and ids and len(ids) == len(thresholds)
+                and all(positive(n) and values.get(k, 0) >= n for k, n in zip(ids, thresholds))):
+            finish_achievement(state, tw, aid, now)
 
 
 def _normalize_costs(costs):
@@ -292,6 +337,8 @@ def unlock(state, tw, plan_id, xuewei_id):
             exp_max = line_row.get('exp_max') or 0
             if type(exp) is not int or exp < exp_max:
                 return ERR_JM_UNLOCK_LACK_EXP
+    if not _condition_met(state, rows, point_row):
+        return ERR_JM_UNLOCK_LACK_COND
     need = _normalize_costs(point_row.get('xuewei_unlock_cost_item', ()))
     if need is None:
         return ERR_JM_BAD_CONDITION

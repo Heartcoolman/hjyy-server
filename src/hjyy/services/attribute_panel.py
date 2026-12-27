@@ -1,10 +1,12 @@
 """Owner-only TW character sheet, using the same formula inputs as growth."""
 from dataclasses import dataclass, field
 from functools import cache
+import time
 
 from hjyy.sync.equipment import WORN
+from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.schema import View
-from . import equipment, growth
+from . import equipment, growth, title
 from .formula import evaluate, graphs
 from .tw_contracts import property_schema
 
@@ -25,6 +27,9 @@ _DETAIL = {prefix + key for prefix in ('STEADY_', 'VARI_') for key in _BASIC | _
 # defaults but no corresponding damage targets in this build's player graph.
 _SCHOOLS = {f'SCHOOL_{n}_DMG_{kind}' for n in range(1, 11) for kind in ('UP', 'RE')}
 _DIRECT = set('XIUWEI CON STR VQI END GUA CRI_RATE_UP DMG_DC_FIRST IS_DMG_DC IS_TP_HUANJING'.split())
+# avatar/attr:65 declares this owner-only rate. JumpAttr:551–558 consumes
+# it on positive recovery only. It is not a score or a stored movement speed.
+_DIRECT.add('QP_RECOVERY_RATE')
 _FIELDS = (_BASIC - {'DMG_DC', 'DMG_WX'}) | _ELEMENTS | _DETAIL | _SCHOOLS | _DIRECT
 # StuffService:402 and CharacterPropertyBase:1183–1187 use dict.get.
 # ZongMenLoading:32,99–100 asks for ['XIUWEI', 'base'] but reads its name
@@ -46,8 +51,15 @@ def _declared_defaults():
 
 def _values(props, tw, keys):
     """Prefer committed aggregates. Evaluate only allowlisted detail and core targets."""
+    if not keys:
+        return {}
+    now = int(time.time())
     attr = props.snapshot_root('attr', View.OWNER)
     values = {k: attr[k] for k in keys if k in attr}
+    # A query is read-only. If a title lapsed since the last commit, project
+    # totals and details at the same instant. The next commit prunes the title.
+    if props.has_root(title.ROOT) and title.has_expired(props.snapshot_root(title.ROOT, View.OWNER), now):
+        values = {k: v for k, v in values.items() if k not in INTEGERS and k not in STATS}
     # CharacterPropertyBase._deal_dongcha_wuxie:604, StuffService:401.
     # These fields have no player formula targets. Report only the known
     # equipment contribution and leave the unrequested store fields private.
@@ -62,8 +74,12 @@ def _values(props, tw, keys):
     if missing:
         targets = missing & graphs()['player']['targets'].keys()
         if targets:
-            inputs = growth.formula_inputs(props.snapshot(View.OWNER), tw)
-            values.update(evaluate(tw, 'player', sorted(targets), inputs))
+            # Owner projection hides b1_acupoints and translates secret-book
+            # refine IDs to display strings. Use the original stored sources
+            # internally and return only the requested formula results.
+            inputs = growth.formula_inputs(props.snapshot(View.STORE), tw, now=now)
+            for k, value in evaluate(tw, 'player', sorted(targets), inputs).items():
+                values[k] = int(value) if k in INTEGERS else float(value) if k in STATS else value
         defaults = _declared_defaults()
         values.update({k: defaults[k] for k in missing - targets if k in defaults})
     return values
@@ -113,7 +129,7 @@ class AttributePanel:
         if delivery.audience.view is not View.OWNER:
             return
         if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
-                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title')
+                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title', 'character', 'zongpai')
                    or c.path == ('base', 'level')
                    for c in delivery.delta):
             return
