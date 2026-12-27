@@ -944,6 +944,11 @@ class DungeonFlow:
                 if serial in self.traps and (serial not in self.triggered_traps
                                              or self.traps[serial].get('always_live'))]
 
+    async def check_position_locked(self, world, inst, player, now):
+        """Share accepted movement and tick paths. Never run the graph under a player lock."""
+        for serial in await self._check_traps_for_player(world, inst, player, now):
+            self.trigger_trap(world, inst, serial, now=now)
+
     async def _check_traps_for_player(self, world, inst, player, now):
         from . import world_traps
         if (not world_traps._ready(player) or player.actor.body.spaceno != self.scene
@@ -1030,11 +1035,9 @@ class DungeonFlow:
                 async with player.lock:
                     if manager.instance_for_player(player) is not inst:
                         continue
-                    fired = await self._check_traps_for_player(world, inst, player, now_mono)
+                    await self.check_position_locked(world, inst, player, now_mono)
             except _NETWORK:
                 continue
-            for serial in fired:
-                self.trigger_trap(world, inst, serial, now=now_mono)
         self.pump(world, inst, now_mono)
         if self.checkpoint and present:
             await manager.sync_checkpoint(inst, present)
