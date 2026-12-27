@@ -10,8 +10,6 @@ Replies: create and rename have *_back(e_c, back_rpc, info); building calls answ
 back_zongmen_building(data). Entry and task claims have no verified failure callback, so a refusal
 is only recorded and a claim shows up through the owner property sync.
 """
-import time
-
 from hjyy.services import zongmen, zongmen_buildings as buildings, zongmen_tasks as tasks
 from hjyy.services.movement import MoveError, movement_delivery
 from hjyy.services.zongmen_buildings import ERR_OK, Refused
@@ -68,7 +66,7 @@ async def _create(session, world, player, args):
     if await session.app.db.chat(store.name_taken, server, name, character):
         raise Refused(buildings.ERR_ZONGMEN_NAME_DUPLICATION, 'name_taken')
     zid, space_id = zongmen.new_ids()
-    now = int(time.time())
+    now = zongmen.clock()
     # nickname is not a persisted property, so it is read from the owner view here.
     owner = player.actor.properties.snapshot_root('base', View.OWNER)['nickname']
 
@@ -134,7 +132,7 @@ def _building_args(name, args):
 
 async def _building(session, world, player, name, args):
     values, fields = _building_args(name, args)
-    now = int(time.time())
+    now = zongmen.clock()
     operation = {
         'rpc_zongmen_build_upgrade': lambda s: buildings.upgrade(s, world.tw, *values, now),
         'rpc_zongmen_build_cancel_upgrade': lambda s: buildings.cancel(s, world.tw, *values),

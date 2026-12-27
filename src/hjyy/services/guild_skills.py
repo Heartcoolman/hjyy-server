@@ -7,14 +7,17 @@ Evidence (63.1.1.79):
   skill_grjs_spend and upgrade_fix_value; their columns are level_N.
 * common/property_define/avatar/guild.py get_skill_data: level_init rows (plus
   hired guests) capped by guild_player_level[level].level_max.
-* guild_skill_learning2.py:355: a new skill is unlocked only by home building 8.
+* guild_skill_learning2.py:155,355,412 and guild_skill_data[14..20].unlock_build_id_level
+  ((1,8,2),) require guild_estate_unlock[8] (level 2 演武堂, prerequisite 7).
+  A guild rank or a personal skill level is not a home building.
   An old skill is unlocked only when get_skill_data lists it; with the building
   its limit is the player cap, without it the listed value.
 * Old cost: guild_skill_cost[level + 1] banggong / tongqian / gerenjianshe,
   paid from player_base guild_dkp / gold / guild_building_score.
 * calculate_total_dkp_consumed()[0] <= 0 hides the reset button.
-* rpc_guild_init_all_skills: guild_skill_config[1] price_type 3, price 1000000,
-  cd 7 days; texts 209088 (cooling down), 209095 (nothing learned).
+* guild_skill_learning2:533,556 rpc_guild_init_all_skills: guild_skill_config[1]
+  price_type 3, price 1000000, cd 7 days. HD/bin_table/index110#0 text_msg
+  209088 (cooldown), 209089 (reset all, cost and cooldown only), 209095 (nothing learned).
 * guild_property_handler: learn_skill_back only refreshes the panel from
   avatar.guild; rpc_notify_guild_learn_skill_back is a no-op there and its
   recipient is unproven, so it is not sent.

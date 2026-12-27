@@ -16,11 +16,20 @@ Client evidence:
   start_up_time + pro_time - now; cancel refunds back_pro_consume[idx][1], else the full cost
   (REBACK_RATE=1.0), under the resource id of pro_consume[idx].
 - zongmen_service.get_work_limit_num_by_build_no: link_work_num of the current level, default 10.
+- zongmen_service:327-405 checks resource before work. Per product_timer, resource costs
+  work_eff, consume yields work_eff * mood effect * (1 + product_skill/100) * event buff.
+  No production skills or timed event buffs are awarded here (client defaults 0 and 1).
+  zongmen_building_consts:123 reads disciple_mood2state.decrease_emo.
+- imp_zongmen_building:87,137,188 keeps fractions and caps additions. The work detail
+  panel:97,361 floors displayed totals and hourly rates, not individual half hours.
 
 Inferences, not read from any client zongmen module: levelup_max caps concurrent upgrades and the
 hall's total_work_people caps all workers. Short resources answer
-ERR_ZONGMEN_WORK_LACK_RESOURCE. Production, consumption, mood and blood are not simulated.
+ERR_ZONGMEN_WORK_LACK_RESOURCE. Equal deadlines use building then disciple order. A missed
+shift is consumed even when stopped. Mood decay and blood are not simulated.
 """
+from heapq import heappop, heappush
+
 from hjyy.sync.zongmen import OBJ, ROOT, building_levels
 
 # hexm/common/errcode.py
@@ -47,6 +56,8 @@ ERR_ZONGMEN_WORK_LACK_RESOURCE = 260312
 
 HALL = 1  # zongmen_building_consts
 DEFAULT_LINK_WORK_NUM = 10
+# Fixed-point storage keeps repeated fractional debits exact across SQLite saves.
+UNITS = 1_000_000
 
 
 class Refused(Exception):
@@ -99,7 +110,10 @@ def stock_limits(tw, obj):
 def add_resource(tw, obj, resource, count):
     held = obj['stock'].get(resource, 0)
     if resource in misc(tw)['link_money_type']:
-        count = min(count, max(stock_limits(tw, obj).get(resource, 0) - held, 0))
+        room = max(stock_limits(tw, obj).get(resource, 0) - held, 0)
+        if count >= room:
+            obj.get('stock_remainder', {}).pop(resource, None)
+            count = room
     obj['stock'][resource] = held + count
 
 
@@ -223,6 +237,102 @@ def change_strength(state, tw, no, disciple_no, strength):
     worker['strength'] = strength
 
 
+def _workers(obj):
+    for no, building in obj.get('buildings', {}).items():
+        for disciple, worker in building.get('worker', {}).items():
+            yield no, disciple, worker
+
+
+def _balance(obj, resource):
+    return (obj['stock'].get(resource, 0) * UNITS
+            + obj.get('stock_remainder', {}).get(resource, 0))
+
+
+def _set_balance(obj, resource, units):
+    whole, fraction = divmod(units, UNITS)
+    obj['stock'][resource] = whole
+    if fraction:
+        obj.setdefault('stock_remainder', {})[resource] = fraction
+    else:
+        obj.get('stock_remainder', {}).pop(resource, None)
+
+
+def _rates(tw, obj, disciple, worker):
+    job = tw.rows['zongmen_work_content_conf'][worker['job']]
+    strength = tw.rows['zongmen_work_strength_modify'][worker['strength']]['work_eff']
+    mood = obj['disciples'][disciple].get('mood', tw.rows['disciple_prop_misc'][1]['base_motion'])
+    effect = max(0, 1 - tw.rows['disciple_mood2state'].get(mood, {}).get('decrease_emo', 0))
+    costs = [(int(n), round(amount * UNITS), round(amount * strength * UNITS))
+             for n, amount in job.get('resource', ())]
+    yields = [(int(n), round(amount * strength * effect * UNITS))
+              for n, amount in job.get('consume', ())]
+    return costs, yields
+
+
+def _short(obj, costs):
+    # Check both the panel's unscaled prerequisite and the actual debit at high intensity.
+    return any(_balance(obj, n) < max(minimum, debit) for n, minimum, debit in costs)
+
+
+def refresh_work(tw, obj):
+    for _, disciple, worker in _workers(obj):
+        costs, _ = _rates(tw, obj, disciple, worker)
+        worker['unwork'] = int(_short(obj, costs))
+
+
+def _last(worker):
+    return worker.get('settled_ts', worker['s_t'])
+
+
+def work_due(tw, obj, now):
+    return any(_last(worker) + misc(tw)['product_timer'] <= now for _, _, worker in _workers(obj))
+
+
+def produce(tw, obj, now):
+    """Replay complete shifts in time order. Caller splits at upgrades and resource arrivals."""
+    period = misc(tw)['product_timer']
+    queue = []
+    for no, disciple, worker in _workers(obj):
+        stamp = _last(worker) + period
+        if stamp <= now:
+            heappush(queue, (stamp, no, disciple, worker, _rates(tw, obj, disciple, worker)))
+    if not queue:
+        return False
+    caps = stock_limits(tw, obj)
+    while queue:
+        stamp, no, disciple, worker, rates = heappop(queue)
+        costs, yields = rates
+        if not _short(obj, costs):
+            for n, _, debit in costs:
+                _set_balance(obj, n, _balance(obj, n) - debit)
+            for n, gain in yields:
+                held = _balance(obj, n)
+                granted = min(gain, max(0, caps[n] * UNITS - held))
+                if granted:
+                    _set_balance(obj, n, held + granted)
+                    output = worker.setdefault('output_units', {})
+                    output[n] = output.get(n, 0) + granted
+        elif not queue:
+            # No other worker can supply missing inputs in the remaining interval.
+            stamp += (now - stamp) // period * period
+        worker['settled_ts'] = stamp
+        if stamp + period <= now:
+            heappush(queue, (stamp + period, no, disciple, worker, rates))
+    refresh_work(tw, obj)
+    return True
+
+
+def _amount(units):
+    return units / UNITS if units % UNITS else units // UNITS
+
+
+def _worker_info(worker):
+    result = {k: worker[k] for k in ('job', 's_t', 'strength', 'unwork')}
+    if worker.get('output_units'):
+        result['output'] = {n: _amount(v) for n, v in worker['output_units'].items()}
+    return result
+
+
 def buildings_info(tw, obj):
     """The buildings_info shape of property_define _make_new_zongmen_raw_data."""
     result = {}
@@ -231,10 +341,10 @@ def buildings_info(tw, obj):
         if info.get('up_ing'):
             entry.update(up_ing=1, start_up_time=info['start_up_time'])
         if info.get('worker'):
-            entry['worker'] = {key: dict(value) for key, value in info['worker'].items()}
+            entry['worker'] = {key: _worker_info(value) for key, value in info['worker'].items()}
         result[f'buildings_{no}'] = entry
     limits = stock_limits(tw, obj)
-    stock = {resource: obj['stock'].get(resource, 0) for resource in misc(tw)['link_money_type']}
+    stock = {n: _amount(_balance(obj, n)) for n in misc(tw)['link_money_type']}
     stock.update((key, held) for key, held in obj['stock'].items() if key not in stock and held)
     result.update(timer_keys={}, cangku={'stock': stock, 'stock_limit': limits}, PD=[4],
                   is_reload=1)

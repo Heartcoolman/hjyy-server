@@ -21,8 +21,11 @@ Inferences: normal_stuffs_prop is a weight list; the next ring is taken at the
 NPC again (start_to_play_cycled_task); abandoning a chain resumes at the first
 unpaid step the same day, so no step is paid twice.
 
-Gaps: selectable forces reference loop_task[70] or [71] via
-forces_info.guild_force_task; the force cycle grant is not integrated.
+guild_const_and_util:869,885,929 uses the guild force's cycle (70/71), not
+force_richang_task. loop_task_sequence[205,206] starts a two-step chain.
+rewards[59149] forces_value / force_contribution use -1 (current guild force,
+inferred). forces_service:526 reads forces_score and forces_guest:146 reads
+forces_num[fid][1]. Region advantage and territory selection remain unverified.
 guild_task rows 1..4 (choice tasks) have no verified assignment rule.
 imp_guild.py:307 accepts rpc_guild_get_task_reward_back and forwards it to
 G.service.guild, where no guild service handler defines it; it is never sent.
@@ -34,11 +37,14 @@ from uuid import uuid4
 
 from hjyy.services import (chapter_rules as rules, cycled_tasks, day_play, guild as core,
                            guild_rewards, story_engine, task_materials)
+from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.storage import guild as store
 from hjyy.sync.schema import View
 
 LOOP_TASK_NOT_FINISHED = 110058
+FORCE_LOOPS = ('70', '71')
+FORCE_REFRESH, FORCE_TAKEN, FORCE_CREATE, FORCE_ACTIVE = 110057, 110066, 110067, 116019
 TALK, TALKED = 'talk_with_other_npc', 'has_talk_with_other_npc'
 EVENT_CALL, HAND_CALL = 'try_finish_task_event', 'task_finish_hand_in_npc'
 OBJECTIVES = (TALK, EVENT_CALL, HAND_CALL)
@@ -176,7 +182,7 @@ async def ring_reward(world, player, row):
     def apply(state):
         guild_rewards.apply(state, world.tw, items, tokens, bound=bound)
 
-    return apply, guild_rewards.guild_commit(world.tw, pid, member[0], tokens)
+    return apply, core.reward_commit(world.tw, pid, member[0], tokens)
 
 
 def _start(data, tw, now, choice, gid, pid, bridge):
@@ -245,28 +251,235 @@ async def start(session, name, choice, bridge):
                                 lambda code, data: [('start_to_play_back', code == cycled_tasks.OK, code)])
 
 
+def _begin_force(state, tw, now):
+    from . import chapter
+
+    day = cycled_tasks._ordinal(tw, now)
+    cycles = state['cycled_tasks_data']
+    rings = cycles.get(str(cycled_tasks.GUILD_LOOP), {})
+    if (rings.get('game_day') != day or rings.get('ring_task_no')
+            or rings['total_cnt'] < cycled_tasks._limit(tw, cycled_tasks.GUILD_LOOP)):
+        raise core.GuildError(LOOP_TASK_NOT_FINISHED)
+    force = state['guild']['gid_force']
+    cycle = tw.rows['forces_info'].get(force, {}).get('guild_force_task')
+    tid = str(cycle)
+    if tid not in FORCE_LOOPS:
+        raise core.GuildError(FORCE_CREATE)
+    previous = cycles.get(tid, {})
+    if previous.get('ring_task_no'):
+        raise core.GuildError(FORCE_ACTIVE)
+    if previous.get('game_day', day) > day:
+        raise core.GuildError(FORCE_REFRESH)
+    count = previous['total_cnt'] if previous.get('game_day') == day else 0
+    if count >= cycled_tasks._limit(tw, cycle):
+        raise core.GuildError(FORCE_TAKEN)
+    loop = tw.get('loop_task', cycle)
+    (((sequence,),),) = loop['index']
+    if tw.get('loop_task_sequence', sequence)['sequence_no'] != loop['task_sequence_no']:
+        raise core.GuildError(FORCE_CREATE)
+    number = cycled_tasks._ring_task(tw, sequence, day_play.RANDOM)
+    cycles[tid] = dict(ID=tid, No=cycle, game_day=day, last_play_timestamp=int(now),
+                       round=count + 1, total_cnt=count, random_result=sequence,
+                       random_list=[sequence], ring_task_no=number)
+    chapter.start_cycle(state, tid, number)
+
+
+def _membership_check(world):
+    def check(db, pid, saved):
+        member = store.membership(db, pid)
+        if (not member or world.app.codec.wire(member[0]) != saved['guild']['gid']
+                or store.guild(db, member[0])['gid_force'] != saved['guild']['gid_force']):
+            raise core.GuildError(FORCE_REFRESH)
+    return check
+
+
 async def take(session, name, args):
     world, player = core.actor(session)
     if player is None:
         return
-    method = name + '_back'
-    async with core.guild_lock(world):
+    async with core.guild_lock(world), player.lock:
         if core.actor(session)[1] is not player:
             return
+        code = core.OK
         if not core.ready(player):
             core.gap(session, name, 'schema_not_integrated')
             code = core.PARA
         elif await world.app.db.chat(store.membership, session.char.id) is None:
             code = core.NO_GUILD_DATA
+        elif not player.actor.properties.has_root('cycled_tasks_data'):
+            code = LOOP_TASK_NOT_FINISHED
         else:
-            document = player.actor.properties
-            bag = (document.snapshot_root('cycled_tasks_data', View.STORE)
-                   if document.has_root('cycled_tasks_data') else {})
-            loop = world.tw.get('loop_task', 5)
-            limit = loop['loop_num_in_each_round'] * loop['cycle_max_num']
-            if bag.get('5', {}).get('total_cnt', 0) < limit:
-                code = LOOP_TASK_NOT_FINISHED
+            def change(state):
+                _begin_force(state, world.tw, time.time())
+                return b'guild_force_take'
+
+            try:
+                receipt = await world.change_locked(player, uuid4().hex, change,
+                                                    extra_commit=_membership_check(world))
+            except core.GuildError as error:
+                code = error.code
             else:
-                core.gap(session, name, 'force_cycle_assignment_unverified')
-                code = core.PARA
-        await core.refuse(world, player, method, code)
+                await world.app.db.delivered(receipt)
+        await core._send_locked(world, player, name + '_back', code, {})
+
+
+def _finish_force(state, tw, tid, body, now):
+    from . import chapter
+
+    entry, item = state['cycled_tasks_data'][tid], state['tasks_data'][tid]
+    force = state['guild']['gid_force']
+    row = tw.get('tasks', item['No'])
+    if (not state['guild']['gid'] or tid not in FORCE_LOOPS
+            or tw.get('forces_info', force).get('guild_force_task') != entry['No']
+            or entry['game_day'] != cycled_tasks._ordinal(tw, now)
+            or entry['total_cnt'] >= cycled_tasks._limit(tw, entry['No'])
+            or entry['ring_task_no'] != item['No'] or not ring_ready(tw, item, row, body)):
+        raise core.GuildError(FORCE_REFRESH)
+    (((sequence,),),) = tw.get('loop_task', entry['No'])['index']
+    first = tw.get('loop_task_sequence', sequence)['random_task_base']
+    follow = row.get('post_task')
+    if follow:
+        if item['No'] not in first or len(follow) != 1 or not chapter._cycle_follow(tw, row, follow[0]):
+            raise core.GuildError(FORCE_CREATE)
+        entry['ring_task_no'] = follow[0]
+        del state['tasks_data'][tid]
+        chapter.start_cycle(state, tid, follow[0])
+        return None
+    if not any(item['No'] in tw.get('tasks', n)['post_task'] for n in first):
+        raise core.GuildError(FORCE_CREATE)
+    reward = tw.get('rewards', row['reward_table_no'])
+    ((target, gain),), (recipient, contribution) = reward['forces_value'], reward['force_contribution']
+    if target != -1 or recipient != -1:
+        raise core.GuildError(FORCE_CREATE)
+    scores = state['forces']['forces_score']
+    scores[force] = scores.get(force, tw.get('forces_player_init', force)['new_value']) + gain
+    state['forces']['forces_num'].setdefault(force, [0, 0])[1] += contribution
+    entry.update(ring_task_no=0, total_cnt=entry['total_cnt'] + 1)
+    chapter._remove_cycle(state, tid)
+    return force, gain
+
+
+async def force_action(world, player, name, tid, item, stuffs):
+    """The chapter dispatcher holds player.lock. Never acquire the guild lock here."""
+    from . import chapter
+
+    number, session = item['No'], player.session
+    if name == 'try_transfer_to_task_inst':
+        # 11008 and 11010..14 have no task_npc_world. Only transfer to a public
+        # map entrance. The private residence always requires apply_enter_space(gid).
+        row = world.tw.get('tasks', number)
+        dest = (row.get('find_space_no') or row.get('special_monsters_world')
+                or row.get('event_npc_world') or row.get('task_npc_world'))
+        if (not player.travel or not dest or row.get('parallel_universes')
+                or world.tw.rows['scene_info'].get(dest, {}).get('space_type') != 0
+                or world.visits.is_dungeon(dest)):
+            return 'unsupported_cycle_destination'
+        if player.actor.body.spaceno != dest:
+            await chapter._teleport_locked(world, player, dest, reason='cycle_task')
+        return
+    if name == TALK:
+        return await objective(world, player, name, tid, item, stuffs)
+    if name not in ('finish_task', 'abandon_task'):
+        return 'wrong_guild_force_objective'
+    reward = None
+
+    def change(state):
+        nonlocal reward
+        if name == 'abandon_task':
+            if not world.tw.get('loop_task', int(tid)).get('give_up'):
+                raise core.GuildError(FORCE_REFRESH)
+            cycled_tasks.abandon_task(state, tid)
+            chapter._remove_cycle(state, tid)
+        else:
+            reward = _finish_force(state, world.tw, tid, player.actor.body, time.time())
+        return b'guild_force_action'
+
+    try:
+        receipt = await world.change_locked(player, uuid4().hex, change,
+                                            extra_commit=_membership_check(world))
+    except core.GuildError:
+        return await chapter._failure(session, name, tid, number, chapter.STATE_ERROR)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        if name == 'abandon_task':
+            await session.reply('abandon_task_back', True, 0, {'task_no': number}, False)
+        else:
+            await session.reply('finish_task_back', True, 0, {'task_no': number}, tid)
+            if reward:
+                await session.reply('rpc_force_score_changed', *reward)
+                await session.reply('cycled_task_round_finish', tid, number)
+    await world.app.db.delivered(receipt)
+
+
+async def hand_from_bank(world, player, gid, slot, now):
+    """11037. guild_bank_for_task:417,425,437,475 sends one owner_No slot.
+    guild_bank_handler:150,181 gates by task, title and accumulated contribution.
+    imp_guild_bank_client:63 merges the partial bank and forwards the result.
+    """
+    from . import b2_guild_force, chapter, p12_pvp_guild_gaps as bank
+
+    tw, codec = world.tw, world.app.codec
+    tid = str(cycled_tasks.GUILD_LOOP)
+    item = player.actor.properties.snapshot_root('tasks_data', View.STORE).get(tid, {})
+    number = item.get('No')
+    if (number not in tw.get('guild_bank_conf', 1)['apply_task_list']
+            or item.get('state') != chapter.DOING or item.get(rules.HAND_IN)
+            or not item.get(NEED) or len(item[NEED]) != 1 or player.combat.dead
+            or player.air.active or player.space_id != gid):
+        raise core.GuildError(bank.LOCKED)
+    row = tw.get('tasks', number)
+    if not _near(tw, player.actor.body, row['receiver_space_id'], row['receiver_id']):
+        raise core.GuildError(bank.LOCKED)
+    (no, count), = item[NEED].items()
+    kind = bank._item_type(tw, no)
+    if type(slot) is not bytes:
+        raise core.GuildError(bank.MISSING)
+    held = sum(r['wrap_count'] for _, r in item_entries(
+        player.actor.properties.snapshot_root(NORMAL_BAG, View.STORE)) if r['No'] == no)
+    missing = count - held
+    if missing <= 0:
+        raise core.GuildError(bank.LOCKED)
+
+    def hand(state):
+        if (not cycled_tasks._valid_entry(state, tw, tid, now)
+                or state['cycled_tasks_data'][tid]['ring_task_no'] != number
+                or state['guild']['gid'] != codec.wire(gid)):
+            raise core.GuildError(bank.LOCKED)
+        if held and not task_materials.take(state, tw, {'normal_stuffs_num': {no: held}}, None):
+            raise core.GuildError(bank.BAG_SHORT)
+        refresh_materials(state)
+        state['tasks_data'][tid].update({rules.HAND_IN: True, rules.NORMAL_HAND: True})
+        return b'guild_bank_task'
+
+    def withdraw(db, pid, saved):
+        current, title, joined = bank._member(db, pid)
+        if current != gid:
+            raise core.GuildError(core.NEED_REFRESH)
+        _, required, dkp = bank._bank_config(db, tw, gid, kind)
+        power = tw.get('guild_op_permission', title).get('cangku_power')
+        if (power is None or power < required
+                or core._earned(b2_guild_force._load(db, gid), pid, joined) < dkp):
+            raise core.GuildError(162495)
+        left = missing
+        for lot, owner, quantity in db.execute(
+                'SELECT id,owner,quantity FROM p12_bank_lots '
+                'WHERE gid=? AND kind=? AND item=? ORDER BY id', (gid, kind, no)).fetchall():
+            if slot != bank._slot(codec, owner, no):
+                continue
+            used = min(left, quantity)
+            if used == quantity:
+                db.execute('DELETE FROM p12_bank_lots WHERE id=?', (lot,))
+            else:
+                db.execute('UPDATE p12_bank_lots SET quantity=quantity-? WHERE id=?', (used, lot))
+            left -= used
+            if not left:
+                break
+        if left:
+            raise core.GuildError(bank.SHORT if left < missing else bank.MISSING)
+        bank._bank_event(db, tw, gid, 'get', pid, no, missing, now)
+
+    receipt = await world.change_locked(player, uuid4().hex, hand, extra_commit=withdraw)
+    await chapter.notify_locked(world, player, receipt, tid, number, chapter.MODIFY, client=True,
+                                keys=(rules.HAND_IN, rules.NORMAL_HAND, 'normal_stuffs_num'))
+    return {'__cc_gid__': codec.wire(gid),
+            '__cc_par_bank__': await world.app.db.chat(bank.bank_view, codec, tw, gid, [kind])}

@@ -141,6 +141,48 @@ def online(world):
     return {p.session.char.id: p for p in world.players.values() if present(world, p)}
 
 
+def steward_candidates(world, player):
+    """TW 63.1.1.79 server-only draft. Shared only by members of one residence.
+
+    local_npc_manager:548 and common/misc:2283 skip spaces.s10001.npc[1,2]:
+    neither npcs[10002,10003] has npc_show/chang_task_1 or local_npc_with_task.
+    Task 11023 needs the second resident for dialogue, 11037 for delivery.
+    In World.candidates apply limit_sit_visibility to members before adding these NPCs.
+    """
+    from . import cycled_tasks, dungeon_actors
+    if player is None or not player.space_id:
+        return {}
+    tw, gid = world.tw, player.space_id
+    loop = tw.get('loop_task', cycled_tasks.GUILD_LOOP)
+    scene = loop['npc_space']
+    props = player.actor.properties
+    if (player.actor.body.spaceno != scene or not props.has_root(sync.ROOT)
+            or props.snapshot_root(sync.ROOT, View.STORE).get('gid') != world.app.codec.wire(gid)):
+        return {}
+    wanted = {loop['npc_id']}
+    if props.has_root('tasks_data'):
+        task = props.snapshot_root('tasks_data', View.OWNER).get(str(cycled_tasks.GUILD_LOOP), {})
+        row = tw.rows['tasks'].get(task.get('No'), {})
+        if row.get('find_space_no') == scene:
+            wanted.add(row.get('talk_npc_no'))
+        if row.get('receiver_space_id') == scene:
+            wanted.add(row.get('receiver_id'))
+    if not hasattr(world, '_guild_residents'):
+        world._guild_residents = {}
+    cache = world._guild_residents.setdefault(gid, {})
+    actors = {}
+    for row in tw.rows[f'spaces.s{scene}.npc'].values():
+        no = row['npc_no']
+        if no not in wanted or dungeon_actors.client_owns_npc(tw, row):
+            continue
+        if no not in cache:
+            cache[no] = dungeon_actors._npc(world, row)
+            cache[no].instance_wide = False
+        actor = cache[no]
+        actors[actor.guid] = actor
+    return actors
+
+
 async def transact(world, player, operation, *args):
     """The caller holds the guild lock. Recheck the actor after both waits.
 
@@ -302,6 +344,31 @@ def guild_base(codec, record, members, online_ids, found=0):
     }
 
 
+def _earned(record, pid, joined):
+    saved = record.get('dkp_accum', {}).get(pid)
+    return saved['amount'] if saved and saved['joined'] == joined else 0
+
+
+def reward_commit(tw, pid, gid, tokens, *, score=0):
+    """Keep a provable minimum for avatar/guild:1931 get_one_mem_dkp_accum.
+
+    Only ring and meditation earnings recorded since joining count here. A
+    legacy wallet, frozen points or prior membership are not evidence.
+    """
+    from . import b2_guild_force, guild_rewards
+    credit = guild_rewards.guild_commit(tw, pid, gid, tokens, score=score)
+
+    def commit(db, entity, saved):
+        credit(db, entity, saved)
+        if tokens.get(7):
+            joined = store.membership(db, pid)[2]
+            record = b2_guild_force._load(db, gid)
+            amount = _earned(record, pid, joined) + tokens[7]
+            record.setdefault('dkp_accum', {})[pid] = dict(joined=joined, amount=amount)
+            b2_guild_force._save(db, gid, record)
+    return commit
+
+
 def syn_data(db, codec, tw, pid, online_ids, now):
     """__cc_gid__/__cc_guild__ for one viewer. Non-members get an empty guild."""
     member = store.membership(db, pid)
@@ -347,6 +414,10 @@ def syn_data(db, codec, tw, pid, online_ids, now):
     enrich_guild(db, codec, tw, gid, result, now)
     from . import b2_guild_force
     b2_guild_force.enrich_guild(db, codec, tw, gid, result, now)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='b2_guild_state'").fetchone():
+        earned = b2_guild_force._load(db, gid)
+        for row in members:
+            mem[codec.wire(row['pid'])]['dkp_accum'] = _earned(earned, row['pid'], row['joined_at'])
     return result
 
 
@@ -360,12 +431,13 @@ def update_membership(state, values):
     if 'gid' in values and values['gid'] != current.get('gid'):
         current['guild_sit'] = {'sit': []}
         from .cycled_tasks import GUILD_LOOP, abandon_task
-        tid = str(GUILD_LOOP)
-        if tid in state.get('cycled_tasks_data', {}) and abandon_task(state, tid):
-            tasks = state['tasks_data']
-            tasks.pop(tid, None)
-            if tasks.get('current_task_id') == tid:
-                del tasks['current_task_id']
+        from .guild_tasks import FORCE_LOOPS
+        for tid in (str(GUILD_LOOP), *FORCE_LOOPS):
+            if tid in state.get('cycled_tasks_data', {}) and abandon_task(state, tid):
+                tasks = state['tasks_data']
+                tasks.pop(tid, None)
+                if tasks.get('current_task_id') == tid:
+                    del tasks['current_task_id']
     current.update(values)
 
 

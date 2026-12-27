@@ -74,7 +74,7 @@ def _eligible(tw, actor, number, row, tid):
         return False
     if row.get('task_type') == 3:
         # Only an owned school or guild ring with actual placements and lifetimes.
-        return (not pu and (tid == str(cycled_tasks.GUILD_LOOP)
+        return (not pu and (tid in (str(cycled_tasks.GUILD_LOOP), '70', '71')
                             or actor.body.school in row.get('school_no', ()))
                 and actor.body.level >= row.get('open_level', 1)
                 and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))

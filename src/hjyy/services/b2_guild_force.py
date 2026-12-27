@@ -1198,8 +1198,8 @@ async def _inspect(world, player, name, op, args, now):
     if op.startswith('sit_help_dunwu_'):
         raise guild.GuildError(162427)
     if op == 'task_hand_stuff_from_bank':
-        # This requires an active objective, slot ownership and an authorized bank assignment.
-        raise guild.GuildError(gaps.LOCKED)
+        from . import guild_tasks
+        return await guild_tasks.hand_from_bank(world, player, gid, args[0], now)
     if op in ('auction_bid', 'rpc_confirm_guild_raward_choice'):
         # Neither the auction catalog nor a vote id constitutes a live lot or a reward.
         raise guild.GuildError(guild.NEED_REFRESH)

@@ -163,7 +163,7 @@ async def _tick(world, player, gid):
         apply(draft)  # A full bag leaves count and currencies for the next tick.
         receipt = await world.change_locked(
             player, uuid4().hex, apply,
-            extra_commit=guild_rewards.guild_commit(world.tw, pid, gid, tokens, score=score))
+            extra_commit=core.reward_commit(world.tw, pid, gid, tokens, score=score))
     except (FieldError, TableError, day_play.Unsupported) as exc:
         core.gap(player.session, 'rpc_guild_sit_receive_reward',
                  getattr(exc, 'reason', None) or str(exc))
@@ -322,6 +322,7 @@ async def expire(world):
                     state.seats.pop(pid, None)
                     continue
                 if (current and current[0] == start and player.actor.body.spaceno == scene
+                        and getattr(player, 'space_id', gid) == gid
                         and not player.pending and not dead(player)):
                     if len(sit) > 1 and sit[1]:
                         await _tick(world, player, gid)

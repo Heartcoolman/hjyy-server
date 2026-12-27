@@ -48,6 +48,11 @@ SERVER_DRAFT_POLICY = {'season_group': 10, 'saiji': 1, 'open_time': 1}
 STATE_IDLE, STATE_IN_WORK = 0, 2  # zongmen disciple states
 
 
+def clock():
+    """One wall clock for work, recruitment, building and disciple commands."""
+    return int(time.time())
+
+
 def _season_day(tw, stamp):
     hour, minute, second = tw.rows['refresh_config'][1]['default_refresh_time']
     return (datetime.fromtimestamp(stamp, TW_ZONE)
@@ -135,7 +140,7 @@ def create(state, tw, name, *, hostnum, owner_name, now, zid, space_id, normal_i
         zid=zid, space_id=space_id, name=name, owner_name=owner_name, hostnum=hostnum, seq=0,
         ts=now, free_modify_name_time=0, space_idx=min(tw.rows['zongmen_scene_birth_conf']),
         buildings={1: {'level': 1}, 4: {'level': 1}},
-        stock=dict.fromkeys(config['link_money_type'], 0), disciples={})
+        stock=dict.fromkeys(config['link_money_type'], 0), disciples={}, recruit_count=0)
     state[ROOT].update(has_zongmen=1, zongmen_create_ts=now,
                        zongmen_building=building_levels(obj),
                        zongmen_disciple=disciple_levels(obj))
@@ -186,7 +191,7 @@ def info(tw, obj, codec, *, skills=None, now=None, bag=None):
                       'qiecuo_update_ts': 0, 'xingxia_update_ts': 0},
         'buildings_info': buildings.buildings_info(tw, obj),
     }
-    now = int(time.time()) if now is None else now
+    now = clock() if now is None else now
     if obj['disciples']:
         raw['disciples_info'] = disciples_info(tw, obj, skills, now)
     sect_fields.project(raw, tw, obj, now, bag)
@@ -195,7 +200,7 @@ def info(tw, obj, codec, *, skills=None, now=None, bag=None):
 
 def pull_stub_data(tw, obj, codec, reason, *, skills=None, now=None, bag=None):
     """rpc_zongmen_pull_stub_data_back info. zongmen_pull_data_with_reason reads __para__.reason."""
-    now = int(time.time()) if now is None else now
+    now = clock() if now is None else now
     body = info(tw, obj, codec, skills=skills, now=now, bag=bag)
     season = active_season(tw, obj['hostnum'], now)
     body['__cc_zongmen__']['season_info'].update(
@@ -232,6 +237,8 @@ async def commit(world, player, change, *, extra_commit=None):
 
     def apply(state):
         result.update(change(state) or {})
+        # Building costs, rewards, orders and shop purchases can stop or unblock a worker.
+        buildings.refresh_work(world.tw, state.get(OBJ, {}))
         return b'zongmen'
 
     receipt = await world.change_locked(player, uuid4().hex, apply, extra_commit=extra_commit)
@@ -258,27 +265,53 @@ def building_reply(event, code, data=None, **paras):
             'paras': {'paras': paras.pop('params', {}), **paras}}
 
 
-async def settle_locked(world, player, now=None):
-    """Complete elapsed upgrades and push one upgrade_done callback per building."""
+def settle(state, tw, now):
+    """Split offline production at every change to a rate, capacity or resource balance."""
+    from . import b2_zongmen
+    obj = state[OBJ]
+    cutoffs = {now} if b2_zongmen.due(obj, now) else set()
+    for no in buildings.due(tw, obj, now):
+        building = obj['buildings'][no]
+        row = buildings.config(tw, no, building['level'] + 1)
+        cutoffs.add(building['start_up_time'] + row.get('pro_time', 0))
+    for event in obj.get('events', {}).values():
+        if event['state'] == 5:
+            arrival = event['ts'] + event['march_time']
+            if arrival <= min(event['expire'], now):
+                cutoffs.add(arrival)
+    finished, done, produced = [], [], False
+    for stamp in sorted(cutoffs):
+        # Equal deadlines use the upgraded building and newly arrived resources.
+        produced |= buildings.produce(tw, obj, stamp - 1)
+        finished.extend(buildings.finalize(state, tw, stamp))
+        if b2_zongmen.due(obj, stamp):
+            done.extend(b2_zongmen.Sect(state, tw, stamp).settle()['done'])
+    produced |= buildings.produce(tw, obj, now)
+    return dict(finished=finished, done=done, produced=produced, modified=tasks.mark(state, tw))
+
+
+async def settle_locked(world, player, now=None, *, pulling=False):
+    """A single saved checkpoint for all deadlines including the worker cursors."""
     if not player.actor.properties.has_root(OBJ):
         return []
-    now = int(time.time()) if now is None else now
+    now = clock() if now is None else now
     obj = player.actor.properties.snapshot_root(OBJ, View.STORE)
     from . import b2_zongmen
-    await b2_zongmen.settle_locked(world, player, obj, now)
-    if not buildings.due(world.tw, obj, now):
+    if not (buildings.due(world.tw, obj, now) or b2_zongmen.due(obj, now)
+            or buildings.work_due(world.tw, obj, now)):
         return []
 
-    def change(state):
-        finished = buildings.finalize(state, world.tw, now)
-        return {'finished': finished, 'modified': tasks.mark(state, world.tw)}
-
-    receipt, result = await commit(world, player, change)
+    receipt, result = await commit(world, player, lambda state: settle(state, world.tw, now))
     await publish(world, player, receipt, result, result['modified'])
     body = player_info(world, player)
+    await b2_zongmen.notify_finished(player, result['done'], body)
     for number in result['finished']:
         await player.session.reply('back_zongmen_building', building_reply(
             UPGRADE_DONE, buildings.ERR_OK, {**body, 'building_no': number}, building_no=number))
+    if result['produced'] and not pulling and not result['finished']:
+        # imp_zongmen:38 replaces the full object. The worker-change callback at :351
+        # only updates mood (zongmen_disciple_handler:87), not stock or unwork.
+        await player.session.reply('rpc_zongmen_pull_stub_data_back', 0, '', body)
     return result['finished']
 
 
