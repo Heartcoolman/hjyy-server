@@ -1,9 +1,10 @@
 """TW 63.1.1.79. TCP loopback and per-test SQLite only. server-only draft."""
 from dataclasses import replace
+import time
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import b1_equip_combat, battle_hits, battle_math, equipment, growth, item_routing
+from hjyy.services import b1_equip_combat, battle_hits, battle_math, equipment, growth, item_routing, mounts
 from hjyy.services import p11_battlefield as arena, p11_fair_lunjian as fair, qinggong
 from hjyy.services.task_items import NormalItems
 from tests.integration import test_dungeon_coop as coop, test_wave2a_combat as wire
@@ -14,6 +15,39 @@ from tests.unit.test_wave6d_growth_stats import PURE
 
 
 class GrowthWire(Loopback):
+    async def test_ride_talent_applies_once_on_mount_navigation_and_login(self):
+        self.config = replace(self.config, spaceno=2001)
+        await self.restart()
+        peer, player = await self.new_peer(0, level=129)
+        ride = self.tw.get('ride_data', 87)
+        base = peer.props['attr']['SPD_RIDE_FAST']
+        normal = base * (1 + ride['speedup'])
+
+        def prepare(state):
+            state['mounts_data']['has_mounts'][87] = -1
+            state['character']['character_values'].update(self.tw.get('character_talent', 119)['equip_param'])
+
+        await self.edit(player, prepare)
+        for name, args in (('character_unlock_talent', (119,)), ('character_equip_talent', (1, 119))):
+            reply, = await self.rpc(peer, name, *args, back='rpc_character_event')
+            self.assertEqual(reply['error_code'], 0)
+        self.assertEqual(peer.props['attr']['SPD_RIDE_FAST'], base)
+        await peer.call('rpc_dress_mount_by_No', 87, 1)
+        await peer.call('rpc_mount_ride')
+        await peer.wait_for(lambda: peer.props['mount']['is_riding'])
+        self.assertAlmostEqual(peer.props['attr']['SPD_RIDE_FAST'], normal * 1.1, places=4)
+        await peer.call('rpc_check_change_move_speed', True)
+        navigating = normal * 1.1 * ride['navigate_speed_key']
+        await peer.wait_for(lambda: abs(peer.props['attr']['SPD_RIDE_FAST'] - navigating) < .0001)
+        limit = mounts.motion_limit(player, time.monotonic(), player.actor.body.position)
+        self.assertAlmostEqual(limit, navigating / base * self.tw.get('move_speed', 1)['riding_run'])
+        await self.restart()
+        peer, player = await self.resume(0)
+        self.assertTrue(peer.props['mount']['is_riding'])
+        self.assertAlmostEqual(peer.props['attr']['SPD_RIDE_FAST'], normal * 1.1, places=4)
+        await peer.call('character_equip_talent', 1, -1)
+        await peer.wait_for(lambda: abs(peer.props['attr']['SPD_RIDE_FAST'] - normal) < .0001)
+
     async def test_poker_refusal_cultivation_sheet_refund_and_restart(self):
         peer, player = await self.new_peer(0, level=43)
         tip, = await self.rpc(peer, 'common_play_do_event', peer.raw.entity.id,

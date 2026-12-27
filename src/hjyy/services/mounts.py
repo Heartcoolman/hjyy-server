@@ -6,7 +6,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync import b3_scene_interact as scene_props
 from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
-from . import p8_achieve_book
+from . import growth, p8_achieve_book
 from .formula import evaluate
 from .movement import movement_delivery
 from .task_items import NORMAL_BAG
@@ -115,7 +115,7 @@ def _purge(mount, data, now):
     return bool(expired or stale)
 
 
-def _speeds(tw, mount, data):
+def _speeds(tw, mount, data, character=None):
     # formula_player config(move_speed, ..., spd_mode). The only available
     # speed profile is move_speed[1]. Server input comes only from server tables.
     base = generation_index(tw, 'ride_base', 1, lambda: evaluate(
@@ -125,10 +125,12 @@ def _speeds(tw, mount, data):
         model = tw.get('ride_data', data['dress_mount'])
         mode = tw.get('riding_mode_data', mount['riding_mode'])
         result['SPD_RIDE_FAST'] *= 1 + mode.get('speedup', model.get('speedup', 0))
+        if character:
+            result['SPD_RIDE_FAST'] *= growth.ride_talent_multiplier(character, tw)
     return result
 
 
-def riding_speed(tw, mount, data, navigating=False, boost=False):
+def riding_speed(tw, mount, data, navigating=False, boost=False, *, character=None):
     """Return the public speed and the same speed in world units per second.
 
     Physics.reset_navi_speed:951, Ride:165-173,892, AnimStateBase._run_acc:590.
@@ -138,7 +140,7 @@ def riding_speed(tw, mount, data, navigating=False, boost=False):
     """
     row = tw.get('ride_data', data['dress_mount'])
     rate = _speeds(tw, {'is_riding': False}, {})['SPD_RIDE_FAST'] / tw.get('move_speed', 1)['riding_run']
-    speed = _speeds(tw, mount, data)['SPD_RIDE_FAST'] / rate
+    speed = _speeds(tw, mount, data, character)['SPD_RIDE_FAST'] / rate
     if navigating:
         speed *= row.get('navigate_speed_key', 1.) * row.get('navigate_speed_up', 1.)
     if boost and row.get('acc_cd'):
@@ -190,7 +192,7 @@ def motion_limit(player, now, xyz):
     mobile = scene.mobile(player)
     nav = mobile and scene.local(world, player).navigating == no
     boost = mobile and scoped and local.get('boost_mount') == no and now < local['boost_until']
-    return riding_speed(world.tw, mount, data, nav, boost)[1]
+    return riding_speed(world.tw, mount, data, nav, boost, character=scene.root(player, 'character'))[1]
 
 
 def validate(state, tw):
@@ -259,7 +261,7 @@ def initialize(state, tw, scene, now):
         _clear(mount, data)
         repaired = True
     validate(state, tw)
-    state['attr'].update(_speeds(tw, mount, data))
+    state['attr'].update(_speeds(tw, mount, data, state.get('character')))
     return repaired
 
 
@@ -272,7 +274,7 @@ def logout_change(player, tw):
 
     def save(state):
         _clear(state['mount'], state['mounts_data'])
-        state['attr'].update(_speeds(tw, state['mount'], state['mounts_data']))
+        state['attr'].update(_speeds(tw, state['mount'], state['mounts_data'], state.get('character')))
         return b'mount_logout'
 
     return save
@@ -285,11 +287,11 @@ def _snapshot(player):
 
 async def _publish(world, player, mount, data, event=None, *, key=None):
     yayun_replies = []
-    speeds = _speeds(world.tw, mount, data)
-    if event is None and mount['is_riding']:
-        speeds['SPD_RIDE_FAST'] = player.actor.properties.snapshot_root('attr', View.OWNER)['SPD_RIDE_FAST']
 
     def save(draft):
+        speeds = _speeds(world.tw, mount, data, draft.get('character'))
+        if event is None and mount['is_riding']:
+            speeds['SPD_RIDE_FAST'] = draft['attr']['SPD_RIDE_FAST']
         draft['mount'], draft['mounts_data'] = mount, data
         yayun_replies[:] = p8_achieve_book.recalculate_yayun(draft, world.tw)
         draft['attr'].update(speeds)

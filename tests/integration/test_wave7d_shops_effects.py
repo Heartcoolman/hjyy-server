@@ -1,9 +1,10 @@
 """TW 63.1.1.79, loopback TCP and temporary SQLite only. server-only draft."""
-from unittest.mock import patch
+import time
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import equipment, mall, p8_achieve_book as book, replace_effects as effects, shop, title
+from hjyy.services import equipment, mall, p8_achieve_book as book, replace_effects as effects, shop
 from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.sync.store import Checkpoints
 from tests.integration.lv129_support import Loopback
 from tests.integration.test_dungeon_coop import IDX_MAP
 
@@ -14,11 +15,7 @@ class Shops(Loopback):
         observer, _ = await self.new_peer(1, level=129, school=1)
         guid = player.actor.guid
         await observer.wait_for(lambda: guid in observer.nearby)
-        if not player.actor.properties.has_root(effects.ROOT):
-            # The isolated branch cannot edit imp_outfits or runtime. Only in
-            # that checkout, insert the real handler at the next use-item hook.
-            # Once login installs the root, exercise the merged route directly.
-            self.enterContext(patch.object(title, 'use_item_locked', effects.use_item_locked))
+        self.assertEqual(peer.props[effects.ROOT]['bag'], {})
         await self.edit(player, lambda s: s['base'].update(diamond=100000, festival_coins={2000: 100000}))
         before = self.snapshot(player)
         for kind, no in ((6, 1), (0, 171), (0, 26), (0, 194), (13, 21)):
@@ -46,6 +43,9 @@ class Shops(Loopback):
             self.assertEqual(await self.rpc(peer, 'rpc_use_stuff', key.encode(), back='rpc_stuff_operation_back'),
                              [1, 0, {'No': source}])
             self.assertNotIn(key, self.snapshot(player)[NORMAL_BAG])
+            if source == 204015:
+                self.assertEqual(peer.props[effects.ROOT]['bag'][4]['expire_ts'], 0)
+                self.assertEqual(peer.props['yayun_achieve']['charm_score'], score + 70)
             if aid:
                 score += self.tw.get('yayun_achievement', aid)['charm_num']
                 self.assertEqual(await self.read_event(peer, notice), [aid, []])
@@ -64,12 +64,31 @@ class Shops(Loopback):
         peer, player = await self.resume(0)
         self.assertEqual(self.snapshot(player)[effects.ROOT], root)
         self.assertEqual(peer.props['yayun_achieve']['charm_score'], score)
-        async with player.lock:
-            await effects.expire_locked(self.world, player, root['bag'][1]['expire_ts'] + 1)
-            await self.world.flush_owner(player)
+
+        def expired(state):
+            end = int(time.time()) - 1
+            state[effects.ROOT]['bag'][1].update(ts=end - 720 * 3600, expire_ts=end)
+            return b'expired'
+
+        # Exercise the live world tick, then log in with the same expired slot.
+        await self.edit(player, expired)
         await peer.wait_for(lambda: peer.props[effects.ROOT]['equip_no'] == 0)
         self.assertEqual(set(peer.props[effects.ROOT]['bag']), {4, 7})
         self.assertEqual(await self.rpc(peer, back, 1, back=back), [effects.NOT_UNLOCKED, {}])
+        props = player.actor.properties
+        await self.restart()
+
+        def offline(state):
+            state[effects.ROOT] = root
+            return expired(state)
+
+        with Checkpoints(self.config.database) as db:
+            saved = db.load(props.entity_id, props.guid, props.schema, props.version, {})
+            db.delivered(db.execute(props.entity_id, saved, 'expired_effect', offline))
+        peer, player = await self.resume(0)
+        self.assertEqual(peer.props[effects.ROOT]['equip_no'], 0)
+        self.assertEqual(set(peer.props[effects.ROOT]['bag']), {4, 7})
+        self.assertEqual(peer.props['yayun_achieve']['charm_score'], score)
 
     async def test_four_wallets_and_native_equipment_rolls_survive_restart(self):
         peer, player = await self.new_peer(0, level=129, school=1)

@@ -25,7 +25,7 @@ from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
-from . import life_skills, p8_achieve_book, xingshang_yabiao
+from . import life_skills, p8_achieve_book, replace_effects, xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -46,7 +46,7 @@ from .chapter import SettlementInterrupted, StoryMovie, target as task_target, v
 from .gameplay_catalog import GameplayCatalog
 from .monsters import MonsterPoint, public_candidates, public_map, world_points
 from .opening import Opening
-from .outfits import OutfitError, Outfits
+from .outfits import OutfitError, Outfits, repair_unsafe_outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
 from . import assassination, b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
@@ -672,6 +672,7 @@ class World:
                     diamonds.initialize(data)
                     equipment.initialize(data, tw)
                     p9_equip_deep.refresh_view(data, tw)
+                    repaired |= repair_unsafe_outfits(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
                     refresh_chamber(data, tw, int(time.time()))
@@ -743,6 +744,7 @@ class World:
                     zongmen_draw.initialize(data, tw)
                     qinggong.initialize(data, tw, now)
                     repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
+                    repaired |= replace_effects.initialize(data, tw, int(now))
                     repaired |= p8_achieve_book.restore_yayun(data, tw)
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
@@ -1043,6 +1045,7 @@ class World:
                                 await p9_jianghu_adventure.expire_locked(self, player)
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
+                            await replace_effects.expire_locked(self, player, int(time.time()))
                             await self.teams.tick_locked(player)
                             await b3_jianghu_story.tick_locked(self, player)
                             await b4_scenes_team_login.project_locked(self, player)

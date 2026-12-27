@@ -247,9 +247,11 @@ async def _mount(world, player, name, args):
                 and scene.mobile(player) and start >= local.get('next_accel', 0),
                 'acceleration_unavailable', 'rpc_mount_speed_up', mounts.ERR_STATE_FORBIDDEN, {})
         navigating = scene.local(world, player).navigating == current
-        speed, _ = mounts.riding_speed(tw, mount, data, navigating, boost=True)
+        character = root(player, 'character')
+        speed, _ = mounts.riding_speed(tw, mount, data, navigating, boost=True, character=character)
         await _patch(world, player, attr={'SPD_RIDE_FAST': speed})
-        local.update(next_accel=start + row['acc_cd'], boost_mount=current, speed_state=(current, True),
+        local.update(next_accel=start + row['acc_cd'], boost_mount=current,
+                     speed_state=(current, True, character.get('talent')),
                      boost_until=start + row['max_acc_time'])
         await deliver(player, 'rpc_mount_speed_up', 0, {})
     else:
@@ -1328,14 +1330,16 @@ async def tick_locked(world, player, now):
         no = data['dress_mount']
         if local.get('boost_mount') and (now >= local['boost_until'] or not scene.mobile(player)):
             local.pop('boost_mount')
-        # Refresh only on a boost boundary or a new scope, never per frame.
+        # Equipping or removing a talent while riding also changes the public speed.
         boost = local.get('boost_mount') == no
-        if local.get('speed_state') != (no, boost):
+        character = root(player, 'character')
+        speed_state = no, boost, character.get('talent')
+        if local.get('speed_state') != speed_state:
             navigating = scene.local(world, player).navigating == no
-            speed, _ = mounts.riding_speed(world.tw, mount, data, navigating, boost)
+            speed, _ = mounts.riding_speed(world.tw, mount, data, navigating, boost, character=character)
             if root(player, 'attr').get('SPD_RIDE_FAST') != speed:
                 changes['attr'] = {'SPD_RIDE_FAST': speed}
-            local['speed_state'] = no, boost
+            local['speed_state'] = speed_state
     if states := data.get('action_states'):
         follower = scene.by_id(world, local.get('follow'))
         if follower:

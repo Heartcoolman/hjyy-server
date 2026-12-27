@@ -5,7 +5,8 @@ Wave 6B effects, permanent mounts and room queries are server-only draft.
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_achieve_book, p8_mingge, title
+from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_achieve_book, p8_mingge
+from hjyy.services import replace_effects, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError, is_outfit_item, view_safe
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
@@ -180,6 +181,8 @@ async def apply_outfit(session, name, args):
             if await miwen.use_locked(world, player, key):
                 return
             if await consumables.use_playtest_item_locked(world, player, key):
+                return
+            if await replace_effects.use_item_locked(world, player, key):
                 return
             if await title.use_item_locked(world, player, key):
                 return

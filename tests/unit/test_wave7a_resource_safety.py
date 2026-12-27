@@ -114,6 +114,8 @@ class ResourceSafety(unittest.TestCase):
         self.assertIn('skipped', report['ui'])
         blocked = {n for group in report['items']['groups'] for n in group['resource_blocked']}
         self.assertEqual(len(blocked), 30)
+        self.assertEqual(sum(group['handlers']['replace_effects.use_item_locked']
+                             for group in report['items']['groups']), 34)
         self.assertTrue({206168, 206173, 206180, 206192, 209016, 209017} <= blocked)
         with redirect_stdout(StringIO()) as output:
             audit.summary(report)

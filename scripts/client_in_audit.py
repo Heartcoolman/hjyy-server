@@ -441,6 +441,8 @@ def item_routes(tw, registered):
                 yield 'consumables.use_new_attr_locked'
             if action := consumables.playtest_kind(row):
                 yield 'consumables.' + action
+            elif row.get('effect_change'):
+                yield 'replace_effects.use_item_locked'
             elif kind == 3 and sub in (title.CUSTOM_SLOT_ITEM, title.EQUIP_SLOT_ITEM):
                 yield 'imp_outfits.title'
             if row.get('item_box'):
@@ -931,7 +933,8 @@ def summary(report):
         print('未注册调用点最多的目录　' + '　'.join(f"{k} {n}" for k, n in unknown.most_common(8)))
     roots = report['growth']
     print(f"目录根属性 {len(roots['roots'])}，公式输入路径读取 {roots['counts']['formula']}，"
-          f"成就 {roots['counts']['achievement']}，雅韵计分 {roots['counts']['yayun']}，仅诊断出现　"
+          f"成就 {roots['counts']['achievement']}，雅韵计分 {roots['counts']['yayun']}，"
+          f"仅诊断出现={len(roots['diagnostics_only'])} "
           + '、'.join(roots['diagnostics_only']))
     print(f"已注册请求 {report['registered']}，批量或快捷请求 {len(report['shortcuts'])} 个。--json 查看逐项证据。")
 

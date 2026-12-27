@@ -111,7 +111,7 @@ async def _speed(world, player, data, flag):
     boost = (local.get('scope') == (player.view.epoch, player.actor.body.spaceno, player.space_id)
              and local.get('boost_mount') == number and time.monotonic() < local['boost_until']
              and mobile(player))
-    speed, _ = mounts.riding_speed(world.tw, mount, inventory, flag, boost)
+    speed, _ = mounts.riding_speed(world.tw, mount, inventory, flag, boost, character=root(player, 'character'))
     if not math.isfinite(speed) or speed <= 0:
         raise Refused('invalid_speed')
     if root(player, 'attr').get('SPD_RIDE_FAST') != speed:

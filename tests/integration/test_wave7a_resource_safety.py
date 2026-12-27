@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from hjyy.entities.avatar_members.imp_outfits import permanent_mount
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import b3_collect_look, outfits, stacks
+from hjyy.services import b3_collect_look, stacks
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.schema import View
 from hjyy.sync.store import Checkpoints
@@ -72,7 +72,7 @@ class ResourceSafety(Loopback):
         for number in numbers:
             self.assertEqual(self.item_count(role, number), 1)
 
-    async def test_checkpoint_callback_detaches_only_unsafe_slots_before_rejoin(self):
+    async def test_login_persists_only_safe_slots_and_keeps_legacy_ownership(self):
         _, role = await self.new_peer(0, school=1, level=129)
         props = role.actor.properties
         await self.restart()
@@ -83,23 +83,17 @@ class ResourceSafety(Loopback):
                 n: dict(index=self.tw.get('equip_views', n)['view_type']) for n in owned})
             return b'legacy'
 
-        def repair(state):
-            changed = outfits.repair_unsafe_outfits(state, self.tw)
-            self.world.outfits.restore_live(state, 0)
-            return changed
-
-        # Run the callback explicitly on the disposable store. runtime.py
-        # is wired separately by the integrating branch.
+        args = props.entity_id, props.guid, props.schema, props.version, {}
         with Checkpoints(self.config.database) as db:
-            args = props.entity_id, props.guid, props.schema, props.version, {}
             saved = db.load(*args)
             db.delivered(db.execute(props.entity_id, saved, 'legacy_outfit', legacy))
-            first = db.load(*args, post_restore=repair)
-            second = db.load(*args, post_restore=repair)
-            self.assertEqual(first.revision, saved.revision + 1)
-            self.assertEqual(second.revision, first.revision)
-            self.assertEqual(second.snapshot(View.STORE)['equip_views']['has_views'], owned)
+            self.assertIn(10047, db.load(*args).snapshot(View.STORE)['equip_views']['dress_views'])
         peer, role = await self.resume(0)
+        # Read the checkpoint without any restore hook, before another logout can save it.
+        with Checkpoints(self.config.database) as db:
+            stored = db.load(*args).snapshot(View.STORE)['equip_views']
+            self.assertEqual(set(stored['dress_views']), {10004})
+            self.assertEqual(stored['has_views'], owned)
         other, _ = await self.new_peer(1)
         await other.wait_for(lambda: role.actor.guid in other.nearby)
         self.assertEqual(peer.props['equip_views']['has_views'], {str(n): -1 for n in owned})
