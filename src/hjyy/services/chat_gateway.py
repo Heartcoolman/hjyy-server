@@ -8,8 +8,8 @@ from uuid import uuid4
 from hjyy.sync.schema import View
 from hjyy.sync.store import Conflict
 from . import chat_social, guild_chat
-from .chat_contract import SEND_ERRORS, SEND_MESSAGE
-from .chat import TariffRejected, debit_world_chat, roster
+from .chat_contract import CHANNELS, MEMBER_CHANNELS, MEMBER_ERRORS, SEND_ERRORS, SEND_MESSAGE
+from .chat import TariffRejected, debit_world_chat, roster, _text
 
 
 CHAT_METHODS = {
@@ -57,6 +57,9 @@ async def _reject_send(session, status, request):
     if session.is_simulator or not session.app.world.chat.persistent or not isinstance(request, dict):
         return
     code = SEND_ERRORS.get(status)
+    if status == 'no_membership':
+        channel = _text(request.get('c', request.get('channel')))
+        code = MEMBER_ERRORS.get(channel, code)
     if request.get('c', request.get('channel')) in (b'personal', 'personal'):
         if status == 'level_required':
             code = session.app.world.tw.get('friends', 1)['stranger_send_message_lv_limit_error_code']
@@ -93,7 +96,67 @@ async def _personal(session, peers, name, args):
         await _feedback(session, 'ok', to_pid=codec.wire(target), unread=remaining)
 
 
-async def _deliver(world, result, recipient, guild_id=None):
+def _forces(db, host, pair=None):
+    sql = """SELECT m.pid,g.gid_force FROM guild_members m JOIN guilds g ON g.gid=m.gid
+             WHERE g.hostnum=? AND g.gid_force>0"""
+    if pair:
+        return dict(db.execute(sql + ' AND m.pid IN (?,?)', (host, *pair)))
+    return dict(db.execute(sql, (host,)))
+
+
+def _scope(world, player, channel, forces):
+    """Server-owned group key. Resolve again at delivery to prevent stale sends."""
+    from . import p8_jieyi, p11_battlefield as battlefield
+    if not player or player.pending:
+        return None
+    pid, wire = player.session.char.id, player.actor.entity.wire_id
+    if channel == 'team':
+        team = world.teams.by_member.get(wire)
+        return team.tid if team and wire in team.profiles else None
+    if channel == 'school':
+        school = player.actor.body.school
+        return school if school in world.tw.rows['school_show'] else None
+    if channel == 'jieyi':
+        return p8_jieyi._state(world).by_member.get(pid)
+    if channel == 'force':
+        return forces.get(pid)
+    if channel == 'zongmen':
+        # ChatManager:301 checks zongmen.has_zongmen. ChatService:1074
+        # stamps server_id on this local channel. There is no party id.
+        props = player.actor.properties
+        if (props.has_root('zongmen') and props.snapshot_root('zongmen', View.OWNER).get('has_zongmen')
+                and player.actor.body.level >= world.tw.get('chat_channel_params', 37)['lv_limit']):
+            return world.app.config.server_id
+    if channel == 'battle_team':
+        room = battlefield.battle_for(world, player)
+        if room and room.key in battlefield.FIELDS and battlefield._present(world, room, room.members[pid]):
+            return room.raw, room.members[pid].camp
+    if channel in ('student', 'master'):
+        props = player.actor.properties
+        if not props.has_root('mentor'):
+            return None
+        root = props.snapshot_root('mentor', View.OWNER)
+        if channel == 'student':
+            return wire if 0 in root.get('my_students', {}).values() else None
+        master = root.get('my_master')
+        teacher = world.teams.active(master) if master else None
+        if teacher:
+            roster_ = teacher.actor.properties.snapshot_root('mentor', View.OWNER)
+            if roster_.get('my_students', {}).get(wire) == 0:
+                return master
+    return None
+
+
+def _channel_for(world, player, channel, scope, forces):
+    # The teacher reads student, each disciple reads master. Do not expose
+    # separate lineages if an avatar has both a teacher and disciples.
+    if channel in ('master', 'student'):
+        channel = 'student' if player.actor.entity.wire_id == scope else 'master'
+    if scope and _scope(world, player, channel, forces) == scope:
+        return channel
+
+
+async def _deliver(world, result, recipient, guild_id=None, scope=None):
     player = world.players.get(recipient.guid)
     if player is None or player.session.session_id != recipient.session_id:
         return
@@ -108,8 +171,25 @@ async def _deliver(world, result, recipient, guild_id=None):
                 allowed = await guild_chat.audience(world, sender, roster(world), guild_id)
                 if sender not in allowed or recipient.pid not in allowed:
                     return
+            channel = result.message.channel
+            if channel in MEMBER_CHANNELS:
+                forces = (await world.app.db.chat(_forces, world.app.config.server_id,
+                                                  (recipient.pid, result.message.sender.pid))
+                          if channel == 'force' else {})
+                source = next((p for p in result.recipients if p.pid == result.message.sender.pid), None)
+                author = world.players.get(source.guid) if source else None
+                if (not author or author.session.session_id != source.session_id
+                        or _scope(world, author, channel, forces) != scope):
+                    return
+                channel = _channel_for(world, player, channel, scope, forces)
+                if not channel:
+                    return
             data = world.chat.payload(roster(world), result, recipient, world.app.codec)
             if data is not None:
+                if channel == 'zongmen':
+                    data['server_id'] = world.app.config.server_id
+                if channel != result.message.channel:
+                    data.update(c=channel, channel=channel)
                 if world.chat.persistent and result.message.channel == 'personal':
                     await chat_social.refresh(player.session)
                 await player.session.reply('chat_rpc_receive_chat_message', data)
@@ -145,6 +225,12 @@ async def handle(session, name, args):
         from . import p11_contacts
         if p11_contacts.routed(name, args):
             return await p11_contacts.handle(session, name, args)
+    request = args[0] if name == 'chat_send_message' and args else None
+    channel = _text(request.get('c', request.get('channel'))) if isinstance(request, dict) else None
+    if channel == 'jieyi' and world.chat.persistent:
+        # The directory lock must precede any player lock.
+        from . import p8_jieyi
+        await p8_jieyi._load_directory(world)
     epoch = owner.view.epoch
     receipt = None
     async with owner.lock:
@@ -179,11 +265,23 @@ async def handle(session, name, args):
                 offline = await chat_social.offline_profile(session.app, peers, args[0])
             except sqlite3.Error:
                 return await _feedback(session, 'storage_unavailable')
-        members = guild_id = None
-        request = args[0]
-        if (isinstance(request, dict)
-                and request.get('c', request.get('channel')) in ('guild', b'guild')
-                and session.app.config.catalog_items):
+        members = guild_id = scope = audience = cooldown = None
+        if channel in MEMBER_CHANNELS and world.chat.persistent and session.app.config.catalog_items:
+            row = world.tw.get('chat_channel_params', CHANNELS.index(channel) + 1)
+            if sender.profile.level < row.get('lv_limit', 0):
+                return await _reject_send(session, 'level_required', request)
+            cooldown = next((cd for lv, cd in zip(row.get('lv_fenduan', ()), row.get('cd_fenduan', ()))
+                             if sender.profile.level <= lv), row['channel_interval'])
+            forces = (await world.app.db.chat(_forces, world.app.config.server_id)
+                      if channel == 'force' else {})
+            peers = roster(world)
+            if peers.get(char.id) != sender:
+                return
+            scope = _scope(world, owner, channel, forces)
+            audience = {pid for pid, peer in peers.items()
+                        if _channel_for(world, world.players[peer.guid], channel, scope, forces)}
+        if channel == 'guild' and session.app.config.catalog_items:
+            members = {}
             gid = owner.actor.properties.snapshot_root('guild', View.OWNER)['gid']
             if gid:
                 guild_id = world.app.codec.parse(gid)
@@ -193,7 +291,7 @@ async def handle(session, name, args):
                 return
         result = world.chat.submit(peers, session.session_id, args[0], world.app.codec,
                                    request_id=key, defer_world=tariff is not None, offline=offline,
-                                   guild_members=members)
+                                   guild_members=members, members=audience, cooldown=cooldown)
         if result.status != 'ok':
             return await _reject_send(session, result.status, args[0])
         if world.chat.persistent and result.message.channel == 'personal':
@@ -250,7 +348,7 @@ async def handle(session, name, args):
                     recipients=len(result.recipients))
     # Release the sender lock before acquiring any recipient lock, including
     # the sender's own. Independent tasks keep a slow recipient out of the way.
-    await asyncio.gather(*(_deliver(world, result, p, guild_id) for p in result.recipients))
+    await asyncio.gather(*(_deliver(world, result, p, guild_id, scope) for p in result.recipients))
     if receipt is not None:
         # A failed completion marker must never cause a second broadcast or debit.
         try:

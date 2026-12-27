@@ -224,7 +224,12 @@ async def request_locked(world, player, name, tid, item):
     if not item.get(rules.DIALOG):
         return await chapter._failure(player.session, name, tid, number, rules.REQUIRED[rules.DIALOG])
     if number == LAST:
-        # 58025 needs reward_money[58003, level]. Do not issue partial rewards.
+        # reward_pack.py:1201,1241–1246 looks up (token_id, avatar_level)
+        # then token_sys_d.value. 58025 has token_type=(22,), token_id=(58003,).
+        # TWTableExporter.read_table('reward_money') misses HD/bin_table and
+        # client/data/*.py. No alias in common/data/wrapper or mhex_data.
+        # Preserve the task and all three fixed stacks until the entire pack
+        # can be paid together.
         await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
         return 'missing_reward_money'
     row = world.tw.get('tasks', number)

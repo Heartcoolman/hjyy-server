@@ -7,6 +7,7 @@ import time
 
 from hjyy.storage import chat as store, friend_groups as group_store
 from .tw_data import TwData
+from .chat_contract import MEMBER_CHANNELS
 
 NEARBY_RADIUS = 40
 NORMAL_MESSAGE = 1071
@@ -215,10 +216,10 @@ class Chat:
             return (instance is not None and instance == recipient.instance
                     and point is not None and axis is not None
                     and math.dist(axis, point) <= NEARBY_RADIUS)
-        return channel in ('world', 'guild')
+        return channel in ('world', 'guild') or channel in MEMBER_CHANNELS
 
     def submit(self, peers, session_id, data, codec, *, request_id=None, defer_world=False,
-               offline=None, guild_members=None):
+               offline=None, guild_members=None, members=None, cooldown=None):
         """Accept only routing fields and text. No client metadata is copied."""
         if not isinstance(data, dict):
             return Result('invalid_request')
@@ -241,20 +242,23 @@ class Chat:
                 return Result('invalid_target')
         return self.send(peers, session_id, channel, data.get('msg'),
                          target=target, request_id=request_id, defer_world=defer_world, offline=offline,
-                         guild_members=guild_members)
+                         guild_members=guild_members, members=members, cooldown=cooldown)
 
     def send(self, peers, session_id, channel, text, *, target=None, request_id=None,
-             defer_world=False, offline=None, guild_members=None):
+             defer_world=False, offline=None, guild_members=None, members=None, cooldown=None):
         try:
             sender = _sender(peers, session_id)
         except ValueError:
             return Result('not_online')
         pid = sender.pid
         self._known.update(peers)
-        if channel == 'guild':
-            if not guild_members or pid not in guild_members:
+        if channel == 'guild' or channel in MEMBER_CHANNELS:
+            allowed = guild_members if channel == 'guild' else members
+            if allowed is None:
                 return Result('invalid_channel')
-            peers = {key: peer for key, peer in peers.items() if key in guild_members}
+            if pid not in allowed:
+                return Result('no_membership')
+            peers = {key: peer for key, peer in peers.items() if key in allowed}
         elif channel not in ('world', 'space', 'personal'):
             return Result('invalid_channel')
         if pid in self._muted:
@@ -298,7 +302,7 @@ class Chat:
             recipients = tuple(p for key, p in peers.items() if p.pid == key
                                and self._allowed(pid, p, channel, sender.instance, axis))
         now = self._clock()
-        delay = self.interval
+        delay = self.interval if cooldown is None else cooldown
         if self.persistent and channel == 'personal':
             delay = 0
         if channel == 'space' and self.space_cooldown:

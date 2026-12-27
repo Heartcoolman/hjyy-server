@@ -9,6 +9,7 @@ row or a reason to consult the archive at runtime.
 """
 from copy import deepcopy
 from dataclasses import dataclass, field
+from enum import StrEnum
 import math
 from random import SystemRandom
 import time
@@ -29,11 +30,22 @@ PREFERENCE = 'rpc_npc_give_prefer_stuff'
 QUERIES = ('npc_find_all_collections', 'npc_collections_find')
 
 
+class TriggerFailure(StrEnum):
+    """Local diagnosis only. imp_world_common:23 has no such response field."""
+    NO_MATCH = 'no_match'
+    CONDITION = 'condition_unmet'
+    EXPIRED = 'expired'
+    RANGE = 'out_of_range'
+    NO_EFFECT = 'no_effect'
+    UNSUPPORTED = 'unsupported_effect'
+
+
 class Rejected(ValueError):
-    def __init__(self, reason, code=INVALID, *, feedback=()):
+    def __init__(self, reason, code=INVALID, *, feedback=(), outcome=None):
         super().__init__(reason)
         self.reason, self.code = reason, code
         self.feedback = tuple(feedback)
+        self.outcome = outcome
 
 
 def require(tw, names):
@@ -58,7 +70,7 @@ class Observed:
             raise Rejected('unavailable_npc')
         no, point = self.actors[wire]
         if not position(point) or not position(self.xyz) or math.dist(self.xyz, point) > radius:
-            raise Rejected('distant_npc')
+            raise Rejected('distant_npc', outcome=TriggerFailure.RANGE)
         return no
 
     def nearby(self, radius=NPC_RADIUS):
@@ -73,6 +85,7 @@ class Plan:
     letters: list = field(default_factory=list)
     drops: dict = field(default_factory=dict)
     buffs: list = field(default_factory=list)
+    outcome: TriggerFailure = TriggerFailure.NO_MATCH
 
 
 def transition(data, tw, seen, name, args, *, rng=None):
@@ -184,9 +197,12 @@ async def request_locked(world, player, name, args):
                     details = dict(template=npc, radius=args[1], distance=round(math.dist(seen.xyz, point), 3))
             if details is not None:
                 session.log('protocol', event='world_trigger_skipped', rpc_name=name,
-                            scene=seen.scene, reason=exc.reason, **details)
+                            scene=seen.scene, reason=exc.reason, outcome=exc.outcome, **details)
                 if exc.reason == 'no_eligible_world_process':
                     return
+        elif exc.outcome:
+            session.log('protocol', event='world_trigger_skipped', rpc_name=name,
+                        scene=seen.scene, reason=exc.reason, outcome=exc.outcome)
         raise
     changes = {key: plan.data[key] for key in (*ROOTS, NORMAL_BAG, 'achievement')
                if key in plan.data and plan.data[key] != data.get(key)}
