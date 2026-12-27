@@ -317,6 +317,9 @@ class GmServer:
                 data = await svc.players()
             elif path == '/api/player/dump':
                 guid = _q_int(params, 'guid', 0)
+                if svc.live and (error := svc.selection_error(guid or None)):
+                    await self._send_json(writer, 409, error)
+                    return
                 data = await svc.player_dump(guid or None)
             elif path == '/api/scene':
                 scene_id = _q_opt_int(params, 'scene_id')
@@ -387,7 +390,8 @@ class GmServer:
                 return
             if path == '/api/command':
                 line = payload.get('line', '')
-                res = await svc.run_command(line, guid=payload.get('guid'))
+                res = await svc.run_command(line, guid=payload.get('guid'),
+                                            char_id_hex=payload.get('char_id_hex'))
                 status = 200 if res.get('ok') else 400
                 await self._send_json(writer, status, res)
                 return

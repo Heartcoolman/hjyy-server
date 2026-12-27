@@ -179,3 +179,41 @@ class GmWrites(WorldCase):
             self.assertEqual((await self.inventory())[306001], 10)
         async with self.realm():
             self.assertEqual((await self.inventory())[306001], 10)
+
+    async def test_relogin_requires_reselection_before_single_and_batch_grants(self):
+        async def online():
+            status, _, raw = await raw_http(self.port, 'GET', '/api/players', headers=self.headers)
+            self.assertEqual(status, 200)
+            return {p['guid']: p['char_id_hex'] for p in json.loads(raw)['data']['players']}
+
+        async with self.realm():
+            async with self.client() as second:
+                old = (await self.enter(second, 2)).actor.guid
+                char_id = (await online())[old]
+            grant = dict(action='add', item_no=306001, qty=5, char_id_hex=char_id)
+            await self.wait_left(old)
+            status, data = await self.post(guid=old, **grant)
+            self.assertEqual((status, data['code']), (400, 'player_offline'))
+            self.assertNotIn(old, await online())
+            async with self.client() as returning:
+                current = (await self.enter(returning, 2)).actor.guid
+                self.assertNotEqual(old, current)
+                self.assertEqual((await online())[current], char_id)
+                batch = dict(action='preset_growth_lab', batch_id='relogin', char_id_hex=char_id)
+                suit = dict(action='outfit_grant_suit', suit_id=43, batch_id='old-suit', char_id_hex=char_id)
+                for guid, action in ((old, grant), (old, batch), (old, suit), (self.guid, grant),
+                                     (old, dict(path='command', line='@add 306001 5', char_id_hex=char_id))):
+                    status, data = await self.post(guid=guid, **action)
+                    self.assertEqual((status, data['code'], data['current_guid']),
+                                     (400, 'player_session_expired', current))
+                    self.assertFalse(data['committed'])
+                    self.assertFalse(data['audit']['ok'])
+                    self.assertIn('重新确认', data['error'])
+                    if 'batch_id' in action:
+                        self.assertEqual(data['batch_id'], action['batch_id'])
+                        self.assertEqual(data['steps'], [])
+                for guid in (self.guid, current):
+                    self.assertNotIn(306001, await self.inventory(guid))
+                self.assertEqual((await self.post(guid=current, **grant))[0], 200)
+                self.assertEqual((await self.inventory(current))[306001], 5)
+                self.assertNotIn(306001, await self.inventory(self.guid))
