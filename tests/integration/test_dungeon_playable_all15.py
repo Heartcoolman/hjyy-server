@@ -33,7 +33,8 @@ from hjyy.sync.p10_inventory import BANK, SOURCES
 from scripts.dungeon_topology import inspect
 from tests.e2e.support import OfflineTest
 from tests.integration.dungeon_wire import GameTime, Phone, text
-from tests.integration.dungeon_character import BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, SCHOOL, prepare_character
+from tests.integration.dungeon_character import (
+    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, prepare_character)
 from tests.simulator.client import CHARACTER
 
 
@@ -121,6 +122,7 @@ class Playable(OfflineTest):
         """Each connection owns its own inputs, cooldowns and observed hazards."""
         self.cd = {}
         self.tid = 0
+        self.skills_used = Counter()
         self.buttons = []
         self.flights = []
         self.chests = []
@@ -141,6 +143,12 @@ class Playable(OfflineTest):
 
     async def step(self, seconds=0):
         """Run the ordinary game timers, including combat, at the packet boundary."""
+        # During a long cast the server still processes enemies. Never step
+        # over several attacks or defer an incoming stun until our cast ends.
+        while (seconds > .4 and self.peer.props.get('combat', {}).get('in_battle')
+               and not self.peer.receipts['rpc_instance_get_email_reward']):
+            await self.step(.2)
+            seconds -= .2
         self.clock.elapsed += seconds
         player = self.viewer
         hp = self.peer.props['attr']['HP']
@@ -374,12 +382,14 @@ class Playable(OfflineTest):
         if not ok:
             self.fail((sid, self.where(), p.inbox[-3:], self.last_rejections()))
         self.assertEqual(ok[-1][0]['skill_tid'], tid)
+        self.skills_used[sid] += 1
         skill = self.tw.get('skill', f'{sid}_1')
         source = skill.get('skill_id') or sid
         clip = dungeon_cues.timeline(source, self.model_id)
         previous = 0.
         main = skill.get('main_skill') or sid
         interrupted = False
+        field_number = 0
         for at, kind, key in clip['events']:
             if at > previous:
                 await self.step(at - previous)
@@ -391,18 +401,23 @@ class Playable(OfflineTest):
                 await p.call('combat_hit', tid + 1, [sid, int(key), xyz, yaw, [[w] for w in targets], eid],
                              dict(client_hit_ts=0, discard_entities_data=[]))
             if kind == dungeon_cues.MAGIC:
+                field_number += 1
                 await p.call('combat_magic_field', [b'', int(key), 1, b'', b'', b'', b'', b'', eid, b'',
-                                                    b'create_1', yaw, xyz, sid, b''])
+                                                    f'create_{field_number}'.encode(), yaw, xyz, sid, b''])
+        # For a tap attack, respect the animation's minimum interval. Let
+        # support animations finish or be interrupted by real incoming control.
+        end = clip.get('min_duration', previous) if main == BASIC else clip.get('end', previous)
+        if not interrupted and end > previous:
+            await p.barrier()
+            await self.step(end - previous)
         # SkillBase.clear also reports the owner cooldown on interruption.
         # Never skip leaving a cast when control arrived before its cue.
-        await p.keyword('combat_skill_start_cd', skill_id=[main])
+        await p.keyword('combat_skill_start_cd', skill_id=[sid if skill.get('use_same_cd') else main])
         await p.call('rpc_combat_skill_end', [sid, 0, tid + 1])
         await p.barrier()
         self.cd[main] = self.clock.elapsed + self.tw.get('skill', f'{main}_1')['cd']
         if interrupted:
             await self.step(max(.1, skill.get('common_cd', 0)))
-        elif main == CLEANSE:
-            await self.step(skill['common_cd'])
         return not interrupted
 
     def prohibited(self, field):
@@ -615,6 +630,16 @@ class Playable(OfflineTest):
             return
         await self.sustain()
         attrs = p.props['attr']
+        # The normal slot switches from reviving a dead friend to healing
+        # the caster. The client sends the selected skill directly.
+        if (boss and self.clock.elapsed >= self.cd.get(RENEW, 0)
+                and attrs['MP'] >= self.tw.get('skill_dmg', f'{RENEW}_{level_cap.HARD_CAP}')['MP']):
+            mode, number = self.tw.get('skill', f'{RENEW}_1')['skill_change_on_start']
+            self.assertEqual(mode, 3)
+            if await self.cast(number, [p.raw.entity.id]):
+                self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
+                self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
+            return
         stacks = p.props.get('buffs_data', {}).get('oc_buffs', {}).get('3168196', {}).get('charge_level', 0)
         power = self.tw.get('buffs', '3168196_1')
         boost = boss and stacks < len(power['buff_level_coefficient']) and p.props['combat']['in_battle']
@@ -895,7 +920,8 @@ class Playable(OfflineTest):
         record = dict(scene=scene, seconds=round(clear_time, 2), initial=self.initial,
                       creates=Counter(kind for _, kind, *_ in p.created), removals=len(p.gone),
                       quests=list(dict.fromkeys(p.stages)), kills=len(p.kills), bosses=bosses,
-                      attacks=self.tid // 2, hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
+                      attacks=self.tid // 2, skills=self.skills_used,
+                      hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
                       notices=p.receipts['rpc_skill_notify'], evades=self.dodges, steps=p.frame,
                       buttons=self.buttons, portals=self.portals, warps=relocations['dungeon_event'],
                       qfly=self.flights, fires=self.opens, chests=self.chests, room=child,

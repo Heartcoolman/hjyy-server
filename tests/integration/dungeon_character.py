@@ -9,7 +9,7 @@ from hjyy.services import (equip_gems, equip_refine, equip_repair, equip_upgrade
 
 
 SCHOOL = 3
-BASIC, HEAL, CLEANSE = 301, 324, 325
+BASIC, RENEW, HEAL, CLEANSE = 301, 310, 324, 325
 FOOD, POTION, MANA = (313058, 314062, 313055), 315006, 316004
 
 
@@ -62,7 +62,7 @@ def prepare_character(state, world):
     if potential.allocate(state, tw, 0, {'VQI': base['potential_point'][0]}) != potential.ERR_OK:
         raise AssertionError('potential')
     skills = state['skills']
-    for sid in (HEAL, CLEANSE):
+    for sid in (RENEW, HEAL, CLEANSE):
         while (cost := growth._cost(tw, sid, skills[sid]['_level'])) and cost[0] <= level:
             skills[sid]['_level'] += 1
     state[jingmai.DATA] = meridians(tw)
