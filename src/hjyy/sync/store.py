@@ -1,12 +1,26 @@
-"""Transactional SQLite checkpoints, also used by the opt-in world runtime."""
+"""Transactional SQLite checkpoints. Receipt retention is a server-only draft."""
 from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 from .engine import Properties
 from .schema import KEY_TYPES, MAX_DEPTH, Rule, View, check_scalar
+
+# Local transport policy, not a TW game rule. Gateway Session.session_id and
+# one-off change_locked calls use uuid4().hex. Only reviewed frame namespaces
+# may expire. Business keys (gm:*, dungeon:grant:*, email.claim.*, batch,
+# festival, chapter, etc.) and every unknown format remain durable by default.
+_UUID4 = r'[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}'
+_REQUEST = r'(?:b1bag|b1skill|b3look|b3story|p10a|p10items|p12b1)'
+_ONE_OFF = rf'(?:chat\.world\.once\.|p12(?:b1)?\.view\.|scene:|b3scene\.|mount_depart\.|{_REQUEST}\.)'
+_FRAME = rf'(?:trade|p10items\.single|{_REQUEST})'
+_TRANSIENT = re.compile(
+    rf'(?:{_ONE_OFF}?{_UUID4}|{_FRAME}\.{_UUID4}\.[1-9][0-9]*)')
+RETRY_WINDOW = 256
+_SWEEP_INTERVAL = 32
 
 
 class Conflict(Exception):
@@ -94,9 +108,12 @@ class Checkpoints:
                     revision INTEGER NOT NULL, document TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sync_results (
                     entity BLOB NOT NULL, operation TEXT NOT NULL, revision INTEGER NOT NULL,
-                    result BLOB NOT NULL, delivered INTEGER NOT NULL DEFAULT 0,
+                    result BLOB NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, retry_order INTEGER,
                     PRIMARY KEY(entity,operation));
+                CREATE INDEX IF NOT EXISTS sync_results_pending
+                    ON sync_results(entity, delivered, revision);
             ''')
+            self._upgrade_receipts()
         except BaseException:
             self.db.close()
             raise
@@ -104,6 +121,24 @@ class Checkpoints:
 
     def __exit__(self, *exc):
         self.db.close()
+
+    def _upgrade_receipts(self):
+        # NULL means pending or permanent. Legacy rows have no ACK timestamp,
+        # so bootstrap their order once from insertion order. Never delete on open.
+        self.db.execute('BEGIN IMMEDIATE')
+        try:
+            if 'retry_order' not in {r[1] for r in self.db.execute('PRAGMA table_info(sync_results)')}:
+                self.db.execute('ALTER TABLE sync_results ADD COLUMN retry_order INTEGER')
+                self.db.create_function('is_transient', 1, lambda key: int(
+                    isinstance(key, str) and bool(_TRANSIENT.fullmatch(key))))
+                self.db.execute('''UPDATE sync_results SET retry_order=rowid
+                                   WHERE delivered=1 AND is_transient(operation)''')
+            self.db.execute('''CREATE INDEX IF NOT EXISTS sync_results_retry
+                               ON sync_results(entity, retry_order) WHERE retry_order IS NOT NULL''')
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
 
     def load(self, entity: bytes, guid: int, schema: Rule, version: int, defaults: dict,
              *, post_restore=None, migrations=None):
@@ -165,13 +200,33 @@ class Checkpoints:
         return [Receipt(entity, *row) for row in rows]
 
     def delivered(self, receipt: Receipt):
-        self.db.execute('UPDATE sync_results SET delivered=1 WHERE entity=? AND operation=? '
-                        'AND revision=? AND result=?', (receipt.entity, receipt.operation,
-                                                       receipt.revision, receipt.result))
+        # Rank by first successful delivery, not revision. A long-pending reply
+        # must still get a full retry window when its owner finally reconnects.
+        row = self.db.execute('''UPDATE sync_results SET delivered=1,
+            retry_order=CASE WHEN ? THEN (SELECT coalesce(max(retry_order), 0)+1
+                FROM sync_results WHERE entity=? AND retry_order IS NOT NULL) END
+            WHERE entity=? AND operation=? AND revision=? AND result=? AND delivered=0
+            RETURNING retry_order''', (bool(_TRANSIENT.fullmatch(receipt.operation)), receipt.entity,
+                                       receipt.entity, receipt.operation, receipt.revision,
+                                       receipt.result)).fetchone()
+        if row and row[0] and row[0] % _SWEEP_INTERVAL == 0:
+            self.prune_delivered(receipt.entity)
+
+    def prune_delivered(self, entity: bytes, *, keep=RETRY_WINDOW, limit=512):
+        """Drop one bounded batch of old transport replies for this character."""
+        if (type(entity) is not bytes or len(entity) != 12 or type(keep) is not int
+                or keep < 1 or type(limit) is not int or not 1 <= limit <= 4096):
+            raise ValueError('Invalid receipt retention parameters')
+        return self.db.execute('''DELETE FROM sync_results WHERE rowid IN (
+            SELECT rowid FROM sync_results WHERE entity=? AND retry_order < (
+                SELECT retry_order FROM sync_results WHERE entity=? AND retry_order IS NOT NULL
+                ORDER BY retry_order DESC LIMIT 1 OFFSET ?)
+            ORDER BY retry_order LIMIT ?) AND delivered=1''',
+                               (entity, entity, keep - 1, limit)).rowcount
 
     def execute(self, entity: bytes, props: Properties, operation: str, change,
                 *, on_commit=None) -> Receipt:
-        """Call a synchronous, side-effect-free mutation once per durable business key."""
+        """Execute once per business key. Delivered transport IDs have a finite retry window."""
         if type(entity) is not bytes or len(entity) != 12 or not operation:
             raise ValueError('Invalid entity or operation')
         if self.db.in_transaction:

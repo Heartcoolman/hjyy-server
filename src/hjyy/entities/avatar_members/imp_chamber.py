@@ -1,8 +1,8 @@
-"""TW chamber events. Replies and counters belong to the caller only."""
+"""TW chamber events. Replies and counters belong to the caller only. server-only draft."""
 import time
 from uuid import uuid4
 
-from hjyy.services import chamber, trades
+from hjyy.services import chamber, level_cap, trades
 from hjyy.services.movement import movement_delivery
 from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
@@ -25,9 +25,15 @@ async def request(session, name, args):
             operation = trades.claim_locked(player, name)
             if operation is None:
                 return
-        draft = player.actor.properties.snapshot(View.STORE)
+        props = player.actor.properties
+        draft = props.snapshot(View.STORE)
         before = draft.get(chamber.BOOK)
-        err, data = chamber.handle(draft, world.normal_items, event, args, int(time.time()))
+        config, now = session.app.config, int(time.time())
+        if getattr(config, 'server_open_ts', None) is not None or getattr(config, 'level_cap', None):
+            level = level_cap.realm_cap(world.tw, config, now)
+        else:
+            level = props.snapshot_root('base', View.OWNER).get('server_level', 1)
+        err, data = chamber.handle(draft, world.normal_items, event, args, now, server_level=level)
         receipt = None
         if not err and (trade or before != draft.get(chamber.BOOK)):
             def apply(state):

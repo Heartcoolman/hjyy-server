@@ -68,6 +68,9 @@ DEFAULT_SENDER = '系统管理员'
 DEFAULT_SENDER_NPC = 8007
 TOKEN_FIELDS = {0: 'diamond', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
 INT64_MAX = (1 << 63) - 1
+# RewardPack:88 also declares e.g. richang_exp and special_stuffs. We have
+# no grant path for those. A partial inbox preview is never a claim contract.
+_REWARD_FIELDS = frozenset(('exp', 'tokens', 'stuffs'))
 # Rows written straight into character_emails (offline GM, external tools) never pass
 # send_mail_detail, so each loaded inbox is re-read for new rows on this interval.
 INBOX_WATCH_SECONDS = 5.0
@@ -217,12 +220,13 @@ def normalize_reward(tw, reward, *, catalog_tokens=False):
     """Validate reward against locked tables; return canonical JSON-ready dict."""
     if reward is None:
         return {}
-    if not isinstance(reward, Mapping):
-        raise MailError('reward must be a mapping')
+    if not isinstance(reward, Mapping) or reward.keys() - _REWARD_FIELDS:
+        raise MailError('unsupported reward component')
     exp_raw = reward.get('exp', 0)
     exp = 0 if exp_raw is None else _integer(exp_raw, 'exp')
-    if exp < 0 or exp > INT64_MAX:
-        raise MailError('exp must be non-negative and within int64')
+    # level_cap.grant_exp_capped accepts only positive signed 32-bit grants.
+    if not 0 <= exp < 2**31:
+        raise MailError('exp must be non-negative and within int32')
     tokens = _merge_pairs(reward.get('tokens'), 'tokens',
                           allowed_keys=None if catalog_tokens else TOKEN_FIELDS)
     if catalog_tokens:
@@ -241,9 +245,39 @@ def normalize_reward(tw, reward, *, catalog_tokens=False):
     return out
 
 
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise MailError('duplicate reward field')
+    return result
+
+
 def normalize_stored_reward(row):
-    """Read reward_json of a stored row without needing item re-validation."""
-    return store.reward_of(row)
+    """Validate the complete persisted attachment before attempting any grant."""
+    if row['reward_json'] is None:
+        return None
+    reward = json.loads(row['reward_json'], object_pairs_hook=_unique_fields)
+    if not isinstance(reward, dict):
+        raise MailError('invalid stored reward')
+    # Only this return path validates and restores the original item instances.
+    if 'source' in row.keys() and row['source'] == 'p12_guild_bank':
+        if reward.keys() != {'lots', 'stuffs'}:
+            raise MailError('invalid guild return')
+        del reward['lots']
+    if reward.keys() - _REWARD_FIELDS:
+        raise MailError('unsupported stored reward component')
+    if 'exp' in reward and not 0 < _integer(reward['exp'], 'exp') < 2**31:
+        raise MailError('invalid stored experience')
+    for key in ('tokens', 'stuffs'):
+        if key not in reward:
+            continue
+        pairs = reward[key]
+        if not isinstance(pairs, list) or not pairs or any(
+                not isinstance(pair, list) or len(pair) != 2 or type(pair[0]) is not int
+                or type(pair[1]) is not int or pair[1] <= 0 for pair in pairs):
+            raise MailError('invalid stored reward pairs')
+        reward[key] = [[k, v] for k, v in sorted(_merge_pairs(pairs, key).items())]
+    return reward
 
 
 def reward_to_wire(reward):
@@ -576,12 +610,14 @@ def grant_item(state, tw, number, count):
 
 def apply_reward(world, state, reward):
     """Grant every token, experience and item together, or leave state untouched."""
+    if not isinstance(reward, Mapping) or reward.keys() - _REWARD_FIELDS:
+        raise MailError('unsupported reward component')
     tw = world.tw
     cap = level_cap.realm_cap(tw, getattr(getattr(world, 'app', None), 'config', None))
     tmp = copy.deepcopy(state)
     base = tmp['base']
     exp = _integer(reward.get('exp', 0), 'exp')
-    if not 0 <= exp <= INT64_MAX:
+    if not 0 <= exp < 2**31:
         raise MailError('invalid experience')
     if exp:
         level_cap.grant_exp_capped(tw, base, exp, cap)
@@ -636,11 +672,14 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
         if (row is None or row['deleted'] or row['character_id'] != char_hex
                 or row['etype'] != etype_v or (0 < row['expire_at'] <= now)):
             return ERR_EMAIL_EID_INVALID, None, unread
-        reward = normalize_stored_reward(row)
-        if not reward:
-            return ERR_EMAIL_NO_REWARD, None, unread
         if row['is_claimed']:
             return ERR_EMAIL_RECEIVE_AGAIN, None, unread
+        try:
+            reward = normalize_stored_reward(row)
+        except (ValueError, TypeError, RecursionError):
+            return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
+        if not reward:
+            return ERR_EMAIL_NO_REWARD, None, unread
 
         # Returned guild assets preserve their original binding, durability
         # and instance IDs. Never reconstruct them as newly rolled goods.
@@ -658,14 +697,22 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
         except Exception:
             return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
 
-        rewards_snapshot = json.loads(json.dumps(reward))
-
         def apply(state):
-            grant(state, rewards_snapshot)
+            grant(state, reward)
             return b'email.claim'
 
+        claimed = False
+
         def extra_commit(db, _entity, _projection):
-            store.claim_in_transaction(db, char_hex, eid, etype_v, now)
+            nonlocal claimed
+            # An offline correction may have replaced the pack since preflight.
+            # Recheck it on the same connection as the character checkpoint.
+            current = db.execute('''SELECT source, template_no, reward_json FROM character_emails
+                                    WHERE character_id=? AND eid=?''', (char_hex, eid)).fetchone()
+            if not current or tuple(current) != (row['source'], row['template_no'], row['reward_json']):
+                raise MailError('attachment changed during claim')
+            store.claim_in_transaction(db, char_hex, eid, etype_v, int(time.time()))
+            claimed = True
 
         # 2) Atomic commit of character properties + is_claimed=1 in one SQLite transaction.
         try:
@@ -688,8 +735,9 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
                 return ERR_EMAIL_EID_INVALID, None, None
             return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread_now
 
-        # Heal path in case Checkpoints deduped an old receipt without running extra_commit.
-        await _store_call(app, store.mark_claimed, char_hex, eid, etype_v, now)
+        # A stale business key alone cannot prove this attachment was delivered.
+        if not claimed:
+            return ERR_EMAIL_RECEIVE_AGAIN, None, unread
         unread = await _store_call(app, store.count_unread, char_hex, etype_v, now)
         return ERR_OK, receipt, unread
 
@@ -955,7 +1003,9 @@ async def handle_claim_multi(session, name, args):
         return
 
     receipts = []
-    successes = []
+    # EmailService:559,595 and imp_email:64 receive a result per eid. On
+    # resubmission an already committed prefix must not block the first retry.
+    results = []
     failed = None
     unread = None
     async with player.lock:
@@ -968,18 +1018,22 @@ async def handle_claim_multi(session, name, args):
             except sqlite3.Error:
                 failed = (ERR_EMAIL_RECEIVE_REWARD_FAILED, eid)
                 break
+            if code == ERR_EMAIL_RECEIVE_AGAIN:
+                results.append((code, eid))
+                continue
             if code != ERR_OK:
                 failed = (code, eid)
                 break
-            successes.append(eid)
+            results.append((code, eid))
             receipts.append(receipt)
 
         async with movement_delivery(session):
-            if successes:
+            if receipts:
                 await world.flush_owner(player)
-            for eid in successes:
-                await session.reply('rpc_email_receive_email_reward_back', ERR_OK, etype_v, eid)
-                await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid])
+            for code, eid in results:
+                await session.reply('rpc_email_receive_email_reward_back', code, etype_v, eid)
+                if code == ERR_OK:
+                    await session.reply('rpc_email_set_emails_read_back', ERR_OK, etype_v, [eid])
             if failed is not None:
                 await session.reply('rpc_email_receive_email_reward_back', failed[0], etype_v, failed[1])
             if unread is not None:

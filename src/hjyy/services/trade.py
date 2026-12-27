@@ -22,6 +22,8 @@ SERVER_DRAFT_POLICY (no table or client evidence, the integrator may change it)
 - resell is allowed before expiry and charges the stall fee again.
 - multi_buy fills as much as it can, cheapest first.
 - Money names inside the notice; expired listings send no mail (templates 3/4).
+- auction_sale_setting[1].info returns unsold goods by mail. Keep an
+  asset-bearing return until claimed, even across the ordinary notice TTL.
 """
 import time
 from contextlib import asynccontextmanager
@@ -85,6 +87,10 @@ class Refused(TariffRejected):
     def __init__(self, code, data=None):
         super().__init__(code)
         self.code, self.data = code, data or {}
+
+
+class _BlockedParcels(TariffRejected):
+    """No escrow can move yet. Do not checkpoint a no-op on every query."""
 
 
 @dataclass(frozen=True)
@@ -394,13 +400,18 @@ async def claim(world, player):
                 continue  # Stays in escrow until there is room for it.
             state.update(trial)
             claimed.append(key)
+        if not claimed:
+            raise _BlockedParcels
 
     def mark(db, entity, _saved):
         for key in claimed:
             if not store.claim_parcel(db, key, entity):
                 raise Refused(ERR_NO_EARNING)
 
-    return await change(world, player, apply, mark)
+    try:
+        return await change(world, player, apply, mark)
+    except _BlockedParcels:
+        return None
 
 
 async def flush_mail(app):
@@ -416,6 +427,7 @@ async def flush_mail(app):
             await mail.send_mail(app, row['owner'], etype=mail.TRAN_EMAIL, title=row['title'],
                                  content=row['content'], reward=row['reward'] or None,
                                  template_no=row['template'], source='trade',
+                                 expire_days=-1 if row['reward'] else mail.EMAIL_DEFAULT_REMIND_DAY,
                                  idempotency_key=row['key'],
                                  **{key: template[key] for key in ('sender', 'sender_npc')
                                     if key in template})
