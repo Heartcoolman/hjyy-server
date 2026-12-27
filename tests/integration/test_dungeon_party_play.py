@@ -221,6 +221,8 @@ class PartyPlay(OfflineTest):
         for role in self.party:
             await role.arrive(self.start_map)
             self.assertNotIn('quest_no', role.peer.space)
+            self.assertFalse(role.peer.space.get('fuben_info'))
+            self.assertFalse(role.peer.props['space_data'].get('fuben_info'))
             self.assertEqual(role.peer.receipts['rpc_instance_get_email_reward'], 1)
             role.note('party clear', role.tid, 'casts', len(role.peer.kills), 'kills observed')
         self.check_rewards(bosses)

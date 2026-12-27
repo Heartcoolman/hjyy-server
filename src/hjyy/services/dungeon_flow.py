@@ -203,7 +203,6 @@ class DungeonFlow:
         self.over_notified = False
         self.guidance_dirty = False
         self.gaps = []                 # structured (subject, reason) records
-        self.synced_players = set()    # wire pids that received this instance's fuben_info
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -1301,7 +1300,7 @@ class DungeonFlow:
         get_last_fuben_info(). Quest/event set_space_data must wait until entry.
         Caller holds player.lock.
         """
-        if player is None or player.session.state != 'IN_GAME':
+        if self.ended or inst.destroyed or player is None or player.session.state != 'IN_GAME':
             return
         try:
             await _send_ops(world, player, [
@@ -1309,7 +1308,14 @@ class DungeonFlow:
             ])
         except _NETWORK:
             return
-        self.synced_players.add(player.session.entity.wire_id)
+        player.dungeon_panel = inst.space_id
+
+    async def withdraw_return_info_locked(self, world, inst, player):
+        """Retire the owner ticket, never the current world's quest or effects."""
+        if getattr(player, 'dungeon_panel', None) != inst.space_id:
+            return
+        player.dungeon_panel = None
+        await _send_ops(world, player, [('prop_del', 'fuben_info')])
 
     async def send_snapshot_locked(self, world, inst, player, now_wall=None):
         """Send the full snapshot. Caller holds player.lock."""
@@ -1332,8 +1338,7 @@ class DungeonFlow:
         except _NETWORK:
             return
         self.joined.add(pid)
-        if pid is not None:
-            self.synced_players.add(pid)
+        player.dungeon_panel = inst.space_id
 
     async def send_snapshot(self, world, inst, player, manager=None):
         if player is None or player.session.state != 'IN_GAME':
@@ -1350,9 +1355,10 @@ class DungeonFlow:
             return
         pid = getattr(getattr(getattr(player, 'session', None), 'entity', None),
                       'wire_id', None)
-        drop_prop = pid in self.synced_players
+        drop_prop = getattr(player, 'dungeon_panel', None) == inst.space_id
+        if drop_prop:
+            player.dungeon_panel = None
         if pid is not None:
-            self.synced_players.discard(pid)
             self.ambient_views.pop(pid, None)
             self.used_portals = {item for item in self.used_portals if item[0] != pid}
             self.playing.pop(pid, None)

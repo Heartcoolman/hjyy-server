@@ -760,6 +760,52 @@ class P8EDungeonFlowTest(OfflineTest):
         # wait_rpc already consumed the single clear receipt; OVER must not
         # send a second rpc_instance_get_email_reward / clear mail.
         self.assertFalse(peer.seen('rpc_instance_get_email_reward'))
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.drain()
+        self.assertFalse(peer.props['space_data'].get('fuben_info'))
+        await peer.call('apply_back_to_fuben_space', inst.space_id)
+        await peer.drain()
+        self.assertFalse(peer.seen('on_teleport_in'))
+        self.assertNotEqual(player.actor.body.spaceno, inst.spaceno)
+
+    async def test_abandoned_copy_withdraws_only_its_own_return_panel(self):
+        peer, player, inst = await self.enter(2040)
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        self.assertIn(inst.spaceno, peer.props['space_data']['fuben_info'])
+        await self.step()
+        self.assertIsNotNone(inst.empty_since)
+        await self.step(inst.empty_since + dmod.EMPTY_GRACE_SECONDS + .1 - self.clock)
+        await peer.wait_rpc('rpc_one_team_dungeon_destroy')
+        self.assertTrue(inst.destroyed)
+        self.assertFalse(peer.props['space_data'].get('fuben_info'))
+        self.assertNotIn('quest_no', peer.space_data)
+
+    async def test_destroy_old_copy_does_not_hide_new_instance_return_panel(self):
+        peer, player, old = await self.enter(2040, level=80)
+        await peer.call('apply_quit_space')
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        await peer.call('apply_enter_space', 2050, b'', {})
+        await peer.wait_rpc('on_teleport_in')
+        await peer.confirm_arrival()
+        await self._cancel_loop()
+        await peer.wait_for(lambda: not player.pending)
+        active = self.mgr.instance_for_player(player)
+        self.assertEqual(active.spaceno, 2050)
+        await self.mgr._destroy_instance(old, notify=True)
+        await peer.drain()
+        self.assertFalse(peer.seen('rpc_one_team_dungeon_destroy'))
+        self.assertIn(active.spaceno, peer.props['space_data']['fuben_info'])
+        self.assertIs(self.mgr.panel_for_player(player), active)
 
     def assert_movie(self, peer, serial, animation):
         info = peer.space_data[f'space_events_{serial}']
