@@ -38,7 +38,7 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
   -> yayun_service.reback_reward_back reads data['err'] then dispatches data['event'].
   yayun_jfx_exchange._ensure_goto_buy:314 sends {item_id: buy_num} to
   yayun_bitch_buy_jinfangxiu; prices and limits are client yayun_shop_item rows
-  1/51/64/76/88 (currency_no 2000 = base.free_diamond), shop unlock class is
+  1/51/64/76/88 (currency_no 2000 = base.festival_coins[2000]), shop unlock class is
   yayun_shop_class, and yayun_consts level comes from yayun_class_range[1].
 
 The client data tables yayun_shop_item, yayun_shop_class and
@@ -54,6 +54,7 @@ import random
 import time
 
 from hjyy.protocol.prop_codec import decimal_int
+from hjyy.sync import p8_social
 from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
 from . import day_play, level_cap
 from .tables import TableError
@@ -283,6 +284,36 @@ def _milestone_rows(table):
     return current[1]
 
 
+def active_season(tw, now):
+    """jieyi_achievement_season.time, half-open Taipei window. Never replay an expired season."""
+    for season, row in tw.rows.get('jieyi_achievement_season', {}).items():
+        start, end = row['time']
+        if datetime(*start, tzinfo=day_play.TZ).timestamp() <= now < datetime(
+                *end, tzinfo=day_play.TZ).timestamp():
+            return season
+
+
+def _credit_season(state, tw, aid, now):
+    season = active_season(tw, now)
+    if season is None:
+        return
+    mapped = tw.rows.get('jieyi_achievement', {}).get(aid)
+    if mapped:
+        if mapped['season'] != season:
+            return
+        kind, points = mapped['type'], mapped['integral']
+    else:
+        # SERVER_DRAFT_POLICY: personal progress. Use real achievement
+        # points for unmapped milestones in the activity bucket (type 1).
+        # TW 63.1.1.79 names this column reward_forever_point, not point.
+        kind, points = 1, tw.get('achievement', aid).get('reward_forever_point')
+    if type(points) is not int or points <= 0 or kind not in (1, 2):
+        return
+    scores = state['achievement'].setdefault('season_to_score', {}).setdefault(season, {})
+    scores[kind] = scores.get(kind, 0) + points
+    p8_social.project_season(state)
+
+
 def finish_achievement(state, tw, aid, now):
     """Server observations only. Never accept a client completion flag."""
     root = state.get('achievement')
@@ -296,6 +327,7 @@ def finish_achievement(state, tw, aid, now):
     history = root.setdefault('finish_achievements', [])
     if aid not in history:
         history.append(aid)
+        _credit_season(state, tw, aid, now)
     return True
 
 
@@ -548,7 +580,7 @@ JFX_ITEMS = {
     76: (6, 10301820, 85, 20),
     88: (7, 10301820, 80, 20),
 }
-JFX_CURRENCY_NO = 2000  # yayun_shop_item.currency_no binds base.free_diamond
+JFX_CURRENCY_NO = 2000  # wealth_token_definition[2000], PlayerBase.festival_coins
 # client/data/yayun_shop_class.py: shop_id -> class_id (shop 100 shares class 1).
 YAYUN_SHOP_CLASS = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9,
                     10: 10, 11: 11, 12: 12, 100: 1}
@@ -647,7 +679,8 @@ def plan_jfx_buy(state, tw, payload):
         cost += price * raw_num
         purchases.append((item_id, raw_num, stuff_no))
     base = state.get('base')
-    balance = base.get('free_diamond', 0) if isinstance(base, Mapping) else 0
+    wallet = base.get('festival_coins') if isinstance(base, Mapping) else None
+    balance = wallet.get(JFX_CURRENCY_NO, 0) if isinstance(wallet, Mapping) else 0
     if type(balance) is not int:
         balance = 0
     if balance < cost:
@@ -656,13 +689,15 @@ def plan_jfx_buy(state, tw, payload):
 
 
 def apply_jfx_buy(state, tw, plan, *, bound):
+    wallet = state['base'].setdefault('festival_coins', {})
+    if not plan.ok or wallet.get(JFX_CURRENCY_NO, 0) < plan.cost:
+        raise day_play.Unsupported('jfx_not_enough_currency')
     grants = {}
     for _item_id, number, stuff_no in plan.purchases:
         grants[stuff_no] = grants.get(stuff_no, 0) + number
     if grants:
         day_play.grant(state, tw, grants, bound=bound)
-    base = state['base']
-    base['free_diamond'] = base.get('free_diamond', 0) - plan.cost
+    wallet[JFX_CURRENCY_NO] -= plan.cost
     shop_data = state.setdefault('yayun_shop_data', {})
     for item_id, number, _stuff_no in plan.purchases:
         entry = shop_data.get(item_id)

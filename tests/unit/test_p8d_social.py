@@ -1489,8 +1489,7 @@ class JieyiFlow(SocialCase):
                                  (p8_jieyi.EVENT_REQUEST_SCORE_REWARD, p8_jieyi.ERR_SCORE_LACK))
                 self.assertEqual(state.teams[jid], before)
                 self.assertEqual([self.root(player) for player in (a, b)], before_roots)
-            self.assertIn(('gameplay', 'jieyi_request_season_reward',
-                           'missing_season_to_score'), self.world.app.gaps.records)
+            self.assertFalse(self.root(a)['season_score_reward'])
             # A previously persisted claim remains protected from duplicates.
             state.teams[jid]['season_score_reward'][1] = 1
             rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)

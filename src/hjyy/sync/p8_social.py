@@ -40,7 +40,7 @@ import copy
 import re
 
 from .avatar import KEEP, PRIVATE, PUBLIC
-from .schema import Flag, Rule
+from .schema import Flag, Rule, View
 
 _OWN = PRIVATE | KEEP
 _PRIVATE = PRIVATE
@@ -143,6 +143,23 @@ _MENTOR_STUFFS = Rule(dict, _OWN, keys=(int, str, bytes), string_key=INSTANCE_ID
 # jieyi (avatar/jieyi.py Jieyi + other_avatar/jieyi.py jid)
 # ---------------------------------------------------------------------------
 
+# jieyi_achievement_service.py:275,383 indexes both maps by season first.
+_SEASON_MAP = Rule(dict, _OWN, keys=(int,), item=Rule(
+    dict, _OWN, keys=(int,), item=Rule(int, _OWN)))
+
+
+class _SeasonClaims(Rule):
+    """Old checkpoints store reward_id -> flag, exclusively for season 1.
+
+    Retain that namespace for pre-restore validation. New nested claims
+    live under a separate key internally and project directly to the owner.
+    """
+    def _visible(self, value, view):
+        if view is View.OWNER:
+            return season_claims(value)
+        return super()._visible(value, view)
+
+
 _JIEYI = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'jid': Rule(str, _PUBLIC | Flag.SOUL_NEED), # flag 4108: ALL_CLIENTS|PERSISTENT|SOUL_NEED
     'hostnum': Rule(int, _OWN),
@@ -168,7 +185,8 @@ _JIEYI = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'total_frozen_jieyi_num': Rule(int, _OWN),
     'skill_info': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'team_online_tags': Rule(list, _OWN, item=Rule(int, _OWN)),
-    'achievement': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
+    'achievement': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN),
+                        children={'season_to_score': _SEASON_MAP}),
     'accelerate_tasks': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'chat_active_event': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'create_time': Rule(int, _OWN),
@@ -185,7 +203,8 @@ _JIEYI = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'online_tags': Rule(list, _OWN, item=Rule(int, _OWN)),
     'weekly_online_info': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'meet_rec_id': Rule(str, _PRIVATE),        # mask 2
-    'season_score_reward': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
+    'season_score_reward': _SeasonClaims(dict, _OWN, keys=(int,), item=Rule(int, _OWN),
+                                        children={'by_season': _SEASON_MAP}),
     'season_achievement_reward': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'accelerate_reward': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
 })
@@ -254,8 +273,35 @@ def defaults():
     }
 
 
+def season_claims(saved):
+    """The old flat reward IDs all belonged to TW's sole season, 1."""
+    result = copy.deepcopy(saved.get('by_season', {}))
+    for key, value in saved.items():
+        if key == 'by_season':
+            continue
+        if type(value) is int:
+            result.setdefault(1, {})[key] = value
+        else:
+            result.setdefault(key, {}).update(value)
+    return result
+
+
+def project_season(data):
+    """Refresh only this member's maps after a team mirror or a relog."""
+    person = data.get('achievement', {})
+    view = data.get('jieyi_data')
+    if not view or not view.get('jid'):
+        return
+    if person.get('season_to_score'):
+        view['achievement']['season_to_score'] = copy.deepcopy(person['season_to_score'])
+    flags = season_claims(view['season_score_reward'])
+    for season, claims in person.get('season_claims', {}).items():
+        flags.setdefault(season, {}).update(claims)
+    view['season_score_reward'] = {'by_season': flags} if flags else {}
+
+
 def restore(data):
-    """Add missing social roots/fields in place. Never rewrites saved values."""
+    """Backfill missing roots and retain old claims in the season-aware maps."""
     for root, values in defaults().items():
         node = data.setdefault(root, {})
         for key, value in values.items():
@@ -264,4 +310,11 @@ def restore(data):
         if root == 'jieyi_data' and isinstance(node.get('tree_info'), dict):
             node['tree_info'].setdefault('pos', [])
             node['tree_info'].setdefault('spaceno', -1)
+    if 'achievement' in data:
+        for season, claims in season_claims(data['jieyi_data']['season_score_reward']).items():
+            ledger = data['achievement'].setdefault('season_claims', {}).setdefault(season, {})
+            for key, value in claims.items():
+                if value:
+                    ledger[key] = value
+    project_season(data)
     return data

@@ -300,6 +300,7 @@ class Adventure(WorldCase):
             self.assertNotIn('adventure', player.actor.properties.snapshot(View.OBSERVER))
 
     async def test_ten_verified_collections_and_block_final_partial_payout(self):
+        self.config = replace(self.config, draft_kill_rewards=False)
         await self.start()
         async with self.client() as c:
             # This test advances only collection deadlines. Keep periodic HP/MP

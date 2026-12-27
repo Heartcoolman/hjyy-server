@@ -148,6 +148,9 @@ class Encounters(Loopback):
         await donor.wait_for(lambda: actor.guid not in donor.scene_objects, desc='bowl retired')
 
     async def test_normal_trade_uses_issued_task_and_sales_for_settlement(self):
+        await self.normal_trade()
+
+    async def normal_trade(self):
         peer, role = await self.new_peer(0, level=60)
         await self.found_guild([role], funds=0)
         skill = self.tw.get('identity_craft_skill_data', 30101)
@@ -184,11 +187,13 @@ class Encounters(Loopback):
                         price = prices['sell_price'][no]
                         await call('xingshang_sell_goods', npc, {str(no): count}, price, 0, 0)
         self.assertEqual(self.base(role)['baochao'], cfg['money_most'])
+        before = self.base(role)
         await call('paoshang_baochao_exchange')
         self.assertNotIn(tid, self.snapshot(role)['tasks_data'])
         self.assertEqual(self.base(role)['baochao'], 0)
         await call('paoshang_baochao_exchange', ok=28)
         self.assertEqual(self.item_count(role, 506013), 2)
+        return role, before
 
     async def jail_setup(self):
         self.cfg = self.tw.get('jieyu_data', 1)

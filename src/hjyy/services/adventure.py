@@ -1,4 +1,4 @@
-"""TW 一人一狗. The only entry is a witnessed conversation with 林客."""
+"""TW 一人一狗, server-only draft. Entry requires a witnessed conversation with 林客."""
 import math
 import random
 import time
@@ -8,7 +8,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION, NPC
 from hjyy.sync.schema import View
-from . import chapter_rules as rules
+from . import chapter_rules as rules, draft_rewards
 from .movement import movement_delivery
 from .tables import TableError, positive, position
 from .visibility import Actor, Stationary
@@ -107,6 +107,11 @@ def validate(data, tw):
         if not done and not active and positive(expires) and expires > EXPIRE_SECONDS and state == _waiting(expires):
             return
         start = state.get('first_trig_time', {}).get(IDX)
+        # The P9 validation view strips finally_finished when other adventures
+        # are present. The entire completed prefix remains authoritative.
+        if (not active and done == set(CHAIN) and positive(start)
+                and state in (_accepted(start), dict(_accepted(start), finally_finished={IDX: 1}))):
+            return
         if (len(active) == 1 and positive(start) and state == _accepted(start)
                 and done == set(CHAIN[:len(done)]) and len(done) < len(CHAIN)
                 and active[0]['No'] == CHAIN[len(done)] and active[0]['state'] == 3):
@@ -223,17 +228,22 @@ async def request_locked(world, player, name, tid, item):
         return await chapter._mark(world, player, tid, number, rules.DIALOG)
     if not item.get(rules.DIALOG):
         return await chapter._failure(player.session, name, tid, number, rules.REQUIRED[rules.DIALOG])
-    if number == LAST:
-        # reward_pack.py:1201,1241–1246 looks up (token_id, avatar_level)
-        # then token_sys_d.value. 58025 has token_type=(22,), token_id=(58003,).
-        # TWTableExporter.read_table('reward_money') misses HD/bin_table and
-        # client/data/*.py. No alias in common/data/wrapper or mhex_data.
-        # Preserve the task and all three fixed stacks until the entire pack
-        # can be paid together.
-        await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
-        return 'missing_reward_money'
     row = world.tw.get('tasks', number)
-    successor, = row['post_task']
+    if number == LAST:
+        # reward_pack.py:1201,1241–1246, money_consts.TYPE_TIANJI_POINT
+        # and avatar/player_base.py: token 22 is base.tianji_point.
+        pack = world.tw.get('rewards', row['reward_table_no'])
+        level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
+        points = None
+        if (pack['id'] == 58025 and pack.get('token_type') == (22,)
+                and pack.get('token_id') == (58003,) and not pack['is_random']
+                and world.tw.get('wealth_token_definition', 22)['token_id'] == 22):
+            points = draft_rewards.amount(world.app.config, 'token_id', pack['token_id'][0], level)
+        if points is None:
+            await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
+            return 'missing_reward_money'
+    else:
+        successor, = row['post_task']
 
     def finish(data):
         tasks = data[chapter.TASKS]
@@ -241,10 +251,22 @@ async def request_locked(world, player, name, tid, item):
         data[chapter.FINISHED][number] = True
         del tasks[tid]
         tracked = tasks.get(chapter.CURRENT)
+        if number == LAST:
+            base = data['base']
+            base['tianji_point'] = base.get('tianji_point', 0) + points
+            data['adventure'].setdefault('finally_finished', {})[IDX] = 1
+            if tracked == tid:
+                del tasks[chapter.CURRENT]
+            return b'finished'
         chapter._start(tasks, successor)
         if tracked in tasks:
             tasks[chapter.CURRENT] = tracked
         return b'finished'
 
-    receipt = await world.change_locked(player, 'chapter.finish_task.' + tid, finish)
+    try:
+        receipt = await world.change_locked(player, 'chapter.finish_task.' + tid, finish)
+    except FieldError as exc:
+        if exc.reason not in ('bag_full', 'over_limit'):
+            raise
+        return await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
     await chapter.notify_locked(world, player, receipt, tid, number, chapter.DELETE, client=True)

@@ -76,12 +76,11 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
   that window records a gap and refuses: the task completion contract and
   score base for the jieyi_add multiplier are not connected. No completion,
   reward flag or points are fabricated by fetching a task.
-- Season rewards: season ids come from jieyi_achievement_season; score reward
-  rows require achievement.season_to_score (not lifetime points); achievement reward
-  rows from jieyi_achievement and require achievement[reward_id]. Existing
-  claim flags are respected (ERR_REWARD_HAS_GOT=234750), but new claims are
-  refused with a gap until the reward grant contract is connected; a failed
-  grant must not consume the right to claim.
+- JieyiAchievementService:275,285,383 reads per-season claims, sums score
+  types for the season and checks jieyi_season_reward.score. Row 1 grants
+  stuff_items[3105382] x 1. SERVER_DRAFT_POLICY: personal points and claims,
+  stored atomically with delivery, including across roster changes. Separate
+  achievement rewards still lack a verified grant contract.
 - Recruiting: the old board (jieyi_recruit_create/find/apply/get_self) matches
   school_cond / level_cond / xiuwei_cond against the creator profile (draft
   xiuwei is base.max_xiuwei); gender_cond and time_cond are kept in the entry
@@ -108,7 +107,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.store import _dump, _unpack
 from hjyy.storage.guild import atomic
 from hjyy.sync.live import FieldError
-from . import day_play, item_routing
+from . import day_play, item_routing, p8_achieve_book
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/jieyi_consts.py, TW 63.1.1.79)
@@ -697,7 +696,7 @@ def _team_view(world, team):
         'online_tags': [int(v) for v in team.get('online_tags', [])],
         'weekly_online_info': {},
         'meet_rec_id': '',
-        'season_score_reward': {int(k): int(v) for k, v in team.get('season_score_reward', {}).items()},
+        'season_score_reward': p8_social.season_claims(team.get('season_score_reward', {})),
         'season_achievement_reward': {
             int(k): int(v) for k, v in team.get('season_achievement_reward', {}).items()},
         'accelerate_reward': {int(k): int(v) for k, v in team.get('accelerate_reward', {}).items()},
@@ -720,6 +719,7 @@ async def _commit_mirror(world, held, team, reset=(), extra=None, op='mirror'):
                 if extra is not None:
                     extra(raw, doc)
                 doc['jieyi_data'] = view
+                p8_social.project_season(doc)
                 return tag
 
             await _save(world, player, op, mutate)
@@ -1730,29 +1730,48 @@ async def _op_jieyi_request_season_reward(world, session, args):
             await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
             return
         seasons = world.tw.rows.get('jieyi_achievement_season') or {}
-        window = seasons.get(season_id, {}).get('time')
-        if (not window or not datetime(*window[0], tzinfo=day_play.TZ).timestamp()
-                <= _now() < datetime(*window[1], tzinfo=day_play.TZ).timestamp()):
+        if season_id != p8_achieve_book.active_season(world.tw, _now()):
             await _respond(session, ev, ERR_NOT_CUR_SEASON_REWARD, {})
             return
         if reward_type == SCORE_REWARD:
             rows = world.tw.rows.get('jieyi_season_reward') or {}
             row = rows.get(reward_id)
-            if not isinstance(row, Mapping):
+            if (not isinstance(row, Mapping) or reward_id not in seasons[season_id]['reward']
+                    or row.get('type') != 3 or row.get('score') not in seasons[season_id]['score']
+                    or row.get('reward') not in world.tw.rows['stuff_items']
+                    or type(row.get('num')) is not int or row['num'] <= 0):
                 await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
                 return
-            # JieyiAchievementService:275,383 reads achievement.season_to_score
-            # and per-season claims. Lifetime jieyi_num cannot satisfy this.
-            if reward_id not in seasons[season_id]['reward']:
-                return await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
-            claimed = team.get('season_score_reward', {})
-            if reward_id in claimed:
-                await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
-                return
-            # This build's local schema has no season_to_score producer.
-            world.app.gaps.record('gameplay', 'jieyi_request_season_reward',
-                                  'missing_season_to_score', session)
-            await _respond(session, ev, ERR_SCORE_LACK, {})
+            async with _held(world, caller) as held:
+                if not held:
+                    return
+                if season_id != p8_achieve_book.active_season(world.tw, _now()):
+                    return await _respond(session, ev, ERR_NOT_CUR_SEASON_REWARD, {})
+                props = caller.actor.properties
+                ledger = (props.snapshot_root('achievement', View.STORE)
+                          if props.has_root('achievement') else {})
+                mirror = props.snapshot_root('jieyi_data', View.OWNER)
+                if any(claims.get(season_id, {}).get(reward_id) for claims in (
+                        ledger.get('season_claims', {}), mirror.get('season_score_reward', {}),
+                        p8_social.season_claims(team.get('season_score_reward', {})))):
+                    return await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
+                scores = ledger.get('season_to_score', {}).get(season_id, {})
+                if sum(scores.get(kind, 0) for kind in (1, 2)) < row['score']:
+                    return await _respond(session, ev, ERR_SCORE_LACK, {})
+
+                def collect(doc):
+                    item_routing.grant_stacks(doc, world.tw, [(row['reward'], row['num'])], bind=1)
+                    claims = doc['achievement'].setdefault('season_claims', {})
+                    claims.setdefault(season_id, {})[reward_id] = 1
+                    p8_social.project_season(doc)
+                    return b'jieyi_season'
+
+                try:
+                    await _save(world, caller, 'season', collect)
+                except FieldError:
+                    return await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+                await _flush(world, held)
+                await _respond(session, ev, 0, {})
             return
         if reward_type == ACHIEVEMENT_REWARD:
             rows = world.tw.rows.get('jieyi_achievement') or {}

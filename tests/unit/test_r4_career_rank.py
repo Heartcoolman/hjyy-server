@@ -27,7 +27,7 @@ class CareerBoards(unittest.TestCase):
             self.assertEqual(page['bucket'], {str(school-1): 1})
         # Career scores alone must never rank a building.
         self.assertEqual(rank.standings(self.tw, records, 'feats_1_1'), [])
-        for name in ('shengya', 'shengya_0', 'shengya_11', 'shengya_04', 'arena'):
+        for name in ('shengya', 'shengya_0', 'shengya_11', 'shengya_04', 'camp_rank'):
             expected = 'unavailable_board' if rank.known_board(self.tw, name) else 'unknown_board'
             with self.assertRaisesRegex(rank.Rejected, expected):
                 rank.standings(self.tw, records, name)

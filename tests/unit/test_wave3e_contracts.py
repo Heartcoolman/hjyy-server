@@ -40,8 +40,9 @@ class Contracts(unittest.TestCase):
                 self.assertEqual(TW.get('rank_data', row['rank_no'])['real_sub_tag'][row['offset']], name)
         self.assertEqual(len(expected), 108)
         self.assertTrue(expected <= supported)
-        self.assertEqual(len(supported), 140)
-        for name in ('arena', 'camp_rank', 'self_skill', 'instance_2042', 'this_service_hot_list',
+        self.assertIn('arena', supported)
+        self.assertEqual(len(supported), 141)
+        for name in ('camp_rank', 'self_skill', 'instance_2042', 'this_service_hot_list',
                      'lunjian5', 'lunjian6', 'lunjian7', 'lunjian8'):
             self.assertNotIn(name, supported)
 

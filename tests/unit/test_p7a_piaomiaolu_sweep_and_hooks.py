@@ -119,7 +119,7 @@ class Sweep(combat.Arena):
         self.assertEqual(await self.sweep(busy), [])
         self.assertEqual(self.refusal(), f'sweep_refused_{piaomiaolu.ERR_INS_IS_DURING}')
 
-    async def test_a_full_bag_sends_the_whole_award_by_mail(self):
+    async def test_a_full_bag_mails_archived_rewards_but_never_defers_draft_exp(self):
         player = await self.player()
 
         def stuff(state):
@@ -135,12 +135,15 @@ class Sweep(combat.Arena):
         before = self.state(player)['base']
         sent = await self.sweep(player)
         self.assertEqual([args[0] for args in sent],
-                         ['rpc_email_receive_email', 'rpc_email_unread_num_changed',
+                         ['rpc_reward_recieve', 'rpc_email_receive_email', 'rpc_email_unread_num_changed',
                           'piaomiaolu_do_event'])
         self.assertEqual(sent[-1], SWEPT)
         row, = await self.mails(player)
         self.assertIn('310001', row['reward_json'])
+        self.assertFalse(mail.normalize_stored_reward(row).get('exp'))
         after = self.state(player)
+        self.assertGreater(after['base']['exp'], before['exp'])
+        self.assertEqual(sent[0][1]['reward']['exp'], after['base']['exp'] - before['exp'])
         self.assertEqual(after['base'].get('gold', 0), before.get('gold', 0))
         self.assertEqual(list(after['piaomiaolu']['ins_finish_today']), [1])
 

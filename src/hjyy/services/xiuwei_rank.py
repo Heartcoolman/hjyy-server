@@ -43,8 +43,9 @@ Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
   NOT gongxun. Use the same refresh boundary as cycled_tasks.refresh_school_play.
   :227 indexes sub_rank_config[1..4].real_sub_param, then character_values,
   with 0 for the positive sign and 1 for the negative sign, shown as abs.
-  :180 requires arena.last_finish_time and season_score, neither produced
-  locally. Spending currency arena_score cannot substitute for season score.
+  :180 requires arena.last_finish_time and season_score. rank_data[10]
+  and list_data_helper._parse_data_level_score:182 use a scalar score.
+  SERVER_DRAFT_POLICY: earlier finishes break ties, then creation order.
 - dummy_stat_service.py DUMMY_MODE, start_dummy_stat:73 and rank_data[51]
   real_sub_tag/sub_name select school, timed mode and damage (1) or heal
   (2, 云梦 only). Keep only completed, server-measured personal bests in a
@@ -151,7 +152,7 @@ def _board(tw, name):
     if number == RANK_NO:
         return boards(tw)[name]
     construction = conf.get('real_tag', '').startswith('feats_')
-    if (not construction and number not in (6, 8, 9, 15, 22, 35, 51, CAREER_NO)
+    if (not construction and number not in (6, 8, 9, 10, 15, 22, 35, 51, CAREER_NO)
             or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
             or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
         raise Rejected('unavailable_board')
@@ -168,6 +169,8 @@ def _board(tw, name):
                 or name != f'feats_{school}_{offset + 1}'):
             raise TableError('rank_name_to_config', reason='construction_contract')
         return Board(name, school, limit, 'construction', params=(offset + 1,))
+    if number == 10 and name == 'arena':
+        return Board(name, None, limit, 'arena')
     if number == 15:
         if name != f'CHARACTER{offset + 1}':
             raise TableError('rank_name_to_config', reason='character_contract')
@@ -249,7 +252,7 @@ def _points(board, saved, tw, week):
 
 def committed(db, host, name, tw):
     """Read the selected score and public columns in one SQLite worker turn."""
-    if not name or not name.startswith(('feats_', 'CHARACTER', 'wood_pile_')):
+    if name != 'arena' and (not name or not name.startswith(('feats_', 'CHARACTER', 'wood_pile_'))):
         return store.committed(db, host, name)
     try:
         board = _board(tw, name)
@@ -268,16 +271,22 @@ def committed(db, host, name, tw):
         saved = _unpack(json.loads(document))
         base = saved.get('base', {})
         school = base.get('school', school)
+        item = dict(pid=pid, order=order, nickname=nickname, school=school,
+                    level=base.get('level', level), xiuwei=saved.get('attr', {}).get('XIUWEI'),
+                    forbid=saved.get('rank', {}).get('forbid_rank', 0))
         points = None
-        if board.school is None or school == board.school:
+        if board.metric == 'arena':
+            arena = saved.get('arena', {})
+            points = arena.get('season_score')
+            item['last_finish_time'] = arena.get('last_finish_time', 0)
+        elif board.school is None or school == board.school:
             if board.metric == 'wood_pile':
                 if pid in scores and positive(scores[pid][kind - 1]):
                     points = scores[pid][kind - 1]
             else:
                 points = _points(board, saved, tw, week)
-        rows.append(dict(pid=pid, order=order, nickname=nickname, school=school,
-                         level=base.get('level', level), xiuwei=saved.get('attr', {}).get('XIUWEI'),
-                         forbid=saved.get('rank', {}).get('forbid_rank', 0), **{board.metric: points}))
+        item[board.metric] = points
+        rows.append(item)
     return rows
 
 
@@ -289,6 +298,8 @@ def _project(tw, board, row, level_cap):
     score = level if metric == 'level' else row.get(metric)
     stage = None
     pid, nickname = row['pid'], row['nickname']
+    if metric == 'arena' and not positive(row.get('last_finish_time')):
+        score = None
     if metric == 'shengya' and type(score) is int:
         score = min(score, board.bucket[1])
     if metric.startswith('fair_lunjian'):
@@ -332,7 +343,10 @@ def _listing(tw, rows, board, level_cap):
                 key = str((value - 1) // board.bucket[0])
                 bucket[key] = bucket.get(key, 0) + 1
             listed.append(item)
-    listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
+    if board.metric == 'arena':
+        listed.sort(key=lambda r: (-r['points'], r['last_finish_time'], r['order']))
+    else:
+        listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
     return listed[:board.limit], bucket
 
 

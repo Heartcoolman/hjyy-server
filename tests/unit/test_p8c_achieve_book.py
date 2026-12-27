@@ -90,6 +90,7 @@ class SchemaAndRoutes(unittest.TestCase):
         self.assertEqual(state['fetch_book_reward_got'], {})
         self.assertEqual(state['achievement'], {
             'achievements': {}, 'finish_achievements': [], 'achieve_point': 0,
+            'season_to_score': {}, 'season_claims': {},
             'showing_achievements': [], 'tag_achievements': []})
         self.assertEqual(state['yayun_achieve']['new_achievements'], {})
         self.assertEqual(state['yayun_shop_data'], {})
@@ -625,19 +626,19 @@ class Yayun(Harness):
 
     async def test_jfx_buy_charges_diamond_grants_and_enforces_limits(self):
         state = self.make_state(50)
-        state['base']['free_diamond'] = 500
+        state['base'].setdefault('festival_coins', {})[2000] = 500
         state['yayun_achieve']['charm_score'] = 1066
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {1: 2})
         self.assertEqual(world.gaps.records, [])
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 300)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 300)
         self.assertEqual(self.count(props, 301820), 2)
         self.assertEqual(props.snapshot_root('yayun_shop_data', View.STORE),
                          {1: {'count': 2}})
         session.reply.assert_not_awaited()
 
         await self.call('yayun_bitch_buy_jinfangxiu', session, {51: 2})
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 110)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 110)
         self.assertEqual(self.count(props, 301820), 4)
         self.assertEqual(self.bind_of(props, 301820), {0, 1})
         self.assertEqual(props.snapshot_root('yayun_shop_data', View.STORE)[51],
@@ -648,10 +649,10 @@ class Yayun(Harness):
         self.assertEqual(world.gaps.records, [('p8c', 'yayun_bitch_buy_jinfangxiu',
                                                'jfx_limit_reached')])
         self.assertEqual(len(world.receipts), receipts)
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 110)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 110)
 
         state = self.make_state(50)
-        state['base']['free_diamond'] = 500
+        state['base'].setdefault('festival_coins', {})[2000] = 500
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {51: 1})
         self.assertEqual(world.gaps.records, [('p8c', 'yayun_bitch_buy_jinfangxiu',
@@ -661,7 +662,7 @@ class Yayun(Harness):
         self.assertEqual(self.count(props, 301820), 1)
 
         state = self.make_state(50)
-        state['base']['free_diamond'] = 50
+        state['base'].setdefault('festival_coins', {})[2000] = 50
         state['yayun_achieve']['charm_score'] = 1066
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {1: 1})

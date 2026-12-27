@@ -62,7 +62,7 @@ class Local(unittest.TestCase):
             self.assertEqual([v['score'] for v in panel['rank']], [[2*band], [2*band-1]])
         self.assertEqual(len(self.board(records, 'lunjian_school_10')['rank']), 8)
         self.assertFalse(self.board(records, 'lunjian_school_9')['rank'])
-        for invalid in ('lunjian5', 'lunjian_school_0', 'rank_gold', 'arena', 'exp\x00'):
+        for invalid in ('lunjian5', 'lunjian_school_0', 'rank_gold', 'exp\x00'):
             expected = 'unavailable_board' if rank.known_board(self.tw, invalid) else 'unknown_board'
             with self.assertRaisesRegex(rank.Rejected, expected):
                 self.board(records, invalid)

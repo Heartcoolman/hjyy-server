@@ -53,9 +53,11 @@ Repeat clears
   imp_tasks, which need to identify this feature's tasks without a table argument.
 
 Choices the archive does not settle (server-only draft):
-- No client consumer of piaomiaolu_config.times_day: no daily limit is applied.
+- SERVER_DRAFT_POLICY: times_day limits only draft repeat/sweep experience.
+  The archived items and currency keep their existing weekly limit.
 - The week starts Monday 05:00 (inference).
-- exp_id curves, extra_reward_list and buff_reward of the award rows are not paid.
+- exp_id is estimated only for repeats and sweeps on draft realms.
+  extra_reward_list and buff_reward of the award rows are not paid.
 - "All bosses" covers every chapter up to level_cap.HARD_CAP, independent of
   the character's current level. A sweep takes one of the weekly five
   under a key below 100, which no stage uses. 209758/209759 have no known trigger.
@@ -69,7 +71,7 @@ from hjyy.storage import emails
 from hjyy.sync.live import FieldError
 from hjyy.sync.piaomiaolu import ROOT
 from hjyy.sync.schema import View
-from . import level_cap, mail
+from . import day_play, draft_rewards, level_cap, mail
 from .chapter import CURRENT, DOING, FAILED, TASKS
 from .consumables import roll_reward
 from .dungeon import weekly_reset_ts
@@ -317,13 +319,31 @@ def roll(tw, reward_no, level):
     return payload
 
 
+def _repeat_exp(world, state, rules, reward_no, now):
+    config = getattr(getattr(world, 'app', None), 'config', None)
+    if not getattr(config, 'draft_kill_rewards', False):
+        return
+    row = world.tw.get('rewards', reward_no)
+    if row.get('source_no') != 21 or row.get('exp_id') != reward_no:
+        return
+    root = state[ROOT]
+    today = day_play.game_day(world.tw, now)
+    used = sum(day_play.game_day(world.tw, stamp) == today
+               for key, stamp in root['ins_finish_today'].items()
+               if stamp != root['ins_finish_before'].get(key))
+    if used < rules.rewarded_per_day:
+        draft_rewards.grant_routine(state, world.tw, config, row)
+
+
 def settle(world, state, number, tid, idx, reward, fragments, now):
     """Apply one finished run. A full bag raises before anything changes."""
     if reward:
         mail.apply_reward(world, state, reward)
+        if number not in BOSS_TASKS and idx in state[ROOT]['ins_finish_before']:
+            rules = load_rules(world.tw)
+            _repeat_exp(world, state, rules, rules.chapters[idx // 100].repeat_rewards[idx % 100], now)
     if 'day_play' in state:
-        from .day_play import credit
-        credit(state, world.tw, PLAY_INDEX, now)
+        day_play.credit(state, world.tw, PLAY_INDEX, now)
     root = state[ROOT]
     prune(root, now)
     if number in BOSS_TASKS:
@@ -503,9 +523,11 @@ async def _sao_dang(world, player, rules, now):
                 world.tw, session.char.id, title='縹緲錄掃蕩獎勵',
                 content='行囊已滿，本次掃蕩獎勵改由郵件發放。', reward=reward,
                 source='piaomiaolu', idempotency_key=operation))
+        # Pay capped draft EXP now, never smuggle it into a later pure-mode
+        # mail claim. The overflow letter contains only archived rewards.
+        _repeat_exp(world, state, rules, rules.sweep_reward, now)
         if 'day_play' in state:
-            from .day_play import credit
-            credit(state, world.tw, PLAY_INDEX, now)
+            day_play.credit(state, world.tw, PLAY_INDEX, now)
         root = state[ROOT]
         prune(root, now)
         key = next(n for n in range(1, rules.runs_per_week + 1) if n not in root['ins_finish_today'])
