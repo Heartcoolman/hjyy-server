@@ -222,6 +222,27 @@ SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-zA-Z0-9_]*(?:\.[a-z][a-zA-Z0-9_]*)*')
 
 
+class MissingTwData(FileNotFoundError):
+    """An absent runtime dependency, distinct from an invalid table or checksum."""
+
+
+def require_runtime_data(*, server=False):
+    """Check paths before opening a lab database. ExportRows still validates every file."""
+    for folder in (EXPORT, M2DE, *SUPPLEMENTS):
+        kind = '研究数据' if folder in (EXPORT, M2DE) else '补表'
+        for directory in (folder, folder / 'tables'):
+            if not directory.is_dir():
+                raise MissingTwData(f'缺少台服 {BUILD} {kind}目录 {directory}')
+        manifest = folder / 'exported_tables_manifest.json'
+        if not manifest.is_file():
+            raise MissingTwData(f'缺少台服 {BUILD} {kind}清单 {manifest}')
+    if server:
+        for name in ('rpc_catalog_full.json', 'tw_sync_events.json', 'tw_property_schema_full.json'):
+            path = EXPORT / name
+            if not path.is_file():
+                raise MissingTwData(f'缺少台服 {BUILD} 客户端协议文件 {path}')
+
+
 @dataclass(frozen=True, slots=True)
 class Entry:
     name: str

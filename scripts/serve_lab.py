@@ -22,6 +22,7 @@ from hjyy.gateway.handshake import local_pair
 from hjyy.gm import GmServer, GmService
 from hjyy.services.console import Console
 from hjyy.services.movement import MoveError
+from hjyy.services.tw_export import MissingTwData, require_runtime_data
 
 
 def seed(source, target):
@@ -144,6 +145,8 @@ def lab_config(lab, pair, *, travel=False, tour=False, catalog=False, catalog_co
     catalog = catalog or isolated
     if sum((pair, travel, tour, catalog)) > 1:
         raise ValueError('同时只能选择一个实验库')
+    # Fail before seeding a database or creating a fresh session directory.
+    require_runtime_data(server=True)
     template = Config.load(lab / 'emulator.toml', lab / 'server')
     if (template.host, template.port, template.server_id, template.spaceno) != ('127.0.0.1', 19001, 1001, 74):
         raise ValueError('实验服配置不匹配')
@@ -264,6 +267,9 @@ if __name__ == '__main__':
     parser.add_argument('--gm-port', type=int, help='仅在独立副本上开启本机 Web GM')
     add_trial_options(parser)
     options = parser.parse_args()
-    asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
-                     catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
-                     catalog_resume=options.catalog_resume, gm_port=options.gm_port, **trial_options(options)))
+    try:
+        asyncio.run(main(options.pair, travel=options.travel, tour=options.tour, catalog=options.catalog,
+                         catalog_copy=options.catalog_copy, catalog_fresh=options.catalog_fresh,
+                         catalog_resume=options.catalog_resume, gm_port=options.gm_port, **trial_options(options)))
+    except MissingTwData as exc:
+        raise SystemExit(str(exc)) from None

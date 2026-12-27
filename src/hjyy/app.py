@@ -1,6 +1,6 @@
 """Lifecycle and loopback-only TCP listener for a local Gate and Game instance."""
 import asyncio
-from collections import Counter
+from collections import Counter, deque
 from itertools import count
 import socket
 import time
@@ -32,7 +32,7 @@ class Server:
         self.counters = Counter()
         self.timers = {}
         self._stopping = asyncio.Event()
-        self._errors = []
+        self._errors = deque(maxlen=256)
         self.world = None
 
     def entity(self, name, raw_id):
@@ -50,7 +50,8 @@ class Server:
             self.rpc_catalog = None
             if self.config.exported_world:
                 from hjyy.diagnostics.rpc_catalog import RpcCatalog
-                from hjyy.services.tw_export import EXPORT
+                from hjyy.services.tw_export import EXPORT, require_runtime_data
+                require_runtime_data(server=True)
                 self.rpc_catalog = await asyncio.to_thread(RpcCatalog.load, EXPORT)
                 self.rpc_catalog.verify_names(names)
             self.avatar_members = Registry(names, catalog=self.rpc_catalog)
@@ -112,6 +113,7 @@ class Server:
             finally:
                 await session.cleanup()
         except Exception as err:
+            self.counters['unexpected_errors'] += 1
             self._errors.append(err)
             session.log('errors', event='unexpected', reason=type(err).__name__,
                         stack=[(f.name, f.lineno) for f in traceback.extract_tb(err.__traceback__)])
@@ -174,4 +176,4 @@ class Server:
             self.logs.write('server', event='stopped', counters=dict(self.counters))
             self.logs.close()
         if self._errors:
-            raise ExceptionGroup('Unexpected server exceptions', self._errors)
+            raise ExceptionGroup('Unexpected server exceptions', tuple(self._errors))

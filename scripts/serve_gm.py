@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT))
 
 from hjyy.gm import GmServer, GmService  # noqa: E402
+from hjyy.services.tw_export import MissingTwData  # noqa: E402
 
 
 async def run_offline(port: int, db_path: Path | None) -> None:
@@ -51,4 +52,7 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except MissingTwData as exc:
+        raise SystemExit(str(exc)) from None
