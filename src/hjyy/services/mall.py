@@ -38,14 +38,16 @@ SERVER_DRAFT_POLICY and gaps
   10_000_000 offset) and day_play.grant into the template’s bag. Equipment
   templates would use equipment.grant; no current mall row resolves to equips.
 - onsell_time / offsell_time / is_auto_sell / ladder_purchase_server_level are
-  client list filters outside the P6-A contract and are not enforced here.
+  client list filters. For appearance sales we also enforce both timestamps.
 """
 from copy import deepcopy
+from datetime import datetime
 
 from hjyy.sync import mall as mall_sync
 from hjyy.sync.gifts import MALL
 from hjyy.sync.live import FieldError
 from . import day_play, equipment
+from .outfits import ITEM_SUBTYPES, OutfitError, Outfits
 from .tables import TableError, positive
 
 # common/errcode.py
@@ -206,6 +208,28 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
     except (day_play.Unsupported, TableError) as exc:
         gaps.append(str(exc))
         return FORBIDDEN, {}
+    item = rows.get('stuff_items', {}).get(real, {})
+    if item.get('saddle'):
+        from .mounts import saddle_deadline
+        no = item['saddle']
+        owned = state.get('mounts_data', {}).get('has_saddles', {}).get(no, 0)
+        if (saddle_deadline(tw, item, now) is None or count != 1 or owned == -1 or owned > now):
+            gaps.append('invalid_or_owned_saddle')
+            return FORBIDDEN, {}
+    if table == 'mall_items_view' or (item.get('type') == 2 and item.get('subtype') in ITEM_SUBTYPES):
+        # TW mall_items_view.stuff_no can be bound. The calendar and entitlement
+        # use one Taipei timestamp. Never charge on a failed wardrobe preview.
+        for key, opening in (('onsell_time', True), ('offsell_time', False)):
+            if key in row and (now >= datetime(*row[key], tzinfo=mall_sync.TZ).timestamp()) != opening:
+                gaps.append('appearance_off_sale')
+                return FORBIDDEN, {}
+        try:
+            Outfits(tw).check_purchase(state, real, count, now)
+        except OutfitError as exc:
+            gaps.append('appearance_' + exc.reason)
+            # stuff_consts.E_ERROR_FASHION_HAS_UNLOCK / E_ERROR_SCHOOL_LIMIT.
+            return {'already_unlocked': 112077, 'ineligible': 105079,
+                    'invalid_level': LACK_LEVEL}.get(exc.reason, FORBIDDEN), {}
     try:
         if real in rows.get('equips', {}):
             equipment.initialize(state, tw)

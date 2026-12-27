@@ -40,7 +40,17 @@ async def handle_buy(session, name, args):
             return code
 
         def replies(code, state):
-            return [('rpc_mall', 'buy', code, dict(payload) if code == mall.OK else {})]
+            result = [('rpc_mall', 'buy', code, dict(payload) if code == mall.OK else {})]
+            if code and seen and seen[-1].startswith('appearance_'):
+                # imp_notice:15, text_msg[152216] substitutes one string.
+                tip = {
+                    'appearance_off_sale': '此商品不在販售期間。',
+                    'appearance_already_unlocked': '已擁有此外觀，無需重複購買。',
+                    'appearance_duplicate_view': '請先使用背包中的外觀道具，每次只能購買一件。',
+                    'appearance_unsupported_duration': '暫不支援此外觀的使用期限。',
+                }.get(seen[-1], '目前角色無法啟用此外觀，請確認體型、門派及商品。')
+                result.append(('rpc_notice_pop', 152216, [tip]))
+            return result
 
         await day_play.transact(session, player, name, lambda _: None, operate, replies)
         for reason in seen:

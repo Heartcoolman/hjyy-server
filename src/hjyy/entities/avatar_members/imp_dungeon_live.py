@@ -20,7 +20,7 @@ that empty state. Client evidence:
   table starts empty. TriggerEntityRange.trigger_function sends
   rpc_bigjianghu_enter_range(entity_id, range) without a callback.
 """
-from hjyy.services import dungeon_interactions
+from hjyy.services import b3_scene_interact, dungeon_interactions
 from .registry import Method
 from . import imp_p9_jianghu
 
@@ -57,15 +57,21 @@ async def map_positions(session, name, args):
         return
     data = {n: {} for n in keys}
     player = world.players.get(session.entity.guid)
-    if player and player.session is session and world.dungeons:
+    if player and player.session is session:
         async with player.lock:
-            inst = world.dungeons.instance_for_player(player)
+            inst = world.dungeons.instance_for_player(player) if world.dungeons else None
             if inst and inst.flow and not player.pending and player.actor.body.spaceno == scene:
                 for actor in dungeon_interactions.candidates(world, inst, player):
                     point = inst.flow.point_actors[scene, actor.placement]
                     for key in (point.key, actor.template):
                         if key in data:
                             data[key].setdefault(inst.space_id, []).append(list(actor.body.position))
+            elif not inst and not player.pending and scene in world.visits.instances:
+                space = world.visits.instances[scene]
+                for key, no, pos in b3_scene_interact.map_points(world, player, scene, data):
+                    for requested in (key, no):
+                        if requested in data:
+                            data[requested].setdefault(space, []).append(list(pos))
     await session.reply('rpc_interactcom_get_spaceid_pos_multi_back', 0, dict(data=data))
 
 

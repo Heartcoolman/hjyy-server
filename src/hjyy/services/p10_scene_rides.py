@@ -43,7 +43,8 @@ def _mount(world, player):
         return row, row.get('max_passenger', 1)
     saddle = inventory.get('dressed_mount_saddles', {}).get(number)
     expires = inventory.get('has_saddles', {}).get(saddle)
-    if (saddle and expires is not None and (expires <= 0 or expires > now)
+    if (saddle and row.get('if_couple_saddle') and saddle in row.get('saddle_id', ())
+            and expires is not None and (expires == -1 or expires > now)
             and world.tw.rows['saddle_items'].get(saddle, {}).get('if_couple_riding')):
         return row, 1
     return row, 0

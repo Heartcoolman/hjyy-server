@@ -72,6 +72,7 @@ COUNTER_FIELDS = {
 
 def fresh(level=19, **balances):
     state = character(level=level)
+    state['base']['body_type'] = TW.get('school_show', state['base']['school'])['bodytype'][0]
     state['base'].update(balances)
     mall_sync.initialize(state, NOW, tw=TW)
     return state

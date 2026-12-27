@@ -176,14 +176,38 @@ def _chair(world, player, key):
     if type(key) is int:
         table = world.tw.rows.get(f'spaces.s{player.actor.body.spaceno}.interactPointStuff', {})
         point = table.get(key, {})
-        if not point.get('no_need_create') or point.get('serial_id') != key:
+        if (not point.get('no_need_create') or not point.get('is_loaded', 1)
+                or point.get('serial_id') != key):
             return None, {}
         row = world.tw.rows['components'].get(f"{point.get('No')}_{point.get('state')}", {})
         return point.get('position'), row
     actor = _actor(world, player, key)
     if not actor:
-        return None, {}
+        from . import b3_scene_interact as props
+        actor = props._visible(player, key)
+        if not actor or not any(obj.actor is actor for obj in props.objects(
+                world, player, player.actor.body.spaceno)):
+            return None, {}
     return actor.body.position, _component(world, actor)
+
+
+async def change_pose(world, player, key, info, target):
+    # state_sit_down:700-710 sends the target state. Both static serials and
+    # entity IDs resolve through the same seat definition used at sit-down.
+    anchor, row = _chair(world, player, key)
+    if not anchor or not mobile(player) or not close_to(
+            player.actor.body.position, anchor, row.get('interact_distance', 0)):
+        _sit_fail()
+    no = row['stuff_id']
+    current = info.get('stat') or row['state_id']
+    if target == current:
+        return
+    rule = world.tw.rows['com_player_change'].get(f'{no}_{current}', {})
+    if (rule.get('change_state_id') != target
+            or f'{no}_{target}' not in world.tw.rows['com_player_state']):
+        raise Refused('chair_state_not_available')
+    receipts = await commit(world, [(player, dict(interactcom=dict(stat=target)))])
+    await finish(world, receipts, player)
 
 
 def _sit_fail(code=111111):
@@ -192,7 +216,10 @@ def _sit_fail(code=111111):
 
 async def _stand(world, player):
     if root(player, 'interactcom').get('chair_info'):
-        receipts = await commit(world, [(player, dict(interactcom=dict(chair_info={})))])
+        patch = {'chair_info': {}}
+        if 'stat' in root(player, 'interactcom'):
+            patch['stat'] = 0
+        receipts = await commit(world, [(player, dict(interactcom=patch))])
         await finish(world, receipts, player)
     await deliver(player, 'rpc_interactcom_stand_up_back', 0)
 
@@ -218,14 +245,16 @@ async def _sit(world, player, name, args):
     anchor, definition = _chair(world, player, key)
     pos = player.actor.body.position
     if (definition.get('use') != 2 or not close_to(provided, pos, .75)
-            or 'sitdrink' not in definition.get('use_play_action', ())
+            or not ('sitdrink' in definition.get('use_play_action', ())
+                    or definition.get('is_toy') and definition['id'] in world.tw.rows['com_player_change'])
             or not anchor or not close_to(pos, anchor, definition['interact_distance'])
             or not 0 <= slot < definition.get('max_sit_count', 1)):
         _sit_fail()
     wire = key
     value = '(' + ','.join(map(str, (*pos, slot))) + ')'
     for other in world.players.values():
-        if not active(world, other) or other.actor.body.spaceno != player.actor.body.spaceno:
+        if (not active(world, other) or other.actor.body.spaceno != player.actor.body.spaceno
+                or other.space_id != player.space_id):
             continue
         old = root(other, 'interactcom').get('chair_info', {}).get(wire)
         if old and old.endswith(f',{slot})'):
@@ -234,7 +263,10 @@ async def _sit(world, player, name, args):
             _sit_fail(209933)
     if not idle(player):
         _sit_fail()
-    receipts = await commit(world, [(player, {'interactcom': {'chair_info': {wire: value}}})])
+    patch = {'chair_info': {wire: value}}
+    if 'stat' in player.actor.properties.schema.children['interactcom'].children:
+        patch['stat'] = definition['state_id']
+    receipts = await commit(world, [(player, {'interactcom': patch})])
     cancel_action(world, player)
     await finish(world, receipts, player)
     await deliver(player, _SIT_BACK, 0)

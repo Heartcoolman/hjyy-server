@@ -1,12 +1,13 @@
-"""TW appearance eligibility, use and wear on detached character state."""
+"""TW appearance eligibility, use and wear on detached character state. server-only draft."""
 from collections.abc import Mapping, Set
+from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 
 from hjyy.sync.schema import View
 from . import p9_equip_deep
 from .tables import positive
-from .task_items import NORMAL_BAG
+from .task_items import NORMAL_BAG, item_entries
 
 # Hair, clothing and weapon appearances are linked by both item indices. The subtype
 # describes the source item, not an instance ID, a view number, or a suit ID.
@@ -328,12 +329,12 @@ class Outfits:
         receipt = await world.change_locked(player, uuid4().hex, remove)
         await world.app.db.delivered(receipt)
 
-    def unlock(self, state, key, now):
-        """StuffService.use_stuff(ID) selects one stack unit. Never trust a client No."""
-        bag = state[NORMAL_BAG]
-        _require(type(key) is str and key in bag and key != 'capacity', 'not_owned')
-        item = bag[key]
-        source = item['No']
+    def preflight(self, state, source, now):
+        """misc:3998, cloth_utility:2835 and equip_service:567,636,882.
+
+        The mall and inventory must resolve exactly the same item, entitlement
+        and public slot. Never equip or change an existing right during a quote.
+        """
         row = self._row('stuff_items', source, 'unknown_item')
         school, body = self._identity(state['base'])
         # common/misc.py:get_view_no_by_stuff_no:3998, in this precedence.
@@ -364,9 +365,43 @@ class Outfits:
                      and (style.get('is_independent') == 1 or timed_weapon),
                      'unsupported_duration')
             end = now + days * 86400
+        return no, end
+
+    def check_purchase(self, state, source, count, now):
+        from hjyy.sync.snapshot import outfit_fields
+        from . import dyeing
+
+        trial = dict(state, equip_views=deepcopy(state.get('equip_views', {})))
+        self.restore_live(trial, now)
+        no, end = self.preflight(trial, source, now)
+        # No supported extension or duplicate activation. Check outstanding
+        # stacks too, including another item that grants this same body variant.
+        _require(count == 1, 'duplicate_view')
+        sources = self.eligible_items(state['base'], no)
+        school, body = self._identity(state['base'])
+        for _, stack in item_entries(state[NORMAL_BAG]):
+            if stack.get('No') in sources:
+                other = self.tw.get('stuff_items', stack['No'])
+                _require(item_view(other, school, body) != no, 'duplicate_view')
+        equip = trial['equip_views']
+        equip['has_views'][no] = end
+        equip['dress_views'] = self.plan(trial['base'], equip['has_views'], self.slots(trial), [no])
+        dyeing.refresh(self.tw, trial)
+        self.validate_live(trial)
+        public = outfit_fields({'equip_views': equip})['equip_views']
+        slot = str(self.info(no).view_type)
+        _require(public['dress_views'].get(slot) == no and public[str(no)]['No'] == no,
+                 'invalid_projection')
+
+    def unlock(self, state, key, now):
+        """StuffService.use_stuff(ID) selects one stack unit, never a client No."""
+        bag = state[NORMAL_BAG]
+        _require(type(key) is str and key in bag and key != 'capacity', 'not_owned')
+        item = bag[key]
+        no, end = self.preflight(state, item['No'], now)
         if item['wrap_count'] == 1:
             del bag[key]
         else:
             item['wrap_count'] -= 1
-        owned[no] = end
+        state['equip_views']['has_views'][no] = end
         return no
