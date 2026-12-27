@@ -109,11 +109,11 @@ def visible(world, player, eid, *, selection=False):
             if selection and actor.entity.kind in ('Npc', 'BattleNpc'):
                 # TouchPickManager._filter_entity:422–437 checks template
                 # flags. A cinematic actor may still be visible to everyone.
-                if actor.instance_wide and world.tw.get('npcs', actor.template).get('forbid_to_click'):
+                if getattr(actor, 'instance_wide', False) and world.tw.get('npcs', actor.template).get('forbid_to_click'):
                     return
                 return actor
             if actor.entity.kind == 'Monster' and actor.body.died is None:
-                if actor.instance_wide and actor.body.point.template.get('is_able_choosed') == 0:
+                if getattr(actor, 'instance_wide', False) and actor.body.point.template.get('is_able_choosed') == 0:
                     return
                 return actor
             if actor.entity.kind == 'Avatar' and not world.players[guid].combat.dead:
@@ -203,6 +203,25 @@ def _visible_target(world, player, target_id, row):
     return _cast_error(world.tw, player, visible(world, player, target_id), row) is None
 
 
+def _target_variant(first, row):
+    # client/consts/skill_consts:186 and skill_use_helper:64–74,562–569.
+    # The client chooses the alternative *before* reporting the first cast.
+    return (first.get('skill_change_on_start') == (3, row['id'])
+            and row.get('main_skill') == first['id'] and row.get('use_same_cd') == 1)
+
+
+def _matches_living_target(player, actor, row):
+    # target.py:79–85,1025–1026,1140–1148. Friendly targeting does not
+    # include the caster unless TARGET_SELF is explicitly present.
+    if not actor or row.get('target_type') == 3:
+        return False
+    if row.get('target_type') == 4 and actor.entity.kind != 'Avatar':
+        return False
+    if actor is player.actor:
+        return 4 in (row.get('target_party') or ())
+    return valid_party(player, actor, row)
+
+
 @dataclass(slots=True)
 class Cast:
     row: object
@@ -215,6 +234,8 @@ class Cast:
     points: set = field(default_factory=set)
     yaw: float = 0.0
     zongpai_no: int = -1
+    field_cues: tuple = ()
+    next_field: int = 0
 
 
 async def finish(world, player, receipt=None):
@@ -408,6 +429,15 @@ class Combat:
         # end of a combo or on interrupt (SkillStatePre:24, SkillBase:214).
         if type(value) is not list or len(value) != 1 or not positive(value[0]):
             return 'unmatched_cooldown'
+        # SkillBase:84,227,236–237 can report the selected variant itself.
+        # Charge the owner slot exactly once, even if SkillEnd arrived first.
+        if (self.cast and value[0] == self.cast.row['id']
+                and self.cast.row.get('use_same_cd') == 1):
+            value = [self.cast.main]
+        elif (not self.pending_cd and self.last_ended
+              and self.last_ended[2:] == (value[0], self.last_tid)
+              and self.reported_cd == (self.last_ended[1], self.last_tid)):
+            return
         if not self.pending_cd and self.reported_cd == (value[0], self.last_tid):
             return  # The server already closed the same cast. Never extend the deadline.
         if value[0] != self.pending_cd:
@@ -549,6 +579,7 @@ class Combat:
         expired_charge = False
         ignore_gcd = False
         same_ids = ()
+        field_cues = ()
         if roll:
             jump = tw.get('jump_cost', f'{school}_roll_1')
             if jump['id'] != no or jump['mode'] != row['mode'] or buffs.has(effects, 'fb_roll'):
@@ -560,7 +591,9 @@ class Combat:
                 pairs = effect.row.get('skill_replace') or ()
                 replacements.update(zip(pairs[::2], pairs[1::2]))
             replaced = self._active_replacement(main, now)
-            if not panel or no not in (main, replacements.get(main), self.combo, replaced):
+            variant = _target_variant(first, row)
+            if not panel or (no not in (main, replacements.get(main), self.combo, replaced)
+                             and not (variant and target)):
                 return 'unavailable_skill'
             slot_name = panel.get('skill_slot', '')
             if landing and (slot_name != 'qianjinzhui' or first.get('mode') != 'drop'
@@ -572,6 +605,8 @@ class Combat:
             below_level = actor.body.level < max(panel['level'], first.get('learn_level', 0))
             if below_level and not skill_panel.prologue_cast(tw, actor, panel):
                 return 'locked_skill'
+            if row.get('target_type') == 3 and not target:
+                return 'cast_target_not_visible'
             if target:
                 if (row.get('target_type') or 0) == 3:
                     locked = visible_dead_ally(world, player, target)
@@ -584,6 +619,9 @@ class Combat:
                     error = _cast_error(tw, player, locked, row)
                     if error:
                         return error
+                    if variant and (not _matches_living_target(player, locked, row)
+                                    or _matches_living_target(player, locked, first)):
+                        return 'cast_target_party'
                     if (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
                             and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))):
                         from . import lunjian_battle, p11_spar, p11_treasure_guild_war as wars
@@ -593,6 +631,13 @@ class Combat:
                                 and not (wars.war_pair(world, player, victim)
                                          and await wars.opposed(world, player, victim))):
                             return 'cast_target_party'
+            if row.get('skill_class') == 4 and row.get('magic_ids'):
+                from .battle_fields import channel_cues
+                if not _matches_living_target(player, locked, row):
+                    return 'cast_target_party'
+                field_cues = channel_cues(tw, actor, row, now)
+                if not field_cues:
+                    return 'unsupported_skill'
             release_count = row.get('release_count') or first.get('release_count') or 1
             if type(release_count) is not int or release_count < 1:
                 release_count = 1
@@ -725,15 +770,17 @@ class Combat:
                 else:
                     self.charges[main] = (release_count - 1, now + charge_window)
             ids = _skill_ids(row.get('skill_change_on_start'), tw)
-            if ids:
+            if ids and row['skill_change_on_start'][0] != 3:
                 change_window = max(row.get('skill_change_cd') or 0,
                                     row.get('comb_duration') or 0, 8.0)
                 self.replaced_skills[main] = (ids[-1], now + change_window)
         # Allow the configured cue buffer after the skill's common/combination window.
         window = max(row.get('common_cd') or 0, row.get('comb_duration') or 0)
+        if field_cues:
+            window = max(window, row['skill_time'])
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
-                         yaw=facing(actor, locked, row), zongpai_no=branch)
+                         yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues)
         if roll and getattr(player, 'travel', None):
             player.travel.begin_roll(tw, player, time.monotonic())
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,

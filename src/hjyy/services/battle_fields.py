@@ -7,7 +7,7 @@ from hjyy.sync.schema import View
 from . import battle_effects
 from .battle_math import within
 from .battle_range import collision_radius, in_area
-from .combat import Cast, _visible_target, finish, visible, visible_dead_ally
+from .combat import Cast, _matches_living_target, _visible_target, finish, visible, visible_dead_ally
 from .tables import positive
 
 
@@ -171,6 +171,63 @@ def _build_timers(row):
     return ()
 
 
+def channel_cues(tw, actor, skill, now):
+    """Ordered creation windows for client/consts/skill_modules:32,52 COMBO_TICK."""
+    from . import dungeon_cues
+    # ComboTick:21–32,91–104, ComboBase:46–50,64–67,110–129. Clearing
+    # the cast cancels its timers. A client report never schedules future hits.
+    times = skill.get('magic_start_times')
+    duration = skill.get('skill_time')
+    if (not times or len(times) != len(skill['magic_ids']) or not _positive_number(duration)
+            or any(skill.get('magic_id_condition') or ())):
+        return ()
+    events = list(zip(times, skill['magic_ids']))
+    # SkillStatePre:190–193 / SkillStateCast:127–130 use the same sequence
+    # for animation cues (e.g. 913001 between the first two timed shots).
+    school = tw.get('school_show', actor.body.school)
+    model = school['model_id_2'][school['bodytype'].index(actor.body.body_type)]
+    clip = dungeon_cues.timeline(skill['id'], model)
+    if clip:
+        events.extend((at, int(key)) for at, kind, key in clip['events']
+                      if kind == dungeon_cues.MAGIC and key.isdecimal())
+    events.sort(key=lambda entry: entry[0])
+    if any(not 0 <= at < duration for at, _ in events):
+        return ()
+    ends = [at for at, _ in events[1:]] + [duration]
+    return tuple((now + at, now + end, number) for (at, number), end in zip(events, ends))
+
+
+def _check_channel(world, player, cast, row, data, now):
+    from . import p11_battlefield
+    context = p11_battlefield.cast_context(world, player, now)
+    effects = context.effects if context else player.combat.effects
+    if (player.combat.pending_cd != cast.main or context and not context.enabled
+            or battle_effects.has(effects, 'fb_skill')
+            or battle_effects.has(effects, 'control') or player.pending):
+        return 'inactive_magic_cast'
+    # SkillHelper:135,831–841 resets then increments _mf_seq per animation.
+    # MFCreateNetInfo:135–153 places create_N at [10] and the combo at [13].
+    index = cast.next_field
+    if index >= len(cast.field_cues) or data[10] != b'create_%d' % (index + 1):
+        return 'duplicate_magic_field'
+    start, end, expected = cast.field_cues[index]
+    if row['no'] != expected or row.get('school') != player.actor.body.school:
+        return 'unmatched_magic_field'
+    if not start <= now < end:
+        return 'mistimed_magic_field'
+    # ComboTick:81–89 checks the original target, never a replacement from
+    # an individual field report. visible also enforces the private copy.
+    if (not cast.target or data[8] != cast.target
+            or not _matches_living_target(player, visible(world, player, cast.target), cast.row)):
+        return 'invalid_magic_target'
+
+
+def _consume(cast, row):
+    cast.points.add(row['id'])
+    if cast.field_cues:
+        cast.next_field += 1
+
+
 def _register(world, player, row, data, now):
     combat = player.combat
     cast = combat.cast
@@ -180,6 +237,9 @@ def _register(world, player, row, data, now):
         return 'invalid_magic_level'
     if not positive(data[13]) or data[13] != cast.row['id']:
         return 'invalid_magic_combo'
+    if cast.field_cues:
+        if reason := _check_channel(world, player, cast, row, data, now):
+            return reason
     number = row['no']
     manager = getattr(world, 'p11_team', None)
     if ((row.get('fromer_skill_trigger') or row.get('trigger_mf_id'))
@@ -187,7 +247,7 @@ def _register(world, player, row, data, now):
         return manager.register_manual_field(player, row, data, now)
     if number in _REPLACEMENTS:
         return 'unavailable_magic_replacement'
-    if row['id'] in cast.points:
+    if row['id'] in cast.points and not cast.field_cues:
         return 'duplicate_magic_field'
     if data[8] and cast.target and cast.target != data[8]:
         return 'invalid_magic_target'
@@ -196,7 +256,7 @@ def _register(world, player, row, data, now):
                 or row.get('buffs') or row.get('damage_calc_type')):
             return 'unmatched_magic_field'
         # E.g. 324 heals only at hit point 32401. Never schedule a second heal.
-        cast.points.add(row['id'])
+        _consume(cast, row)
         return
     school = row.get('school')
     professional = type(school) is int and 1 <= school <= 10
@@ -206,11 +266,11 @@ def _register(world, player, row, data, now):
         return 'unmatched_magic_field'
     if not _is_active(row) and not _has_buffs(row):
         # Visual or empty-trigger fields are legal dedup markers only.
-        cast.points.add(row['id'])
+        _consume(cast, row)
         return
     timers = _build_timers(row)
     if not timers:
-        cast.points.add(row['id'])
+        _consume(cast, row)
         return
     center = _initial_center(world, player, row, cast, data)
     if isinstance(center, str):
@@ -218,7 +278,7 @@ def _register(world, player, row, data, now):
     target_id = b''
     if row.get('center') == 2 or row.get('movement') in _FOLLOW_TARGET:
         target_id = data[8] or cast.target or b''
-    cast.points.add(row['id'])
+    _consume(cast, row)
     combat.fields.append(Field(cast, row, center, now, timers,
                                target_id=target_id, yaw=player.actor.body.yaw))
     if hasattr(manager, 'remember_field'):
@@ -227,6 +287,10 @@ def _register(world, player, row, data, now):
 
 def _inside(world, field, actor):
     row = field.row
+    # A single-target channel must not hit or heal nearby bystanders.
+    if (field.cast and field.cast.field_cues and row.get('attack_range') == 1
+            and actor.entity.wire_id != field.target_id):
+        return False
     width, length = row.get('width'), row.get('length')
     if _positive_number(width) and _positive_number(length):
         point = dict(area_type=3, width=width, length=length,
