@@ -320,6 +320,25 @@ class Solo(Case):
         self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 1)
         self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
 
+    async def test_solo_lost_after_admission_returns_one_entry_only(self):
+        player = await self.solo()
+        markers = "SELECT kind FROM p11_pve_shared WHERE kind GLOB 'solo:*'"
+        self.assertEqual(len(await self.rows(markers)), 1)
+        player, = await self.reopen([player])
+        self.assertEqual(self.read(player, sync.SOLO)['join_week_cnt'], 0)
+        self.assertFalse(await self.rows(markers))
+        await self.manager.on_relogin(player)
+        await self.call(player, 'rpc_trial_single_enter_space', 1)
+        player.pending = False
+        run = self.manager.instance_for_player(player)
+        self.world.now = run.deadline
+        await self.manager.tick()
+        self.assertEqual(run.phase, dmj.FAIL)
+        self.assertFalse(await self.rows(markers))
+        player, = await self.reopen([player])
+        self.assertEqual(self.read(player, sync.SOLO)['join_week_cnt'], 1)
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
+
     async def test_refund_marker_and_counter_survive_interrupted_refund_together(self):
         p = await self.character(109)
         await self.call(p, 'trial_single_decide_duanwei')

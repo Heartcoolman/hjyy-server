@@ -30,12 +30,12 @@ class Sweep(combat.Arena):
         self.now = time.time()
         self.world.piaomiaolu.clock = lambda: self.now
 
-    async def player(self, name='掃', *, level=61, beaten=True):
+    async def player(self, name='掃', *, level=100, beaten=True):
         player = await self.login(name, level=level)
         player.session.reply.side_effect = player.session.entity.rpc      # must be encodable
         if beaten:
             await self.edit(player, lambda state: state['piaomiaolu'].update(
-                boss_idx=2, max_ins_avail=200))
+                boss_idx=5, max_ins_avail=405))
         return player
 
     async def sweep(self, player):

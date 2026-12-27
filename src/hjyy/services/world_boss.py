@@ -1,4 +1,4 @@
-"""世界首领 for TW 63.1.1.79. Server-only draft: rewards and the auction pool are invented.
+"""世界首领 for TW 63.1.1.79. server-only draft.
 
 Client evidence:
 - imp_world_boss.worldboss_change_state(data): the service keeps data['delta_time'] as
@@ -15,7 +15,12 @@ Client evidence:
   starting 'world_boss_'.
 
 Tables: world_boss (row key is the scene; begin_time, tip_time, during_time, boss_pos),
-spaces.s{scene}.reservation (boss monster), monsters.HP_MAX,
+spaces.s5.reservation[1] -> monsters[81052] -> proto_monsters[23104].
+formula_monster target 833 uses monster_attrs[level], prototype, template and
+MO_X4_HP_MAX. world_boss[5].rate_mode=3 has no resolved coefficient table.
+monsters.skill_list + skill_cd_list and ai_SM=2022_shijie_boss_fsm name the
+skills, not their scripted rotation. _mob uses _attack (311544, hit 31154401).
+
 play_index[7].gameplay_reward, world_boss_auction / _auction_misc,
 worldboss_xbb_config[1].
 
@@ -32,9 +37,10 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.live import FieldError
 from hjyy.sync.p7_pve import ROOT
 from hjyy.sync.schema import View
-from . import mail, trade
+from . import battle_math, mail, trade
 from .day_play import TZ
 from .movement import movement_delivery
+from .tables import TableError
 from .piaomiaolu import announce_mail, post_mail
 
 LOG = logging.getLogger(__name__)
@@ -52,15 +58,15 @@ PLAY_INDEX = 7
 XBB_GIFT = 500135  # 玩具大礼包, one of worldboss_xbb_config.stuff_id
 
 SERVER_DRAFT_POLICY = {
-    'boss_health': 'monsters HP_MAX without the client level adjustment',
-    'spawn': 'nothing spawns the monster; whoever does must call record_hit',
+    'boss_health': 'Use the uncorrected 64-bit formula until the server rate_mode table is known.',
+    'spawn': 'PublicBosses supplies actual HP loss and persists the shared encounter and lots.',
     'kill_reward': 'one of each play_index[7].gameplay_reward item per damage dealer, once a day',
     'auction': 'a kill opens total_item lots of one piece at the table starting price, '
                'for end_time seconds, to the damage dealers',
     'auction_bid': 'the first buyer at the shown price wins; no outbidding or dividends',
     'xbb': 'one 玩具大礼包 per character per day',
     'ranking': 'no team ranking; ranks are pushed only when the client asks',
-    'storage': 'the event is in memory; rewards and purchases are persisted',
+    'storage': 'The standalone manager is in memory. PublicBosses snapshots it in SQLite.',
 }
 
 
@@ -96,6 +102,17 @@ def _guild(player):
     return (guild['gid'], guild['name']) if guild.get('gid') else None
 
 
+def base_health(tw, number):
+    """Same unadjusted formula as timed _mob, without the ordinary 32-bit cap."""
+    row = tw.get('monsters', number)
+    inputs = dict(sys_d_name='monsters', monster_id=number, monster_level=row['level'],
+                  MO_X4_HP_MAX=1)
+    maximum = int(battle_math.evaluate(tw, 'monster', ('HP_MAX',), inputs)['HP_MAX'])
+    if not 0 < maximum < 2**63:
+        raise TableError('monsters', number, 'HP_MAX', 'invalid_health')
+    return maximum
+
+
 class WorldBoss:
     def __init__(self, tw, clock=time.time):
         self.tw, self.clock = tw, clock
@@ -117,11 +134,17 @@ class WorldBoss:
             self.day = local.date()
             self.begin_ts = int(local.replace(hour=hour, minute=minute, second=0,
                                               microsecond=0).timestamp())
-            self.hp = self.hp_max = int(self.tw.get('monsters', self.boss_no)['HP_MAX'])
+            self.hp = self.hp_max = base_health(self.tw, self.boss_no)
             self.boss_id = new_id()
             self.killed_at = None
             self.dealers, self.lots, self.notified = {}, {}, set()
             self.auction_ends = 0
+        elif self.killed_at is None and 0 < self.hp < self.hp_max:
+            # Legacy PublicBosses snapshots stored HP and credited losses but
+            # no maximum. Rebase an unfinished legacy fight exactly once.
+            old = int(self.tw.get('monsters', self.boss_no)['HP_MAX'])
+            if self.hp <= old and self.hp + sum(d.damage for d in self.dealers.values()) == old:
+                self.hp += self.hp_max - old
         return now
 
     @property
@@ -222,7 +245,7 @@ class WorldBoss:
             own_guild = guilds[own.guild[0]][1]
         return (own.damage if own else 0, personal, [],
                 [{'ud': {'nickname': name}, 'score': score} for name, score in ranked],
-                own_guild, self.hp_max - self.hp, 0)
+                own_guild, sum(d.damage for d in self.dealers.values()), 0)
 
     async def _sync_root(self, world, player, state):
         """Publish the fields the client reads from its own world_boss property."""

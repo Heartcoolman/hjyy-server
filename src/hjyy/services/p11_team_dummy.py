@@ -254,6 +254,9 @@ class Dummies:
                     stat = dict(training(), pv_type=pv, time_limit=seconds,
                                 ts_start=now, ts_end=now + seconds if seconds else 1)
                     await self.manager.commit(player, lambda data: data.update(dummy_stat_data=deepcopy(stat)))
+                    # refresh_rank has no attempt id. Retire the previous
+                    # result as soon as the new start is committed.
+                    self.last.pop(pid, None)
                     room.stat, room.dirty = stat, False
                     return self.manager.send(pid, name, 0, seconds)
             elif name == 'rpc_dummy_stat_stop_manual' and room.stat is not None:

@@ -117,6 +117,26 @@ def monster_level(scene, info, level):
     return info['level']
 
 
+def _script(tw, scene):
+    """Copy only the two inconsistent TW rows. Never change the reviewed data.
+
+    Server-only draft inferences, verified against both bin_table and spaces pyc:
+    7116 #3 references absent monsters[9092]. Its own reinforcement branch
+    (202 -> 102 -> 204 -> 104) uses 8092 at both successor points 5 and 7.
+    7115 #2 releases exactly (2, 3) and #3 watches those two, yet asks for
+    three deaths. Require every released target, never synthesize a kill.
+    """
+    events = dict(tw.rows[f'spaces.s{scene}.event'])
+    rows = dict(tw.rows[f'spaces.s{scene}.monster'])
+    if (scene == 7116 and rows[3]['monster_no'] == 9092 and 9092 not in tw.rows['monsters']
+            and rows[5]['monster_no'] == rows[7]['monster_no'] == 8092):
+        rows[3] = dict(rows[3], monster_no=rows[5]['monster_no'])
+    if (scene == 7115 and events[3]['number_killed'] == 3
+            and events[3]['monsters_id_detected'] == events[2]['monster_id_released'] == (2, 3)):
+        events[3] = dict(events[3], number_killed=len(events[3]['monsters_id_detected']))
+    return events, rows
+
+
 class Instances:
     """world.piaomiaolu. Runs are keyed by (character, task)."""
 
@@ -141,12 +161,8 @@ class Instances:
         if player.actor.body.spaceno != scene or not props.has_root(ROOT):
             return None
         root = props.snapshot_root(ROOT, View.OWNER)
-        stage = root['task_ins'] - rules_of.BOSS * 100
-        if root['task_boss_id']:
-            number = rules_of.BOSS_TASK
-        elif root['task_ins_id'] and 0 <= stage < len(rules_of.STAGE_TASKS):
-            number = rules_of.STAGE_TASKS[stage]
-        else:
+        number = rules_of.active_task(root)
+        if number is None:
             return None
         tw = self.world.tw
         task = tw.get('tasks', number)
@@ -191,7 +207,8 @@ class Instances:
 
     def notify_monster_dead(self, run, actor):
         """Count a kill only for the run that owns this very actor."""
-        if run.monsters.get(actor.guid) is actor and actor.body.died is not None:
+        if (run.monsters.get(actor.guid) is actor and actor.body.died is not None
+                and actor.body.attrs['HP'] == 0 and not run.finished):
             run.killed.add(actor.placement)
 
     def on_player_offline(self, player):
@@ -217,18 +234,16 @@ class Instances:
         if not props.has_root(ROOT):
             return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
         root = props.snapshot_root(ROOT, View.OWNER)
-        if number == rules_of.BOSS_TASK:
-            tid, idx = root['task_boss_id'], 0
-        else:
-            tid = root['task_ins_id']
-            idx = rules_of.BOSS * 100 + rules_of.STAGE_TASKS.index(number)
-            if root['task_ins'] != idx:
-                tid = ''
+        if rules_of.active_task(root) != number:
+            return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
+        tid, idx = root['task_boss_id'] or root['task_ins_id'], root['task_ins']
         entry = props.snapshot_root('tasks_data', View.OWNER).get(tid) if tid else None
         if not entry or entry['No'] != number or entry['state'] != rules_of.DOING:
             return ERR_ENTER_SPACE_OF_INVALID_SPACENO, '', 0
         level = props.snapshot_root('base', View.OWNER)['level']
-        if level < rules_of.load_rules(self.world.tw).open_level:
+        rules = rules_of.load_rules(self.world.tw)
+        chapter = idx // 100 if idx else root['boss_idx']
+        if level < max(rules.open_level, rules.boss_levels[chapter]):
             return ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT, '', 0
         return 0, tid, idx
 
@@ -236,8 +251,7 @@ class Instances:
         tw = self.world.tw
         info = tw.get('scene_info', scene)
         level = monster_level(scene, info, player.actor.body.level)
-        events = dict(tw.rows[f'spaces.s{scene}.event'])
-        rows = tw.rows[f'spaces.s{scene}.monster']
+        events, rows = _script(tw, scene)
         points = {serial: dungeon_point(tw, scene, serial, row['monster_no'], level)
                   for serial, row in rows.items()}
         for serial, row in events.items():
@@ -258,7 +272,7 @@ class Instances:
             await session.reply('rpc_enter_space_back', int(spaceno), int(code), {})
 
     async def enter_space(self, session, spaceno, *, expected_tid=None):
-        """apply_enter_space for the four scenes. Also resumes after a disconnect."""
+        """apply_enter_space for the selected task scene. Also resumes after a disconnect."""
         world = self.world
         player = world.players.get(session.entity.guid)
         if (player is None or player.session is not session or session.state != 'IN_GAME'
@@ -288,6 +302,8 @@ class Instances:
             code, tid, idx = self._entry_code(player, number)
             if expected_tid is not None and tid != expected_tid:
                 return
+            if not rules_of.scene_ready(world.tw, spaceno):
+                code = ERR_ENTER_SPACE_OF_INVALID_SPACENO
             if code:
                 await self._refuse(session, spaceno, code)
                 return
@@ -349,7 +365,7 @@ class Instances:
                 return b'fail'
             await rules_of.commit(self.world, player, f'piaomiaolu:fail:{run.tid}', mutate)
         self.runs.pop((run.char_id, run.number), None)
-        if live and run.number == rules_of.BOSS_TASK:
+        if live and run.number in rules_of.BOSS_TASKS:
             # chip is still 6, which the client reports as a loss.
             await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
 
@@ -465,7 +481,7 @@ class Instances:
         if fragments:
             await rules_of.send_event(player.session, rules_of.E_REWARD,
                                       data={'num': fragments, 'task_ins': run.idx})
-        if run.number == rules_of.BOSS_TASK:
+        if run.number in rules_of.BOSS_TASKS:
             await rules_of.send_event(player.session, rules_of.E_BOSS_RESULT)
         else:
             await rules_of.send_event(player.session, rules_of.E_INS_RESULT,

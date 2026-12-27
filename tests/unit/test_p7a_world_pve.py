@@ -222,17 +222,20 @@ class Schedule(WorldBossCase):
         self.assertEqual(manager.dealers, {})
         await self.edit(first, lambda state: state.update(guild={'gid': b'g1', 'name': '甲幫'}))
         self.now = at(2, 19, 36)
-        self.assertFalse(manager.record_hit(first, 3000))
-        self.assertTrue(manager.record_hit(second, 9999))       # only 2000 health was left
+        total_hp = manager.hp_max
+        self.assertEqual(total_hp, 3_282_000_000)
+        first_hit = total_hp * 3 // 5
+        self.assertFalse(manager.record_hit(first, first_hit))
+        self.assertTrue(manager.record_hit(second, total_hp))
         self.assertFalse(manager.record_hit(second, 1))
         self.assertEqual(manager.state(), 4)
 
         score, personal, team, guilds, guild_score, total, dead = manager.ranks(
             self.world, first.session.char.id)
-        self.assertEqual((score, team, guild_score, total, dead), (3000, [], 3000, 5000, 0))
-        self.assertEqual([row['score'] for row in personal], [3000, 2000])
+        self.assertEqual((score, team, guild_score, total, dead), (first_hit, [], first_hit, total_hp, 0))
+        self.assertEqual([row['score'] for row in personal], [first_hit, total_hp - first_hit])
         self.assertEqual(personal[0]['pid'], [first.session.char.id])
-        self.assertEqual(guilds, [{'ud': {'nickname': '甲幫'}, 'score': 3000}])
+        self.assertEqual(guilds, [{'ud': {'nickname': '甲幫'}, 'score': first_hit}])
 
         self.assertEqual(await manager.settle_kill(self.world), 2)
         self.assertEqual(await manager.settle_kill(self.world), 2)
@@ -245,7 +248,7 @@ class Schedule(WorldBossCase):
 
 class Auction(WorldBossCase):
     async def test_a_dealer_buys_a_lot_once_and_gets_it_by_mail(self):
-        dealer, = await self.fighters(5000)
+        dealer, = await self.fighters(world_boss.base_health(TW, 81052))
         outsider = await self.character(number=2)
         manager = self.world.world_boss
         misc = TW.get('world_boss_auction_misc', 1)
