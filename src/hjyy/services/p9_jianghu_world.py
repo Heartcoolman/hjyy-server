@@ -29,6 +29,7 @@ duplicate reward. Use game days for simple reward_group_limit.limit only.
 """
 from datetime import datetime
 import math
+from dataclasses import dataclass
 import re
 import time
 
@@ -38,8 +39,9 @@ from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.p9_jianghu import JOURNAL, WORLD
 from hjyy.sync.schema import View
 from . import day_play, mail, p8_achieve_book, story_engine
-from .p9_jianghu import Observed, Rejected, require
+from .p9_jianghu import Observed, Rejected, TriggerFailure, require
 from .movement import movement_delivery
+from .chapter_rules import NPC_RADIUS
 from .tables import positive, position
 from .task_items import NORMAL_BAG, item_entries
 from .visibility import Actor, Stationary
@@ -258,7 +260,7 @@ def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
     from . import p9_jianghu_guide as guide
     row = tw.get(EFFECTS, number)
     if set(row) - _FUNCTIONS:
-        raise Rejected(f'unsupported_world_function_{number}')
+        raise Rejected(f'unsupported_world_function_{number}', outcome=TriggerFailure.UNSUPPORTED)
     npc = row.get('npc_no')
     if npc and npc != source_npc:
         wire = next((w for w, n in seen.nearby(row.get('range_max', tw.get(BASIC, 1)['range_max'])).items()
@@ -346,15 +348,31 @@ def _process(plan, tw, seen, number, wire, npc, rng, visited):
     visited = visited | {number}
     row = tw.get(PROCESSES, number)
     data = plan.data
+    states = row.get('state', ())
+    # Evaluate date metadata independently of condition order. R6 trigger
+    # 394 needs both a buff and status 375's already closed 2022 window.
+    for state in states:
+        window = tw.get(STATUS, state).get('date')
+        if window and seen.now >= datetime(*window[1], tzinfo=day_play.TZ).timestamp():
+            plan.outcome = TriggerFailure.EXPIRED
+            return False
     if (seen.now < data.get(JOURNAL, {}).get('process_until', {}).get(number, 0)
-            or not all(_eligible(data, tw, seen, state, npc) for state in row.get('state', ()))):
+            or not all(_eligible(data, tw, seen, state, npc) for state in states)):
+        if plan.outcome != TriggerFailure.EXPIRED:
+            plan.outcome = TriggerFailure.CONDITION
         return False
     passed = rng.random() < row.get('probability', 1.0)
     effects = row.get('function' if passed else 'fail_function', ())
     applied = False
     for effect in effects:
-        if _effect(plan, tw, seen, effect, wire, npc, rng):
-            applied = True
+        try:
+            if _effect(plan, tw, seen, effect, wire, npc, rng):
+                applied = True
+        except Rejected as exc:
+            if exc.outcome is None:
+                exc.outcome = (TriggerFailure.UNSUPPORTED if exc.reason.startswith('unverified_')
+                               else TriggerFailure.CONDITION)
+            raise
     if passed and row.get('next_process'):
         children = row['next_process']
         if weights := row.get('next_process_weight'):
@@ -364,7 +382,10 @@ def _process(plan, tw, seen, number, wire, npc, rng, visited):
                 applied = True
                 break
     if not applied and (effects or passed):
-        raise Rejected('unavailable_world_effect')
+        raise Rejected('unavailable_world_effect', outcome=TriggerFailure.NO_EFFECT)
+    # A failed probability roll still consumes its table-defined cooldown.
+    if not applied:
+        plan.outcome = TriggerFailure.NO_EFFECT
     if row.get('trigger_cd'):
         data.setdefault(JOURNAL, {}).setdefault('process_until', {})[number] = float(seen.now + row['trigger_cd'])
     return True
@@ -397,11 +418,13 @@ def trigger(plan, tw, seen, kind, match, rng):
         elif arg not in row[kind]:
             continue
         no = row['id']
+        if plan.outcome == TriggerFailure.NO_MATCH:
+            plan.outcome = TriggerFailure.CONDITION if groups.get(no) else TriggerFailure.NO_EFFECT
         until = plan.data.get(JOURNAL, {}).get('trigger_until', {})
         if seen.now < until.get(no, 0):
             from .p12_growth_trade_gaps import cooling_group
             if cooling_group(tw, kind, match, until, seen.now):
-                raise Rejected('world_cooldown')
+                raise Rejected('world_cooldown', outcome=TriggerFailure.CONDITION)
             continue
         for number in groups.get(no, ()):
             if _process(plan, tw, seen, number, wire, npc, rng, set()):
@@ -454,7 +477,7 @@ def request(plan, tw, seen, name, args, rng):
         # supplied in an unrelated dialogue or another scene.
         npc = tw.get('spaces.s7.npc', 300339)['npc_no']
         if seen.scene != 7 or not _inside(tw, seen, 1):
-            raise Rejected('invalid_expression_region')
+            raise Rejected('invalid_expression_region', outcome=TriggerFailure.RANGE)
         nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
         wire = next((w for w, no in nearby.items() if no == npc), None)
         if not wire:
@@ -501,7 +524,7 @@ def request(plan, tw, seen, name, args, rng):
         # Their only effect is closing the matching server-observed edge.
         if (kind != 'scene_range_out'
                 or area not in tw.rows[CLIENT][kind].get(str(scene), ())):
-            raise Rejected('no_eligible_world_process')
+            raise Rejected('no_eligible_world_process', outcome=plan.outcome)
     if kind == 'scene_in':
         journal = plan.data.setdefault(JOURNAL, {})
         journal['scene'] = seen.scene
@@ -516,12 +539,137 @@ def request(plan, tw, seen, name, args, rng):
         else:
             regions.pop(area)
 
+def route_points(row):
+    """spaces.s*.patrol has numbered point1..N, sometimes also point_num."""
+    keys = sorted(int(k[5:]) for k in row if k.startswith('point') and k[5:].isdigit())
+    if keys != list(range(1, len(keys) + 1)):
+        return ()
+    points = tuple(row[f'point{k}'] for k in keys)
+    return points if len(points) >= 2 and all(map(position, points)) else ()
+
+
+@dataclass
+class Patrol:
+    """DetourPatrolController.tick:81–122 reverses mode 0, wraps mode 1.
+
+    SERVER_DRAFT_POLICY: interpolate authored segments at npcs.patrol_velocity
+    with stop_time at each waypoint. No navmesh shortcuts or client positions.
+    """
+    actor: Actor
+    points: tuple
+    speed: float
+    stop: float
+    mode: int
+    stamp: float
+    index: int = 0
+    direction: int = 1
+    waiting: float = 0.
+    paused: bool = False
+
+    def advance(self, now, paused):
+        elapsed = max(0., now - self.stamp)
+        self.stamp = now
+        was_paused, self.paused = self.paused, paused
+        if paused or was_paused:
+            return
+        # Bound catch-up work after an unobserved map has been idle.
+        for _ in range(2 * len(self.points)):
+            if elapsed <= self.waiting:
+                self.waiting -= elapsed
+                return
+            elapsed -= self.waiting
+            self.waiting = 0.
+            start, end = self.actor.body.position, self.points[self.index]
+            length = math.dist(start, end)
+            if length:
+                fraction = min(1., self.speed * elapsed / length)
+                xyz = tuple(x + (y - x) * fraction for x, y in zip(start, end))
+                self.actor.body = Stationary(xyz, math.atan2(end[0] - start[0], end[2] - start[2]))
+                if fraction < 1.:
+                    return
+                elapsed -= length / self.speed
+            self.waiting = self.stop
+            self.index += self.direction
+            if not 0 <= self.index < len(self.points):
+                if self.mode == 0:
+                    self.direction *= -1
+                    self.index += 2 * self.direction
+                else:
+                    self.index = 0
+
+
+def _patrols(world, scene, now):
+    # Only a loaded, unconditional same-scene placement can start a route.
+    routes = world.tw.rows.get(f'spaces.s{scene}.patrol')
+    if not routes:
+        return {}
+    if getattr(world, '_patrol_tw', None) is not world.tw:
+        world._patrol_tw, world._patrols = world.tw, {}
+    if scene not in world._patrols:
+        actors = {a.placement: a for a in world.entrance_npcs.get(scene, {}).values()}
+        current = world._patrols[scene] = {}
+        for serial, point in world.tw.rows.get(f'spaces.s{scene}.npc', {}).items():
+            if (point.get('is_loaded') != 1 or not position(point.get('position'))
+                    or any(k in point for k in ('task_no', 'task_conditions', 'show_condition',
+                                                 'hide_condition', 'load_time', 'destroy_time'))):
+                continue
+            no = point['npc_no']
+            npc = world.tw.rows['npcs'].get(no, {})
+            route = routes.get(npc.get('route_id'))
+            if (not route or route.get('route_id') != npc.get('route_id')
+                    or npc.get('patrol_type') != 1 or npc.get('loop_mode') not in (0, 1)
+                    or not npc.get('patrol_velocity', 0) > 0):
+                continue
+            points = route_points(route)
+            if not points:
+                continue
+            actor = actors.get(serial)
+            if actor is None:
+                battle = npc.get('is_battle_type') == 1
+                entity = world.app.entity('BattleNpc' if battle else 'Npc', new_id())
+                data = dict(No=no, serial_id=serial)
+                if not battle:
+                    data['base'] = dict(GraphParameters={})
+                actor = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                              Stationary(point['position'], point['orientation']), serial, no)
+            if actor.template == no:
+                current[actor.guid] = Patrol(actor, points, npc['patrol_velocity'],
+                                             npc.get('stop_time', 0), npc['loop_mode'], now)
+    return world._patrols[scene]
+
+
+def patrol_candidates(world, scene):
+    now = time.monotonic()
+    patrols = _patrols(world, scene, now)
+    if not patrols:
+        return {}
+    paused = set()
+    for player in world.players.values():
+        if player.actor.body.spaceno != scene or player.pending:
+            continue
+        state = player.b3_story
+        wire = state.get('local', {}).get('paused')
+        if wire and state.get('epoch') == (player.view.epoch, scene, player.space_id):
+            if any(guid in player.view.members and path.actor.entity.wire_id == wire
+                   and math.dist(player.actor.body.position, path.actor.body.position) <= NPC_RADIUS
+                   for guid, path in patrols.items()):
+                paused.add(wire)
+            else:
+                state['local'].pop('paused', None)
+    for movement in patrols.values():
+        movement.advance(now, movement.actor.entity.wire_id in paused)
+    return {k: v.actor for k, v in patrols.items()}
+
+
 def candidates(world, viewer, scene_id):
     """Project authored local spawns onto this viewer only, including after reconnect."""
     props = viewer.actor.properties
     view = getattr(viewer, 'view', None)
-    if not view or not props.has_root(JOURNAL) or viewer.actor.body.spaceno != scene_id:
+    if not view or viewer.actor.body.spaceno != scene_id:
         return {}
+    shared = patrol_candidates(world, scene_id)
+    if not props.has_root(JOURNAL):
+        return shared
     now = time.time()
     slots = props.snapshot_root(JOURNAL, View.STORE).get('local_npcs', {})
     cache, actors = getattr(view, 'jianghu_actors', {}), {}
@@ -542,7 +690,7 @@ def candidates(world, viewer, scene_id):
             actor = Actor(entity, state, pose, None, npc)
         actors[key] = actor
     view.jianghu_actors = actors
-    return {actor.guid: actor for actor in actors.values()}
+    return shared | {actor.guid: actor for actor in actors.values()}
 
 def local_range(tw, scene, xyz, radius):
     """world_common_aoi_manager:141/224. A local wire ID has no shared identity.

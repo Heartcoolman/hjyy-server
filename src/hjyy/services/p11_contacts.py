@@ -43,14 +43,7 @@ FOLLOW_EVENTS = {'rpc_special_follow_' + k: v for k, v in (
 PINS = {'rpc_friend_set_top_id': 39, 'rpc_friend_remove_top_id': 40}
 VOICE = 'rpc_chat_voice_switch'
 QUIET = 'rpc_special_follow_set_do_not_disturb'
-# The list index plus one is the channel ID, never a client-supplied path.
-_CHANNELS = (
-    'xitong team world space guild school force alliance patch jieyi master student zhaomu all '
-    'cc_broadcast tavern estate_paimai community house battle_team znq_room group share_wechat_zone '
-    'share_wechat share_weibo share_yixin_zone open_friend_list masq band orchestra werewolf_room '
-    'common_play mahjong_danmu hostnum_world seek_jade znq_battle_field zongmen multi_rob_team '
-    'shangzong yeren zhenying ges_202201_clue_chat identity_league roleplay rp_activity league_match '
-    'zhenhuan_rp season').split()
+_CHANNELS = chat_contract.CHANNELS
 
 
 def _text(value, length, *, empty=False):

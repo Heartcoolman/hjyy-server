@@ -137,10 +137,13 @@ class Teams:
 
     def online(self, player):
         pid = player.session.entity.wire_id
+        self.expire(self.clock())
         self.connections[pid] = Connection(player)
         if team := self.by_member.get(pid):
             team.profiles[pid] = self.profile(pid)
-            self.send(pid, event(Event.LOGIN, tid=team.tid), refresh=True)
+            pending = (event(Event.APPLY.notify, pid=uid) for uid in team.applications
+                       if pid == team.leader)
+            self.send(pid, event(Event.LOGIN, tid=team.tid), *pending, refresh=True)
             self.broadcast(team, event(Event.LOGIN.notify, pid=pid), exclude=pid)
 
     def offline(self, player):

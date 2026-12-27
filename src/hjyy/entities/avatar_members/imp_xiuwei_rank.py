@@ -12,7 +12,6 @@ rank_rpc_get_max_level(Dict). Reads only: no request changes character state.
 from hjyy.diagnostics.gaps import label
 from hjyy.services import level_cap, xiuwei_rank as rank
 from hjyy.services.movement import movement_delivery
-from hjyy.storage import xiuwei_rank as store
 from .registry import Method
 
 _REQUESTS = {
@@ -61,8 +60,8 @@ async def request(session, name, args):
         if name == 'rank_get_rank_index':
             options['parse'] = app.codec.parse
         # One SQLite worker turn for committed characters and local team IDs.
-        rows = await app.db.chat(store.committed, app.config.server_id,
-                                 values[0] if values else None)
+        rows = await app.db.chat(rank.committed, app.config.server_id,
+                                 values[0] if values else None, world.tw)
         if (world.players.get(guid) is not player or player.session is not session
                 or session.state != 'IN_GAME' or player.pending):
             return

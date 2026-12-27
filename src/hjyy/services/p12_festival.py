@@ -9,6 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import math
 import time
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION, NPC
 from . import day_play, mail, mall, p12_festival_plan as plans, p12_festival_rules as rules
 from .p12_festival_catalog import Catalog, InvalidPlan
+from .chapter_rules import NPC_RADIUS
 from .tables import TableError
 from .visibility import Actor, Stationary
 
@@ -202,7 +204,7 @@ class FestivalEngine:
     def _remove(self, key):
         # Only these GUIDs belong to this activation. The world's permanent
         # spawn dictionary and other live instances are never edited here.
-        self._objects.pop(key, None)
+        self._retire(self._objects.pop(key, {}))
         for mode, state in self._states.pop(key, {}).items():
             self.catalog.plugins[mode].cleanup(state)
 
@@ -235,8 +237,20 @@ class FestivalEngine:
         self._seen = stamp
         return True
 
+    @staticmethod
+    def _retire(scenes):
+        # Visibility.flush emits destroy_entity for retired instance objects.
+        # Set this only after the entire batch is excluded from candidates,
+        # never while active (that would bypass distance filtering).
+        for actors in scenes.values():
+            for actor in actors.values():
+                actor.instance_wide = True
+
     def candidates(self, scene):
         current = {v.key for v in self._active(self.now()) if v.phase == 'running'}
+        # A client tick may cross the phase boundary before the scheduler.
+        for key in self._objects.keys() - current:
+            self._retire(self._objects[key])
         return {guid: actor for key, scenes in self._objects.items() if key in current
                 for guid, actor in scenes.get(scene, {}).items()}
 
@@ -436,6 +450,32 @@ class FestivalEngine:
                     del pending[key]
         return code
 
+    def _worship(self, player, number):
+        # guren_zhisi_service:15–34 sends Npc.No. guren_zhisi_consts:
+        # ACTIVITY_NO=148, TASK_NO=20079. Its task is not in TW tasks.
+        # The navigation table contains positions only. guren_zhisi_share
+        # rewards are for another RPC and must never be paid on worship.
+        body = player.actor.body
+        batch = self.world.tw.get('activity_npc_refresh_npc_batch', 1)
+        if type(number) is not int or number not in batch['npc_id']:
+            return 125430  # ERR_NO_GRAVESTONE
+        current = self.candidates(body.spaceno)
+        if not any(m.actor.template == number and current.get(guid) is m.actor
+                   and math.dist(body.position, m.actor.body.position) <= NPC_RADIUS
+                   for guid, m in player.view.members.items()):
+            return 125430
+        party = self.world.teams.by_member.get(player.actor.entity.wire_id)
+        if party and party.leader != player.actor.entity.wire_id:
+            return 125425  # ERR_NOT_LEADER
+        rows = self.world.tw.rows
+        nav = rows.get('guren_zhisi')
+        if nav and not any(r['npc_id'] == number and r['space_no'] == body.spaceno for r in nav.values()):
+            return 125430
+        if 20079 not in rows['tasks'] or not any(148 in v.slot.modes and v.phase == 'running'
+                                               for v in self._active(self.now())):
+            return 125427  # ERR_NOT_HAVE_TASK
+        return 125428  # ERR_TASK_FAILED: no verified task-to-reward transition
+
     async def request(self, session, name, args):
         player = self.world.players.get(session.entity.guid)
         if not player or player.session is not session:
@@ -444,6 +484,11 @@ class FestivalEngine:
             if (session.state != 'IN_GAME' or player.pending
                     or self.world.players.get(player.actor.guid) is not player):
                 return
+            if name == 'rpc_guren_zhisi_worship':
+                # imp_guren_zhisi:12 and worship_callback:21 read nested errcode.
+                code = self._worship(player, args[0])
+                return await session.reply('guren_zhisi_do_event',
+                                           dict(event='e_worship', data=dict(errcode=code)))
             return await self.perform_locked(player, name, args)
 
     async def use_box_locked(self, player, key, no, count):

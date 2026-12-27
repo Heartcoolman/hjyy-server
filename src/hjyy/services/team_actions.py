@@ -146,7 +146,7 @@ class Requests:
             raise Denied(tc.NO_TARGET)
         found = []
         for team in self.book.groups.values():
-            if (target and target != team.base['target'] or not self.book.active(team.leader)
+            if (target and target != team.base['target']
                     or self.book.blocked(self.pid, team.leader)):
                 continue
             try:
@@ -170,8 +170,9 @@ class Requests:
         team = self.find(tid)
         if integer(target) not in (0, team.base['target']):
             raise Denied(tc.TARGET_ERROR)
-        if not self.book.active(team.leader):
-            raise Denied(tc.OFFLINE)
+        # TeamHandler:259,305,311. SERVER_DRAFT_POLICY: the directory
+        # outlives a dropped leader. Only the returning leader can approve
+        # an unexpired request. No implicit join or offline auto-accept.
         self.available(self.pid, team)
         if self.pid in team.applications:
             raise Denied(tc.APPLIED)

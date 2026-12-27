@@ -180,6 +180,33 @@ def _invalid():
     raise FieldError(('adventure',), 'invalid_adventure_progress')
 
 
+# adventure[377..380].add_task_no -> tasks[30081/30101/30121/30141].
+# These sync_task parents have two subset_task_list goals. Only their active
+# entry is supported here. They must never become solo offers or completions.
+TEAM_IDS = range(377, 381)
+
+
+def team_start(state, tw, idx, now):
+    if idx not in TEAM_IDS:
+        return False
+    row = tw.get('adventure', idx)
+    no, group = row['add_task_no'], row['group']
+    task = tw.get('tasks', no)
+    journal = state.setdefault('adventure', {})
+    if (task.get('team_adventure_id') != idx or task.get('sync_task') != 1
+            or task.get('adventure_task_group') != idx or row.get('min_num') != 2
+            or not _eligible(state, tw, idx) or journal.get('waiting_adventure')
+            or group in journal.get('group_happened', {}) or no in state[DONE]
+            or any(idx in journal.get(k, {}) for k in (*_OWNER_FIELDS, 'last_trig_time', 'finally_finished'))
+            or any(item['No'] == no for _, item in chapter.instances(state[TASKS]))):
+        return False
+    for key in ('happened', 'finished', 'first_trig_time', 'last_trig_time'):
+        journal.setdefault(key, {})[idx] = now if key.endswith('_time') else 1
+    journal.setdefault('group_happened', {})[group] = 1
+    chapter._start(state[TASKS], no)
+    return True
+
+
 def story_view(data, tw):
     """Validate each graph prefix before excluding it from main-story history."""
     if tw is None:
@@ -195,6 +222,14 @@ def story_view(data, tw):
     indexes.update(reverse[entry['No']] for entry in active.values())
     for field in (*_OWNER_FIELDS, 'last_trig_time', 'finally_finished'):
         indexes.update(set(state.get(field, {})) - {legacy.IDX})
+    # Extend the validation view only. Never modify the shared solo catalog.
+    for idx in indexes.intersection(TEAM_IDS):
+        first = tw.get('adventure', idx)['add_task_no']
+        if (first in done or idx in state.get('waiting_adventure', {})
+                or tw.get('tasks', first).get('team_adventure_id') != idx):
+            _invalid()
+        graphs = {**graphs, idx: {first: ()}}
+        active.update((key, item) for key, item in chapter.instances(tasks) if item.get('No') == first)
     groups = state.get('group_happened', {})
     if (set(chosen) - visited or any(len(graphs[reverse[n]][n]) < 2 for n in chosen)):
         _invalid()
@@ -597,11 +632,14 @@ def _team_encounter(world, player):
     """TW adventure 377–380 and adventure_trigger.notify_trap_*.
 
     SERVER_DRAFT_POLICY: one roll per group entry on the leader's accepted
-    movement. The ballot grants no progress or reward by itself.
+    movement or that of the second partner. Only unanimous votes issue tasks.
     """
     pid = player.actor.entity.wire_id
     team = world.teams.by_member.get(pid)
-    if not team or team.leader != pid:
+    if not team or len(team.profiles) != 2:
+        return
+    leader = world.teams.active(team.leader)
+    if leader is None:
         return
     from . import b3_jianghu_story as story
     tw, scene = world.tw, player.actor.body.spaceno
@@ -621,16 +659,18 @@ def _team_encounter(world, player):
         return result
 
     points = story_engine._cached(tw, 'b3_team_encounters', scene, build)
-    hit = next((row for point, row in points if _inside(point, player.actor.body.position)), None)
-    if hit is None:
-        player.b3_story.pop('trap', None)
-        return
-    key = (team.tid, scene, hit['id'])
-    if player.b3_story.get('trap') == key:
-        return
-    player.b3_story['trap'] = key
     partners = [world.teams.active(uid) for uid in team.profiles]
-    if len(partners) != hit['min_num'] or not all(partners):
+    hit = next((row for point, row in points if row['id'] in TEAM_IDS and all(
+        p and p.actor.body.spaceno == scene and p.space_id == leader.space_id
+        and _inside(point, p.actor.body.position) for p in partners)), None)
+    if hit is None:
+        leader.b3_story.pop('trap', None)
+        return
+    key = (team.tid, scene, hit['id'], tuple(team.profiles))
+    if leader.b3_story.get('trap') == key:
+        return
+    leader.b3_story['trap'] = key
+    if len(partners) != hit['min_num']:
         return
     for field, attr in (('shape_limit', 'body_type'), ('school_limit', 'school')):
         if field in hit and sorted(hit[field]) != sorted(getattr(p.actor.body, attr) for p in partners):
@@ -639,7 +679,7 @@ def _team_encounter(world, player):
         return
     if SystemRandom().random() < hit['percentage']:
         try:
-            story.begin_vote(world, player, hit['id'])
+            story.begin_vote(world, leader, hit['id'])
         except story.Rejected:
             # Another vote, a stale partner, distance or a prior completion.
             return
