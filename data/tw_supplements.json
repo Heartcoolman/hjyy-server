@@ -19326,6 +19326,2620 @@
         "sha256": "2641932257409e06ead9070c64f658fdabb1d25874aa1c5362713cf4679d2fb1",
         "file_sha256": "ecadf031cfcbf4fa5ff7233cb9651569a68d40e5ea4dade2104a0ab20aa413e8"
       }
+    },
+    "tw-typed-flight": {
+      "spaces.s10005.navipoint": {
+        "source_ref": "HD/bin_table/index173#94",
+        "key_type": "int",
+        "row_count": 14,
+        "col_count": 6,
+        "bytes": 2740,
+        "sha256": "4dd0828a22dd991bb8d89ee969a5442eecd143c48f8f1b0cf11372d58a7733d5",
+        "file_sha256": "7b6e5dbf8cb36904608c3cabbbb950af68429a7a11015d677d8fd94f13bda530"
+      },
+      "spaces.s1004.navipoint": {
+        "source_ref": "HD/bin_table/index93#50",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 7,
+        "bytes": 5752,
+        "sha256": "b5c27af4a498a1a577eff528c7dac4a68600104fcf53b92ac6c5cfd13d8379d6",
+        "file_sha256": "6425f94f3b40675547994ff04e328a784e6c468bfe22d27c85aa74b8767dbb75"
+      },
+      "spaces.s101.navipoint": {
+        "source_ref": "HD/bin_table/index69#4",
+        "key_type": "int",
+        "row_count": 1628,
+        "col_count": 8,
+        "bytes": 259184,
+        "sha256": "8a3e2c69d6ea48a3e8bbede5d07f2f9cdb574f8b2ac6c8d7dfddda491b103323",
+        "file_sha256": "e1fcc0e99fd245ff94002ba0ba98d95fa5a82cf3a3f97fd53040ad2d9b0bc902"
+      },
+      "spaces.s1011.navipoint": {
+        "source_ref": "HD/bin_table/index156#40",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 5,
+        "bytes": 521,
+        "sha256": "a752bcc1c9cf21f32253c89e7b4fcb3fc1f1ee30b33c8e4e880e48fa9274c033",
+        "file_sha256": "2368b68fe0edad7405bb90bbb31538fc17ec180bc72d3fbf982f858e030f61af"
+      },
+      "spaces.s1032.navipoint": {
+        "source_ref": "HD/bin_table/index196#54",
+        "key_type": "int",
+        "row_count": 79,
+        "col_count": 6,
+        "bytes": 12895,
+        "sha256": "2f52e4b2c067d5d2b1fff8f237b52b5f33286e1e6b12d015e0c5215f52627b54",
+        "file_sha256": "0c44033a12fc2f28ab43869850af74d5ea2e2d32dd43afef1f66ade1a111b9a0"
+      },
+      "spaces.s1034.navipoint": {
+        "source_ref": "HD/bin_table/index119#42",
+        "key_type": "int",
+        "row_count": 173,
+        "col_count": 5,
+        "bytes": 27021,
+        "sha256": "9d9dd49f62e6a027e4d0dbd6a4f78abfeec9041646141d338fa90ec59bea2c98",
+        "file_sha256": "1be4b3da06c6298a876d7698a4d8e36bd30680b4139dc34a85ae9b3daf3eee22"
+      },
+      "spaces.s1039.navipoint": {
+        "source_ref": "HD/bin_table/index60#22",
+        "key_type": "int",
+        "row_count": 330,
+        "col_count": 6,
+        "bytes": 52876,
+        "sha256": "bf2f03dcafcff58f3b006e1210f6cc772b86262aa6e14558aeab0d5d5bf160f4",
+        "file_sha256": "9db3df94f114f2e69b4eaf2bbf5563fb9c93bac650f271a9abd2816fd54e6794"
+      },
+      "spaces.s1044.navipoint": {
+        "source_ref": "HD/bin_table/index1#24",
+        "key_type": "int",
+        "row_count": 1312,
+        "col_count": 8,
+        "bytes": 216914,
+        "sha256": "862f87679a6c16a4d12ae2c83f4182f2e38e1de60109f2e4dce555866ef1cecc",
+        "file_sha256": "d8817cd410062a3d5edce451d469dd2fcba60ce046f1c87809582c738e8336a4"
+      },
+      "spaces.s1048.navipoint": {
+        "source_ref": "HD/bin_table/index36#50",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234438,
+        "sha256": "358dd9c86b261286ed830de771eedcbb78e86ee9b94df2d1fc4ebf2ef2f61a2e",
+        "file_sha256": "888701f2ce7314610dca0d839c812cc2437ac381c7d9d52246384267dd841a2a"
+      },
+      "spaces.s1049.navipoint": {
+        "source_ref": "HD/bin_table/index229#38",
+        "key_type": "int",
+        "row_count": 583,
+        "col_count": 8,
+        "bytes": 98227,
+        "sha256": "3a588589177f8accf2ce098798901ab453c40cddaa2ee981a420e3c4ed860770",
+        "file_sha256": "70b9afdcc36fccae95790bacdaa00b51aba1f17cc3f86db0063b2c62eb1fa672"
+      },
+      "spaces.s1050.navipoint": {
+        "source_ref": "HD/bin_table/index164#54",
+        "key_type": "int",
+        "row_count": 698,
+        "col_count": 7,
+        "bytes": 107181,
+        "sha256": "d3e48d7df796c94fac5e1491b5685246dfb5b641f251c49a57c5e2f77a97ff20",
+        "file_sha256": "a142abfb6d4a903fbb6bddc2bf7ddd733e8945c64439e76a0148784fa77e4faa"
+      },
+      "spaces.s1051.navipoint": {
+        "source_ref": "HD/bin_table/index191#72",
+        "key_type": "int",
+        "row_count": 722,
+        "col_count": 8,
+        "bytes": 115229,
+        "sha256": "615e32dbb9141aa4bc29bb7b1f5d75cbfc7a99cdd9e39a622134537c38a185ed",
+        "file_sha256": "4bc01cfed27fb66e2dd878d19a0d63f853245567ad5c1eae9a5c1b6d1dd77c39"
+      },
+      "spaces.s1052.navipoint": {
+        "source_ref": "HD/bin_table/index153#40",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234439,
+        "sha256": "ecfba3dbed93a617cbbedb78c3046a7adb10eb03da26eb9dc069075d12f9f8b4",
+        "file_sha256": "0082802678a83949d9f0105a4f3192501c0176f62c7d41ecba3e91943cfb7ad3"
+      },
+      "spaces.s1053.navipoint": {
+        "source_ref": "HD/bin_table/index156#36",
+        "key_type": "int",
+        "row_count": 722,
+        "col_count": 8,
+        "bytes": 115229,
+        "sha256": "2dc806dd31066543fcdbd6384c2613c4a8859cb48b4be965b03276d27bbd5411",
+        "file_sha256": "454b3e10780edab707fbd89786ac3de5a0251ee65b53799f78e84c1f8c266281"
+      },
+      "spaces.s1054.navipoint": {
+        "source_ref": "HD/bin_table/index14#86",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234438,
+        "sha256": "358dd9c86b261286ed830de771eedcbb78e86ee9b94df2d1fc4ebf2ef2f61a2e",
+        "file_sha256": "2c86aa6da17c68e17154a60e9b42967a34f048bfd6b25387cca7763e4233fa4b"
+      },
+      "spaces.s1055.navipoint": {
+        "source_ref": "HD/bin_table/index207#74",
+        "key_type": "int",
+        "row_count": 236,
+        "col_count": 8,
+        "bytes": 38742,
+        "sha256": "cdb550686af70a3db83252a5ff0edf6fb04b9c545f5759b17a8d08708af451df",
+        "file_sha256": "3a2ab8384e01a2a4b50c798b8e535e493dc332228eca35356add2df18ec8cf32"
+      },
+      "spaces.s1058.navipoint": {
+        "source_ref": "HD/bin_table/index227#102",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234440,
+        "sha256": "358dd9c86b261286ed830de771eedcbb78e86ee9b94df2d1fc4ebf2ef2f61a2e",
+        "file_sha256": "8af7ef7b08313527a0e99ba0ac2cebd91df83854c3cd2169861cf11f9858b916"
+      },
+      "spaces.s1059.navipoint": {
+        "source_ref": "HD/bin_table/index15#42",
+        "key_type": "int",
+        "row_count": 583,
+        "col_count": 8,
+        "bytes": 98226,
+        "sha256": "3a588589177f8accf2ce098798901ab453c40cddaa2ee981a420e3c4ed860770",
+        "file_sha256": "9f5ad1b9810ec2822ca0ee146377e70bb58868d97fe0d09b9702ded27f64e2e7"
+      },
+      "spaces.s1060.navipoint": {
+        "source_ref": "HD/bin_table/index4#4",
+        "key_type": "int",
+        "row_count": 698,
+        "col_count": 7,
+        "bytes": 107178,
+        "sha256": "d3e48d7df796c94fac5e1491b5685246dfb5b641f251c49a57c5e2f77a97ff20",
+        "file_sha256": "73af6cf85386f1de4eb30e2f793eada7dee831e635c2bb02dc600f8d85373cca"
+      },
+      "spaces.s1061.navipoint": {
+        "source_ref": "HD/bin_table/index146#84",
+        "key_type": "int",
+        "row_count": 722,
+        "col_count": 8,
+        "bytes": 115229,
+        "sha256": "615e32dbb9141aa4bc29bb7b1f5d75cbfc7a99cdd9e39a622134537c38a185ed",
+        "file_sha256": "c0495b41293fc50b27821fff11634a083317bbea4ac14a5016eb2b8b2cc1b2d0"
+      },
+      "spaces.s1062.navipoint": {
+        "source_ref": "HD/bin_table/index147#68",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234439,
+        "sha256": "ecfba3dbed93a617cbbedb78c3046a7adb10eb03da26eb9dc069075d12f9f8b4",
+        "file_sha256": "a7aa9dd28c2518bf712b8acbee33134f4bc15d9ef979319ada5d9e18ce45fd38"
+      },
+      "spaces.s1063.navipoint": {
+        "source_ref": "HD/bin_table/index105#46",
+        "key_type": "int",
+        "row_count": 722,
+        "col_count": 8,
+        "bytes": 115229,
+        "sha256": "2dc806dd31066543fcdbd6384c2613c4a8859cb48b4be965b03276d27bbd5411",
+        "file_sha256": "d4a4e4fb4385b32adba500649b7a4310bed6c0e0ea307f0ead031c3e10bcd387"
+      },
+      "spaces.s1064.navipoint": {
+        "source_ref": "HD/bin_table/index95#168",
+        "key_type": "int",
+        "row_count": 722,
+        "col_count": 8,
+        "bytes": 115229,
+        "sha256": "2dc806dd31066543fcdbd6384c2613c4a8859cb48b4be965b03276d27bbd5411",
+        "file_sha256": "0460341bf5cf47e0867df3e23ac548040760e372a0479c19984f529fa80c4fc7"
+      },
+      "spaces.s12004.navipoint": {
+        "source_ref": "HD/bin_table/index104#90",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "6b33df662382494bb3cafedfe8d44adb758da31bd5cdb1ac7413180c216d9bd1"
+      },
+      "spaces.s12005.navipoint": {
+        "source_ref": "HD/bin_table/index178#44",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "3850f2cb7d53464ba88f1b6d672d6278dfb5bb0db2fc70f0bd27b791814c128e"
+      },
+      "spaces.s12006.navipoint": {
+        "source_ref": "HD/bin_table/index159#0",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "93c4d8d14a70ace90a50df77200eacacce46f01ed284c341287b02b39e64853d"
+      },
+      "spaces.s12007.navipoint": {
+        "source_ref": "HD/bin_table/index54#24",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "87efb849acf0ea52ce6cd2cea4bf8d1dbaeb5270d443906dafeee0107ea080bb"
+      },
+      "spaces.s12008.navipoint": {
+        "source_ref": "HD/bin_table/index145#28",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "7f9016443f5b0269c3992cf45284434bcf7c84719b6f808e46eff9013ed2559f"
+      },
+      "spaces.s12016.navipoint": {
+        "source_ref": "HD/bin_table/index121#36",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "68e34f91b2f737cfc28cfff85042d6b817e83a97d31b1daff2d0d323b3735991"
+      },
+      "spaces.s12017.navipoint": {
+        "source_ref": "HD/bin_table/index180#36",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "794c4c422b502b8412c7a17401a20545689109edad1e06b185efa80ab8ab91ae"
+      },
+      "spaces.s12018.navipoint": {
+        "source_ref": "HD/bin_table/index25#10",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "0810830961d7b67df3136e9ac4f5f7c7c0a2c8eb1c76dc9dfcc028ad2c03748c"
+      },
+      "spaces.s12019.navipoint": {
+        "source_ref": "HD/bin_table/index140#136",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233258,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "15c3c57fb3e516a2319eabc9453bfbd8dcd82da6c7d2764dfce30de26aa20bc6"
+      },
+      "spaces.s12231.navipoint": {
+        "source_ref": "HD/bin_table/index131#106",
+        "key_type": "int",
+        "row_count": 236,
+        "col_count": 8,
+        "bytes": 38744,
+        "sha256": "cdb550686af70a3db83252a5ff0edf6fb04b9c545f5759b17a8d08708af451df",
+        "file_sha256": "1caeb178227b57f0fca8c2a264c447a723924a08924bd087890b6a0392f80d1e"
+      },
+      "spaces.s12235.navipoint": {
+        "source_ref": "HD/bin_table/index149#110",
+        "key_type": "int",
+        "row_count": 1930,
+        "col_count": 7,
+        "bytes": 312349,
+        "sha256": "aa516b48fecdbdd4bb08492a301115770f22a101a61d037886903699ee08348f",
+        "file_sha256": "27965d8b9082d4ab024874f250eeb9bc14f1fc7afa45bdb1fe3f12692fdfc156"
+      },
+      "spaces.s12236.navipoint": {
+        "source_ref": "HD/bin_table/index179#14",
+        "key_type": "int",
+        "row_count": 1930,
+        "col_count": 7,
+        "bytes": 312348,
+        "sha256": "aa516b48fecdbdd4bb08492a301115770f22a101a61d037886903699ee08348f",
+        "file_sha256": "12d51cbab2e7dde2953ac89e7bca6c67250395a55967cd6c38a74aab24ca9011"
+      },
+      "spaces.s12237.navipoint": {
+        "source_ref": "HD/bin_table/index166#30",
+        "key_type": "int",
+        "row_count": 1930,
+        "col_count": 7,
+        "bytes": 312348,
+        "sha256": "aa516b48fecdbdd4bb08492a301115770f22a101a61d037886903699ee08348f",
+        "file_sha256": "a1c3197b0a969f86a2b1469582b692ca5e1bd4300d955024c5600b4c59154e11"
+      },
+      "spaces.s15001.navipoint": {
+        "source_ref": "HD/bin_table/index39#58",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "c061d26173849a582aa7ec87beed9398173e1dc9f78306b6a1fd037ce2661b9d"
+      },
+      "spaces.s15011.navipoint": {
+        "source_ref": "HD/bin_table/index163#40",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "7b1c54109b89331a0fe67521a4f9147849e0f751e322e5ca5a81e5fb466149f4"
+      },
+      "spaces.s15031.navipoint": {
+        "source_ref": "HD/bin_table/index56#46",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 6,
+        "bytes": 584,
+        "sha256": "1114dfca0604e09a358dbc0c990d02a3dd9b3c0c2f2d9378937884bc354648ef",
+        "file_sha256": "70d8d4a11b1a671672af13b56acf078fa49e6dac777af3401061d7391fcc2588"
+      },
+      "spaces.s15041.navipoint": {
+        "source_ref": "HD/bin_table/index175#6",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "4041926f793b015acb4f8f4194ca688382db3cd41e60b49614efc51eec9505a9"
+      },
+      "spaces.s15061.navipoint": {
+        "source_ref": "HD/bin_table/index199#54",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "725c9724fba4c0bdc25a8c96d838edfba67c5bcff200aead1da8f8370ab5d6c2"
+      },
+      "spaces.s15100.navipoint": {
+        "source_ref": "HD/bin_table/index119#92",
+        "key_type": "int",
+        "row_count": 43,
+        "col_count": 5,
+        "bytes": 6993,
+        "sha256": "e1ab4fffeb4390d942d61a94736924694784e72a80e4d61c5191c5f810a767c8",
+        "file_sha256": "420fb994f7d176d57db20640ed3674a250c2b72b5fd9ff04d421fd0663f34bac"
+      },
+      "spaces.s15101.navipoint": {
+        "source_ref": "HD/bin_table/index129#16",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "c426eaca8936b6bbca60ee533229b34d838fc527d6bbc8ef80a84f8f994562bb"
+      },
+      "spaces.s15102.navipoint": {
+        "source_ref": "HD/bin_table/index227#8",
+        "key_type": "int",
+        "row_count": 65,
+        "col_count": 6,
+        "bytes": 10663,
+        "sha256": "8a56a1823c07f95623d57becc74e9f6afa9101be89400d7b0ff10df6eed18c4a",
+        "file_sha256": "5d098098082e8276891cd76d7b23745c26f6731b2eda92452493a545d5affd97"
+      },
+      "spaces.s15110.navipoint": {
+        "source_ref": "HD/bin_table/index128#104",
+        "key_type": "int",
+        "row_count": 328,
+        "col_count": 6,
+        "bytes": 52416,
+        "sha256": "09480f64c38130cc422610f4828cd8d1fb97cd0c42a369c187308692d6a95e16",
+        "file_sha256": "8ec87cb0cf73329d32906df81c16814fafb868b0451a105a27aacaf1f3591c59"
+      },
+      "spaces.s15112.navipoint": {
+        "source_ref": "HD/bin_table/index68#64",
+        "key_type": "int",
+        "row_count": 598,
+        "col_count": 5,
+        "bytes": 93300,
+        "sha256": "e0863b52604baba9ab655bfeb7e5562950356b371fa4e769e93ebcc4aec59a8b",
+        "file_sha256": "c635f53edd70308d7535316b1e5ababe7ae326108c2d65f93aa32fefc171d4a4"
+      },
+      "spaces.s15217.navipoint": {
+        "source_ref": "HD/bin_table/index186#56",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "788ca07d13a921d1ef626410e4261cb1e9578455533d2b8e65f3a3bd1ba28df3"
+      },
+      "spaces.s15220.navipoint": {
+        "source_ref": "HD/bin_table/index203#104",
+        "key_type": "int",
+        "row_count": 598,
+        "col_count": 5,
+        "bytes": 93302,
+        "sha256": "e0863b52604baba9ab655bfeb7e5562950356b371fa4e769e93ebcc4aec59a8b",
+        "file_sha256": "dc61ad2ec04b55882140adcd2eaf92be64294bc6f7e0db4d2d84a17d65da2f5d"
+      },
+      "spaces.s15221.navipoint": {
+        "source_ref": "HD/bin_table/index39#32",
+        "key_type": "int",
+        "row_count": 1333,
+        "col_count": 7,
+        "bytes": 211472,
+        "sha256": "cf3bb41afd6846db40461c1f06b0c50c73cb21b4f044cae073f22df15d74e871",
+        "file_sha256": "43434f6aefb2e64eb675ab29b3f0ab826830a1c87d36e86e0256fea93a879404"
+      },
+      "spaces.s15222.navipoint": {
+        "source_ref": "HD/bin_table/index100#4",
+        "key_type": "int",
+        "row_count": 599,
+        "col_count": 6,
+        "bytes": 93546,
+        "sha256": "49b31fc4e20feffcaf8e96c655e91340d34fe3af715cd084e9f44c37121ba33f",
+        "file_sha256": "76957457b18baa0b26ca63bc6e949416d18dcd956e29593f970653485d8c038a"
+      },
+      "spaces.s15223.navipoint": {
+        "source_ref": "HD/bin_table/index15#162",
+        "key_type": "int",
+        "row_count": 1333,
+        "col_count": 7,
+        "bytes": 211473,
+        "sha256": "cf3bb41afd6846db40461c1f06b0c50c73cb21b4f044cae073f22df15d74e871",
+        "file_sha256": "10f4d3daa27367b3e490732f7556c5fc9165cf4da951cbf5011c748e25afd079"
+      },
+      "spaces.s15225.navipoint": {
+        "source_ref": "HD/bin_table/index162#100",
+        "key_type": "int",
+        "row_count": 598,
+        "col_count": 5,
+        "bytes": 93302,
+        "sha256": "e0863b52604baba9ab655bfeb7e5562950356b371fa4e769e93ebcc4aec59a8b",
+        "file_sha256": "c8827f2dc57e72f0d264d17ad349026fc17b03c724a3d10f840c96af9c15c729"
+      },
+      "spaces.s15227.navipoint": {
+        "source_ref": "HD/bin_table/index170#202",
+        "key_type": "int",
+        "row_count": 598,
+        "col_count": 5,
+        "bytes": 93302,
+        "sha256": "e0863b52604baba9ab655bfeb7e5562950356b371fa4e769e93ebcc4aec59a8b",
+        "file_sha256": "82bd0a133b515c0022d9a31a9ea1f2d3a2f11ec7961a6ce3445f2dfc0f6730f0"
+      },
+      "spaces.s15233.navipoint": {
+        "source_ref": "HD/bin_table/index52#56",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 6,
+        "bytes": 16911,
+        "sha256": "ae8fcd4a256b2b891cf0067ac0251f2cf838a2bb73894fc5b2f63d1c0edbdd75",
+        "file_sha256": "6cb1326dcb0b07f477a81f862c38c300527cd460e29cf504deaa7254e044d62d"
+      },
+      "spaces.s15235.navipoint": {
+        "source_ref": "HD/bin_table/index95#142",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23007,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "b22d4abe62157649d04a68e24e7c19425ab718db4d70e930ed2f861fb4aa1c0e"
+      },
+      "spaces.s19.navipoint": {
+        "source_ref": "HD/bin_table/index10#100",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 6,
+        "bytes": 16909,
+        "sha256": "ae8fcd4a256b2b891cf0067ac0251f2cf838a2bb73894fc5b2f63d1c0edbdd75",
+        "file_sha256": "b9291137478ec244bf5d8167d5248d1756b1c62ae41dc53892e6bec2bb7109d1"
+      },
+      "spaces.s19254.navipoint": {
+        "source_ref": "HD/bin_table/index36#26",
+        "key_type": "int",
+        "row_count": 695,
+        "col_count": 7,
+        "bytes": 106641,
+        "sha256": "6b2fc2d84e7404308f9b30e0202ef2ef0d8a27831d2be3e6cdaa9ad8004f6544",
+        "file_sha256": "1dbea26443f1722ceff036b3ba3c4a57d525ab3158e53346875a7a16329ceea2"
+      },
+      "spaces.s19257.navipoint": {
+        "source_ref": "HD/bin_table/index199#20",
+        "key_type": "int",
+        "row_count": 695,
+        "col_count": 7,
+        "bytes": 106642,
+        "sha256": "6b2fc2d84e7404308f9b30e0202ef2ef0d8a27831d2be3e6cdaa9ad8004f6544",
+        "file_sha256": "84e9837bae00da85d271d0960fcfd950c71b7a092d54be11dfe64b5e868e9563"
+      },
+      "spaces.s19262.navipoint": {
+        "source_ref": "HD/bin_table/index22#54",
+        "key_type": "int",
+        "row_count": 697,
+        "col_count": 7,
+        "bytes": 107048,
+        "sha256": "09c047e4a2b4a90669ace83c829fcd4c26b9f74eb81f76f2ce38eaedb3cc32b0",
+        "file_sha256": "003572982beac7aa6ed7855f9e22d4278662172cd7f425ecadec0b27651fbc4b"
+      },
+      "spaces.s19263.navipoint": {
+        "source_ref": "HD/bin_table/index130#50",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "ef695c013742079c7069d9d991a4423fda26a275ad2d8ed20841008d2b1cf7ee"
+      },
+      "spaces.s19264.navipoint": {
+        "source_ref": "HD/bin_table/index187#48",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 8,
+        "bytes": 98037,
+        "sha256": "788b5077492d4ee51ff30791991e1bf8cde151ecd8fa94bdd1d4cea6a52edaab",
+        "file_sha256": "f9f684984336e27bc17f97769a4c6c444e0fbb29af89a51c0247eaf9d5c28730"
+      },
+      "spaces.s19265.navipoint": {
+        "source_ref": "HD/bin_table/index196#146",
+        "key_type": "int",
+        "row_count": 723,
+        "col_count": 8,
+        "bytes": 115402,
+        "sha256": "bf1d32dc7ca8997ac16ba0674c54d9fba6f96ee9d9ebcef1f501d54d848d11da",
+        "file_sha256": "8888a4be6bba3e7d29251c3506cda12d32ad24e039f927179ef9392bb78f0da7"
+      },
+      "spaces.s19266.navipoint": {
+        "source_ref": "HD/bin_table/index56#34",
+        "key_type": "int",
+        "row_count": 1281,
+        "col_count": 8,
+        "bytes": 211436,
+        "sha256": "6522f623b3483e1592c346970c98711cb32c5864871138062b788330be071e9b",
+        "file_sha256": "e14172f32cec7efc4e4f970ac03787a1c421d4a139803c328d06b40a262e382b"
+      },
+      "spaces.s19267.navipoint": {
+        "source_ref": "HD/bin_table/index211#64",
+        "key_type": "int",
+        "row_count": 177,
+        "col_count": 6,
+        "bytes": 27797,
+        "sha256": "d684a674a8e4ebd240deb7a9695a8de75cf73f182159fdf0e148822bf487d685",
+        "file_sha256": "4313607f618152798fcbc41bea6f563081a1ca726248467e4d115d04fbf1fe46"
+      },
+      "spaces.s19269.navipoint": {
+        "source_ref": "HD/bin_table/index42#22",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 8,
+        "bytes": 98036,
+        "sha256": "788b5077492d4ee51ff30791991e1bf8cde151ecd8fa94bdd1d4cea6a52edaab",
+        "file_sha256": "759c4bbc60d3f669900e72fa0fbbac8ae23682c8f8b0ccd46da7a5f074855135"
+      },
+      "spaces.s19272.navipoint": {
+        "source_ref": "HD/bin_table/index108#38",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 8,
+        "bytes": 98037,
+        "sha256": "788b5077492d4ee51ff30791991e1bf8cde151ecd8fa94bdd1d4cea6a52edaab",
+        "file_sha256": "0b63b7f05c60841d0eb31ed6a62a024eb973c813c26109f79d59ada609203afb"
+      },
+      "spaces.s19273.navipoint": {
+        "source_ref": "HD/bin_table/index160#64",
+        "key_type": "int",
+        "row_count": 1281,
+        "col_count": 8,
+        "bytes": 211437,
+        "sha256": "6522f623b3483e1592c346970c98711cb32c5864871138062b788330be071e9b",
+        "file_sha256": "adbe6c960ca75314724a3de26339baeedd49c8a49db98371a1b8d79a2e6ba62b"
+      },
+      "spaces.s19276.navipoint": {
+        "source_ref": "HD/bin_table/index229#68",
+        "key_type": "int",
+        "row_count": 1281,
+        "col_count": 8,
+        "bytes": 211437,
+        "sha256": "6522f623b3483e1592c346970c98711cb32c5864871138062b788330be071e9b",
+        "file_sha256": "fafaed944a0c961d75eeb93dc0f09e5842574260c7209438001805a16322be0a"
+      },
+      "spaces.s19278.navipoint": {
+        "source_ref": "HD/bin_table/index162#18",
+        "key_type": "int",
+        "row_count": 731,
+        "col_count": 8,
+        "bytes": 116773,
+        "sha256": "cb6a31db9b7cc6cd169391d3f7eaa66ed4307cc74f93d5f2d386778800561d47",
+        "file_sha256": "e37ecd178b40e198ee6030b71b00a2744b19fb8e58b0a5790197477e1ec7405f"
+      },
+      "spaces.s19279.navipoint": {
+        "source_ref": "HD/bin_table/index149#108",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234441,
+        "sha256": "358dd9c86b261286ed830de771eedcbb78e86ee9b94df2d1fc4ebf2ef2f61a2e",
+        "file_sha256": "76fa86048a375ca8261aa4a565d6613ce133f7e5fd96d4adbcc689b808ed3230"
+      },
+      "spaces.s19280.navipoint": {
+        "source_ref": "HD/bin_table/index119#50",
+        "key_type": "int",
+        "row_count": 236,
+        "col_count": 8,
+        "bytes": 38743,
+        "sha256": "cdb550686af70a3db83252a5ff0edf6fb04b9c545f5759b17a8d08708af451df",
+        "file_sha256": "bfff466f6c1f2f205a83ffc574c639961a4e31f901b87672e1daecd9dabce969"
+      },
+      "spaces.s19281.navipoint": {
+        "source_ref": "HD/bin_table/index39#24",
+        "key_type": "int",
+        "row_count": 583,
+        "col_count": 8,
+        "bytes": 98227,
+        "sha256": "3a588589177f8accf2ce098798901ab453c40cddaa2ee981a420e3c4ed860770",
+        "file_sha256": "4ae2df2c250184b3f9dd934bc631afd66fe6cf76916f1e53739472b4b482ab71"
+      },
+      "spaces.s19283.navipoint": {
+        "source_ref": "HD/bin_table/index87#98",
+        "key_type": "int",
+        "row_count": 65,
+        "col_count": 6,
+        "bytes": 10663,
+        "sha256": "8a56a1823c07f95623d57becc74e9f6afa9101be89400d7b0ff10df6eed18c4a",
+        "file_sha256": "37fec92c82c51544ac7cb4594f31ff0aee99a619547c24e5a0a28eb773d8d3e4"
+      },
+      "spaces.s19284.navipoint": {
+        "source_ref": "HD/bin_table/index114#4",
+        "key_type": "int",
+        "row_count": 177,
+        "col_count": 6,
+        "bytes": 27703,
+        "sha256": "a3ebef059917890dd9a6c7a44fb146decb6f53a108df9979aafc89a288f7ba2c",
+        "file_sha256": "15569c2e61241160da5fbd55c1664338035f9d4a39e6e226944f5ca425e076a6"
+      },
+      "spaces.s19285.navipoint": {
+        "source_ref": "HD/bin_table/index193#60",
+        "key_type": "int",
+        "row_count": 604,
+        "col_count": 7,
+        "bytes": 104238,
+        "sha256": "8fdc7ccca282274b8430c522f03da37cd1a6a9172e80aa83930acfc04f726bf9",
+        "file_sha256": "a3d4131906e3b1f371cf9dc85798b88375a201746546aa52e626dd1df15bc371"
+      },
+      "spaces.s19288.navipoint": {
+        "source_ref": "HD/bin_table/index152#102",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 8,
+        "bytes": 98038,
+        "sha256": "788b5077492d4ee51ff30791991e1bf8cde151ecd8fa94bdd1d4cea6a52edaab",
+        "file_sha256": "0e52445260f0a2f84b4324c4069f1bd82ec49dac96149d7439e5a5d1dce06b39"
+      },
+      "spaces.s19293.navipoint": {
+        "source_ref": "HD/bin_table/index26#4",
+        "key_type": "int",
+        "row_count": 597,
+        "col_count": 5,
+        "bytes": 93135,
+        "sha256": "23142de2d04507751644fa7006e8ec421c730bb1426a3c17270efa4fa11f7863",
+        "file_sha256": "5535d821361cc9409b253ddfbc9c808b8b4575dcd2d8d2540317f9be08167c50"
+      },
+      "spaces.s19294.navipoint": {
+        "source_ref": "HD/bin_table/index85#70",
+        "key_type": "int",
+        "row_count": 699,
+        "col_count": 7,
+        "bytes": 107297,
+        "sha256": "b364a572e5f0f7220539a7d3ffee04403c6efe385968803159d59006705ffc90",
+        "file_sha256": "083fbb0e567904e8ac9401e66bf8694cb6221f8e94100dc724f887338165b8db"
+      },
+      "spaces.s19295.navipoint": {
+        "source_ref": "HD/bin_table/index52#0",
+        "key_type": "int",
+        "row_count": 696,
+        "col_count": 8,
+        "bytes": 118213,
+        "sha256": "8f5206b0c3be7227f37233b63e98bdff98a0f3f809a65ac13f8638125cdba443",
+        "file_sha256": "b2a28478dc09f412c773888baa38ca5e7b2429f694061920522aee1a4c0deded"
+      },
+      "spaces.s19297.navipoint": {
+        "source_ref": "HD/bin_table/index173#78",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 6,
+        "bytes": 22176,
+        "sha256": "523d2fcd0f1ff4d3358fb0843de8cdd5a53135894c5d5c08a99d882dfbf8b765",
+        "file_sha256": "8be21ea30b838a386545e352272dc487e657c6081b0a17480f7564a5b9eca8d3"
+      },
+      "spaces.s19300.navipoint": {
+        "source_ref": "HD/bin_table/index231#26",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 6,
+        "bytes": 22176,
+        "sha256": "523d2fcd0f1ff4d3358fb0843de8cdd5a53135894c5d5c08a99d882dfbf8b765",
+        "file_sha256": "50a65fbdeb367a4fe84d6cfe91992ec7787a9f3bfaf062a20125a6d1b0111d9b"
+      },
+      "spaces.s19301.navipoint": {
+        "source_ref": "HD/bin_table/index208#12",
+        "key_type": "int",
+        "row_count": 362,
+        "col_count": 7,
+        "bytes": 60781,
+        "sha256": "d38d39892eebf16443c4b236241e94fb1591615541e4bae7c87c4e5024a3eed6",
+        "file_sha256": "2e84d8a3b71d83a8295dbf292cfe7b6f485ec3566c5ed0be7f1f4bc5ccfdbb8a"
+      },
+      "spaces.s19304.navipoint": {
+        "source_ref": "HD/bin_table/index149#66",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8742,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "43e1dcb5bbb717092c234cbfdaa312d02cd6b6b64e0a48797d3fe676ceebf416"
+      },
+      "spaces.s19305.navipoint": {
+        "source_ref": "HD/bin_table/index192#202",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8743,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "c4a378f2215f6bad6f294f1d0b58c848237c0ae30a55f19977c5cb79a2c7a456"
+      },
+      "spaces.s19306.navipoint": {
+        "source_ref": "HD/bin_table/index73#128",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8742,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "c285a866031bdc072ceb1d0ddcd980c832697a36766728fd32f5659a94311fc6"
+      },
+      "spaces.s19307.navipoint": {
+        "source_ref": "HD/bin_table/index189#20",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8742,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "c0babe14b297c27ee3ae45db36e4b52d821e5188642c1e1ff44c960a5a65f4d5"
+      },
+      "spaces.s19309.navipoint": {
+        "source_ref": "HD/bin_table/index149#104",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8743,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "0842472d2ff38a1950b7c2b409f10d9be511c37b5cafb2e64a645c46573e8e59"
+      },
+      "spaces.s19311.navipoint": {
+        "source_ref": "HD/bin_table/index86#84",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 8,
+        "bytes": 98036,
+        "sha256": "788b5077492d4ee51ff30791991e1bf8cde151ecd8fa94bdd1d4cea6a52edaab",
+        "file_sha256": "ab5aa61986ea001de8c9054ce69935af796de0e206c46a5125fcc3453e8fbfdb"
+      },
+      "spaces.s19315.navipoint": {
+        "source_ref": "HD/bin_table/index203#72",
+        "key_type": "int",
+        "row_count": 375,
+        "col_count": 7,
+        "bytes": 63193,
+        "sha256": "c42fcc7174571e498d5160c844ee4e6d25facdd9191379f6275f05d59ec2c02a",
+        "file_sha256": "9bae19340dc7549f81da5b0ce47f2f6cd5c6b9c757c0ab0813f604e522e20f1f"
+      },
+      "spaces.s19369.navipoint": {
+        "source_ref": "HD/bin_table/index122#78",
+        "key_type": "int",
+        "row_count": 1922,
+        "col_count": 7,
+        "bytes": 311156,
+        "sha256": "7c80710e9765079ce9564c0328c2ba8ec26c177a62ee3467efc1d517cad2d762",
+        "file_sha256": "4f1c7c8d93e9d3290283b09d59e9612efc94833b42597ae75747edcd00f6fd11"
+      },
+      "spaces.s19370.navipoint": {
+        "source_ref": "HD/bin_table/index172#72",
+        "key_type": "int",
+        "row_count": 1930,
+        "col_count": 7,
+        "bytes": 312348,
+        "sha256": "aa516b48fecdbdd4bb08492a301115770f22a101a61d037886903699ee08348f",
+        "file_sha256": "99330d7ce8432bfe79c7fa0067cbcd9f036a8c96e8f4984dea47d1b301c4efdc"
+      },
+      "spaces.s2000.navipoint": {
+        "source_ref": "HD/bin_table/index228#82",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 7,
+        "bytes": 5753,
+        "sha256": "1c10c9c2c289fa9fbe490c5abd9794d176d7b6e92e723237efa37729c7e99a18",
+        "file_sha256": "a74ad039920852e76a3cf45bb0408bb940af45cef0015e0be158e5e5c7940cec"
+      },
+      "spaces.s2002.navipoint": {
+        "source_ref": "HD/bin_table/index15#54",
+        "key_type": "int",
+        "row_count": 12,
+        "col_count": 7,
+        "bytes": 2251,
+        "sha256": "20744fecb83466f39b42981207cc4b870b819c13e2856604a09f5d7e4e84ff9a",
+        "file_sha256": "8640b5ce77f47ff4607003cbdfad393485b7a218d72f1d32e1068385835c1630"
+      },
+      "spaces.s2010.navipoint": {
+        "source_ref": "HD/bin_table/index39#78",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 7,
+        "bytes": 5752,
+        "sha256": "1c10c9c2c289fa9fbe490c5abd9794d176d7b6e92e723237efa37729c7e99a18",
+        "file_sha256": "8bffdf8d51670cd1a5227773c3ea4abe555fc273e63aaf45bfb988c464939f9c"
+      },
+      "spaces.s2012.navipoint": {
+        "source_ref": "HD/bin_table/index67#128",
+        "key_type": "int",
+        "row_count": 11,
+        "col_count": 7,
+        "bytes": 2089,
+        "sha256": "3c8e1ffc1e095759d8051458a1b22e8cbdb912bb612ae422a9c877e35556d55c",
+        "file_sha256": "f2ec4007f163bdc2b720e27630f132c39f854990efbac1222d85879c8890e140"
+      },
+      "spaces.s2020.navipoint": {
+        "source_ref": "HD/bin_table/index66#52",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 7,
+        "bytes": 5752,
+        "sha256": "1c10c9c2c289fa9fbe490c5abd9794d176d7b6e92e723237efa37729c7e99a18",
+        "file_sha256": "b2d7031772879e30ce732bb510f49fd88fa33a91cf5d4e314405b556b79cb655"
+      },
+      "spaces.s2022.navipoint": {
+        "source_ref": "HD/bin_table/index59#122",
+        "key_type": "int",
+        "row_count": 11,
+        "col_count": 7,
+        "bytes": 2089,
+        "sha256": "3c8e1ffc1e095759d8051458a1b22e8cbdb912bb612ae422a9c877e35556d55c",
+        "file_sha256": "f28265127921ec73658c4b66e38711774c457bc211ea81c9b7893ebb2385b8e5"
+      },
+      "spaces.s2030.navipoint": {
+        "source_ref": "HD/bin_table/index129#114",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "6696a3d6ac52af53d293e3342fe677ff800acf651fcd4337710d14e011d89269"
+      },
+      "spaces.s2043.navipoint": {
+        "source_ref": "HD/bin_table/index181#46",
+        "key_type": "int",
+        "row_count": 26,
+        "col_count": 7,
+        "bytes": 4294,
+        "sha256": "3eabf39cf6ede12666e3f3a4f170e423cb9f66ad5235e20e68b6e49abdb98062",
+        "file_sha256": "7ca98e84a286335112b537ee1249101e162064a17569193ca468ec40f109cb72"
+      },
+      "spaces.s2080.navipoint": {
+        "source_ref": "HD/bin_table/index122#12",
+        "key_type": "int",
+        "row_count": 76,
+        "col_count": 8,
+        "bytes": 11830,
+        "sha256": "0d5fb513f97795e2ce7199189c413539f994815ee7f2bc4542cdbe5deaf3e6ae",
+        "file_sha256": "3d30d2fb080bce6f3abc84b9c068a84563622770ad45ba173bd9b332eda2edf3"
+      },
+      "spaces.s2086.navipoint": {
+        "source_ref": "HD/bin_table/index161#64",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 8,
+        "bytes": 6976,
+        "sha256": "d2e00ab5ac23108e80986fa2dbe8bb4f6a7f6e56f84801cfbf2e3a1a9bf44eb6",
+        "file_sha256": "c7500ff59f408b7292b1150a66700d7fa1d1b4d061beeb12c906f1654ae298d5"
+      },
+      "spaces.s2087.navipoint": {
+        "source_ref": "HD/bin_table/index204#112",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 8,
+        "bytes": 6977,
+        "sha256": "d2e00ab5ac23108e80986fa2dbe8bb4f6a7f6e56f84801cfbf2e3a1a9bf44eb6",
+        "file_sha256": "3566d840df9bb5b37a57e333f1d5704b138e77158f2c3157ac3b96b3cd24fcbf"
+      },
+      "spaces.s2100.navipoint": {
+        "source_ref": "HD/bin_table/index95#116",
+        "key_type": "int",
+        "row_count": 8,
+        "col_count": 6,
+        "bytes": 1998,
+        "sha256": "eb5ea853091dc22d50300dcfced89eaeeba7ffe5124df889e844efd95bd9008a",
+        "file_sha256": "0d431da08c98e74b8ec6bf820b94a298aa15db3e074bc90351b412c2568242f0"
+      },
+      "spaces.s21002.navipoint": {
+        "source_ref": "HD/bin_table/index210#8",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 5,
+        "bytes": 636,
+        "sha256": "62ade74e9b890349257777ab063479aa8316458f744600b57739277970d6a891",
+        "file_sha256": "7e62b489dc98fac26b922e5e17b12ec9b36a6a40b2dcc143868bf94acb856b46"
+      },
+      "spaces.s21006.navipoint": {
+        "source_ref": "HD/bin_table/index186#54",
+        "key_type": "int",
+        "row_count": 580,
+        "col_count": 5,
+        "bytes": 90542,
+        "sha256": "57581951a4eb6bfe8047e8856d60b9e9f130a91af5eb28599e6029adc1493826",
+        "file_sha256": "76ba8c91ab77750f573db54178d26fb65ed5df2a06446097d68c5603f33d7a70"
+      },
+      "spaces.s2101.navipoint": {
+        "source_ref": "HD/bin_table/index160#56",
+        "key_type": "int",
+        "row_count": 714,
+        "col_count": 9,
+        "bytes": 112508,
+        "sha256": "30a1d27dc9703a61a92eeb162dc5527706f9c9bec0e9c0aee1f76d4976fb8929",
+        "file_sha256": "62cea29ecdae05c806e9bf5211460a4d2d86ab91f99b5d5e1a3390ded79f630d"
+      },
+      "spaces.s21016.navipoint": {
+        "source_ref": "HD/bin_table/index182#6",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "88395ed858b49bcf9baaba313aa5977f607eb9913045f2c612976619a8078259"
+      },
+      "spaces.s21017.navipoint": {
+        "source_ref": "HD/bin_table/index183#154",
+        "key_type": "int",
+        "row_count": 380,
+        "col_count": 7,
+        "bytes": 64984,
+        "sha256": "2183a1f036d451e0bc6f9042162cdae4f9b33a38a01fb7c87392b674605b8a6d",
+        "file_sha256": "fcbb1400f3d828581bdf65575170df2dca5962eb16ef244dd787902b6ea11f78"
+      },
+      "spaces.s21018.navipoint": {
+        "source_ref": "HD/bin_table/index41#28",
+        "key_type": "int",
+        "row_count": 70,
+        "col_count": 6,
+        "bytes": 11330,
+        "sha256": "32124888947367032c101920520fb4b19d46f95fa881fe4fc700f1648eece31b",
+        "file_sha256": "ad325070b24eb819a9b4cb62cf6eb438855c6dd06253e2983525b17fd54fb66b"
+      },
+      "spaces.s21021.navipoint": {
+        "source_ref": "HD/bin_table/index162#52",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 6,
+        "bytes": 22176,
+        "sha256": "523d2fcd0f1ff4d3358fb0843de8cdd5a53135894c5d5c08a99d882dfbf8b765",
+        "file_sha256": "b870710312f2a0457ea117e901093467ff70ecddb3f1892cca4eb6cb15ebb86a"
+      },
+      "spaces.s21023.navipoint": {
+        "source_ref": "HD/bin_table/index85#80",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23006,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "237ebe3475092263c5e0627a458144e5d28b679107e6d8b17e9dd391241dcb97"
+      },
+      "spaces.s21024.navipoint": {
+        "source_ref": "HD/bin_table/index29#150",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23007,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "b144a91bae39e7648f9dc22c1a203d975a1a0b15f517944857a42b217fd03724"
+      },
+      "spaces.s21025.navipoint": {
+        "source_ref": "HD/bin_table/index19#62",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "5deae6452437531d405a085ce78beea1d212d29c9812de24bbc9e1b5fe743d93"
+      },
+      "spaces.s21026.navipoint": {
+        "source_ref": "HD/bin_table/index219#184",
+        "key_type": "int",
+        "row_count": 2,
+        "col_count": 5,
+        "bytes": 638,
+        "sha256": "62ade74e9b890349257777ab063479aa8316458f744600b57739277970d6a891",
+        "file_sha256": "6f97ed0c97fad51c172ab2595b6dede8c6215b3237f6a1e9c054d010aff08626"
+      },
+      "spaces.s21029.navipoint": {
+        "source_ref": "HD/bin_table/index161#66",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 6,
+        "bytes": 16912,
+        "sha256": "ae8fcd4a256b2b891cf0067ac0251f2cf838a2bb73894fc5b2f63d1c0edbdd75",
+        "file_sha256": "bdf9efbe5f5e09afbd04515f03c177165bf99c6f94c9ec8235b8e244e73f54c2"
+      },
+      "spaces.s21031.navipoint": {
+        "source_ref": "HD/bin_table/index26#108",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "94a532badeaa05475f98313591f08122b70feff687e6293955f29005f894bd59"
+      },
+      "spaces.s21032.navipoint": {
+        "source_ref": "HD/bin_table/index163#86",
+        "key_type": "int",
+        "row_count": 728,
+        "col_count": 8,
+        "bytes": 115535,
+        "sha256": "28fce88ca701a094ae28fc5dd4ada7e9301de407758842db26dc629943be23c3",
+        "file_sha256": "5c14b7ac1338f6aabca77e20fea7a0835256291a435d6ce7ebfdd62047cbe5fb"
+      },
+      "spaces.s21033.navipoint": {
+        "source_ref": "HD/bin_table/index101#60",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 6,
+        "bytes": 22176,
+        "sha256": "523d2fcd0f1ff4d3358fb0843de8cdd5a53135894c5d5c08a99d882dfbf8b765",
+        "file_sha256": "60f072104c9cb46e9346725ff539c6175c30157e5b7f174f23432cc5d4d04602"
+      },
+      "spaces.s21035.navipoint": {
+        "source_ref": "HD/bin_table/index124#14",
+        "key_type": "int",
+        "row_count": 581,
+        "col_count": 8,
+        "bytes": 97471,
+        "sha256": "272e21e1351667a903c204aab978291a2a0ce49da1d805346768a97a198797f9",
+        "file_sha256": "04095e5cd389bd105901ab666a96fa9d0a6f17ef358933968cf224adeb1886fc"
+      },
+      "spaces.s21040.navipoint": {
+        "source_ref": "HD/bin_table/index170#92",
+        "key_type": "int",
+        "row_count": 727,
+        "col_count": 7,
+        "bytes": 115372,
+        "sha256": "fa84a7d6b890313e2554cfc25a494b30bb8bbd488d2e6392d0d3a6ec98a00f10",
+        "file_sha256": "fea4f2649256162a2478c45dc6ed63bc26040c6a48050100bd014c756fcb64c8"
+      },
+      "spaces.s21041.navipoint": {
+        "source_ref": "HD/bin_table/index19#102",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23007,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "41bb3ae554058f5115ce4c152ea82cf34c3e54bd68e5ed14b538d21842fe207c"
+      },
+      "spaces.s21042.navipoint": {
+        "source_ref": "HD/bin_table/index161#132",
+        "key_type": "int",
+        "row_count": 697,
+        "col_count": 7,
+        "bytes": 106957,
+        "sha256": "806bcd937b97f6e836d3a446a7968e2817fec347feceb5bf99bbe7c969a6ddbf",
+        "file_sha256": "e809f807df1fdab0c25e2991446e93687da7434d7e31f49c8cafca80313591bb"
+      },
+      "spaces.s21043.navipoint": {
+        "source_ref": "HD/bin_table/index153#54",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "d09065e135b62b94a473ddcc8cb47de03903a8c1e3c8a341d5ab02068f29718c"
+      },
+      "spaces.s21044.navipoint": {
+        "source_ref": "HD/bin_table/index85#36",
+        "key_type": "int",
+        "row_count": 615,
+        "col_count": 8,
+        "bytes": 103797,
+        "sha256": "3cdffc949b4785450b299711ae7cc8f180cbd9e50756b97ac675103f9fcf0112",
+        "file_sha256": "0caf2d4578ffe2247e6214ac1ee2eec4ea2b6e519ddf3b4d26f1e6f6d093ee65"
+      },
+      "spaces.s21046.navipoint": {
+        "source_ref": "HD/bin_table/index36#2",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258788,
+        "sha256": "62c3d4f3b03d2c5b673f390961bffad9996f147d5653947584dc63891951047a",
+        "file_sha256": "d616939e20bbf370a5aca7ffb3ee1dca1ed7646c174e95a7a2e5e6385b9abc63"
+      },
+      "spaces.s21049.navipoint": {
+        "source_ref": "HD/bin_table/index192#70",
+        "key_type": "int",
+        "row_count": 177,
+        "col_count": 6,
+        "bytes": 27797,
+        "sha256": "d684a674a8e4ebd240deb7a9695a8de75cf73f182159fdf0e148822bf487d685",
+        "file_sha256": "78d82278d6537476b0be10c7fc09bb9b26da71d164e4342faafd6843f837eab1"
+      },
+      "spaces.s21055.navipoint": {
+        "source_ref": "HD/bin_table/index154#56",
+        "key_type": "int",
+        "row_count": 1281,
+        "col_count": 8,
+        "bytes": 211437,
+        "sha256": "8164889ad7be834424e32d1be95ff34c799670e150bd8a86411f99e0d80259a7",
+        "file_sha256": "c266f877890f6932b21c6d89fcc96ad79a5428c0c9274e4906e49493a203522c"
+      },
+      "spaces.s21056.navipoint": {
+        "source_ref": "HD/bin_table/index149#128",
+        "key_type": "int",
+        "row_count": 697,
+        "col_count": 7,
+        "bytes": 106957,
+        "sha256": "806bcd937b97f6e836d3a446a7968e2817fec347feceb5bf99bbe7c969a6ddbf",
+        "file_sha256": "db1e39b6ef4e541d273c58c2a96bda5d4a3f25ea995f11e6588ef25affa7809f"
+      },
+      "spaces.s21060.navipoint": {
+        "source_ref": "HD/bin_table/index205#44",
+        "key_type": "int",
+        "row_count": 705,
+        "col_count": 7,
+        "bytes": 108328,
+        "sha256": "33e0176d8e1fa14845ebd43c81eaec339b42399846627e2b928084ac330ad685",
+        "file_sha256": "9966605af9f4f93fe7e18b82f34f4b43dd251ae2d66b59858f6036ddcde4bb34"
+      },
+      "spaces.s21062.navipoint": {
+        "source_ref": "HD/bin_table/index154#6",
+        "key_type": "int",
+        "row_count": 2987,
+        "col_count": 7,
+        "bytes": 514936,
+        "sha256": "bf1ec0aa666f2b11235dedbad9f68beb2fab4e2e4cbde6af45f7dfa76a2fdb72",
+        "file_sha256": "fad26eec1ac1216474eeab8b94451605cd612ba9e90a24ae6526d34298aaad59"
+      },
+      "spaces.s21066.navipoint": {
+        "source_ref": "HD/bin_table/index101#40",
+        "key_type": "int",
+        "row_count": 2987,
+        "col_count": 7,
+        "bytes": 514937,
+        "sha256": "bf1ec0aa666f2b11235dedbad9f68beb2fab4e2e4cbde6af45f7dfa76a2fdb72",
+        "file_sha256": "750ded1c0dd0768fd8d5ac06d804cd6a80028271e1589b1789baeebd9e9fa9da"
+      },
+      "spaces.s21069.navipoint": {
+        "source_ref": "HD/bin_table/index193#64",
+        "key_type": "int",
+        "row_count": 731,
+        "col_count": 8,
+        "bytes": 116773,
+        "sha256": "cb6a31db9b7cc6cd169391d3f7eaa66ed4307cc74f93d5f2d386778800561d47",
+        "file_sha256": "df49efb599cdcbcb306817a17a55b757bee6e66ea1ded039a1fbdf9de58e6bd6"
+      },
+      "spaces.s21073.navipoint": {
+        "source_ref": "HD/bin_table/index44#50",
+        "key_type": "int",
+        "row_count": 288,
+        "col_count": 7,
+        "bytes": 48060,
+        "sha256": "215aa51a0c6adb9bb1cfada432dded0898975e78a198242b731d9a32d85265ff",
+        "file_sha256": "afab8fed3bd1dc9024c826be3e615f0764c77afdfe6de596f9be32887320ddcd"
+      },
+      "spaces.s21074.navipoint": {
+        "source_ref": "HD/bin_table/index68#118",
+        "key_type": "int",
+        "row_count": 227,
+        "col_count": 8,
+        "bytes": 33790,
+        "sha256": "96120e899d2cb10f49556109e4d9dc1a9dd3443a050f56206afdeefa486d5b86",
+        "file_sha256": "e5c6ff47b89972e90dc2a9efab6acf9bb8b22ba84f242b9a2625c1c92c04039e"
+      },
+      "spaces.s21075.navipoint": {
+        "source_ref": "HD/bin_table/index140#60",
+        "key_type": "int",
+        "row_count": 71,
+        "col_count": 8,
+        "bytes": 11800,
+        "sha256": "9f02c6c40d596d84f410d9bd9f1884faa8a746f510de242287093250839172de",
+        "file_sha256": "c51d56b44bb7d80ff9f1d465747302d2bcd0be234446ac52dcda53f0611a4a67"
+      },
+      "spaces.s21077.navipoint": {
+        "source_ref": "HD/bin_table/index149#98",
+        "key_type": "int",
+        "row_count": 745,
+        "col_count": 8,
+        "bytes": 128678,
+        "sha256": "b2da240f9be688ea456a1dd402e835bc9f9165f560088af36f2709587ce82d60",
+        "file_sha256": "758595a951aa71e80325331419a0b3dc7c3849877df17271c204eda7cfa2a24b"
+      },
+      "spaces.s2113.navipoint": {
+        "source_ref": "HD/bin_table/index182#124",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23983,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "ef3096bf2af2d3afeef600946bcd2fae97511688ddaf1f563607506fd6d8c1ef"
+      },
+      "spaces.s2114.navipoint": {
+        "source_ref": "HD/bin_table/index192#138",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23983,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "1c416f6777a6a177133c3662e55a49559db0c0d43951d47cd0fe5fe7445ab6a5"
+      },
+      "spaces.s2115.navipoint": {
+        "source_ref": "HD/bin_table/index14#48",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23981,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "603000703042d78376c19a3a6372a04a7fd301605c0df95c0fca85d7dd9c3327"
+      },
+      "spaces.s2116.navipoint": {
+        "source_ref": "HD/bin_table/index100#44",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99759,
+        "sha256": "0518bea72bee11accd5d72b6b8dd0a0a9cca5ac46d415ea13aa2dae57a592dcd",
+        "file_sha256": "78c3a80943687420a0bb692f4ebb13058b599a32aca17da08f76cf8d7f226adf"
+      },
+      "spaces.s2117.navipoint": {
+        "source_ref": "HD/bin_table/index84#6",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99757,
+        "sha256": "51f7e1ee991bae773abfb0a467927b917445d1240b37bc6dec6402ea06f518a8",
+        "file_sha256": "77881694e12778074197a7c691b73f719127f8e614a8bdf4c329f20cf5103a65"
+      },
+      "spaces.s2118.navipoint": {
+        "source_ref": "HD/bin_table/index192#172",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99760,
+        "sha256": "51f7e1ee991bae773abfb0a467927b917445d1240b37bc6dec6402ea06f518a8",
+        "file_sha256": "1125a77007c07ff48260cef7e5a29f2acf53a0b70ca35776ca6d83ca7ab881b9"
+      },
+      "spaces.s2128.navipoint": {
+        "source_ref": "HD/bin_table/index129#2",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 9,
+        "bytes": 17232,
+        "sha256": "061cfdc7cfcf3f7d8aba8232770d0db9be8597f44233726ca7a3347c5a489800",
+        "file_sha256": "b497f19a4d2b5812cc36db65528ac44c319af324d77bdfdefb77d166b06fb4ec"
+      },
+      "spaces.s2129.navipoint": {
+        "source_ref": "HD/bin_table/index141#54",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 9,
+        "bytes": 17233,
+        "sha256": "061cfdc7cfcf3f7d8aba8232770d0db9be8597f44233726ca7a3347c5a489800",
+        "file_sha256": "42ea502c19e5e38a8afb2a7e81ad8dc6cb9219a09acf8c2917566a8616502600"
+      },
+      "spaces.s2130.navipoint": {
+        "source_ref": "HD/bin_table/index59#106",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 9,
+        "bytes": 17233,
+        "sha256": "061cfdc7cfcf3f7d8aba8232770d0db9be8597f44233726ca7a3347c5a489800",
+        "file_sha256": "7c0e5c98865fbc79e6f3fc45416a2d8fa44d630d23fc7bb17fb6abee48af8dca"
+      },
+      "spaces.s2131.navipoint": {
+        "source_ref": "HD/bin_table/index95#78",
+        "key_type": "int",
+        "row_count": 112,
+        "col_count": 9,
+        "bytes": 18322,
+        "sha256": "11f50d6e7c355d07ab95df4d3ae20eb127ea02a851eacbdc01b7671453ed5559",
+        "file_sha256": "966b98541e593e69fd24340f2832b51acd1297626dfcb038f78db066dab1e91e"
+      },
+      "spaces.s2138.navipoint": {
+        "source_ref": "HD/bin_table/index108#104",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23983,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "5c97949013ba0b7b3ce447d9733c522249fd05fe9f08fe5b77f132e8bbbfc072"
+      },
+      "spaces.s2139.navipoint": {
+        "source_ref": "HD/bin_table/index177#2",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23981,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "8e5beac04513d8c2c13cd3ab8550aae7cc4ec30a0b5fb2343c4472b7ec125bf5"
+      },
+      "spaces.s2140.navipoint": {
+        "source_ref": "HD/bin_table/index182#200",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23983,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "72e28bf35b920eb08c8ad75056c10d309e836e5610c82edcee60aa440e386b84"
+      },
+      "spaces.s2144.navipoint": {
+        "source_ref": "HD/bin_table/index41#138",
+        "key_type": "int",
+        "row_count": 83,
+        "col_count": 9,
+        "bytes": 13178,
+        "sha256": "f5e94e2b457597674afe7774e083b17785c2f924822fd88407bee44dde6a7d37",
+        "file_sha256": "9ab433ccd54070af34a5fdf9aeef4a36ec122d196930e0a1aff0cd32465128de"
+      },
+      "spaces.s2145.navipoint": {
+        "source_ref": "HD/bin_table/index137#30",
+        "key_type": "int",
+        "row_count": 83,
+        "col_count": 9,
+        "bytes": 13178,
+        "sha256": "f5e94e2b457597674afe7774e083b17785c2f924822fd88407bee44dde6a7d37",
+        "file_sha256": "c0a043dbe5bec2e07e26f5c51c586b359f648c230bb63ac775dcdd56cb916405"
+      },
+      "spaces.s2148.navipoint": {
+        "source_ref": "HD/bin_table/index109#34",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 8,
+        "bytes": 6976,
+        "sha256": "d2e00ab5ac23108e80986fa2dbe8bb4f6a7f6e56f84801cfbf2e3a1a9bf44eb6",
+        "file_sha256": "363b461c7bbb6ca92d715bf05ee6bd6c3cc153b6662c68b46e6d75964ef7708b"
+      },
+      "spaces.s2149.navipoint": {
+        "source_ref": "HD/bin_table/index97#172",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 8,
+        "bytes": 6976,
+        "sha256": "d2e00ab5ac23108e80986fa2dbe8bb4f6a7f6e56f84801cfbf2e3a1a9bf44eb6",
+        "file_sha256": "9ec15d4a284aca6b1e43ca364eb7f5bab1a8f3b7b8f773ec322e41dbd28d26f0"
+      },
+      "spaces.s2150.navipoint": {
+        "source_ref": "HD/bin_table/index197#18",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 8,
+        "bytes": 6976,
+        "sha256": "d2e00ab5ac23108e80986fa2dbe8bb4f6a7f6e56f84801cfbf2e3a1a9bf44eb6",
+        "file_sha256": "2e000b4a0953c9a39d462f665260ff7f96db94993ec8a851d1e6c7a68faa96e7"
+      },
+      "spaces.s2151.navipoint": {
+        "source_ref": "HD/bin_table/index114#86",
+        "key_type": "int",
+        "row_count": 76,
+        "col_count": 8,
+        "bytes": 11829,
+        "sha256": "b5a92ce8978f73ac2db8cb8c35b535d9a8906aad96a4568156cc1cbcd055c179",
+        "file_sha256": "0725f3e1ca1abfb6fb5a0d558780456d49ebc4dcde003a872b8e9c01aaba81bc"
+      },
+      "spaces.s2152.navipoint": {
+        "source_ref": "HD/bin_table/index54#74",
+        "key_type": "int",
+        "row_count": 76,
+        "col_count": 8,
+        "bytes": 11829,
+        "sha256": "785ce55c2bc8b1aee97fa1c55e1bb213ba3cf6ae984a93bdf278b4e58f9b888f",
+        "file_sha256": "dc85e48e33ce6bb40f20a16cf3d669a8baa852c731e04c734e3a428b257cf3e8"
+      },
+      "spaces.s2153.navipoint": {
+        "source_ref": "HD/bin_table/index192#144",
+        "key_type": "int",
+        "row_count": 76,
+        "col_count": 8,
+        "bytes": 11831,
+        "sha256": "785ce55c2bc8b1aee97fa1c55e1bb213ba3cf6ae984a93bdf278b4e58f9b888f",
+        "file_sha256": "adc98ed14590b9cd7a38703e46161495167a6aaa53912e57a5156d5e7855d293"
+      },
+      "spaces.s2160.navipoint": {
+        "source_ref": "HD/bin_table/index15#174",
+        "key_type": "int",
+        "row_count": 714,
+        "col_count": 9,
+        "bytes": 112508,
+        "sha256": "30a1d27dc9703a61a92eeb162dc5527706f9c9bec0e9c0aee1f76d4976fb8929",
+        "file_sha256": "6f4d2e6cf9c8eaf2b37eb04ae9749e7422915906941588e68b001c79bdfaaaed"
+      },
+      "spaces.s2163.navipoint": {
+        "source_ref": "HD/bin_table/index41#142",
+        "key_type": "int",
+        "row_count": 752,
+        "col_count": 9,
+        "bytes": 119083,
+        "sha256": "23e336dc3783043d38e77868220f38dcbfe9a8a56d77e71e4472d44b4ac9c275",
+        "file_sha256": "8ae8e0698915aa4d0153ddb8572a033f2804ad97e8309c75e451ed484559079c"
+      },
+      "spaces.s2167.navipoint": {
+        "source_ref": "HD/bin_table/index56#54",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23981,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "f52aa4bdf5367c375e024ecfff76a5e6ca56d81fffc6096f2554b3fe45241cc6"
+      },
+      "spaces.s2168.navipoint": {
+        "source_ref": "HD/bin_table/index128#54",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23982,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "53677b1f6d589747cd2b4ba28e2235c26671bb740473c43a1f5fcfae729c1777"
+      },
+      "spaces.s2169.navipoint": {
+        "source_ref": "HD/bin_table/index174#196",
+        "key_type": "int",
+        "row_count": 144,
+        "col_count": 9,
+        "bytes": 23983,
+        "sha256": "b00477a88aa5e5f894fcde8861ef717f37642f9f3a07c347620d211a6a684dc0",
+        "file_sha256": "bba388ee5ddbffa6227335e97271d3af9d53e931ebc6d355f9a8deb8ed58cfa5"
+      },
+      "spaces.s2170.navipoint": {
+        "source_ref": "HD/bin_table/index24#18",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99758,
+        "sha256": "0518bea72bee11accd5d72b6b8dd0a0a9cca5ac46d415ea13aa2dae57a592dcd",
+        "file_sha256": "0020f79a91936b5f7161388e6dad2dccb29544410ab392e7844fd8ebb92e8cc8"
+      },
+      "spaces.s2171.navipoint": {
+        "source_ref": "HD/bin_table/index182#118",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99760,
+        "sha256": "51f7e1ee991bae773abfb0a467927b917445d1240b37bc6dec6402ea06f518a8",
+        "file_sha256": "6e79172c4be5f85050a27cfbaa4e1f9601bb566a24695efe380fd299af9e3208"
+      },
+      "spaces.s2172.navipoint": {
+        "source_ref": "HD/bin_table/index167#8",
+        "key_type": "int",
+        "row_count": 582,
+        "col_count": 9,
+        "bytes": 99758,
+        "sha256": "51f7e1ee991bae773abfb0a467927b917445d1240b37bc6dec6402ea06f518a8",
+        "file_sha256": "031e23fa1d29ab1e00f28b410e73fff8f310bf7e0f678affb986980e920165b9"
+      },
+      "spaces.s2176.navipoint": {
+        "source_ref": "HD/bin_table/index67#22",
+        "key_type": "int",
+        "row_count": 87,
+        "col_count": 9,
+        "bytes": 13700,
+        "sha256": "965e7d52ca3d6a8ff35f35276660b0b4554169e567cd14d0305c6fd1c951bd4e",
+        "file_sha256": "e7ab859f3303281bd89fbcae9788d3353c3190d6427b85ebd33edfe97682a3b4"
+      },
+      "spaces.s22009.navipoint": {
+        "source_ref": "HD/bin_table/index16#62",
+        "key_type": "int",
+        "row_count": 63,
+        "col_count": 6,
+        "bytes": 10426,
+        "sha256": "ef01e3159b608f496996b755ff0873eb30461360b25d5cec4943413f71948fd2",
+        "file_sha256": "5c9af731e33db701d3afee425f959da21cee157d81ab641ac69ee8f7460730b5"
+      },
+      "spaces.s220103.navipoint": {
+        "source_ref": "HD/bin_table/index67#150",
+        "key_type": "int",
+        "row_count": 218,
+        "col_count": 8,
+        "bytes": 32476,
+        "sha256": "e7f621d8310aa60dbfb90776bcda32ebf8c475a15cb984fc609d38380c807bcd",
+        "file_sha256": "d61722ef381fd83d6e3f6397bdd6679104c0452be445c74abf59b6eadeff3edd"
+      },
+      "spaces.s220104.navipoint": {
+        "source_ref": "HD/bin_table/index108#28",
+        "key_type": "int",
+        "row_count": 699,
+        "col_count": 7,
+        "bytes": 107299,
+        "sha256": "b364a572e5f0f7220539a7d3ffee04403c6efe385968803159d59006705ffc90",
+        "file_sha256": "c207ee30844e53c0a66f5b0a05faa5b8c910c483eee62a28f71f9358bd9925dc"
+      },
+      "spaces.s220109.navipoint": {
+        "source_ref": "HD/bin_table/index1#10",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23006,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "fb3752103b4443d5cf4e83c15b43a20df44434a2b3757016ed653a017ad25260"
+      },
+      "spaces.s220112.navipoint": {
+        "source_ref": "HD/bin_table/index171#36",
+        "key_type": "int",
+        "row_count": 33,
+        "col_count": 6,
+        "bytes": 5569,
+        "sha256": "d214703c7f051b1714bb0bdec2f5c7f22b805ceafcf6b001c5a02f920bf7c7cd",
+        "file_sha256": "94f28e0c0aee433d9f16127e27b1e0dedaad7e2e745d461332c1d88344033377"
+      },
+      "spaces.s220115.navipoint": {
+        "source_ref": "HD/bin_table/index14#118",
+        "key_type": "int",
+        "row_count": 334,
+        "col_count": 8,
+        "bytes": 53695,
+        "sha256": "f767c873feb13c7c9e7f41fc52b10100e8ab290ef290fa5825625b5277ff9fef",
+        "file_sha256": "c8f8f5773a2eb4484c86218d3f31d3c5b89626a26aa2013d168f3b6c19b2cfb7"
+      },
+      "spaces.s220116.navipoint": {
+        "source_ref": "HD/bin_table/index10#36",
+        "key_type": "int",
+        "row_count": 733,
+        "col_count": 8,
+        "bytes": 117022,
+        "sha256": "8a95c4f82c7b33837fc1112b7a8e76c8684e52cdb0cc32708c281f257e949f8d",
+        "file_sha256": "3d2bdb8cbe78bf630b88ef376eaa8b060782900492ea5a19cb2e5dffbea10757"
+      },
+      "spaces.s220117.navipoint": {
+        "source_ref": "HD/bin_table/index113#18",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234405,
+        "sha256": "06ec32a115ecd9f24fc6a2773184bdddb8a4bbcc1bcb4dc67ed6c8fdd757e857",
+        "file_sha256": "a4a8df538a21460f9321662eee4957b39695656f0728dfba3246708d3b2d4c9e"
+      },
+      "spaces.s220118.navipoint": {
+        "source_ref": "HD/bin_table/index108#78",
+        "key_type": "int",
+        "row_count": 236,
+        "col_count": 8,
+        "bytes": 38744,
+        "sha256": "f911eac8704eea5e1008ea00009ac089a50f4bd7499238272647436ca4ca1abe",
+        "file_sha256": "5786812a50d366a3749e453ddf45929d5e80f7cb680517dc301a304875b71a6c"
+      },
+      "spaces.s220120.navipoint": {
+        "source_ref": "HD/bin_table/index192#10",
+        "key_type": "int",
+        "row_count": 136,
+        "col_count": 6,
+        "bytes": 22476,
+        "sha256": "cb9604d092929dd37347017c10a01cdb9b24311449016c2d34617711d19e0788",
+        "file_sha256": "c775d72a50ff5714869ccb3b972ff6d1014f0b481c2c420168ad1960825a2499"
+      },
+      "spaces.s220122.navipoint": {
+        "source_ref": "HD/bin_table/index164#46",
+        "key_type": "int",
+        "row_count": 342,
+        "col_count": 7,
+        "bytes": 57067,
+        "sha256": "4ba8a6dbed9ed9478c253701248c586bcd6492058ba8e320e20ab4418e976148",
+        "file_sha256": "2b651f7625757dd0de745d8faac122836606c37dacb18d09e570d5c5681ea4ef"
+      },
+      "spaces.s22014.navipoint": {
+        "source_ref": "HD/bin_table/index204#136",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258876,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "73266f66060d6dcedafddd5a9da8f0c6967cf3b1efa8875d1b9c90ca7cd17943"
+      },
+      "spaces.s22018.navipoint": {
+        "source_ref": "HD/bin_table/index191#16",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "219696fe2411716fddeeb21d381ede2a1e01c2b6e1ae4da627b0f9e7bd0a3bc9"
+      },
+      "spaces.s22020.navipoint": {
+        "source_ref": "HD/bin_table/index82#178",
+        "key_type": "int",
+        "row_count": 1485,
+        "col_count": 8,
+        "bytes": 234152,
+        "sha256": "91eff1a232b5f8c962d1062f6ba166512862698c7205b05ff36159cc2c601cb9",
+        "file_sha256": "e9601bded590734e665382058d6cf53ca4b1403a2b54f5c4361e3434a393f60c"
+      },
+      "spaces.s22023.navipoint": {
+        "source_ref": "HD/bin_table/index192#92",
+        "key_type": "int",
+        "row_count": 177,
+        "col_count": 6,
+        "bytes": 27797,
+        "sha256": "d684a674a8e4ebd240deb7a9695a8de75cf73f182159fdf0e148822bf487d685",
+        "file_sha256": "1517f3bd0e42b9dc36ee203e31a00ba7ed55213778a2847853592c5ce6e8b725"
+      },
+      "spaces.s22024.navipoint": {
+        "source_ref": "HD/bin_table/index107#22",
+        "key_type": "int",
+        "row_count": 204,
+        "col_count": 7,
+        "bytes": 33798,
+        "sha256": "0b7eb0353ed49c287d7035789758274f184c91b334d86697a7a96d5424c7f634",
+        "file_sha256": "7ff0bb2fa667bef1806d76c8271d4faca8c57d8017c4a88b229823625a160e96"
+      },
+      "spaces.s22028.navipoint": {
+        "source_ref": "HD/bin_table/index189#72",
+        "key_type": "int",
+        "row_count": 204,
+        "col_count": 7,
+        "bytes": 33798,
+        "sha256": "0b7eb0353ed49c287d7035789758274f184c91b334d86697a7a96d5424c7f634",
+        "file_sha256": "e9e2078019072f57561a01a688e3a7b4a53ca1b62c3308e42bf4b2ebfc9c5faf"
+      },
+      "spaces.s2203.navipoint": {
+        "source_ref": "HD/bin_table/index113#38",
+        "key_type": "int",
+        "row_count": 87,
+        "col_count": 9,
+        "bytes": 13701,
+        "sha256": "965e7d52ca3d6a8ff35f35276660b0b4554169e567cd14d0305c6fd1c951bd4e",
+        "file_sha256": "809b0c5f8cee1c05685e9e21432b4482808d7ee10a0d21b6f01864e4d5e60dc4"
+      },
+      "spaces.s2204.navipoint": {
+        "source_ref": "HD/bin_table/index131#138",
+        "key_type": "int",
+        "row_count": 87,
+        "col_count": 9,
+        "bytes": 13702,
+        "sha256": "965e7d52ca3d6a8ff35f35276660b0b4554169e567cd14d0305c6fd1c951bd4e",
+        "file_sha256": "5680a06168e8a9968526cdaba9a3c9ae4809714e8884be4b3d2ed3bb72bef113"
+      },
+      "spaces.s2205.navipoint": {
+        "source_ref": "HD/bin_table/index1#76",
+        "key_type": "int",
+        "row_count": 87,
+        "col_count": 9,
+        "bytes": 13699,
+        "sha256": "965e7d52ca3d6a8ff35f35276660b0b4554169e567cd14d0305c6fd1c951bd4e",
+        "file_sha256": "7812b36d284d752d154a0e576a9eb53af01f46ae4edc4d727f7e3030eb032b6d"
+      },
+      "spaces.s230014.navipoint": {
+        "source_ref": "HD/bin_table/index186#36",
+        "key_type": "int",
+        "row_count": 726,
+        "col_count": 8,
+        "bytes": 125378,
+        "sha256": "74d548ca6721f1110103915b3543a93db1471403079eaae5a025c192a9f7a615",
+        "file_sha256": "8d40f2766f1879d06e4af6d03898a68ff09bf7a9acdc05a28ca9a3e6c8c0ec02"
+      },
+      "spaces.s230017.navipoint": {
+        "source_ref": "HD/bin_table/index98#2",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8741,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "08cae9183ed239850d2ede095ec7f4df75a02adc7230ea0063e17d2b111d5a50"
+      },
+      "spaces.s24.navipoint": {
+        "source_ref": "HD/bin_table/index187#0",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23003,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "734adef3db01a8a129d90b8208da9497a12325a09db1889972f7b8436b2b1f30"
+      },
+      "spaces.s250003.navipoint": {
+        "source_ref": "HD/bin_table/index228#20",
+        "key_type": "int",
+        "row_count": 1879,
+        "col_count": 7,
+        "bytes": 304337,
+        "sha256": "015a8fc77d973449b8285fe875d99273ccacd04367463a5f81cf6b677ce5586f",
+        "file_sha256": "39feab0624320dd892421397cb33619fb70fe2f0a2dd256260c1259238040a90"
+      },
+      "spaces.s25010.navipoint": {
+        "source_ref": "HD/bin_table/index54#106",
+        "key_type": "int",
+        "row_count": 1628,
+        "col_count": 8,
+        "bytes": 259148,
+        "sha256": "663af227a83b6de7697caf9837af97825b4614c6caad4e491426298b500d8fc0",
+        "file_sha256": "a6ea16d645928d67fb7bedb05c6dccfdfb2fc71738a7facb3a611987e4660727"
+      },
+      "spaces.s25310.navipoint": {
+        "source_ref": "HD/bin_table/index229#26",
+        "key_type": "int",
+        "row_count": 1628,
+        "col_count": 8,
+        "bytes": 259148,
+        "sha256": "663af227a83b6de7697caf9837af97825b4614c6caad4e491426298b500d8fc0",
+        "file_sha256": "31f1286dd208e7959bc8517c3ed7dfdad8152fca97c3f336cbc287a048285eea"
+      },
+      "spaces.s25901.navipoint": {
+        "source_ref": "HD/bin_table/index136#56",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "feccd557c2ef3ca6248437c4704458b9fa75a50a3e000dfe5a8f3e0189846bf6"
+      },
+      "spaces.s25902.navipoint": {
+        "source_ref": "HD/bin_table/index94#108",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "472755275b97b09ca5e87469d9a34d393834c7ef448e40b79587c3a01781569c"
+      },
+      "spaces.s25903.navipoint": {
+        "source_ref": "HD/bin_table/index223#94",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "a5eabfc5f7ae520b16ce688ec1e3f85d25b74e4fa6a39c7ffd3f72aed6b7d277"
+      },
+      "spaces.s25904.navipoint": {
+        "source_ref": "HD/bin_table/index22#4",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258873,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "52a3b6d199af37ae22685797f14233cc2726b348f4cc65db401199f27563dd93"
+      },
+      "spaces.s25905.navipoint": {
+        "source_ref": "HD/bin_table/index152#150",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258876,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "e9beafb6404e343545e29c17c31968484562e593ad860f9fe94d63e40e2cdd02"
+      },
+      "spaces.s25906.navipoint": {
+        "source_ref": "HD/bin_table/index182#188",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258876,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "5f56c4b0e4b200ffaf166c8148dcde1e25c511e26616719df90451f46647238d"
+      },
+      "spaces.s25907.navipoint": {
+        "source_ref": "HD/bin_table/index120#22",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "a5c33834a4bcfad1073e4380a98fa7e1f6621bbde2ceb1ed13cd0d689d85485f"
+      },
+      "spaces.s25908.navipoint": {
+        "source_ref": "HD/bin_table/index21#62",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258874,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "7cf8b50950e7729e350c07518963892f667d9acd520209800a5852a3947426c2"
+      },
+      "spaces.s25909.navipoint": {
+        "source_ref": "HD/bin_table/index67#124",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "210d8a7f5d751cdce5d78f3d42bab285e5464cf70699f8fdeec5f2f4f506c1fa"
+      },
+      "spaces.s25910.navipoint": {
+        "source_ref": "HD/bin_table/index217#8",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258874,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "7d67f8af3c785945a4a29190fdde259aa3cd2e67633b8a9d714e792ae26d05a6"
+      },
+      "spaces.s25911.navipoint": {
+        "source_ref": "HD/bin_table/index98#14",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258874,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "aa1df4585773698c1ca6c4bbfa321c4019354d38b016625693b1053ccb4f22a6"
+      },
+      "spaces.s25912.navipoint": {
+        "source_ref": "HD/bin_table/index50#68",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258874,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "993d81a2c3815457be55e27e21c642cefda2976e57fd6f7cd5cedcd54c6fec62"
+      },
+      "spaces.s25913.navipoint": {
+        "source_ref": "HD/bin_table/index104#64",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "c64e51c3f23e60ecc31eed6b4ca478e11f18f706f2f378b28380ebf0c5868f13"
+      },
+      "spaces.s25914.navipoint": {
+        "source_ref": "HD/bin_table/index125#128",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258876,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "38b9fc40eee6bbd97fc7448e5bc986be74c2fb48bbea8fed8d6a74d7d93cd0f4"
+      },
+      "spaces.s25915.navipoint": {
+        "source_ref": "HD/bin_table/index165#20",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "fddb350047135136e4f53ac699442b2798f9a6e05dcd55bc86b32def4b0b5e2a"
+      },
+      "spaces.s25916.navipoint": {
+        "source_ref": "HD/bin_table/index220#36",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "0bc9daa015eca6ac80ad0a522cf259552d6a9cdc1d0a20b4bf70172e42a29ba5"
+      },
+      "spaces.s25917.navipoint": {
+        "source_ref": "HD/bin_table/index178#58",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "1af8d7c1e79557eb58a73637a14055287787fe279f665ee2a4f6cf5ecaf0e46d"
+      },
+      "spaces.s25918.navipoint": {
+        "source_ref": "HD/bin_table/index146#32",
+        "key_type": "int",
+        "row_count": 757,
+        "col_count": 8,
+        "bytes": 131233,
+        "sha256": "803af5c13a76b4833fbe68b7f816564af7e3cac9bac70801e437626e89daf045",
+        "file_sha256": "c66d9d651b32d7d8b61116fa642f4083dca0864b5275c23293212a6f35de26e4"
+      },
+      "spaces.s25924.navipoint": {
+        "source_ref": "HD/bin_table/index203#136",
+        "key_type": "int",
+        "row_count": 789,
+        "col_count": 7,
+        "bytes": 123173,
+        "sha256": "6325bbbca4cfd593e3a798ed9d8aa49832bcdfe24999e8d30566e78136c25f64",
+        "file_sha256": "7d3e263fca2819159fc94f5ed7bd71e0e7fcb596b171bbf8e8afd090a4e423f6"
+      },
+      "spaces.s26.navipoint": {
+        "source_ref": "HD/bin_table/index124#78",
+        "key_type": "int",
+        "row_count": 136,
+        "col_count": 6,
+        "bytes": 22472,
+        "sha256": "cb9604d092929dd37347017c10a01cdb9b24311449016c2d34617711d19e0788",
+        "file_sha256": "db2dc4bb9146d070380f6ffb1fd0d694fe4834e93cab72e68696cbcb0be38121"
+      },
+      "spaces.s2600.navipoint": {
+        "source_ref": "HD/bin_table/index171#68",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "42dc8784d5f4a985ef0162a851aa22a9211900a5b15977741184625589c02cee"
+      },
+      "spaces.s26004.navipoint": {
+        "source_ref": "HD/bin_table/index76#30",
+        "key_type": "int",
+        "row_count": 1485,
+        "col_count": 8,
+        "bytes": 234151,
+        "sha256": "21995829f5bf7a25dad1daf8438db9472278b14f614fc8399f38a65cc86536b8",
+        "file_sha256": "5c066c06dc2d73e3d873890a82963063e374d5c3b190a843db24e28b70736c1e"
+      },
+      "spaces.s2602.navipoint": {
+        "source_ref": "HD/bin_table/index219#90",
+        "key_type": "int",
+        "row_count": 23,
+        "col_count": 6,
+        "bytes": 3830,
+        "sha256": "1fac2ac10ec3a185cb6c5cd1657d5690ec1e7d99ebdf776001e3761e42459515",
+        "file_sha256": "d0590284c7ec614348109d68b88fe6c00709b4e1aff7c526f874be25729d4d6d"
+      },
+      "spaces.s2605.navipoint": {
+        "source_ref": "HD/bin_table/index67#152",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "9cfa4df71232cfc72739fbdf1b03accd495fdd56b35c1a565a7dccdb8d1314a7"
+      },
+      "spaces.s2612.navipoint": {
+        "source_ref": "HD/bin_table/index86#62",
+        "key_type": "int",
+        "row_count": 1879,
+        "col_count": 7,
+        "bytes": 304334,
+        "sha256": "015a8fc77d973449b8285fe875d99273ccacd04367463a5f81cf6b677ce5586f",
+        "file_sha256": "a3e1da698aa68ec868dba72152857da01ec98bc6d08cbe9ebd709df67d2b7ca7"
+      },
+      "spaces.s27000.navipoint": {
+        "source_ref": "HD/bin_table/index107#0",
+        "key_type": "int",
+        "row_count": 204,
+        "col_count": 6,
+        "bytes": 33779,
+        "sha256": "7a1deec1965939d2c588516a6fdebc2197255c8a958e9819d2df6ace250ecdea",
+        "file_sha256": "b6698d70df129879816280725b26a980edbf824d51ba635e65062777a08e807f"
+      },
+      "spaces.s29000.navipoint": {
+        "source_ref": "HD/bin_table/index55#4",
+        "key_type": "int",
+        "row_count": 167,
+        "col_count": 6,
+        "bytes": 25672,
+        "sha256": "808549fc0114657adee615074654be345b2012f51c2be426143ab36285f8049c",
+        "file_sha256": "c0fbacb2ef624bb5eb41463e1b2f83806fcfe5f184352ce14f099a730ce96995"
+      },
+      "spaces.s29001.navipoint": {
+        "source_ref": "HD/bin_table/index133#20",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233257,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "e8562e099ae0b3824ec23549136f4ce003302dc8f9dd4b50c7e681fd6eba0f9a"
+      },
+      "spaces.s29003.navipoint": {
+        "source_ref": "HD/bin_table/index41#12",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "7ed101af797e587fa831da19fe0072c72d68e9df3e103680bedd60221ef18c4d"
+      },
+      "spaces.s29004.navipoint": {
+        "source_ref": "HD/bin_table/index212#54",
+        "key_type": "int",
+        "row_count": 101,
+        "col_count": 6,
+        "bytes": 16528,
+        "sha256": "2c6f63c9d9eaa3eaef6a7699421d2c656c6b45f05b3e09c019fb64b62f867b3f",
+        "file_sha256": "a604eb0f2ba0c7fc4e997d6891f46de7482bf396075999229c3bd1c8e8039c70"
+      },
+      "spaces.s29005.navipoint": {
+        "source_ref": "HD/bin_table/index131#2",
+        "key_type": "int",
+        "row_count": 154,
+        "col_count": 6,
+        "bytes": 23006,
+        "sha256": "5090134851436acee86313b5fe00c4d104b2bcc112421b0e567f4b3de3a3cc97",
+        "file_sha256": "d2dc6794f73cd4bee34ab941958ae906215a21ab507d1f8a76894c8ad355f8c9"
+      },
+      "spaces.s29006.navipoint": {
+        "source_ref": "HD/bin_table/index15#112",
+        "key_type": "int",
+        "row_count": 381,
+        "col_count": 7,
+        "bytes": 65382,
+        "sha256": "4941963df6484b615088d1f8321808c9e210fc63802c3aa4b1ec7698949b765c",
+        "file_sha256": "03941ca0a6097588c8c0b9fb358c95deea474156c9261491ab095a07fd46c3b6"
+      },
+      "spaces.s29010.navipoint": {
+        "source_ref": "HD/bin_table/index200#0",
+        "key_type": "int",
+        "row_count": 727,
+        "col_count": 7,
+        "bytes": 115371,
+        "sha256": "fa84a7d6b890313e2554cfc25a494b30bb8bbd488d2e6392d0d3a6ec98a00f10",
+        "file_sha256": "53e908e0b46b2224548f28f8aa033ea0fe505c4a56a998231f084045c32f105a"
+      },
+      "spaces.s29011.navipoint": {
+        "source_ref": "HD/bin_table/index226#84",
+        "key_type": "int",
+        "row_count": 1457,
+        "col_count": 8,
+        "bytes": 228878,
+        "sha256": "3d650e49c2159869074dfea7851c20fca866d2c976a61188d62023419685fa9c",
+        "file_sha256": "995cef3c7b14bdee7adfd662c6cafbcb20122b27c21d7950d77639e8d77e6cc7"
+      },
+      "spaces.s31001.navipoint": {
+        "source_ref": "HD/bin_table/index82#90",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "62f87714926d61464baefa3f0de3f7e689b3e39b95ad5be1a1bb433649a8d72b"
+      },
+      "spaces.s31004.navipoint": {
+        "source_ref": "HD/bin_table/index147#10",
+        "key_type": "int",
+        "row_count": 165,
+        "col_count": 6,
+        "bytes": 26004,
+        "sha256": "1123e4114707b554556b74796babd01054650a5562f7fb876d773a3ed66fa2dc",
+        "file_sha256": "ad9e8f2ee87a287386cd26d25be28b872b9de75cbc5456ef61e0cc8cf98502ab"
+      },
+      "spaces.s31022.navipoint": {
+        "source_ref": "HD/bin_table/index167#2",
+        "key_type": "int",
+        "row_count": 469,
+        "col_count": 8,
+        "bytes": 78375,
+        "sha256": "f7658e20c97e000322ddcd218b9e7841491a69665c34725e3e1238c001b48731",
+        "file_sha256": "f8e724092bd7b35e8e71077be472a0576359668854524916dd70bebacfbe10c3"
+      },
+      "spaces.s31028.navipoint": {
+        "source_ref": "HD/bin_table/index124#118",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204084,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "c44505edd90d961621ac28db6ab614b99ff5cc91864d6fba86d83d7d764ccfb2"
+      },
+      "spaces.s31030.navipoint": {
+        "source_ref": "HD/bin_table/index87#112",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 8,
+        "bytes": 204102,
+        "sha256": "c518c998fbc96155fa0016860902bb645ec78ce4dc0e28543dd74b639ed81442",
+        "file_sha256": "3b9e49ec9740d9ecb651f1d8024731ca7ad14ca41eba0cbd7f0b8e563623aec6"
+      },
+      "spaces.s31031.navipoint": {
+        "source_ref": "HD/bin_table/index144#72",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 8,
+        "bytes": 204114,
+        "sha256": "906e5d508662eed46d35f1fe1c46b51d055fd4473d291ed7795d88d6b556a411",
+        "file_sha256": "cff691591306968d1c5d8071452d8815351e5ff6a98ddeb37e3254ebf5c36beb"
+      },
+      "spaces.s31034.navipoint": {
+        "source_ref": "HD/bin_table/index24#36",
+        "key_type": "int",
+        "row_count": 1481,
+        "col_count": 8,
+        "bytes": 233256,
+        "sha256": "ff6688ae51f74183b5016810cd8c74fe65a76c9142dc54b379d3f92629e94707",
+        "file_sha256": "4776864d94977c094ebd6fe202aadd3448a92c156570be9d7668375ab3765305"
+      },
+      "spaces.s31037.navipoint": {
+        "source_ref": "HD/bin_table/index196#90",
+        "key_type": "int",
+        "row_count": 165,
+        "col_count": 6,
+        "bytes": 26004,
+        "sha256": "1123e4114707b554556b74796babd01054650a5562f7fb876d773a3ed66fa2dc",
+        "file_sha256": "23c3e4fff3858ce1e213416f47402ab3bd9e5586d99d2c9363f60e4d63c895a3"
+      },
+      "spaces.s31052.navipoint": {
+        "source_ref": "HD/bin_table/index131#124",
+        "key_type": "int",
+        "row_count": 1281,
+        "col_count": 8,
+        "bytes": 211438,
+        "sha256": "6522f623b3483e1592c346970c98711cb32c5864871138062b788330be071e9b",
+        "file_sha256": "7775def25d08a5099c722dd25ddd3d69f18322ba488bec895d8e1e305beb5e56"
+      },
+      "spaces.s31053.navipoint": {
+        "source_ref": "HD/bin_table/index85#64",
+        "key_type": "int",
+        "row_count": 2987,
+        "col_count": 7,
+        "bytes": 514936,
+        "sha256": "bf1ec0aa666f2b11235dedbad9f68beb2fab4e2e4cbde6af45f7dfa76a2fdb72",
+        "file_sha256": "d62f2cbd94d2024a7a0210a2bab26fb92a1d7929530e87289f83b6d7048ceb81"
+      },
+      "spaces.s31054.navipoint": {
+        "source_ref": "HD/bin_table/index126#134",
+        "key_type": "int",
+        "row_count": 342,
+        "col_count": 7,
+        "bytes": 57067,
+        "sha256": "4ba8a6dbed9ed9478c253701248c586bcd6492058ba8e320e20ab4418e976148",
+        "file_sha256": "ac74d1e12bda2b0055c31598d15b2ee7297e56b05c040cc3b6d04cdf6b38d129"
+      },
+      "spaces.s31055.navipoint": {
+        "source_ref": "HD/bin_table/index231#6",
+        "key_type": "int",
+        "row_count": 180,
+        "col_count": 8,
+        "bytes": 28769,
+        "sha256": "bb4ada1e1ebbbe6d5c2c1e1725180b5ebf951a858764b4aa61b8a71f1a56100e",
+        "file_sha256": "13ea60bf0c675f5513aa4abd956ca0e42104fcc936eb472b5f472fef2652e670"
+      },
+      "spaces.s32000.navipoint": {
+        "source_ref": "HD/bin_table/index196#46",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "88f10da4f9ef035c17b07d7118a70d378d7b4972f81753a9c0efcf3c27c77043"
+      },
+      "spaces.s34.navipoint": {
+        "source_ref": "HD/bin_table/index80#0",
+        "key_type": "int",
+        "row_count": 236,
+        "col_count": 8,
+        "bytes": 38738,
+        "sha256": "cdb550686af70a3db83252a5ff0edf6fb04b9c545f5759b17a8d08708af451df",
+        "file_sha256": "f2a7584916477c132b4d15a0675f7325e3a04b5c48b46cbd0b17f3176c8e1055"
+      },
+      "spaces.s40101.navipoint": {
+        "source_ref": "HD/bin_table/index162#136",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258876,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "8f4407fde265f0e43c0274218a197523a6f814fa6ffdf77ffd6a5a8c77d8d983"
+      },
+      "spaces.s40104.navipoint": {
+        "source_ref": "HD/bin_table/index108#46",
+        "key_type": "int",
+        "row_count": 165,
+        "col_count": 6,
+        "bytes": 26004,
+        "sha256": "1123e4114707b554556b74796babd01054650a5562f7fb876d773a3ed66fa2dc",
+        "file_sha256": "07f75da3bd77a1ec471b902ee0f25926a2731c708cbaa843e2e98adf0bbb4e28"
+      },
+      "spaces.s40121.navipoint": {
+        "source_ref": "HD/bin_table/index124#32",
+        "key_type": "int",
+        "row_count": 727,
+        "col_count": 7,
+        "bytes": 115372,
+        "sha256": "fa84a7d6b890313e2554cfc25a494b30bb8bbd488d2e6392d0d3a6ec98a00f10",
+        "file_sha256": "da1f33239dd9cd220c31a415a734ca11e0ba6da5252bf30f4cd03ba29a23ef1c"
+      },
+      "spaces.s40123.navipoint": {
+        "source_ref": "HD/bin_table/index183#104",
+        "key_type": "int",
+        "row_count": 1285,
+        "col_count": 8,
+        "bytes": 212212,
+        "sha256": "5d9af91706bff09286ce5f7c883177dc5c4eefda289e3beb133d74b4eb67c8d4",
+        "file_sha256": "dcf34f48c6768850db0ab4d43d5ba2e99905312f87b01b4a94e8c295406a8ee9"
+      },
+      "spaces.s40125.navipoint": {
+        "source_ref": "HD/bin_table/index23#62",
+        "key_type": "int",
+        "row_count": 228,
+        "col_count": 8,
+        "bytes": 37455,
+        "sha256": "88c27717153544938a7b8e32903d4c7f9938c9e4eaed6dab7c468960f19dfd18",
+        "file_sha256": "88e99b3d69553b173e5e3ca8683cf772eb07ac31a1d8a980250b03fe0d67d84b"
+      },
+      "spaces.s40130.navipoint": {
+        "source_ref": "HD/bin_table/index8#108",
+        "key_type": "int",
+        "row_count": 2987,
+        "col_count": 7,
+        "bytes": 514936,
+        "sha256": "bf1ec0aa666f2b11235dedbad9f68beb2fab4e2e4cbde6af45f7dfa76a2fdb72",
+        "file_sha256": "f30b9396d7fbc82f00051d983e16fca52f9bf692c981166b175b4a0a1ec63eb4"
+      },
+      "spaces.s40145.navipoint": {
+        "source_ref": "HD/bin_table/index85#10",
+        "key_type": "int",
+        "row_count": 1951,
+        "col_count": 7,
+        "bytes": 315771,
+        "sha256": "433a72a16a38dd4f61082d68714b5753e4e5ab4f9a80b6ca5f699fb2306f369d",
+        "file_sha256": "16a40896da996f3b55213bf5c70222b7797a9942163365034ac9f0a827f97793"
+      },
+      "spaces.s40146.navipoint": {
+        "source_ref": "HD/bin_table/index107#64",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "feb183ff0db7bd6d28fb363b9934737712f9adda1020edc74a06782df35de647"
+      },
+      "spaces.s41.navipoint": {
+        "source_ref": "HD/bin_table/index226#60",
+        "key_type": "int",
+        "row_count": 342,
+        "col_count": 7,
+        "bytes": 57061,
+        "sha256": "8ddcad03dcce9825d3af552b004f0acbb60f9cd05175c4844a4f41145ed62135",
+        "file_sha256": "2e31c3aeaef9375c216ed95ed844ce5bd4687d3374c9f58a0c0471bf9661084b"
+      },
+      "spaces.s41250.navipoint": {
+        "source_ref": "HD/bin_table/index229#18",
+        "key_type": "int",
+        "row_count": 228,
+        "col_count": 8,
+        "bytes": 37494,
+        "sha256": "44a451dd2988176bd440b8047e09b22e3e3c99691be4c7071316d70d109c6ebc",
+        "file_sha256": "a176302840b34cdb39ccbd18c052a009cf9254e6a1269a48bf84cf703e16c281"
+      },
+      "spaces.s41251.navipoint": {
+        "source_ref": "HD/bin_table/index227#86",
+        "key_type": "int",
+        "row_count": 697,
+        "col_count": 7,
+        "bytes": 107049,
+        "sha256": "09c047e4a2b4a90669ace83c829fcd4c26b9f74eb81f76f2ce38eaedb3cc32b0",
+        "file_sha256": "87fd5e4cad13845f86c4e4254374a2bf3408dd79a8687bf69adcccd4107b0faf"
+      },
+      "spaces.s41465.navipoint": {
+        "source_ref": "HD/bin_table/index21#26",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258874,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "a49909793b9478620510f1365e0fa853ed879fec93d13c6db474cc3ba37f6414"
+      },
+      "spaces.s41496.navipoint": {
+        "source_ref": "HD/bin_table/index186#46",
+        "key_type": "int",
+        "row_count": 202,
+        "col_count": 6,
+        "bytes": 33379,
+        "sha256": "8af468c154452700a39af29ccfb4f37591f5e8f85db44119c25527868371fd45",
+        "file_sha256": "2a210a0c66e21ac7c616e081a4408d2e10dbc982a857a5911cd3c623a0f2d8b2"
+      },
+      "spaces.s41609.navipoint": {
+        "source_ref": "HD/bin_table/index126#138",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 7,
+        "bytes": 22196,
+        "sha256": "832e416f3d71698ebda11ffc7472e7711653e71e167668edeb0a65214e33ba8d",
+        "file_sha256": "b1af6e40b45d80afbe62d3e24d88e9ec08adb47e8f1edadf7c7ec889a7e9636d"
+      },
+      "spaces.s41778.navipoint": {
+        "source_ref": "HD/bin_table/index181#78",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 8,
+        "bytes": 234404,
+        "sha256": "06ec32a115ecd9f24fc6a2773184bdddb8a4bbcc1bcb4dc67ed6c8fdd757e857",
+        "file_sha256": "4f6dd3e52d9b217d169de2849c42db6e07ad1ed6cdf2a76851f555f3f0536c9c"
+      },
+      "spaces.s44.navipoint": {
+        "source_ref": "HD/bin_table/index125#70",
+        "key_type": "int",
+        "row_count": 104,
+        "col_count": 7,
+        "bytes": 16941,
+        "sha256": "2bfd3b441017e9d467b99f594568af45a0d4a7e6e529c9ff7005a63adffb9822",
+        "file_sha256": "7b123eeada6340bba95ef6887634742508dac58da7828b25f5cd84aac67fdf4c"
+      },
+      "spaces.s45.navipoint": {
+        "source_ref": "HD/bin_table/index15#108",
+        "key_type": "int",
+        "row_count": 49,
+        "col_count": 7,
+        "bytes": 8739,
+        "sha256": "5e20cdaf7f93e1d9f0a1bb00620d14d025442e0fb59c4801094af6706aa2c0fb",
+        "file_sha256": "8e8926ab89c2d18f1dc4c1b1c0b219853301466a7b4170735115e7bfeafaee33"
+      },
+      "spaces.s45010.navipoint": {
+        "source_ref": "HD/bin_table/index100#110",
+        "key_type": "int",
+        "row_count": 717,
+        "col_count": 8,
+        "bytes": 123378,
+        "sha256": "95cef21bfa7428249233df2eabd9a48a1d2d008f4e09e3665423298e209c9b7a",
+        "file_sha256": "314a077e54dc853a6108cb72f81068f5ece126990169815ae869d42b9c6f8360"
+      },
+      "spaces.s45011.navipoint": {
+        "source_ref": "HD/bin_table/index123#6",
+        "key_type": "int",
+        "row_count": 719,
+        "col_count": 8,
+        "bytes": 123759,
+        "sha256": "ee03dc70792cc3d7f3bbcb69e75bb4a92dc141f6d788c5876856450ce1f0be12",
+        "file_sha256": "1209ff0188d0919c47573af73940769cfcc81fd63896fcff324b9f2aad9f01d0"
+      },
+      "spaces.s45012.navipoint": {
+        "source_ref": "HD/bin_table/index172#18",
+        "key_type": "int",
+        "row_count": 720,
+        "col_count": 8,
+        "bytes": 123936,
+        "sha256": "dbf44f28d8a4dac5febc4266a101a2f04b55bdfb8a1d1bd1e063a6294d4329e5",
+        "file_sha256": "c0f7e92dc8a08338116b9c539da525e4d0740781d70a5411c39769ce9f012436"
+      },
+      "spaces.s50004.navipoint": {
+        "source_ref": "HD/bin_table/index57#140",
+        "key_type": "int",
+        "row_count": 2935,
+        "col_count": 8,
+        "bytes": 505791,
+        "sha256": "0af7153a0937a8039cbfbcdaa4cebfe5b401fb76128b24f5e7d0fcdd2d94edff",
+        "file_sha256": "23db421621c77c2b6956ee62d4124f4dc4c27910b1b8cadcbf7d19ce98467b19"
+      },
+      "spaces.s50006.navipoint": {
+        "source_ref": "HD/bin_table/index46#66",
+        "key_type": "int",
+        "row_count": 2935,
+        "col_count": 7,
+        "bytes": 505245,
+        "sha256": "1250b69ef3888c8735de1ae7acc040a335084f843846250c577871af3cdd71d8",
+        "file_sha256": "9bc272eacebf687bde252e6fdf25e72e806c249581c5fdd24af38877e65de7fd"
+      },
+      "spaces.s50007.navipoint": {
+        "source_ref": "HD/bin_table/index23#0",
+        "key_type": "int",
+        "row_count": 2986,
+        "col_count": 7,
+        "bytes": 511701,
+        "sha256": "f7c290f2a1cd11404291f080ea498f1ca42e47e63e6f47c2937cc33ff0e059b3",
+        "file_sha256": "44288b8fb5606f34bb8f84d49e9732b617748840b9b71e5ff0f9b97424239783"
+      },
+      "spaces.s50011.navipoint": {
+        "source_ref": "HD/bin_table/index193#32",
+        "key_type": "int",
+        "row_count": 733,
+        "col_count": 8,
+        "bytes": 117022,
+        "sha256": "8a95c4f82c7b33837fc1112b7a8e76c8684e52cdb0cc32708c281f257e949f8d",
+        "file_sha256": "bd0a66289f2b4076d4adb56369ccc0689bb28bb4d1483631ebc34c97d2e3d7ad"
+      },
+      "spaces.s50012.navipoint": {
+        "source_ref": "HD/bin_table/index73#4",
+        "key_type": "int",
+        "row_count": 2991,
+        "col_count": 7,
+        "bytes": 515639,
+        "sha256": "69bb3b6be656450dcdc521347a9ea8530b9350c9b9c2b9393b63a44217866e52",
+        "file_sha256": "302d00e4f1abdd3291a6186fa7c79a7a09e1cbdbf5718c7e41df3fca2f8bcc45"
+      },
+      "spaces.s6002.navipoint": {
+        "source_ref": "HD/bin_table/index4#68",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204080,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "591046d8a5d75630b9014b0d0ac5f29bd1868e9d676cc7cc3b5e11389b9f0d2d"
+      },
+      "spaces.s6003.navipoint": {
+        "source_ref": "HD/bin_table/index122#56",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204082,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "701351f6f028fbfe3c4d23b2d481731c3cf44c76a7dfd8053edb95d11a899b30"
+      },
+      "spaces.s6005.navipoint": {
+        "source_ref": "HD/bin_table/index219#158",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204083,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "16851970efa6e726212155779e1ee61f1dd56fe7bb5dd4d3829c0db243ba7443"
+      },
+      "spaces.s6006.navipoint": {
+        "source_ref": "HD/bin_table/index41#0",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204080,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "a4271e1a1b1d23656f27dcbed75ef5b54f0b3347a0f4d5ab1e5712f48b699827"
+      },
+      "spaces.s6007.navipoint": {
+        "source_ref": "HD/bin_table/index196#88",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204082,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "d68bbd39ef0f6d4262acfc6397e24acc5da9944f035d69790995b64295daaa2e"
+      },
+      "spaces.s6008.navipoint": {
+        "source_ref": "HD/bin_table/index125#38",
+        "key_type": "int",
+        "row_count": 165,
+        "col_count": 6,
+        "bytes": 26003,
+        "sha256": "1123e4114707b554556b74796babd01054650a5562f7fb876d773a3ed66fa2dc",
+        "file_sha256": "59a4ae364ddd09d3dceb05d72c5c55faab53834524ca174220ae64cf72649e68"
+      },
+      "spaces.s6009.navipoint": {
+        "source_ref": "HD/bin_table/index189#2",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204081,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "ab78790f8bbf2b5a8e1771900e5d05e7375363aa78a1c7b7fca6d6820de5dbe3"
+      },
+      "spaces.s6011.navipoint": {
+        "source_ref": "HD/bin_table/index218#44",
+        "key_type": "int",
+        "row_count": 165,
+        "col_count": 6,
+        "bytes": 26003,
+        "sha256": "1123e4114707b554556b74796babd01054650a5562f7fb876d773a3ed66fa2dc",
+        "file_sha256": "eba7c43d9316131b410375e3121c3777ee64ab3c27fd83b92ba700459d888f2f"
+      },
+      "spaces.s6014.navipoint": {
+        "source_ref": "HD/bin_table/index87#44",
+        "key_type": "int",
+        "row_count": 135,
+        "col_count": 6,
+        "bytes": 22174,
+        "sha256": "523d2fcd0f1ff4d3358fb0843de8cdd5a53135894c5d5c08a99d882dfbf8b765",
+        "file_sha256": "da6970d26cc930c9c0159a8f5af63dd5b889f3d69f56314b65114d6a32b8fd4e"
+      },
+      "spaces.s6015.navipoint": {
+        "source_ref": "HD/bin_table/index228#4",
+        "key_type": "int",
+        "row_count": 81,
+        "col_count": 7,
+        "bytes": 12880,
+        "sha256": "d102e26e9f75002201490f0ad670982d65302513e13ea9b97ace3d9e725f2ad8",
+        "file_sha256": "79103d1d7164fbc7a19ed797d5f42707c4e5545cea2fe41c39c4118114eeaf93"
+      },
+      "spaces.s6019.navipoint": {
+        "source_ref": "HD/bin_table/index35#58",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204081,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "0bc587a50fefc7e33c80dfa9c4e67ee8eb8c5f82e9e61ba2974397d471aa32cc"
+      },
+      "spaces.s6020.navipoint": {
+        "source_ref": "HD/bin_table/index212#100",
+        "key_type": "int",
+        "row_count": 81,
+        "col_count": 7,
+        "bytes": 12882,
+        "sha256": "d102e26e9f75002201490f0ad670982d65302513e13ea9b97ace3d9e725f2ad8",
+        "file_sha256": "838c467fa1c31688b59f712bb1f6a0e9c04e8885dd367001ec41719b316b7a1a"
+      },
+      "spaces.s6021.navipoint": {
+        "source_ref": "HD/bin_table/index131#102",
+        "key_type": "int",
+        "row_count": 1288,
+        "col_count": 7,
+        "bytes": 204083,
+        "sha256": "88610abaf5367fb4b01a67d47baacb63e34d51a412a63270997fe6e193984ce3",
+        "file_sha256": "3c658fc48b7a00d1cb075f40f1af5fc64c768cd5c26fef0e119380f4a8577a29"
+      },
+      "spaces.s7113.navipoint": {
+        "source_ref": "HD/bin_table/index85#102",
+        "key_type": "int",
+        "row_count": 3,
+        "col_count": 5,
+        "bytes": 902,
+        "sha256": "643c9162b727928ae63ab160fdb170a5e35adb560d33756f7809e2ec013d9b4f",
+        "file_sha256": "8ddcee541a62d44686f50fca5dc5167013bdc06282d6a47887f677c9d2e62254"
+      },
+      "spaces.s80137.navipoint": {
+        "source_ref": "HD/bin_table/index21#78",
+        "key_type": "int",
+        "row_count": 723,
+        "col_count": 8,
+        "bytes": 115400,
+        "sha256": "bf1d32dc7ca8997ac16ba0674c54d9fba6f96ee9d9ebcef1f501d54d848d11da",
+        "file_sha256": "20b7722766a703aa60e6a7ff98511252126b00b7d8cbecf2dc370386090db6b8"
+      },
+      "spaces.s80387.navipoint": {
+        "source_ref": "HD/bin_table/index35#4",
+        "key_type": "int",
+        "row_count": 1487,
+        "col_count": 9,
+        "bytes": 234450,
+        "sha256": "076c82299d2cb4de99d715f94ad765025bf87ce136e4115a85e65cddc5c04f26",
+        "file_sha256": "8ec623cf996d14f5d8db68433ad12318759750693d8217e6d8128f10ac4614b3"
+      },
+      "spaces.s80393.navipoint": {
+        "source_ref": "HD/bin_table/index199#0",
+        "key_type": "int",
+        "row_count": 699,
+        "col_count": 8,
+        "bytes": 107348,
+        "sha256": "184a0063370a779a613b1b556ed934f160e576c0346ce5567c2c9724d1479d79",
+        "file_sha256": "7f255636b381d512bb487db6b1395175a59bc64390dcf74358b6bb31632b87a1"
+      },
+      "spaces.s80398.navipoint": {
+        "source_ref": "HD/bin_table/index6#66",
+        "key_type": "int",
+        "row_count": 179,
+        "col_count": 8,
+        "bytes": 28601,
+        "sha256": "a41d3844ccd597c7c444030515fd383d9c369ab6e301591e411e2ad71480f8b1",
+        "file_sha256": "98fb8bfd06d8be2620d911e6a3067bb56a1a2bbd1e46ffd52c036ba57058761f"
+      },
+      "spaces.s80405.navipoint": {
+        "source_ref": "HD/bin_table/index162#116",
+        "key_type": "int",
+        "row_count": 342,
+        "col_count": 7,
+        "bytes": 57067,
+        "sha256": "4ba8a6dbed9ed9478c253701248c586bcd6492058ba8e320e20ab4418e976148",
+        "file_sha256": "db481c61ad13dda1f572f268e6482a36280989685c59331bc03c731d8c7df257"
+      },
+      "spaces.s80417.navipoint": {
+        "source_ref": "HD/bin_table/index108#98",
+        "key_type": "int",
+        "row_count": 699,
+        "col_count": 8,
+        "bytes": 107349,
+        "sha256": "184a0063370a779a613b1b556ed934f160e576c0346ce5567c2c9724d1479d79",
+        "file_sha256": "72093ff6808d21ec4390577d8cc3c270850baf6a5b70d99c4f4d9bc9d6bac352"
+      },
+      "spaces.s8188.navipoint": {
+        "source_ref": "HD/bin_table/index142#22",
+        "key_type": "int",
+        "row_count": 179,
+        "col_count": 8,
+        "bytes": 28602,
+        "sha256": "a41d3844ccd597c7c444030515fd383d9c369ab6e301591e411e2ad71480f8b1",
+        "file_sha256": "ca144e459d87cf4e2871a60efbdc40d62784b75f2c86dc6f9624eb657f28f573"
+      },
+      "spaces.s9050.navipoint": {
+        "source_ref": "HD/bin_table/index145#124",
+        "key_type": "int",
+        "row_count": 1626,
+        "col_count": 8,
+        "bytes": 258875,
+        "sha256": "a50c914e62d35374bbdd6f49d75356a116b0df67d8e0c18488bcc38c5b7264b7",
+        "file_sha256": "108f38ea3beb80abcf5a1586ef25f428cf0ddd5cf6f5055c26b56635487a7b97"
+      },
+      "spaces.s9051.navipoint": {
+        "source_ref": "HD/bin_table/index196#176",
+        "key_type": "int",
+        "row_count": 762,
+        "col_count": 7,
+        "bytes": 118447,
+        "sha256": "5f03ec0fd267c7341a19377da00645c0bd1fc889512c2b96919f0fcd3e7a5d15",
+        "file_sha256": "7b569f4120b55cc09026dd8dc46dcddab6504396ca66d7bcb2111063c663a8a9"
+      },
+      "spaces.s9052.navipoint": {
+        "source_ref": "HD/bin_table/index100#102",
+        "key_type": "int",
+        "row_count": 802,
+        "col_count": 8,
+        "bytes": 128970,
+        "sha256": "88a9dbd96b4277c73358a5ce1e0e4b3dbd3e1fbb8d81da5963025de5fecf1885",
+        "file_sha256": "2c5fbfbb49b0ed22f233ed46c97e38ebf28f6cce98f6bc8a7d899ee3db4c6aa1"
+      }
+    },
+    "tw-typed-dungeon-dialog": {
+      "player_popo_text": {
+        "source_ref": "HD/bin_table/index8#146",
+        "key_type": "int",
+        "row_count": 608,
+        "col_count": 4,
+        "bytes": 78592,
+        "sha256": "ac9fdff0e7da42095f1688a469365b33ece9f92b78a87b08d82d4f208d4ceaec",
+        "file_sha256": "5658bf35ce367a78c6f81cf57ca8768350159ff4beff78a000f12b687c3e519d"
+      }
     }
   }
 }
