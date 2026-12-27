@@ -302,6 +302,9 @@ class Adventure(WorldCase):
     async def test_ten_verified_collections_and_block_final_partial_payout(self):
         await self.start()
         async with self.client() as c:
+            # This test advances only collection deadlines. Keep periodic HP/MP
+            # regeneration packets out of the strictly ordered task assertions.
+            self.enterContext(patch('hjyy.services.recovery.wall_ms', return_value=int(time.time() * 1000)))
             player, tid = await self.open(c)
             for number in range(5292, 5313):
                 if number in adventure.COLLECTIONS:

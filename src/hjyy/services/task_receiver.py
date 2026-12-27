@@ -1,4 +1,4 @@
-"""One verified Jiangnan hand-in. No arbitrary NPC or task numbers from clients."""
+"""Jiangnan hand-in and inventory projections for active owner tasks."""
 import math
 
 from hjyy.protocol.entity_id import new_id
@@ -66,6 +66,19 @@ def validate(state, tw, tid):
 
 
 def refresh(state, tw):
-    for tid, item in state['tasks_data'].items():
-        if tid != 'current_task_id' and item.get('No') == NUMBER:
+    from . import chapter, cycled_tasks
+    for tid, item in chapter.instances(state['tasks_data']):
+        if item.get('No') == NUMBER:
             item.update(materials.progress(state, tw, tid))
+            continue
+        if item.get('state') != chapter.DOING:
+            continue
+        row = tw.rows['tasks'].get(item['No'], {})
+        if row.get('need_collection_stuff_no'):
+            # World._watch runs the shared mining timer only with an
+            # AdventureProp. A new player may have no adventure history.
+            state.setdefault('adventure', {})
+        if tid in cycled_tasks.SCHOOL_IDS or (row.get('normal_stuffs_no') and row.get('task_type') == 1):
+            # Keep required and held counts in the same revision as purchases
+            # and material transfers to the next task.
+            chapter._refresh_material_progress(state, tw, tid)

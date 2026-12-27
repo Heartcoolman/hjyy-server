@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from hjyy.sync.live import FieldError
-from .chapter import instance_key
+from .chapter import DOING, instance_key
 from .tables import positive
 from .task_items import NORMAL_BAG
 
@@ -39,14 +39,43 @@ def refresh_shop(state, tw, now):
             del entries[no]
 
 
-def buy(state, bag, no, count, now):
+def _school_goods(state, tw, row, body, now):
+    """TW npcs.button_*_function 13 → npcshop_sub_types.npcshop_type → goods."""
+    from . import cycled_tasks, story_engine
+
+    if body is None:
+        return False
+    tid = str(cycled_tasks.SCHOOL_LOOPS.get(body.school))
+    item = state.get('tasks_data', {}).get(tid)
+    if not item or item.get('state') != DOING or item.get('ID') != tid:
+        return False
+    cycle = cycled_tasks._valid_entry(state, tw, tid, now)
+    if (not cycle or cycle['ring_task_no'] != item['No']
+            or item.get('cycle_number') != cycle['total_cnt'] + 1):
+        return False
+    task = tw.get('tasks', item['No'])
+    if (task.get('task_type') != 3 or body.school not in task.get('school_no', ())
+            or body.school not in row.get('school_limit', (body.school,))
+            or row['prop_equip_no'] not in task.get('seller_stuff_no', ())
+            or not story_engine.near_npc(tw, body, task['seller_space_id'], task['seller_id'])):
+        return False
+    npc = tw.get('npcs', task['seller_id'])
+    parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
+    return any(value == 13 and key.startswith('button_') and key.endswith('_function')
+               and npc.get(key.removesuffix('function') + 'params') == (parent,)
+               for key, value in npc.items())
+
+
+def buy(state, bag, no, count, now, *, body=None):
     # NpcshopService.buy:254, check_npc_shop_open:167; NpcshopItem.get_price:81,
     # get_refresh_type:49, can_buy:42 and NpcshopProp.get_or_create:239.
     if not positive(no) or not positive(count):
         return INVALID
     tw = bag.data
     row = tw.rows['npcshop_items'].get(no)
-    if (not row or row['goods_no'] != no or not row.keys() <= COLUMNS
+    task_good = row and row.get('prop_equip_no') in tw.rows.get('task_stuffs', {})
+    columns = COLUMNS | {'school_limit'} if task_good else COLUMNS
+    if (not row or row['goods_no'] != no or not row.keys() <= columns
             or row.get('currency_type') not in CURRENCIES or not positive(row.get('price'))
             or row.get('limit_time') not in (1, 9999) or not positive(row.get('limit_max'))):
         return FORBIDDEN
@@ -61,7 +90,9 @@ def buy(state, bag, no, count, now):
             return CLOSED
         return FORBIDDEN
     template = row['prop_equip_no']
-    item = tw.rows['stuff_items'].get(template)
+    if task_good and not _school_goods(state, tw, row, body, now):
+        return FORBIDDEN
+    item = tw.rows['task_stuffs' if task_good else 'stuff_items'].get(template)
     if not item or not positive(item.get('wraplimit')) or 'cycle_max_num' in item:
         return FORBIDDEN
     base = state['base']

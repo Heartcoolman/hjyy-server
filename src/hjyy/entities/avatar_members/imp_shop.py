@@ -27,7 +27,11 @@ async def trade(session, name, args):
         draft = props.snapshot(View.STORE)
         purchase = name == 'npcshop_buy'
         items = world.normal_items
-        err = buy(draft, items, *args, int(time.time())) if purchase else sell(draft, items, *args)
+        if purchase:
+            draft['base']['school'] = player.actor.body.school
+            err = buy(draft, items, *args, int(time.time()), body=player.actor.body)
+        else:
+            err = sell(draft, items, *args)
         if err == OK:
             def apply(state):
                 for k in ('gold', 'silver'):

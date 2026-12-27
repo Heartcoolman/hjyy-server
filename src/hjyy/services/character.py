@@ -28,6 +28,10 @@ def build_character(data, config, *, models=MODELS):
     nickname = normalize_nickname(fields.get('nickname'))
     school = fields.get('school')
     body = body_type(school, fields, models)
+    # TW create_char.py:update_label (384) hides _start_btn_panel for
+    # SCHOOL_GUANSHAN. _seek_nodes (97) shows text_msg[164053] in its place.
+    if school == 10:
+        raise ValueError('关山仅可在游戏内转职获取，不能直接创建角色')
     fields.update(nickname=nickname, body_type=body)
     preview, version = appearance_fields(fields, strict=True)
     fields['appearance'] = preview

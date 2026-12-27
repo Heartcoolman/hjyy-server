@@ -76,7 +76,11 @@ def requirements(tw, number, level):
                 _catalog(tw, no).load(tw).limits(no)
             result[key] = values
     # No reviewed row needs multiple inventory objectives or multiple hand-in stages.
+    # School paintings (e.g. 2306) have a finish NPC and no manual receiver.
     recycle = row.get('need_stuffs_recycle')
+    if (recycle is None and row.get('task_type') == 3 and row.get('school_no')
+            and row.get('finish_npc_no') and not row.get('receiver_id')):
+        recycle = 1
     manual = ('normal_stuffs_num' in result
               or ('need_stuffs_num' in result and recycle == 0))
     if (len(result) > 1 or manual != bool(row.get('receiver_id'))
@@ -119,8 +123,9 @@ def progress(state, tw, tid):
 
 def _eligible(state, tw, tid):
     from .chapter import DOING
+    from .cycled_tasks import SCHOOL_LOOPS
 
-    if type(tid) is not str or not INSTANCE_ID.fullmatch(tid):
+    if type(tid) is not str:
         return MISSING
     task = state['tasks_data'].get(tid)
     if not task or task.get('ID') != tid or not positive(task.get('No')):
@@ -128,6 +133,17 @@ def _eligible(state, tw, tid):
     if task.get('state') != DOING:
         return STATE
     done, base = state['tasks_finish_map'], state['base']
+    cycle = None
+    if not INSTANCE_ID.fullmatch(tid):
+        # School loops reuse the short id. The current pointer replaces permanent
+        # pre_task history, which is never written for individual ring steps.
+        cycle = state.get('cycled_tasks_data', {}).get(tid)
+        if (not cycle or cycle.get('ID') != tid or str(cycle.get('No')) != tid
+                or cycle['No'] != SCHOOL_LOOPS.get(base['school'])
+                or cycle.get('ring_task_no') != task['No']
+                or task.get('cycle_number') != cycle['total_cnt'] + 1
+                or tw.get('tasks', task['No']).get('task_type') != 3):
+            return MISSING
     if task['No'] in done:
         return FINISHED
     row = tw.get('tasks', task['No'])
@@ -137,7 +153,7 @@ def _eligible(state, tw, tid):
         return TOP
     if 'school_no' in row and base['school'] not in row['school_no']:
         return SCHOOL
-    if row.get('pre_task'):
+    if row.get('pre_task') and not cycle:
         # 15252 has one predecessor for each school. Never fabricate a missing branch.
         prior = [no for no in row['pre_task']
                  if base['school'] in tw.get('tasks', no).get('school_no', (base['school'],))]
@@ -264,6 +280,17 @@ def settle(state, tw, tid):
     if error:
         return error
     row = tw.get('tasks', state['tasks_data'][tid]['No'])
+    # An acquisition step and a later hand-in can refer to the same stacks.
+    # Check the former, debit the latter (4023→4024 and 4055→4056).
+    if 'need_stuffs_num' in targets and len(row.get('post_task', ())) == 1:
+        child = tw.get('tasks', row['post_task'][0])
+        if (child.get('receiver_id') and row['no'] in child.get('pre_task', ())
+                and child.get('normal_stuffs_no')
+                and _list(child, 'normal_stuffs', state['base']['level']) == targets['need_stuffs_num']):
+            targets = {k: v for k, v in targets.items() if k != 'need_stuffs_num'}
+    # School purchases supply a following event (paper and brush) or a hand-in.
+    if row.get('task_type') == 3 and row.get('school_no') and row.get('post_task'):
+        targets = {k: v for k, v in targets.items() if k != 'seller_stuff_num'}
     if not targets and not any(k in row for k in ('reward_stuffs_no', 'reward_task_stuffs_no',
                                                    'reward_stuffs_num', 'reward_task_stuffs_num')):
         return OK
