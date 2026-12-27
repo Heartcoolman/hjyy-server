@@ -133,19 +133,77 @@
       showAuthGate();
       throw new Error(data.error || '未登录');
     }
+    if (opts.method === 'POST' && path !== '/api/login') {
+      state.lastCmdResult = data;
+      if (data.audit_warning) {
+        toast((data.committed ? '已提交的操作无需重发。' : '') + data.audit_warning, 'err');
+      }
+    }
     if (!resp.ok || data.ok === false) {
-      throw new Error(data.error || `请求失败 (${resp.status})`);
+      const error = new Error(data.error || `请求失败 (${resp.status})`);
+      error.result = data;
+      throw error;
     }
     return data;
   }
 
-  async function postAction(payload, okLabel) {
-    const res = await api('/api/action', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+  const pendingBatches = new Set();
+
+  function showBatch(payload, data, okLabel) {
+    const rows = (data.steps || []).map((step) => {
+      const status = step.replayed ? '此前已提交' : step.ok ? '已提交' : '未完成';
+      return el('div', { text: [status, step.summary, step.error].filter(Boolean).join(' · ') });
     });
-    state.lastCmdResult = res;
-    toast(okLabel || '操作已执行', 'ok');
+    for (const item of data.skipped || []) {
+      rows.push(el('div', { text: `已跳过 · ${item.no} · ${item.reason}` }));
+    }
+    const retry = data.ok ? null : el('button', {
+      type: 'button', class: 'btn btn-primary', text: '仅重试未完成项',
+      onclick: async () => {
+        try {
+          await postAction(payload, okLabel);
+          if (state.view === 'players') await loadPlayers();
+        } catch (e) { toast(e.message, 'err'); }
+      },
+    });
+    const title = data.ok ? '批次已完成' : data.committed ? '部分操作已提交'
+      : data.committed === false ? '批次未完成' : '尚未确认批次结果';
+    openDrawer(title,
+      `角色 ${payload.guid} · 批次 ${payload.batch_id}`, [
+        data.audit_warning && el('div', { class: 'banner', text: data.audit_warning }),
+        data.error && el('div', { class: 'banner', text: data.error }),
+        ...rows,
+        el('details', {}, el('summary', { text: '完整返回结果' }),
+          el('pre', { class: 'json-box', text: JSON.stringify(data, null, 2) })),
+      ], retry);
+  }
+
+  async function postAction(payload, okLabel) {
+    const batch = ['preset_growth_lab', 'outfit_grant_suit'].includes(payload.action);
+    const player = state.players.find((p) => p.guid === payload.guid);
+    const key = `gm.batch:${player?.char_id_hex || payload.guid}:${payload.action}:${payload.suit_id || ''}`;
+    if (batch) {
+      if (pendingBatches.has(key)) throw new Error('这批操作正在执行，请稍候');
+      // Save before fetch so a lost response or a reload can resume the same grant.
+      const id = payload.batch_id || sessionStorage.getItem(key) || crypto.randomUUID();
+      sessionStorage.setItem(key, id);
+      payload = { ...payload, batch_id: id };
+      pendingBatches.add(key);
+    }
+    let res;
+    try {
+      res = await api('/api/action', { method: 'POST', body: JSON.stringify(payload) });
+    } catch (e) {
+      if (batch) showBatch(payload, e.result || { error: '尚未收到结果，请按原批次重试。' }, okLabel);
+      throw e;
+    } finally {
+      if (batch) pendingBatches.delete(key);
+    }
+    if (batch) {
+      sessionStorage.removeItem(key);
+      showBatch(payload, res, okLabel);
+    }
+    if (!res.audit_warning) toast(okLabel || '操作已执行', 'ok');
     return res;
   }
 
@@ -372,7 +430,7 @@
           el('td', { class: 'mono', text: fmtTime(a.ts, true) }),
           el('td', { class: 'mono', text: a.action }),
           el('td', { class: 'mono', text: a.target_guid ?? '-' }),
-          el('td', { class: 'wrap-break', text: a.error ? `${a.summary} · ${a.error}` : a.summary }),
+          el('td', { class: 'wrap-break', text: [a.summary, a.error, a.audit_warning, a.batch_id].filter(Boolean).join(' · ') }),
           el('td', {}, el('span', { class: a.ok ? 'pill pill-jade' : 'pill pill-crimson', text: a.ok ? (a.revision !== null ? `成功 r${a.revision}` : '成功') : '失败' })),
           el('td', { class: 'mono', text: `${a.elapsed_ms}ms` })
         )))
@@ -2067,7 +2125,7 @@
       if (action && a.action !== action) return false;
       if (!tokens.length) return true;
       const hay = [
-        a.action, a.summary, a.error || '', a.source || '',
+        a.action, a.summary, a.error || '', a.source || '', a.batch_id || '', a.char_id_hex || '',
         a.target_guid === null || a.target_guid === undefined ? '' : a.target_guid,
       ].join(' ').toLowerCase();
       return tokens.every((t) => hay.includes(t));
@@ -2103,13 +2161,13 @@
         const line = cmdInput.value.trim();
         if (!line) return;
         try {
-          const guid = guidInput.value.trim() ? Number(guidInput.value.trim()) : null;
+          const guid = guidInput.value.trim() || null;
           const res = await api('/api/command', {
             method: 'POST',
             body: JSON.stringify({ line, guid }),
           });
           state.lastCmdResult = res;
-          toast('命令已执行', 'ok');
+          if (!res.audit_warning) toast(res.guid ? `命令已对角色 ${res.guid} 执行` : '命令已执行', 'ok');
           await loadConsole();
         } catch (e) { toast(e.message, 'err'); }
       },

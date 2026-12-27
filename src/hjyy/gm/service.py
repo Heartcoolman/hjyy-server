@@ -3,12 +3,15 @@ import asyncio
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Any
+from uuid import uuid4
 
 from hjyy.config import ROOT
 from hjyy.services import diamonds, mail as mail_service
+from hjyy.services.console import CommandContext
 from hjyy.storage import emails as email_store
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN as EQUIP_WORN
 from hjyy.sync.p9_equip_deep import iter_items
@@ -17,7 +20,7 @@ from hjyy.services.movement import MoveError
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
-from .audit import AuditLog
+from .audit import AUDIT_WARNING, AuditLog
 from .catalog import GmCatalog, to_jsonable
 from . import db_view
 
@@ -235,6 +238,37 @@ def _outfit_items(raw: dict, cat: GmCatalog) -> tuple[list[dict], list[dict]]:
     return items, duplicates
 
 
+def _batch_id(payload):
+    if 'batch_id' not in payload:
+        return uuid4().hex
+    value = payload['batch_id']
+    if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', value):
+        raise ValueError('batch_id 只允许 1 至 64 个字母、数字、下划线或短横线')
+    return value
+
+
+def _batch_receipts(db, batch_id, entity, plan, operations):
+    """Pin a local GM request before any grant. sync_results is the commit record."""
+    if db.in_transaction:
+        raise RuntimeError('已有未结束的数据库事务')
+    with db:
+        db.execute('CREATE TABLE IF NOT EXISTS gm_batches ('
+                   'batch_id TEXT PRIMARY KEY, entity BLOB NOT NULL, plan TEXT NOT NULL)')
+        db.execute('INSERT INTO gm_batches VALUES (?,?,?) ON CONFLICT(batch_id) DO NOTHING',
+                   (batch_id, entity, plan))
+        previous = db.execute('SELECT entity,plan FROM gm_batches WHERE batch_id=?',
+                              (batch_id,)).fetchone()
+        if tuple(previous) != (entity, plan):
+            raise ValueError('此批次已绑定其他角色或发放内容，已拒绝执行')
+        committed = {}
+        for key in operations:
+            row = db.execute('SELECT revision,result FROM sync_results WHERE entity=? AND operation=?',
+                             (entity, key)).fetchone()
+            if row is not None:
+                committed[key] = dict(revision=row[0], command=row[1].decode('ascii'))
+    return committed
+
+
 class GmService:
     def __init__(self, *, app=None, console=None, mode: str = 'offline',
                  db_path: Path | None = None, catalog: GmCatalog | None = None,
@@ -250,6 +284,7 @@ class GmService:
         if log_dir is None and app is not None:
             log_dir = app.config.runtime / 'logs'
         self.audit = AuditLog(log_dir)
+        self._batch_lock = asyncio.Lock()
         if catalog is not None:
             self._catalog = catalog
         elif app is not None and app.world is not None and app.config.exported_world:
@@ -684,35 +719,80 @@ class GmService:
             action='festival.' + action, line=None, guid=None,
             summary=f'节日实例 {instance}', execute=lambda: engine.administer(payload))
 
-    async def _exec_audited(self, *, action: str, line: str | None, guid: int | None, summary: str,
-                            source: str = 'web', execute=None) -> dict:
-        t0 = time.monotonic()
+    def _record_result(self, response, **fields):
+        # The business outcome is final. An unavailable sink must never trigger
+        # another attempt to audit the same command as a business failure.
         try:
-            raw = await execute() if execute else await self.console.execute(line, guid=guid)
-            result = to_jsonable(raw)
-            rev = raw.get('revision') if isinstance(raw, dict) else None
-            audit = self.audit.record(
-                action=action, target_guid=guid, summary=summary,
-                ok=True, elapsed_ms=(time.monotonic() - t0) * 1000, revision=rev, source=source,
-            )
-            return {'ok': True, 'result': result, 'audit': audit}
-        except (MoveError, TableError, ValueError) as exc:
-            msg = str(exc) or type(exc).__name__
-            audit = self.audit.record(
-                action=action, target_guid=guid, summary=summary,
-                ok=False, elapsed_ms=(time.monotonic() - t0) * 1000, error=msg, source=source,
-            )
-            return {'ok': False, 'error': msg, 'type': type(exc).__name__, 'audit': audit}
-        except Exception as exc:
-            msg = f'{type(exc).__name__}: {exc}'
-            audit = self.audit.record(
-                action=action, target_guid=guid, summary=summary,
-                ok=False, elapsed_ms=(time.monotonic() - t0) * 1000, error=msg, source=source,
-            )
-            return {'ok': False, 'error': msg, 'type': type(exc).__name__, 'audit': audit}
+            audit = self.audit.record(ok=response['ok'], error=response.get('error'), **fields)
+        except Exception:
+            response.update(audit=None, audit_warning=AUDIT_WARNING)
+        else:
+            response['audit'] = audit
+            if audit.get('audit_warning'):
+                response['audit_warning'] = audit['audit_warning']
+        return response
 
-    async def run_command(self, line: str, *, guid: int | None = None) -> dict:
+    async def _exec_audited(self, *, action: str, line: str | None, guid: int | None, summary: str,
+                            source: str = 'web', execute=None, operation=None, batch_id=None) -> dict:
+        t0 = time.monotonic()
+        context = CommandContext()
+        try:
+            raw = await execute() if execute else await self.console.execute(
+                line, guid=guid, operation=operation, context=context)
+        except Exception as exc:
+            msg = str(exc) or type(exc).__name__
+            if not isinstance(exc, (MoveError, TableError, ValueError)):
+                msg = f'{type(exc).__name__}: {msg}'
+            response = dict(ok=False, committed=False, error=msg, type=type(exc).__name__)
+            rev = None
+        else:
+            rev = raw.get('revision') if isinstance(raw, dict) else None
+            response = dict(ok=True, committed=not context.read_only, result=to_jsonable(raw))
+        if source == 'console' and context.name:
+            action = f'cmd:{context.name}'
+        response['guid'] = context.target_guid
+        return self._record_result(response, action=action, target_guid=context.target_guid,
+                                   char_id_hex=context.char_id_hex, summary=summary,
+                                   elapsed_ms=(time.monotonic() - t0) * 1000, revision=rev,
+                                   source=source, batch_id=batch_id)
+
+    async def _run_batch(self, action, batch_id, guid, plan, *, suit_id=None, inspect=None):
+        """Retry only absent receipts, including after a lost HTTP response or restart."""
+        player = self.console._player(guid)
+        guid = player.actor.guid
+        entity = player.actor.properties.entity_id
+        signature = '\n'.join([action, str(suit_id), *(line for line, _ in plan)])
+        keys = [f'gm:{batch_id}:{i}' for i in range(len(plan))]
+        steps = []
+        async with self._batch_lock:
+            done = await self.app.db.chat(_batch_receipts, batch_id, entity, signature, keys)
+            for key, (line, summary) in zip(keys, plan):
+                if key in done:
+                    step = dict(ok=True, committed=True, replayed=True, guid=guid,
+                                result=done[key], audit=None)
+                else:
+                    step = await self._exec_audited(action=action, line=line, guid=guid,
+                                                    summary=summary, operation=key, batch_id=batch_id)
+                steps.append(dict(step, summary=summary, operation=key))
+        failures = [step for step in steps if not step['ok']]
+        attempts = ([inspect] if inspect else []) + steps
+        audits = [step['audit'] for step in attempts if step.get('audit')]
+        result = dict(ok=not failures, committed=any(step['committed'] for step in steps),
+                      batch_id=batch_id, guid=guid, steps=steps, failed=failures,
+                      audits=audits, audit=audits[-1] if audits else None)
+        if failures:
+            result.update(error='；'.join(dict.fromkeys(step['error'] for step in failures)),
+                          type=failures[0]['type'])
+        if any(step.get('audit_warning') for step in attempts):
+            result['audit_warning'] = AUDIT_WARNING
+        return result
+
+    async def run_command(self, line: str, *, guid: int | str | None = None) -> dict:
         await self._require_live()
+        if guid is not None and guid != '':
+            guid = _int_arg({'guid': guid}, 'guid', minimum=1)
+        else:
+            guid = None
         if type(line) is not str:
             raise ValueError('命令必须是字符串')
         text = line.strip()
@@ -763,29 +843,13 @@ class GmService:
                 raise ValueError('preset_growth_lab 需要开启 test_balances 调试余额覆写')
             if not self.app.config.catalog_items:
                 raise ValueError('preset_growth_lab 需要开启 catalog_items 模式')
-            player = self.console._player(guid)
-            target_guid = player.actor.guid
             plan = (
                 ('@lv 68', '68 级测试环境：设置等级 → 68'),
                 ('@fixture gold 100000', '68 级测试环境：调试余额覆写 gold → 100000'),
                 ('@add 306001 5', '68 级测试环境：发放玉珀 306001 × 5'),
                 ('@add 324001 10', '68 级测试环境：发放绝学心得丹 324001 × 10'),
             )
-            steps = []
-            for line, summary in plan:
-                steps.append(await self._exec_audited(
-                    action='preset_growth_lab', line=line, guid=target_guid, summary=summary))
-            failures = [step.get('error') for step in steps if not step.get('ok')]
-            result = {
-                'ok': not failures, 'guid': target_guid, 'steps': steps,
-                'audits': [step.get('audit') for step in steps],
-                'audit': steps[-1].get('audit') if steps else None,
-            }
-            if failures:
-                result['error'] = '；'.join(dict.fromkeys(str(f) for f in failures if f))
-                result['type'] = next((step.get('type') for step in steps
-                                       if not step.get('ok')), 'ValueError')
-            return result
+            return await self._run_batch(action, _batch_id(payload), guid, plan)
         if action == 'grant_money_cap':
             currency = _safe_str(payload, 'currency', max_len=16)
             if currency not in ('gold', 'silver'):
@@ -878,52 +942,34 @@ class GmService:
             return res
         if action == 'outfit_grant_suit':
             suit_id = _int_arg(payload, 'suit_id', minimum=1)
+            batch_id = _batch_id(payload)
             cat = await self.get_catalog()
             inspect = await self._exec_audited(
-                action='outfit_grant_suit', line=f'@outfit {suit_id}', guid=guid,
+                action=action, line=f'@outfit {suit_id}', guid=guid, batch_id=batch_id,
                 summary=f'套装 {suit_id} · 查询适配单件')
-            audits = [inspect.get('audit')]
-            if not inspect.get('ok'):
-                inspect.update(suit_id=suit_id, granted=[], skipped=[], audits=audits)
-                return inspect
-            raw = inspect.get('result') if isinstance(inspect.get('result'), dict) else {}
-            items, duplicates = _outfit_items(raw, cat)
-            granted: list[dict] = []
-            skipped: list[dict] = [dict(dup) for dup in duplicates]
+            guid = inspect['guid']
+            items, duplicates = _outfit_items(inspect.get('result'), cat)
             if not items:
-                error = '该套装没有适配当前角色的可发单件'
-                failure_audit = self.audit.record(
-                    action='outfit_grant_suit', target_guid=guid,
-                    summary=f'套装 {suit_id} 无可发单件', ok=False,
-                    elapsed_ms=0.0, error=error)
-                audits.append(failure_audit)
-                return {
-                    'ok': False, 'error': error, 'type': 'ValueError',
-                    'suit_id': suit_id, 'granted': granted, 'skipped': skipped,
-                    'audits': audits, 'audit': failure_audit,
-                }
-            failures: list[str] = []
-            for item in items:
-                step = await self._exec_audited(
-                    action='outfit_grant_suit', line=f'@add {item["no"]} 1', guid=guid,
-                    summary=f'套装 {suit_id} 发放单件 {item["no"]}'
-                            f' ({item.get("name") or "未命名"}) × 1')
-                audits.append(step.get('audit'))
-                if step.get('ok'):
-                    granted.append({**item, 'result': step.get('result'),
-                                    'audit': step.get('audit')})
-                else:
-                    reason = step.get('error') or 'grant_failed'
-                    failures.append(reason)
-                    skipped.append({**item, 'reason': reason, 'type': step.get('type')})
-            ok = not failures
-            result = {
-                'ok': ok, 'suit_id': suit_id, 'granted': granted,
-                'skipped': skipped, 'audits': audits, 'audit': audits[-1],
-            }
-            if failures:
-                result['error'] = '；'.join(dict.fromkeys(failures))
-                result['type'] = 'ValueError'
+                failure = inspect
+                if inspect['ok']:
+                    failure = self._record_result(
+                        dict(ok=False, committed=False, guid=guid, type='ValueError',
+                             error='该套装没有适配当前角色的可发单件'),
+                        action=action, target_guid=guid, batch_id=batch_id,
+                        summary=f'套装 {suit_id} 无可发单件', elapsed_ms=0.0)
+                audits = [inspect['audit']] if failure is inspect else [inspect['audit'], failure['audit']]
+                return dict(failure, suit_id=suit_id, batch_id=batch_id, granted=[], skipped=[],
+                            steps=[], failed=[dict(failure)], audits=audits)
+            plan = [(f'@add {item["no"]} 1',
+                     f'套装 {suit_id} 发放单件 {item["no"]} ({item.get("name") or "未命名"}) × 1')
+                    for item in items]
+            result = await self._run_batch(action, batch_id, guid, plan,
+                                           suit_id=suit_id, inspect=inspect)
+            result.update(suit_id=suit_id, granted=[], skipped=duplicates)
+            for item, step in zip(items, result['steps']):
+                step.update(item)
+                if step['ok']:
+                    result['granted'].append(step)
             return result
         if action in ('reservation', 'unreservation'):
             scene = _int_arg(payload, 'scene', minimum=1)
@@ -1000,18 +1046,14 @@ class GmService:
 
                 row, created = await asyncio.to_thread(write_row)
                 eid = row['eid']
-            audit = self.audit.record(
-                action='send_mail', target_guid=None, summary=summary,
-                ok=True, elapsed_ms=(time.monotonic() - t0) * 1000, source='gm')
-            return {'ok': True, 'eid': eid, 'created': bool(created), 'audit': audit}
         except Exception as exc:
-            self.audit.record(
-                action='send_mail', target_guid=None, summary=summary,
-                ok=False, elapsed_ms=(time.monotonic() - t0) * 1000,
-                error=f'{type(exc).__name__}: {exc}', source='gm')
-            if isinstance(exc, ValueError):
-                raise ValueError(str(exc)) from exc
+            self._record_result(dict(ok=False, error=f'{type(exc).__name__}: {exc}'),
+                                action='send_mail', target_guid=None, summary=summary,
+                                elapsed_ms=(time.monotonic() - t0) * 1000, source='gm')
             raise
+        return self._record_result(dict(ok=True, committed=True, eid=eid, created=bool(created)),
+                                   action='send_mail', target_guid=None, summary=summary,
+                                   elapsed_ms=(time.monotonic() - t0) * 1000, source='gm')
 
     async def list_emails(self, character_id, *, etype: int | None = None,
                           include_deleted: bool = False, limit: int = 50,

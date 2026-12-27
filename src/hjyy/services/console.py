@@ -1,5 +1,6 @@
 """Local developer console. A lab operator can grant a session a small subset."""
 import asyncio
+from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
@@ -23,6 +24,15 @@ STACK_COMMANDS = frozenset(('split', 'move', 'merge'))
 CONTROLS = QUERIES | CHAPTER_COMMANDS | STACK_COMMANDS | frozenset((
     'as', 'gm', 'festival', 'chapter', 'trade', 'outfit', 'status', 'gaps', 'reload', 'despawn', 'spawn', 'dump',
     'equip', 'exp', 'tp', 'block', 'mute', 'action', 'map', 'wardrobe', 'preview', 'fixture'))
+
+
+@dataclass
+class CommandContext:
+    """Filled by the dispatcher, so a caller never has to infer the selected player."""
+    name: str = ''
+    target_guid: int | None = None
+    char_id_hex: str | None = None
+    read_only: bool = False
 
 
 def load_handlers():
@@ -62,15 +72,32 @@ class Console:
             raise ValueError('Select one online character with @as <guid> <command>')
         return self.world.players[guid]
 
-    async def execute(self, line, *, guid=None, operation=None):
+    async def execute(self, line, *, guid=None, operation=None, context: CommandContext | None = None):
+        """Report the actual primary actor before running any character command."""
         world = self.world
         parts = line.strip().split()
         if len(parts) > 2 and parts[0] == '@as':
-            guid = int(parts[1])
+            inline = int(parts[1])
+            if guid is not None and guid != inline:
+                raise ValueError('表单 GUID 与 @as 指定的角色冲突')
+            guid = inline
             parts = parts[2:]
         if not parts or not parts[0].startswith('@') or len(line) > 240:
             raise ValueError('Invalid local command')
+
+        def select_player():
+            player = self._player(guid)
+            if context is not None:
+                # Server.entity allocates a fresh wire GUID at each login.
+                context.target_guid = player.actor.guid
+                context.char_id_hex = player.actor.properties.entity_id.hex()
+            return player
+
         name, args = parts[0][1:], parts[1:]
+        if context is not None:
+            context.name = name
+            context.read_only = (name in QUERIES or name in ('dump', 'status', 'outfit', 'preview', 'gaps')
+                                 or name == 'chapter' and args in ([], ['replay']))
         if name == 'status' and not args:
             return dict(players=[dict(guid=k, visible=sorted(p.view.members),
                                       map=p.actor.body.spaceno, pending=p.pending,
@@ -122,7 +149,7 @@ class Console:
         if name == 'despawn' and len(args) == 1:
             return dict(removed=world.remove(int(args[0])) is not None)
         if name == 'spawn' and (len(args) == 1 or len(args) == 2 and args[1] == 'front'):
-            anchor = self._player(guid).actor if len(args) == 2 else None
+            anchor = select_player().actor if len(args) == 2 else None
             if anchor and anchor.body.spaceno != world.scene['id']:
                 raise ValueError('NPC placement only available at home')
             try:
@@ -131,7 +158,7 @@ class Console:
                 world.app.gaps.error(exc)
                 raise
             return dict(placement=actor.placement, guid=actor.guid, pose=actor.pose)
-        player = self._player(guid)
+        player = select_player()
         actor = player.actor
         if name == 'gm' and self.chat_controls and args in (['0'], ['1']):
             player.session.lab_console = self if args[0] == '1' else None

@@ -8,13 +8,15 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_p8_xingzhen as imp
 from hjyy.entities.avatar_members.registry import Registry
+from hjyy.services import day_play
 from hjyy.services import p8_renwuzhi as rw
 from hjyy.services import p8_ziwei as zw
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -35,7 +37,7 @@ CARD_Z = 'Z' * 16
 
 
 def ts(*parts):
-    return int(datetime(*parts).timestamp())
+    return int(datetime(*parts, tzinfo=ZoneInfo('Asia/Taipei')).timestamp())
 
 
 NOW = ts(2023, 4, 10, 12, 0, 0)
@@ -507,11 +509,54 @@ class ZiweiRules(unittest.TestCase):
         self.assertEqual(zw.lvup_cost(tw, 1, 1), (2, 7000))
         self.assertEqual(zw.lvup_cost(tw, 2, 1), (3, 10000))
         self.assertEqual(zw.lvup_cost(tw, 3, 2), (6, 20000))
-        boundary = 5 * 3600 + 86400 * 10
-        self.assertEqual(zw.day_index(boundary), 10)
-        self.assertEqual(zw.day_index(boundary - 1), 9)
-        self.assertEqual(zw.day_index(5 * 3600), 0)
-        self.assertEqual(zw.day_index(5 * 3600 - 1), -1)
+        # Monday after an ISO year boundary. 13:00 must not reset again.
+        for h, m, s, day, week in ((4, 59, 59, date(2023, 1, 1), (2022, 52)),
+                                   (5, 0, 0, date(2023, 1, 2), (2023, 1)),
+                                   (12, 59, 59, date(2023, 1, 2), (2023, 1)),
+                                   (13, 0, 0, date(2023, 1, 2), (2023, 1))):
+            now = ts(2023, 1, 2, h, m, s)
+            self.assertEqual(day_play.game_day(tw, now), day)
+            self.assertEqual(day_play.week_of(day), week)
+            for module in (rw, zw):
+                self.assertEqual(module.day_index(now), day.toordinal())
+                self.assertEqual(module.day_index(now, tw), day.toordinal())
+
+    def test_migrate_overlapping_legacy_days_once_then_reset_at_five(self):
+        tw = self.tw
+        for now in (ts(2023, 4, 10, 5), ts(2023, 4, 10, 13)):
+            for old_stamp in (ts(2023, 4, 10, 5), now):
+                legacy = (old_stamp - 5 * 3600) // 86400
+                pool = rw.normalize_pool(dict(draw_reset_day=legacy, draw_times_today=7), 1, now, tw)
+                root = dict(daily_reset_day=legacy, upgrade_daily_times=2, dunwu_daily_times=1)
+                zw.reset_daily(root, now, tw)
+                state = {'base': {'gold': 200000}, p8.POKER_ROOT: {
+                    'purchase_reset_day': legacy, 'token_purchase_day_times': 1}}
+                self.assertEqual(rw.poker_exchange_token(state, tw, now)['e_c'], 0)
+                self.assertEqual(state['base']['gold'], 100000)
+                self.assertEqual(state[p8.POKER_ROOT]['purchase_reset_day'], rw.day_index(now))
+                for stamp in (ts(2023, 4, 10, 13), ts(2023, 4, 11, 4, 59, 59)):
+                    pool = rw.normalize_pool(pool, 1, stamp, tw)
+                    zw.reset_daily(root, stamp, tw)
+                    self.assertEqual((pool['draw_times_today'], root['upgrade_daily_times'],
+                                      root['dunwu_daily_times']), (7, 2, 1))
+                next_day = ts(2023, 4, 11, 5)
+                zw.reset_daily(root, next_day, tw)
+                self.assertEqual((root['upgrade_daily_times'], root['dunwu_daily_times']), (0, 0))
+                self.assertEqual(rw.normalize_pool(pool, 1, next_day, tw)['draw_times_today'], 0)
+                self.assertEqual(rw.poker_exchange_token(state, tw, next_day)['e_c'], 0)
+                self.assertEqual(state['base']['gold'], 90000)
+        ancient = dict(draw_reset_day=legacy - 2, draw_times_today=7)
+        self.assertEqual(rw.normalize_pool(ancient, 1, now, tw)['draw_times_today'], 0)
+
+    def test_pool_window_and_reward_switch_in_taipei(self):
+        pool = self.tw.get('renwuzhi_draw_card', 7)
+        start, end = ts(*pool['start_time']), ts(*pool['end_time'])
+        self.assertEqual([rw._in_window(pool, t) for t in (start-1, start, end-1, end)],
+                         [False, True, True, False])
+        base = self.tw.get('renwuzhi_draw_card', 1)
+        change = ts(*base['reward_change_time'])
+        self.assertEqual(rw._base_reward_no(base, change-1), base['reward_base'])
+        self.assertEqual(rw._base_reward_no(base, change), base['reward_base_c'])
 
     def test_insert_exp_matches_client_level_caps_and_drops_excess(self):
         tw = self.tw
@@ -2027,7 +2072,7 @@ class TaskPokerRules(unittest.TestCase):
                           state['base']['gold']),
                          (1, rw.day_index(NOW + 86400), 4000, 0))
         # 05:00 boundary: 1 second earlier stays in the old day.
-        boundary = (rw.day_index(NOW) + 1) * 86400 + 5 * 3600
+        boundary = ts(2023, 4, 11, 5)
         fresh, _ = fresh_state(tw, gold=10 ** 6)
         self.assertEqual(rw.poker_exchange_token(fresh, tw, boundary - 1),
                          {'e_c': 0, 'token_num': 1000})

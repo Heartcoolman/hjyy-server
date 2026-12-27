@@ -387,8 +387,7 @@ class GmServer:
                 return
             if path == '/api/command':
                 line = payload.get('line', '')
-                guid = payload.get('guid')
-                res = await svc.run_command(line, guid=guid if type(guid) is int else None)
+                res = await svc.run_command(line, guid=payload.get('guid'))
                 status = 200 if res.get('ok') else 400
                 await self._send_json(writer, status, res)
                 return

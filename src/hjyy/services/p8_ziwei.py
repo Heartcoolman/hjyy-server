@@ -24,9 +24,9 @@ Client evidence (hexm/client/gui/controller/zwds/):
   data.inner_break. zwds_peiyang.on_lvup only animates when some exp > 0.
 
 SERVER_DRAFT_POLICY:
-- Daily discount counter resets at the client refresh time (05:00 local,
+- Daily discount counter resets at the client refresh time (05:00 Asia/Taipei,
   ziwei_upgrade_cost[1].spend_dis/spend_times) using the hidden
-  ``daily_reset_day`` day index ``(now - 5*3600)//86400``; the client property
+  ``daily_reset_day`` date ordinal from refresh_config[1]; the client property
   itself has no timestamp.
 - Upgrade applies item_exp * times to every node that is below its base level
   cap. Nodes already at cap receive exp 0 in mingpu_dict. If all four nodes are
@@ -47,6 +47,7 @@ SERVER_DRAFT_POLICY:
 """
 import copy
 
+from hjyy.services.p8_renwuzhi import DAY_RESET_HOURS, advance_day, day_index
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.sync.p8_xingzhen import ZIWEI_DIRECTIONS, ZIWEI_ORDER, ZIWEI_ROOT
 
@@ -54,7 +55,6 @@ ROOT = ZIWEI_ROOT
 DIRECTIONS = ZIWEI_DIRECTIONS
 ORDER = ZIWEI_ORDER
 LEVEL_ALL = 60
-DAY_RESET_HOURS = 5
 ERR_OK = 0
 ERR_INVALID_PARA = 3
 ERR_NO_MINGPU_CAN_UPGRADE = 143151
@@ -82,14 +82,8 @@ def _error(event, errcode):
     return _result(event, errcode, {})
 
 
-def day_index(now):
-    return (int(now) - DAY_RESET_HOURS * 3600) // 86400
-
-
-def reset_daily(root, now):
-    day = day_index(now)
-    if root.get('daily_reset_day') != day:
-        root['daily_reset_day'] = day
+def reset_daily(root, now, tw=None):
+    if advance_day(root, 'daily_reset_day', now, tw):
         root['upgrade_daily_times'] = 0
         root['dunwu_daily_times'] = 0
     return root
@@ -307,7 +301,7 @@ def upgrade(state, tw, times, now, rng=None):
     if type(times) is not int or not 1 <= times <= MAX_UPGRADE_TIMES:
         return _error(EVENT_UPGRADE, ERR_INVALID_PARA)
     root = ensure_root(state.get(ROOT))
-    reset_daily(root, now)
+    reset_daily(root, now, tw)
     base_table = tw.rows['ziwei_upgrade_base']
     exp_cost = tw.rows['ziwei_upgrade_exp_cost']
     cost_row = tw.rows['ziwei_upgrade_cost'][1]
@@ -348,7 +342,7 @@ def upgrade(state, tw, times, now, rng=None):
 def break_piece(state, tw, now):
     """rpc_ziwei_doushu_break() -> ziwei_do_event payload."""
     root = ensure_root(state.get(ROOT))
-    reset_daily(root, now)
+    reset_daily(root, now, tw)
     base_table = tw.rows['ziwei_upgrade_base']
     stage = root.get('stage', 0)
     outer, _reach_max = can_break(tw, root)
