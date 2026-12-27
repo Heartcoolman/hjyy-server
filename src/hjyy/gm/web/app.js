@@ -12,6 +12,7 @@
     playerScenes: [],
     consoleFlags: {},
     selectedGuid: null,
+    selectionNotice: '',
     playerTab: 'stats',
     playerDump: null,
     playerDumpGuid: null,
@@ -140,11 +141,35 @@
       }
     }
     if (!resp.ok || data.ok === false) {
+      if (selectionExpired(data)) {
+        clearSelection(data.error + (data.committed ? ' 批次已有部分提交，重新确认后可按原批次继续。' : ''));
+        state.players = [];
+        setView('players', false);
+        renderPlayers();
+        try {
+          await loadPlayers();
+        } catch {
+          state.selectionNotice += ' 列表刷新失败，请点击刷新。';
+          renderPlayers();
+        }
+      }
       const error = new Error(data.error || `请求失败 (${resp.status})`);
       error.result = data;
       throw error;
     }
     return data;
+  }
+
+  function selectionExpired(data) {
+    return ['player_session_expired', 'player_offline'].includes(data?.code);
+  }
+
+  function clearSelection(message) {
+    closeDrawer();
+    state.selectionNotice = message;
+    state.selectedGuid = null;
+    state.playerDump = null;
+    state.playerDumpGuid = null;
   }
 
   const pendingBatches = new Set();
@@ -181,6 +206,8 @@
   async function postAction(payload, okLabel) {
     const batch = ['preset_growth_lab', 'outfit_grant_suit'].includes(payload.action);
     const player = state.players.find((p) => p.guid === payload.guid);
+    if (payload.guid && state.selectionNotice) throw new Error(state.selectionNotice);
+    if (player && !payload.char_id_hex) payload = { ...payload, char_id_hex: player.char_id_hex };
     const key = `gm.batch:${player?.char_id_hex || payload.guid}:${payload.action}:${payload.suit_id || ''}`;
     if (batch) {
       if (pendingBatches.has(key)) throw new Error('这批操作正在执行，请稍候');
@@ -194,7 +221,9 @@
     try {
       res = await api('/api/action', { method: 'POST', body: JSON.stringify(payload) });
     } catch (e) {
-      if (batch) showBatch(payload, e.result || { error: '尚未收到结果，请按原批次重试。' }, okLabel);
+      if (batch && !selectionExpired(e.result)) {
+        showBatch(payload, e.result || { error: '尚未收到结果，请按原批次重试。' }, okLabel);
+      }
       throw e;
     } finally {
       if (batch) pendingBatches.delete(key);
@@ -238,7 +267,7 @@
     document.getElementById('onlineBadge').textContent = String(state.live ? online : '-');
   }
 
-  function setView(viewName) {
+  function setView(viewName, refresh = true) {
     state.view = viewName;
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === viewName);
@@ -248,7 +277,7 @@
       sec.hidden = !match;
       sec.classList.toggle('active', match);
     });
-    refreshCurrentView().catch((err) => toast(err.message, 'err'));
+    if (refresh) refreshCurrentView().catch((err) => toast(err.message, 'err'));
   }
 
   async function loadOverview() {
@@ -438,22 +467,31 @@
     );
   }
 
+  let playerRequest = 0;
   async function loadPlayers() {
     if (!state.live) {
       renderPlayersOffline();
       return;
     }
+    const request = ++playerRequest;
     const res = await api('/api/players');
+    if (request !== playerRequest) return;
+    const old = state.players.find((p) => p.guid === state.selectedGuid);
     state.players = res.data.players || [];
     state.playerScenes = res.data.scenes || [];
     state.consoleFlags = res.data.console_flags || {};
-    if (state.players.length && !state.players.some((p) => p.guid === state.selectedGuid)) {
+    if (old && !state.players.some((p) => p.guid === old.guid && p.char_id_hex === old.char_id_hex)) {
+      clearSelection('所选角色已离线或重新登录，请重新确认在线角色。');
+    }
+    if (state.overview?.counts) state.overview.counts.online = state.players.length;
+    if (state.players.length && !state.selectedGuid && !state.selectionNotice) {
       state.selectedGuid = state.players[0].guid;
     }
     if (!state.players.length) state.selectedGuid = null;
     if (state.selectedGuid) {
       try {
         const dumpRes = await api(`/api/player/dump?guid=${state.selectedGuid}`);
+        if (request !== playerRequest) return;
         state.playerDump = dumpRes.data;
         state.playerDumpGuid = state.selectedGuid;
       } catch (e) {
@@ -463,6 +501,7 @@
       state.playerDump = null;
       state.playerDumpGuid = null;
     }
+    if (request !== playerRequest) return;
     updateHeader();
     renderPlayers();
   }
@@ -524,7 +563,8 @@
     const head = el('div', { class: 'view-head' },
       el('div', {},
         el('h1', { text: '在线玩家操控' }),
-        el('p', { text: '选中角色后通过现有 Console 接口执行，变更自动触发属性差量同步与 SQLite 事务。' })
+        el('p', { text: '选中角色后通过现有 Console 接口执行，变更自动触发属性差量同步与 SQLite 事务。' }),
+        state.selectionNotice && el('div', { class: 'banner', role: 'alert', text: state.selectionNotice })
       )
     );
     if (!state.players.length) {
@@ -540,6 +580,7 @@
         type: 'button',
         class: `player-card${p.guid === state.selectedGuid ? ' selected' : ''}`,
         onclick: () => {
+          state.selectionNotice = '';
           state.selectedGuid = p.guid;
           state.playerDump = null;
           state.playerDumpGuid = null;
@@ -2162,9 +2203,10 @@
         if (!line) return;
         try {
           const guid = guidInput.value.trim() || null;
+          const player = state.players.find((p) => String(p.guid) === guid);
           const res = await api('/api/command', {
             method: 'POST',
-            body: JSON.stringify({ line, guid }),
+            body: JSON.stringify({ line, guid, char_id_hex: player?.char_id_hex }),
           });
           state.lastCmdResult = res;
           if (!res.audit_warning) toast(res.guid ? `命令已对角色 ${res.guid} 执行` : '命令已执行', 'ok');
@@ -2313,13 +2355,7 @@
       await loadOverview();
       // Preload player list so sidebar count stays accurate.
       if (state.live) {
-        api('/api/players').then((p) => {
-          state.players = p.data.players || [];
-          state.playerScenes = p.data.scenes || [];
-          state.consoleFlags = p.data.console_flags || {};
-          if (state.players.length && !state.selectedGuid) state.selectedGuid = state.players[0].guid;
-          updateHeader();
-        }).catch(() => {});
+        loadPlayers().catch(() => {});
       }
     } catch {
       showAuthGate();

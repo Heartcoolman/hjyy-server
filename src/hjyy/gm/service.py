@@ -471,7 +471,7 @@ class GmService:
             muted_set = getattr(world.chat, '_muted', set()) if world.chat else set()
             items.append({
                 'guid': guid,
-                'char_id_hex': char.id.hex() if char else None,
+                'char_id_hex': actor.properties.entity_id.hex(),
                 'local_uid': getattr(player.session, 'local_uid', None),
                 'nickname': base.get('nickname', char.nickname if char else ''),
                 'school': school_id,
@@ -733,8 +733,43 @@ class GmService:
                 response['audit_warning'] = audit['audit_warning']
         return response
 
+    def selection_error(self, guid, char_id_hex=None):
+        """A wire GUID lasts one login. A matching persistent ID is a hint, never a redirect."""
+        if guid is None:
+            if char_id_hex is not None:
+                raise ValueError('请同时指定在线角色 GUID')
+            return None
+        players = self.app.world.players
+        player = players.get(guid)
+        if player and (char_id_hex is None or player.actor.properties.entity_id.hex() == char_id_hex):
+            return None
+        current = next((key for key, p in players.items()
+                        if p.actor.properties.entity_id.hex() == char_id_hex), None)
+        if current is not None:
+            reason = f'角色已重新登录，当前 GUID 为 {current}'
+        elif player:
+            reason = '当前 GUID 已不属于所选角色'
+        else:
+            reason = '所选角色已离线或登录已失效'
+        message = reason + '，请刷新在线列表并重新确认角色。'
+        if char_id_hex is None:
+            message += ' Select one online character with @as <guid> <command>'
+        return dict(ok=False, committed=False, guid=guid, current_guid=current,
+                    code='player_session_expired' if current or player else 'player_offline',
+                    type='PlayerSelectionError', error=message)
+
+    def _check_selection(self, action, guid, char_id_hex, *, source='web', batch_id=None):
+        error = self.selection_error(guid, char_id_hex)
+        if error:
+            return self._record_result(error, action=action, target_guid=guid, source=source,
+                                       summary='在线角色选择已失效', elapsed_ms=0, batch_id=batch_id)
+
     async def _exec_audited(self, *, action: str, line: str | None, guid: int | None, summary: str,
-                            source: str = 'web', execute=None, operation=None, batch_id=None) -> dict:
+                            source: str = 'web', execute=None, operation=None, batch_id=None,
+                            char_id_hex=None) -> dict:
+        stale = self._check_selection(action, guid, char_id_hex, source=source, batch_id=batch_id)
+        if stale:
+            return stale
         t0 = time.monotonic()
         context = CommandContext()
         try:
@@ -757,8 +792,12 @@ class GmService:
                                    elapsed_ms=(time.monotonic() - t0) * 1000, revision=rev,
                                    source=source, batch_id=batch_id)
 
-    async def _run_batch(self, action, batch_id, guid, plan, *, suit_id=None, inspect=None):
+    async def _run_batch(self, action, batch_id, guid, plan, *, suit_id=None, inspect=None,
+                         char_id_hex=None):
         """Retry only absent receipts, including after a lost HTTP response or restart."""
+        stale = self._check_selection(action, guid, char_id_hex, batch_id=batch_id)
+        if stale:
+            return dict(stale, batch_id=batch_id, steps=[], failed=[stale], audits=[stale['audit']])
         player = self.console._player(guid)
         guid = player.actor.guid
         entity = player.actor.properties.entity_id
@@ -773,8 +812,11 @@ class GmService:
                                 result=done[key], audit=None)
                 else:
                     step = await self._exec_audited(action=action, line=line, guid=guid,
+                                                    char_id_hex=entity.hex(),
                                                     summary=summary, operation=key, batch_id=batch_id)
                 steps.append(dict(step, summary=summary, operation=key))
+                if step.get('code') in ('player_session_expired', 'player_offline'):
+                    break
         failures = [step for step in steps if not step['ok']]
         attempts = ([inspect] if inspect else []) + steps
         audits = [step['audit'] for step in attempts if step.get('audit')]
@@ -784,11 +826,13 @@ class GmService:
         if failures:
             result.update(error='；'.join(dict.fromkeys(step['error'] for step in failures)),
                           type=failures[0]['type'])
+            if 'code' in failures[-1]:
+                result.update(code=failures[-1]['code'], current_guid=failures[-1]['current_guid'])
         if any(step.get('audit_warning') for step in attempts):
             result['audit_warning'] = AUDIT_WARNING
         return result
 
-    async def run_command(self, line: str, *, guid: int | str | None = None) -> dict:
+    async def run_command(self, line: str, *, guid: int | str | None = None, char_id_hex=None) -> dict:
         await self._require_live()
         if guid is not None and guid != '':
             guid = _int_arg({'guid': guid}, 'guid', minimum=1)
@@ -802,8 +846,11 @@ class GmService:
         head = text.split()[0][1:]
         if head == 'quit':
             raise ValueError('网页后台不允许退出服务端进程，请在终端按 Ctrl+C 或输入 @quit')
+        if head == 'as' and guid is None and len(text.split()) > 2:
+            guid = _int_arg({'guid': text.split()[1]}, 'guid', minimum=1)
         return await self._exec_audited(
             action=f'cmd:{head}', line=text, guid=guid, summary=text[:120], source='console',
+            char_id_hex=char_id_hex,
         )
 
     async def run_action(self, payload: dict) -> dict:
@@ -815,6 +862,10 @@ class GmService:
         guid = None
         if guid_raw is not None and guid_raw != '':
             guid = _int_arg({'guid': guid_raw}, 'guid', minimum=1)
+        if payload.get('char_id_hex') is not None and action not in ('preset_growth_lab', 'outfit_grant_suit'):
+            stale = self._check_selection(action, guid, payload['char_id_hex'])
+            if stale:
+                return stale
 
         if action == 'lv':
             level = _int_arg(payload, 'level', minimum=1, maximum=255)
@@ -850,7 +901,8 @@ class GmService:
                 ('@add 306001 5', '68 级测试环境：发放玉珀 306001 × 5'),
                 ('@add 324001 10', '68 级测试环境：发放绝学心得丹 324001 × 10'),
             )
-            return await self._run_batch(action, _batch_id(payload), guid, plan)
+            return await self._run_batch(action, _batch_id(payload), guid, plan,
+                                         char_id_hex=payload.get('char_id_hex'))
         if action == 'grant_money_cap':
             currency = _safe_str(payload, 'currency', max_len=16)
             if currency not in ('gold', 'silver'):
@@ -947,6 +999,7 @@ class GmService:
             cat = await self.get_catalog()
             inspect = await self._exec_audited(
                 action=action, line=f'@outfit {suit_id}', guid=guid, batch_id=batch_id,
+                char_id_hex=payload.get('char_id_hex'),
                 summary=f'套装 {suit_id} · 查询适配单件')
             guid = inspect['guid']
             items, duplicates = _outfit_items(inspect.get('result'), cat)
