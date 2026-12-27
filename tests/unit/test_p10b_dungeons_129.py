@@ -14,7 +14,8 @@ from hjyy.entities.base import Entity
 from hjyy.entities.avatar_members import imp_p10_fuben_shop as shop_rpc
 from hjyy.protocol.prop_codec import decode
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import boss_ai, day_play, dungeon, kill_rewards, p10_fuben_shop as shop
+from hjyy.services import (boss_ai, day_play, dungeon, dungeon_interactions, kill_rewards,
+                           p10_fuben_shop as shop)
 from hjyy.services.dungeon_flow import DungeonFlow
 from hjyy.services.item_routing import destination
 from hjyy.sync.p10_shenbing import entries
@@ -1039,14 +1040,17 @@ class RaidSockets(OfflineTest):
         # follow the same per-player tick used by the full encounter.
         self.assertTrue(flow._fire_event(self.world, inst, 41, self.clock))
         await self.step()
-        await self.interact_actor(peer, key, 3)
+        source, _ = await self.interact_actor(peer, key, 3)
         await self.step()
         buff, = self.world.tw.get('components', key)['buff']
         self.assertIn(buff, role.combat.effects)
         self.assertNotIn(buff, other.combat.effects)
-        duration, delta = self.world.tw.get('buffs', f'{buff}_1')['timer_add_HP']
+        effect = self.world.tw.get('buffs', f'{buff}_1')
+        duration, delta = effect['timer_add_HP']
+
         def hp():
             return role.actor.properties.snapshot_root('attr', View.OWNER)['HP']
+
         before = hp()
         await self.step(duration / 2)
         self.assertEqual(hp(), before)
@@ -1056,6 +1060,26 @@ class RaidSockets(OfflineTest):
         await self.step(duration)
         self.assertNotIn(buff, role.combat.effects)
         self.assertEqual(hp(), before + delta)
+        # Keep the lethal pulse isolated from nearby spider attacks.
+        self.assertEqual(effect['can_cause_death'], 1)
+        async with role.lock:
+            def vulnerable(state):
+                state['attr']['HP'] = -delta
+                return b'one_pulse_remaining'
+            receipt = await self.world.change_locked(role, 'mist_fixture', vulnerable)
+            await self.world.app.db.delivered(receipt)
+            role.actor.body.position = row['position']
+            await dungeon_interactions.tick_locked(self.world, inst, role, self.clock)
+            await dungeon_interactions.tick_locked(self.world, inst, role, self.clock + duration)
+        self.assertTrue(role.combat.dead)
+        self.assertEqual(hp(), 0)
+        death = role.actor.properties.snapshot_root('base', View.STORE)['dead_client_info']
+        self.assertEqual(death['killer_id'], source)
+        self.assertEqual(death['player_name'], self.world.tw.get('components', key)['state_name'])
+        self.assertNotIn('killer', death)
+        await peer.call('revive_nearest_place')
+        await peer.wait_for(lambda: not role.combat.dead, desc='revive after toxic mist')
+        self.assertGreater(hp(), 0)
 
     async def test_chest_has_one_channel_one_winner_and_durable_drop(self):
         first = await self.group(2, 5)
@@ -1153,6 +1177,8 @@ class RaidSockets(OfflineTest):
         self.assertFalse(inst.flow.point_actions)
         self.assertEqual(second.props['interactcom']['pick_up_id'], wire)
         await use(second, 0)
+        await second.call('rpc_interactcom_add_interact_finish_buff', way)
+        await self.positions(second, inst.spaceno, key)
         await self.step(7)
         self.assertTrue(inst.flow.point_actions)
         await self.step(1)
