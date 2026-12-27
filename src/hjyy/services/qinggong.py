@@ -89,7 +89,10 @@ def resume_speed(tw, school, attrs, code, battle):
     else:
         extra = (attrs['QINGGONG_VALUE'] - row['QP_total']) / row['QP_total']
         speed = abs(row['QP_normal_recovery']) * (1 + extra * row['QP_normal_recovery_ratio'])
-    return float(speed * (1 + attrs.get('QP_RECOVERY_RATE', 0)))
+    # JumpAttr:551–558 scales only positive regeneration. Glide is a debit.
+    if speed > 0:
+        speed *= 1 + attrs.get('QP_RECOVERY_RATE', 0)
+    return float(speed)
 
 
 def initialize(state, tw, now):

@@ -2,7 +2,7 @@
 from bisect import bisect_right
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
-from random import randint
+from random import randint, random
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.equipment import ATTRS, BAG, WORN
@@ -247,6 +247,65 @@ SUIT_RATES = ('M_DMG_RATE_UP', 'P_DMG_RATE_UP', 'P_DMG_RATE_RE',
               'PVP_DMG_RATE_UP', 'PVP_DMG_RATE_RE')
 
 
+def _suit_skills(worn, tw, school):
+    for effect, tier in _suit_effects(worn, tw):
+        if effect.get('attr_or_skill') != 2:
+            continue
+        no = effect.get(f'upstep_{tier}_skill')
+        row = tw.rows.get('passive_skills', {}).get(f'{no}_1', {})
+        if row and row.get('school', school) == school and not row.get('only_space'):
+            yield row
+
+
+def conditional_suits(worn, tw, school):
+    """TW 63.1.1.79. Keep the equipped tier's trigger, never its preview buff."""
+    return tuple(row for row in _suit_skills(worn, tw, school)
+                 if row.get('condition') and row.get('buff_id'))
+
+
+def suit_triggers(skills, now, cooldowns, *, cast=None, revealed=False, healed=False,
+                  hp=0, maximum=0, before=0, blocked=False, controlled=False,
+                  lost_gp=False, dealt=False, roll=random):
+    """TW passive_skills 16445,16541,16467,16051; branch by condition,
+    never by tooltip. Return the number of new stacks for one server event.
+    """
+    for row in skills:
+        no = row['buff_id'][0]
+        if now < cooldowns.get(no, 0):
+            continue
+        params = row.get('condition_para', ())
+        match row['condition']:
+            case 32:
+                trigger = cast in params
+            case 33:
+                trigger = revealed  # 猗兰 is leaving stealth, not landing.
+            case 78:
+                trigger = cast == params[1] and 0 < hp < maximum * params[0]
+            case 34:
+                threshold = maximum * params[0]
+                trigger = 0 < hp < threshold and (before >= threshold or controlled)
+            case 29:
+                trigger = lost_gp
+            case 30:
+                trigger = healed
+            case 4:
+                # 潇湘夜雨: count each 5% HP boundary, including multi-step hits.
+                if maximum > 0 and 0 < hp < before:
+                    step = maximum * params[0]
+                    count = int((maximum - hp) / step) - int((maximum - before) / step)
+                    if count:
+                        yield row, count
+                continue
+            case 12:
+                trigger = blocked and roll() < params[0]
+            case 19 | 31:
+                trigger = dealt
+            case _:
+                continue
+        if trigger:
+            yield row, 1
+
+
 def suit_passives(worn, tw, school):
     """server-only draft. Only unconditional, self-targeted table passives.
 
@@ -255,13 +314,8 @@ def suit_passives(worn, tw, school):
     43103/43105 require specific casts or HP events, never permanent buffs.
     """
     result = Counter()
-    for effect, tier in _suit_effects(worn, tw):
-        if effect.get('attr_or_skill') != 2:
-            continue
-        no = effect.get(f'upstep_{tier}_skill')
-        skill = tw.rows.get('passive_skills', {}).get(f'{no}_1', {})
-        if (skill.get('condition') != 0 or skill.get('target') != (0,)
-                or skill.get('school', school) != school or skill.get('only_space')):
+    for skill in _suit_skills(worn, tw, school):
+        if skill.get('condition') != 0 or skill.get('target') != (0,):
             continue
         if score := skill.get('passive_skill_add_xiuwei'):
             result['PASSIVE_SKILL_SCORE'] += score

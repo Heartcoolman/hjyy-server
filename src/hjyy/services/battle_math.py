@@ -55,6 +55,15 @@ def battle_config(world):
     return getattr(getattr(world, 'app', None), 'config', None)
 
 
+def is_pvp_space(tw, scene):
+    """TW common/space_common.py:46–53,760–860,1510,1533.
+
+    SpaceTag.is_pvp_space includes arena prepare/battle, battlefield and
+    the three guild/force types. Zhulu (45) and Jianzhong (40) are absent.
+    """
+    return tw.rows.get('scene_info', {}).get(scene, {}).get('space_type') in (5, 6, 17, 7, 30, 77)
+
+
 def elemental_inputs(attacker, growth):
     return tuple(letter for letter in 'ABCDE'
                  if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter))
@@ -123,7 +132,7 @@ def _authored_ratio(tw, point):
             and point == tw.rows['hit_points'].get(point['sid']))
 
 
-def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
+def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False, scene=None,
               random_float=None, config=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
     from .dungeon import verified_boss_hit
@@ -148,7 +157,6 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
                   # formula_player 2641/2700/2789, formula_monster 1041.
-                  # IS_PVP_SPACE is a separate map flag, not a hit type.
                   level=attacker['level'], IS_PVE=int(not pvp), IS_PVP=int(pvp), FENTAN_RATE=1,
                   SKILL_DAMAGE_PCT=skill.get('_xuli_ratio', 1),
                   DAMAGE_FINAL_RATIO=ratio,
@@ -168,9 +176,14 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         return evaluate(tw, kind, names, leaves, random_float=random_float)
 
     if kind == 'monster':
+        if victim.get('MUST_HIT_RE'):
+            leaves['IS_BLOCK'] = 1
         result = run('IS_CRI', 'IS_BLOCK', 'DAMAGE_FINAL')
-        return Hit(int(result['DAMAGE_FINAL']), bool(result['IS_CRI']), bool(result['IS_BLOCK']), False)
+        return Hit(int(result['DAMAGE_FINAL']), bool(result['IS_CRI']),
+                   bool(leaves.get('IS_BLOCK') or result['IS_BLOCK']), False)
     if skill.get('type') == 6:
+        # M_ATK_HEAL[3189] selects a separate roll by map, including self-heals.
+        leaves['IS_PVP_SPACE'] = int(is_pvp_space(tw, scene))
         # HEAL_HP already carries a generic BB.BEHEAL_RATE_UP leaf; apply the
         # victim's assembled rate explicitly without double counting.
         beheal = _rate(victim.get('BEHEAL_RATE_UP'))
@@ -188,8 +201,9 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         leaves['ADD_DAMAGE_BASE'] = parts['DIR_DMG'] + parts['SKILL_EXTRA_DMG']
     else:
         leaves.update(coefficients)
+    leaves['MUST_CRI'] = int(bool(attacker.get('MUST_CRI')))
     check = run('OUT_IS_BLOCK', 'OUT_IS_CRI')
-    leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=check['OUT_IS_BLOCK'])
+    leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=1 if victim.get('MUST_HIT_RE') else check['OUT_IS_BLOCK'])
     return Hit(int(run('DAMAGE_FINAL')['DAMAGE_FINAL']),
                bool(leaves['IS_CRI']), bool(leaves['IS_BLOCK']), False)
 

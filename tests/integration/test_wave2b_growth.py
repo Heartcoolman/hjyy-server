@@ -188,7 +188,7 @@ class GrowthSources(unittest.TestCase):
         props = self.restart()
         _, rates = AttributePanel().query(props, tw, ATTR_REQUEST, [b'QP_RECOVERY_RATE'])
         self.assertEqual(rates['QP_RECOVERY_RATE'], 0.12)
-        self.assertEqual(state['attr'], attr)
+        self.assertEqual(state['attr'], dict(attr, QP_RECOVERY_RATE=0.12))
         self.assertEqual(mingge.equip_talent(state, tw, 1, -1)['error_code'], 0)
         self.assertEqual(mingge.reset_ability_point(state, tw)['error_code'], 0)
         self.isolated()

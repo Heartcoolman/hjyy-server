@@ -1,6 +1,6 @@
 """Verified TW skill cues and packed hits shared by avatars and monsters."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import random
 
@@ -18,28 +18,206 @@ from .tables import TableError, positive
 from .tw_contracts import sync_event
 
 
-def _combat_attrs(actor, tw, *, pvp=False, config=None):
-    """server-only draft. Project permanent suit rates once per side per hit.
+def _worn(actor):
+    if actor.properties.has_root(equipment.WORN):
+        return actor.properties.snapshot_root(equipment.WORN, View.OWNER)
+    return {}
+
+
+def combat_rates(actor, worn, tw, *, pvp=False, config=None):
+    """server-only draft. Project permanent suit rates once per side.
 
     formula_player[1518,2006,2636] reads AA/BB rates. No timed effect,
     saved buff or multiplication of the entire hit (which includes elements).
     """
     from . import growth, p9_zongpai
-    attrs = player_attrs(actor)
-    if actor.properties.has_root(equipment.WORN):
-        worn = actor.properties.snapshot_root(equipment.WORN, View.OWNER)
-        passive = equipment.suit_passives(worn, tw, attrs['m_school'])
-        for key in equipment.SUIT_RATES:
-            if key in passive and (pvp or not key.startswith('PVP_')):
-                attrs[key] = attrs.get(key, 0) + passive[key]
+    passive = equipment.suit_passives(worn, tw, actor.body.school)
+    rates = {key: passive[key] for key in equipment.SUIT_RATES
+             if key in passive and (pvp or not key.startswith('PVP_'))}
     # The persisted stats omit school-specific rates. Only 1–7 have both
     # STEADY targets and AA/BB consumers in formula_player[2696,2371].
     if pvp and growth.panel_aggregation_enabled(config) and actor.properties.has_root('bqk_data'):
         source = {k: actor.properties.snapshot_root(k, View.OWNER) for k in ('base', 'bqk_data')}
         for key, value in p9_zongpai.armory_attrs(source, tw).items():
             if key.startswith('SCHOOL_') and key in graphs()['player']['targets']:
-                attrs[key] = value
+                rates[key] = value
+    return rates
+
+
+def with_rates(attrs, rates, *, pvp):
+    attrs = attrs.copy()
+    for key, value in rates.items():
+        if pvp or not key.startswith(('PVP_', 'SCHOOL_')):
+            attrs[key] = attrs.get(key, 0) + value
     return attrs
+
+
+def _combat_attrs(actor, tw, *, pvp=False, config=None):
+    rates = combat_rates(actor, _worn(actor), tw, pvp=pvp, config=config)
+    return with_rates(player_attrs(actor), rates, pvp=pvp)
+
+
+def suit_skills(actor, tw):
+    return equipment.conditional_suits(_worn(actor), tw, actor.body.school)
+
+
+def next_attack(tw, effects, targets, now, scene):
+    """Spend full stacks once per damaging cue, after computing the hit."""
+    change = SuitChange()
+    for no, fx in list(effects.items()):
+        row = fx.row
+        if not row.get('next_atk_stun_para') or not row.get('add_teammate_buff_area'):
+            continue
+        del effects[no]
+        # The third parameter is not a buff level (0 occurs, and the
+        # standard stun/slow/root only exist at 1). Use the matching tier
+        # for tiered effects, the single base row for shared controls.
+        number, duration, _ = row['next_atk_stun_para']
+        level = row['level'] if f"{number}_{row['level']}" in tw.rows['buffs'] else 1
+        for target, innate in targets:
+            if f'{number}_{level}' in tw.rows['buffs']:
+                buffs.apply(target, tw, number, now, scene, level=level,
+                            duration=duration, battle=True, innate=innate)
+        for number in row.get('add_self_buff', ()):
+            buffs.apply(effects, tw, number, now, scene, level=row['level'], battle=True)
+        for number in row.get('add_teammate_buff', ()):
+            change.allies.append((number, row['level'], row['add_teammate_buff_area']))
+    return change
+
+
+def revealed(previous, current):
+    return (buffs.has(previous, 'invisible_self') and not buffs.has(current, 'invisible_self'))
+
+
+@dataclass
+class SuitChange:
+    """Stage cooldowns and secondary targets until the owner commit succeeds."""
+    cooldowns: dict = field(default_factory=dict)
+    allies: list = field(default_factory=list)
+    restore: int = 0
+    counter: tuple = ()
+    rebound: float = 0
+
+
+def _suit_stack(tw, effects, row, count, now, scene):
+    # buffs[8125,16011,16001,...]. The full stack converts into a
+    # separate next-attack effect and removes the original by table rule.
+    no, level = row['buff_id'][0], row['buff_level']
+    base = tw.get('buffs', f'{no}_{level}')
+    limit, = base['when_stacks']
+    full, = base['add_new_buff_while_stacks']
+    if full in effects or (base.get('rm_cond') != 21 or base.get('add_result') != limit):
+        return
+    if no in effects and effects[no].row['level'] == level:
+        count += effects[no].stacks
+    if count >= limit:
+        buffs.apply(effects, tw, full, now, scene, level=level, battle=True)
+    else:
+        buffs.apply(effects, tw, no, now, scene, level=level, battle=True)
+        if no in effects and effects[no].start == now:
+            effects[no] = effects[no]._replace(stacks=count)
+
+
+def suit_event(tw, skills, effects, cooldowns, now, scene, *, incoming=(), **event):
+    """server-only draft. Targets 0/1/2 are self, source of control, team.
+    buffs[8111_5,8112_5] carry distinct durations. 8138_5 mitigates on
+    crossing 40%, but its second target (stun 1) requires incoming control.
+    """
+    change = SuitChange()
+    # 眩晕、定身、禁疗、惩戒. No inferred control from ordinary damage.
+    controls = [no for no in incoming if no in effects
+                and effects[no].row.get('state_type') in (1, 3, 6, 7, 9)]
+    for row, count in equipment.suit_triggers(skills, now, cooldowns, controlled=bool(controls),
+                                               roll=random.random, **event):
+        targets, numbers = row['target'], row['buff_id']
+        if len(targets) != len(numbers) or targets[0] != 0:
+            continue
+        no, level = numbers[0], row['buff_level']
+        if row['condition'] in (4, 12, 19, 31):
+            _suit_stack(tw, effects, row, count, now, scene)
+            change.rebound += row.get('rebound_dmg_block', 0)
+            continue
+        base = tw.get('buffs', f'{no}_{level}')
+        if row['condition'] == 34 and not (base.get('RATE_RE_FINAL') or controls):
+            continue
+        if base.get('rm_cond') != 1 or not base.get('rm_param'):
+            continue
+        buffs.apply(effects, tw, no, now, scene, level=level, battle=True)
+        if no not in effects or effects[no].start != now:
+            continue
+        if row.get('cd'):
+            change.cooldowns[no] = now + row['cd']
+        if pulse := base.get('change_HPMPJP_PCT'):
+            resource, _, rate, repeats, delay = pulse
+            if resource == 1 and repeats == 1 and delay == 0:
+                change.restore += int(event['maximum'] * rate)
+        if targets == (0, 2):
+            change.allies.append((numbers[1], level, None))
+        elif targets == (0, 1) and controls:
+            for key in controls:
+                del effects[key]
+            change.counter = numbers[1], row['duration']
+    return change
+
+
+def hurt_suits(tw, player, effects, attrs, hp, hit, now, *, gp=None, incoming=()):
+    if not hp or not (hit.amount or incoming):
+        return SuitChange()
+    return suit_event(tw, suit_skills(player.actor, tw), effects, player.combat.suit_cooldowns,
+                      now, player.actor.body.spaceno, before=attrs['HP'], hp=hp,
+                      maximum=attrs['HP_MAX'], incoming=incoming, blocked=hit.blocked,
+                      lost_gp=gp == 0 and attrs.get('GP', 0) > 0)
+
+
+def cast_suits(world, player, ctx, effects, additions, now, skill):
+    """Run once on the accepted cast, including skills without hit cues."""
+    if ctx:
+        member = ctx.member
+        skills = member.suit_skills
+        hp, cap, timers = member.hp, member.maximum, member.suit_cooldowns
+        now = ctx.clock()
+    else:
+        skills = suit_skills(player.actor, world.tw)
+        if not skills:
+            return SuitChange()
+        attrs = player_attrs(player.actor)
+        hp, cap, timers = attrs['HP'], attrs['HP_MAX'], player.combat.suit_cooldowns
+    return suit_event(world.tw, skills, additions, timers, now, player.actor.body.spaceno,
+                      cast=skill, revealed=revealed(effects, additions), hp=hp, maximum=cap)
+
+
+def publish_suits(world, player, change, now):
+    """Queue teammate effects for their own lock. Never edit a bystander."""
+    player.combat.suit_cooldowns.update(change.cooldowns)
+    if not change.allies:
+        return
+    from .combat import _teammates
+    actor = player.actor
+    for guid, member in tuple(player.view.members.items()):
+        peer = world.players.get(guid)
+        if (peer is None or peer is player or member.actor is not peer.actor
+                or peer.combat.dead or peer.space_id != player.space_id
+                or peer.actor.body.spaceno != actor.body.spaceno or not _teammates(world, player, peer.actor)):
+            continue
+        for no, level, area in change.allies:
+            if area is None or math.dist(actor.body.position, peer.actor.body.position) <= area:
+                peer.combat.suit_pending[actor.guid, no] = peer.view.epoch, level, now
+
+
+def receive_suits(world, player, effects, now):
+    from . import p11_battlefield
+    from .combat import _teammates
+    if player.combat.dead or p11_battlefield.battle_for(world, player):
+        return
+    for (guid, no), (epoch, level, start) in player.combat.suit_pending.items():
+        source = world.players.get(guid)
+        row = world.tw.get('buffs', f'{no}_{level}')
+        if (source and epoch == player.view.epoch and source.space_id == player.space_id
+                and _teammates(world, source, player.actor) and row.get('rm_cond') == 1
+                and start + row.get('rm_param', 0) > now
+                and (no not in effects or effects[no].start < start)):
+            buffs.apply(effects, world.tw, no, start, player.actor.body.spaceno,
+                        level=level, source_guid=guid, battle=True)
 
 
 def _attack(actor, point, yaw=None):
@@ -477,6 +655,7 @@ async def _guild_hits(world, player, targets, cast, point, now):
         if hit.amount <= 0:
             continue
         fatal = damage == player_attrs(actor)['HP']
+        suit = hurt_suits(tw, peer, effects, defender, defender['HP'] - damage, hit, now)
 
         def hurt(data, amount=damage):
             data['attr']['HP'] -= amount
@@ -492,6 +671,7 @@ async def _guild_hits(world, player, targets, cast, point, now):
                 extra_commit=wars.hit_guard(world, player, peer, key, fatal))
         except wars.WarEnded:
             return 'invalid_war_target'
+        publish_suits(world, peer, suit, now)
         world.p11_team.hit(player, actor, damage, cast.row['id'],
                            critical=hit.critical, blocked=hit.blocked)
         world.p11_team.taken(peer, source, damage, cast.row['id'])
@@ -615,7 +795,7 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
         dst = ally.actor
         victim = buffs.adjust(player_attrs(dst), ally.combat.effects, player_tw=tw)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
-                        config=battle_config(world))
+                        scene=scene, config=battle_config(world))
         if 6 in ally.combat.effects or buffs.has(ally.combat.effects, 'fb_skill_heal'):
             hit = Hit(0, hit.critical, hit.blocked, True)
         if ally is player:
@@ -631,6 +811,13 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
         prepared.append((ally, hit, applied))
 
     receipts = []
+    procs = {}
+    for ally, hit, applied in prepared:
+        attr = player_attrs(ally.actor)
+        if hit.amount > 0 and attr['HP'] < attr['HP_MAX']:
+            procs[ally.actor.guid] = suit_event(
+                tw, suit_skills(ally.actor, tw), applied, ally.combat.suit_cooldowns,
+                now, scene, healed=True)
     for ally, hit, applied in prepared:
         if ally is player:
             continue
@@ -642,6 +829,8 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + amount)
 
         receipt = await ally.combat.commit(world, ally, effects=applied, edit=heal)
+        if ally.actor.guid in procs:
+            publish_suits(world, ally, procs[ally.actor.guid], now)
         _healing_hate(world, player, ally, hate_skill, player_attrs(ally.actor)['HP'] - before,
                       now, source_guid)
         battle_rewards.assisted(world, player, ally)
@@ -657,6 +846,8 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
         before = player_attrs(src)['HP']
     caster = await player.combat.commit(
         world, player, effects=effects, edit=heal_self if self_hit is not None else None)
+    if src.guid in procs:
+        publish_suits(world, player, procs[src.guid], now)
     if self_hit is not None:
         _healing_hate(world, player, player, hate_skill, player_attrs(src)['HP'] - before,
                       now, source_guid)
@@ -674,7 +865,7 @@ class Strike:
     hit: Hit
     health: int
     effects: dict
-    packet: list
+    packet: list | None
 
 
 def _wearable(player):
@@ -689,12 +880,14 @@ async def _strike(world, player, targets, cast, point, now):
     from . import b2_xingdang_jail, p11_guild_bandit_pve
     state, source, tw = player.combat, player.actor, world.tw
     scene = source.body.spaceno
-    effects = state.effects.copy()
+    effects = buffs.active(state.effects, now, scene, battle=True)
     attrs = _combat_attrs(source, tw)
     strikes = []
     for index, target in enumerate(targets):
         body = target.body
         attacker = buffs.against(tw, attrs, effects, body.point.template)
+        if buffs.has(effects, 'must_cri_next_atk'):
+            attacker = dict(attacker, MUST_CRI=1)
         victim = buffs.adjust(body.attrs, body.effects)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
                         boss=body.point.template.get('base_type') == 'BOSS', config=battle_config(world))
@@ -712,7 +905,25 @@ async def _strike(world, player, targets, cast, point, now):
         if health:
             _apply(tw, applied, point, 2, index, now, scene, True, body.point.innate)
         strikes.append(Strike(target, hit, health, applied, _behit(target, hit, cast.row)))
+    suit = SuitChange()
+    if any(s.hit.amount for s in strikes):
+        living = [(s.effects, s.target.body.point.innate) for s in strikes if s.health and s.hit.amount]
+        suit = next_attack(tw, effects, living, now, scene)
+        suit_event(tw, suit_skills(source, tw), effects, state.suit_cooldowns,
+                   now, scene, dealt=True)
     _apply(tw, effects, point, 1, 0, now, scene, True)
+    # buffs[3003_1].description grants 20% life steal on basic attacks.
+    drain = 0
+    if 3003 in effects and cast.row.get('auto_attack'):
+        drain = min(attrs['HP_MAX'] - attrs['HP'], sum(s.hit.amount for s in strikes) // 5)
+    return await _settle_strikes(world, player, strikes, effects, now, suit,
+                                 skill=cast.row, attack=_attack(source, point, cast.yaw), drain=drain)
+
+
+async def _settle_strikes(world, player, strikes, effects, now, suit, *, skill, attack, drain=0):
+    """Share kill checks, drops and publication with passive reflected damage."""
+    from . import b2_xingdang_jail, p11_guild_bandit_pve
+    state, source, tw = player.combat, player.actor, world.tw
     defeated = [s.target for s in strikes if not s.health]
     reward, item = battle_rewards.evaluate(world, player, strikes)
     if reward == 'reward_capacity':
@@ -722,10 +933,6 @@ async def _strike(world, player, targets, cast, point, now):
     if drops is not None and drops.full:
         player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
         return 'reward_capacity'
-    # buffs[3003_1].description grants 20% life steal on basic attacks.
-    drain = 0
-    if 3003 in effects and cast.row.get('auto_attack'):
-        drain = min(attrs['HP_MAX'] - attrs['HP'], sum(s.hit.amount for s in strikes) // 5)
     battle = state.in_battle or any(s.health for s in strikes)
     target = state.target
     if any(m.entity.wire_id == target for m in defeated):
@@ -733,7 +940,7 @@ async def _strike(world, player, targets, cast, point, now):
     candidates = [(m.template, m.body.point.task_id, m.body.point.scene)
                   for m in defeated if story_monsters.can_credit(player, m, now)]
     credited = []
-    wear = bool(strikes) and _wearable(player)    # a swing that hits nothing wears nothing
+    wear = bool(attack and strikes) and _wearable(player)
 
     def award(data):
         if wear:
@@ -753,33 +960,35 @@ async def _strike(world, player, targets, cast, point, now):
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
                                  edit=award if drain or defeated or wear else None,
                                  operation=operation, extra_commit=drops.commit if drops else None)
+    publish_suits(world, player, suit, now)
     if reward:
         player.session.log('protocol', event='monster_secret', item=item, outcome=reward)
-    attack = _attack(source, point, cast.yaw)
-    public = [s.packet for s in strikes if not s.target.body.point.task_id]
-    private = len(public) != len(strikes)
-    _packed(source, attack, [s.packet for s in strikes], observers=not private)
-    if private and public:
-        _packed(source, attack, public, owner=False)
+    if attack:
+        public = [s.packet for s in strikes if not s.target.body.point.task_id]
+        private = len(public) != len(strikes)
+        _packed(source, attack, [s.packet for s in strikes], observers=not private)
+        if private and public:
+            _packed(source, attack, public, owner=False)
     combat_effect(source, 'hp', drain)
     for strike in strikes:
         actor = strike.target
         body = actor.body
         actual = max(0, body.attrs['HP'] - strike.health)
         if actual and hasattr(world, 'p11_team'):
-            world.p11_team.hit(player, actor, actual, cast.row.get('id', 0),
+            world.p11_team.hit(player, actor, actual, skill.get('id', 0),
                                critical=strike.hit.critical, blocked=strike.hit.blocked)
         body.attrs['HP'] = strike.health
         if strike.health:
             _apply_taunt(world, body, player, strike.effects, now)
-            body.provoke(source, cast.row, strike.hit.amount, now, world)
+            body.provoke(source, skill, strike.hit.amount, now, world)
         else:
             body.died = now
             body.target = b''
             body.hate.clear()
             body.taunt_by, body.taunt_until = None, 0.0
             body.effects.clear()
-            actor.sync(sync_event('Die'), [attack, strike.packet])
+            # monster/sync_die.py:72–76 accepts die_idle for a death without a skill cue.
+            actor.sync(sync_event('Die'), [attack, strike.packet] if attack else {'die_idle': True})
             player.session.log('protocol', event='monster_killed', monster=actor.template,
                                placement=actor.placement, guid=actor.guid)
         body.publish(actor)
@@ -905,8 +1114,13 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         dead_buff = saved_row.get('dead_buff')
         if positive(dead_buff) and f'{dead_buff}_1' in tw.rows.get('buffs', {}):
             buffs.apply(effects, tw, dead_buff, now, scene, battle=True)
+    suit = SuitChange()
     if hp:
+        previous = effects.copy()
         _apply(tw, effects, point, 2, index, now, scene, True)
+        if not invincible:
+            incoming = tuple(no for no, fx in effects.items() if previous.get(no) != fx)
+            suit = hurt_suits(tw, player, effects, attrs, hp, hit, now, gp=gp_after, incoming=incoming)
         if remaining > 0:
             p11_dmj.on_monster_hit(world, player, mob, effects, now)
     wear = damaging and not invincible and _wearable(player)
@@ -924,6 +1138,12 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
 
     receipt = await commit_damage(world, player, now, effects, hurt, fatal=not hp,
                                   pools=(shields, gp_shields, spent))
+    publish_suits(world, player, suit, now)
+    if suit.counter:
+        number, duration = suit.counter
+        buffs.apply(body.effects, tw, number, now, scene, duration=duration, battle=True,
+                    innate=body.point.innate, source_guid=actor.guid)
+        body.publish(mob)
     actual = max(0, attrs['HP'] - hp)
     if actual and hasattr(world, 'p11_team'):
         world.p11_team.taken(player, mob, actual, skill.get('id', 0))
@@ -941,6 +1161,16 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
     elif buffs.has(effects, 'fb_skill'):
         state.stop(player, now)
     await finish(world, player, receipt)
+    reflected = int(actual * suit.rebound)
+    if (reflected and body.died is None and not _invincible(body.effects)
+            and p11_guild_bandit_pve.can_hit(world, player, mob)):
+        from . import b2_xingdang_jail
+        health = max(0, body.attrs['HP'] - reflected)
+        health = p11_guild_bandit_pve.limit_health(world, player, mob, health)
+        health = b2_xingdang_jail.limit_health(world, player, mob, health)
+        strike = Strike(mob, Hit(reflected, False, False, False), health, body.effects.copy(), None)
+        await _settle_strikes(world, player, [strike], state.effects, now, SuitChange(),
+                              skill={}, attack=None)
 
 
 def _hit_points(tw):

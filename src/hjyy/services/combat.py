@@ -353,6 +353,8 @@ class Combat:
     started_skill: int | None = None
     fields: list = field(default_factory=list)
     effects: dict = field(default_factory=dict)
+    suit_cooldowns: dict = field(default_factory=dict)
+    suit_pending: dict = field(default_factory=dict)
     shields: dict[int, float] = field(default_factory=dict)
     gp_shields: dict[int, float] = field(default_factory=dict)
     # A spent pool stays absent until the next application of the buff.
@@ -972,7 +974,13 @@ class Combat:
         if jump_payment is not None:
             b1_skills_wuxue.apply_fly_self_buff(tw, skill, additions, now, actor.body.spaceno, in_battle)
 
+        from . import battle_hits
+        suit = battle_hits.cast_suits(world, player, ctx, effects, additions, now, no)
+
         def debit(state):
+            if suit.restore and not ctx:
+                attr = state['attr']
+                attr['HP'] = min(attr['HP_MAX'], attr['HP'] + suit.restore)
             if jump_payment is not None:
                 state['jump'].update(jump_payment)
             if cost:
@@ -996,13 +1004,15 @@ class Combat:
                 charges[main] = (release_count - 1, now + max(first['cd'], 10.0))
         await dismount(world, player)
         if ctx:
-            if not ctx.apply(additions, debit):
+            if not ctx.apply(additions, debit, suit=suit):
                 return 'disabled_cast'
             receipt = None
         else:
             planned = replace(self, pending_cd=main, pending_since=now, duration=first['cd'], charges=charges)
+            changed = cost or res_cost or res_gain or jump_payment is not None or suit.restore
             receipt = await self.commit(world, player, effects=additions, now=now, timers=planned,
-                                        edit=debit if (cost or res_cost or res_gain or jump_payment is not None) else None)
+                                        edit=debit if changed else None)
+            battle_hits.publish_suits(world, player, suit, now)
         if roll:
             self.stop(player, now)
             self.common_end, self.common_id = 0, None
@@ -1081,6 +1091,15 @@ class Combat:
             battle |= (actor.guid in body.hate or body.target == actor.entity.wire_id) and not self.dead
         target = self.target if visible(world, player, self.target) else b''
         effects = buffs.active(self.effects, now, scene, battle=battle)
+        from . import battle_hits
+        suit = None
+        if not self.dead and battle_hits.revealed(self.effects, effects):
+            suit = battle_hits.cast_suits(world, player, None, self.effects, effects, now, None)
+        if self.suit_pending:
+            battle_hits.receive_suits(world, player, effects, now)
+            self.suit_pending.clear()
         receipt = await self.commit(world, player, battle=battle, target=target, effects=effects)
+        if suit:
+            battle_hits.publish_suits(world, player, suit, now)
         if receipt:
             await finish(world, player, receipt)

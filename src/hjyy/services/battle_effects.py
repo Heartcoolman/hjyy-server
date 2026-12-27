@@ -225,6 +225,9 @@ def modifier(effects, key):
         if key in row.get('buff_level_coefficient_name', ()):
             column = row['buff_level_coefficient_name'].index(key)
             value += row['buff_level_coefficient'][effect.stacks - 1][column]
+        elif row.get('No') in (8125, 16021) and effect.stacks > 1:
+            # buffs[8125,16021] expose the per-stack percentage directly.
+            value += (row.get(key) or 0) * effect.stacks
         else:
             value += row.get(key) or 0
     return value
@@ -244,6 +247,12 @@ def adjust(attrs, effects, *, player_tw=None):
         result[key] = result.get(key, 0) * max(0.0, 1 + rate)
     for key in _RATE_KEYS:
         result[key] = attrs.get(key, 0) + modifier(effects, key)
+    # Timed equipment passives from passive_skills condition 78.
+    for no in (520129, 520133, 520137):
+        if no in effects:
+            for key in ('M_DMG_RATE_RE', 'P_DMG_RATE_RE', 'MUST_HIT_RE'):
+                if value := effects[no].row.get(key):
+                    result[key] = result.get(key, 0) + value
     for key in STATS:
         if key in ('RATE_RE_FINAL', 'RATE_RE_CRI', 'RATE_UP_CRI', 'RATE_UP_FINAL'):
             continue
