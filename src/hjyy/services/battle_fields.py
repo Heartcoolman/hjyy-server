@@ -84,6 +84,11 @@ def _is_active(row):
 
 def _attributed(tw, row, cast):
     """Reject a field that belongs to an unrelated skill on the same school."""
+    # A pure status field has no use_skill_num. If a damage row is
+    # available it must belong to the corresponding ultimate. Without
+    # growth, field_host_hit cannot resolve a damaging hit.
+    if row['no'] in (217001, 314002) and cast.growth is not None:
+        return row['no'] // 1000 == cast.row.get('id') == cast.growth.get('id')
     usn = row.get('use_skill_num')
     if not positive(usn):
         return True
@@ -432,7 +437,7 @@ def _buff_targets(world, player, field, code, party):
     return []
 
 
-def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=()):
+def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=(), *, source_guid=None):
     no = buff.get('no')
     if no is None or no == 0:
         return
@@ -459,7 +464,7 @@ def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=()):
         else:
             duration = durations
         battle_effects.apply(effects, tw, number, now, scene, level=level,
-                             duration=duration, battle=battle, innate=innate)
+                             duration=duration, battle=battle, innate=innate, source_guid=source_guid)
 
 
 async def _apply_ally_buff(world, player, ally, buff, index, now):
@@ -486,14 +491,22 @@ async def _apply_ally_buff(world, player, ally, buff, index, now):
                 await finish(world, ally, receipt)
 
 
-async def _apply_mob_buff(world, mob, buff, index, now):
+async def _apply_mob_buff(world, player, field, mob, buff, index, now):
+    from .battle_hits import field_host_hit
     body = mob.body
+    previous = body.effects
     applied = body.effects.copy()
     _apply_one_buff(world.tw, applied, buff, index, now,
-                    body.point.scene, True, body.point.innate)
-    if applied != body.effects:
+                    body.point.scene, True, body.point.innate, source_guid=player.actor.guid)
+    added = [fx for no, fx in applied.items() if previous.get(no) is not fx]
+    if added:
         body.effects = applied
         body.publish(mob)
+        # Each application owns its zero-offset cue, even when more than one
+        # 0.7 s field pulse falls due during the same server tick.
+        for effect in added:
+            if effect.row.get('add_hit_ids'):
+                await field_host_hit(world, player, field.cast, mob, effect, now)
 
 
 async def _dispatch_buffs(world, player, field, now, codes=None, *, after_strike=False):
@@ -519,7 +532,7 @@ async def _dispatch_buffs(world, player, field, now, codes=None, *, after_strike
             parties = tuple(value for value in party if value in (1, 3, 4))
         for index, (kind, target) in enumerate(_buff_targets(world, player, field, code, parties)):
             if kind == 'mob':
-                await _apply_mob_buff(world, target, buff, index, now)
+                await _apply_mob_buff(world, player, field, target, buff, index, now)
             else:
                 await _apply_ally_buff(world, player, target, buff, index, now)
 

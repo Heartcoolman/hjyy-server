@@ -1,12 +1,13 @@
 """TW 63.1.1.79 skill state. The client reports animation cues, never outcomes."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import json
 import math
 import time
 from uuid import uuid4
 
-from hjyy.sync.schema import View
+from hjyy.sync.schema import Rule, View
 from . import battle_effects as buffs, skill_panel
-from .battle_math import elements, player_attrs
+from .battle_math import attack_kind, elements, player_attrs
 from .battle_range import facing, in_reach
 from .monsters import refresh
 from .movement import movement_delivery
@@ -14,6 +15,19 @@ from .tables import TableError, positive
 from .tw_contracts import sync_event
 
 SCHOOL_RES_MAX = 100
+TIMERS = '_combat_timers'  # Optional SERVER | KEEP bytes in base. Never a wire field.
+
+
+def _stores_timers(player):
+    schema = getattr(player.actor.properties, 'schema', None)
+    return isinstance(schema, Rule) and 'base' in schema.children and TIMERS in schema.children['base'].children
+
+
+def _put_timers(base, encoded):
+    if encoded:
+        base[TIMERS] = encoded
+    else:
+        base.pop(TIMERS, None)
 
 
 def _row(tw, school, no):
@@ -150,6 +164,14 @@ def _public_target(player, eid):
     return eid
 
 
+def _teammates(world, player, actor):
+    teams = getattr(world, 'teams', None)
+    if teams is None:
+        return False
+    own = teams.by_member.get(player.actor.entity.wire_id)
+    return own is not None and teams.by_member.get(actor.entity.wire_id) is own
+
+
 def valid_party(player, actor, row):
     if actor is None:
         return False
@@ -179,6 +201,9 @@ def valid_party(player, actor, row):
             target = world.players.get(actor.guid)
             if target and target.actor is actor and wars.war_pair(world, player, target):
                 return True
+        if 3 in party and 1 not in party and (row.get('main_skill') or row.get('id')) == 6201:
+            # common/consts/combat_consts.TARGET_TEAM_FRIEND, not a bystander.
+            return _teammates(world, player, actor)
         return 1 in party or 3 in party or row.get('type') == 6
     return False
 
@@ -210,6 +235,38 @@ def _target_variant(first, row):
             and row.get('main_skill') == first['id'] and row.get('use_same_cd') == 1)
 
 
+def _distance_variant(first, row):
+    # skill_use_helper:515–535, skill_consts.SKILL_REPLACE_BEYOND_DISTANCE=1.
+    # The client compares the *3D* distance before submitting the combo ID.
+    if row.get('main_skill') == first['id'] and row.get('use_same_cd') == 1:
+        for spec, params in zip(first.get('skill_change_on_start2', ()),
+                                first.get('change_start2_param', ())):
+            if spec == (1, row['id']) and params and _amount(params[0]):
+                return params[0]
+
+
+def _combo_mode(tw, player, row, locked):
+    # 6202.combo_mode = (6203,6205). The derived rows declare enemy and
+    # ally respectively. Do not let a client switch branches or retarget.
+    for no in row.get('combo_mode', ()):
+        choice = tw.get('skill', f'{no}_1')
+        if (choice.get('main_skill') == row.get('main_skill')
+                and _matches_living_target(player, locked, choice)):
+            return no
+
+
+def _charge_ratio(player, row, now, buffer):
+    # skill_state_xuli:24,75–86,102–105 -> b1_skills_wuxue.xuli. The
+    # timestamp in AvatarSkillBeginInfo is not trusted. SERVER_DRAFT_POLICY:
+    # the displayed xuli_point separates the two xuli_damage_per tiers.
+    token, until = getattr(player, 'b1_skill_runtime', {}).get('hold', (None, 0))
+    if token != (player.view.epoch, row['id']) or now > until + buffer:
+        return
+    elapsed = min(row['max_xuli_time'], now - (until - row['max_xuli_time']))
+    if elapsed >= row['min_xuli_time']:
+        return row['xuli_damage_per'][int(elapsed >= row['xuli_point'])]
+
+
 def _matches_living_target(player, actor, row):
     # target.py:79–85,1025–1026,1140–1148. Friendly targeting does not
     # include the caster unless TARGET_SELF is explicitly present.
@@ -236,6 +293,7 @@ class Cast:
     zongpai_no: int = -1
     field_cues: tuple = ()
     next_field: int = 0
+    combo_target: bytes = b''
 
 
 async def finish(world, player, receipt=None):
@@ -278,6 +336,8 @@ class Combat:
     common_id: int | None = None
     common_end: float = 0
     combo: int | None = None
+    failed_combo: int | None = None
+    combo_target: bytes = b''
     combo_until: float = 0
     # SkillBase.init_skill:84 keeps this id through change_next_combo:134–150.
     # For a replaced attack it differs from both the learned slot and last hit.
@@ -297,6 +357,122 @@ class Combat:
     charges: dict = field(default_factory=dict)
     replaced_skills: dict = field(default_factory=dict)
     same_cd: dict = field(default_factory=dict)
+    pending_since: float = 0
+    _saved_timers: bytes = b''
+
+    def checkpoint(self, tw, now, *, closing=False):
+        """Only absolute Unix expirations and consumable balances. Scene cues,
+        targets, manual combat, combos and monotonic movement clocks stay local.
+        """
+        deadlines = {no: end for no, end in self.deadlines.items() if end > now}
+        charges = {}
+        for no, (left, end) in self.charges.items():
+            if end > now and left > 0:
+                charges[no] = dict(remaining=left, expires_at=end)
+            elif left > 0:
+                # Time offline counts toward the subsequent main cooldown.
+                after = end + tw.get('skill', f'{no}_1')['cd']
+                if after > now:
+                    deadlines[no] = max(deadlines.get(no, 0), after)
+        if self.pending_cd and self.pending_cd not in self.charges and self.duration > 0:
+            # Reserve on the debit itself so a disconnect before SkillEnd
+            # cannot refund it. An actual end replaces this provisional time.
+            end = (now if closing else self.pending_since) + self.duration
+            if end > now:
+                deadlines[self.pending_cd] = max(deadlines.get(self.pending_cd, 0), end)
+        effects = {}
+        for no, fx in self.effects.items():
+            end = fx.start + fx.duration
+            if not fx.duration or end <= now or not buffs.transferable(fx.row):
+                continue
+            entry = dict(level=fx.row.get('level', 1), expires_at=end, stacks=fx.stacks)
+            if no in self.shields:
+                entry['shield'] = self.shields[no]
+            if no in self.gp_shields or (no, fx.start) in self.spent_gp:
+                entry['gp'] = self.gp_shields.get(no, 0)
+            times = fx.row.get('hit_start_times')
+            if times:
+                index = self.buff_hit_progress.get((no, fx.start), 0)
+                entry['remaining'] = len(times) - index
+                if index < len(times):
+                    entry['next_hit'] = dict(expires_at=fx.start + times[index])
+            effects[no] = entry
+        if not (deadlines or charges or effects):
+            return b''
+        data = dict(cooldowns={no: dict(expires_at=end) for no, end in deadlines.items()},
+                    charges=charges, effects=effects)
+        return json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
+
+    def restore_checkpoint(self, tw, data, scene, now):
+        """Checkpoints.load post_restore, before the owner's initial projection."""
+        base = data['base']
+        encoded = base.get(TIMERS)
+        if not encoded:
+            return False
+        saved = json.loads(encoded)
+        for group in ('cooldowns', 'charges'):
+            for key, entry in saved[group].items():
+                no, end = int(key), entry['expires_at']
+                row = tw.rows['skill'].get(f'{no}_1')
+                if not row or not math.isfinite(end):
+                    continue
+                if group == 'charges':
+                    left = entry['remaining']
+                    if not positive(left) or left >= row.get('release_count', 1):
+                        continue
+                    if end > now:
+                        self.charges[no] = (left, end)
+                        continue
+                    end += row['cd']
+                if end > now:
+                    self.deadlines[no] = max(self.deadlines.get(no, 0), end)
+        for key, entry in saved['effects'].items():
+            no, end = int(key), entry['expires_at']
+            row = tw.rows['buffs'].get(f"{no}_{entry['level']}")
+            if (not row or row['No'] != no or not buffs.transferable(row)
+                    or not math.isfinite(end) or end <= now
+                    or base.get('dead_client_info') and row.get('die_delete', 1)):
+                continue
+            stacks = entry['stacks']
+            if not positive(stacks) or stacks > len(row.get('buff_level_coefficient') or (1,)):
+                continue
+            start = now
+            times = row.get('hit_start_times')
+            if times:
+                index = len(times) - entry['remaining']
+                if not 0 <= index <= len(times):
+                    continue
+                if index < len(times):
+                    start = entry['next_hit']['expires_at'] - times[index]
+                    # Never replay missed attacks or heals on login.
+                    while index < len(times) and start + times[index] < now:
+                        index += 1
+                self.buff_hit_progress[no, start] = index
+            self.effects[no] = buffs.Effect(row, start, scene, end - start, stacks)
+            if 'shield' in entry:
+                self.shields[no] = entry['shield']
+            if 'gp' in entry:
+                if entry['gp']:
+                    self.gp_shields[no] = entry['gp']
+                else:
+                    self.spent_gp.add((no, start))
+        if self.effects:
+            data['buffs_data'] = buffs.fields(self.effects)
+        self._saved_timers = self.checkpoint(tw, now)
+        _put_timers(base, self._saved_timers)
+        return self._saved_timers != encoded
+
+    def logout_change(self, player, ended):
+        if not _stores_timers(player):
+            return
+        encoded = self.checkpoint(player.session.app.world.tw, ended, closing=True)
+        if encoded == self._saved_timers:
+            return
+
+        def save(state):
+            _put_timers(state['base'], encoded)
+            return b'combat_logout'
+        return save
 
     @property
     def forbid_move(self):
@@ -344,7 +520,8 @@ class Combat:
         return result
 
     async def commit(self, world, player, *, effects=None, battle=None, target=None, manual=None,
-                     edit=None, operation=None, extra_commit=None):
+                     edit=None, operation=None, extra_commit=None, now=None, timers=None, pools=None,
+                     death=False):
         """Project session changes in the same revision as a debit, heal or kill."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
@@ -354,7 +531,21 @@ class Combat:
             manual = self.manual_epoch == player.view.epoch
         epoch = player.view.epoch if manual else None
         status = battle != self.in_battle or target != self.target
-        if effects == self.effects and not status and self.manual_epoch == epoch and not edit:
+        staged = timers or self
+        if pools is not None or effects != self.effects:
+            hp, gp, spent = pools or (self.shields.copy(), self.gp_shields.copy(), self.spent_gp.copy())
+            for no, fx in effects.items():
+                if no in self.effects and self.effects[no].start != fx.start:
+                    hp.pop(no, None)
+                    gp.pop(no, None)
+            if buffs.pending_shields(effects, hp, gp, spent):
+                buffs.init_shields(effects, _shield_attrs(player), hp, gp, spent)
+            staged = replace(staged, effects=effects, shields=hp, gp_shields=gp, spent_gp=spent)
+        encoded = b''
+        if _stores_timers(player):
+            encoded = staged.checkpoint(world.tw, time.time() if now is None else now, closing=death)
+        if (effects == self.effects and not status and self.manual_epoch == epoch and not edit
+                and self._saved_timers == encoded and pools is None):
             self._sync_effects(player)
             return
 
@@ -371,20 +562,21 @@ class Combat:
                 state.setdefault('combat', {})['in_manual_battle'] = manual
             if edit:
                 edit(state)
+            if encoded != self._saved_timers:
+                _put_timers(state['base'], encoded)
             return b'combat'
 
         options = dict(extra_commit=extra_commit) if extra_commit else {}
         receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)
         for no in self.effects.keys() | effects.keys():
             previous, current = self.effects.get(no), effects.get(no)
-            if previous and current and current.start != previous.start:
-                self.shields.pop(no, None)
-                self.gp_shields.pop(no, None)
             if ((current or previous).row.get('buff_level_coefficient')
                     and (not previous or not current or previous.stacks != current.stacks)):
                 player.session.log('protocol', event='buff_stack', buff=no,
                                    stacks=current.stacks if current else 0)
         self.effects, self.in_battle, self.target = effects, battle, target
+        self.shields, self.gp_shields, self.spent_gp = staged.shields, staged.gp_shields, staged.spent_gp
+        self._saved_timers = encoded
         self.manual_epoch = epoch
         self._sync_effects(player)
         return receipt
@@ -448,6 +640,7 @@ class Combat:
             return  # The server already closed the same cast. Never extend the deadline.
         if value[0] != self.pending_cd:
             return 'unmatched_cooldown'
+        self.failed_combo, self.combo_target = None, b''
         charge = self.charges.get(value[0])
         if charge is not None and charge[0] > 0 and now <= charge[1]:
             # A multi-release skill keeps its remaining charges out of main cd.
@@ -480,7 +673,7 @@ class Combat:
         if data[1] == 0 and self.common_id == cast.main:
             self.common_end, self.common_id = 0, None
         # SkillBase.clear:236 only reports cooldown when leaving the main skill.
-        if not self.combo or data[1] not in (0, cast.main, self.combo):
+        if not self.combo or data[1] not in (0, cast.main, self.combo, self.failed_combo):
             self.stop(player, now)
         else:
             self.combo_until = cast.expiry
@@ -548,6 +741,19 @@ class Combat:
             return 'disabled_cast'
         # A packet may arrive just before the next service tick.
         self._expire_cast(player, now)
+        # combo_flash:163–170 tries the targetless failed_combo before ending
+        # 5201. 5203 has no main_skill of its own and no native panel slot.
+        failed = self.pending_cd is not None and no == self.failed_combo
+        if failed:
+            if target:
+                return 'cast_target_party'
+            main = self.pending_cd
+        continuing = self.pending_cd == main and (no == self.combo or failed)
+        combo_target = self.combo_target if continuing else b''
+        if combo_target:
+            if target and target != combo_target:
+                return 'cast_target_party'
+            target = combo_target
         # SkillBase._change_combo reads start, not main_skill, for the
         # landing half of a drop. Bind it only to a live panel combo.
         landing = row.get('mode') == 'drop' and row.get('start') != no
@@ -600,8 +806,9 @@ class Combat:
                 replacements.update(zip(pairs[::2], pairs[1::2]))
             replaced = self._active_replacement(main, now)
             variant = _target_variant(first, row)
+            distance = _distance_variant(first, row)
             if not panel or (no not in (main, replacements.get(main), self.combo, replaced)
-                             and not (variant and target)):
+                             and not (failed or (variant or distance) and target)):
                 return 'unavailable_skill'
             slot_name = panel.get('skill_slot', '')
             if landing and (slot_name != 'qianjinzhui' or first.get('mode') != 'drop'
@@ -613,6 +820,15 @@ class Combat:
             below_level = actor.body.level < max(panel['level'], first.get('learn_level', 0))
             if below_level and not skill_panel.prologue_cast(tw, actor, panel):
                 return 'locked_skill'
+            if row.get('max_xuli_time'):
+                # The prologue temporarily unlocks 811 below learn_level.
+                # xuli_skill_first_use requires a learned skill, so only
+                # the base tier is available on that temporary button.
+                ratio = (row['xuli_damage_per'][0] if below_level else
+                         _charge_ratio(player, row, now, tw.get('operation_config', 1)['skill_save_time']))
+                if not ratio:
+                    return 'invalid_charge'
+                row = dict(row, _xuli_ratio=ratio)
             if row.get('target_type') == 3 and not target:
                 return 'cast_target_not_visible'
             if target:
@@ -627,11 +843,14 @@ class Combat:
                     error = _cast_error(tw, player, locked, row)
                     if error:
                         return error
+                    if distance and math.dist(actor.body.position, locked.body.position) <= distance:
+                        return 'cast_target_distance'
                     if variant and (not _matches_living_target(player, locked, row)
                                     or _matches_living_target(player, locked, first)):
                         return 'cast_target_party'
                     if (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
-                            and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))):
+                            and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))
+                            and not (3 in row.get('target_party', ()) and _teammates(world, player, locked))):
                         from . import lunjian_battle, p11_spar, p11_treasure_guild_war as wars
                         victim = world.players.get(locked.guid)
                         if (not lunjian_battle.battle_for(world, player)
@@ -676,7 +895,7 @@ class Combat:
                            for alias in same_ids)
                     or not ignore_gcd and self.common_id != main and now <= self.common_end)
                     or self.pending_cd is not None and not charging
-                    and no not in (self.combo, replaced)):
+                    and no not in (self.combo, replaced) and not failed):
                 return 'cooldown'
             learned = skills.get(main, {}).get('_level')
             if not positive(learned) or not special and main not in skills['slot']:
@@ -707,7 +926,7 @@ class Combat:
             if res_cost and attrs.get('SCHOOL_RES', 0) < res_cost:
                 return 'insufficient_school_res'
             cost = (mana_cost(growth, skill, attrs, effects)
-                    if growth is not None and no != self.combo else 0)
+                    if growth is not None and not continuing else 0)
             if cost > attrs['MP']:
                 return 'insufficient_mp'
             if growth is not None and row.get('type') != 6 and elements(tw, attrs, growth) is None:
@@ -717,6 +936,15 @@ class Combat:
                            + (row.get('skill_begin_nuqi') or 0))
             if self.combo is not None and no == self.combo:
                 res_gain = int(row.get('SCHOOL_RES_GET') or 0)
+        combo = row.get('combo')
+        if row.get('combo_mode'):
+            combo = _combo_mode(tw, player, row, locked)
+            if not combo:
+                return 'cast_target_party'
+            combo_target = target
+        if row.get('atk_type') == 10:
+            old_school = props.snapshot_root('base', View.OWNER).get('old_school')
+            row = dict(row, _attack_kind=attack_kind(tw, school, old_school))
         in_battle = bool(ctx) or self.in_battle
         additions = buffs.active(effects, now, actor.body.spaceno, battle=in_battle, casting=True)
         if row.get('decontrol') == 1:
@@ -743,13 +971,26 @@ class Combat:
                 value = min(SCHOOL_RES_MAX, max(0, value - res_cost) + res_gain)
                 state['attr']['SCHOOL_RES'] = value
 
+        # Stage release_count before the debit. Failed transactions never
+        # consume a charge or expose a newly granted shield in live memory.
+        charges = self.charges.copy()
+        if not roll and release_count > 1:
+            if charging:
+                remaining, until = charges[main]
+                if remaining > 1:
+                    charges[main] = (remaining - 1, until)
+                else:
+                    del charges[main]
+            else:
+                charges[main] = (release_count - 1, now + max(first['cd'], 10.0))
         await dismount(world, player)
         if ctx:
             if not ctx.apply(additions, debit):
                 return 'disabled_cast'
             receipt = None
         else:
-            receipt = await self.commit(world, player, effects=additions,
+            planned = replace(self, pending_cd=main, pending_since=now, duration=first['cd'], charges=charges)
+            receipt = await self.commit(world, player, effects=additions, now=now, timers=planned,
                                         edit=debit if (cost or res_cost or res_gain or jump_payment is not None) else None)
         if roll:
             self.stop(player, now)
@@ -757,28 +998,24 @@ class Combat:
         elif not ignore_gcd and panel['skill_slot'] != 'attack':
             self.common_end = now + (row.get('common_cd') or 0) + tw.get('operation_config', 1)['skill_common_cd_time']
             self.common_id = main
-        if self.pending_cd != main or no != self.combo:
+        if not continuing:
             self.started_skill = no
+        if row.get('max_xuli_time') and not below_level:
+            player.b1_skill_runtime.pop('hold', None)
         self.pending_cd, self.duration = main, first['cd']
-        self.combo, self.last_tid = row.get('combo'), tid
+        self.pending_since, self.charges = now, charges
+        self.combo, self.last_tid = combo, tid
+        self.failed_combo = row.get('failed_combo')
+        # 6206/6207 are self-only landings. They must drop the prior lock.
+        successor = tw.rows['skill'].get(f'{combo}_1') if combo else None
+        self.combo_target = (combo_target if successor and successor.get('target_party') != (4,)
+                             else b'')
         self.combo_until = 0
         if not roll:
             if not ctx:
                 b1_skills_wuxue.note_cast(player, no, now)
             if same_ids:
                 self.same_cd[main] = same_ids
-            if release_count > 1:
-                # count_skill_interval is a recharge interval, not charge expiry.
-                charge_window = max(first['cd'], 10.0)
-                if charging:
-                    remaining, until = self.charges.get(main, (0, now))
-                    remaining -= 1
-                    if remaining > 0:
-                        self.charges[main] = (remaining, until)
-                    else:
-                        self.charges.pop(main, None)
-                else:
-                    self.charges[main] = (release_count - 1, now + charge_window)
             ids = _skill_ids(row.get('skill_change_on_start'), tw)
             if ids and row['skill_change_on_start'][0] != 3:
                 change_window = max(row.get('skill_change_cd') or 0,
@@ -790,7 +1027,8 @@ class Combat:
             window = max(window, row['skill_time'])
         self.cast = Cast(row, growth, main, tid, player.view.epoch, target,
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
-                         yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues)
+                         yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues,
+                         combo_target=combo_target)
         if roll and getattr(player, 'travel', None):
             player.travel.begin_roll(tw, player, time.monotonic())
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,

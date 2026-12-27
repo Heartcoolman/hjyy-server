@@ -46,6 +46,7 @@ from hjyy.sync.p9_guanshan import FINISHED, ROLLS, ROOT, restore
 from hjyy.sync.schema import View
 from . import (chapter, equip_gems, equip_rebuild, equip_refine, equip_upgrade,
                equipment, growth, qinggong, skill_panel)
+from .battle_math import attack_kind
 from .combat import Combat
 from .movement import movement_delivery
 from .outfits import OutfitError, Outfits
@@ -109,8 +110,24 @@ def _current(state, tw, cfg, code=LOCKED):
 def _task_config(tw, number):
     for cfg in tw.rows.get('second_school_base_config', {}).values():
         if (number in cfg['normal_task_list'] or number in cfg['long_get_task_list']
-                or number in (cfg['quit_get_task'], cfg['quit_finish_task'], cfg['fight_task'])):
+                or number in (cfg['quit_get_task'], cfg['quit_finish_task'], cfg['fight_task'])
+                or number in tw.get('tasks', cfg['fight_task']).get('post_task', ())):
             return cfg
+
+
+def tutorial_eligible(tw, actor, row):
+    """Only the unlocked owner's private tutorial can spawn tasks[87108]."""
+    configs = tw.rows.get('second_school_base_config', {})
+    if not any(row.get('no') == cfg.get('fight_task') for cfg in configs.values()):
+        return False
+    base = actor.properties.snapshot_root('base', View.OWNER)
+    cfg = configs.get(base.get('second_school'))
+    if (not cfg or row.get('no') != cfg['fight_task'] or not _check_stage(base, cfg, row)
+            or actor.body.spaceno != row['special_monsters_world']):
+        return False
+    progress = actor.properties.snapshot_root(ROOT, View.OWNER)
+    return (cfg['school'] in progress and cfg['fight_task'] not in progress[FINISHED]
+            and any(n in progress[FINISHED] for n in cfg['join_task']))
 
 
 def is_task(tw, number):
@@ -148,7 +165,8 @@ def story_view(data, tw):
     completed = set()
     for cfg in tw.rows.get('second_school_base_config', {}).values():
         completed.update(done.keys() & {*cfg['normal_task_list'], *cfg['long_get_task_list'],
-                                        cfg['quit_get_task'], cfg['quit_finish_task'], cfg['fight_task']})
+                                        cfg['quit_get_task'], cfg['quit_finish_task'], cfg['fight_task'],
+                                        *tw.get('tasks', cfg['fight_task']).get('post_task', ())})
     if not owned and not completed:
         return data
     other = {key: value for key, value in tasks.items()
@@ -490,6 +508,17 @@ def _weapon(state, tw, cfg, weapon, *, unlock):
     previous = base.copy()
     base.update(second_school=school, second_school_type=weapon)
     _skills(state, tw, previous)
+    if unlock:
+        # imp_fuzhiye:13 -> guanshan_change_career_choose_weapon:77 ->
+        # skill_fuzhiye_common:125 looks up an already active fight_task.
+        # SERVER_DRAFT_POLICY: insert once on success. chapter alone credits
+        # the private 81055 kill, pays rewards[45240] and opens 87209.
+        fight = cfg['fight_task']
+        tasks = state[chapter.TASKS]
+        if (fight not in history and not state[chapter.FINISHED].get(fight)
+                and not any(item['No'] == fight for _, item in chapter.instances(tasks))):
+            _require(_check_stage(base, cfg, tw.get('tasks', fight)), TASK_LEVEL, 'tutorial_level')
+            return _start(tasks, fight)
 
 
 def _mapping(tw, school, kind, subtype, suffix):
@@ -518,7 +547,7 @@ def destination(tw, source, school):
         _guanshan_item(tw, row)
         target = int(f"{1000 + slot * 10 + school}{row['main_sub']:02d}")
     elif school in tw.rows['second_school_base_config']:
-        kind = tw.get('school_attrs_summary', origin)['atk_type']
+        kind = attack_kind(tw, origin)
         target = _mapping(tw, school, kind, slot, int(str(source)[4:]))
     else:
         # Ordinary schools occupy the fourth decimal position on TW.
@@ -780,7 +809,7 @@ def _apply(state, tw, name, args, now, zongpai, preview):
         return _fetch(state, tw, cfg, name, now)
     _require(base['level'] >= cfg['short_level'], SHORT_LEVEL, 'short_level')
     if name in (UNLOCK, CHOOSE):
-        _weapon(state, tw, cfg, args[-1], unlock=name == UNLOCK)
+        return _weapon(state, tw, cfg, args[-1], unlock=name == UNLOCK)
     elif name in (DONATE, ENHANCE):
         _cultivate(state, tw, cfg, args, donating=name == DONATE)
 
@@ -798,7 +827,7 @@ def apply(state, tw, name, args, *, now, blocked=False, zongpai=None, preview=No
         draft = deepcopy(state)
     else:
         roots = {'base', ROOT}
-        if name in (SOLO, JOIN, QUIT):
+        if name in (SOLO, JOIN, QUIT, UNLOCK):
             roots.add(chapter.TASKS)
         if name in (DONATE, ENHANCE):
             roots.add(NORMAL_BAG)

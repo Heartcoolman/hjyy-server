@@ -86,13 +86,27 @@ def _rate(value):
     return value if (type(value) in (int, float) and not isinstance(value, bool)) else 0
 
 
+def attack_kind(tw, school, old_school=0):
+    """second_school_consts:55. Only a formal change moves the source to old_school."""
+    origin = old_school if school in tw.rows.get('second_school_base_config', {}) else school
+    return 2 if tw.rows['school_attrs_summary'].get(origin, {}).get('atk_type') == 2 else 1
+
+
+def _authored_ratio(tw, point):
+    # hit_points[606_1_60603] is a double hit. A different cue, a magic field
+    # or an amended row must never inherit this exception.
+    return (point.get('sid') == '606_1_60603' and point.get('damage_pct') == 2.0
+            and point == tw.rows['hit_points'].get(point['sid']))
+
+
 def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
               random_float=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
     from .dungeon import verified_boss_hit
     if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
             or growth['id'] != skill.get('main_skill', skill['id'])
-            or not (0 < point['damage_pct'] <= 1 or kind == 'monster' and boss
+            or not (0 < point['damage_pct'] <= 1 or kind == 'player' and _authored_ratio(tw, point)
+                    or kind == 'monster' and boss
                     and growth is skill and verified_boss_hit(tw, skill, point))):
         raise TableError('hit_points', point['sid'], reason='mismatched_skill')
     leaves = _modifiers(kind) | _side(tw, 'AA', attacker) | _side(tw, 'BB', victim)
@@ -109,24 +123,20 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
     if kind == 'monster' and _rate(victim.get('GP')) <= 0:
         ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
-                  level=attacker['level'], IS_PVE=int(not pvp), FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
+                  level=attacker['level'], IS_PVE=int(not pvp), FENTAN_RATE=1,
+                  SKILL_DAMAGE_PCT=skill.get('_xuli_ratio', 1),
                   DAMAGE_FINAL_RATIO=ratio,
                   MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])
 
     if kind == 'player':
         school = attacker.get('m_school', attacker.get('school'))
-        variant = 0
-        if school in tw.rows.get('second_school_base_config', {}):
-            variant = tw.rows['school_attrs_summary'].get(
-                attacker.get('old_school', 0), {}).get('atk_type', 1)
-            if variant not in (1, 2):
-                variant = 1
+        formal = school in tw.rows.get('second_school_base_config', {})
+        adaptive = skill.get('atk_type') == 10 or (field and field.get('atk_type') == 10)
+        origin = attack_kind(tw, school, attacker.get('old_school')) if formal or adaptive else 0
+        variant = origin if formal else 0
         leaves.update(school=school, school_level=f"{school}_{attacker['level']}_{variant}")
-        if skill.get('atk_type') == 10 or (field and field.get('atk_type') == 10):
-            if variant == 2:
-                leaves.update(IS_P_SCHOOL=0, IS_M_SCHOOL=1)
-            else:
-                leaves.update(IS_P_SCHOOL=1, IS_M_SCHOOL=0)
+        if adaptive:
+            leaves.update(IS_P_SCHOOL=int(origin == 1), IS_M_SCHOOL=int(origin == 2))
 
     def run(*names):
         return evaluate(tw, kind, names, leaves, random_float=random_float)

@@ -33,8 +33,8 @@ Extra ring reward
   week counters reset as refresh_day_play does.
 
 Gaps
-- The server's candidate weighting, refresh limit (loop_task.rerandom = 5),
-  random_task_base2 and the main ring reward are not implemented.
+- The server's candidate weighting, refresh limit (loop_task.rerandom = 5)
+  and non-item portions of the final ring reward are not implemented.
 - The extra reward's exp_id/gold_id curves are not in the archive and its
   buff_reward is not applied: no exp or money. The school building itself has
   no server state.
@@ -47,7 +47,10 @@ Gaps
 - Guild loop 5 (play 3) is dispatched through guild_tasks.start under the guild lock
   and shares finish_task/abandon_task; its rewards are in guild_tasks.
 """
+from random import Random
+
 from hjyy.services import day_play
+from hjyy.services.tables import TableError, positive
 from hjyy.services.day_play import RANDOM, Unsupported, game_day, week_of
 from hjyy.services.task_items import item_entries
 from hjyy.sync.daily import CYCLED, NORMAL_BAG, SCHOOL_PLAY, supports_bound_items
@@ -88,6 +91,47 @@ def _sequences(tw, loop_no):
 
 def _draw(tw, loop_no, rng):
     return rng.sample(_sequences(tw, loop_no), tw.get('loop_task', loop_no)['task_num1'])
+
+
+def is_school_supply(tw, row):
+    """Ten school loops, 180 sequences, 30 terminal hand-ins. No guild rows."""
+    if (row.get('task_type') != 3 or row.get('reward_table_no') not in (16107, 16108, 16109)
+            or len(row.get('school_no', ())) != 1 or not row.get('receiver_id')
+            or not row.get('normal_stuffs_prop') or row.get('post_task')):
+        return False
+    loop = SCHOOL_LOOPS.get(row['school_no'][0])
+    return bool(loop and any(row['no'] in tw.get('loop_task_sequence', n).get('random_task_base2', ())
+                             for n in _sequences(tw, loop)))
+
+
+def supply_materials(tw, row, level):
+    """SERVER_DRAFT_POLICY: stable weighted selection across projections/relogin.
+
+    tasks.normal_stuffs_{by_level,no,num,prop} are parallel arrays. The
+    generic hand-in path re-reads them before debiting exact bag instances.
+    """
+    def require(ok):
+        if not ok:
+            raise TableError('tasks', row['no'], reason='invalid_school_materials')
+
+    require(is_school_supply(tw, row))
+    bands = row['normal_stuffs_by_level']
+    matches = [i for i, (low, high) in enumerate(bands) if low <= level <= high]
+    require(len(matches) == 1)
+    slot = matches[0]
+    groups = [row[k] for k in ('normal_stuffs_no', 'normal_stuffs_num', 'normal_stuffs_prop')]
+    require(all(len(group) == len(bands) for group in groups))
+    numbers, counts, weights = (group[slot] for group in groups)
+    require(numbers and len(numbers) == len(counts) == len(weights) and all(map(positive, weights)))
+    # Later bands also contain equipment (e.g. 106007), which the ordinary
+    # task hand-in RPC cannot debit. Keep the authored relative weights only
+    # among packages the normal-stuff inventory can actually submit.
+    choices = [i for i, ids in enumerate(numbers) if ids and all(no in tw.rows['stuff_items'] for no in ids)]
+    require(choices)
+    choice = Random(f"{row['no']}:{slot}").choices(choices, weights=[weights[i] for i in choices])[0]
+    ids, amounts = numbers[choice], counts[choice]
+    require(ids and len(ids) == len(amounts) == len(set(ids)) and all(map(positive, ids + amounts)))
+    return dict(zip(ids, amounts, strict=True))
 
 
 def _ring_task(tw, sequence_no, rng, *, ring=1):
@@ -143,12 +187,38 @@ def _valid_entry(data, tw, tid, now):
 def _choose(data, tw, entry, sequence_no, rng):
     loop = tw.get('loop_task', entry['No'])
     ring = entry['total_cnt'] % loop['loop_num_in_each_round'] + 1
-    task_no = _ring_task(tw, sequence_no, rng, ring=ring)
+    # All ten school loops have task_school_sure == loop_num_in_each_round
+    # and one separate random_task_base2 entry per sequence. Infer that this
+    # is the guaranteed final ring, never an extra grant on the first four.
+    if ring == loop.get('task_school_sure'):
+        fixed = tw.get('loop_task_sequence', sequence_no).get('random_task_base2', ())
+        if len(fixed) != 1 or not is_school_supply(tw, tw.get('tasks', fixed[0])):
+            raise Unsupported('invalid_school_supply')
+        task_no = fixed[0]
+    else:
+        task_no = _ring_task(tw, sequence_no, rng, ring=ring)
     row = tw.get('tasks', task_no)
     if (row.get('task_type') != 3 or data['base']['school'] not in row['school_no']
             or data['base']['level'] < row['open_level']):
         raise Unsupported('invalid_school_task')
     return task_no
+
+
+def _supply_reward(data, tw, entry, task_no, rng, bound):
+    task = tw.get('tasks', task_no)
+    if not task.get('reward_table_no'):
+        return
+    loop = tw.get('loop_task', entry['No'])
+    sequence = tw.get('loop_task_sequence', entry['random_result'])
+    if (not is_school_supply(tw, task) or data['base']['school'] not in task['school_no']
+            or entry['total_cnt'] + 1 != loop['task_school_sure']
+            or sequence['random_task_base2'] != (task_no,)):
+        raise Unsupported('invalid_school_supply')
+    reward = tw.get('rewards', task['reward_table_no'])
+    # 16107–16109.fixed_stuff includes 301890 x2 and 505276 x1. No
+    # historical event substitutions, recursive extras or inferred currency.
+    items = {no: rng.randint(low, high) for no, low, high in reward['fixed_stuff']}
+    day_play.grant(data, tw, items, bound=bound)
 
 
 def _running(data, tid):
@@ -265,6 +335,7 @@ def finish_task(data, tw, tid, task_no, now, *, rng=RANDOM, bound=False):
     if not day_play.credit(data, tw, loop['loop_task_relate_gameplay'], now):
         return None
     if entry['No'] != GUILD_LOOP:
+        _supply_reward(data, tw, entry, task_no, rng, bound)
         _school_reward(data, tw, entry['random_result'], now, rng, bound)
     entry['ring_task_no'] = 0
     entry['total_cnt'] += 1

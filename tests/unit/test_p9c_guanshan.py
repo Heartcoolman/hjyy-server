@@ -97,6 +97,9 @@ class Fixtures:
             finish(state, self.tw, no)
             if no in self.cfg['join_task']:
                 self.run_rpc(state, gs.UNLOCK, 10, 1)
+                fight = self.cfg['fight_task']
+                finish(state, self.tw, fight)
+                finish(state, self.tw, self.tw.get('tasks', fight)['post_task'][0])
 
     def cultivate(self, state):
         self.unlock(state)
@@ -342,7 +345,7 @@ class GuanshanTests(Fixtures, unittest.TestCase):
                 self.assertEqual(saved['base']['school'], school)
                 self.assertEqual(saved['base']['old_school'], 0)
                 self.assertEqual(saved['base']['creation_school'], school)
-                self.assertEqual(saved[ROOT][FINISHED], list(self.cfg['normal_task_list']))
+                self.assertEqual(saved[ROOT][FINISHED], [87423, 87424, 87425, 87108, 87209, 87426, 87427])
                 self.assertEqual(saved['skills'], learned)
                 self.assertIn(self.tw.get('school_to_jump_skill', school)['skill_id'], saved['skills'])
                 if school == 5:
@@ -735,7 +738,13 @@ class DispatchTests(Fixtures, unittest.IsolatedAsyncioTestCase):
             async def request(name, *args):
                 await wire.ROUTES[name].handler(session, name, args)
 
-            await asyncio.gather(request(gs.UNLOCK, 10, 1), request(gs.UNLOCK, 10, 1))
+            async def announce(world, owner, receipt, tid, number, event):
+                self.assertEqual((number, event), (self.cfg['fight_task'], chapter.INSERT))
+                await world.flush_owner(owner)
+                await world.app.db.delivered(receipt)
+
+            with patch.object(chapter, 'notify_locked', announce):
+                await asyncio.gather(request(gs.UNLOCK, 10, 1), request(gs.UNLOCK, 10, 1))
             self.assertEqual(stream, [
                 ('commit', 1), ('flush', 1),
                 ('rpc_second_school_enhance_back', {'event': 'e_second_school_unlock', 'errcode': 0}),

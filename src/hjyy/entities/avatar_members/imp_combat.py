@@ -113,6 +113,10 @@ async def combat(session, name, args):
                 reason = await revive(world, player, name, now)
             else:
                 reason = await state.begin(world, player, args[0], now)
+            if not reason and name in ('combat_skill_start_cd', 'rpc_combat_skill_end'):
+                receipt = await state.commit(world, player, now=now)
+                if receipt:
+                    await finish(world, player, receipt)
         except TableError as exc:
             reason = exc.reason
         if name == 'combat_skill_begin':
