@@ -23,7 +23,7 @@ from tests.e2e.support import OfflineTest
 from tests.integration import test_dungeon_coop as coop
 
 EXTRA_RPCS = [
-    'bot_leader_enter', 'bot_leader_operation',
+    'bot_leader_enter', 'bot_leader_operation', 'bot_fellow_enter',
     'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
     'rpc_boss_stage_changed',
     'rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
@@ -355,12 +355,15 @@ class P8EDungeonFlowTest(OfflineTest):
                              peer.space_data['fuben_info'])
         self.assertEqual(flow.quest, 1)
 
-        # Both clients can start the AI leader; each gets its own navigate op.
-        for peer in (leader, member):
-            await peer.call('bot_leader_start')
-            self.assertEqual(await peer.wait_rpc('bot_leader_enter'), ['navigate'])
-            op = await peer.wait_rpc('bot_leader_operation')
-            self.assertEqual(op[2]['pos'], self.nav_pos(2040, 29))
+        # BotInstService:35–42 sends a non-following member to the local
+        # quest arrow. A forged leader request must not grant hosting.
+        await leader.call('bot_leader_start')
+        self.assertEqual(await leader.wait_rpc('bot_leader_enter'), ['navigate'])
+        op = await leader.wait_rpc('bot_leader_operation')
+        self.assertEqual(op[2]['pos'], self.nav_pos(2040, 29))
+        await member.call('bot_leader_start')
+        self.assertEqual(await member.wait_rpc('bot_leader_enter'), ['stop'])
+        self.assertFalse(member.seen('bot_leader_operation'))
 
         # Standing on the interactive trap prompts both; one press advances the
         # shared DAG and withdraws the other client's stale prompt.
@@ -456,6 +459,40 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertIn(10, flow.fired_order)
         for peer in (leader, member):
             self.assertEqual(peer.space_data['quest_no'], 5)
+        self.assertFalse(member.seen('bot_leader_operation'))
+
+    async def test_follower_pause_survives_invalid_start_and_leader_change_stops_old_host(self):
+        peers, inst = await self.enter_team(2040)
+        (leader, lp), (member, mp) = peers
+        original, successor = lp.session.entity.wire_id, mp.session.entity.wire_id
+        self.mgr.monotonic = lambda: self.clock
+        await member.call('team_follow')
+        await member.wait_rpc('team_event', lambda a: a[:2] == [19, 1])
+        await member.call('bot_fellow_enter_in_pause')
+        await member.wait_for(lambda: successor in self.mgr.pauses)
+        await member.call('bot_leader_start')
+        self.assertEqual(await member.wait_rpc('bot_leader_enter'), ['stop'])
+        self.assertIn(successor, self.mgr.pauses)
+        await self.step(3)
+        await member.call('bot_fellow_leave_from_pause')
+        self.assertEqual(await member.wait_rpc('bot_fellow_enter'), ['follow'])
+        self.assertFalse(member.seen('bot_leader_operation'))
+        await member.call('team_stop_follow')
+        await member.wait_rpc('team_event', lambda a: a[:2] == [24, 1])
+        for old, new, pid in ((leader, member, successor), (member, leader, original)):
+            await old.call('bot_leader_start')
+            self.assertEqual(await old.wait_rpc('bot_leader_enter'), ['navigate'])
+            op = await old.wait_rpc('bot_leader_operation')
+            self.assertEqual(op[2]['pos'], self.nav_pos(2040, 29))
+            await old.call('team_change_leader', pid)
+            await old.wait_rpc('team_event', lambda a: a[:2] == [5, 1]
+                               and a[2]['pid'] == _textify(pid))
+            await self.step()
+            self.assertEqual(inst.leader_pid, pid)
+            self.assertEqual(await old.wait_rpc('bot_leader_enter'), ['stop'])
+            self.assertFalse(old.seen('bot_leader_operation'))
+            self.assertFalse(new.seen('bot_leader_operation'))
+        self.assertFalse(getattr(self.world, '_hjyy_bot_leader_active', {}))
 
     # ------------------------------------------------------------- 2040/2041
     async def run_xianyu(self, spaceno, boss_a, boss_b):
@@ -927,9 +964,12 @@ class P8EDungeonFlowTest(OfflineTest):
         await self.press_trap(peer, player, inst, 20)
         self.assertEqual(inst.flow.quest, 33)
         pid, old_guid = player.session.entity.wire_id, player.actor.guid
+        await peer.call('bot_leader_start')
+        await peer.wait_rpc('bot_leader_operation')
         await peer.close()
         self.open_peers.remove(peer)
         await peer.wait_for(lambda: not self.world.players, desc='offline role released')
+        self.assertNotIn(pid, getattr(self.world, '_hjyy_bot_leader_active', {}))
         # The normal login starts at the saved world location. It must restore
         # the surviving instance's return panel without a direct on_relogin call.
         raw = await self.client().__aenter__()
@@ -961,6 +1001,10 @@ class P8EDungeonFlowTest(OfflineTest):
                                 desc='returned instance flow snapshot')
         self.assertNotIn('space_events_61', rejoined.space_data)
         self.assertEqual(inst.flow.quest, 33)
+        self.assertFalse(rejoined.seen('bot_leader_operation'))
+        await rejoined.call('bot_leader_start')
+        self.assertEqual((await rejoined.wait_rpc('bot_leader_operation'))[:2],
+                         ['navigate', 'start_navigate'])
         await self._cancel_loop()
 
     # ------------------------------------------------------- reconnect / join

@@ -653,7 +653,8 @@ class RaidSockets(OfflineTest):
                  'rpc_interactcom_change_state_back', 'rpc_interactcom_collect_back',
                  'rpc_interactcom_finish_collect_back', 'rpc_interactcom_get_spaceid_pos_multi_back',
                  'rpc_interactcom_pick_up_back', 'rpc_interactcom_put_down_back',
-                 'rpc_interactcom_initiative_operation_back')
+                 'rpc_interactcom_initiative_operation_back', 'bot_leader_enter',
+                 'bot_leader_operation')
         self.enterContext(mock.patch.dict(coop.IDX_MAP, {calculate_rpc_index(n): n for n in names}))
         self.config = replace(self.config, framework=True, catalog_items=True, spaceno=74,
                               share_avatars=True, tick_seconds=0.02, level_cap=None,
@@ -787,10 +788,17 @@ class RaidSockets(OfflineTest):
         self.assertEqual(flow.room_exits[1][0]['npc_no'], 407018)
         self.assertTrue({20, 25} <= flow.fired)
         self.assertNotIn(26, flow.fired)
+        # A party member uses the NPC locally and can enter their own room,
+        # including when a leader request was declined in the parent scene.
+        await second.call('bot_leader_start')
+        self.assertEqual(await second.wait_rpc('bot_leader_enter'), [b'stop'])
         status = await choose(second, 2, True)
         self.assertEqual(status[1], [4, [self.ids[0]]])
         self.assertEqual(status[2], [2, [self.ids[1]]])
         await self.confirm_room(inst, 1, 2)
+        await second.call('bot_leader_start')
+        self.assertEqual(await second.wait_rpc('bot_leader_enter'), [b'stop'])
+        self.assertFalse(second.seen('bot_leader_operation'))
         room_two = sorted(flow.room_targets[2])
         for serial in room_two[:-1]:
             self.kill(inst.by_serial[serial])

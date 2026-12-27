@@ -13,6 +13,7 @@ Client evidence (hexm/client/service/bot):
 """
 from hjyy.services import dungeon_guidance
 from hjyy.services.movement import MoveError, movement_delivery
+from hjyy.sync.schema import View
 from .registry import Method
 
 _NETWORK = (ConnectionError, OSError, TimeoutError, MoveError, ValueError)
@@ -85,6 +86,25 @@ async def _send_stop_locked(session):
 _COMBAT = {'kill_monsters', 'yesu_kill_monsters'}
 
 
+def _is_satisfied(world, player):
+    """BotInstService:35–42,49–68 checks the actual scene and the current leader.
+
+    Members who are not following use the local quest arrow. Followers
+    resume via bot_fellow_leave_from_pause, without a leader subscription.
+    """
+    team = world.teams.by_member.get(player.session.entity.wire_id)
+    if team and team.leader != player.session.entity.wire_id:
+        return False
+    scene = world.tw.rows['scene_info'].get(player.actor.body.spaceno)
+    if scene is None:
+        return False
+    mode = scene.get('guaji_mode', 1)
+    if mode == 2:
+        level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
+        return level >= scene.get('guaji_kaiqi_level', 0)
+    return mode in (1, 3)
+
+
 async def _stop_combat_locked(session, state):
     if state in _COMBAT:
         await _reply_locked(session, 'bot_leader_operation', state, 'stop_kill_monsters', {'cid': 0})
@@ -94,7 +114,8 @@ async def update_locked(world, inst, player, entry, *, restart=False):
     """Issue one transition under the viewer lock. Do not replay pending UI clicks."""
     session = player.session
     if (inst.destroyed or not inst.flow or inst.flow.ended or inst.flow.ready_for_clear()
-            or world.dungeons.instance_for_player(player) is not inst):
+            or world.dungeons.instance_for_player(player) is not inst
+            or not _is_satisfied(world, player)):
         await stop_for_player_locked(world, player)
         return
     if player.pending or player.combat.dead or inst.wipe_in_progress:
@@ -144,9 +165,11 @@ async def start(session, name, args):
         pid = session.entity.wire_id
         inst = manager.instance_for_player(player) if manager is not None else None
         active = _active(world, create=True)
-        if not inst or not inst.flow or inst.destroyed:
-            active.pop(pid, None)
-            await _send_stop_locked(session)
+        if not inst or not inst.flow or inst.destroyed or not _is_satisfied(world, player):
+            if pid in active:
+                await stop_for_player_locked(world, player)
+            else:
+                await _send_stop_locked(session)
             return
         if player.pending or player.combat.dead:
             return
