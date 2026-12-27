@@ -1,11 +1,14 @@
 """TW 63.1.1.79 server-only draft. Real loopback TCP with temporary SQLite only."""
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import p8_achieve_book as book, p8_ziwei as zw
 from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.sync.schema import View
+from hjyy.sync.store import Checkpoints
 from tests.integration.lv129_support import Loopback
 from tests.integration.test_dungeon_coop import IDX_MAP
 
@@ -152,3 +155,96 @@ class Wave6C(Loopback):
         self.assertEqual(peer.props['skills'][413]['exp'], 100)
         self.assertEqual(peer.props['attr']['XIUWEI'], score + 40)
         self.assertEqual(self.base(role).get('gold', 0), gold)
+
+    async def test_permanent_outfit_and_mount_notify_once_and_repair_silently(self):
+        peer, role = await self.new_peer(0, level=129, school=4)
+        notice = 'rpc_yayun_achieve_finish'
+        IDX_MAP[calculate_rpc_index(notice)] = notice
+        # yayun_achievement[532] pays 6 for the crown, 20 for both pieces.
+        # stuff_items[206143] has button 1611 and grants ride 121 (1409).
+        for number, score, aid in ((201444, 6, None), (202444, 20, 532), (206143, 100, 1409)):
+            key = await self.grant(role, number)
+            self.assertEqual(await self.rpc(peer, 'rpc_use_stuff', key, back='rpc_stuff_operation_back'),
+                             [1, 0, {'No': number}])
+            self.assertEqual(peer.props['yayun_achieve']['charm_score'], score)
+            if aid:
+                self.assertEqual(await self.read_event(peer, notice), [aid, []])
+                self.assertEqual(peer.props['yayun_achieve']['achievements'][str(aid)]['finish'], 1)
+            self.assertEqual(self.count(role, number), 0)
+        self.assertEqual(peer.props['mounts_data']['has_mounts'][121], -1)
+        saved = deepcopy(peer.props['yayun_achieve'])
+        await self.rpc(peer, 'rpc_get_attr', [b'XIUWEI'], back='rpc_get_attr_back')
+        self.assertEqual(peer.take(notice), [])
+        for stale in (False, True):
+            if stale:
+                await self.edit(role, lambda s: s['yayun_achieve'].update(achievements={}, charm_score=0))
+            await self.restart()
+            peer, role = await self.resume(0)
+            self.assertEqual(peer.props['yayun_achieve'], saved)
+            self.assertEqual(self.checkpoint(role)['yayun_achieve']['charm_score'], 100)
+            await peer.call('rpc_yayun_show_refresh')
+            await self.rpc(peer, 'rpc_get_attr', [b'XIUWEI'], back='rpc_get_attr_back')
+            self.assertEqual(peer.take(notice), [])
+            saved = deepcopy(peer.props['yayun_achieve'])
+
+    def checkpoint(self, role):
+        # Read the committed document without rerunning the login repair.
+        props = role.actor.properties
+        with Checkpoints(self.config.database) as db:
+            return db.load(props.entity_id, props.guid, props.schema, props.version, {}).snapshot(View.STORE)
+
+    async def test_bad_mount_selection_is_persisted_before_logout(self):
+        _, role = await self.new_peer(0, level=129)
+        props = role.actor.properties
+        await self.restart()
+
+        def old_save(state):
+            state['mounts_data'].update(has_mounts={166: -1}, dress_mount=166, dress_mounts={1: 166})
+            state['mount'].update(is_riding=True, used_mount='166', riding_mode=5)
+            # Only the invalid selection should trigger a checkpoint rewrite.
+            book.restore_yayun(state, self.tw)
+            return b'legacy'
+
+        with Checkpoints(self.config.database) as db:
+            stored = db.load(props.entity_id, props.guid, props.schema, props.version, {})
+            db.delivered(db.execute(props.entity_id, stored, 'legacy_mount', old_save))
+        for attempt in range(2):
+            if attempt:
+                await self.restart()
+            peer, role = await self.resume(0)
+            for state in (peer.props, self.checkpoint(role)):
+                mount, data = state['mount'], state['mounts_data']
+                self.assertFalse(mount['is_riding'])
+                self.assertFalse(mount['used_mount'])
+                self.assertEqual(mount['riding_mode'], 0)
+                self.assertEqual((data['dress_mount'], data['dress_mounts']), (-1, {}))
+                self.assertEqual(data['has_mounts'], {166: -1})
+
+    async def test_ziwei_live_and_login_bonuses_follow_realm_config(self):
+        # TW 1_1_0 through 4_1_0 all reach level 5 after 96 paid steps.
+        stone = self.tw.get('ziwei_upgrade_cost', 1)['level_up_item'][0]
+
+        def stats(peer):
+            return tuple(peer.props['attr'][key] for key in ('XIUWEI', 'M_ATK_MAX'))
+
+        for index, draft in enumerate((True, False)):
+            self.assertIs(self.server.config.draft_kill_rewards, draft)
+            peer, role = await self.new_peer(index, level=129, school=4)
+            await self.grant(role, stone, 285)
+            await self.edit(role, lambda s: s['base'].update(gold=950500))
+            before = stats(peer)
+            event, = await self.rpc(peer, 'rpc_ziwei_doushu_upgrade', 96, back='ziwei_do_event')
+            self.assertEqual((event['errcode'], event['data']['count']), (0, 96))
+            trained = stats(peer)
+            if draft:
+                self.assertGreater(trained[0], before[0])
+                self.assertGreater(trained[1], before[1])
+                boosted = trained
+            else:
+                self.assertEqual(trained, before)
+            # Invert the switch before login to rule out cached totals.
+            self.config = replace(self.config, draft_kill_rewards=not draft)
+            await self.restart()
+            peer, _ = await self.resume(index)
+            self.assertEqual(peer.props[zw.ROOT]['upgrade_daily_times'], 96)
+            self.assertEqual(stats(peer), before if draft else boosted)

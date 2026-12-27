@@ -246,6 +246,10 @@ class CatalogMobility(WorldCase):
         await a.call(self.server.rpc_catalog.get('rpc_use_stuff').index, key)
         fields = await self.update(a)
         self.assertFalse(any(row['ID'] == key for _, row in item_entries(fields[NORMAL_BAG])))
+        # Only permanent 桃花驹 / 逍遥游 complete yayun_achievement 152 / 720.
+        if aid := {206043: 152, 206099: 720}.get(number):
+            self.assertEqual(fields['yayun_achieve']['achievements'][str(aid)]['finish'], 1)
+            await self.rpc(a, 'rpc_yayun_achieve_finish', aid, [])
         await self.rpc(a, 'rpc_stuff_operation_back', 1, 0, {'No': number})
         return fields['mounts_data']['has_mounts'][no]
 

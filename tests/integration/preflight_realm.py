@@ -1,6 +1,7 @@
 """Real IPv4 loopback login and wire snapshots. All writes stay in a temporary realm."""
 from contextlib import asynccontextmanager, closing
 from dataclasses import replace
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -12,7 +13,9 @@ from hjyy.sync.snapshot import creation_props
 from tests.simulator.client import SimulatedClient
 from tests.simulator.protocol import read_area_fields
 
-SAMPLE = ROOT / 'runtime/HJYY-Dev/catalog-fresh-sample/data/hjyy.sqlite3'
+# Allow an isolated previous-build fixture without probing the original realm.
+SAMPLE = Path(os.environ.get('HJYY_R6_TEST_SAMPLE',
+                             ROOT / 'runtime/HJYY-Dev/catalog-fresh-sample/data/hjyy.sqlite3'))
 
 
 def sample_account(source, config):

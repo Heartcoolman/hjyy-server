@@ -6,6 +6,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync import b3_scene_interact as scene_props
 from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
+from . import p8_achieve_book
 from .formula import evaluate
 from .movement import movement_delivery
 from .task_items import NORMAL_BAG
@@ -278,12 +279,14 @@ def _snapshot(player):
 
 
 async def _publish(world, player, mount, data, event=None, *, key=None):
+    yayun_replies = []
     speeds = _speeds(world.tw, mount, data)
     if event is None and mount['is_riding']:
         speeds['SPD_RIDE_FAST'] = player.actor.properties.snapshot_root('attr', View.OWNER)['SPD_RIDE_FAST']
 
     def save(draft):
         draft['mount'], draft['mounts_data'] = mount, data
+        yayun_replies[:] = p8_achieve_book.recalculate_yayun(draft, world.tw)
         draft['attr'].update(speeds)
         if key is not None:
             item = draft[NORMAL_BAG][key]
@@ -304,6 +307,8 @@ async def _publish(world, player, mount, data, event=None, *, key=None):
             local.pop('flight_mount', None)
         player.actor.sync(sync_event(event[0]), event[1])
     await world.flush_owner(player)
+    for reply in yayun_replies:
+        await player.session.reply(*reply)
     await world.app.db.delivered(receipt)
 
 

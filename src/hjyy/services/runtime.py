@@ -25,7 +25,7 @@ from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
-from . import life_skills, xingshang_yabiao
+from . import life_skills, p8_achieve_book, xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -728,7 +728,7 @@ class World:
                     elif schema is not CATALOG:
                         for key in ('instance_data', 'drop_ascrip_data', 'votes', 'roll_votes'):
                             data.pop(key, None)
-                    growth.initialize(data, tw)
+                    growth.initialize(data, tw, config=self.app.config)
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
                     repaired |= combat.restore_checkpoint(tw, data, char.spaceno, time.time())
 
@@ -742,7 +742,8 @@ class World:
                     data.update(stalls)
                     zongmen_draw.initialize(data, tw)
                     qinggong.initialize(data, tw, now)
-                    mounts.initialize(data, tw, char.spaceno, int(now))
+                    repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
+                    repaired |= p8_achieve_book.restore_yayun(data, tw)
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
                     if schema is CATALOG:
@@ -1203,7 +1204,7 @@ class World:
                     story_tasks.change_school(state, self.tw, old_school, int(time.time()))
                 p9_equip_deep.refresh_view(state, self.tw)
                 xingshang_yabiao.project_goods(state)
-                growth.recalculate(state, self.tw)
+                growth.recalculate(state, self.tw, config=self.app.config)
                 recovery.cancel_on_death(state, self.tw)
                 task_receiver.refresh(state, self.tw)
                 guild_tasks.refresh_materials(state)

@@ -5,7 +5,7 @@ Wave 6B effects, permanent mounts and room queries are server-only draft.
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_mingge, title
+from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_achieve_book, p8_mingge, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError, is_outfit_item
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
@@ -220,8 +220,11 @@ async def apply_outfit(session, name, args):
                 await session.reply('rpc_stuff_operation_back', USE, err, extra)
             return
 
+        yayun_replies = []
+
         def save(draft):
             draft['equip_views'] = state['equip_views']
+            yayun_replies[:] = p8_achieve_book.recalculate_yayun(draft, world.tw)
             if name == 'rpc_use_stuff':
                 # Keep private stack metadata absent from the owner projection.
                 if key in state[NORMAL_BAG]:
@@ -238,6 +241,8 @@ async def apply_outfit(session, name, args):
             # imp_stuffs:16 -> stuff_service:221–222,251–271 uses the template
             # number of the consumed stack, not the newly unlocked view.
             await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
+        for reply in yayun_replies:
+            await session.reply(*reply)
         await session.app.db.delivered(receipt)
 
 

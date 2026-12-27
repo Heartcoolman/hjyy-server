@@ -170,6 +170,9 @@ class CatalogOutfits(WorldCase):
                 self.assertEqual((await self.update(a))['equip_views']['has_views'], {'3747': -1})
                 await self.event(a, 1, No=3747, first_active=1)
                 await self.used(a, 205924)
+                notice = await a.expect(11, pb.AreaMessage)
+                self.assertEqual(notice.method.index, index('rpc_yayun_achieve_finish'))
+                self.assertEqual(read_prop(notice.param), [922, []])
                 await a.call(index('rpc_dress_equip_view'), [3747], 0)
                 for viewer in (a, b):
                     equip = (await self.update(viewer))['equip_views']
