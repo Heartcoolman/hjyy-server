@@ -1,35 +1,18 @@
-"""Table-driven five/ten-person dungeon flow and task guidance (server-only draft).
+"""TW 63.1.1.79 dungeon event graph and player projections (server-only draft).
 
-Driver for `spaces.s{space}.event` DAGs (TW 63.1.1.79):
-
-- entry / reconnect snapshot: `set_space_data` keys `fuben_info`, `quest_no`,
-  `monster_target` ({monster_no: [killed, goal]}), `trap_target`
-  ({trap_tag: [done, goal]}) and every emitted `space_events_<serial>`.
-  `fuben_info` is also projected into the avatar ``space_data`` map so the
-  client mini-task panel (title_handler/desc_handler/dungeon.py) can read it.
-- event adapters: START/OVER, CUTSCENE (9, needs {'No', 'id'}), DIALOG (10),
-  TELEPORT (16), WAIT_KILL (23), RELEASE (24), TRAP_CHECK (45), trap creation
-  (trap_no_created), kill progress, dynamic_airwall, interactPointStuff, night
-  rooms and monster gameplay. See dungeon_editor_event_define, especially 59
-  (s2126.event[7]) and the literal e_210_delete_tap spelling in s2042.event[137].
-- Unexpected or incomplete blocking events never unlock their successors.
-  SERVER_DRAFT_POLICY: the single reviewed bridge is event 10 in 2040/2041.
-- Checkpoints: common/property_define/avatar/instance.py:28 and client/service/
-  instance/instance_service.py:48-63 use save_points[spaceno].save_point_no
-  as the quest key. Link save_point[quest].event to quest.birth_point and
-  navipoint.position/yaw. Event 57 activates a separate No=11 revive point.
-  SERVER_DRAFT_POLICY: use the most recently activated point in this private
-  instance, falling back to the entrance yaw where the table omits it.
-
-Only this module and `services/dungeon.py` write instance state; peer modules
-must not acquire two player locks at once. Sends run under `movement_delivery`.
+Evidence and table discrepancies are documented in docs/dungeon_system_deep_audit.md.
+A scheduled wait is not a completed event. Its side effects, including new traps,
+are released only after the real condition. The wire projection separates current
+state from one-shot actions so a reconnect cannot replay old cutscenes or warps.
 """
+import base64
 import copy
 import math
 import time
 
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
+from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.methods import GATE_CLIENT
 from hjyy.protocol.prop_codec import encode
 from hjyy.sync.schema import View
@@ -99,6 +82,31 @@ def _level_clamp(avg, bounds):
     return int(min(max(avg, lo), hi))
 
 
+def boss_encounter(flow, serial):
+    """Map a placement to its single payout and alternative combatants.
+
+    A one-of-many WAIT_KILL with a direct BOSS_REWARD (e.g. s2127 81→68)
+    can be won by either sibling. Room serials belong to a separate table.
+    """
+    number = flow.monsters.get(serial, {}).get('monster_no')
+    if not number:
+        return None
+    for wait in flow.events.values():
+        detected = wait.get('monsters_id_detected', ())
+        if (wait.get('No') != WAIT_KILL or wait.get('effective_scene')
+                or wait.get('number_killed') != 1 or len(detected) <= 1 or serial not in detected):
+            continue
+        for nxt in wait.get('next_event', ()):
+            reward = flow.events.get(nxt, {})
+            boss = reward.get('corresponding_boss_id')
+            if (reward.get('No') == BOSS_REWARD and boss in flow.boss_numbers
+                    and all(s in flow.monsters for s in detected)
+                    and boss in {flow.monsters[s]['monster_no'] for s in detected}):
+                return boss, tuple(s for s in detected if s != serial)
+    if number in flow.boss_numbers:
+        return number, ()
+
+
 class DungeonFlow:
     """One instance's live event DAG state plus client synchronization."""
 
@@ -118,15 +126,12 @@ class DungeonFlow:
         self.monster_level = _level_clamp(avg_level, level_bounds)
         self.instance_name = instance_name
 
-        # Static incoming references (next_event + trap trigger_event).
-        self.references = {}
-        for serial, row in self.events.items():
-            for nxt in _sequence(row.get('next_event')):
-                self.references.setdefault(nxt, set()).add(('event', serial))
-        for serial, row in self.traps.items():
-            trig = row.get('trigger_event')
-            if trig:
-                self.references.setdefault(trig, set()).add(('trap', serial))
+        # Quest rows describe UI targets. An explicit creation event, possibly
+        # delayed, takes precedence over a reference in a quest (e.g. s2041).
+        self.trap_sources = {i for row in self.events.values()
+                             for i in row.get('trap_no_created', ())}
+        self.combat_events = {i: r for i, r in self.monsters.items()
+                              if r.get('jinzhan_chufa_event') or r.get('events_triggered_by_hp')}
 
         # DAG / scheduler state.
         self.started = False
@@ -144,10 +149,14 @@ class DungeonFlow:
         self.trap_target = {}          # {trap_tag: [done, goal]}
         self.killed = set()            # killed monster serials (flow table)
         self.released = set()          # monster serials spawned by flow/preload
-        self.created_traps = set()
+        self.created_traps = {i for i, row in self.traps.items() if row.get('is_loaded')}
         self.triggered_traps = set()
-        self.npcs_present = set()
-        self.teleports = []            # [(event_serial, tele_des, tele_face, delay)]
+        self.npcs_present = {i for i, row in self.npcs.items() if row.get('is_loaded')}
+        self.teleports = []            # due time, event, recipient generation(s)
+        self.entities_dirty = False
+        self.countdown = None
+        self.movies = {}               # callback id -> animation number
+        self.playing = {}              # player -> callback id
         self.weather = None
         self.time_setting = None
         self.revive_points = set()
@@ -166,13 +175,17 @@ class DungeonFlow:
         self.room_roster = set()
         self.room_owners = {}
         self.room_exits = {}
+        self.room_returned = set()
         self.deleted_traps = set()
         self.active_walls = {sid for sid, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
         self.boss_walls = set()
         self.interactive = {sid for sid, x in self.interact_points.items() if x.get('is_loaded')}
         self.used_points = set()
         self.blocked = set()
-        self.emitted_events = []       # [(event_serial, value)] for snapshots
+        self.emitted_events = []       # history, never replay one-shot effects
+        self.initial_ops = ()
+        self.joined = set()
+        self.issued_movies = set()
         self.outbox = []               # pending client ops
         self.boss_battle_keys = {}     # boss_no -> active boss_in_battle key
         self.ended = False
@@ -206,8 +219,10 @@ class DungeonFlow:
         )
         if scene_info.get('is_progress_save'):
             flow.save_points = rows.get(f'spaces.s{inst.spaceno}.save_point', {})
-        if inst.spaceno in (2050, 2060, 2070):
-            flow.room_options = rows['subspace_options'][1]
+        for event in events.values():
+            if event['No'] == OPEN_GAMEPLAY:
+                flow.room_options = rows.get('subspace_options', {}).get(event.get('open_gameplay_id'), {})
+                break
         return flow
 
     def _location(self, inst, index):
@@ -254,10 +269,6 @@ class DungeonFlow:
             except Exception:
                 pass
 
-    def _is_boss_serial(self, serial):
-        row = self.monsters.get(serial)
-        return row is not None and row.get('monster_no') in self.boss_numbers
-
     def _station(self, world, inst, serial):
         row = self.monsters.get(serial)
         if row is None:
@@ -274,39 +285,41 @@ class DungeonFlow:
         actor = point.create(world.app)
         inst.monsters[actor.guid] = actor
         inst.by_serial[serial] = actor
-        # s2127 80/81 releases two linked bosses for one 28060 reward row.
-        if ((number in self.boss_numbers or self.scene == 2127 and number == 28061)
-                and number not in inst.boss_actors):
-            inst.boss_actors[number] = actor
+        if boss_encounter(self, serial):
+            inst.boss_actors.setdefault(number, actor)
         self.released.add(serial)
+        self.entities_dirty = self.guidance_dirty = True
         return actor
 
     def preload_initial(self, world, inst):
-        """Compatibility warm-up: preload opening non-boss troop waves only.
-
-        Tests and the legacy framework expect the first visible non-boss wave
-        (3..11) and one non-entrance monster to exist on entry (2040/2041).
-        Dungeons that open with a boss RELEASE event (2050 serial 5 boss 18027)
-        preload nothing so their boss/waves stay event-driven.
-        """
-        if self.scene not in (2040, 2041):
-            return
-        waves = []
-        for serial in sorted(self.events):
-            row = self.events[serial]
-            if row.get('No') != RELEASE:
-                continue
-            monsters = tuple(row.get('monster_id_released') or ())
-            if not monsters:
-                continue
-            if any(self._is_boss_serial(s) for s in monsters):
-                break
-            waves.append(monsters)
-            if len(waves) >= 2:
-                break
-        for monsters in waves:
-            for serial in monsters:
+        """is_loaded is the only permission to spawn before RELEASE."""
+        for serial, row in self.monsters.items():
+            if row.get('is_loaded'):
                 self._station(world, inst, serial)
+
+    def _combat_triggers(self, world, inst, now):
+        # Poll only placements with explicit edges. A lethal hit may cross
+        # all thresholds between two ticks and clear hate before this runs.
+        for serial, row in self.combat_events.items():
+            actor = inst.by_serial.get(serial)
+            if actor is None:
+                continue
+            body = actor.body
+            hp = body.attrs.get('HP')
+            maximum = body.attrs.get('HP_MAX')
+            if hp is None or not maximum or maximum <= 0:
+                continue
+            if (not body.hate and not body.target and hp >= maximum
+                    and body.died is None and serial not in self.killed):
+                continue
+            entry = row.get('jinzhan_chufa_event')
+            if entry:
+                self._schedule(entry, now)
+            for threshold, event in zip(row.get('trigger_hp_percent', ()),
+                                        row.get('events_triggered_by_hp', ())):
+                ratio = threshold / 100 if threshold > 1 else threshold
+                if body.died is not None or hp <= maximum * ratio:
+                    self._schedule(event, now)
 
     def _rebase_clock(self, now_mono):
         """Allow unit tests to drive the flow with their own monotonic origin."""
@@ -316,6 +329,8 @@ class DungeonFlow:
                 delta = self.started_at - now_mono
                 self.scheduled = [(due - delta, seq, serial)
                                   for due, seq, serial in self.scheduled]
+                self.teleports = [(due - delta, n, members)
+                                  for due, n, members in self.teleports]
                 self.started_at = now_mono
         return now_mono
 
@@ -349,8 +364,16 @@ class DungeonFlow:
         kind = row.get('No')
         if kind not in _EMIT_KINDS:
             return
+        # imp_space_event:76-79 forwards the serial to dungeon_optimize.
+        # Only the cutscene handler reads both values out of the payload.
         if kind == CUTSCENE:
-            value = {'No': row.get('anim_id', 0), 'id': number}
+            if not row.get('anim_id'):
+                return
+            callback = base64.b64encode(new_id())
+            self.movies[callback] = row['anim_id']
+            value = {'No': row['anim_id'], 'id': callback}
+        elif kind == DIALOG and not row.get('dialog_id'):
+            return
         else:
             value = number
         self.emitted_events.append((number, copy.deepcopy(value)))
@@ -371,20 +394,10 @@ class DungeonFlow:
         return changed
 
     def _arm_quest_traps(self, quest):
-        """A quest's trap rows are live once the stage opens.
-
-        The locked 2041 table omits event 1's ``trap_no_created (50,)`` that
-        2040 carries, so arming from ``quest.trap_id`` keeps both trees
-        playable; traps an event also creates stay idempotent.
-        """
-        row = self.quests.get(quest) or {}
-        for serial in row.get('trap_id') or ():
-            trap = self.traps.get(serial)
-            if trap is None:
-                continue
-            if trap.get('type') == TRAP_TELEPORT or trap.get('always_live'):
-                continue
-            if serial not in self.deleted_traps:
+        for serial in self.quests[quest].get('trap_id', ()):
+            row = self.traps.get(serial)
+            if (row and serial not in self.deleted_traps and serial not in self.trap_sources
+                    and row.get('type') in (None, 0, TRAP_INTERACTIVE)):
                 self.created_traps.add(serial)
 
     def _emit_targets(self, world, inst, *, force=False):
@@ -395,8 +408,7 @@ class DungeonFlow:
                     entry = progress.setdefault(inst.by_serial[serial].template, [0, 0])
                     entry[0] += int(serial in self.killed)
                     entry[1] += 1
-        for serial in sorted(self.armed):
-            row = self.armed[serial]
+        for row in (*self.armed.values(), *self.monster_checks.values()):
             detected = row.get('monsters_id_detected') or ()
             for monster_serial in detected:
                 monster = self.monsters.get(monster_serial)
@@ -408,10 +420,9 @@ class DungeonFlow:
                 entry = progress.setdefault(number, [0, 0])
                 entry[0] += 1 if monster_serial in self.killed else 0
                 entry[1] += 1
-        if progress or force:
-            if progress != self.monster_target or force:
-                self.monster_target = progress
-                self._push('space', 'monster_target', copy.deepcopy(progress))
+        if progress != self.monster_target or force:
+            self.monster_target = progress
+            self._push('space', 'monster_target', copy.deepcopy(progress))
 
     def _emit_trap_target(self, world, inst, *, force=False):
         quest = self.quests.get(self.quest) or {}
@@ -421,7 +432,7 @@ class DungeonFlow:
             if row is None:
                 self._gap(world, f'spaces.s{self.scene}.trap.{serial}', 'missing_quest_trap')
                 continue
-            if row.get('type') == TRAP_TELEPORT or row.get('always_live'):
+            if row.get('type') == TRAP_TELEPORT:
                 continue
             tag = row.get('tag', -1)
             entry = groups.setdefault(tag, [0, 0])
@@ -451,6 +462,7 @@ class DungeonFlow:
         self.pump(world, inst, now_mono)
         # No players can be present before the instance is registered/entered;
         # the entry snapshot carries the complete state and fired events.
+        self.initial_ops = tuple(self.outbox)
         self.outbox.clear()
 
     # --------------------------------------------------------------- firing DAG
@@ -488,53 +500,9 @@ class DungeonFlow:
                 return False
         return True
 
-    def _untracked_created_trap(self):
-        for serial in self.created_traps:
-            if serial in self.triggered_traps:
-                continue
-            row = self.traps.get(serial)
-            if row is None:
-                continue
-            if row.get('trigger_event') or row.get('type', 0) in (0, None, TRAP_INTERACTIVE):
-                return serial
-        return None
-
-    def _orphan_bridge(self, world):
-        row = self.events.get(10, {})
-        if (self.scene in (2040, 2041) and 10 not in self.fired and not self.references.get(10)
-                and row.get('No') == NULLEVENT and row.get('next_event')
-                and row.get('is_quest_updated', 0) > self.quest):
-            return 10
-
-    def _scheduled_can_progress(self):
-        """True when a pending event can still change the DAG.
-
-        Dead-end ambient events (2040 event 133: NULLEVENT 18 with no successor
-        and no quest change) must not hide an otherwise stalled chain from the
-        orphan bridge.
-        """
-        for _due, _seq, serial in self.scheduled:
-            row = self.events.get(serial)
-            if row is None:
-                continue
-            if (row.get('next_event') or row.get('is_quest_updated')
-                    or any(t not in self.triggered_traps for t in row.get('trap_no_created', ()))
-                    or row.get('monster_id_released')
-                    or row.get('No') in (WAIT_KILL, TRAP_CHECK, OVER, MONSTER_GAMEPLAY, DETECT_GAMEPLAY)):
-                return True
-        return False
-
-    def _stalled(self):
-        if self.ended:
-            return False
-        if (self.armed or self.trap_checks or self.gameplay_checks or self.monster_checks
-                or self.blocked or self._scheduled_can_progress()):
-            return False
-        if self._untracked_created_trap() is not None:
-            return False
-        return True
-
     def _apply_action(self, world, inst, number, row, kind, now):
+        if kind in (NPC_PUT, NPC_REMOVE, MONSTER_REMOVE, INTER_PUT, DELETE_TRAP) or row.get('trap_no_created'):
+            self.entities_dirty = self.guidance_dirty = True
         if row.get('trap_no_created'):
             for serial in row['trap_no_created']:
                 if serial not in self.traps:
@@ -574,18 +542,28 @@ class DungeonFlow:
                 self.created_traps.discard(serial)
                 self.deleted_traps.add(serial)
         elif kind == NPC_PUT:
-            for npc in row.get('npc_put') or ():
-                self.npcs_present.add(npc)
+            self.npcs_present.update(s for s in row.get('npc_put', ()) if s in self.npcs)
         elif kind == NPC_REMOVE:
             for npc in row.get('npc_removed') or ():
                 self.npcs_present.discard(npc)
         elif kind == TELEPORT:
-            self.teleports.append((number, tuple(row.get('tele_des') or ()),
-                                   row.get('tele_face'), row.get('tele_delay')))
+            # Five rows only create portals. A real warp must have both
+            # fields read by SpaceEventHandlerManager._handle_teleport.
+            if row.get('tele_des') is not None and row.get('tele_face') is not None:
+                recipients = {pid: inst.member_guids.get(pid) for pid in inst.members_in_space}
+                self.teleports.append((now + row.get('tele_delay', 0), number, recipients))
+                return
         elif kind == WEATHER:
             self.weather = row.get('weather_id')
+            self._push('climate')
         elif kind == CHANGE_TIME:
             self.time_setting = row.get('change_time')
+            self._push('climate')
+        elif kind == POPO:
+            if row.get('popo_no_50') in world.tw.rows.get('player_popo_text', {}):
+                self._push('rpc', 'rpc_space_popo_event', number)
+        elif kind == INSTANCE_TITLE and row.get('instance_name_anim'):
+            self._push('rpc', 'rpc_instance_create_effect', row['instance_name_anim'])
         elif kind == BOSS_REWARD:
             boss_no = row.get('corresponding_boss_id')
             if boss_no is not None:
@@ -604,7 +582,11 @@ class DungeonFlow:
             self.room_roster.update(inst.members_in_space)
             self.gameplay_open.add(gameplay)
             self._push('rpc', 'rpc_instance_yesu_wanfa_init')
+            self.outbox.extend(self.room_ops())
         elif kind == OVER:
+            if self.countdown:
+                self._push('space_del', self.countdown[0])
+                self.countdown = None
             self.ended = True
             self.over_event = number
         self._emit_event(number, row)
@@ -637,24 +619,9 @@ class DungeonFlow:
             return False
         self.fired.add(number)
         self.fired_order.append(number)
-        self._apply_action(world, inst, number, row, kind, now)
-        quest_changed = False
-        if row.get('is_quest_updated'):
-            quest_changed = self._set_quest(world, inst, row['is_quest_updated'])
-            self._checkpoint(world, inst, number, row['is_quest_updated'])
-
         if kind == WAIT_KILL:
             self.armed[number] = row
-            if self.scene == 2127 and number == 56:
-                # SERVER_DRAFT_POLICY: 51 releases patrol 17..19, but 52..54
-                # have no parent edge. The exact eight targets share link_id 4.
-                # Spawn the linked spiders too. Never lower number_killed.
-                patrol = self.monsters[17]['link_id']
-                required = set(row['monsters_id_detected'])
-                for linked in (52, 53, 54):
-                    ids = self.events[linked]['monster_id_released']
-                    if ids and all(i in required and self.monsters[i]['link_id'] == patrol for i in ids):
-                        self._schedule(linked, now)
+            self.guidance_dirty = True
             self._emit_targets(world, inst, force=True)
         elif kind == TRAP_CHECK:
             self.trap_checks[number] = row
@@ -662,27 +629,26 @@ class DungeonFlow:
             self.gameplay_checks[number] = row
         elif kind == MONSTER_GAMEPLAY:
             self.monster_checks[number] = row
+            self._emit_targets(world, inst, force=True)
         else:
-            self._schedule_successors(world, inst, row, now)
-        self._emit_trap_target(world, inst, force=quest_changed)
+            self._complete(world, inst, number, row, now)
         return True
+
+    def _complete(self, world, inst, number, row, now):
+        """Only completed gates can publish a new quest or arm its objects."""
+        self._apply_action(world, inst, number, row, row['No'], now)
+        quest = row.get('is_quest_updated')
+        changed = bool(quest) and self._set_quest(world, inst, quest)
+        if quest:
+            self._checkpoint(world, inst, number, quest)
+        if changed or row['No'] in (WAIT_KILL, MONSTER_GAMEPLAY):
+            self._emit_targets(world, inst)
+        self._emit_trap_target(world, inst, force=changed)
+        self._schedule_successors(world, inst, row, now)
 
     def pump(self, world, inst, now):
         self.last_now = max(self.last_now, now)
-        if self.scene in (2081, 2082, 2084):
-            # Events 38, 10, 44: 雪狼头目50%血量召狼. Link to the matching
-            # placed pack, never spawn all three when a single wolf is hit.
-            for number in (38, 10, 44):
-                if number in self.fired or number not in self.events:
-                    continue
-                wolves = self.events[number]['monster_id_released']
-                link = self.monsters[wolves[0]]['link_id']
-                for serial, actor in inst.by_serial.items():
-                    if (actor.template == 28010 and self.monsters[serial].get('link_id') == link
-                            and actor.body.died is None
-                            and 0 < actor.body.attrs['HP'] * 2 <= actor.body.attrs['HP_MAX']):
-                        self._schedule(number, now)
-                        break
+        self._combat_triggers(world, inst, now)
         for _ in range(10000):
             progress = False
             due = [item for item in self.scheduled if item[0] <= now]
@@ -696,11 +662,9 @@ class DungeonFlow:
             for serial in sorted(self.armed):
                 row = self.armed[serial]
                 if self._wait_kill_ready(world, row):
-                    # send the completed progress while still armed (piaomiaolu
-                    # keeps the final count on the panel during cutscene stage).
-                    self._emit_targets(world, inst, force=True)
+                    self._emit_targets(world, inst)
                     del self.armed[serial]
-                    self._schedule_successors(world, inst, row, now)
+                    self._complete(world, inst, serial, row, now)
                     progress = True
                     break
             if progress:
@@ -709,29 +673,45 @@ class DungeonFlow:
                 row = self.trap_checks[serial]
                 if self._trap_check_ready(world, row):
                     del self.trap_checks[serial]
-                    self._schedule_successors(world, inst, row, now)
+                    self._complete(world, inst, serial, row, now)
                     progress = True
                     break
             if progress:
                 continue
             if self._advance_gameplay(world, inst, now):
                 continue
-            if self._stalled():
-                bridge = self._orphan_bridge(world)
-                if bridge is not None:
-                    self._gap(world, f'spaces.s{self.scene}.event.{bridge}',
-                              'SERVER_DRAFT_POLICY:orphan_event_bridge')
-                    self._fire_event(world, inst, bridge, now)
-                    progress = True
-                    continue
-                # Nothing can advance this DAG any more. Keep the instance
-                # alive (duration/empty-grace still recycle it) and expose the
-                # dead end once instead of spinning silently.
-                self._gap(world, f'spaces.s{self.scene}.event',
-                          'SERVER_DRAFT_POLICY:flow_stalled')
             break
+        for due, number, members in tuple(self.teleports):
+            if due <= now:
+                self.teleports.remove((due, number, members))
+                self._push('warp', number, members)
 
     # --------------------------------------------------------------- gameplay
+    def room_for(self, pid):
+        return next((n for n, owner in self.room_members.items() if owner == pid), None)
+
+    def room_scene(self, pid):
+        room = self.room_for(pid)
+        if room and room not in self.room_returned:
+            return self.room_options[f'room{room}_no']
+
+    def room_chooser_quest(self):
+        # duiying_npc_id, unlike yesu_choose_room, is present for every difficulty.
+        if self.room_options:
+            return next((n for n, row in self.quests.items()
+                         if row.get('duiying_npc_id') in self.npcs), None)
+
+    def room_chooser(self):
+        quest = self.quests.get(self.room_chooser_quest(), {})
+        return self.npcs.get(quest.get('duiying_npc_id'))
+
+    def room_ops(self):
+        """space_consts.py:23–30, imp_space_event.py:69–72,456–464."""
+        if not self.room_options:
+            return []
+        return [('space', 'yesu_select_house_key', dict(self.room_members)),
+                ('space', 'yesu_select_house_key_ex', self.room_status())]
+
     def room_status(self):
         """TW SubspaceSelectOptions.refresh_rooms and RoomItem.set expect [status, pids]."""
         result = {}
@@ -848,7 +828,7 @@ class DungeonFlow:
             self.gameplay_done.add(gameplay)
             del self.gameplay_checks[number]
             self._emit_targets(world, inst, force=True)
-            self._schedule_successors(world, inst, row, now)
+            self._complete(world, inst, number, row, now)
             return True
         for number, row in list(self.monster_checks.items()):
             templates = row.get('monster_gameplay_finish', ())
@@ -868,7 +848,7 @@ class DungeonFlow:
             if now < deadline:
                 continue
             del self.monster_checks[number], self.monster_deadlines[number]
-            self._schedule_successors(world, inst, row, now)
+            self._complete(world, inst, number, row, now)
             return True
         return False
 
@@ -880,7 +860,7 @@ class DungeonFlow:
             self._gap(world, f'spaces.s{self.scene}.trap.{serial}', 'missing_trap')
             return False
         self.triggered_traps.add(serial)
-        self.guidance_dirty = True
+        self.entities_dirty = self.guidance_dirty = True
         self._emit_trap_target(world, inst)
         trigger = row.get('trigger_event')
         if trigger is not None:
@@ -904,7 +884,8 @@ class DungeonFlow:
         if serial in self.killed:
             return False
         self.killed.add(serial)
-        if self.armed or self.gameplay_checks:
+        self.guidance_dirty = True
+        if self.armed or self.gameplay_checks or self.monster_checks:
             self._emit_targets(world, inst)
         return True
 
@@ -959,56 +940,53 @@ class DungeonFlow:
 
     # -------------------------------------------------------------- trap checks
     def _active_trap_serials(self):
-        return [serial for serial in sorted(self.created_traps)
-                if serial not in self.triggered_traps and serial in self.traps]
+        return [serial for serial in sorted(self.created_traps - self.deleted_traps)
+                if serial in self.traps and (serial not in self.triggered_traps
+                                             or self.traps[serial].get('always_live'))]
 
     async def _check_traps_for_player(self, world, inst, player, now):
         from . import world_traps
         if (not world_traps._ready(player) or player.actor.body.spaceno != self.scene
                 or player.session.entity.wire_id not in inst.members_in_space):
             return []
-        try:
-            memory = world_traps.memory_for(player.session)
-        except Exception:
-            return []
+        session = player.session
+        memory = world_traps.memory_for(session)
         scope = (self.scene, inst.space_id)
-        triggered = []
-        # Presses recorded by imp_instance_trap.press_interactive.
-        for serial in self._active_trap_serials():
-            if (scope, serial) in memory.triggered:
-                triggered.append(serial)
-        # Withdraw stale prompts for traps already triggered elsewhere.
-        for serial in sorted(self.triggered_traps | self.deleted_traps):
-            try:
-                await world_traps.leave_interactive(world, player, serial)
-            except Exception:
-                pass
-        position = getattr(getattr(player.actor, 'body', None), 'position', None)
-        if position is None:
-            return triggered
-        self.use_points(position, now)
-        for serial in self._active_trap_serials():
-            row = self.traps.get(serial)
-            if row is None:
-                continue
-            kind = row.get('type', 0)
-            if kind == TRAP_TELEPORT or row.get('always_live'):
-                continue
-            if not world_traps.inside(row, position):
-                try:
+        if memory.scope != scope:
+            memory.reset(scope)
+        position = player.actor.body.position
+        active = self._active_trap_serials()
+        inside = {i for i in active if world_traps.inside(self.traps[i], position)}
+        # CLOSE_INSTANCE_SIMPLE_INTERACT_UI closes the single shared panel.
+        # Withdraw an old prompt *before* showing the next overlapping one.
+        async with movement_delivery(session):
+            for key, serial in list(memory.prompts.values()):
+                if key == scope and serial not in inside:
                     await world_traps.leave_interactive(world, player, serial)
-                except Exception:
-                    pass
-                continue
-            if kind == TRAP_INTERACTIVE:
-                try:
-                    async with movement_delivery(player.session):
-                        await world_traps.enter_interactive(world, player, serial)
-                except _NETWORK:
-                    pass
-            elif kind in (0, None):
-                triggered.append(serial)
-        return triggered
+            if player.air.active or player.roof is not None:
+                return []
+            entered = inside - memory.active
+            for serial in sorted(entered):
+                row = self.traps[serial]
+                if row.get('type') != TRAP_TELEPORT:
+                    continue
+                target = world_traps.teleport_target(world.tw, self.scene, serial)
+                if target is None:
+                    self._gap(world, f'spaces.s{self.scene}.trap.{serial}', 'invalid_teleport')
+                    continue
+                await world.transform_locked(player, target[1], player.actor.body.yaw,
+                                             source='dungeon_portal')
+                memory.active = frozenset(inside)
+                if not row.get('always_live'):
+                    self.trigger_trap(world, inst, serial, now=now)
+                return []
+            memory.active = frozenset(inside)
+            for serial in sorted(inside):
+                if self.traps[serial].get('type') == TRAP_INTERACTIVE and not memory.prompts:
+                    await world_traps.enter_interactive(world, player, serial, now=now)
+        # Type 3 traps are signals from INTERACTCOM_AI_INITIATIVE_CHANGE,
+        # not floor switches. Merely crossing the fire cannot light it.
+        return [i for i in sorted(inside) if self.traps[i].get('type') in (None, 0)]
 
     # ------------------------------------------------------------------ tick
     def _outstanding_requirements(self):
@@ -1040,7 +1018,7 @@ class DungeonFlow:
         if not self.started:
             self.start(world, inst, now_mono)
         self._rebase_clock(now_mono)
-        # Catch direct HP<=0 kills (tests/tools) not routed through battle_hits.
+        # Skills, damage-over-time and encounter scripts share one death ledger.
         self.sweep_kills(world, inst)
         present = set(present) if present is not None else set()
         # Trigger due traps/prompts from confirmed player positions.
@@ -1050,6 +1028,8 @@ class DungeonFlow:
                 continue
             try:
                 async with player.lock:
+                    if manager.instance_for_player(player) is not inst:
+                        continue
                     fired = await self._check_traps_for_player(world, inst, player, now_mono)
             except _NETWORK:
                 continue
@@ -1059,13 +1039,45 @@ class DungeonFlow:
         if self.checkpoint and present:
             await manager.sync_checkpoint(inst, present)
         if self.ready_for_clear() and not self.over_notified:
-            self.over_notified = True
             hook = getattr(manager, 'on_flow_over', None)
             if hook is not None:
                 await hook(inst)
+            if inst.finish_at is not None:
+                self.over_notified = True
+                self._open_countdown(inst, now_mono, now_wall)
         self._sync_boss_battle(world, inst)
         await self.flush(world, inst, manager, present)
         return self.outbox
+
+    def _open_countdown(self, inst, now_mono, now_wall):
+        # The misspelling "forsee" is part of the client key. TW interprets
+        # time as a wall-clock origin, never as a monotonic deadline.
+        for due, seq, serial in tuple(self.scheduled):
+            if self.events[serial]['No'] != OVER:
+                continue
+            end = min(due, inst.finish_at)
+            if end < due:
+                self.scheduled.remove((due, seq, serial))
+                self.scheduled.append((end, seq, serial))
+            self.countdown = (f'forsee_space_events_{serial}',
+                              {'delay': max(0., end - now_mono), 'time': now_wall})
+            self._push('space', *self.countdown)
+            return
+
+    def movie_notice(self, player, number, callback, *, start):
+        """Observe declared movie acknowledgements. No callback unlocks a gate."""
+        pid = player.session.entity.wire_id
+        if (type(callback) is not bytes or self.movies.get(callback) != number
+                or (pid, callback) not in self.issued_movies):
+            return False
+        if start:
+            self.playing[pid] = callback
+        elif self.playing.get(pid) == callback:
+            del self.playing[pid]
+            self.issued_movies.discard((pid, callback))
+        else:
+            return False
+        return True
 
     # ----------------------------------------------------------------- flush
     def return_info(self, inst, now_wall=None):
@@ -1092,10 +1104,16 @@ class DungeonFlow:
             ('space', 'monster_target', copy.deepcopy(self.monster_target)),
             ('space', 'trap_target', copy.deepcopy(self.trap_target)),
         ])
+        # Restoring a set of walls in firing order reconstructs the visible
+        # barriers. Never replay past dialogues, relocations, bubbles or movies.
         for number, value in self.emitted_events:
-            ops.append(('space', f'space_events_{number}', copy.deepcopy(value)))
+            if self.events[number]['No'] in (MODEL_PUT, MODEL_REMOVE):
+                ops.append(('space', f'space_events_{number}', value))
         if self.gameplay_open - self.gameplay_done:
             ops.append(('rpc', 'rpc_instance_yesu_wanfa_init'))
+            ops.extend(self.room_ops())
+        if self.countdown:
+            ops.append(('space', *self.countdown))
         for key in self.boss_battle_keys.values():
             ops.append(('space', key, 1))
             ops.append(('prop_set', key, 1))
@@ -1111,27 +1129,71 @@ class DungeonFlow:
             ('space', 'monster_target', {}),
             ('space', 'trap_target', {}),
         ])
+        if self.countdown:
+            ops.append(('space_del', self.countdown[0]))
+        if self.gameplay_open:
+            ops.extend(('space_del', k) for _, k, _ in self.room_ops())
         for key in self.boss_battle_keys.values():
             ops.append(('space_del', key))
             ops.append(('prop_del', key))
         return ops
 
+    def _ops_for(self, inst, player, ops):
+        """A parent graph drives several child worlds with disjoint actor ids."""
+        pid = player.session.entity.wire_id
+        child = player.actor.body.spaceno != self.scene
+        room = self.room_for(pid) if child else None
+        for op in ops:
+            kind = op[0]
+            if kind == 'space' and op[1].startswith('space_events_'):
+                row = self.events[int(op[1].rsplit('_', 1)[1])]
+                scope = row.get('effective_scene')
+                if (child and room not in (scope or ())) or (not child and scope):
+                    continue
+                if row['No'] == CUTSCENE:
+                    self.issued_movies.add((pid, op[2]['id']))
+            if kind == 'space' and op[1] == 'quest_no' and self.gameplay_open - self.gameplay_done:
+                if not child and pid not in self.room_members.values():
+                    op = ('space', 'quest_no', self.room_chooser_quest() or op[2])
+            if kind == 'space' and op[1] == 'monster_target' and self.gameplay_checks:
+                targets = {}
+                for serial in self.room_targets.get(room, ()):
+                    mob = inst.by_serial[serial]
+                    info = targets.setdefault(mob.template, [0, 0])
+                    info[0] += int(serial in self.killed)
+                    info[1] += 1
+                op = ('space', 'monster_target', targets)
+            if kind == 'warp':
+                _, number, members = op
+                if (child or player.pending or player.combat.dead
+                        or members.get(pid) != player.actor.guid):
+                    continue
+                row = self.events[number]
+                yield ('transform', tuple(row['tele_des']), row['tele_face'])
+                yield ('space', f'space_events_{number}', number)
+                continue
+            yield op
+
     async def flush(self, world, inst, manager, present=None):
-        if not self.outbox:
+        if not self.outbox and not self.entities_dirty:
             return
         ops, self.outbox = self.outbox, []
+        dirty, self.entities_dirty = self.entities_dirty, False
         if present is None:
-            present = set(getattr(inst, 'members_in_space', ()))
+            present = set(inst.members_in_space)
         for pid in sorted(present):
-            player = manager._online_player(inst, pid) if manager is not None else None
+            player = manager._online_player(inst, pid)
             if player is None or player.session.state != 'IN_GAME':
                 continue
             try:
                 async with player.lock:
-                    if (player.actor.body.spaceno != self.scene or pid not in inst.members_in_space
+                    if (pid not in inst.members_in_space or player.pending
                             or manager.instance_for_player(player) is not inst):
                         continue
-                    await _send_ops(world, player, ops)
+                    if dirty:
+                        async with movement_delivery(player.session):
+                            await world.flush_owner(player)
+                    await _send_ops(world, player, self._ops_for(inst, player, ops))
             except _NETWORK:
                 continue
 
@@ -1157,12 +1219,17 @@ class DungeonFlow:
         """Send the full snapshot. Caller holds player.lock."""
         if player is None or player.session.state != 'IN_GAME':
             return
+        pid = player.session.entity.wire_id
+        ops = self.snapshot_ops(inst, now_wall)
+        if pid not in self.joined:
+            ops.extend(op for op in self.initial_ops
+                       if op[0] == 'rpc' or op[0] == 'space' and op[1].startswith('space_events_')
+                       and op not in ops)
         try:
-            await _send_ops(world, player, self.snapshot_ops(inst, now_wall))
+            await _send_ops(world, player, self._ops_for(inst, player, ops))
         except _NETWORK:
             return
-        pid = getattr(getattr(getattr(player, 'session', None), 'entity', None),
-                      'wire_id', None)
+        self.joined.add(pid)
         if pid is not None:
             self.synced_players.add(pid)
 
@@ -1184,6 +1251,10 @@ class DungeonFlow:
         drop_prop = pid in self.synced_players
         if pid is not None:
             self.synced_players.discard(pid)
+            self.playing.pop(pid, None)
+            self.issued_movies = {item for item in self.issued_movies if item[0] != pid}
+        from .world_traps import memory_for
+        memory_for(player.session).reset(None)
         try:
             await _send_ops(world, player, self.clear_ops(drop_prop=drop_prop))
         except _NETWORK:
@@ -1281,7 +1352,14 @@ async def _send_ops(world, player, ops):
     async with movement_delivery(session):
         for op in ops:
             kind = op[0]
-            if kind == 'rpc':
+            if kind == 'transform':
+                await world.transform_locked(player, op[1], op[2], source='dungeon_event')
+            elif kind == 'climate':
+                from . import p10_scene, p10_scene_actions
+                if p10_scene.active(world, player):
+                    await p10_scene_actions._refresh_weather(
+                        world, player, p10_scene.local(world, player), force=True)
+            elif kind == 'rpc':
                 await session.reply(*op[1:])
             elif kind in ('space', 'space_del'):
                 # PlayerAvatar.on_del_space_data requires an absent value,

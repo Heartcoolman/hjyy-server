@@ -37,7 +37,19 @@ async def prologue(session, name, args):
     if not player or player.session is not session:
         return
     number, client_id, *rest = args
-    if type(number) is not int or number not in (chapter.GLIDER_SCENE, rules.END):
+    if type(number) is not int:
+        return
+    manager = getattr(world, 'dungeons', None)
+    instance = manager.instance_for_player(player) if manager else None
+    if instance and instance.flow:
+        # CutsceneManager.start:158-159 and clean_up:619-620 echo the
+        # instance callback unchanged. A receipt is not a kill or a trigger.
+        async with player.lock:
+            if (world.players.get(guid) is player and session.state == 'IN_GAME'
+                    and manager.instance_for_player(player) is instance and not player.pending):
+                instance.flow.movie_notice(player, number, client_id, start=name == START)
+        return
+    if number not in (chapter.GLIDER_SCENE, rules.END):
         return
     # CutsceneManager.init_cutscene_data:299 uses IdManager.genid for task scenes.
     try:
