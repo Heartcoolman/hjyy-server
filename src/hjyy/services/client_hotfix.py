@@ -1,23 +1,56 @@
-"""Switches the TW client through its own login hotfix channel (63.1.1.79).
+"""Login hotfix for the isolated TW 63.1.1.79 client. server-only draft.
 
-Client evidence:
-- net/states/hotfix.py enters after become_player and calls check_version(client,
-  hotfix, hostnum); Account.rpc_hotfix(contents) goes to hotfix/hotfix.py:54
-  process: each item {version, content[, client_version]} runs `exec content`
-  only when int(version) exceeds the hotfix version already applied.
-- config/client.py sets ENABLE_RANK_UWSGI_WHOLE and ENABLE_RANK_UWSGI, so
-  rank_service.py:29 sends every synced-keys-only board (wei_total, wei_school1..10)
-  to https://uwsgi-clx.gm99.com/ and imp_rank.py:17 resolves players there too.
+net/states/hotfix.py -> Account.rpc_hotfix -> hotfix/hotfix.py:54,67,75:
+only newer versions run, with the client's own setattr in the exec scope.
+config/client.py's two rank switches select rank_service.py:29 and imp_rank.py:17
+local RPC routes. Version 2 includes both for first login and upgrades from v1.
 
-Server policy, not archive rules: with both switches off the client uses the
-rank_get_ranklist RPC that this server answers, and never calls that outside
-host. The text below is fixed in this file; nothing else is ever pushed.
+common/util/uwsgi_helper.py:54 sets path = '/' + service. In the client subclass
+util/uwsgi_http_helper.py:69,188 an unavailable, non-forced request returns
+before queueing or calling RequestData.callback (:37–42). Reuse that branch for
+these offline reads only. No invented result, completion, or reward:
+- cloak_badge_service.py:39,208,216 and cloak_message_service.py:201. In
+  cloakroom_main.py:226–235 len(result) crashes on None and even [] changes
+  the reward label. The separate room RPC stays closed (imp_local_queries).
+- community_service.py:77,598 and task_editor_community_service.py:881–884.
+- jianghu_push_service.py:104–117,141–150 retries an empty response up to
+  three times. Its by-id lookup (:152) is a separate operation.
+
+Other R6 paths stay unchanged: storage_service.py:28,37 (update_one, find_one),
+community_service.py:458 (filter_by_range), email_service.py:87,101 (favorites
+bypass check_enable_uwsgi), redis_http_helper.py:94,121 (get_players_info).
+No local data/callback contract for these, nor for the common helper used by
+cloakroom_service.py:399. Recheck open/close, reward text, red dots, login and
+relogin on the isolated client. This is not a replacement for network isolation.
 """
 
-RANK_HOTFIX = dict(version=1, content=(
-    'from config import client as _hjyy_cfg\n'
-    '_hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False\n'
-    '_hjyy_cfg.ENABLE_RANK_UWSGI = False\n'))
+RANK_HOTFIX = dict(version=2, content="""\
+from config import client as _hjyy_cfg
+_hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
+_hjyy_cfg.ENABLE_RANK_UWSGI = False
+
+def _hjyy_offline_reads(post):
+    def local_post(self, path, data=None, callback=None, force=False, need_dump=True, gzip=False):
+        if not force and (self.path, path) in (
+            ('/cloakroom/', 'cloakroom_get_tasks'),
+            ('/cloakroom/', 'get_cloakroom'),
+            ('/cloakroom/', 'get_unread_count'),
+            ('/community/', 'get_red_point'),
+            ('/tui_song/', 'get_tui_song_data_by_cs0hostnum'),
+        ):
+            return None
+        return post(self, path, data, callback, force, need_dump, gzip)
+    return local_post
+
+try:
+    from hexm.client.util.uwsgi_http_helper import UwsgiHttpHelper as _hjyy_http
+except ImportError:
+    pass
+else:
+    if not getattr(_hjyy_http, '_hjyy_offline_v2', False):
+        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_offline_reads(_hjyy_http.post_to_uwsgi))
+        setattr(_hjyy_http, '_hjyy_offline_v2', True)
+""")
 
 
 def entries(config):

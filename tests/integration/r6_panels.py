@@ -1,5 +1,6 @@
 """R6 panel checks mixed into the local TCP/Protobuf preflight suite."""
 from datetime import datetime
+from zoneinfo import ZoneInfo
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -99,7 +100,7 @@ class PanelChecks:
                                     back='rpc_persona_drawcard_draw')
             self.assertEqual(event['e_c'], cards.ERR_INVALID_PARA)
         # Set only this handler's clock to the archived event's opening instant.
-        stamp = int(datetime(*row['start_time']).timestamp())
+        stamp = int(datetime(*row['start_time'], tzinfo=ZoneInfo('Asia/Taipei')).timestamp())
         handler = self.routes.by_name['rpc_renwuzhi_draw_once'].handler
         with patch.dict(handler.__globals__, time=SimpleNamespace(time=lambda: stamp)):
             for name, count in (('once', 1), ('ten_times', 10)):

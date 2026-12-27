@@ -46,7 +46,7 @@ next buy_chouma row with gold (base.gold), signature checks name_limit and
 mirrors rpc_persona_poker_signature_back's event 5.
 
 SERVER_DRAFT_POLICY (all offline choices, no client verification):
-- Time windows / reward_change_time use local ``datetime(*tuple).timestamp()``.
+- renwuzhi_draw_card start_time/end_time/reward_change_time use Asia/Taipei.
 - TW stuff_consts:839–840 routes 3154 to renwuzhi_stuffs_data. Some
   later tickets (e.g. 3169164) retain the ordinary stuff type 3.
 - RewardPack fields extra_reward_list, gold, exp and gamescore are ignored
@@ -57,7 +57,7 @@ SERVER_DRAFT_POLICY (all offline choices, no client verification):
   draws, monthly baodi claims report 143027 when an unreceived record exists;
   buy_stuff / exchange_stuff report ERR_UNKNOWN because shop/price tables are
   missing; type 5 pools skip the missing xy lottery tables.
-- Daily reset day index is (now - 5*3600)//86400 stored in hidden
+- refresh_config[1].default_refresh_time defines the Taipei date stored in hidden
   draw_reset_day / purchase_reset_day / ziwei daily_reset_day.
 - draw state writes are transactional: services run on a copy of the touched
   roots and commit only on a successful, applied operation.
@@ -77,8 +77,9 @@ import base64
 import copy
 import random
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
+from hjyy.services import day_play
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.sync.p10_inventory import STAR_BAG
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -172,12 +173,28 @@ CARD_CONTAINER_KEYS = frozenset((
 # --------------------------------------------------------------------------
 # Generic helpers
 
-def day_index(now):
-    return (int(now) - DAY_RESET_HOURS * 3600) // 86400
+def day_index(now, tw=None):
+    """Date ordinal, distinct from the legacy Unix day number in the same field."""
+    if tw is not None:
+        return day_play.game_day(tw, now).toordinal()
+    # Table-free callers use TW 63.1.1.79 refresh_config[1] = (5, 0, 0).
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    return (local - timedelta(hours=DAY_RESET_HOURS)).date().toordinal()
+
+
+def advance_day(root, key, now, tw):
+    """Migrate once, keeping counters if the old 13:00 day overlaps today."""
+    day = day_index(now, tw)
+    previous = root.get(key)
+    root[key] = day
+    # A 05:00–13:00 purchase was stamped yesterday in the old format.
+    # Without a per-action timestamp it must survive even a post-13:00 login.
+    unix_day = day - date(1970, 1, 1).toordinal()
+    return previous not in (day, unix_day, unix_day - 1)
 
 
 def _ts(tp):
-    return int(datetime(*tp).timestamp())
+    return int(datetime(*tp, tzinfo=day_play.TZ).timestamp())
 
 
 def _in_window(row, now):
@@ -433,19 +450,17 @@ def _merge_cards(*dicts):
 # --------------------------------------------------------------------------
 # Draw pools
 
-def normalize_pool(pool, pool_index, now):
+def normalize_pool(pool, pool_index, now, tw=None):
     work = copy.deepcopy(pool) if isinstance(pool, dict) else {}
     fill_draw_pool(work, pool_index)
-    day = day_index(now)
-    if work.get('draw_reset_day') != day:
-        work['draw_reset_day'] = day
+    if advance_day(work, 'draw_reset_day', now, tw):
         work['draw_times_today'] = 0
     return work
 
 
-def _pool_for(work, pool_index, now):
+def _pool_for(work, tw, pool_index, now):
     root = work.setdefault(DRAW_ROOT, {})
-    pool = normalize_pool(root.get(pool_index), pool_index, now)
+    pool = normalize_pool(root.get(pool_index), pool_index, now, tw)
     root[pool_index] = pool
     return pool
 
@@ -610,7 +625,7 @@ def _draw_common_setup(work, tw, pool_index, now):
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return ERR_DRAW_NOT_OPEN, None, None
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     return ERR_OK, row, pool
 
 
@@ -760,7 +775,7 @@ def _receive_rarity_extra_reward(work, tw, items, pool_index, now, rng, informs)
         return _err(event, ERR_INVALID_PARA), informs, False
     if pool_index not in tw.rows['renwuzhi_draw_card']:
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     if pool.get('rarity_extra_reward'):
         reward_no = pool['rarity_extra_reward']
     elif pool.get('rarity_extra_reward_ls'):
@@ -800,7 +815,7 @@ def _receive_total_times_reward(work, tw, items, pool_index, selected_stuff_no,
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
     if total.get('draw_times', 0) < (row.get('condition_times') or 0):
         return _err(event, ERR_DRAW_NOT_MEET_REWARD), informs, False
@@ -850,7 +865,7 @@ def _receive_total_times_reward_new(work, tw, items, pool_index, draw_count,
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
     condition_more = row.get('condition_times_more') or ()
     if (type(draw_count) is not int or draw_count > total.get('draw_times', 0)
@@ -927,7 +942,7 @@ def _receive_fanli_reward(work, tw, items, pool_index, fanli_id, choose_index,
     if options:
         if not 0 <= choose_index < len(options):
             return _err(event, ERR_INVALID_PARA), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
     if (fanli.get('condition_times') or 0) > total.get('draw_times', 0):
         return _err(event, ERR_DRAW_NOT_MEET_REWARD), informs, False
@@ -978,7 +993,7 @@ def _receive_monthly_baodi_reward(work, tw, items, pool_index, reward_id,
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
     if row.get('type') != 1:
         return _err(event, ERR_DRAW_MONTHLY_ONLY_BASE), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     monthly = pool.setdefault('monthly_rewards', {})
     entry = monthly.get(reward_id)
     if not isinstance(entry, dict):
@@ -1013,7 +1028,7 @@ def _receive_theme_collection_reward(work, tw, items, pool_index, reward_no,
     reward_row = tw.rows['renwuzhi_draw_card_theme_colletion_reward'].get(reward_no)
     if reward_row is None:
         return _err(event, ERR_INVALID_PARA), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     theme = pool.setdefault('theme_collection', {})
     cards_map = theme.setdefault('cards', {})
     rewards_map = theme.setdefault('rewards', {})
@@ -1666,12 +1681,9 @@ def _poker_exchange_token(work, tw, now, festival_coins):
     row = tw.rows['renwuzhi_poker_param'].get(1) or {}
     buys = row.get('buy_chouma') or ()
     root = _poker_root(work)
-    day = day_index(now)
-    times = root.get('token_purchase_day_times', 0)
-    if root.get('purchase_reset_day') != day:
-        times = 0
-        root['purchase_reset_day'] = day
+    if advance_day(root, 'purchase_reset_day', now, tw):
         root['token_purchase_day_times'] = 0
+    times = root['token_purchase_day_times']
     if times >= len(buys):
         return {'e_c': ERR_POKER_EXCHANGE_DAY_TIMES_REACH_LIMIT, 'token_num': 0}, False
     gold_cost = buys[times][1]
