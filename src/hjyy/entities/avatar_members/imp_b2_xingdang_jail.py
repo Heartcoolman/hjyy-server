@@ -4,6 +4,7 @@ Calls in imp_{jail,jieyu,identity,xingshang,yabiao,jiebiao,offline_work,
 online_work} are the client receivers. Retain the older P7 wire owners when
 running the extended identity and non-escort market logic.
 """
+import time
 from contextlib import AsyncExitStack
 from hashlib import sha256
 from math import dist
@@ -12,7 +13,7 @@ from uuid import uuid4
 from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.protocol.prop_codec import decode, encode, encode_args
-from hjyy.services import auction, b2_xingdang_jail as rules, trade, xingshang_yabiao
+from hjyy.services import auction, b2_xingdang_jail as rules, day_play, p10_scene, trade, xingshang_yabiao
 from hjyy.services.tables import TableError
 from hjyy.storage import trade as ledger
 from hjyy.sync.live import FieldError
@@ -143,7 +144,7 @@ def _execute(state, tw, now, name, args, context):
     if name in _IDENTITY:
         return 1, rules.identity(state, tw, now, name, args)
     if name in _MARKET:
-        return 1, rules.market(state, tw, now, name, args, context['scene'])
+        return 1, rules.market(state, tw, now, name, args, context['scene'], position=context['pos'])
     if name in _ESCORT:
         return 1, rules.escort(state, tw, now, name, args, owner=context['wire'], target=context.get('target'))
     if name in _ALMS:
@@ -164,7 +165,9 @@ def _execute(state, tw, now, name, args, context):
 
 
 def _context(app, player, peer, name, args, now):
-    ctx = dict(wire=app.codec.wire(trade.owner_of(player)), scene=player.actor.body.spaceno)
+    ctx = dict(wire=app.codec.wire(trade.owner_of(player)), scene=player.actor.body.spaceno, pos=player.actor.body.position)
+    if name == 'paoshang_guild_money_exchange':
+        rules.require(hasattr(app.world, 'rescue_runs'), 27)
     if name in _RESCUE:
         ctx['cards'] = _prisoners(app, now) if name in ('jieyu_get_prison_data', 'jieyu_start_jieyu') else {}
     elif name == 'jiebiao_try_jiebiao':
@@ -184,6 +187,12 @@ def _context(app, player, peer, name, args, now):
         fields = _store(peer, rules.LOCAL)
         rules._bowl({'normal_stuffs_data': _store(peer, 'normal_stuffs_data'),
                      'base': _store(peer, 'base')}, app.world.tw, fields.get('bowl_item'), now)
+        if name == 'rpc_online_work_shishe' and hasattr(app.world, 'rescue_runs'):
+            actors = rules.bowl_candidates(app.world, player, ctx['scene'])
+            bowl = next((a for a in actors.values() if a.entity.wire_id == args[0]), None)
+            comp = app.world.tw.get('components', app.world.tw.get('online_begging_config', 1)['interactcom_id'])
+            rules.require(bowl and bowl.guid in player.view.members and
+                          dist(ctx['pos'], bowl.body.position) <= comp['interact_distance'], 122209)
         if name in _OFFER:
             for candidate in tuple(app.world.players.values()):
                 if _active(candidate):
@@ -221,7 +230,31 @@ async def _commit(session, player, name, args, now, ctx):
     receipt = await world.change_locked(player, key, change, extra_commit=pay if name in _ALMS else None)
     rules.require(receipt.result.startswith(marker), 120080)
     code, data = decode(pb.PropItem.FromString(receipt.result[len(marker):]))
+    if name == 'paoshang_baochao_exchange':
+        for gap in data.pop('unpaid', ()):
+            day_play.gap(session, name, gap.decode('ascii') if isinstance(gap, bytes) else gap)
     return receipt, code, data
+
+
+async def _instance(session, player, name, args):
+    world = session.app.world
+    try:
+        if name == 'jieyu_start_jieyu':
+            data = await rules.start_rescue(world, player, args[0])
+        else:
+            run = rules._run(world, player)
+            rules.require(run, 12)
+            data = await rules.progress_rescue(world, run, time.time(), player=player,
+                                               action=name, args=args)
+            if run.phase == 5 and name == 'jieyu_leave':
+                return
+        code = 0
+    except rules.Refused as exc:
+        code, data = exc.code, exc.data
+    except (ValueError, KeyError, TableError, day_play.Unsupported):
+        code, data = 29, {}
+    async with player.lock:
+        await trade.deliver(session, player, [], [reply(name, code, data)])
 
 
 async def handle(session, name, args):
@@ -229,12 +262,15 @@ async def handle(session, name, args):
     player = app.world.players.get(session.entity.guid)
     if not player or player.session is not session:
         return
+    if (hasattr(app.world, 'rescue_runs') and name in ('jieyu_start_jieyu', 'jieyu_get_temp_state',
+                                                      'jieyu_start_collect', 'jieyu_leave')):
+        return await p10_scene.finish_locked(_instance(session, player, name, args), 'jieyu-request')
     peer = _peer(app, player, name, args, trade.clock())
     recipient = notification = None
     # Every two-party operation uses the same acquisition order. Settlement
     # and the recipient parcel share the sender's checkpoint transaction.
     async with AsyncExitStack() as locks:
-        actors = sorted([player, peer] if peer else [player], key=trade.owner_of)
+        actors = sorted([player, peer] if peer else [player], key=lambda p: p.actor.guid)
         for actor in actors:
             await locks.enter_async_context(actor.lock)
         if not _active(player) or app.world.players.get(player.actor.guid) is not player:
@@ -247,6 +283,8 @@ async def handle(session, name, args):
             ctx = _context(app, player, peer, name, args, now)
             receipt, code, data = await _commit(session, player, name, args, now, ctx)
             receipts.append(receipt)
+            if name.startswith('jail_') and hasattr(app.world, 'rescue_runs'):
+                await rules.prison_transfer_locked(app.world, player)
             if name in _ALMS:
                 recipient = ctx['target']
             elif name in _OFFER:

@@ -93,6 +93,25 @@ async def _hunt(session, name, event, operate):
     await _send(session, name, HUNT_NEED, operate, replies, ok=assassination.OK)
 
 
+async def _red(session, event, **options):
+    from hjyy.services import p10_scene, trade as money
+    world = session.app.world
+    player = world.players.get(session.entity.guid)
+    if not player or player.session is not session:
+        return
+    try:
+        if event == assassination.E_PUBLISH_TASK:
+            operation = assassination.submit(world, player, **options)
+        else:
+            operation = assassination.request(world, player, event, **options)
+        result = await p10_scene.finish_locked(operation, 'assassination-order')
+    except money.Refused as exc:
+        result = exc.code, {}
+    async with player.lock:
+        await money.deliver(session, player, [], [
+            ('assassination_do_event', dict(event=event, errcode=result[0], data=result[1]))])
+
+
 async def assassination_get_tasks_by_page(session, name, args):
     values = growth.parse(session, name, args, LEVELS,
                           lambda value: value is None or type(value) in (int, bool),
@@ -101,8 +120,11 @@ async def assassination_get_tasks_by_page(session, name, args):
         return
     levels, star, page = values
     queries = levels if isinstance(levels, (list, tuple)) else (levels,)
-    public = any((assassination._level(lv) or 0) > assassination.MAX_PVE_INDEX for lv in queries)
-    orders = await session.app.db.chat(assassination.public_orders) if public else {}
+    public = any(assassination._level(lv) == -1 or
+                 (assassination._level(lv) or 0) > assassination.MAX_PVE_INDEX for lv in queries)
+    world = session.app.world
+    orders = (assassination.board(world, int(time.time())) if hasattr(world, 'bounties')
+              else await session.app.db.chat(assassination.public_orders)) if public else {}
     await _hunt(session, name, assassination.E_GET_TASKS,
                 lambda data, tw, now, bound: assassination.get_tasks(data, tw, levels, star, page,
                                                                      now, orders))
@@ -113,6 +135,13 @@ async def assassination_pickup_task(session, name, args):
     if values is None:
         return
     public = (assassination._level(values[0]) or 0) > assassination.MAX_PVE_INDEX
+    player = session.app.world.players.get(session.entity.guid)
+    if (not public and player and player.actor.properties.has_root('tasks_data')
+            and not hasattr(session.app.world, 'bounties')):
+        return await _hunt(session, name, assassination.E_PICKUP_TASK,
+                           lambda *unused: (assassination.ERR_STATE, {}))
+    if public and hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_PICKUP_TASK, level=values[0], tid=values[1])
     orders = await session.app.db.chat(assassination.public_orders) if public else {}
     await _hunt(session, name, assassination.E_PICKUP_TASK,
                 lambda data, tw, now, bound: assassination.pickup(data, tw, values[0], values[1],
@@ -132,6 +161,9 @@ async def assassination_return_task(session, name, args):
     values = growth.parse(session, name, args, LEVEL, INSTANCE_ID)
     if values is None:
         return
+    if (assassination._level(values[0]) or 0) > assassination.MAX_PVE_INDEX and hasattr(
+            session.app.world, 'bounties'):
+        return await _red(session, assassination.E_RETURN_TASK, level=values[0], tid=values[1])
     await _hunt(session, name, assassination.E_RETURN_TASK,
                 lambda data, tw, now, bound: assassination.give_up(data, tw, *values, now))
 
@@ -141,6 +173,9 @@ async def assassination_publish_task(session, name, args):
     if values is None:
         return
     order = values[0]
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_PUBLISH_TASK, request=order,
+                          target_wire=args[0].get('target_id'))
     if type(order.get('target_id')) is bytes:
         order = dict(order, target_id=order['target_id'].hex())
     # No checkpoint or operation receipt for a disabled purchase, even on retry.
@@ -158,8 +193,10 @@ async def assassination_publish_task(session, name, args):
 async def assassination_get_target_state(session, name, args):
     if growth.parse(session, name, args) is None:
         return
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_GET_TARGET_STATE)
     await _hunt(session, name, assassination.E_GET_TARGET_STATE,
-                lambda data, tw, now, bound: assassination.target_state(data, tw, now))
+                lambda *unused: (assassination.ERR_NO_TASK, {}))
 
 
 async def assassination_release_bee(session, name, args):
@@ -179,8 +216,19 @@ async def assassination_upgrade_bee(session, name, args):
 async def assassination_enter_pvp(session, name, args):
     if growth.parse(session, name, args, PLAYER_ID) is None:
         return
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_ENTER_PVP, target=args[0])
     await _hunt(session, name, assassination.E_ENTER_PVP,
-                lambda data, tw, now, bound: assassination.enter_pvp(data, tw, now))
+                lambda *unused: (assassination.ERR_NO_TASK, {}))
+
+
+async def assassination_target_out_pvp_circle(session, name, args):
+    # The notification is a hint. Re-evaluate the actual positions.
+    world = session.app.world
+    if hasattr(world, 'bounties'):
+        order = assassination.active_order(world, world.players.get(session.entity.guid))
+        if order and order.fighting and not order.valid(world, time.time()):
+            await assassination.expire(world, time.time())
 
 
 # 行商
@@ -708,6 +756,7 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
     (assassination_release_bee, (0,)),
     (assassination_upgrade_bee, (0,)),
     (assassination_enter_pvp, (1,)),
+    (assassination_target_out_pvp_circle, (0,)),
     (xingshang_get_npc_inventory, (2,)),
     (xingshang_buy_goods, (6,)),
     (xingshang_sell_goods, (5,)),
@@ -758,7 +807,6 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
 
 # Real requests whose rules are not in the client.
 for _name, _arity, _reason in (
-        ('assassination_target_out_pvp_circle', 0, 'pvp_instance_unavailable'),
         ('xingshang_commit_huodan', 0, 'huodan_rules_unknown'),
         ('xingshang_drop_huodan', 0, 'huodan_rules_unknown'),
         ('xingshang_get_guild_money', 0, 'guild_money_rules_unknown'),
