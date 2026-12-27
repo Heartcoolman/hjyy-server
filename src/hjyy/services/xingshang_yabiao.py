@@ -234,7 +234,11 @@ def candidates(world, viewer, scene):
     from .visibility import Actor, Stationary
     from hjyy.sync.engine import Properties
     from hjyy.sync.live import LIVE_VERSION, NPC
-    team = world.teams.by_member.get(viewer.actor.entity.wire_id)
+    entity = getattr(viewer.actor, 'entity', None)
+    teams = getattr(world, 'teams', None)
+    if entity is None or teams is None:
+        return {}
+    team = teams.by_member.get(entity.wire_id)
     if not team:
         return {}
     leader = world.teams.active(team.leader)

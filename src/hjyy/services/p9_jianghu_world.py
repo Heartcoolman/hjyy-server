@@ -647,7 +647,9 @@ def patrol_candidates(world, scene):
     for player in world.players.values():
         if player.actor.body.spaceno != scene or player.pending:
             continue
-        state = player.b3_story
+        state = getattr(player, 'b3_story', None)
+        if not state:
+            continue
         wire = state.get('local', {}).get('paused')
         if wire and state.get('epoch') == (player.view.epoch, scene, player.space_id):
             if any(guid in player.view.members and path.actor.entity.wire_id == wire

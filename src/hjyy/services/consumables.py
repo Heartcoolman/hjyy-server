@@ -111,7 +111,7 @@ def _experience(tw, reward, level, roll):
     if type(mode) is not int or mode < 0:
         raise MailError('invalid experience mode')
     amount = _roll_range(reward['exp']) if 'exp' in reward else 0
-    if 'exp_id' in reward:
+    if level is not None and 'exp_id' in reward:
         # The client-side preview at :1183 uses the ID itself. The server
         # branch needs reward_exp[(id, level)]. No such curve in 63.1.1.79
         # MTableReader/HD manifest or module index. Never pay just the gold.

@@ -99,7 +99,8 @@ class Harness:
         self.session = SimpleNamespace(app=self.app, entity=SimpleNamespace(guid=ENTITY),
                                        state='IN_GAME', reply=self.reply)
         self.player = SimpleNamespace(session=self.session, lock=asyncio.Lock(), pending=False,
-                                      actor=SimpleNamespace(guid=ENTITY, properties=properties))
+                                      actor=SimpleNamespace(guid=ENTITY, properties=properties,
+                                                            entity=SimpleNamespace(wire_id=self.codec.wire(ENTITY))))
         self.players = {ENTITY: self.player}
 
     def relog(self):

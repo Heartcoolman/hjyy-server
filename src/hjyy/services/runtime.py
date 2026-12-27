@@ -25,7 +25,7 @@ from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
-from . import xingshang_yabiao
+from . import life_skills, xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -844,7 +844,8 @@ class World:
                 members = {key: p.actor for key, p in self.players.items()
                            if not p.pending and p.actor.body.spaceno == scene_id
                            and p.space_id == viewer.space_id and self.app.config.share_avatars}
-                return p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
+                members = p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
+                return members | guild.steward_candidates(self, viewer)
             if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
                 return {}
         if (self.dungeons is not None and self.app.config.catalog_items
@@ -867,6 +868,8 @@ class World:
             result.update(p10_scene.candidates(self, scene_id))
             result.update(b3_scene_interact.candidates(self, viewer, scene_id))
             result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
+            result.update(life_skills.candidates(self, viewer, scene_id))
+            result.update(xingshang_yabiao.scene_candidates(self, viewer, scene_id))
             if point := wars.visible_treasure(self, viewer):
                 result[point.guid] = point
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)

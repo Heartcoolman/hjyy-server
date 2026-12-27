@@ -34,6 +34,8 @@ def meridians(tw):
                  if row['jingmai_plan_id'] == plan and not tw.get('jingmai_point', n).get('xuewei_hide')]
         for n in sorted(graph):
             row = tw.get('jingmai_point', n)
+            if row.get('xuewei_unlock_condition_id'):
+                continue
             edge = tw.rows['jingmai_line_exp'].get(n)
             if edge and tw.get('jingmai_graph', n)['branch_level'] == 1:
                 count = math.ceil(edge['exp_max'] / unit)

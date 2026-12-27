@@ -157,6 +157,10 @@ def formula(state, tw, platform, number, entity, now, *, rng=None):
     """com_formula and com_composing_table, not a caller-supplied output."""
     place = _platform(tw, platform, entity)
     recipe = _row(tw, 'com_formula', number)
+    if (recipe.get('type') in (2, 3, 4) and place.get('plat_type') == recipe.get('type')
+            and platform in tw.rows.get('life_skills_create_to_use', {})
+            and any(recipe.get(k) for k in ('description_power_consume', 'description_durability_consume'))):
+        return life_skills.craft_formula(state, tw, platform, number, entity, now, rng=rng)
     skills = state.get('interactcom_skill', {})
     known = tw.get('com_formula_auto_learn', 1)['formula_id_lst']
     require(number in known or number in skills.get('compose_formula_id_lst', ()), shop.FORBIDDEN)

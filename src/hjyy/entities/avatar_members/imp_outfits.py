@@ -2,7 +2,7 @@
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, miwen, title
+from hjyy.services import consumables, dyeing, life_skills, miwen, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import ITEM_SUBTYPES, OutfitError
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
@@ -108,6 +108,26 @@ async def apply_outfit(session, name, args):
             if await consumables.use_box_locked(world, player, key, 1):
                 return
             row = world.tw.get('stuff_items', number)
+            if row.get('recipe_id'):
+                draft = player.actor.properties.snapshot(View.STORE)
+                code = life_skills.learn_formula(draft, world.tw, key)
+                if code != life_skills.OK:
+                    await session.reply('rpc_stuff_operation_back', USE, code, {'No': number})
+                    return
+
+                def save_formula(target):
+                    target['interactcom_skill'] = draft['interactcom_skill']
+                    if key in draft[NORMAL_BAG]:
+                        target[NORMAL_BAG][key]['wrap_count'] = draft[NORMAL_BAG][key]['wrap_count']
+                    else:
+                        del target[NORMAL_BAG][key]
+                    return b'formula'
+
+                receipt = await world.change_locked(player, uuid4().hex, save_formula)
+                await world.flush_owner(player)
+                await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
+                await session.app.db.delivered(receipt)
+                return
             if row.get('type') != 2 or row.get('subtype') not in ITEM_SUBTYPES:
                 session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
                 session.log('protocol', event='unsupported_item', rpc_name=name, No=number)

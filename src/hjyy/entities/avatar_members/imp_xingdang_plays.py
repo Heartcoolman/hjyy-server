@@ -385,15 +385,16 @@ async def rpc_rob_antique_obtain_collection_reward(session, name, args):
 # 神厨
 
 async def rpc_elite_chef_cook(session, name, args):
-    if growth.parse(session, name, args, ANY) is None:
+    values = growth.parse(session, name, args, ANY)
+    if values is None:
         return
 
     def replies(code, payload, state):
         # 5: new_identity_consts.E_ELITE_CHEF_FREE_COOK
         return [('rpc_elite_chef_cook_back', {'errcode': code, 'data': payload, 'event': 5})]
 
-    await _send(session, name, _identity('new_identity'),
-                lambda data, tw, now, bound: specials.cook(data), replies)
+    await _send(session, name, _identity('new_identity') + CHEF_SHOP_NEED + _roots('normal_stuffs_data'),
+                lambda data, tw, now, bound: specials.cook(data, tw, values[0], now=now), replies)
 
 
 async def _chef_shop(session, name, event, operate):
@@ -415,8 +416,12 @@ async def rpc_elite_chef_shop_buy(session, name, args):
     values = growth.parse(session, name, args, PLAYER_ID, INSTANCE_ID, NUMBER, NUMBER)
     if values is None:
         return
-    await _chef_shop(session, name, specials.E_SHOP_BUY,
-                     lambda data, tw, now, bound: specials.shop_buy(data, values[1]))
+    if session.state != 'IN_GAME' or session.entity is None:
+        return
+    code, payload = await specials.shop_purchase(session, *values)
+    async with movement_delivery(session):
+        await session.reply('rpc_elite_chef_shop_do_event',
+                            {'event': specials.E_SHOP_BUY, 'e_c': code, 'data': payload})
 
 
 async def rpc_elite_chef_shop_sell(session, name, args):
@@ -424,7 +429,7 @@ async def rpc_elite_chef_shop_sell(session, name, args):
     if values is None:
         return
     await _chef_shop(session, name, specials.E_SHOP_SELL,
-                     lambda data, tw, now, bound: specials.shop_sell(data, tw, now, *values))
+                     lambda data, tw, now, bound: specials.shop_sell(data, tw, now, *values, market=True))
 
 
 async def rpc_elite_chef_shop_unsell(session, name, args):

@@ -377,3 +377,34 @@ class Roles(Loopback):
         self.assertEqual(self.base(seller)['silver'], 126)
         self.assertFalse(self.snapshot(seller)[special.SHOP])
         self.assertEqual(self.item_count(buyer, dish), 1)
+
+    async def test_wired_live_rpc_hooks_over_tcp(self):
+        # Verify post-merge RPC wiring: chef cook/sell/buy, formula scroll use, workshop craft & scene candidates.
+        chef, seller = await self.new_peer(0)
+        customer, buyer = await self.new_peer(1)
+        await self.rpc(chef, 'new_identity_confirm_identity', 1, 0, back='new_identity_do_event')
+        dish = 3158242
+        price = self.tw.get('chef_commerce_shop_goods', dish)['price']
+        await self.edit(seller, lambda d: (
+            d['base'].update(gold=2000),
+            item_routing.grant_stacks(d, self.tw, [(3158910, 1), (911001, 1), (343052, 1),
+                                                   (904002, 2), (341004, 2), (910001, 1)], bind=0),
+        ))
+        await self.edit(buyer, lambda d: d['base'].update(silver=price))
+        cooked, = await self.rpc(chef, 'rpc_elite_chef_cook', process(), back='rpc_elite_chef_cook_back')
+        self.assertEqual((cooked['errcode'], cooked['data']['stuff_no']), (0, dish))
+        listed, = await self.rpc(chef, 'rpc_elite_chef_shop_sell', cooked['data']['stuff_id'], price, [],
+                                 back='rpc_elite_chef_shop_do_event')
+        self.assertEqual(listed['e_c'], 0)
+        bought, = await self.rpc(customer, 'rpc_elite_chef_shop_buy', seller.session.entity.wire_id,
+                                 listed['data']['sid'], price, dish, back='rpc_elite_chef_shop_do_event')
+        self.assertEqual((bought['e_c'], self.item_count(buyer, dish)), (0, 1))
+        scroll = next(k for k, v in item_entries(self.snapshot(seller)['normal_stuffs_data']) if v['No'] == 343052)
+        self.assertEqual((await self.rpc(chef, 'rpc_use_stuff', scroll, back='rpc_stuff_operation_back'))[:2], [1, 0])
+        await self.rpc(chef, 'interact_com_learn_skill', 1, 2, 1, back='interact_com_learn_skill_back')
+        reply = await self.rpc(chef, 'rpc_formula_synthetic', 3, 2032, '-1', back='rpc_stuff_operation_back')
+        self.assertEqual(reply[:2], [13, 0])
+        self.assertEqual(self.item_count(seller, 315001), 1)
+        await self.arrive(chef, seller, 5)
+        world_nos = {a.template for a in self.world.candidates(5, viewer=seller).values()}
+        self.assertIn(9043, world_nos)

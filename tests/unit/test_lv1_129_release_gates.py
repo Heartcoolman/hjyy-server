@@ -48,7 +48,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertEqual((len(lock), len(actual)), (115, 2500))
+        self.assertEqual((len(lock), len(actual)), (120, 2572))
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():
@@ -80,8 +80,8 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1579, 660, 48))
-        self.assertEqual(len(registry.by_index), 2239)
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1587, 658, 48))
+        self.assertEqual(len(registry.by_index), 2245)
         self.assertEqual(ACCOUNT_ONLY, {'fetch_used_names', 'get_chat_face_info', 'get_chat_nickname',
                                         'set_chat_nickname', 'account_reset_face_info'})
         self.assertEqual(ACCOUNT_CATALOG, ACCOUNT_ONLY | {'face_info_share', 'face_info_fetch_data'})
@@ -111,14 +111,17 @@ class Gates(unittest.TestCase):
                     for n in rows}
         b_calls = {n for m, routes in live.modules.items() if m.startswith(tuple(f'imp_{w}_' for w in waves))
                    for n in routes}
-        self.assertEqual((len(a_tables), len(b_tables), len(a_calls), len(b_calls)), (56, 558, 107, 516))
+        self.assertEqual((len(a_tables), len(b_tables), len(a_calls), len(b_calls)), (56, 558, 107, 517))
         self.assertTrue(a_tables.isdisjoint(b_tables))
         self.assertTrue(a_calls.isdisjoint(b_calls))
         self.assertTrue((a_calls | b_calls).isdisjoint(frozen.DECLARATIONS))
+        self.assertIn('rpc_exchange_equip_jinwu', b_calls)
         self.assertEqual(digest(a_tables), '62e6252cdeb5b8825336df55c4ddd48c1e59f825212f4ebd02975e786304bea0')
         self.assertEqual(digest(a_calls), '28bb2b4aa376855272db2921c37d13709c781e7e7ac801164e1779dd8ac05640')
         self.assertEqual(digest(a_tables | b_tables), '41292dfc08b8fe485b25d67e8132bfe640698311a3b2f60fc536f8be8e6db1a8')
-        self.assertEqual(digest(a_calls | b_calls), 'b88a79dbfc826fa9b026cd931ab945f9b337e91af4873b61018b14355322ce59')
+        self.assertEqual(digest((a_calls | b_calls) - {'rpc_exchange_equip_jinwu'}),
+                         'b88a79dbfc826fa9b026cd931ab945f9b337e91af4873b61018b14355322ce59')
+        self.assertEqual(digest(a_calls | b_calls), 'f51564a0f1b1148afe3cc7d419b5f04b50f151ae20a2212171578ee7c25a510d')
 
     def test_wave_b2_reviewed_scope_and_all_wire_forms(self):
         # Compare against the independent 302-call archive scan, including keyword order.
@@ -162,10 +165,13 @@ class Gates(unittest.TestCase):
         catalog = RpcCatalog.load(tw_export.EXPORT)
         names = load_rpc_names(ROOT / 'data/rpc_names.json')
         live = Registry(names, catalog=catalog).current
-        owners = {'imp_b1_skills_wuxue': 24, 'imp_b1_equip_combat': 46, 'imp_b1_bag_daily': 56}
+        owners = {'imp_b1_skills_wuxue': 24, 'imp_b1_equip_combat': 47, 'imp_b1_bag_daily': 56}
         self.assertEqual({k: len(v) for k, v in live.modules.items() if k.startswith('imp_b1_')}, owners)
         routes = {k: method for owner in owners for k, method in live.modules[owner].items()}
-        self.assertEqual(digest(routes), '07ffb7abe8badeb38e81c6a032502e4127029beb58d3f39c15803b1d56f23c18')
+        self.assertIn('rpc_exchange_equip_jinwu', routes)
+        self.assertEqual(digest(routes.keys() - {'rpc_exchange_equip_jinwu'}),
+                         '07ffb7abe8badeb38e81c6a032502e4127029beb58d3f39c15803b1d56f23c18')
+        self.assertEqual(digest(routes), '3dbdfba499e98922f31f7a6ebc2b5425cc96bd14077618f8bb825b1999dedf82')
         for name, method in routes.items():
             row = catalog.get(name)
             self.assertEqual(names[row.index], name)

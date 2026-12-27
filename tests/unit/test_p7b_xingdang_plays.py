@@ -283,7 +283,7 @@ class Chef(Play):
         return data['e_c'], data['data']
 
     async def test_list_and_withdraw_a_dish(self):
-        state = character(identity=1, silver=1000)
+        state = character(identity=1, gold=1000, silver=1000)
         item_id = put(state, 3158001, bag=DISHES)
         game = self.harness(state)
         price = TW.rows['chef_commerce_shop_goods'][3158001]['price_lower_limit']
@@ -292,19 +292,17 @@ class Chef(Play):
         self.assertEqual(code, specials.ERR_NOT_PARAM)
         code, data = await self.shop(game, specials.E_SHOP_SELL, 'rpc_elite_chef_shop_sell',
                                      item_id, price, [])
-        self.assertEqual(code, 136195)
-        self.assertIn(item_id, game.state()[DISHES])
+        self.assertEqual(code, specials.OK)
+        sid = data['sid'].decode()
+        self.assertNotIn(item_id, game.state()[DISHES])
         self.assertEqual(game.state()['base']['silver'], 1000)
-        # A pre-existing sale can still be withdrawn after the adapter is disabled.
-        sid = item_id
-        def old_listing(data):
-            data[DISHES].pop(item_id)
-            data[specials.SHOP][sid] = dict(sid=sid, price=price, No=3158001, wrap_count=1)
-        await game.server_event('previous_sale', old_listing)
         game.relog()
         code, _ = await self.shop(game, specials.E_SHOP_BUY, 'rpc_elite_chef_shop_buy',
-                                  'someone', sid, 1, price)
+                                  game.player.actor.entity.wire_id, sid, price, 3158001)
         self.assertEqual(code, specials.ERR_NOT_BUY_SELF)
+        code, _ = await self.shop(game, specials.E_SHOP_BUY, 'rpc_elite_chef_shop_buy',
+                                  'someone', sid, price, 3158001)
+        self.assertEqual(code, specials.ERR_NOT_ITEM)
         code, _ = await self.shop(game, specials.E_SHOP_UNSELL, 'rpc_elite_chef_shop_unsell', sid)
         self.assertEqual((code, count(game.state(), 3158001, DISHES)), (specials.OK, 1))
         code, _ = await self.shop(game, specials.E_SHOP_UNSELL, 'rpc_elite_chef_shop_unsell', sid)
@@ -313,14 +311,13 @@ class Chef(Play):
                                      'rpc_elite_chef_shop_get_recommend')
         self.assertEqual((code, data), (specials.OK, {}))
 
-    async def test_cooking_has_no_client_recipe(self):
+    async def test_cooking_requires_chef_and_valid_process(self):
         other = self.harness(character(identity=2))
         data = await self.body(other, 'rpc_elite_chef_cook_back', 'rpc_elite_chef_cook', [])
         self.assertEqual(data['errcode'], specials.ERR_NOT_ELITE_CHEF)
         chef = self.harness(character(identity=1))
-        self.assertEqual(await chef.call('rpc_elite_chef_cook', []), [])
-        self.assertEqual(chef.gaps[-1],
-                         ('rpc_elite_chef_cook', 'dish_recipe_resolution_unknown'))
+        data = await self.body(chef, 'rpc_elite_chef_cook_back', 'rpc_elite_chef_cook', [])
+        self.assertEqual(data['errcode'], specials.ERR_NOT_PARAM)
 
 
 class Stocks(Play):
