@@ -55,10 +55,10 @@ def restore(data):
     return data
 
 
-# A separate non-persistent scene entity. Only its arbiter receives this local
-# projection. The entity's position is taken from the simulation, not the RPC.
+# A separate non-persistent scene entity. The position comes from the simulation.
+# property_define/magic_field/__init__:47–48 publishes seq_id only.
 MAGIC = Rule(dict, PUBLIC, children={
-    **{key: Rule(int, PUBLIC) for key in ('No', 'level', 'zongpai_no', 'skill_id', 'owner_tag')},
+    **{key: Rule(int, PUBLIC) for key in ('No', 'level', 'zongpai_no', 'skill_id', 'seq_id', 'owner_tag')},
     **{key: Rule(bytes, PUBLIC) for key in ('owner_id', 'creator_id', 'target_id')},
     'lifetime': Rule(float, PUBLIC), 'create_time': Rule(float, PUBLIC),
     'owner_data': Rule(dict, PUBLIC, children={
