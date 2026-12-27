@@ -12,16 +12,18 @@
 
 运行 `python3 -B scripts/serve_lab.py --travel` 可在独立测试库里验证坐标定位、范围检查、移动速度和跨图。当前覆盖玄沙舵与地图 2104 的两个测试区域。此模式使用双人模拟器副本，首次启动会读取双人实验库。使用 `@status` 查角色编号，在本地终端输入 `@as 3 @map 2104` 前往或 `@as 3 @map home` 返回。请将 3 换成实际编号。
 
-## 一条命令跑完整的服务端测试
+## 本机服务端回归测试
 
-在本机已验证的 Python 3.14.3 环境中运行。依赖为 protobuf 7.34.1 和 cryptography 48.0.0，已生成的四份消息模块随工程保存。测试不会下载依赖、要求手机连接或访问真实账号。
+在本机已验证的 Python 3.14.3 环境中运行。依赖为 protobuf 7.34.1 和 cryptography 48.0.0，已生成的四份消息模块随工程保存。下例跳过依赖原始归档或 R6 存档的检查，仅读取已导出的台服数据。
 
 ~~~sh
 cd ./hjyy-server
-python3 -B scripts/run_e2e.py --all
+HJYY_TEST_NO_ARCHIVE=1 HJYY_R6_TEST_SAMPLE=/dev/null python3 -B scripts/run_e2e.py --all -j 6
 ~~~
 
-去掉 `--all` 只跑端到端测试和模拟器自检。脚本使用临时目录、临时本机端口、内存测试密钥和独立 SQLite 数据库。它在当前 Python 进程里限制网络连接、监听和域名解析，正常结束会清理临时数据。
+去掉 `--all` 只跑端到端测试和模拟器自检。默认排除四个长实战模块，使用 `--all --slow` 可纳入这些模块。直接指定文件、模块或用例也会运行选中的长实战。并发时默认按模块分组，模块数少于进程数时按用例分组。可用 `--granularity module` 或 `--granularity case` 固定分组方式。
+
+脚本使用临时目录、本机回环端口、内存测试密钥和独立 SQLite 数据库。只有获准读取原始归档时才去掉 `HJYY_TEST_NO_ARCHIVE=1`。如需核对已停服的 R6 独立样本，将 `HJYY_R6_TEST_SAMPLE` 指向获准使用的副本。省略该变量会查找原有本机存档。
 
 ## 离线查看属性变化
 
