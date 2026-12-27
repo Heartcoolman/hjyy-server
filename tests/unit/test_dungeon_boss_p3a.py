@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from hjyy.entities.base import Entity
+from hjyy.protocol.entity_id import IdCodec, new_id
 from hjyy.services import battle_hits, boss_ai, dungeon, dungeon_cues, equipment, growth
 from hjyy.services.battle_hits import monster_strike
 from hjyy.services.battle_math import Hit
@@ -43,7 +44,7 @@ class _Props:
 class _World:
     def __init__(self):
         self.tw, self.players = TW, {}
-        self.app = SimpleNamespace(db=SimpleNamespace(delivered=self._none))
+        self.app = SimpleNamespace(db=SimpleNamespace(delivered=self._none), codec=IdCodec())
         self.dungeons = DungeonManager(self)
 
     async def _none(self, *args):
@@ -80,7 +81,7 @@ def _player(world, guid, spaceno, position):
         sent.append(payload)
 
     session = SimpleNamespace(
-        app=SimpleNamespace(world=world), entity=entity, state='IN_GAME', reply=reply,
+        app=SimpleNamespace(world=world, codec=world.app.codec), entity=entity, state='IN_GAME', reply=reply,
         conn=SimpleNamespace(send=send, abort=lambda: None),
         log=lambda *a, **k: logs.append(k))
     actor = SimpleNamespace(
@@ -113,7 +114,7 @@ class _Arena:
         self.mob.stream.events = deque(maxlen=10_000)
         now = time.time()
         self.inst = DungeonInstance(
-            space_id=b'arena', spaceno=spaceno, team_id=None, owner_key='test',
+            space_id=new_id(), spaceno=spaceno, team_id=None, owner_key='test',
             created_at=now, expires_at=now + 7200, entrance=self.body.position,
             orientation=0.0, boss_numbers=(boss_no,), boss_rewards_ind=(),
             boss_rewards_team=(), one_time_bonus=0, hard_level=0, reward_limit=1,
@@ -133,6 +134,7 @@ class _Arena:
 
     def join(self, guid, offset):
         player = _player(self.world, guid, self.spaceno, self.at(*offset))
+        player.space_id = self.inst.space_id
         pid = player.session.entity.wire_id
         self.inst.members[pid] = (self.spaceno, player.actor.body.position, 0.0)
         self.inst.member_guids[pid] = guid
@@ -515,6 +517,9 @@ class BossFight(unittest.IsolatedAsyncioTestCase):
         await arena.cast(307203)
         self.assertNotIn(30520, player.combat.effects)
         await arena.cue()
+        self.assertNotIn(30520, player.combat.effects)
+        self.assertEqual(arena.body.boss_state.active_fields[0].row['no'], 10465)
+        await arena.run(.6)
         self.assertIn(30520, player.combat.effects)
         self.assertEqual(arena.lost(player), 0)
         await arena.run(2)
@@ -525,6 +530,56 @@ class BossFight(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(arena.lost(player), 0)
         self.assertEqual(arena.body.boss_state.active_fields[0].center,
                          player.actor.body.position)
+
+    async def test_each_target_gets_one_launcher_and_the_ground_does_not_follow(self):
+        arena = _Arena(22121, (0, 12), (25, 0), scene=2126)
+        player, other = arena.players
+        await arena.cast(190004)
+        await arena.cue()
+        fields = arena.body.boss_state.active_fields
+        self.assertEqual([r.row['no'] for r in fields], [10171, 10171])
+        self.assertEqual({r.target for r in fields}, {p.session.entity.wire_id for p in arena.players})
+        self.assertEqual(arena.packets(), [])
+        await arena.tick(.1)
+        self.assertEqual(arena.lost(player), 0)
+        player.actor.body.position = arena.at(1, 12)
+        await arena.tick(.3)
+        self.assertGreater(arena.lost(player), 0)
+        self.assertEqual(arena.lost(other), 0)
+        patch, = [r for r in fields if r.row['no'] == 10172]
+        self.assertEqual(patch.center, player.actor.body.position)
+        before = arena.lost(player)
+        player.actor.body.position = arena.at(6, 12)
+        await arena.tick(1.)
+        self.assertGreater(arena.lost(other), 0)
+        self.assertEqual(arena.lost(player), before)
+        self.assertEqual(patch.center, arena.at(1, 12))
+        player.actor.body.position = patch.center
+        await arena.tick(.51)
+        self.assertGreater(arena.lost(player), before)
+        self.assertIn(30066, player.combat.effects)
+
+    async def test_launcher_loses_target_on_exit_and_does_not_hit_someone_else(self):
+        arena = _Arena(22123, (0, 10), (0, 11), scene=2126)
+        await arena.cast(190204)
+        await arena.cue()
+        departing, remaining = arena.players
+        departing.space_id = new_id()
+        await arena.tick(.5)
+        zone, = arena.body.boss_state.active_fields
+        self.assertEqual((zone.row['no'], zone.target), (10185, remaining.session.entity.wire_id))
+        await arena.tick(1.1)
+        self.assertEqual(arena.lost(departing), 0)
+        self.assertGreater(arena.lost(remaining), 0)
+
+    def test_field_ratio_must_match_both_immutable_rows(self):
+        skill = TW.get('skill', '190504_1')
+        field = TW.get('magic_fields', '10192_1')
+        point = dict(skill_id=skill['id'], field=field, sid=field['id'], damage_pct=3.24)
+        self.assertTrue(dungeon.verified_boss_hit(TW, skill, point))
+        self.assertFalse(dungeon.verified_boss_hit(TW, skill, dict(point, damage_pct=4)))
+        self.assertFalse(dungeon.verified_boss_hit(TW, skill, dict(point, field=dict(field))))
+        self.assertFalse(dungeon.verified_boss_hit(TW, dict(skill), point))
 
     async def test_zero_damage_cues_only_apply_buffs(self):
         arena = _Arena(18027, (0, 100))

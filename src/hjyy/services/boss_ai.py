@@ -104,9 +104,10 @@ class BossField:
     center: tuple | None     # None: taken from the target when the field starts
     yaw: float
     target: bytes = b''
-    follow: str = ''         # '', 'caster' or 'target'
+    follow: str = ''         # '', 'caster', 'target', or 'launcher'
     index: int = 0
     seq_id: int = 0
+    distance: float = 0.0
 
 
 @dataclass(slots=True)
@@ -119,6 +120,7 @@ class BossState:
     queued: list = field(default_factory=list)
     active_fields: list = field(default_factory=list)
     field_sequence: int = 0
+    mechanics: dict = field(default_factory=dict)
     pending_hits: list = field(default_factory=list)
     animation: BossAnimation | None = None
     variants: dict = field(default_factory=dict)
@@ -131,6 +133,7 @@ class BossState:
         self.skill_cds.clear()
         self.queued.clear()
         self.active_fields.clear()
+        self.mechanics.clear()
         self.pending_hits.clear()
         self.animation = None
         self.variants.clear()
@@ -237,6 +240,10 @@ def choose_skill(tw, mob, now):
 def _offset_center(row, base, yaw):
     x, y, z = base
     right, up, forward = row.get('magic_offset') or (0.0, 0.0, 0.0)
+    # MagicField:870–881,939–968. Ground anchors are projected on world
+    # axes unless the caller explicitly requests a yaw-relative offset.
+    if row.get('center') in (5, 6) and row.get('client_offset_yaw') != 1:
+        yaw = 0.0
     c, s = math.cos(yaw), math.sin(yaw)
     return (x + right * c + forward * s, y + up, z + forward * c - right * s)
 
@@ -273,16 +280,25 @@ def _area(row):
 
 def _add_field(tw, state, skill_id, row, start, mob, target=b'', center=None):
     timers, lifetime = _timers(row)
+    launcher = (row.get('magic_type') == 9 and row.get('movement') == 6
+                and row.get('field_speed_param') and target)
     # An area-less row can only strike the target its creator attached it to.
-    if not timers or (_area(row) is None and not target):
+    if not launcher and (not timers or (_area(row) is None and not target)):
         return
     body, follow = mob.body, ''
-    if target:
-        if row.get('movement') == 2:
+    if launcher:
+        # This is a moving carrier. Its child and direct hit are forbidden
+        # until arrival, even if a generic tick is listed at t=0.
+        timers = ()
+        lifetime = min(row['lifetime'], row.get('field_duration') or row['lifetime'])
+        follow = 'launcher'
+        center = _offset_center(row, body.position, body.yaw)
+    elif target:
+        if row.get('movement') in (2, 14):
             follow = 'target'
     else:
         center = center or _offset_center(row, body.position, body.yaw)
-        if row.get('movement') == 4:
+        if row.get('movement') in (3, 4):
             follow = 'caster'
     state.field_sequence += 1
     state.active_fields.append(BossField(
@@ -298,6 +314,16 @@ def _add_field(tw, state, skill_id, row, start, mob, target=b'', center=None):
                        start + lifetime, mob, center=end)
 
 
+def _belongs(tw, skill_id, row):
+    """Require a declared child of this spell, including non-damaging carriers."""
+    if row.get('use_skill_num') == skill_id:
+        return True
+    child = row.get('field_magic')
+    return (row.get('magic_type') == 9 and row.get('movement') == 6
+            and not row.get('use_skill_num') and child
+            and tw.rows['magic_fields'].get(f'{child}_1', {}).get('use_skill_num') == skill_id)
+
+
 def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
     from .dungeon import boss_fields
     skill_id, offset = skill['id'], 0.0
@@ -311,16 +337,17 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
     # Do not trigger every variant on each of several individual cues.
     if trigger in numbers or entry.get('use_skill_num') == skill_id:
         numbers = (trigger,)
-    elif entry.get('cf_create_type') == 1 and entry.get('cf_create_pos_mode') == 3:
-        # common/consts/magic_field.py:37,51. SELECT_TARGET, MOVE_TARGET:
-        # one per distinct visible participant, up to the authored count.
+    elif entry.get('cf_create_type') == 1:
+        # The client has cs_type logic but no cf_create_pos_param resolver.
+        # Server selection policy: distinct present targets, threat first,
+        # up to the table limit. Preserve the ordered children and delays.
         children = entry.get('cf_create_no', ())
-        if children and all(no in numbers for no in children):
-            nearby = sorted(victims, key=lambda p: p is not aggro)
-            for child, delay, player in zip(children, entry['cf_create_time'], nearby):
-                if math.dist(body.position, player.actor.body.position) <= entry['radius']:
-                    _add_field(tw, state, skill_id, tw.get('magic_fields', f'{child}_1'),
-                               now + delay, mob, player.session.entity.wire_id)
+        chain = [tw.rows['magic_fields'].get(f'{n}_1', {}) for n in children]
+        if chain and all(_belongs(tw, skill_id, row) for row in chain):
+            nearby = sorted((p for p in victims if math.dist(body.position, p.actor.body.position)
+                             <= entry['radius']), key=lambda p: p is not aggro)
+            for row, delay, player in zip(chain, entry['cf_create_time'], nearby):
+                _add_field(tw, state, skill_id, row, now + delay, mob, player.session.entity.wire_id)
             return
     for number in numbers:
         row = tw.get('magic_fields', f'{number}_1')
@@ -335,6 +362,8 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
             for child, player in zip(row['cs_no'][:count], near):
                 _add_field(tw, state, skill_id, tw.get('magic_fields', f'{child}_1'),
                            now, mob, player.session.entity.wire_id)
+        elif row.get('movement') == 6 and row.get('magic_type') == 9:
+            _add_field(tw, state, skill_id, row, now, mob, pid)
         elif row.get('movement') == 6:
             # Draft: flight is not simulated; the debuff lands on the aggro target.
             buff_rows = row.get('buffs') or ()
@@ -350,7 +379,7 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
                         _add_field(tw, state, skill_id, ground,
                                    now + (entry['duration'] if at < 0 else at), mob, pid)
         else:
-            attached = pid if row.get('center') in (2, 5, 6) else b''
+            attached = pid if row.get('center') in (2, 5) else b''
             _add_field(tw, state, skill_id, row, now + offset, mob, attached)
         if skill_id in _CHAINED:
             offset += row.get('lifetime') or 0
@@ -380,6 +409,10 @@ def _members(world, inst, mob):
 
 def _victims(world, inst, mob, hit):
     alive = [p for p in _members(world, inst, mob) if not p.combat.dead]
+    # target_checker:84–88. A locked retry stores the previously resolved
+    # victim in hit.target, not the original anchor of the field.
+    if not hit.locked_in and hit.point.get('field', {}).get('magic_target_ptdmg') == 1:
+        alive = [p for p in alive if p.session.entity.wire_id != hit.target]
     if hit.locked_in or hit.area is None:
         return [p for p in alive if p.session.entity.wire_id == hit.target]
     # SkillHelper.do_hit:593–610 restricts a single-target cue to the
@@ -573,6 +606,63 @@ async def boss_strike(world, player, mob, now):
     await finish(world, player)
 
 
+def _flight_distance(row, elapsed):
+    # MagicFieldMovement:324–396 sets launch speed, cap and acceleration.
+    start, limit, accel = row['field_speed_param']
+    t = max(0., elapsed - row.get('field_delay', 0.))
+    if accel <= 0 or limit <= start:
+        return start * t
+    ramp = min(t, (limit - start) / accel)
+    return start * ramp + .5 * accel * ramp ** 2 + limit * (t - ramp)
+
+
+def _advance_launcher(tw, state, mob, zone, target, now):
+    """Track the same visible actor and resolve once at its actual position.
+
+    movement:455–480 samples the target while the local animation plays.
+    The server follows the latest valid pose along straight segments. Curved
+    presentation, skeletal offsets and engine terrain queries stay client-side.
+    """
+    elapsed, row = now - zone.start, zone.row
+    if target is None or target.combat.dead:
+        state.active_fields.remove(zone)
+        return
+    destination = target.actor.body.position
+    travelled = _flight_distance(row, min(elapsed, zone.lifetime))
+    step = travelled - zone.distance
+    remaining = math.dist(zone.center, destination)
+    if step < remaining and math.dist(zone.center[::2], destination[::2]) > .001:
+        if elapsed >= zone.lifetime:
+            state.active_fields.remove(zone)
+            return
+        zone.center = tuple(a + (b - a) * step / remaining for a, b in zip(zone.center, destination))
+        zone.distance = travelled
+        return
+    state.active_fields.remove(zone)
+    # MFTriggerAnim:393–424 first deals to the tracked target. The ground
+    # field and the buff's on-expiry child have independent creation clocks.
+    if row.get('use_skill_num') == zone.skill_id:
+        damage = row.get('use_skill_num_per') or 0.
+        entries = row.get('buffs') or ()
+        if damage or entries:
+            cue = dict(skill_id=zone.skill_id, field=row, sid=row['id'],
+                       damage_pct=damage, buffs=entries)
+            state.pending_hits.append(PendingBossHit(
+                now, zone.skill_id, cue, None, destination, zone.yaw, zone.target))
+        for entry in entries:
+            buff = tw.get('buffs', f"{entry['no']}_{entry.get('level', 1)}")
+            for child, delay in buff.get('add_magic_ids') or ():
+                ground = tw.get('magic_fields', f'{child}_1')
+                if ground.get('use_skill_num') == zone.skill_id:
+                    when = now + (entry['duration'] if delay < 0 else delay)
+                    _add_field(tw, state, zone.skill_id, ground, when, mob, zone.target)
+    if child := row.get('field_magic'):
+        ground = tw.get('magic_fields', f'{child}_1')
+        if ground.get('use_skill_num') == zone.skill_id:
+            _add_field(tw, state, zone.skill_id, ground, now, mob, zone.target,
+                       center=_offset_center(ground, destination, zone.yaw))
+
+
 def _advance_fields(world, inst, mob, now):
     body, state = mob.body, mob.body.boss_state
     members = {p.session.entity.wire_id: p for p in _members(world, inst, mob)}
@@ -581,6 +671,9 @@ def _advance_fields(world, inst, mob, now):
             continue
         row, elapsed = zone.row, now - zone.start
         owner = members.get(zone.target)
+        if zone.follow == 'launcher':
+            _advance_launcher(world.tw, state, mob, zone, owner, now)
+            continue
         if zone.follow == 'caster':
             zone.yaw = body.yaw
             zone.center = _offset_center(row, body.position, body.yaw)
@@ -589,7 +682,7 @@ def _advance_fields(world, inst, mob, now):
                 state.active_fields.remove(zone)
                 continue
             zone.center = _offset_center(row, owner.actor.body.position, zone.yaw)
-        damage = min(1.0, row.get('use_skill_num_per') or 0)
+        damage = row.get('use_skill_num_per') or 0
         while zone.index < len(zone.timers) and elapsed + 1e-9 >= zone.timers[zone.index]:
             yaw = zone.yaw
             if row.get('saodong_speed'):
@@ -601,7 +694,8 @@ def _advance_fields(world, inst, mob, now):
                 cue = dict(skill_id=zone.skill_id, field=row, sid=row['id'],
                            damage_pct=damage, buffs=row.get('buffs') or ())
                 state.pending_hits.append(PendingBossHit(
-                    now, zone.skill_id, cue, _area(row), zone.center, yaw, zone.target))
+                    zone.start + zone.timers[zone.index - 1], zone.skill_id, cue,
+                    _area(row), zone.center, yaw, zone.target))
         # The damage schedule can finish before the client effect. Keep
         # the original actor alive until the field's own expiry.
         if elapsed >= zone.lifetime:

@@ -46,6 +46,7 @@ acquires `player.lock` internally when online) while holding `player.lock`.
 All `flush_owner` calls run inside `async with movement_delivery(session):`.
 """
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
@@ -180,6 +181,18 @@ def verified_boss_hit(tw, skill, point):
     """
     no = skill.get('id')
     hit = point.get('hit_point')
+    if (field := point.get('field')) is not None:
+        # MFHitInfo:402–409 returns the table ratio without a 1.0 cap.
+        # formula_monster:458,459,902 multiplies that by IS_MFSKILL.
+        # Authenticate both immutable rows before accepting a heavy pulse.
+        return (type(no) is int and (no in _BOSS_SKILLS or no in boss_ai.SKILL_MAGIC_FIELDS)
+                and isinstance(field, Mapping) and type(field.get('id')) is str
+                and tw.rows['skill'].get(f'{no}_1') is skill
+                and tw.rows['magic_fields'].get(field.get('id')) is field
+                and field.get('use_skill_num') == no == point.get('skill_id')
+                and field.get('id') == point.get('sid')
+                and not field.get('use_skill_num_per_grow')
+                and field.get('use_skill_num_per') == point.get('damage_pct', 0) > 1)
     if type(no) is not int or no not in _BOSS_SKILLS or type(hit) is not int:
         return False
     sid = f'{no}_1_{hit}'
