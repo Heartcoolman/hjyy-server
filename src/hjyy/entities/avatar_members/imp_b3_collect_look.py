@@ -15,7 +15,7 @@ from hjyy.services import b3_collect_look as svc, level_cap, p9_zongpai, p10_sce
 from hjyy.services import xiuwei_rank as rank
 from hjyy.services.chapter_rules import NPC_RADIUS
 from hjyy.services.tables import TableError
-from hjyy.storage import friends, xiuwei_rank as board
+from hjyy.storage import friends
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -55,6 +55,11 @@ def _reply(name, code, data, args):
         return 'rpc_renwuzhi_start_makeup', data['choices']
     if name == _TAOLI:
         return 'rpc_pull_contribute_taoli_ranklist_back', code, data
+    if name == 'rpc_get_rank_by_key':
+        # rank_detail:308–311 and damijing_main:413–419 add one to the
+        # zero-based index. Missing team IDs and unavailable boards use -1.
+        key = args[0] if type(args[0]) in (bytes, str) and len(args[0]) <= 128 else ''
+        return _RANK[name], data if not code else dict(rank_name=key, rank=-1)
     if name in _RANK:
         return _RANK[name], data if not code else dict(r=0, rank_list=[])
     if code:
@@ -115,7 +120,7 @@ async def _ranking(session, player, name, args):
     if name == 'rpc_get_rank_last_data':
         # SERVER_DRAFT_POLICY: no historical snapshot is inferred from the current scores.
         return dict(rank_name=key, r=0, rank_list=[])
-    rows = await app.db.chat(board.committed, app.config.server_id, key)
+    rows = await app.db.chat(rank.committed, app.config.server_id, key, world.tw)
     cap = level_cap.realm_cap(world.tw, app.config)
     listed = rank.standings(world.tw, rows, key, level_cap=cap)
     if name == 'get_rank_part_list':
@@ -126,9 +131,9 @@ async def _ranking(session, player, name, args):
     target = app.codec.parse(args[1])
     for index, row in enumerate(listed):
         if row['pid'] == target:
-            return dict(rank_name=key, rank_key=args[1], rank_index=index,
+            return dict(rank_name=key, rank_key=args[1], rank=index, rank_index=index,
                         data=rank.entry(row, app.config.server_id, app.codec.wire))
-    return dict(rank_name=key, rank_key=args[1], rank_index=-1, data={})
+    return dict(rank_name=key, rank_key=args[1], rank=-1, rank_index=-1, data={})
 
 
 def _compare(world, player):

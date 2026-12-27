@@ -45,8 +45,9 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
 - Death/space-distance checks only compare actor.body.spaceno; combat state
   (battle/dead) is not modelled because the locked tables carry no hp contract
   for this flow.
-- Effect unlock removes a stuff with No in mentor_chuangong_effect.stuff_num
-  from mentor_stuffs_data and sets unlock_effects[effect_id] = 1.
+- stuff_func:1188–1191 passes the selected ID. stuff_item_no_to_type
+  [204016/204017] = 3 (normal bag), mentor_chuangong_effect.stuff_num
+  maps the template to one effect. Accept the legacy mentor bag too.
 - Companion C2S routes (master_tackle_application, master_recruit_student,
   master_post_recruitment, mentor_abort_delete_relation_request,
   master_tackle_personal_application, master_recruit_personal_student) are
@@ -64,6 +65,8 @@ from hjyy.storage.lunjian import save_opponent
 from hjyy.sync import p8_social
 from hjyy.sync.schema import View
 from hjyy.sync.store import _dump
+from .task_items import NORMAL_BAG, item_entries
+from .trade import text_id
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/mentor_consts.py, TW 63.1.1.79)
@@ -2184,6 +2187,30 @@ async def _op_mentor_stop_chuangong(world, session, args):
 # ---------------------------------------------------------------------------
 # Chuangong effect unlock / equip
 # ---------------------------------------------------------------------------
+def _usable_effect_stack(stack):
+    return (isinstance(stack, dict) and stack.get('wrap_count', 0) > 0
+            and not stack.get('locked') and not stack.get('is_lock'))
+
+
+def _effect_source(player, raw):
+    """Only legacy integers may select by template. Never substitute a lost ID."""
+    key = text_id(raw)
+    number = raw if type(raw) is int else None
+    if not key and number is None:
+        return None, None
+    for bag in (NORMAL_BAG, 'mentor_stuffs_data'):
+        items = player.actor.properties.snapshot_root(bag, View.STORE)
+        if key:
+            stack = items.get(key)
+            if _usable_effect_stack(stack):
+                return stack['No'], (bag, key)
+        else:
+            for iid, stack in item_entries(items):
+                if _usable_effect_stack(stack) and stack.get('No') == number:
+                    return number, (bag, iid)
+    return number, None
+
+
 async def _op_mentor_unlock_chuangong_effect(world, session, args):
     state = _state(world)
     async with state.lock:
@@ -2191,37 +2218,31 @@ async def _op_mentor_unlock_chuangong_effect(world, session, args):
         caller = _player(world, session)
         if caller is None:
             return
-        stuff_id = args[0]
-        if type(stuff_id) is not int or isinstance(stuff_id, bool):
-            await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_NO_STUFF)
-            return
-        row = _effect_row_for_stuff(world, stuff_id)
-        if row is None:
-            await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_NO_STUFF)
-            return
-        effect_no = int(row.get('id', 0))
         async with _held(world, caller) as held:
             if held is None:
                 return
-            root = _root(caller)
-            if effect_no in root.get('unlock_effects', {}):
-                await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_ALREADY_UNLOCK)
-                return
-            bag = _root(caller, 'mentor_stuffs_data')
-            found_key = None
-            for key, item in bag.items():
-                if isinstance(item, dict) and item.get('No') == stuff_id:
-                    found_key = key
-                    break
-            if found_key is None:
+            number, source = _effect_source(caller, args[0])
+            row = _effect_row_for_stuff(world, number)
+            if row is None:
                 await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_NO_STUFF)
                 return
+            effect_no = row['id']
+            if effect_no in _root(caller).get('unlock_effects', {}):
+                await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_ALREADY_UNLOCK)
+                return
+            if not source:
+                await _tip(session, ERR_CANNOT_UNLOCK_CHUANGONG_EFFECT_AS_NO_STUFF)
+                return
+            bag, key = source
 
             def mutate(doc):
                 p8_social.restore(doc)
-                bagdoc = doc['mentor_stuffs_data']
-                if found_key in bagdoc:
-                    del bagdoc[found_key]
+                stack = doc[bag].get(key)
+                if not _usable_effect_stack(stack) or stack.get('No') != number:
+                    raise ValueError('invalid effect item')
+                stack['wrap_count'] -= 1
+                if not stack['wrap_count']:
+                    del doc[bag][key]
                 doc['mentor']['unlock_effects'][effect_no] = 1
                 return b'p8_mentor:unlock_effect'
 

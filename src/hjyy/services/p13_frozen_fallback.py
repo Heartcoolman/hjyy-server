@@ -407,6 +407,10 @@ async def reject(session, name, args):
     session.log('world', event='frozen_feature_rejected', category_name=category,
                 rpc_name=name, reason='level_cap' if name in _FACE or category == CAP_CATEGORY else 'frozen')
     if category == CAP_CATEGORY:
+        # zhenfa_data_handle:937 sends the integer formation number.
+        # imp_formation:34–50 uses E_OP_ACTIVATE for the terminal error.
+        if name == 'rpc_formation_activate' and type(args[0]) is int:
+            await session.reply('rpc_formation_operation_back', 5, 121706, {})
         return await session.reply('rpc_notice_pop', LEVEL, [])
     if name in _PARTY:
         return await session.reply('rpc_xy_party_operation_callback', _PARTY[name], CLOSED, {})

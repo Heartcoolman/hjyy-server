@@ -55,7 +55,7 @@ CALLS = {
     'team_find_team_data': (1, Event.FIND),
     'rpc_fetch_team_detail': (2, Event.DETAIL),
     'team_find_recommend_players': (3, Event.RECOMMEND),
-    'team_invite': (2, Event.INVITE),
+    'team_invite': ((2, 3), Event.INVITE),
     'team_deal_invite': (3, Event.DEAL_INVITE),
     'team_apply': (3, Event.APPLY),
     'team_apply_teams': (3, Event.APPLY),
