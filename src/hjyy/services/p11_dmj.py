@@ -25,6 +25,13 @@ Evidence before implementation
 * trial_level, dmj_single_level, dmj_single_duanwei: direct reward ids. The
   week_reward values of dmj[_single]_week_reward are display email ids, not
   reward ids (npc_emails 1346,2729 vs 1345,2713). Never pay previews twice.
+* TW HD/bin_table index + MTableReader/MHexData and pyc scan: trial_level[1]
+  boss/minion/summon_rate=51001/52001/53001, dmj_single_level[1].gameplay_rate
+  =(53568,). The solo tier and school also name modes. No indexed coefficient
+  rows or client consumer resolves them to formula_monster MO_X4_* inputs.
+* monster/skills.py:64..70 prefers monsters.skill_list to prototype.posi_skill.
+  81073,81079,70375..70377 have ai_SM and direct hits in those lists. Keep
+  monsters._attack's validated selection. The server FSM scripts are absent.
 """
 import asyncio
 from dataclasses import dataclass, field
@@ -53,6 +60,9 @@ SERVER_DRAFT_POLICY = {
     'admission': 'Hold a charged entry until the party is transferred. Failed transitions return '
                  'members still in the previous private room to their original map. Close guild '
                  'trials and expire outstanding weekly votes at the Monday reset.',
+    'restart': 'While a solo chain is unsettled keep its original entry charge in SQLite. '
+               'If the room is lost, return that entry once in its original week. Retain '
+               'committed best scores. Do not infer a reward choice or mail an extra prize.',
     'round': 'One entry per initial admission. A chain uses at most one reward count on exit. '
              'One draw per compatible affix pool. Standard monster combat, not full boss scripts.',
     'minions': 'A zero navipoint (schools 2 and 5) resolves to minion_born_center in the same '
@@ -299,8 +309,20 @@ def _release_holds(db, keys):
     db.executemany('DELETE FROM p11_pve_shared WHERE kind=?', ((key,) for key in keys))
 
 
-async def _refund_locked(world, player):
-    """Undo only initial entries that never finished transferring the party.
+def _admit_solo(db, cid, room):
+    # The original room id makes the eventual refund operation unique, even
+    # after another interruption at exactly the same week/count.
+    if db.execute('UPDATE p11_pve_shared SET kind=? WHERE kind=?',
+                  (f'solo:{cid.hex()}:{room.hex()}', _hold_key(cid, room))).rowcount != 1:
+        raise sqlite3.IntegrityError('missing solo entry')
+
+
+def _close_solo(db, cid, saved):
+    db.execute('DELETE FROM p11_pve_shared WHERE kind GLOB ?', (f'solo:{cid.hex()}:*',))
+
+
+async def _refund_locked(world, player, *, lost_solo=False):
+    """Undo failed transfers and, only at login without a live run, lost solo chains.
 
     A hold and its counter are one SQLite transaction. The manager serializes
     login, admission and settlement. Closing the party's holds together is the
@@ -309,7 +331,8 @@ async def _refund_locked(world, player):
     """
     cid = player.session.char.id
     holds = await world.app.db.chat(lambda db: db.execute(
-        'SELECT kind,payload FROM p11_pve_shared WHERE kind GLOB ?', (f'entry:{cid.hex()}:*',)).fetchall())
+        'SELECT kind,payload FROM p11_pve_shared WHERE kind GLOB ? OR kind GLOB ?',
+        (f'entry:{cid.hex()}:*', f'solo:{cid.hex()}:*' if lost_solo else '')).fetchall())
     for key, raw in holds:
         mode, stamp, scene_or_count = json.loads(raw)
 
@@ -323,6 +346,8 @@ async def _refund_locked(world, player):
                 root = data[mode]
                 if root['_week_start'] == stamp and root['join_week_cnt'] == scene_or_count > 0:
                     root['join_week_cnt'] -= 1
+                    if mode == SOLO:
+                        root['pre_level'] = 0
 
         def drop(db, entity, saved):
             _release_holds(db, (key,))
@@ -775,6 +800,16 @@ class Instances:
         run = self.by_pid.get(_pid(player))
         if run:
             run.effects.pop(_pid(player), None)
+            if run.mode == SOLO:
+                # A new connection has a different actor guid. Letting the
+                # ordinary leash expire the old guid would heal a stationary
+                # boss to full and strip its affixes on the first rejoin tick.
+                for mob in run.monsters.values():
+                    body = mob.body
+                    body.hate.pop(player.actor.guid, None)
+                    if body.target == _pid(player):
+                        body.target, body.target_name = b'', ''
+                        body.publish(mob)
             if run.jinling:
                 run.jinling.shown.pop(_pid(player), None)
 
@@ -837,7 +872,7 @@ class Instances:
             async with player.lock:
                 if not live(self.world, player):
                     return
-                await _refund_locked(self.world, player)
+                await _refund_locked(self.world, player, lost_solo=_pid(player) not in self.by_pid)
             await reconcile_jinling(self, player)
             vote = self.pending.get(_pid(player))
             if vote and not any(member is player for member in vote.members):
@@ -1151,7 +1186,9 @@ class Instances:
             if mode in WEEKLY_ROOMS:
                 if week_start(world.tw, self.clock()) > run.started:
                     raise MoveError('expired_week')
-                if not previous:
+                if mode == SOLO and not previous:
+                    await world.app.db.chat(store.atomic, _admit_solo, leader.session.char.id, run.space_id)
+                elif not previous:
                     keys = [_hold_key(p.session.char.id, run.space_id) for p in members]
                     await world.app.db.chat(store.atomic, _release_holds, keys)
             run.opening = False
@@ -1257,7 +1294,8 @@ class Instances:
                     take = owner(player, run.mode)['is_resume_reward']
                 await commit(self.world, player, f'end:{run.space_id.hex()}',
                              lambda state, letters: _settle_chain(
-                                 self.world, run, player, state, letters, take, run.cleared_at or now))
+                                 self.world, run, player, state, letters, take, run.cleared_at or now),
+                             extra=_close_solo if run.mode == SOLO else None)
             elif run.jinling:
                 await guild_pve.settle_jinling(self.world, run, player)
             elif run.phase == PASS:

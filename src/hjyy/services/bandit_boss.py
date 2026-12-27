@@ -1,4 +1,4 @@
-"""江湖匪患 for TW 63.1.1.79. Server-only draft: the schedule is invented.
+"""江湖匪患 for TW 63.1.1.79. server-only draft.
 
 Client evidence:
 - imp_bandit_boss.bandit_boss_do_event(event, e_c, data) passes data['data'] to
@@ -17,7 +17,10 @@ Item names tie reward rows 1 / 2 to the junior / senior chests, and
 senior.rank_bangpai_member_reward = rows 4..6 to the three guild chests. The auction
 row 3 names templates this archive does not have, so no auction is paid.
 
-Nothing spawns a monster yet. Whoever owns the boss entity feeds record_damage.
+ScheduledBandits reads play_index[62] and boss_group. create_top_feishou=(28,1)
+selects bandit_boss_rsenior[1], whose monster_no joins bandit_boss_senior.
+PublicBosses snapshots the first team, dealers and awards in SQLite. The client
+asks for the first team by entity id but damage percentages are per guild.
 """
 from collections import Counter
 from dataclasses import dataclass, field
@@ -28,6 +31,7 @@ from uuid import uuid4
 from . import mail
 from .consumables import roll_reward
 from .movement import movement_delivery
+from .tables import TableError
 
 LOG = logging.getLogger(__name__)
 
@@ -41,12 +45,12 @@ JUNIOR_REWARD_ROW, SENIOR_REWARD_ROW = 1, 2
 MAIL_TITLE = '江湖匪患獎勵'
 
 SERVER_DRAFT_POLICY = {
-    'rounds': 'the first query opens a round; after one ends the next waits max_life_time',
+    'rounds': 'Only the standalone manager opens on query. The live manager uses play_index[62].',
     'senior': 'the senior boss appears when every junior of the round is dead',
     'lines': 'one line',
     'personal_reward': 'every player who dealt damage gets the chest',
     'guild_reward': 'only members who dealt damage get the guild chest',
-    'storage': 'rounds are in memory and end with the process',
+    'storage': 'PublicBosses persists the active round and rewards. The standalone manager is volatile.',
 }
 
 
@@ -100,9 +104,18 @@ class BanditBoss:
         return self.tw.get('bandit_boss_config', GAMEPLAY_NO)
 
     def _start(self, stage, table, lifetime, now):
-        self.stage, self.ends_at = stage, now + self._config()[lifetime]
+        config = self._config()
+        rows = self.tw.rows[table]
+        if stage == SENIOR_ALREADY:
+            scene, index = config['create_top_feishou']
+            senior = self.tw.get('bandit_boss_rsenior', index)
+            no = senior['monster_no']
+            if senior['shuaxin_scene'] != scene or rows.get(no) != senior:
+                raise TableError(table, no, reason='senior_spawn_mismatch')
+            rows = {no: senior}
+        self.stage, self.ends_at = stage, now + config[lifetime]
         placed = Counter()
-        for no, row in self.tw.rows[table].items():
+        for no, row in rows.items():
             scene = row['shuaxin_scene']
             self.bosses[no] = _spawn(self.tw, no, row, stage == SENIOR_ALREADY, placed[scene])
             placed[scene] += 1
@@ -137,9 +150,9 @@ class BanditBoss:
         return sorted(totals.items(), key=lambda item: -item[1][1])
 
     def damage_rank(self, boss_no=None):
-        """Guild ranking of the asked boss; the senior one when it is not on the field."""
+        """Never return the senior ranking for a stale junior id."""
         self.refresh()
-        boss = self.bosses.get(boss_no) or next(
+        boss = self.bosses.get(boss_no) if boss_no is not None else next(
             (b for b in self.bosses.values() if b.senior), None)
         if boss is None:
             return []
