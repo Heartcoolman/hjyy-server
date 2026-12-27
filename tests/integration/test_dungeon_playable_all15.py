@@ -709,6 +709,23 @@ class Playable(OfflineTest):
             await p.call('subspace_back_parent_space')
             dest = self.scene
         await self.arrive(dest)
+        if dest == self.scene:
+            # Both solo and party runs leave after all occupied rooms clear.
+            # The child cannot handle an unscoped parent sound. Read it once
+            # on return, alongside the owner's actual weather properties.
+            events = self.rows('event')
+            for gate in events.values():
+                if gate['No'] != dungeon_flow.DETECT_GAMEPLAY:
+                    continue
+                for n in gate.get('next_event', ()):
+                    row = events[n]
+                    if row['No'] == dungeon_flow.SOUND:
+                        self.assertEqual(p.events.count(n), 1)
+                        self.assertEqual(p.space.get(f'space_events_{n}'), n)
+                    elif row['No'] == dungeon_flow.WEATHER:
+                        self.assertEqual(p.props['weather']['current_weather'], row['weather_id'])
+                    elif row['No'] == dungeon_flow.CHANGE_TIME:
+                        self.assertEqual(p.props['weather']['fuben_shichen'], row['change_time'])
 
     async def light(self, point):
         p = self.peer
@@ -875,6 +892,10 @@ class Playable(OfflineTest):
         self.assertCountEqual(self.chests, set(chests))
         self.assertCountEqual(self.flights, [i for i, r in self.rows('navipoint').items() if r['No'] == 2])
         self.assertTrue(self.portals, (scene, p.transforms))
+        for n, row in self.rows('event').items():
+            if row.get('tele_des') is not None:
+                self.assertEqual(p.events.count(n), 1)
+                self.assertTrue(any(math.dist(xyz, row['tele_des']) < .01 for xyz, _ in p.transforms))
         self.assertCountEqual(self.opens, [i for i, row in self.rows('interactPointStuff').items()
                                            if 6 in row.get('ai_mode', ())])
         self.assertEqual(p.take('rpc_instance_get_email_reward'), [[scene]])

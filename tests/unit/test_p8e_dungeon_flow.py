@@ -24,6 +24,7 @@ from tests.integration import test_dungeon_coop as coop
 
 EXTRA_RPCS = [
     'bot_leader_enter', 'bot_leader_operation', 'bot_fellow_enter',
+    'rpc_space_popo_event', 'rpc_instance_create_effect',
     'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
     'rpc_boss_stage_changed',
     'rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
@@ -52,6 +53,9 @@ class FlowPeer(coop.Peer):
     """Coop peer that also records every gate set_space_data frame."""
 
     def __init__(self, raw, properties):
+        # Otherwise SimulatedClient consumes weather-only deltas into its
+        # own dictionary before this peer can apply the wire update.
+        raw.filter_notices = False
         self.space_data = {}
         self.space_history = []
         super().__init__(raw, properties)
@@ -630,6 +634,8 @@ class P8EDungeonFlowTest(OfflineTest):
         # traps 31..33 -> TRAP_CHECK 62 (4s delay) -> event63 -> release 3..11 + quest2.
         for serial in (31, 32, 33):
             await self.press_trap(peer, player, inst, serial)
+            self.assertEqual(await peer.wait_rpc('rpc_space_popo_event'),
+                             [flow.traps[serial]['trigger_event']])
         self.assertEqual(flow.quest, 33)
         await self.step(3.9)
         self.assertEqual(flow.quest, 33)
@@ -877,6 +883,7 @@ class P8EDungeonFlowTest(OfflineTest):
         self.assertEqual(peer.space_data['space_events_15'], 15)
         self.assertEqual(flow.weather, 6)
         self.assertEqual(flow.time_setting, 1)
+        self.assertNotIn('space_events_33', peer.space_data)
         self.assertNotIn(key1, peer.props.get('space_data', {}))
         gate = flow.room_exits[1][0]
         self.move(player, gate['position'])
@@ -893,6 +900,12 @@ class P8EDungeonFlowTest(OfflineTest):
         await peer.confirm_arrival()
         await self.step()
         self.assertEqual(player.actor.body.spaceno, inst.spaceno)
+        self.assertEqual(peer.props['weather']['current_weather'], flow.events[31]['weather_id'])
+        self.assertEqual(peer.props['weather']['fuben_shichen'], flow.events[32]['change_time'])
+        self.assertEqual(peer.space_data.get('space_events_33'), 33)
+        await flow.send_snapshot(self.world, inst, player, self.mgr)
+        await peer.drain()
+        self.assertEqual(self.space_keys(peer).count('space_events_33'), 1)
 
         # trap2 -> event34 wave 30..39 + quest6 -> event35 wait10 quest7 + trap3.
         await self.step_trap(player, inst, 2)

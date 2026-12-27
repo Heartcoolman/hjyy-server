@@ -41,6 +41,7 @@ DETECT_GAMEPLAY = 42
 CHANGE_TIME = 44
 TRAP_CHECK = 45
 SOUND = 48
+SOUND_STOP = 49
 POPO = 50
 TRIGGER_TRAP = 54
 INTER_PUT = 55
@@ -56,7 +57,7 @@ TRAP_TELEPORT = 6
 _EMIT_KINDS = frozenset({
     OVER, CUTSCENE, DIALOG, NPC_PUT, NPC_REMOVE, TELEPORT, NULLEVENT,
     WEATHER, BOSS_REWARD, NPC_AI, OPEN_GAMEPLAY, DETECT_GAMEPLAY,
-    CHANGE_TIME, SOUND, POPO, REVIVE_POINT,
+    CHANGE_TIME, SOUND, SOUND_STOP, POPO, REVIVE_POINT,
     MODEL_PUT, MODEL_REMOVE, MONSTER_REMOVE, INSTANCE_TITLE, INTER_PUT, DELETE_TRAP,
 })
 _CONTROL = frozenset({START, WAIT_KILL, RELEASE, TRAP_CHECK, TRIGGER_TRAP, MONSTER_GAMEPLAY})
@@ -160,6 +161,8 @@ class DungeonFlow:
         self.playing = {}              # player -> callback id
         self.weather = None
         self.time_setting = None
+        self.ambient = None
+        self.ambient_views = {}
         self.revive_points = set()
         self.revive_point = None
         self.save_points = {}
@@ -574,6 +577,14 @@ class DungeonFlow:
         elif kind == CHANGE_TIME:
             self.time_setting = row.get('change_time')
             self._push('climate')
+        elif kind == SOUND and row.get('bofang_yinxiao_lujing') and not row.get('effective_scene'):
+            # SpaceEventHandlerManager:94–115,226–236. The current
+            # parent ambience can start while the whole party is still
+            # in child rooms. Those views cannot handle the parent's row.
+            self.ambient = number
+        elif kind == SOUND_STOP and not row.get('effective_scene'):
+            self.ambient = None
+            self.ambient_views.clear()
         elif kind == POPO:
             if row.get('popo_no_50') in world.tw.rows.get('player_popo_text', {}):
                 self._push('rpc', 'rpc_space_popo_event', number)
@@ -1154,7 +1165,7 @@ class DungeonFlow:
         # Restoring a set of walls in firing order reconstructs the visible
         # barriers. Never replay past dialogues, relocations, bubbles or movies.
         for number, value in self.emitted_events:
-            if self.events[number]['No'] in (MODEL_PUT, MODEL_REMOVE):
+            if self.events[number]['No'] in (MODEL_PUT, MODEL_REMOVE) or number == self.ambient:
                 ops.append(('space', f'space_events_{number}', value))
         if self.gameplay_open - self.gameplay_done:
             ops.append(('rpc', 'rpc_instance_yesu_wanfa_init'))
@@ -1201,6 +1212,11 @@ class DungeonFlow:
                 scope = row.get('effective_scene')
                 if (child and room not in (scope or ())) or (not child and scope):
                     continue
+                if row['No'] == SOUND and not child:
+                    generation = (player.session.session_id, player.view.epoch, number)
+                    if self.ambient_views.get(pid) == generation:
+                        continue
+                    self.ambient_views[pid] = generation
                 if child and row['No'] in (CUTSCENE, DIALOG):
                     # A player can load their room after other members have
                     # received its scene-specific introduction.
@@ -1314,6 +1330,7 @@ class DungeonFlow:
         drop_prop = pid in self.synced_players
         if pid is not None:
             self.synced_players.discard(pid)
+            self.ambient_views.pop(pid, None)
             self.used_portals = {item for item in self.used_portals if item[0] != pid}
             self.playing.pop(pid, None)
             self.issued_movies = {item for item in self.issued_movies if item[0] != pid}
