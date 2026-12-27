@@ -27,6 +27,9 @@ Design (P6-A A2.1)
   shop_data[type_no][item_no].count. Send each count once. MallShopProp:48
   supplies type_no/No/ID. MallService.get_next_refresh_time:1235 looks up
   day at the root but week and month under shop_data.
+- MallService.get_buy_count:1223 reads coupon counts from bind_diamond[id].
+  avatar/bind_diamond_shop.ShopBag:59 inherits CommonShop:86,108 (owner
+  stamps and ID -> ShopItem). get_refresh_type:53 defaults to day.
 - initialize(data, now, tw=None) is idempotent. Without tw the exported TW
   tables are consulted once (cached) when a row-level period decision is
   needed; if the export is unavailable the stale stamp is kept so a later
@@ -40,11 +43,16 @@ from zoneinfo import ZoneInfo
 from hjyy.sync.schema import Flag, Rule
 
 MALL = 'mall_data'
+BIND = 'bind_diamond'
+BIND_TABLE = 'bind_diamond_item'
 TZ = ZoneInfo('Asia/Taipei')
 REFRESH_DEFAULT = (5, 0, 0)
 
 SYNC = Flag.OWN_CLIENT | Flag.PERSISTENT  # flag_mask 10
 NUMBER = Rule(int, SYNC)
+BIND_STAMPS = ('ts_refresh_day', 'ts_refresh_week', 'ts_refresh_month')
+BIND_BAG = Rule(dict, SYNC, keys=(int,), children={key: NUMBER for key in BIND_STAMPS},
+                item=Rule(dict, SYNC, children={'ID': NUMBER, 'count': NUMBER}))
 COUNTS = Rule(dict, SYNC, keys=(int,), item=NUMBER)
 
 TYPE_TO_TABLE = {
@@ -153,7 +161,7 @@ def _default_rows():
         rows = TwData.load().rows
     except (ImportError, OSError, ValueError):
         return None
-    return {table: rows.get(table) for table in set(TYPE_TO_TABLE.values())}
+    return {table: rows.get(table) for table in (*TYPE_TO_TABLE.values(), BIND_TABLE)}
 
 
 def _rows_for(tw, type_no):
@@ -204,6 +212,20 @@ def refresh(data, tw, now):
     now = int(now)
     state = _defaults(data)
     bounds = _boundaries(tw, now)
+    # Coupons use the same Taipei boundaries but a separate bag. Never
+    # advance a stamp past an unknown table or reset a lifetime entitlement.
+    bag = data.setdefault(BIND, {})
+    if any(bag.get(key, 0) <= now for key in BIND_STAMPS):
+        tables = _default_rows() if tw is None else getattr(tw, 'rows', None)
+        rows = tables.get(BIND_TABLE) if tables is not None else None
+        if rows is not None:
+            for period, stamp in enumerate(BIND_STAMPS):
+                if bag.get(stamp, 0) > now:
+                    continue
+                for no in tuple(bag):
+                    if type(no) is int and no in rows and rows[no].get('limit_period', 0) == period:
+                        del bag[no]
+                bag[stamp] = bounds[STAMPS[period]]
     for period, name, key in PERIODS:
         if state[key] > now:
             continue

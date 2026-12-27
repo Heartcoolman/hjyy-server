@@ -22847,6 +22847,26 @@
         "sha256": "fcf7683d8d53bc479e3774986e6c3e11fcaa123d759884fa6b3fbf3a129a1a0c",
         "file_sha256": "9e31340f7cc719d7dad539f12d10ecb86d8ba12aa0625abebddfcf5f97049ae2"
       }
+    },
+    "tw-typed-wave6b-bind-mall": {
+      "bind_diamond_item": {
+        "source_ref": "HD/bin_table/index182#140",
+        "key_type": "int",
+        "row_count": 150,
+        "col_count": 12,
+        "bytes": 25248,
+        "sha256": "979f6a31f6deaa14e6c5e5f2e63d8a7cca582ad3637ded0c31f63944eb23139b",
+        "file_sha256": "445dab26c0f1eb2f2efce7e2221fcdff8942108e98b968091b9dd722476015bd"
+      },
+      "festival_bag_config": {
+        "source_ref": "HD/bin_table/index131#18",
+        "key_type": "int",
+        "row_count": 31,
+        "col_count": 66,
+        "bytes": 22022,
+        "sha256": "7c15f709dcb4930162b7a95bdad98ee9471a8208f9d56db5420ee8ab3e7ba524",
+        "file_sha256": "33838ecc14660d3763e4c8c6affe18f9b58b8cd25044331f2457c012fcc1f2c0"
+      }
     }
   }
 }

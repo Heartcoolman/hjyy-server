@@ -128,12 +128,28 @@ class World(Loopback):
         self.watch('equips_do_event', 'rpc_notice_pop')
         await self.edit(role, lambda s: s['base'].update(diamond=10000, silver=1000000))
         before = self.snapshot(role)
-        for row in (47, 48, 53, 3):
+        for row in (47, 48):
             response = await self.rpc(owner, 'mall_buy', 3, row, 1, back='rpc_mall')
             self.assertNotEqual(response[1], 0)
             self.assertEqual((await self.read_event(owner, 'rpc_notice_pop'))[0], 152216)
         for root in ('base', NORMAL_BAG, 'mall_data', 'equip_views'):
             self.assertEqual(self.snapshot(role)[root], before[root])
+        # Row 3 is the female 采莲令冠. Its unlock_stuff_no excludes the
+        # male shape selected for the two 武当 peers above.
+        buyer, yunmeng = await self.new_peer(2, school=3)
+        await self.edit(yunmeng, lambda s: s['base'].update(silver=300000))
+        for row, view in ((53, 3003), (3, 181)):
+            key = await self.purchase(buyer, yunmeng, 3, row)
+            source = self.snapshot(yunmeng)[NORMAL_BAG][key]['No']
+            duration = self.tw.get('stuff_items', source)['add_time_num'] * 86400
+            start = int(time.time())
+            await self.use(buyer, key)
+            event, = await self.read_event(buyer, 'equips_do_event')
+            self.assertEqual(event['data']['No'], view)
+            end = buyer.props['equip_views']['has_views'][str(view)]
+            self.assertLessEqual(start + duration, end)
+            self.assertLessEqual(end, int(time.time()) + duration)
+        self.assertEqual(self.base(yunmeng)['silver'], 0)
         params = [.25, .5, .75]
         for ids, views in (((110, 111), [1115, 1116]), ((37, 38), [190, 191])):
             for row, view in zip(ids, views):

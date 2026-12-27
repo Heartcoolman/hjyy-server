@@ -13,8 +13,19 @@ from .task_items import NORMAL_BAG, item_entries
 # describes the source item, not an instance ID, a view number, or a suit ID.
 # cloth_classify[9,10,11,12,20]; attach_view:365–368 looks up accessory_id.
 _ATTACHMENTS = (9, 10, 11, 12, 20)
-_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2, **dict.fromkeys(_ATTACHMENTS, 5)}
+# cloth_utility._ClothTypeData groups these under 悠游. EquipService:636
+# still indexes each worn view by its own view_type, not the menu category.
+_YOUYOU = (15, 17, 18, 19, 26)
+_EFFECTS = {13: 11, 16: 16, **dict.fromkeys(_YOUYOU, 15)}
+_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2, **dict.fromkeys(_ATTACHMENTS, 5), **_EFFECTS}
 ITEM_SUBTYPES = frozenset((*_SUBTYPES.values(), 21))
+
+
+def is_outfit_item(item):
+    # stuff_items[209004] shares subtype 11 with themes, but is a conversion
+    # material (button 114) without a view. It can be sold in stacks.
+    return (item.get('type') == 2 and item.get('subtype') in ITEM_SUBTYPES
+            and (item['subtype'] != 11 or item.get('meshes') is not None))
 
 
 def item_view(row, school, body):
@@ -177,15 +188,18 @@ class Outfits:
         if style.view_type == 24:
             return self._headwear(base, style, school, body)
         _require(style.view_type in _SUBTYPES, 'unsupported_slot')
-        self._row('cloth_classify', style.view_type, 'missing_category')
+        category = 15 if style.view_type in _YOUYOU else style.view_type
+        self._row('cloth_classify', category, 'missing_category')
         _require(style.allows(school, body), 'ineligible')
         row = self.tw.rows['equip_views'][style.view_no]
         if style.view_type in _ATTACHMENTS:
             self._row('attach_info', row.get('accessory_id'), 'unsupported_slot')
         # 3061/3306 TW equip_views rows (incl. mall_items_view 110-113) omit meshes
         # and unlock_stuff_no while keeping equip_view_to_items + stuff_items.meshes.
-        # Keep rejecting explicit empty/malformed meshes, forbid_yulan, festival_only.
-        _require(not style.preview_blocked and ('meshes' not in row or style.meshes_valid),
+        # 武宗侠影 (10004/10007/10008) disables preview, but has a real
+        # canying_graph_id and an explicit item pair. Never admit festival-only rows.
+        shadow = style.view_type == 19 and row.get('canying_graph_id') and not row.get('festival_only')
+        _require((not style.preview_blocked or shadow) and ('meshes' not in row or style.meshes_valid),
                  'unverified_preview')
         level = base.get('level', 1)
         _require(positive(level), 'invalid_level')
@@ -206,6 +220,11 @@ class Outfits:
             schools = _numbers(item, 'school_require')
             bodies = _numbers(item, 'body_require', _body)
             minimum = item.get('level_require', 1)
+            if style.view_type in _EFFECTS:
+                # The reverse index alone cannot grant a different variant.
+                if (resolved != style.view_no or row.get('belong_viewtype', category) != category
+                        or item.get('click_button_config') not in (1, 1611)):
+                    continue
             if (positive(item.get('type')) and item['type'] == 2
                     and positive(item.get('subtype'))
                     and item['subtype'] == _SUBTYPES[style.view_type]
@@ -281,7 +300,13 @@ class Outfits:
         owned = equip['has_views']
         for no, end in owned.items():
             _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
-            self._sources(state['base'], self.info(no), owned)
+            style = self.info(no)
+            sources = self._sources(state['base'], style, owned)
+            if style.view_type in _EFFECTS:
+                # A timed-only effect (e.g. 10014) cannot turn permanent on restore.
+                mode = 2 if end == -1 else 1
+                _require(any(self.tw.rows['stuff_items'][item].get('unlock_mode') == mode
+                             for item in sources), 'invalid_deadline')
         from . import b3_collect_look, dyeing
         dyeing.validate(self.tw, state)
         self.validate(state['base'], owned, self.slots(state))
@@ -354,15 +379,19 @@ class Outfits:
         else:
             style = self.tw.rows['equip_views'][no]
             days = row.get('add_time_num')
-            # cloth_utility:924 skips is_show rows. Lines 1727–1732 only
-            # consult the shared clock for a sentinel of 1 plus is_independent.
-            # Direct weapon variants have neither. Their view_set grants no peers.
-            timed_weapon = (style['view_type'] == 4 and row.get('meshes') == no
-                            and not style.get('is_show') and not style.get('is_independent')
-                            and not any(k in style for k in ('show_time', 'vanish_time', 'channel',
-                                                            'if_upgrade', 'view_suit_id')))
+            # cloth_util:393 and cloth_utility:1727 only read the shared clock
+            # for sentinel 1 plus is_independent. The monthly shop fashions
+            # (105–149) use add_time_num, one verified view per stack unit.
+            direct = (not style.get('is_show') and not any(
+                k in style for k in ('show_time', 'vanish_time', 'channel', 'if_upgrade')))
+            timed_weapon = (direct and style['view_type'] == 4 and row.get('meshes') == no
+                            and 'view_suit_id' not in style)
+            timed_fashion = direct and style['view_type'] in (6, 7, *_ATTACHMENTS)
+            # cloth_utility.get_stuff_unlock_time:2835: mode 1 uses days.
+            # E.g. 215038/9/40 all grant 10014, for 180/90/60 days respectively.
+            timed_effect = style['view_type'] in _EFFECTS and row.get('meshes') == no
             _require(mode == 1 and positive(days)
-                     and (style.get('is_independent') == 1 or timed_weapon),
+                     and (style.get('is_independent') == 1 or timed_weapon or timed_fashion or timed_effect),
                      'unsupported_duration')
             end = now + days * 86400
         return no, end

@@ -8,6 +8,7 @@ limited to explicit exchange components, never a second purchase window.
 from dataclasses import dataclass
 from random import Random, SystemRandom
 
+from hjyy.sync.gifts import RED
 from . import chapter, consumables, day_play, mail, mall, stacks
 from .tables import positive
 from .task_items import NORMAL_BAG, item_entries
@@ -71,6 +72,47 @@ def _period(row, day):
 
 def _digits(args):
     return all(positive(v) and v <= (1 << 31) - 1 for v in args)
+
+
+def hongbao_send_error(tw, state, args, modes, now):
+    """festival_bag_send_popup:241,378,399,592,706 and festival_bag_consts.
+
+    Only item-backed sends use this RPC. In particular config 30 uses
+    hongbao_request_bw_home_estate_send (homeland_world_service:1773).
+    The local festival engine has no verified recipient or payout ledger.
+    """
+    if len(args) != 5:
+        return mall.INVALID
+    number, count, message, password, extra = args
+    if (not _digits((number, count)) or type(extra) is not dict
+            or extra.keys() - {'added_player_info'} or type(extra.get('added_player_info', {})) is not dict):
+        return mall.INVALID
+    row = tw.rows['festival_bag_config'].get(number)
+    if not row or row['id'] != number or not row.get('item_id') or row.get('item_construct'):
+        return 131029  # ERR_INVALID_HONGBAO_TYPE
+    if count > row.get('max_one_time', 1):
+        return 121036  # ERR_HONGBAO_BATCH_LIMIT
+    if type(message) is not bytes or type(password) is not bytes:
+        return mall.INVALID
+    try:
+        text = message.decode('utf-8')
+    except UnicodeDecodeError:
+        return 121038  # ERR_INVALID_MSG
+    low, high = row.get('content_limit', (0, 20))
+    if not low <= len(text) <= high or (message if row.get('speech_recognition') else b'') != password:
+        return 121038
+    red = state[RED]
+    if day_play.game_day(tw, red['hongbao_refresh_time']) >= day_play.game_day(tw, now):
+        if red['hongbao_current_send'].get(number, 0) + count > row['max_give']:
+            return 121028  # ERR_SELF_SEND_MAX_LIMIT
+    if row.get('is_guild_member') and not state.get('guild', {}).get('gid'):
+        return 121025  # ERR_NOT_IN_GUILD
+    if row['activity_id'] not in modes:
+        return 121032  # ERR_NOT_DURING_ACTIVITY
+    held = sum(s['wrap_count'] for _, s in item_entries(state[NORMAL_BAG]) if s['No'] == row['item_id'])
+    if held < count:
+        return 121035  # ERR_ITEM_NOT_ENOUGH
+    return mall.FORBIDDEN  # No verified local delivery. Never consume the stack.
 
 
 @dataclass(frozen=True, slots=True)

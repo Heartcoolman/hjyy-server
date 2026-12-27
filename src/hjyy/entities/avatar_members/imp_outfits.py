@@ -1,12 +1,14 @@
-"""TW 63.1.1.79. Only catalog characters have the verified clothing inventory."""
+"""TW 63.1.1.79. Only catalog characters have the verified clothing inventory.
+
+Wave 6B effects, permanent mounts and room queries are server-only draft.
+"""
 import time
 from uuid import uuid4
 
-from hjyy.services import consumables, dyeing, life_skills, miwen, p8_mingge, title
+from hjyy.services import consumables, dyeing, life_skills, miwen, mounts, p8_mingge, title
 from hjyy.services.chapter import instance_key
-from hjyy.services.outfits import ITEM_SUBTYPES, OutfitError
+from hjyy.services.outfits import OutfitError, is_outfit_item
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
-from hjyy.services.mounts import unlock_mount_locked
 from hjyy.services.recovery import use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
 from hjyy.sync.schema import View
@@ -20,6 +22,42 @@ _USE_ERRORS = {
     'not_owned': 105096,         # E_ERROR_ID
     'invalid_level': 109053,     # E_ERROR_CANNOT_USE_LEVEL_LIMIT
 }
+
+
+async def cloakroom_event(session, name, args):
+    # cloakroom_main:22 clears _my_room_data before cloakroom_service:201.
+    # imp_cloakroom:35 uses ERROR_CLOAKROOM_NOT_EXIST -> my_room_not_exist:337.
+    # _reset_my_room:579 then shows the empty panel without indexing showrooms[0].
+    # :265 is the equivalent request for the current room. No local room exists.
+    msg, = args
+    if (type(msg) is dict and msg.keys() == {'event', 'data'} and msg['data'] == {}
+            and msg['event'] in (b'cloakroom_get_showrooms', b'sync_cloakroom_data')):
+        await session.reply('rpc_cloakroom_event_back', dict(event=msg['event'], e_c=157271, data={}))
+        return
+    from hjyy.services.p13_frozen_fallback import CLOSED
+    session.log('world', event='frozen_feature_rejected', category_name='天慕雅苑',
+                rpc_name=name, reason='frozen')
+    await session.reply('rpc_notice_pop', CLOSED, [])
+
+
+def permanent_mount(tw, item):
+    """Only accept a permanent 1611 template linked in both directions.
+
+    stuff_func.activate_mount:1293 -> StuffService.use_stuff:1119 and
+    mount_service:229,278 use the stack ID and has_mounts[no] = -1.
+    Neither index97#120 nor the localized stuff_button_config has key 1611.
+    The client button remains unverified. Do not alias 1611 to function 65.
+    """
+    no, number = item.get('horse_change'), item.get('no')
+    if (item.get('type') != 2 or item.get('subtype') != 6 or item.get('click_button_config') != 1611
+            or item.get('unlock_mode') != 2 or item.get('effect_time') or not no):
+        return None
+    ride = tw.rows['ride_data'].get(no, {})
+    link = tw.rows['mount_stuffs'].get(no, {})
+    if (ride.get('no') == link.get('mount_no') == no and ride.get('stuff_no') == number
+            and number in link.get('stuff_nos', ())):
+        return no
+    return None
 
 
 def _apply(outfits, state, name, args, now):
@@ -121,7 +159,19 @@ async def apply_outfit(session, name, args):
                 return
             if await consumables.use_new_attr_locked(world, player, key, number):
                 return
-            if await unlock_mount_locked(world, player, key):
+            mount_no = permanent_mount(world.tw, stuff)
+            if mount_no is not None:
+                # Same locked commit and stack consumption as unlock_mount_locked.
+                # No automatic equip, mode change or ride event.
+                data = state['mounts_data']
+                code = mounts.ALREADY_PERMANENT
+                if data['has_mounts'].get(mount_no) != -1:
+                    data['has_mounts'][mount_no] = -1
+                    await mounts._publish(world, player, state['mount'], data, key=key)
+                    code = 0
+                await session.reply('rpc_stuff_operation_back', USE, code, {'No': number})
+                return
+            if await mounts.unlock_mount_locked(world, player, key):
                 return
             if await use_locked(world, player, key, 1):
                 return
@@ -154,7 +204,7 @@ async def apply_outfit(session, name, args):
                 await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
                 await session.app.db.delivered(receipt)
                 return
-            if row.get('type') != 2 or row.get('subtype') not in ITEM_SUBTYPES:
+            if not is_outfit_item(row):
                 session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
                 session.log('protocol', event='unsupported_item', rpc_name=name, No=number)
                 await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {'No': number})

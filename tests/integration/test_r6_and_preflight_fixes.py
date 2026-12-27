@@ -119,7 +119,7 @@ class LegacyRole(unittest.IsolatedAsyncioTestCase):
         async with realm(SAMPLE) as (server, raw, player):
             peer = coop.Peer(raw, raw.properties)
             replies = {'rpc_get_attr_back', 'stock_trade_do_event', 'rank_rpc_get_max_level',
-                       'rpc_notice_pop',
+                       'rpc_cloakroom_event_back',
                        'hongbao_do_event', 'life_attr_fetch_attrs_back'}
             self.enterContext(patch.dict(coop.IDX_MAP, {calculate_rpc_index(n): n for n in replies}))
             try:
@@ -130,12 +130,17 @@ class LegacyRole(unittest.IsolatedAsyncioTestCase):
                     ('rank_get_server_max_level', (), 'rank_rpc_get_max_level'),
                     ('hongbao_get_current_visible', (), 'hongbao_do_event'),
                     ('life_attr_fetch_attrs', (), 'life_attr_fetch_attrs_back'),
-                    ('rpc_cloakroom_event', (dict(event='cloakroom_get_showrooms', data={}),), 'rpc_notice_pop'),
+                    ('rpc_cloakroom_event', (dict(event='cloakroom_get_showrooms', data={}),),
+                     'rpc_cloakroom_event_back'),
                     ('rpc_trader_stock_pull_info', (), 'stock_trade_do_event'),
                 ):
                     with self.subTest(name=name):
                         await peer.call(name, *args)
-                        self.assertTrue(await peer.wait_rpc(back))
+                        reply = await peer.wait_rpc(back)
+                        if name == 'rpc_cloakroom_event':
+                            self.assertEqual(reply, [dict(event=b'cloakroom_get_showrooms', e_c=157271, data={})])
+                        else:
+                            self.assertTrue(reply)
                 self.assertFalse(server._errors)
             finally:
                 await peer.close()
