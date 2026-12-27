@@ -4,6 +4,7 @@ from functools import cache
 import math
 
 from hjyy.sync.schema import View
+from . import draft_policy
 from .formula import evaluate, graphs
 from .tables import TableError
 
@@ -50,20 +51,43 @@ def _modifiers(kind):
             if node[0] == 'NameExpr' and node[1].startswith(('AA.', 'BB.'))}
 
 
-def elements(tw, attacker, growth):
-    """Return verified inputs, or None when the elemental branch is unavailable."""
+def battle_config(world):
+    return getattr(getattr(world, 'app', None), 'config', None)
+
+
+def elemental_inputs(attacker, growth):
+    return tuple(letter for letter in 'ABCDE'
+                 if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter))
+
+
+def elements(tw, attacker, growth, *, config=None):
+    """Resolve formula_player 2792–2796 without modifying the actor or TW rows."""
     school = attacker.get('m_school', attacker.get('school'))
-    result = {}
-    for letter in 'ABCDE':
-        if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter):
-            if 'school_c_pro_atk' not in tw.rows:
-                return None
+    if 'school_c_pro_atk' in tw.rows:
+        result = {}
+        for letter in elemental_inputs(attacker, growth):
             field = 'C_PRO_ATK_' + letter
             row = tw.get('school_c_pro_atk', school)
             if field not in row:
                 raise TableError('school_c_pro_atk', school, field, 'missing_formula_field')
             result['AA.' + field] = row[field]
-    return result
+        return result
+
+    # SERVER_DRAFT_POLICY (server-only draft). second_school_consts.py:71
+    # identifies the main element, not its weight. Never guess a missing origin.
+    if getattr(config, 'draft_kill_rewards', False) is not True:
+        return None
+    rule = draft_policy.load()['elemental_damage']
+    if rule['enabled'] is not True or type(school) is not int:
+        return None
+    origin = attacker.get('old_school', 0) if school in tw.rows.get('second_school_base_config', {}) else school
+    if type(origin) is not int:
+        return None
+    primary = tw.rows.get('school_attrs_summary', {}).get(origin, {}).get('pro_atk_type')
+    if primary not in ('PRO_ATK_A', 'PRO_ATK_B', 'PRO_ATK_C', 'PRO_ATK_D', 'PRO_ATK_E'):
+        return None
+    return {'AA.C_PRO_ATK_' + letter: rule['primary_coefficient'] if letter == primary[-1]
+            else rule['secondary_coefficient'] for letter in 'ABCDE'}
 
 
 def _side(tw, side, attrs):
@@ -100,7 +124,7 @@ def _authored_ratio(tw, point):
 
 
 def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
-              random_float=None):
+              random_float=None, config=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
     from .dungeon import verified_boss_hit
     if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
@@ -154,7 +178,7 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         raw = run('HEAL_HP')['HEAL_HP']
         amount = max(0, int(raw * max(0.0, 1.0 + beheal)))
         return Hit(amount, bool(crit), False, True)
-    coefficients = elements(tw, attacker, growth)
+    coefficients = elements(tw, attacker, growth, config=config)
     if coefficients is None:
         # formula_player 3270: PRO_DMG + DIR_DMG + SKILL_EXTRA_DMG. Keep the
         # verified summands independent of unavailable school coefficients.

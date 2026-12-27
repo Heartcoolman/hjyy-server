@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from hjyy.sync.schema import Rule, View
 from . import battle_effects as buffs, skill_panel
-from .battle_math import attack_kind, elements, player_attrs
+from .battle_math import attack_kind, battle_config, elemental_inputs, elements, player_attrs
 from .battle_range import facing, in_reach
 from .monsters import refresh
 from .movement import movement_delivery
@@ -939,7 +939,8 @@ class Combat:
                     if growth is not None and not continuing else 0)
             if cost > attrs['MP']:
                 return 'insufficient_mp'
-            if growth is not None and row.get('type') != 6 and elements(tw, attrs, growth) is None:
+            if (growth is not None and row.get('type') != 6 and elemental_inputs(attrs, growth)
+                    and elements(tw, attrs, growth, config=battle_config(world)) is None):
                 player.session.log('protocol', event='damage_component_unavailable',
                                    skill=no, component='PRO_DMG', table='school_c_pro_atk')
             res_gain = int((row.get('SCHOOL_RES_GET') or 0)

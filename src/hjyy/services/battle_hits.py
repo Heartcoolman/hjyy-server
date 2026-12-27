@@ -7,7 +7,7 @@ import random
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
 from . import equip_repair, equipment
-from .battle_math import Hit, calculate, player_attrs
+from .battle_math import Hit, battle_config, calculate, player_attrs
 from .battle_range import in_area, in_reach
 from .combat import (Cast, monster_manager, avatar_death, finish, valid_party, visible,
                      visible_dead_ally)
@@ -391,7 +391,7 @@ async def report(world, player, args, now):
             source, victim = player.actor, opponent.actor
             hit = calculate(world.tw, 'player', buffs.adjust(player_attrs(source), state.effects),
                             buffs.adjust(player_attrs(victim), opponent.combat.effects),
-                            cast.row, cast.growth, point, pvp=True)
+                            cast.row, cast.growth, point, pvp=True, config=battle_config(world))
             detail = (dict(skill_id=cast.row['id'], critical=hit.critical, blocked=hit.blocked)
                       if duel is p11_spar else {})
             if hit.amount and duel.apply_damage(world, player, opponent, hit.amount, **detail) is None:
@@ -438,7 +438,8 @@ async def _guild_hits(world, player, targets, cast, point, now):
         if _invincible(effects):
             continue
         hit = calculate(tw, 'player', buffs.adjust(player_attrs(source), player.combat.effects),
-                        buffs.adjust(player_attrs(actor), effects), cast.row, cast.growth, point, pvp=True)
+                        buffs.adjust(player_attrs(actor), effects), cast.row, cast.growth, point,
+                        pvp=True, config=battle_config(world))
         pools = (state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy())
         remaining, _ = buffs.absorb_damage(effects, pools[0], hit.amount, tw, now, actor.body.spaceno)
         damage = min(math.ceil(remaining), player_attrs(actor)['HP'])
@@ -582,7 +583,8 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
     for index, ally in enumerate(allies):
         dst = ally.actor
         victim = buffs.adjust(player_attrs(dst), ally.combat.effects, player_tw=tw)
-        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point)
+        hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
+                        config=battle_config(world))
         if 6 in ally.combat.effects or buffs.has(ally.combat.effects, 'fb_skill_heal'):
             hit = Hit(0, hit.critical, hit.blocked, True)
         if ally is player:
@@ -664,7 +666,7 @@ async def _strike(world, player, targets, cast, point, now):
         attacker = buffs.against(tw, attrs, effects, body.point.template)
         victim = buffs.adjust(body.attrs, body.effects)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
-                        boss=body.point.template.get('base_type') == 'BOSS')
+                        boss=body.point.template.get('base_type') == 'BOSS', config=battle_config(world))
         if body.point.task_id:
             hit = story_monsters.entry_hit(tw, player, target, effects, hit, now)
         health = max(0, body.attrs['HP'] - hit.amount)
@@ -824,7 +826,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         hit = Hit(0, False, False, False)
     else:
         hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point,
-                        boss=body.point.template.get('base_type') == 'BOSS')
+                        boss=body.point.template.get('base_type') == 'BOSS', config=battle_config(world))
         bonus = _extra_skill_dmg(effects, skill['id'])
         if bonus:
             hit = Hit(int(hit.amount * (1 + bonus)), hit.critical, hit.blocked, hit.heal)
