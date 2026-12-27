@@ -1,350 +1,19 @@
-"""TW 63.1.1.79 server-only draft. One Shaolin character, disposable SQLite.
-
-serve_lab.py --pure disables the Jinling skip, trial money and synthetic kill
-rewards. auto_chapter issues the real quest instances, starting with 15229.
-Only game time advances. TCP, SQLite, the AI and asyncio deadlines run normally.
-"""
-import asyncio
+"""TW 63.1.1.79 server-only draft. Pure Shaolin journey through chapter two."""
+from dataclasses import replace
+from datetime import timedelta
 import json
 import math
-import time
-from contextlib import AsyncExitStack
-from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from hjyy.app import Server
-from hjyy.protocol.entity_id import new_id
 from hjyy.services import chapter_rules as rules
-from hjyy.services import (
-    coach,
-    cycled_tasks,
-    day_play,
-    equip_upgrade,
-    equipment,
-    fuyuan,
-    life_skills,
-    piaomiaolu,
-    shop,
-    signin,
-    story_engine,
-    welfare,
-)
-from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
+from hjyy.services import (cycled_tasks, day_play, equip_upgrade, equipment, fuyuan,
+                           life_skills, piaomiaolu, shop, signin, story_engine, welfare)
+from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG as GEAR
 from hjyy.sync.equipment import WORN
-from hjyy.sync.schema import View
-from tests.e2e.chapter_case import ChapterCase
-from tests.e2e.support import OfflineTest
-from tests.integration.test_dungeon_coop import IDX_MAP
-from tests.integration.test_wave1f_openworld import FieldPeer
-from tests.simulator.client import CHARACTER
-from tests.unit.test_generic_main_story import position_for_objective
-
-MONDAY = datetime(2026, 12, 7, 5, tzinfo=day_play.TZ)
-WALLET = ('gold', 'silver', 'free_diamond', 'diamond')
+from tests.integration.pure_solo import MONDAY, WALLET, ShaolinJourney
 
 
-class Traveller(FieldPeer):
-    """Wait for the simulator time echo behind the previous RPC or movement frame."""
-
-    def __init__(self, raw):
-        self.echo = asyncio.Event()
-        super().__init__(raw)
-
-    def _handle(self, method, msg):
-        super()._handle(method, msg)
-        if method == 11:
-            name, args = self.inbox[-1]
-            if name == 'client_sync' and args[0] == 900001:
-                self.echo.set()
-
-    async def sync(self):
-        self.echo.clear()
-        await self.raw.call('time_sync', time.time())
-        await asyncio.wait_for(self.echo.wait(), 5)
-
-
-class PureSolo(OfflineTest):
-    async def asyncSetUp(self):
-        loop = asyncio.get_running_loop()
-        self.addCleanup(loop.set_debug, loop.get_debug())
-        loop.set_debug(False)  # Thousands of real movement frames in an isolated loop.
-        self.config = replace(self.config, framework=True, share_avatars=True, travel_checks=True,
-                              chat_tariff=True,
-                              catalog_items=True, spaceno=74, tick_seconds=.035, auto_chapter=True,
-                              jinling_trial=False, skip_intro_rewards=False,
-                              trial_charge_enabled=False, draft_kill_rewards=False)
-        self.now = MONDAY.timestamp()
-        self.enterContext(patch.dict(IDX_MAP))
-        self.enterContext(patch('time.time', lambda: self.now))
-        # Travel budgets, arrival deadlines and gathering bars use monotonic seconds.
-        # Never replace time.monotonic in asyncio or the TCP transport.
-        clock = SimpleNamespace(time=time.time, monotonic=time.time)
-        for module in ('entities.player_avatar', 'services.runtime', 'services.visits',
-                       'services.task_collection', 'services.visibility', 'services.chapter',
-                       'entities.avatar_members.imp_movement', 'services.story_navigation'):
-            self.enterContext(patch(f'hjyy.{module}.time', clock))
-        self.completed = []
-        self.boss_hits = {}
-        self.gifts = 0
-
-    async def boot(self, *, create=False):
-        self.stack = await self.enterAsyncContext(AsyncExitStack())
-        self.server = await self.stack.enter_async_context(Server(self.config))
-        self.tw = self.server.world.tw
-        IDX_MAP.update(self.server.gaps.names)
-        raw = await self.client().__aenter__()
-        try:
-            roles = await raw.login(self.config.users[0])
-            if create:
-                self.assertEqual(roles, [])
-                # Only the outgoing create_player form is changed.
-                body = self.tw.get('school_show', 2)['bodytype'][0]
-                with patch.dict(CHARACTER, school=2, body_type=body):
-                    self.pid = await raw.create('少林行者')
-            else:
-                self.assertEqual([role['id'] for role in roles], [self.pid])
-            await raw.enter(self.pid)
-        except BaseException:
-            await raw.__aexit__(None, None, None)
-            raise
-        raw.filter_notices = False
-        self.peer = Traveller(raw)
-        self.stack.push_async_callback(self.peer.close)
-        self.props = self.peer.props
-        self.role = self.server.world.players[raw.entity.guid]
-        await self.rpc('loading_completed', {})
-        await self.arrive()
-        self.basic = self.tw.get('skill_panel', (2, 0))['default_skill']
-        self.cues = {n: [r['hit_point'] for r in self.tw.rows['hit_points'].values()
-                         if r.get('skill_id') == n and r.get('damage_pct')] for n in (201, 202, 203)}
-
-    async def stop(self):
-        await self.stack.aclose()  # Closes the socket, listener, watch tasks and SQLite handle.
-        self.assertIsNone(self.peer._read_error)
-        self.assertFalse(self.server.gaps.counts)
-        for name in ('unexpected_errors', 'rejected_sessions', 'rejected_moves'):
-            self.assertEqual(self.server.counters[name], 0, name)
-
-    def saved(self):
-        # Compare full stored stacks, rolls, durability, skill levels and live task IDs.
-        data = self.role.actor.properties.snapshot(View.STORE)
-        roots = {WORN, GEAR, NORMAL_BAG, BAG, 'skills', 'tasks_data', 'tasks_finish_map', 'title'}
-        roots.update(k for k in data if k.endswith('stuffs_data'))
-        return ({k: data['base'].get(k, 0) for k in ('level', 'exp', *WALLET)},
-                {k: data[k] for k in roots})
-
-    async def restart(self):
-        before = self.saved()
-        await self.stop()
-        self.assertTrue(self.config.database.is_file())
-        await self.boot()
-        self.assertEqual(self.saved(), before)
-
-    async def rpc(self, name, *args, back=None):
-        self.peer.inbox.clear()
-        await self.peer.call(name, *args)
-        await self.peer.sync()
-        if back:
-            return self.peer.expect_rpc(back)
-
-    async def arrive(self):
-        raw = self.peer.raw
-        await raw.send(raw.movement(*raw.xyz, yaw=raw.yaw, speed=0))
-        await self.peer.sync()
-        self.assertFalse(self.role.pending)
-
-    async def walk(self, dest):
-        start = self.role.actor.body.position
-        length = math.dist(start, dest)
-        steps = max(1, math.ceil(length / (self.role.travel.limits.burst * .95)))
-        speed = self.tw.get('move_speed', 1)['run']
-        yaw = math.atan2(dest[0] - start[0], dest[2] - start[2])
-        raw = self.peer.raw
-        for i in range(1, steps + 1):
-            self.now += length / steps / speed + .01
-            xyz = [a + (b - a) * i / steps for a, b in zip(start, dest)]
-            await raw.send(raw.movement(*xyz, yaw=yaw, speed=speed if i < steps else 0))
-            await self.peer.sync()
-        self.assertLess(math.dist(self.role.actor.body.position, dest), .01, (start, dest))
-        self.assertEqual(self.server.counters['rejected_moves'], 0)
-
-    async def movie(self, number):
-        # CutsceneManager.start:159 / clean_up:620 echo the same client ID.
-        info = {'cutscene_no': number, 'cutscene_id': new_id()}
-        await ChapterCase.named(self, self.peer.raw, 'rpc_start_cutscene', **info, skill_id_interrupted=0)
-        await ChapterCase.named(self, self.peer.raw, 'rpc_stop_cutscene', **info, skip=False, save=True)
-        await self.peer.sync()
-
-    async def swing(self, mob, target):
-        # SkillHelper.report_to_server:283 and _sync_hit:687. Shaolin's second
-        # swing has two damage cues. The server checks area, damage and credit.
-        actor, combat = self.role.actor, self.role.combat
-        xyz, yaw = list(actor.body.position), actor.body.yaw
-        seq, skill = combat.last_tid + 1, combat.combo or self.basic
-        others = [m for k, m in self.role.view.private_monsters.items()
-                  if k[0] == mob.body.point.task_id and m is not mob
-                  and m.guid in self.peer.scene_objects and m.body.died is None]
-        if others:
-            nearby = min(others, key=lambda m: math.dist(m.body.position, xyz)).body.position
-            yaw = math.atan2(nearby[0] - xyz[0], nearby[2] - xyz[2])
-        begin = [yaw, xyz, b'', 0, target, b'', 0, 1, skill, seq, [], b'', []]
-        reply = await self.rpc('combat_skill_begin', begin, back='rpc_combat_skill_begin_succ')
-        self.assertEqual(reply, [{'skill_tid': seq}])
-        for cue in self.cues[skill]:
-            if mob.body.died is not None:
-                break
-            victims = [[target]] + [[m.entity.wire_id] for m in others if m.body.died is None]
-            await self.rpc('combat_hit', seq + 1, [skill, cue, xyz, yaw, victims, target],
-                           {'client_hit_ts': 0, 'discard_entities_data': []})
-        await self.rpc('rpc_combat_skill_end', [skill, combat.combo or 0, seq + 1])
-
-    async def fight(self, mob):
-        await self.walk(mob.body.position)
-        await self.peer.wait_for(lambda: mob.guid in self.peer.scene_objects, desc=str(mob.template))
-        _, target, fields = self.peer.scene_objects[mob.guid]
-        boss = mob.template in (81022, 81023)
-        if boss:
-            self.assertEqual((fields['attr']['HP'], fields['attr']['HP_MAX']), (600000, 600000))
-            self.assertEqual(self.props['base']['level'], 1)
-        interval = self.tw.get('avatar_skill_base', self.basic)['cd']
-        hits = 0
-        while mob.body.died is None:
-            self.assertLess(hits, 300, mob.template)
-            self.assertFalse(self.role.combat.dead)
-            if math.dist(mob.body.position, self.role.actor.body.position) > 2:
-                await self.walk(mob.body.position)
-            self.now += interval + .01
-            # Time advances once per swing. Yield the TCP loop to the normal AI.
-            await asyncio.sleep(0)
-            await self.swing(mob, target)
-            hits += 1
-        self.assertIn(target, self.peer.deaths)
-        if boss:
-            self.assertLess(mob.body.died, mob.body.expires)
-            self.boss_hits[mob.template] = hits
-
-    @property
-    def tasks(self):
-        return self.props['tasks_data']
-
-    async def battle(self, tid, row):
-        await self.walk(row['special_monsters_pos'][0][0])
-        for no, count in rules.quotas(row).items():
-            def target(no=no):
-                return next((m for k, m in self.role.view.private_monsters.items()
-                             if k[0] == tid and m.template == no and m.body.died is None), None)
-            while self.tasks[tid].get(rules.KILLS, {}).get(no, 0) < count:
-                await self.peer.wait_for(target, desc=str(no))
-                await self.fight(target())
-        self.assertEqual(self.tasks[tid][rules.KILLS], rules.quotas(row))
-
-    async def collect_quest(self, tid, row):
-        await self.walk(row['collection_stuff_pos'])
-        no, = row['need_collection_stuff_no']
-
-        def nodes():
-            return [eid for kind, eid, fields in self.peer.scene_objects.values()
-                    if kind == b'CollectedEntity' and fields['No'] == no]
-
-        await self.peer.wait_for(nodes, desc='4023 herb basket')
-        eid, = nodes()
-        bar = await self.rpc('collect_in_task', eid, back='rpc_start_show_collect_bar')
-        self.assertEqual(bar, [str(no).encode(), eid])
-        self.assertFalse(self.tasks[tid].get(rules.COLLECT))
-        self.now += self.tw.get('collection_stuffs', no)['duration'] + .01
-        await self.peer.wait_for(lambda: self.tasks[tid].get(rules.COLLECT))
-
-    async def objective(self, tid, row, key):
-        if key == rules.KILLS:
-            return await self.battle(tid, row)
-        if key == rules.COLLECT:
-            return await self.collect_quest(tid, row)
-        if key == rules.HAND_IN:
-            # 4024 consumes the herb from 4023. 4056 takes the three beads from 4055.
-            await self.walk(story_engine.npc_points(self.tw, row['receiver_space_id'], row['receiver_id'])[0])
-            no, = row['normal_stuffs_no'][0][0]
-            count, = row['normal_stuffs_num'][0][0]
-            iid, = [i for i, s in item_entries(self.props[BAG]) if s['No'] == no]
-            await self.rpc('task_finish_hand_in_npc', tid.encode(), {iid: {'No': no, 'count': count}})
-            self.assertNotIn(iid, self.props[BAG])
-            return
-        if key == rules.CUTSCENE:
-            cue = await self.rpc('finish_task', tid.encode(), back='task_play_finish_animation')
-            self.assertEqual(cue, [{'task_no': row['no']}])
-        else:
-            scene, pos = position_for_objective(self.tw, row, key)
-            if scene:
-                self.assertEqual(self.peer.raw.map_no, scene, (row['no'], key))
-                await self.walk(pos)
-        if key == rules.ENTERED:
-            return  # Only a movement frame can trigger a trap.
-        args = ()
-        if key == rules.DEBATE:
-            choices = sorted(story_engine.valid_debate_branches(self.tw, row['ques_argue_no']))
-            args = (list(next((c for c in choices if c), [-1])), {}, [])
-        name = next(name for name, field in rules.REQUESTS.items() if field == key)
-        await self.rpc(name, tid.encode(), *args)
-
-    async def finish(self, tid):
-        no = self.tasks[tid]['No']
-        row = self.tw.get('tasks', no)
-        if no == 15259:
-            await self.movie(15242)
-        dest = story_engine.transfer_target(self.tw, row)
-        if dest and dest[0] != self.peer.raw.map_no:
-            await self.rpc('try_transfer_to_task_inst', tid.encode())
-            self.assertEqual(self.peer.raw.map_no, dest[0])
-            await self.arrive()
-            await self.rpc('loading_completed', {})
-        for key in rules.requirements(self.tw, row):
-            if not self.tasks[tid].get(key):
-                await self.objective(tid, row, key)
-                self.assertTrue(self.tasks[tid].get(key), (no, key, self.server.gaps.counts))
-        await self.rpc('finish_task', tid.encode())
-        if no == 15250:
-            await self.movie(no)
-        if self.role.pending:
-            await self.arrive()
-        self.assertEqual(self.peer.expect_rpc('finish_task_back'), [1, 0, {'task_no': no}, tid.encode()])
-        self.assertEqual(self.props['tasks_finish_map'][no], 1)
-        self.completed.append(no)
-        if no == 15250:
-            self.assertEqual(self.peer.raw.map_no, rules.school_landing(self.tw, 2)[0])
-            await self.rpc('loading_completed', {})
-            # Step off the arrival point to trigger the first school quest.
-            await self.walk(position_for_objective(self.tw, self.tw.get('tasks', 4000), rules.DIALOG)[1])
-
-    async def story(self):
-        while True:
-            main = [tid for tid, item in self.tasks.items() if isinstance(item, dict)
-                    and self.tw.get('tasks', item['No'])['task_type'] == 1]
-            if not main:
-                break
-            tid, = main
-            no = self.tasks[tid]['No']
-            self.assertNotIn(no, self.completed)
-            await self.finish(tid)
-            if no == 50609:
-                await self.equip(101272)
-            if no == 4023:
-                await self.restart()
-        self.assertEqual(tuple(self.completed[:26]), rules.route(self.tw, 2))
-        self.assertEqual(self.completed[24:27], [15248, 15250, 4000])
-        self.assertEqual(set(self.boss_hits), {81022, 81023})
-        self.assertEqual((len(self.completed), self.completed[-2:]), (97, [4070, 6020]))
-        self.assertEqual(set(self.completed), set(self.props['tasks_finish_map']))
-        self.assertEqual((self.props['base']['level'], self.props['base']['exp']), (9, 3600))
-        self.assertEqual(self.peer.raw.map_no, 7)
-
-    async def equip(self, no):
-        iid, = [k for k, item in item_entries(self.props[GEAR]) if item['No'] == no]
-        self.assertEqual(await self.rpc('rpc_equip_stuff', iid, back='rpc_stuff_operation_back'), [3, 0, {}])
-        self.assertEqual(self.props[WORN][iid]['No'], no)
-        self.assertNotIn(iid, self.props[GEAR])
-
+class PureSolo(ShaolinJourney):
     def worn(self):
         return {self.tw.get('equips', item['No'])['subtype']: item['No']
                 for _, item in equipment.iter_items(self.props[WORN])}
@@ -402,13 +71,7 @@ class PureSolo(OfflineTest):
 
     async def field(self):
         spawn = self.tw.get('spaces.s5.reservation', 11)
-        station = min(coach.coaches(self.tw, 5), key=lambda r: math.dist(r['position'], spawn['position']))
-        dest, _ = coach.coach_stand_point(station)
-        await self.rpc('apply_enter_space', 5, b'', {'position': list(dest), 'call_from_client': True,
-                                                         'not_has_map_change': True})
-        self.assertEqual(self.peer.raw.map_no, 5)
-        await self.arrive()
-        await self.rpc('loading_completed', {})
+        await self.visit(5, spawn['position'])
         await self.walk(spawn['position'])
         template, = spawn['monsters_No']
         await self.peer.wait_for(lambda: len(self.peer.group(template)) == spawn['monster_num'][0])
@@ -451,6 +114,7 @@ class PureSolo(OfflineTest):
 
         # 3011 破旧的药锄. Real ingredients, no starter furnace or recipe scroll supplied.
         recipe = self.tw.get('com_formula', 3011)
+
         def held(n):
             return self.count(n) + self.count(n, 'identity_stuffs_data')
 
@@ -510,9 +174,8 @@ class PureSolo(OfflineTest):
     async def limits(self):
         base = self.props['base']
         self.assertEqual((base['level'], base['exp'], base['potential_point'][0]), (9, 3600, 0))
-        self.assertFalse(self.tasks)
+        self.assertEqual(self.active()[1], 6002)
         self.assertEqual(self.tw.get('tasks', 6020)['post_task'], (6002, 2730))
-        # story_engine drops the side leaf 6002 before applying 2730's level gate.
         self.assertNotIn(6002, self.props['tasks_finish_map'])
         needed = self.tw.get('tasks', 2730)['open_level']
         self.assertEqual(self.tw.level_start(needed) - base['exp'], 1900)
@@ -532,7 +195,8 @@ class PureSolo(OfflineTest):
         self.assertEqual(reply[0], welfare.ERROR_LEVEL_GIFT_LEVEL_NOT_ENOUGH)
         self.assertEqual(self.saved(), before)
         loop = self.tw.get('loop_task', cycled_tasks.SCHOOL_LOOPS[2])
-        levels = {'2730': needed, 'potential': potential_level, 'school': self.tw.get('play_index', loop['loop_task_relate_gameplay'])['open_level'],
+        levels = {'2730': needed, 'potential': potential_level,
+                  'school': self.tw.get('play_index', loop['loop_task_relate_gameplay'])['open_level'],
                   'gift': first_gift['lv'], 'divination': fuyuan.level_required(self.tw),
                   'piaomiaolu': piaomiaolu.load_rules(self.tw).open_level,
                   'jifeng': self.tw.get('play_index', 274)['open_level'],
@@ -542,6 +206,94 @@ class PureSolo(OfflineTest):
             levels[row['open_description']] = row['level']
         self.assertTrue(all(n > base['level'] for n in levels.values()))
         return levels
+
+    async def buy_supplies(self, tid, row):
+        # loop_task_sequence.random_task_base2 -> tasks.normal_stuffs_by_level.
+        # Pay the chamber_items price, then submit the actual inventory IDs.
+        materials = cycled_tasks.supply_materials(self.tw, row, self.experience()[0])
+        stacks = {}
+        for no, count in materials.items():
+            price = self.tw.get('chamber_items', no)['price']
+            gold = self.props['base']['gold']
+            held = self.count(no)
+            reply = await self.rpc('chamber_buy', no, count, price, back='chamber_event')
+            self.assertEqual(reply[1], 0, reply)
+            self.assertEqual(self.props['base']['gold'], gold - price * count)
+            self.assertEqual(self.count(no), held + count)
+            for iid, item in item_entries(self.props[NORMAL_BAG]):
+                if count and item['No'] == no:
+                    take = min(count, item['wc'])
+                    stacks[iid] = {'No': no, 'count': take}
+                    count -= take
+            self.assertEqual(count, 0)
+        pos = story_engine.npc_points(self.tw, row['receiver_space_id'], row['receiver_id'])[0]
+        await self.walk(pos)
+        before = {no: self.count(no) for no in materials}
+        await self.rpc('task_finish_hand_in_npc', tid, stacks)
+        for no, count in materials.items():
+            self.assertEqual(self.count(no), before[no] - count)
+
+    async def school_ring(self, tid):
+        steps = []
+        while tid in self.tasks:
+            no = self.tasks[tid]['No']
+            row = self.tw.get('tasks', no)
+            self.assertNotIn(no, steps)
+            if steps:
+                self.assertIn(no, self.tw.get('tasks', steps[-1])['post_task'])
+            steps.append(no)
+            for key in rules.requirements(self.tw, row):
+                if not self.tasks[tid].get(key):
+                    if key == rules.HAND_IN and cycled_tasks.is_school_supply(self.tw, row):
+                        await self.buy_supplies(tid, row)
+                    else:
+                        await self.objective(tid, row, key)
+                    self.assertTrue(self.tasks[tid].get(key), (no, key))
+            if row.get('finish_npc_no'):
+                points = story_engine.npc_points(self.tw, row['task_npc_world'], row['finish_npc_no'])
+                await self.walk(points[0])
+            ack = await self.rpc('finish_task', tid, back='finish_task_back')
+            self.assertEqual(ack, [True, 0, {'task_no': no}, tid.encode()], no)
+        return steps
+
+    async def school_day(self):
+        # task_service:1173 and master_task:92. If no household chores
+        # (difficulty 2) are offered, log in on the next game day.
+        loop = cycled_tasks.SCHOOL_LOOPS[2]
+        config = self.tw.get('loop_task', loop)
+        tid = str(loop)
+        for offset in range(21):
+            choices = self.props['cycled_tasks_data'][tid]['random_list']
+            self.assertEqual(len(choices), config['task_num1'])
+            pick = next((k for k in choices if self.tw.get('loop_task_sequence', k)['difficulty'] == 2), None)
+            if pick is not None:
+                break
+            await self.stop()
+            self.now += timedelta(days=1).total_seconds()
+            await self.boot()
+            self.assertEqual(self.experience(), (19, 28700))
+        else:
+            self.fail('No household chores offered in three weeks')
+        sequence = self.tw.get('loop_task_sequence', pick)
+        reward = self.tw.get('rewards', sequence['additional_reward_no'])
+        reply = await self.rpc('start_to_play_cycled_task', loop, pick, back='start_to_play_back')
+        self.assertEqual(reply, [True, 0])
+        await self.rpc('try_transfer_to_task_inst', tid)
+        await self.arrive()
+        await self.rpc('loading_completed', {})
+        self.assertEqual(self.peer.raw.map_no, config['npc_space'])
+        rings = []
+        for index in range(1, config['loop_num_in_each_round'] + 1):
+            if rings:
+                self.assertEqual(await self.rpc('fetch_task', tid, back='fetch_task_back'), [True, 0])
+            pool = 'random_task_base2' if index == config['task_school_sure'] else 'random_task_base'
+            self.assertIn(self.tasks[tid]['No'], sequence[pool])
+            rings.append(await self.school_ring(tid))
+            self.assertEqual(self.props['cycled_tasks_data'][tid]['total_cnt'], index)
+            self.assertEqual(self.props['school_play']['gongxun'], index * reward['school_gongxun'])
+            self.assertEqual(day_play.liveness(self.props), index)
+        self.assertEqual(self.peer.expect_rpc('cycled_task_round_finish'), [tid.encode(), rings[-1][-1]])
+        return rings, offset
 
     async def test_no_automatic_offers(self):
         self.config = replace(self.config, auto_chapter=False)
@@ -558,7 +310,8 @@ class PureSolo(OfflineTest):
         self.assertFalse(getattr(self.server.world, 'banquet_trial', None))
         initial_score = self.props['attr']['XIUWEI']
         self.assertEqual([base.get(k, 0) for k in WALLET], [0, 0, 0, 0])
-        await self.story()
+        self.gifts = 0
+        await self.opening()
         await self.improve()
         await self.field()
         await self.workshop()
@@ -568,7 +321,8 @@ class PureSolo(OfflineTest):
                 await self.restart()
         self.assertEqual(self.props['signin']['week_has_reward'], 3)
         self.assertEqual(self.gifts, 35)
-        self.assertEqual(len(self.props['signin']['signin_tag']), 7)
+        signin_days = len(self.props['signin']['signin_tag'])
+        self.assertEqual(signin_days, 7)
         await self.open_money_bags()
         levels = await self.limits()
         totals = self.saved()[0]
@@ -578,17 +332,55 @@ class PureSolo(OfflineTest):
         skills = {n: self.props['skills'][n]['_level'] for n in self.skills}
         self.assertEqual(skills, dict.fromkeys(self.skills, 9))
         self.assertGreater(self.props['attr']['XIUWEI'], initial_score)
+        await self.mingge(1, 178)
+        await self.restart()
+        second = []
+        while self.tasks:
+            tid, no = self.active()
+            self.assertEqual(self.tw.get('tasks', no)['chapter_no'], 2)
+            self.assertNotIn(no, self.completed)
+            await self.finish(tid)
+            second.append(no)
+        self.assertEqual(second[:3], [2730, 2877, 2899])
+        self.assertEqual((len(second), second[-1]), (79, 2873), second)
+        self.assertEqual(self.experience(), (19, 28700))
+        self.assertEqual(set(self.completed), set(self.props['tasks_finish_map']))
+        self.assertEqual(self.tw.get('tasks', second[-1])['post_task'], (2874,))
+        gate = self.tw.get('tasks', 2874)
+        self.assertEqual(gate['open_level'], 24)
+        self.assertEqual(self.experience()[0], levels['school'])
+        weekly_rewards = self.props['signin']['week_has_reward']
+        school, wait_days = await self.school_day()
+        self.assertEqual(self.experience(), (19, 28700))
+        score = self.props['attr']['XIUWEI']
+        merit = self.props['school_play']['gongxun']
+        await self.restart()
+        self.assertEqual(self.props['attr']['XIUWEI'], score)
+        self.assertEqual(self.props['school_play']['gongxun'], merit)
+        self.assertFalse(self.tasks)
+        self.assertEqual(self.props['cycled_tasks_data']['7']['total_cnt'], 5)
+        self.assertEqual(day_play.liveness(self.props), 5)
+        totals = self.saved()[0]
+        self.assertEqual([totals[k] for k in ('silver', 'free_diamond', 'diamond', 'com_token', 'bound_diamond')],
+                         [7000, 0, 0, 0, 0])
         await self.stop()
         # Real equipment rolls and hit counts vary. Keep the actual score in the run output.
         report = {
-            'status': 'server-only draft', 'days': len(self.props['signin']['signin_tag']),
-            'online_gifts': self.gifts, 'weekly_rewards': self.props['signin']['week_has_reward'],
+            'status': 'server-only draft', 'days': signin_days + wait_days, 'signin_days': signin_days,
+            'online_gifts': self.gifts, 'weekly_rewards': weekly_rewards,
             **totals, 'xiuwei': self.props['attr']['XIUWEI'], 'equipped': self.worn(),
             'skills': {self.basic: self.props['skills'][self.basic]['_level'], **skills},
             'main': self.completed, 'boss_casts': self.boss_hits,
             'titles': sorted(self.props['title']['title']), 'scenery': list(self.props['tianjimilu']['scenery']),
             'collected': {n: self.count(n, 'identity_stuffs_data') for n in (904001, 905001, 906001)},
             'craft_3011_missing': self.missing, 'liveness': day_play.liveness(self.props),
-            'exp_to_2730': self.tw.level_start(levels['2730']) - totals['exp'], 'required_levels': levels,
+            'chapter_two': second, 'total_completed': len(self.props['tasks_finish_map']),
+            'mingge': 178, 'school_rings': school, 'school_merit': merit,
+            'next_task': gate['no'], 'next_name': gate['task_name'], 'next_level': gate['open_level'],
+            'exp_needed': self.tw.level_start(gate['open_level']) - totals['exp'],
+            'required_levels': levels, 'exp_to_20': self.tw.level_start(20) - totals['exp'],
+            'verified': ['装备穿戴', '称号', '成就', '技能升级', '采集', '风景', '商会', '签到',
+                         '在线礼物', '侠义豪杰', '脸谱穿戴', '二章抉择', '少林课业', '活跃度'],
+            'cold_restart': True,
         }
         print(json.dumps(report, ensure_ascii=False))
