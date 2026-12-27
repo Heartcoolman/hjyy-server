@@ -5,12 +5,13 @@ skill_helper:139–283, imp_team:63–72, imp_bandit_boss:9, treasure_player_flo
 All player actions including kills and claims cross the socket.
 """
 import asyncio
+import json
 import time
 from random import Random
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import bandit_boss, battle_effects, dungeon, mail, p11_dmj as dmj
+from hjyy.services import bandit_boss, battle_effects, battle_range, dungeon, mail, p11_dmj as dmj
 from hjyy.services import p12_combat_dungeon_gaps as controls
 from hjyy.storage import guild as guild_store
 from tests.integration import test_dungeon_coop as coop
@@ -30,6 +31,20 @@ class Raids(Loopback):
         await super().asyncSetUp()
         self.world.p11_pve.rng = Random(129)
         self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
+        self.cast_errors = {}
+        self.issued = {}
+        def observe(record):
+            # The wire error is an empty dict. Correlate a refused cast with
+            # its own connection's diagnostic, never a teammate's failure.
+            message = record.getMessage()
+            if 'combat_cue_rejected' in message:
+                entry = json.loads(message)
+                if entry.get('event') == 'combat_cue_rejected' and entry['rpc_name'] == 'combat_skill_begin':
+                    self.cast_errors[entry['session_id']] = entry['reason']
+            return True
+        journal = self.server.logs.handlers['protocol']
+        journal.addFilter(observe)
+        self.addCleanup(journal.removeFilter, observe)
 
     def listen(self, *names):
         for name in names:
@@ -104,6 +119,42 @@ class Raids(Loopback):
                 return
         self.fail(f'could not land a hit on moving monster {actor.template}')
 
+    async def begin_swing(self, peer, player, actor, xyz, yaw, target_position):
+        # imp_combat:21–31, skill_service:620,661. Both success and
+        # refusal complete the request. A rejected start cannot report a hit.
+        success = 'rpc_combat_skill_begin_succ'
+        error = 'rpc_combat_skill_begin_error'
+        in_cd = 'rpc_combat_skill_begin_report_in_cd'
+        self.listen(success, error, in_cd)
+        sid = player.session.session_id
+        tid = max(player.combat.last_tid, self.issued.get(sid, 0)) + 1
+        self.issued[sid] = tid
+        self.assertNotIn(sid, self.cast_errors)
+        self.assertFalse(any(peer.has_rpc(name) for name in (success, error, in_cd)))
+        method = 'combat_skill_begin'
+        self.assertEqual(self.routes.by_index[calculate_rpc_index(method)], method)
+        self.routes.by_name[method].match_keywords(1, {})
+        await peer.call(method, [yaw, xyz, b'', 0, actor.entity.wire_id, b'', 0, 1, 101, tid, [], b'', []])
+        await peer.wait_for(lambda: any(peer.has_rpc(name) for name in (success, error, in_cd)),
+                            desc='cast result')
+        self.assertFalse(peer.has_rpc(in_cd), peer.seen(in_cd))
+        if peer.has_rpc(error):
+            self.assertEqual(peer.expect_rpc(error), [{}])
+            self.assertFalse(peer.has_rpc(success))
+            self.assertLess(player.combat.last_tid, tid)
+            await peer.wait_for(lambda: sid in self.cast_errors, desc='reason for rejected cast')
+            reason = self.cast_errors.pop(sid)
+            if reason == 'cast_out_of_reach':
+                self.assertNotEqual((tuple(xyz), target_position),
+                                    (player.actor.body.position, actor.body.position))
+            else:
+                self.assertEqual(reason, 'disabled_cast')
+                self.assertTrue(player.combat.dead or any(battle_effects.has(player.combat.effects, k)
+                                                          for k in ('fb_skill', 'control')))
+            return None
+        self.assertEqual(peer.expect_rpc(success), [{'skill_tid': tid}])
+        return tid
+
     async def swing(self, actor, i, lethal):
         peer, player = self.peers[i], self.players[i]
         await peer.wait_for(lambda: player.combat.pending_cd is None and
@@ -112,7 +163,6 @@ class Raids(Loopback):
                             desc='target ready after pursuit')
         await self.ready(i)
         await self.approach(peer, player, actor)
-        tid = player.combat.last_tid + 1
         eid = actor.entity.wire_id
         await peer.call('combat_change_target', eid)
         await peer.wait_for(lambda: player.combat.target == eid or player.combat.dead,
@@ -122,10 +172,9 @@ class Raids(Loopback):
         if target_position != player.actor.body.position:
             await self.approach(peer, player, actor)
         xyz, yaw = list(player.actor.body.position), player.actor.body.yaw
-        result = await self.rpc(peer, 'combat_skill_begin',
-                                [yaw, xyz, b'', 0, eid, b'', 0, 1, 101, tid, [], b'', []],
-                                back='rpc_combat_skill_begin_succ')
-        self.assertEqual(result, [{'skill_tid': tid}])
+        tid = await self.begin_swing(peer, player, actor, xyz, yaw, target_position)
+        if tid is None:
+            return False
         await peer.wait_for(lambda: not actor.body.resolving, desc='target attack resolved')
         if player.combat.dead or battle_effects.has(player.combat.effects, 'fb_skill'):
             return False
@@ -148,6 +197,28 @@ class Raids(Loopback):
         if lethal:
             self.assertIsNotNone(actor.body.died)
         return True
+
+    async def test_s4_range_change_between_selection_and_cast_requires_fresh_approach(self):
+        peer = await self.group(1, 10)
+        inst = await self.enter(2126)
+        player, target = self.players[0], inst.by_serial[6]
+        skill = self.tw.get('skill', '101_1')
+        await self.approach(peer, player, target)
+        await peer.call('combat_change_target', target.entity.wire_id)
+        await peer.wait_for(lambda: player.combat.target == target.entity.wire_id, desc='selected target')
+        self.assertTrue(battle_range.in_reach(self.tw, player.actor, target, skill))
+        xyz, yaw = list(player.actor.body.position), player.actor.body.yaw
+        pos, hp = target.body.position, target.body.attrs['HP']
+        # A previously valid client pose must not authorize a remote strike.
+        await self.move_to(player, inst.entrance)
+        self.assertFalse(battle_range.in_reach(self.tw, player.actor, target, skill))
+        self.assertIsNone(await self.begin_swing(peer, player, target, xyz, yaw, pos))
+        self.assertEqual(self.server.gaps.counts['combat', 'combat_skill_begin', 'cast_out_of_reach'], 1)
+        self.assertIsNone(player.combat.cast)
+        self.assertEqual(target.body.attrs['HP'], hp)
+        await self.strike(target, lethal=False)
+        self.assertLess(target.body.attrs['HP'], hp)
+        self.assertGreater(target.body.attrs['HP'], 0)
 
     async def test_s5_solo_and_team_weekly(self):
         await self.private_clock()

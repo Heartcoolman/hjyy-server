@@ -30,6 +30,7 @@ RPC_NAMES = [
     'rpc_email_receive_email', 'rpc_email_unread_num_changed', 'team_event',
     'team_positions_event', 'client_sync_with_errcode',
     'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap', 'rpc_stuff_operation_back',
+    'rpc_interactcom_change_state_back',
 ]
 IDX_MAP = {calculate_rpc_index(n): n for n in RPC_NAMES}
 

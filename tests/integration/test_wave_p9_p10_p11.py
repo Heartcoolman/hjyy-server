@@ -77,7 +77,7 @@ class Checkpoint(unittest.TestCase):
             self.assertEqual(twice, old)
 
 
-class Live(OfflineTest):
+class Live(raid.RaidProgress, OfflineTest):
     open_peers = coop.DungeonCoop.open_peers
     new_peer = coop.DungeonCoop.new_peer
     make_team = coop.DungeonCoop.make_team
@@ -526,8 +526,6 @@ class Live(OfflineTest):
 
     stop_loop = coop.DungeonCoop._stop_dungeon_loop
     item_count = coop.DungeonCoop._count_item
-    kill = staticmethod(raid.RaidSockets.kill)
-    reach_boss = raid.RaidSockets.reach_boss
 
     async def run_raid(self, scene):
         leader = await raid.RaidSockets.group(self, 10, 10)
