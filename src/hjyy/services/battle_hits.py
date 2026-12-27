@@ -3,17 +3,16 @@ import asyncio
 from dataclasses import dataclass
 import math
 import random
-import time
 
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
 from . import equip_repair, equipment
 from .battle_math import Hit, calculate, player_attrs
 from .battle_range import in_area, in_reach
-from .combat import (Cast, monster_manager, avatar_death, dismount, finish, valid_party, visible,
+from .combat import (Cast, monster_manager, avatar_death, finish, valid_party, visible,
                      visible_dead_ally)
 from .combat_effect import combat_effect
-from .qinggong import cancel_flight_locked
+from .revive import commit_damage
 from .tables import TableError, positive
 from .tw_contracts import sync_event
 
@@ -31,7 +30,7 @@ def _behit(actor, hit, skill):
         innate = actor.body.point.innate
         flinch &= not any(row.get('pt_hit') or row.get('pt_normal_hit') for row in innate)
     flags = int(flinch) | (hit.blocked << 3) | (hit.heal << 5) | (hit.critical << 6)
-    if skill.get('atk_type') == 2:
+    if skill.get('_attack_kind', skill.get('atk_type')) == 2:
         flags |= 128
     return [actor.entity.wire_id, list(actor.body.position), actor.body.yaw,
             int(hit.blocked), hit.amount, 0, 0, flags]
@@ -210,7 +209,8 @@ def _point(tw, cast, key):
 def _targets(world, player, cast, point, rows, selected):
     if type(rows) is not list or type(selected) is not bytes:
         return 'invalid_hit_target'
-    single = point.get('attack_range') == 1
+    bound = getattr(cast, 'combo_target', b'')
+    single = point.get('attack_range') == 1 or bool(bound and point.get('area_type') == 1)
     if len(rows) > len(player.view.members) + 1 or single and len(rows) > 1:
         return 'hit_target_count'
     # skill_helper.py:547,656 sends the locked ID even when an area misses it.
@@ -258,9 +258,13 @@ def _targets(world, player, cast, point, rows, selected):
             elif not in_reach(world.tw, player.actor, actor, cast.row):
                 return 'hit_out_of_reach'
         found.append(actor)
-    if selected and selected not in seen and (not area or selected != cast.target):
+    # 6209 heals the selected teammate (620901) and the caster (620903).
+    # The UI can retain the teammate in the selection slot for both.
+    self_hit = (bound and point.get('type_floor') == 4 and found == [player.actor]
+                and 4 in cast.row.get('target_party', ()))
+    if selected and selected not in seen and (not (area or self_hit) or selected != cast.target):
         return 'hit_target_mismatch'
-    if single and cast.target and found and cast.target not in seen:
+    if single and cast.target and found and cast.target not in seen and not self_hit:
         return 'hit_target_mismatch'
     if rows and not found:
         return 'hit_outside_area'
@@ -427,18 +431,17 @@ async def _guild_hits(world, player, targets, cast, point, now):
         state, actor = peer.combat, peer.actor
         if not wars.war_pair(world, player, peer):
             return 'invalid_war_target'
-        if _invincible(state.effects):
+        effects = buffs.active(state.effects, now, actor.body.spaceno, battle=True)
+        if _invincible(effects):
             continue
         hit = calculate(tw, 'player', buffs.adjust(player_attrs(source), player.combat.effects),
-                        buffs.adjust(player_attrs(actor), state.effects), cast.row, cast.growth, point, pvp=True)
-        damage = min(hit.amount, player_attrs(actor)['HP'])
-        if damage <= 0:
+                        buffs.adjust(player_attrs(actor), effects), cast.row, cast.growth, point, pvp=True)
+        pools = (state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy())
+        remaining, _ = buffs.absorb_damage(effects, pools[0], hit.amount, tw, now, actor.body.spaceno)
+        damage = min(math.ceil(remaining), player_attrs(actor)['HP'])
+        if hit.amount <= 0:
             continue
         fatal = damage == player_attrs(actor)['HP']
-        effects = buffs.active(state.effects, now, actor.body.spaceno, battle=not fatal, death=fatal)
-        if fatal:
-            await cancel_flight_locked(world, peer)
-            await dismount(world, peer)
 
         def hurt(data, amount=damage):
             data['attr']['HP'] -= amount
@@ -449,9 +452,8 @@ async def _guild_hits(world, player, targets, cast, point, now):
 
         key = 'guild_hit:' + uuid4().hex
         try:
-            receipt = await state.commit(
-                world, peer, effects=effects, battle=not fatal, target=b'' if fatal else None,
-                manual=False if fatal else None, edit=hurt, operation=key,
+            receipt = await commit_damage(
+                world, peer, now, effects, hurt, fatal=fatal, pools=pools, operation=key,
                 extra_commit=wars.hit_guard(world, player, peer, key, fatal))
         except wars.WarEnded:
             return 'invalid_war_target'
@@ -461,11 +463,6 @@ async def _guild_hits(world, player, targets, cast, point, now):
         packet = _behit(actor, hit, cast.row)
         _packed(source, attack, [packet])
         if fatal:
-            state.dead = True
-            state.fields.clear()
-            state.stop(peer, now)
-            actor.activity.finish(cancelled=True)
-            actor.stop_run(time.monotonic(), landing=True)
             actor.sync(sync_event('Die'), avatar_death([attack, packet]))
         await finish(world, peer, receipt)
     await finish(world, player)
@@ -814,9 +811,9 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
     actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
     damaging = bool(point.get('damage_pct'))
     attacker = buffs.adjust(body.attrs, body.effects)
-    attrs = buffs.adjust(player_attrs(actor), state.effects, player_tw=tw)
     scene = actor.body.spaceno
     effects = buffs.active(state.effects, now, scene, battle=True, death=False)
+    attrs = buffs.adjust(player_attrs(actor), effects, player_tw=tw)
     invincible = _invincible(effects)
     if invincible or not damaging:
         hit = Hit(0, False, False, False)
@@ -826,8 +823,9 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         bonus = _extra_skill_dmg(effects, skill['id'])
         if bonus:
             hit = Hit(int(hit.amount * (1 + bonus)), hit.critical, hit.blocked, hit.heal)
-    buffs.init_shields(effects, attrs, state.shields, state.gp_shields, state.spent_gp)
-    remaining, _broken = buffs.absorb_damage(effects, state.shields, hit.amount, tw,
+    shields, gp_shields, spent = state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy()
+    buffs.init_shields(effects, attrs, shields, gp_shields, spent)
+    remaining, _broken = buffs.absorb_damage(effects, shields, hit.amount, tw,
                                              now, scene, battle=True)
     gp_after = None
     if not invincible and damaging:
@@ -835,21 +833,21 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         if raw_gp:
             reduce = buffs.modifier(effects, 'REDUCE_GP_DAMAGE')
             gp_damage = raw_gp * max(0.0, 1.0 - reduce)
-            for no in list(state.gp_shields):
+            for no in list(gp_shields):
                 if gp_damage <= 0:
                     break
                 if no not in effects:
-                    del state.gp_shields[no]
+                    del gp_shields[no]
                     continue
-                value = state.gp_shields[no]
+                value = gp_shields[no]
                 if value <= 0:
                     continue
                 if gp_damage >= value:
                     gp_damage -= value
-                    del state.gp_shields[no]
-                    state.spent_gp.add((no, effects[no].start))
+                    del gp_shields[no]
+                    spent.add((no, effects[no].start))
                 else:
-                    state.gp_shields[no] = value - gp_damage
+                    gp_shields[no] = value - gp_damage
                     gp_damage = 0.0
             if gp_damage > 0:
                 before = attrs.get('GP', 0)
@@ -869,12 +867,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         dead_buff = saved_row.get('dead_buff')
         if positive(dead_buff) and f'{dead_buff}_1' in tw.rows.get('buffs', {}):
             buffs.apply(effects, tw, dead_buff, now, scene, battle=True)
-    if not hp:
-        effects = buffs.active(effects, now, scene, battle=False, death=True)
-        buffs.prune_shields(effects, state.shields, state.gp_shields)
-        await cancel_flight_locked(world, player)
-        await dismount(world, player)
-    else:
+    if hp:
         _apply(tw, effects, point, 2, index, now, scene, True)
         if remaining > 0:
             p11_dmj.on_monster_hit(world, player, mob, effects, now)
@@ -891,8 +884,8 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
                                                     killer_id=mob.entity.wire_id)
             state.resolve_killer(tw, data['base'])
 
-    receipt = await state.commit(world, player, effects=effects, battle=bool(hp),
-                                 target=None if hp else b'', manual=None if hp else False, edit=hurt)
+    receipt = await commit_damage(world, player, now, effects, hurt, fatal=not hp,
+                                  pools=(shields, gp_shields, spent))
     actual = max(0, attrs['HP'] - hp)
     if actual and hasattr(world, 'p11_team'):
         world.p11_team.taken(player, mob, actual, skill.get('id', 0))
@@ -903,12 +896,6 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
     if damaging:
         _packed(mob, attack, [behit])
     if not hp:
-        state.dead = True
-        state.fields.clear()
-        state.stop(player, now)
-        stamp = time.monotonic()
-        actor.activity.finish(cancelled=True)
-        actor.stop_run(stamp, landing=True)
         actor.sync(sync_event('Die'), avatar_death([attack, behit]), observers=not body.point.task_id)
         if body.point.task_id:
             actor.sync(sync_event('Die'), avatar_death(), owner=False)
@@ -979,6 +966,32 @@ def _buff_targets(world, player, cast, skill):
     return [choices[0][2]]
 
 
+async def field_host_hit(world, player, cast, host, effect, now):
+    """TW magic_fields 217001/314002 target=2, buffs 540200/540213.
+
+    The field supplies the period. Each short-lived effect has exactly one
+    immediate hit and the hit belongs to this host, never the selected mob.
+    Retain the originating cast's learned damage row and kill ownership.
+    """
+    if (effect.row.get('hit_start_times') != (0.0,) or cast.growth is None
+            or player.combat.dead or cast.epoch != player.view.epoch
+            or effect.source_guid != player.actor.guid or host.body.resolving
+            or host.body.effects.get(effect.row['No']) is not effect
+            or visible(world, player, host.entity.wire_id) is not host):
+        return
+    hits = effect.row['add_hit_ids']
+    if len(hits) != 1:
+        return
+    hit_id, level = hits[0]
+    sid = f"{cast.row['id']}_{level}_{hit_id}"
+    point = world.tw.rows['hit_points'].get(sid)
+    if (point and point.get('sid') == sid and point.get('hit_point') == hit_id
+            and point.get('skill_id') == cast.row['id'] and point.get('ignore_region') == 1
+            and 0 in point.get('target_party', cast.row.get('target_party', ()))
+            and point.get('damage_pct')):
+        await strike(world, player, [host], cast, point, now)
+
+
 async def _buff_hit(world, player, hit_id, hit_lv, now, source_guid=None):
     tw = world.tw
     point = _hit_points(tw).get(hit_id)
@@ -1012,6 +1025,8 @@ async def tick_buff_hits(world, player, now):
     current = buffs.active(state.effects, now, scene, battle=True)
     active = {}
     for no, effect in current.items():
+        if no in (540200, 540213):
+            continue  # Only the hostile field's monster host can emit these hits.
         times = effect.row.get('hit_start_times')
         hits = effect.row.get('add_hit_ids')
         if not times or not hits:

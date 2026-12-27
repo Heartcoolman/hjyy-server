@@ -26,6 +26,15 @@ class Effect(NamedTuple):
     source_guid: int | None = None
 
 
+def transferable(row):
+    """server-only draft. Scene entry, form, off-battle and offline-only
+    cleanup flags are authoritative. Only finite windows are checkpointed.
+    """
+    return (row['No'] not in _ENTRY and not row.get('offline_delete')
+            and not row.get('change_space_delete') and not row.get('change_battle_space_delete')
+            and not row.get('TY_SCHOOL_SKILL_MAKEUP') and row.get('rm_cond') != 21)
+
+
 def fields(effects, innate=()):
     # battle_members/imp_common:7 and buff_item2:35,74,78 use tenths.
     result = {}
