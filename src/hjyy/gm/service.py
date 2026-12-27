@@ -617,7 +617,8 @@ class GmService:
             'name': cat.monster_name(actor.template),
             'position': [round(float(v), 3) for v in actor.pose[:3]],
             'yaw': round(float(actor.pose[3]), 4),
-        } for (sc, serial), actor in sorted(world.monsters.items()) if sc == sid]
+        } for (sc, serial), actor in sorted(
+            world.monsters.items(), key=lambda item: (item[1].placement or 0, item[1].guid)) if sc == sid]
         markers = [{
             'id': k,
             'name': row['name'],

@@ -44,7 +44,7 @@ from .catalog_world import catalog_world
 from .chamber import refresh_chamber
 from .chapter import SettlementInterrupted, StoryMovie, target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
-from .monsters import MonsterPoint
+from .monsters import MonsterPoint, public_candidates, public_map, world_points
 from .opening import Opening
 from .outfits import OutfitError, Outfits
 from .scene_catalog import SceneCatalog
@@ -326,6 +326,9 @@ class World:
         self.npcs = {}
         self.entrance_npcs = {}
         self.monsters = {}
+        # Visits keeps one public instance per map across trips and relogs.
+        # Loading is per instance, even after its last static actor has died.
+        self._wild_instances = {}
         self.reward_encounters = {}
         self.reward_tasks = set()
         self._automatic = set()
@@ -449,8 +452,12 @@ class World:
         task_items, normal_items = candidate.task_items, candidate.normal_items
         scene = tables.get('scenes', self.app.space.number)
         wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
-        if self.monsters and tw.rows.entries != self.tw.rows.entries:
-            raise TableError('monsters', reason='remove_before_reload')
+        changed = self.tables is not None and tw.rows.entries != self.tw.rows.entries
+        if self.monsters and changed:
+            if self.app.space.occupants or any(
+                    mob.body.point.world_space is None or mob.body.resolving
+                    for mob in self.monsters.values()):
+                raise TableError('monsters', reason='remove_before_reload')
         if self.app.space.occupants and self.tables:
             if self._wardrobe != wardrobe:
                 raise TableError('items', reason='players_in_scene')
@@ -521,6 +528,10 @@ class World:
         self.limits = limits
         self._wardrobe = wardrobe
         self._automatic = automatic
+        if changed:
+            # Only idle automatic populations can pass the checks above.
+            self.monsters.clear()
+            self._wild_instances.clear()
 
     def _npc(self, tables, row, anchor):
         if row['scene'] != self.app.space.number or row['source'] != 'server':
@@ -553,6 +564,38 @@ class World:
         self._automatic.discard(placement)
         return self.npcs.pop(placement, None)
 
+    async def _load_world_monsters(self, player):
+        """Start a public population on confirmed arrival. server-only draft."""
+        scene = player.actor.body.spaceno
+        space = self.visits.instances.get(scene)
+        if (not space or self._wild_instances.get(scene) == space or player.pending
+                or (player.space_id or self.app.space.id) != space
+                or not public_map(self.tw, scene) or self.visits.is_dungeon(scene)):
+            return
+        async with self._reload_lock:
+            if self._wild_instances.get(scene) == space:
+                return
+            # A console placement made before entry is a single-actor
+            # diagnostic. Timed boss/event pools use their own string keys.
+            if any(s == scene and type(key) is int and mob.body.point.world_space is None
+                   for (s, key), mob in self.monsters.items()):
+                return
+            points = await asyncio.to_thread(world_points, self.tw, scene, space)
+            if (self.visits.instances.get(scene) != space
+                    or self.players.get(player.actor.guid) is not player):
+                return
+            old = {key: mob for key, mob in self.monsters.items()
+                   if key[0] == scene and mob.body.point.world_space is not None}
+            if any(mob.body.resolving for mob in old.values()):
+                return
+            actors = {point.key: point.create(self.app) for point in points
+                      if point.key in old or point.key not in self.monsters}
+            for key, mob in old.items():
+                mob.body.retired = True
+                del self.monsters[key]
+            self.monsters.update(actors)
+            self._wild_instances[scene] = space
+
     async def spawn_monster(self, scene, serial, *, reservation=False):
         if not self.app.config.catalog_items:
             raise TableError('monsters', reason='catalog_required')
@@ -561,6 +604,8 @@ class World:
         point = await asyncio.to_thread(MonsterPoint.load, tw, scene, serial, reservation)
         if tw is not self.tw:
             raise TableError('monsters', reason='stale_generation')
+        if public_map(tw, scene) and not point.attackable:
+            raise TableError('monsters', point.number, reason='not_attackable')
         key = point.key
         if key not in self.monsters:
             self.monsters[key] = point.create(self.app)
@@ -875,8 +920,8 @@ class World:
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
             if guide is not None:
                 result[guide.guid] = guide
-        result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
-                       if scene == scene_id and not actor.body.retired})
+        if self.monsters:
+            result.update(public_candidates(self.monsters, scene_id, viewer))
         if self.app.config.share_avatars:
             result.update({key: p.actor for key, p in self.players.items()
                            if not p.pending and p.actor.body.spaceno == scene_id
@@ -968,6 +1013,7 @@ class World:
                                 day = today
                             await zongmen.tick_locked(self, player)
                             await b2_pvp_social.tick_locked(self, player, stamp)
+                            await self._load_world_monsters(player)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))

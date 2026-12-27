@@ -157,6 +157,10 @@ async def enter_interactive(world, player, serial, *, now=None):
     if row is None or not inside(row, player.actor.body.position):
         return None
     memory = memory_for(player.session)
+    if memory.scope is None:
+        # A direct prompt may precede the first position sample. Do not
+        # discard it and issue a second ID on the first geometry pass.
+        memory.scope = scope
     key = scope, serial
     if key in memory.triggered or key in memory.prompts.values():
         return None
@@ -195,6 +199,10 @@ async def press_interactive(world, player, trap_id):
         LOG.debug('Ignored interactive trap press without an open prompt')
         return None
     scope, serial = key
+    if not _ready(player) or scope != _scope(world, player):
+        memory.prompts.pop(trap_id)
+        memory.ready_at.pop(trap_id, None)
+        return None
     manager = getattr(world, 'dungeons', None)
     inst = manager.instance_for_player(player) if manager else None
     flow = getattr(inst, 'flow', None)
@@ -208,9 +216,6 @@ async def press_interactive(world, player, trap_id):
             return None
     memory.prompts.pop(trap_id)
     memory.ready_at.pop(trap_id, None)
-    if not _ready(player) or scope != _scope(world, player):
-        LOG.debug('Ignored interactive trap %s press: player or scene changed', serial)
-        return None
     row = interactive_row(world.tw, scope[0], serial)
     if row is None or not inside(row, player.actor.body.position):
         LOG.debug('Ignored interactive trap %s press: out of range', serial)
@@ -239,7 +244,8 @@ async def step_traps_locked(world, player, *, armed=()):
     change = evaluate_traps(world.tw, scope[0], player.actor.body.position,
                             active_traps=memory.active, armed=armed)
     memory.active = change.inside
-    for serial in sorted(change.left):
+    prompted = {n for key, n in memory.prompts.values() if key == scope}
+    for serial in sorted(change.left | (prompted - change.inside)):
         if await leave_interactive(world, player, serial):
             LOG.debug('Withdrew interactive trap %s: player left', serial)
     targets = []
@@ -271,4 +277,5 @@ def load_world_reservations(tw, scene):
 def load_world_monsters(tw, scene):
     """Start-loaded static monsters. The tables give no basis for exp, coins or drops."""
     return tuple(row for row in _rows(tw, scene, 'monster')
-                 if row.get('is_loaded') == 1 and positive(row.get('monster_no')))
+                 if row.get('is_loaded') == 1 and 'weather_id' not in row
+                 and positive(row.get('monster_no')))
