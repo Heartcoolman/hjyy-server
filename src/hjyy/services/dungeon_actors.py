@@ -53,6 +53,7 @@ class SceneActors:
     npcs: dict = field(default_factory=dict)
     traps: dict = field(default_factory=dict)
     exits: dict = field(default_factory=dict)
+    fields: dict = field(default_factory=dict)
 
     def parent(self, world, flow):
         for serial in self.npcs.keys() - flow.npcs_present:
@@ -73,7 +74,7 @@ class SceneActors:
         yield from self.traps.values()
 
     def candidates(self, world, inst, player):
-        from . import dungeon_interactions
+        from . import dungeon_fields, dungeon_interactions
         scene, flow = player.actor.body.spaceno, inst.flow
         if scene == inst.spaceno:
             yield from self.parent(world, flow)
@@ -89,3 +90,4 @@ class SceneActors:
         for actor in dungeon_interactions.candidates(world, inst, player):
             actor.instance_wide = True
             yield actor
+        yield from dungeon_fields.candidates(world, inst, player)
