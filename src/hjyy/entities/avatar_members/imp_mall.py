@@ -40,9 +40,14 @@ async def handle_buy(session, name, args):
 
         def replies(code, payload):
             result = [('rpc_mall', 'buy', code, payload)]
-            if code and seen and seen[-1].startswith('appearance_'):
+            if code and seen and (seen[-1].startswith('appearance_') or seen[-1] in (
+                    'off_sale', 'unsupported_furniture', 'unsupported_realpet', 'unsupported_shared_duration')):
                 # imp_notice:15, text_msg[152216] substitutes one string.
                 tip = {
+                    'off_sale': '此商品不在販售期間。',
+                    'unsupported_furniture': '暫未開放家具擺放，無法購買。',
+                    'unsupported_realpet': '暫未開放寵物培育，無法購買。',
+                    'unsupported_shared_duration': '暫未開放公共時間續期，無法購買。',
                     'appearance_off_sale': '此商品不在販售期間。',
                     'appearance_already_unlocked': '已擁有此外觀，無需重複購買。',
                     'appearance_duplicate_view': '請先使用背包中的外觀道具，每次只能購買一件。',
@@ -62,7 +67,7 @@ async def handle_buy(session, name, args):
 
 
 async def handle_shop_buy(session, name, args):
-    """Keep coupon and dungeon rows separate even when their IDs coincide."""
+    """Shop IDs select distinct tables even when product IDs coincide."""
     from . import imp_p10_fuben_shop
     if args and type(args[0]) is int and args[0] == imp_p10_fuben_shop.shop.SHOP:
         return await imp_p10_fuben_shop.buy(session, name, args)

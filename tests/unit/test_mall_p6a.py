@@ -204,14 +204,14 @@ class Contract(unittest.TestCase):
 
 class Store(unittest.TestCase):
     def test_all_eight_tables_lookup_and_purchase(self):
-        state = fresh(level=40, diamond=2000000, silver=1000000, gold=500000)
+        state = fresh(level=70, diamond=2000000, silver=1000000, gold=500000)
         for type_no, item_no, cost, stuff, counter_name in (
                 (0, 3, 100, 501001, 'buy_count_normal'),
                 (1, 1, 100, 311001, 'buy_count_material'),
                 (2, 1, 60, 501003, 'buy_count_discount'),
                 (3, 104, 1314, 205240, 'buy_count_view'),
                 (4, 1, 1540, 206008, 'buy_count_horse'),
-                (6, 1, 480, 399106, 'buy_count_makeup')):
+                (6, 35, 250, 301186, 'buy_count_makeup')):
             row = TW.get(TABLES[type_no], item_no)
             self.assertEqual(mall.unit_price(row), cost)
             self.assertEqual(mall.lookup(TW, type_no, item_no), row)
@@ -242,7 +242,7 @@ class Store(unittest.TestCase):
 
     def test_black_coin_and_other_wallets_only_charge_the_mapped_field(self):
         for kind, no, field, lack in ((2, 44, 'black_coin', 24), (0, 2, 'silver', 23),
-                                       (1, 18, 'gold', 22), (0, 1, 'com_token', 112056)):
+                                       (1, 32, 'gold', 22), (0, 1, 'com_token', 112056)):
             state = fresh(level=40, diamond=100000)
             row = TW.get(TABLES[kind], no)
             cost = mall.unit_price(row)
@@ -302,7 +302,7 @@ class Store(unittest.TestCase):
     def test_insufficient_balance_codes(self):
         cases = (
             (fresh(silver=999), (0, 2, 1), 23),
-            (fresh(gold=199999), (1, 18, 1), 22),
+            (fresh(gold=49999), (1, 32, 1), 22),
             (fresh(diamond=0, free_diamond=99), (0, 3, 1), 21),
             (fresh(level=40, festival_coins={2000: 24}, diamond=100000), (13, 7, 1), 112056),
         )
@@ -697,7 +697,7 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.state(), before)
 
     async def test_shop_buy_refuses_without_grant_and_validates_args(self):
-        game = self.start(diamond=1000)
+        game = self.start(level=40, diamond=1000)
         before = deepcopy(game.state())
         result = await game.call('rpc_shop_buy', 15, 150, 1)
         self.assertEqual(result, [('rpc_shop_buy', [mall.LACK_MONEY, 15, []])])

@@ -51,7 +51,12 @@ class Contracts(unittest.TestCase):
                     state = self.fresh(body)
                     before = deepcopy(state)
                     gaps = []
-                    if self.buy(state, no, gaps=gaps):
+                    code = self.buy(state, no, gaps=gaps)
+                    if no == 15 or 57 <= no <= 65 or no == 69:
+                        self.assertEqual(code, mall.FORBIDDEN if no == 15 else mall.LACK_LEVEL)
+                        self.assertEqual(state, before)
+                        break
+                    if code:
                         self.assertEqual(state, before)
                         self.assertEqual(gaps, ['appearance_unverified_item'])
                         continue
