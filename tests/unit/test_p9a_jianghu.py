@@ -453,6 +453,9 @@ class Realm(Harness):
     def open(self):
         super().open()
         emails.ensure_schema(self.db.db)
+        # As in Runtime, patrols may bind an existing entrance actor. This
+        # isolated realm starts without any preloaded entrance placements.
+        self.entrance_npcs = {}
         self.app.config = SimpleNamespace(level_cap=129)
         self.session.char = SimpleNamespace(id=ENTITY)
         self.session.entity.wire_id = ENTITY
