@@ -228,12 +228,12 @@ class PartyPlay(OfflineTest):
             await role.arrive(self.start_map)
             self.assertNotIn('quest_no', role.peer.space)
             self.assertEqual(role.peer.receipts['rpc_instance_get_email_reward'], 1)
-            role.note('party clear', role.tid // 2, 'casts', len(role.peer.kills), 'kills observed')
+            role.note('party clear', role.tid, 'casts', len(role.peer.kills), 'kills observed')
         self.check_rewards(bosses)
         self.assertEqual(self.server.counters['rejected_moves'], 0)
         self.assertEqual(self.server.counters['position_corrections'], 0)
         self.assertFalse(self.audit.rejections)
-        self.assertEqual(self.audit.events['skill_begin'], sum(role.tid // 2 for role in self.party))
+        self.assertEqual(self.audit.events['skill_begin'], sum(role.tid for role in self.party))
 
     async def test_2050_two_players_separate_rooms_and_shared_clear(self):
         self.leader = self.controller(self.peer)

@@ -133,6 +133,7 @@ class Playable(OfflineTest):
         self.dodges = 0
         self.avoided = set()
         self.markers = []
+        self.edge_threats = set()
 
     def note(self, *description):
         if self.trace:
@@ -370,11 +371,30 @@ class Playable(OfflineTest):
             reply = await p.wait_rpc('rpc_equip_studio')
             self.assertEqual(reply[1], 0, reply)
 
-    async def cast(self, sid, targets):
+    def opening(self, mob):
+        """Use the last visible wind-up and public recast time to plan a safe tap."""
+        if mob.wire in self.edge_threats:
+            for when, caster, args in reversed(self.peer.hostile_casts[-8:]):
+                if caster != mob.wire:
+                    continue
+                delay = self.tw.get('skill', f'{args[1]}_1').get('common_cd', 0)
+                left = when + delay - self.clock.elapsed
+                if left > 0:
+                    return left
+                break
+        return math.inf
+
+    def animation_time(self, sid):
+        row = self.tw.get('skill', f'{sid}_1')
+        clip = dungeon_cues.timeline(row.get('skill_id') or sid, self.model_id)
+        return clip.get('min_duration') or clip['end']
+
+    async def cast(self, sid, targets, *, opponent=None, opener=None):
         p = self.peer
+        opener = opener or sid
         eid = targets[0]
         xyz, yaw = list(p.raw.xyz), p.raw.yaw
-        self.tid += 2
+        self.tid += 1
         tid = self.tid
         await p.call('combat_skill_begin', [yaw, xyz, b'', 0, eid, b'', 0, 1, sid, tid, [], b'', []])
         await p.barrier()
@@ -410,10 +430,21 @@ class Playable(OfflineTest):
         if not interrupted and end > previous:
             await p.barrier()
             await self.step(end - previous)
-        # SkillBase.clear also reports the owner cooldown on interruption.
-        # Never skip leaving a cast when control arrived before its cue.
-        await p.keyword('combat_skill_start_cd', skill_id=[sid if skill.get('use_same_cd') else main])
-        await p.call('rpc_combat_skill_end', [sid, 0, tid + 1])
+        # SkillBase:134–185 changes the combo without clearing its owner.
+        # Only continue if the actual target survived and there is time to
+        # finish the next animation before a visible threat. Never re-use
+        # the original multi-target list after another actor has died.
+        follow = skill.get('combo')
+        if (opponent and follow and not interrupted and not self.controlled()
+                and opponent.guid in p.entries and opponent.hp
+                and math.dist(opponent.xyz, p.raw.xyz) <= skill['attack_distance_horizontal']
+                and not p.hostile_casts[self.reacted:]
+                and self.opening(opponent) >= self.animation_time(follow)):
+            return await self.cast(follow, [eid], opponent=opponent, opener=opener)
+        # SkillBase.clear:214–237 sends the original skill and one cooldown,
+        # even if the last input was interrupted before its hit.
+        await p.call('rpc_combat_skill_end', [opener, 0, tid + 1])
+        await p.keyword('combat_skill_start_cd', skill_id=[opener])
         await p.barrier()
         self.cd[main] = self.clock.elapsed + self.tw.get('skill', f'{main}_1')['cd']
         if interrupted:
@@ -557,6 +588,8 @@ class Playable(OfflineTest):
                 distance = math.hypot(pos[0]-p.raw.xyz[0], pos[2]-p.raw.xyz[2])
                 retreat = reach + self.model['cap_box'][0] + .12
                 remaining = when + ts - self.clock.elapsed
+                if 0 < retreat - distance < self.run_speed * ts and retreat - distance <= 3.:
+                    self.edge_threats.add(mob.wire)
                 if (point['area_type'] == 3 and point.get('width') and retreat > distance + 3
                         and 0 < remaining and distance > point['width'] / 2 + .6):
                     width = point['width'] / 2 + self.model['cap_box'][0] + .04
@@ -601,7 +634,7 @@ class Playable(OfflineTest):
         p = self.peer
         mob = min(enemies, key=lambda m: math.dist(m.xyz, p.raw.xyz))
         if mob.wire != self.stamped:
-            self.note('target', mob.serial, mob.number, mob.hp, 'hp', p.props['attr']['HP'], 'casts', self.tid // 2)
+            self.note('target', mob.serial, mob.number, mob.hp, 'hp', p.props['attr']['HP'], 'casts', self.tid)
             self.stamped = mob.wire
             await p.call('combat_change_target', mob.wire)
             await p.barrier()
@@ -636,17 +669,19 @@ class Playable(OfflineTest):
                 and attrs['MP'] >= self.tw.get('skill_dmg', f'{RENEW}_{level_cap.HARD_CAP}')['MP']):
             mode, number = self.tw.get('skill', f'{RENEW}_1')['skill_change_on_start']
             self.assertEqual(mode, 3)
-            if await self.cast(number, [p.raw.entity.id]):
-                self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
-                self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
-            return
+            if self.opening(mob) >= self.animation_time(number):
+                if await self.cast(number, [p.raw.entity.id]):
+                    self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
+                    self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
+                return
         stacks = p.props.get('buffs_data', {}).get('oc_buffs', {}).get('3168196', {}).get('charge_level', 0)
         power = self.tw.get('buffs', '3168196_1')
         boost = boss and stacks < len(power['buff_level_coefficient']) and p.props['combat']['in_battle']
         if (boost or attrs['HP'] < attrs['HP_MAX'] * .85) and self.clock.elapsed >= self.cd.get(HEAL, 0):
-            if attrs['MP'] >= self.tw.get('skill_dmg', f'{HEAL}_{level_cap.HARD_CAP}')['MP']:
-                if not await self.cast(HEAL, [p.raw.entity.id]):
-                    return
+            if (attrs['MP'] >= self.tw.get('skill_dmg', f'{HEAL}_{level_cap.HARD_CAP}')['MP']
+                    and self.opening(mob) >= self.animation_time(HEAL)):
+                await self.cast(HEAL, [p.raw.entity.id])
+                return
         sid = BASIC
         if self.clock.elapsed < self.cd.get(BASIC, 0):
             await self.step(self.cd[BASIC] - self.clock.elapsed)
@@ -654,6 +689,9 @@ class Playable(OfflineTest):
             await self.evade(mob)
         if '3003' in p.props.get('buffs_data', {}).get('oc_buffs', {}):
             sid = self.tw.get('buffs', '3003_1')['skill_replace'][1]
+        if (window := self.opening(mob)) < self.animation_time(sid):
+            await self.step(window + .01)
+            return
         # Aim the rectangle from the last accepted pose. The server independently
         # checks collision, height, range, ownership and the per-cast cue.
         target = mob.xyz
@@ -677,14 +715,14 @@ class Playable(OfflineTest):
             return
         if mob.guid not in p.entries or not mob.hp:
             return
-        if not await self.cast(sid, group):
+        if not await self.cast(sid, group, opponent=mob if boss else None):
             return
         if boss and mob.hp and mob.guid in p.entries:
             await self.evade(mob)
         await self.step(.1)
         self.assertLess(mob.hp, before, (mob.number, self.where(), self.last_rejections() if mob.hp == before else []))
-        if self.tid % 200 == 0 or self.debug_battle and boss and self.tid % 20 == 0:
-            self.note('fighting', self.tid // 2, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
+        if self.tid % 100 == 0 or self.debug_battle and boss and self.tid % 10 == 0:
+            self.note('fighting', self.tid, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
                       'dodges', self.dodges, 'stacks', stacks, 'skill', sid, 'damage', before - mob.hp)
 
     async def dialogue(self, params):
@@ -798,7 +836,7 @@ class Playable(OfflineTest):
         self.assertTrue(p.hostile_casts, self.where())
         self.assertGreater(p.receipts['rpc_skill_notify'], 0, self.where())
         self.assertFalse(any(k.startswith('boss_in_battle_') for k in p.space), self.where())
-        self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid // 2)
+        self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_error'], 0)
         self.assertEqual(p.receipts['rpc_combat_skill_begin_report_in_cd'], 0)
 
@@ -930,7 +968,7 @@ class Playable(OfflineTest):
         bonus = await self.open_bonus()
         self.assertFalse(self.audit.rejections)
         events, relocations = self.audit.events, self.audit.relocations
-        self.assertEqual(events['skill_begin'], self.tid // 2)
+        self.assertEqual(events['skill_begin'], self.tid)
         self.assertGreaterEqual(events['jump_settled'], 1)
         if child:
             self.assertEqual(events['npc_dialog'], 4)
@@ -941,7 +979,7 @@ class Playable(OfflineTest):
         record = dict(scene=scene, seconds=round(clear_time, 2), initial=self.initial,
                       creates=Counter(kind for _, kind, *_ in p.created), removals=len(p.gone),
                       quests=list(dict.fromkeys(p.stages)), kills=len(p.kills), bosses=bosses,
-                      attacks=self.tid // 2, skills=self.skills_used,
+                      attacks=self.tid, skills=self.skills_used,
                       hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
                       notices=p.receipts['rpc_skill_notify'], evades=self.dodges, steps=p.frame,
                       buttons=self.buttons, portals=self.portals, warps=relocations['dungeon_event'],
