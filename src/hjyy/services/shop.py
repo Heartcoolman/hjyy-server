@@ -66,6 +66,54 @@ def _school_goods(state, tw, row, body, now):
                for key, value in npc.items())
 
 
+def _buy_guide_face(state, bag, row, count, body, now):
+    """TW NpcshopService:254, tasks.seller_stuff_no → shop 59. Server-only draft.
+
+    The five single-use offers take the previous quest's token as currency.
+    goto_btn_config[183] leads to Xiao Hong, npcs[18001].button_1_params=(47,).
+    """
+    from . import chapter, p9_jianghu_adventure as adventure, story_engine
+    from .item_routing import consume_material
+
+    tw, no, item = bag.data, row['goods_no'], row['prop_equip_no']
+    if (body is None or count != 1 or row.get('price') != 1 or row.get('limit_max') != 1
+            or row.get('limit_time') != 9999 or not row.keys() <= COLUMNS | {'choose_type'}
+            or tw.rows['npcshop_open_time'].get(row['npcshop_np']) != {'npcshop_no': row['npcshop_np']}):
+        return FORBIDDEN
+    if no in state.get(SHOP, {}):
+        return LIMIT
+    for tid, owned in chapter.instances(state.get(chapter.TASKS, {})):
+        task = tw.get('tasks', owned['No'])
+        if (task.get('seller_stuff_no') != (item,) or owned.get('ID') != tid
+                or owned.get('state') != DOING or not adventure.active_goal(state, tw, owned['No'])):
+            continue
+        vendor = tw.get('goto_btn_config', task['go_to_button'])
+        npc = tw.get('npcs', vendor['npc_id'])
+        parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
+        prior, = task['pre_task']
+        if (not state[chapter.FINISHED].get(prior) or state['base']['level'] < task['open_level']
+                or tw.get('npcshop_stuffs', item)['items_no'] != (no,)
+                or tw.get('tasks', prior).get('reward_stuffs_no') != (row['currency_type'],)
+                or npc.get('button_1_function') != 48 or npc.get('button_1_params') != (parent,)
+                or not story_engine.near_npc(tw, body, vendor['space_id'], vendor['npc_id'])):
+            return FORBIDDEN
+        # The token may occupy the last slot. Never publish a partial exchange.
+        draft = {NORMAL_BAG: {k: v.copy() if isinstance(v, dict) else v
+                              for k, v in state[NORMAL_BAG].items()}}
+        if not consume_material(draft, tw, row['currency_type'], row['price']):
+            return LACK
+        try:
+            bag.grant(draft, item, count)
+        except FieldError as exc:
+            if exc.reason in ('bag_full', 'over_limit'):
+                return FULL
+            raise
+        state[NORMAL_BAG] = draft[NORMAL_BAG]
+        state.setdefault(SHOP, {})[no] = dict(ID=no, count=count, ts_refresh=now)
+        return OK
+    return FORBIDDEN
+
+
 def buy(state, bag, no, count, now, *, body=None):
     # NpcshopService.buy:254, check_npc_shop_open:167; NpcshopItem.get_price:81,
     # get_refresh_type:49, can_buy:42 and NpcshopProp.get_or_create:239.
@@ -73,6 +121,9 @@ def buy(state, bag, no, count, now, *, body=None):
         return INVALID
     tw = bag.data
     row = tw.rows['npcshop_items'].get(no)
+    if (row and row.get('goods_no') == no and row.get('npcshop_np') == 59
+            and tw.rows['stuff_items'].get(row.get('prop_equip_no'), {}).get('face_id')):
+        return _buy_guide_face(state, bag, row, count, body, now)
     task_good = row and row.get('prop_equip_no') in tw.rows.get('task_stuffs', {})
     columns = COLUMNS | {'school_limit'} if task_good else COLUMNS
     if (not row or row['goods_no'] != no or not row.keys() <= columns

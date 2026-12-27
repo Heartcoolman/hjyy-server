@@ -432,11 +432,12 @@ def material_updates(props, delivery):
         return
     before = props.previous_root(delivery, TASKS) or {}
     for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
+        seller = 'seller_stuff_num' in item and 'cycle_number' not in item
         fields = (('normal_stuffs_num', 'seller_stuff_num', 'need_stuffs_num')
-                  if 'cycle_number' in item and tid != str(cycled_tasks.GUILD_LOOP)
+                  if seller or 'cycle_number' in item and tid != str(cycled_tasks.GUILD_LOOP)
                   else ('normal_stuffs_num',))
         if (tid in before and before[tid].get('No') == item['No']
-                and (item['No'] == side.NUMBER or 'cycle_number' in item)
+                and (seller or item['No'] == side.NUMBER or 'cycle_number' in item)
                 and item['state'] == DOING and not item.get(side.HANDED)):
             keys = [key for key in fields if before[tid].get(key) != item.get(key)]
             if keys:
@@ -548,6 +549,21 @@ def _dedicated(tw, item):
 
 def _main_done(tw, done):
     return {n for n in done if n not in INDEPENDENT and tw.rows['tasks'].get(n, {}).get('task_type') == 1}
+
+
+def award_story(state, world, row):
+    """TW 63.1.1.79 tasks.bottom_exp → task_bottom_exp[1].bottom_exp, server-only draft.
+
+    Nine school endings lead to 6020. Apply the floor to cumulative XP after
+    the ordinary grant, under the same realm seal and in the same transaction.
+    """
+    late.award(state, world, row)
+    if row.get('task_type') == 1 and row.get('bottom_exp'):
+        base = state['base']
+        floor = world.tw.get('task_bottom_exp', row['bottom_exp'])['bottom_exp']
+        if base['exp'] < floor:
+            level_cap.grant_exp_capped(world.tw, base, floor - base['exp'],
+                                       level_cap.realm_cap(world.tw, world.app.config))
 
 
 async def _offer_chapters(world, player, base, tasks, done):
@@ -779,6 +795,9 @@ async def recover_locked(world, player):
             await world.app.db.delivered(receipt)
         session.log('protocol', event='chapter_recovered', count=len(receipts), revision=props.revision)
     session.chapter_recovered = True
+    if props.has_root('adventure'):
+        from . import p9_jianghu_adventure
+        await p9_jianghu_adventure.resume_selection(player, world.tw)
     await world.visits.leave_ship(player)
 
 
@@ -1477,6 +1496,10 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     if not item:
         return 'no_owner_task'
     number = item['No']
+    # tasks[6002].complete_qiyu_group=(6,). Only the server's validated
+    # adventure_finish(8) transaction can retire this otherwise empty task.
+    if number == 6002 and name == 'finish_task':
+        return await _failure(session, name, tid, number, STATE_ERROR)
     if _dedicated(tw, item):
         return 'dedicated_task_only'
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
@@ -1669,7 +1692,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
         if mat_targets:
             if task_materials.settle(state, tw, tid):
                 raise FieldError((TASKS,), 'hand_in_conflict')
-        late.award(state, world, row)
+        award_story(state, world, row)
         after_tasks = list(tasks[tid].get(rules.AFTER_TASKS) or ())
         state[FINISHED][number] = True
         del tasks[tid]

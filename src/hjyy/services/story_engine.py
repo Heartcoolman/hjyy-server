@@ -291,8 +291,8 @@ def _excluded_branches(tw, done_set, graph=None):
     return excl
 
 
-def _drop_side_leaves(tw, pool):
-    """Exclude side leaves (e.g. 6002 beside 2730, 2538 beside 15750) with siblings."""
+def _drop_side_leaves(tw, pool, level):
+    """Keep the 6020 → 6002 guide until its chapter sibling opens (server-only draft)."""
     pool = list(dict.fromkeys(pool))
     leaves = [n for n in pool if _task(tw, n) and _task(tw, n).get('chapter_no') is None
               and not _task(tw, n).get('post_task')]
@@ -300,6 +300,8 @@ def _drop_side_leaves(tw, pool):
     if non_leaves:
         pre_of_nonleaf = {p for n in non_leaves for p in (_task(tw, n).get('pre_task') or ())}
         for n in leaves:
+            if n == 6002 and 2730 in non_leaves and level < _open_level(_task(tw, 2730)):
+                continue
             pre = set(_task(tw, n).get('pre_task') or ())
             if pre & pre_of_nonleaf:
                 pool.remove(n)
@@ -320,11 +322,14 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
 
     if chosen_next:
         seq = (chosen_next,) if type(chosen_next) is int else tuple(chosen_next)
-        push(_drop_side_leaves(tw, list(seq)))
+        push(_drop_side_leaves(tw, list(seq), level))
         return result
 
     if current_row is not None:
-        push(_drop_side_leaves(tw, list(current_row.get('post_task') or ())))
+        if current_row.get('no') == 6002 and {6020, 6002} <= done_set:
+            # The guide is a leaf. Resume from its shared 6020 predecessor.
+            current_row = _task(tw, 6020)
+        push(_drop_side_leaves(tw, list(current_row.get('post_task') or ()), level))
         return result
 
     if PROLOGUE_END not in done_set:
@@ -342,7 +347,7 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
             if n not in pool:
                 pool.append(n)
     pool = [n for n in pool if n not in excl]
-    push(_drop_side_leaves(tw, pool))
+    push(_drop_side_leaves(tw, pool, level))
     return result
 
 

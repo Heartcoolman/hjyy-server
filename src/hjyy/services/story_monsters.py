@@ -81,8 +81,14 @@ def _eligible(tw, actor, number, row, tid):
     if pu is not None and pu != scene:
         return False
     if row.get('task_type') == 5:
-        from . import p9_guanshan
-        return p8_renwuzhi.active_task(tw, actor, number) or p9_guanshan.tutorial_eligible(tw, actor, row)
+        from . import p9_guanshan, p9_jianghu_adventure
+        if p8_renwuzhi.active_task(tw, actor, number) or p9_guanshan.tutorial_eligible(tw, actor, row):
+            return True
+        # TW 14800, 14811, 14831, 14842 are private type-5 goal encounters.
+        # The validated adventure path handles 14842's self-referencing pre_task.
+        return (p9_jianghu_adventure.goal_task(tw, number)
+                and actor.body.level >= row['open_level']
+                and p9_jianghu_adventure.active_goal(actor.properties.snapshot(View.STORE), tw, number))
     if row.get('task_type') == 2:
         # Includes intermediate role steps omitted from chapter_task_order.
         return late.active_extra(tw, actor.properties, row, tid)
