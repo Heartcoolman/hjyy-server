@@ -215,6 +215,9 @@ class DungeonCoop(OfflineTest):
                 # Spawn in the same fully healed state as an ordinary fresh
                 # character. Keeping level-one HP makes the first guard lethal.
                 growth.recalculate(state, self.world.tw, initial=True)
+                # Level seeding leaves MP at its level-one value. Start full
+                # so a natural tick cannot change a rejected request's snapshot.
+                state['attr']['MP'] = state['attr']['MP_MAX']
                 return b'peer_setup'
             await self.world.change_locked(player, f'peer_setup_{index}', setup)
         await peer.drain(0.15)
