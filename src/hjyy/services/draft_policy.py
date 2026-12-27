@@ -5,6 +5,8 @@ from config/draft_rewards.json, kept apart from every locked table.
 
 - elemental_damage: server-only draft weights for formula_player, only when
   school_c_pro_atk is absent and the server is running with drafts enabled.
+- growth_panel_aggregation: server-only draft routing of archived stats
+  missing their own formula_player inputs. Disabled in pure mode.
 - monster_kill: an ordinary open-world monster whose monsters row has no
   related_drop_num gives level * exp_per_level and level * gold_per_level,
   at most daily_limit kills per character and game day. enabled false: nothing.
@@ -26,6 +28,7 @@ from .tables import TableError, unique
 
 PATH = ROOT / 'config/draft_rewards.json'
 _SECTIONS = {
+    'growth_panel_aggregation': {'policy': ('SERVER_DRAFT_POLICY',), 'note': str, 'enabled': bool},
     'reward_curves': {
         'policy': ('SERVER_DRAFT_POLICY',), 'enabled': bool,
         'exp_14120_per_level': int, 'silver_14120_per_level': int, 'yueli_14120_per_level': int,

@@ -1,4 +1,5 @@
 """TW equipment instances. The developer grant never takes client attributes."""
+from bisect import bisect_right
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from random import randint
@@ -176,8 +177,9 @@ def bonuses(state, tw=None):
              for row in tw.rows['equip_attr_name'].values()} if tw is not None else {}
     stage_rows = tw.rows.get('equip_stage', {}) if tw is not None else {}
     equip_rows = tw.rows.get('equips', {}) if tw is not None else {}
-    suit_totals = {}
-    for _, item in iter_items(state[WORN]):
+    # Taking an item off and putting it back changes dict order. Keep the
+    # order of floating-point stage/enhance additions stable across swaps.
+    for _, item in sorted(iter_items(state[WORN]), key=lambda pair: pair[1]['No']):
         if item['durability'] > 0:
             row = equip_rows.get(item['No']) or {}
             stage = item.get('stage', 1)
@@ -200,44 +202,72 @@ def bonuses(state, tw=None):
             for no in item.get('diamond_info', {}).values():
                 gem = tw.get('stuff_items', no)
                 result[tw.get('attr_name_consts', gem['gem_prop'])['prop_name_en']] += gem['num_prop']
-            suit_id = row.get('suit_id')
-            if suit_id:
-                entry = suit_totals.setdefault(suit_id, [0, 0])
-                entry[0] += 1
-                entry[1] += stage if type(stage) is int and stage > 0 else 1
-    if tw is not None and suit_totals:
-        # EquipAttrManager.get_suit_attr:209 and get_suit_attr_or_skill_with_effect:251.
-        attr_consts = tw.rows.get('attr_name_consts', {})
-        suit_defs = tw.rows.get('equip_suits', {})
-        additions = tw.rows.get('equip_suits_addition', {})
-        for suit_id, (count, total_stage) in suit_totals.items():
-            suit = suit_defs.get(suit_id)
-            if not suit:
+    if tw is not None:
+        for effect, tier in _suit_effects(state[WORN], tw):
+            if effect.get('attr_or_skill') != 1:
                 continue
-            active_nums, effect_nos = suit.get('suit_active_num'), suit.get('suit_effect_no')
-            if not active_nums or not effect_nos or len(active_nums) != len(effect_nos):
+            for prop, value in effect.get(f'upstep_{tier}_attr', ()):
+                const = tw.rows['attr_name_consts'].get(prop)
+                if const and type(value) in (int, float):
+                    result[const['prop_name_en']] += value
+    return dict(result)
+
+
+def _suit_effects(worn, tw):
+    """EquipAttrManager.get_suit_attr:209, get_suit_attr_or_skill_with_effect:251.
+
+    Count and total stages are independent gates. A repeated piece threshold
+    can unlock several effects, each with its own stage ladder.
+    """
+    totals = {}
+    for _, item in iter_items(worn):
+        if item.get('durability', 0) <= 0:
+            continue
+        suit = tw.rows.get('equips', {}).get(item.get('No'), {}).get('suit_id')
+        if suit:
+            count, stages = totals.get(suit, (0, 0))
+            stage = item.get('stage', 1)
+            totals[suit] = count + 1, stages + (stage if positive(stage) else 1)
+    for suit, (count, stages) in totals.items():
+        row = tw.rows.get('equip_suits', {}).get(suit, {})
+        counts, effects = row.get('suit_active_num', ()), row.get('suit_effect_no', ())
+        if len(counts) != len(effects):
+            continue
+        for minimum, no in zip(counts, effects):
+            if count < minimum:
                 continue
-            for inx, active_num in enumerate(active_nums):
-                if count < active_num:
-                    continue
-                effect = additions.get(effect_nos[inx])
-                if not effect or effect.get('attr_or_skill') != 1:
-                    continue
-                levels = effect.get('suit_effect_level_by_upstep')
-                if not levels or total_stage < levels[0]:
-                    continue
-                target_inx = 0
-                for idx, upstep in enumerate(levels):
-                    if total_stage >= upstep and (idx + 1 == len(levels) or total_stage < levels[idx + 1]):
-                        target_inx = idx + 1
-                        break
-                if not target_inx:
-                    continue
-                for pair in effect.get(f'upstep_{target_inx}_attr') or ():
-                    if type(pair) not in (list, tuple) or len(pair) != 2:
-                        continue
-                    prop_no, value = pair
-                    const = attr_consts.get(prop_no)
-                    if const and type(value) in (int, float):
-                        result[const['prop_name_en']] += value
+            effect = tw.rows.get('equip_suits_addition', {}).get(no, {})
+            tier = bisect_right(effect.get('suit_effect_level_by_upstep', ()), stages)
+            if tier:
+                yield effect, tier
+
+
+# formula_player:1518,2006,2636 use AA/BB rates, not attack panel points.
+SUIT_RATES = ('M_DMG_RATE_UP', 'P_DMG_RATE_UP', 'P_DMG_RATE_RE',
+              'PVP_DMG_RATE_UP', 'PVP_DMG_RATE_RE')
+
+
+def suit_passives(worn, tw, school):
+    """server-only draft. Only unconditional, self-targeted table passives.
+
+    equip_suits[4310] at 6/54 -> additions[43102,43104] tier 5 ->
+    passive_skills[16428_1,16410_1] -> buffs[16424_5,16406_5].
+    43103/43105 require specific casts or HP events, never permanent buffs.
+    """
+    result = Counter()
+    for effect, tier in _suit_effects(worn, tw):
+        if effect.get('attr_or_skill') != 2:
+            continue
+        no = effect.get(f'upstep_{tier}_skill')
+        skill = tw.rows.get('passive_skills', {}).get(f'{no}_1', {})
+        if (skill.get('condition') != 0 or skill.get('target') != (0,)
+                or skill.get('school', school) != school or skill.get('only_space')):
+            continue
+        if score := skill.get('passive_skill_add_xiuwei'):
+            result['PASSIVE_SKILL_SCORE'] += score
+        for buff in skill.get('buff_id', ()):
+            row = tw.rows['buffs'].get(f"{buff}_{skill['buff_level']}", {})
+            for key in (*SUIT_RATES, 'GP_MAX'):
+                if value := row.get(key):
+                    result[key] += value
     return dict(result)

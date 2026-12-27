@@ -147,7 +147,9 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
     if kind == 'monster' and _rate(victim.get('GP')) <= 0:
         ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
-                  level=attacker['level'], IS_PVE=int(not pvp), FENTAN_RATE=1,
+                  # formula_player 2641/2700/2789, formula_monster 1041.
+                  # IS_PVP_SPACE is a separate map flag, not a hit type.
+                  level=attacker['level'], IS_PVE=int(not pvp), IS_PVP=int(pvp), FENTAN_RATE=1,
                   SKILL_DAMAGE_PCT=skill.get('_xuli_ratio', 1),
                   DAMAGE_FINAL_RATIO=ratio,
                   MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])

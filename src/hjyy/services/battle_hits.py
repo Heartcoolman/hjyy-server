@@ -12,9 +12,34 @@ from .battle_range import in_area, in_reach
 from .combat import (Cast, monster_manager, avatar_death, finish, valid_party, visible,
                      visible_dead_ally)
 from .combat_effect import combat_effect
+from .formula import graphs
 from .revive import commit_damage
 from .tables import TableError, positive
 from .tw_contracts import sync_event
+
+
+def _combat_attrs(actor, tw, *, pvp=False, config=None):
+    """server-only draft. Project permanent suit rates once per side per hit.
+
+    formula_player[1518,2006,2636] reads AA/BB rates. No timed effect,
+    saved buff or multiplication of the entire hit (which includes elements).
+    """
+    from . import growth, p9_zongpai
+    attrs = player_attrs(actor)
+    if actor.properties.has_root(equipment.WORN):
+        worn = actor.properties.snapshot_root(equipment.WORN, View.OWNER)
+        passive = equipment.suit_passives(worn, tw, attrs['m_school'])
+        for key in equipment.SUIT_RATES:
+            if key in passive and (pvp or not key.startswith('PVP_')):
+                attrs[key] = attrs.get(key, 0) + passive[key]
+    # The persisted stats omit school-specific rates. Only 1–7 have both
+    # STEADY targets and AA/BB consumers in formula_player[2696,2371].
+    if pvp and growth.panel_aggregation_enabled(config) and actor.properties.has_root('bqk_data'):
+        source = {k: actor.properties.snapshot_root(k, View.OWNER) for k in ('base', 'bqk_data')}
+        for key, value in p9_zongpai.armory_attrs(source, tw).items():
+            if key.startswith('SCHOOL_') and key in graphs()['player']['targets']:
+                attrs[key] = value
+    return attrs
 
 
 def _attack(actor, point, yaw=None):
@@ -389,9 +414,12 @@ async def report(world, player, args, now):
                 return 'invalid_duel_target'
             # No await between validating the two arena sessions and recording damage.
             source, victim = player.actor, opponent.actor
-            hit = calculate(world.tw, 'player', buffs.adjust(player_attrs(source), state.effects),
-                            buffs.adjust(player_attrs(victim), opponent.combat.effects),
-                            cast.row, cast.growth, point, pvp=True, config=battle_config(world))
+            config = battle_config(world)
+            attacker = _combat_attrs(source, world.tw, pvp=True, config=config)
+            defender = _combat_attrs(victim, world.tw, pvp=True, config=config)
+            hit = calculate(world.tw, 'player', buffs.adjust(attacker, state.effects),
+                            buffs.adjust(defender, opponent.combat.effects),
+                            cast.row, cast.growth, point, pvp=True, config=config)
             detail = (dict(skill_id=cast.row['id'], critical=hit.critical, blocked=hit.blocked)
                       if duel is p11_spar else {})
             if hit.amount and duel.apply_damage(world, player, opponent, hit.amount, **detail) is None:
@@ -430,6 +458,8 @@ async def _guild_hits(world, player, targets, cast, point, now):
         peers.append(peer)
     base = source.properties.snapshot_root('base', View.OWNER)
     attack = _attack(source, point, cast.yaw)
+    config = battle_config(world)
+    attacker = _combat_attrs(source, tw, pvp=True, config=config)
     for peer in peers:
         state, actor = peer.combat, peer.actor
         if not wars.war_pair(world, player, peer):
@@ -437,9 +467,10 @@ async def _guild_hits(world, player, targets, cast, point, now):
         effects = buffs.active(state.effects, now, actor.body.spaceno, battle=True)
         if _invincible(effects):
             continue
-        hit = calculate(tw, 'player', buffs.adjust(player_attrs(source), player.combat.effects),
-                        buffs.adjust(player_attrs(actor), effects), cast.row, cast.growth, point,
-                        pvp=True, config=battle_config(world))
+        defender = _combat_attrs(actor, tw, pvp=True, config=config)
+        hit = calculate(tw, 'player', buffs.adjust(attacker, player.combat.effects),
+                        buffs.adjust(defender, effects), cast.row, cast.growth, point,
+                        pvp=True, config=config)
         pools = (state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy())
         remaining, _ = buffs.absorb_damage(effects, pools[0], hit.amount, tw, now, actor.body.spaceno)
         damage = min(math.ceil(remaining), player_attrs(actor)['HP'])
@@ -659,7 +690,7 @@ async def _strike(world, player, targets, cast, point, now):
     state, source, tw = player.combat, player.actor, world.tw
     scene = source.body.spaceno
     effects = state.effects.copy()
-    attrs = player_attrs(source)
+    attrs = _combat_attrs(source, tw)
     strikes = []
     for index, target in enumerate(targets):
         body = target.body
@@ -820,7 +851,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
     attacker = buffs.adjust(body.attrs, body.effects)
     scene = actor.body.spaceno
     effects = buffs.active(state.effects, now, scene, battle=True, death=False)
-    attrs = buffs.adjust(player_attrs(actor), effects, player_tw=tw)
+    attrs = buffs.adjust(_combat_attrs(actor, tw), effects, player_tw=tw)
     invincible = _invincible(effects)
     if invincible or not damaging:
         hit = Hit(0, False, False, False)

@@ -3,8 +3,11 @@ from dataclasses import dataclass, field
 from functools import cache
 import time
 
+from hjyy.sync import p10_shenbing
+from hjyy.sync.b1_skills_wuxue import MEMORY
 from hjyy.sync.equipment import WORN
 from hjyy.sync.growth import INTEGERS, STATS
+from hjyy.sync.p8_xingzhen import CARDS_ROOT, ZIWEI_ROOT
 from hjyy.sync.schema import View
 from . import equipment, growth, title
 from .formula import evaluate, graphs
@@ -49,7 +52,7 @@ def _declared_defaults():
             if p['name'] in _FIELDS and type(p['default']) in (int, float)}
 
 
-def _values(props, tw, keys):
+def _values(props, tw, keys, *, config=None):
     """Prefer committed aggregates. Evaluate only allowlisted detail and core targets."""
     if not keys:
         return {}
@@ -61,15 +64,17 @@ def _values(props, tw, keys):
     if props.has_root(title.ROOT) and title.has_expired(props.snapshot_root(title.ROOT, View.OWNER), now):
         values = {k: v for k, v in values.items() if k not in INTEGERS and k not in STATS}
     # CharacterPropertyBase._deal_dongcha_wuxie:604, StuffService:401.
-    # These fields have no player formula targets. Report only the known
-    # equipment contribution and leave the unrequested store fields private.
+    # No player formula targets. Keep the activation gate for draft sources too.
     flags = keys & {'DMG_DC_FIRST', 'IS_DMG_DC'}
     steady = keys & {'STEADY_DMG_DC', 'STEADY_DMG_WX'}
     if (steady or flags) and props.snapshot_root('attr', View.STORE).get('DMG_DC_FIRST') == 1:
         values.update(dict.fromkeys(flags, 1))
         if steady and props.has_root(WORN):
             bonuses = equipment.bonuses({WORN: props.snapshot_root(WORN, View.OWNER)}, tw)
-            values.update({k: bonuses.get(k.removeprefix('STEADY_'), 0) for k in steady})
+            extra = growth.panel_bonuses(props.snapshot(View.STORE), tw, config=config)
+            for key in steady:
+                stat = key.removeprefix('STEADY_')
+                values[key] = bonuses.get(stat, 0) + extra.get(stat, 0)
     missing = keys - values.keys()
     if missing:
         targets = missing & graphs()['player']['targets'].keys()
@@ -77,7 +82,7 @@ def _values(props, tw, keys):
             # Owner projection hides b1_acupoints and translates secret-book
             # refine IDs to display strings. Use the original stored sources
             # internally and return only the requested formula results.
-            inputs = growth.formula_inputs(props.snapshot(View.STORE), tw, now=now)
+            inputs = growth.formula_inputs(props.snapshot(View.STORE), tw, now=now, config=config)
             for k, value in evaluate(tw, 'player', sorted(targets), inputs).items():
                 values[k] = int(value) if k in INTEGERS else float(value) if k in STATS else value
         defaults = _declared_defaults()
@@ -97,6 +102,7 @@ class AttributePanel:
     """A single owner's requested fields, discarded with the live connection."""
     attrs: dict = field(default_factory=dict)
     core: dict = field(default_factory=dict)
+    config: object = field(default=None, kw_only=True, repr=False)
 
     def query(self, props, tw, name, raw):
         if name == ATTR_REQUEST:
@@ -120,7 +126,7 @@ class AttributePanel:
         # CharacterPropertyBase.get_attr_from_data:1108–1113 prefers this total.
         if {'STEADY_HP_MAX', 'VARI_HP_MAX'} <= keys:
             keys.add('HP_MAX')
-        values = _values(props, tw, keys - _OPTIONAL)
+        values = _values(props, tw, keys - _OPTIONAL, config=self.config)
         previous.update(values)
         return _reply(name, values)
 
@@ -130,10 +136,12 @@ class AttributePanel:
             return
         if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
                    or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title', 'character', 'zongpai')
+                   or c.path[0] in (CARDS_ROOT, ZIWEI_ROOT, MEMORY, 'bqk_data',
+                                    p10_shenbing.WORN, p10_shenbing.DIAMONDS)
                    or c.path == ('base', 'level')
                    for c in delivery.delta):
             return
-        values = _values(props, tw, self.attrs.keys() | self.core.keys())
+        values = _values(props, tw, self.attrs.keys() | self.core.keys(), config=self.config)
         old = self.attrs.get('XIUWEI')
         for request, previous in ((ATTR_REQUEST, self.attrs), (CORE_REQUEST, self.core)):
             current = {key: values[key] for key in previous}

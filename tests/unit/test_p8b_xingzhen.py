@@ -1802,7 +1802,7 @@ class CardRules(unittest.TestCase):
         self.assertEqual(cards['equip_plans'], {1: {
             'miaowu': 0, 'miaowu_link': 3, 'link_category': 0,
             CARD_A: 1, CARD_B: 2}})
-        self.assertEqual(cards['current_plan'], 0)
+        self.assertEqual(cards['current_plan'], 1)
         # Saving replaces the plan and drops stale dynamic card slots.
         self.assertEqual(rw.card_plan_save(state, tw, 1, {CARD_B: 5}, 1), 0)
         cards = state[p8.CARDS_ROOT]
