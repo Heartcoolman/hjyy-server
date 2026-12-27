@@ -5,8 +5,8 @@ from tests.e2e.support import OfflineTest
 from tests.integration import test_dungeon_coop as coop
 
 REPLIES = {
-    'rpc_instance_get_juejing_inst_no': ('rpc_instance_get_juejing_inst_no_back', [[]]),
-    'rpc_instance_get_zongshi_inst_no': ('rpc_instance_get_zongshi_inst_no_back', [[]]),
+    'rpc_instance_get_juejing_inst_no': ('rpc_instance_get_juejing_inst_no_back', [[2084]]),
+    'rpc_instance_get_zongshi_inst_no': ('rpc_instance_get_zongshi_inst_no_back', [[2042, 2070, 2092, 2082]]),
     'rpc_get_all_shoutong_info': ('rpc_get_all_shoutong_info_back', [{}, 0]),
     'rpc_get_cs_team_task_info': ('rpc_get_cs_team_task_info_back', [{}, 0]),
     'rpc_team_add_is_team_has_add': ('rpc_team_add_is_team_has_add_back', [0, {}]),

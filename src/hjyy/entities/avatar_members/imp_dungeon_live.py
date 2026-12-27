@@ -1,8 +1,6 @@
 """Dungeon, team and scene C2S seen in live play (TW 63.1.1.79).
 
-This realm has no sect or juejing dungeon rotation, first-pass records, team
-additions, couples, map trace targets or running parades. Replies describe
-that empty state. Client evidence:
+Server-only draft. Client evidence:
 
 - report_enter_action_end(entity_id, pos, yaw): Monster._enter_action_end:434,
   once per monster after its entrance skill. No S2C.
@@ -20,13 +18,12 @@ that empty state. Client evidence:
   table starts empty. TriggerEntityRange.trigger_function sends
   rpc_bigjianghu_enter_range(entity_id, range) without a callback.
 """
-from hjyy.services import b3_scene_interact, dungeon_interactions
+from hjyy.services import b3_scene_interact, dungeon, dungeon_interactions
 from .registry import Method
 from . import imp_p9_jianghu
 
+GUIDE = {'rpc_instance_get_zongshi_inst_no': 2, 'rpc_instance_get_juejing_inst_no': 3}
 EMPTY = {
-    'rpc_instance_get_juejing_inst_no': ('rpc_instance_get_juejing_inst_no_back', lambda: ([],)),
-    'rpc_instance_get_zongshi_inst_no': ('rpc_instance_get_zongshi_inst_no_back', lambda: ([],)),
     'rpc_get_all_shoutong_info': ('rpc_get_all_shoutong_info_back', lambda: ({}, 0)),
     'rpc_get_cs_team_task_info': ('rpc_get_cs_team_task_info_back', lambda: ({}, 0)),
     'rpc_team_add_is_team_has_add': ('rpc_team_add_is_team_has_add_back', lambda: (0, {})),
@@ -35,6 +32,22 @@ EMPTY = {
     'rpc_xy_parade_get_vehicle_positions': ('rpc_xy_parade_client', lambda: (
         'xy_parade_get_vehicle_positions_back', dict(args=[[]], kwargs={}))),
 }
+
+
+def guide_instances(tw, difficulty):
+    # InstanceGuideMain._fetch_inst_data:756–772 intersects the server list
+    # with instance_guide_detail[2_1/2_2/3_1/3_2]. All five local entries
+    # lack show_time (:846). No weekly selection of these IDs is declared in
+    # fuben_juejing_group/select or fuben_mutex_rewards. Keep locked previews
+    # visible to low-level players; DungeonManager checks actual admission.
+    formal = dungeon.formal_scenes(tw)
+    rows = tw.rows['instance_guide']
+    return sorted((n for n in formal if rows[n]['hard_level'] == difficulty),
+                  key=lambda n: (rows[n]['sub_text'], rows[n]['show_queue'], n))
+
+
+async def guide(session, name, args):
+    await session.reply(name + '_back', guide_instances(session.app.world.tw, GUIDE[name]))
 
 
 async def empty(session, name, args):
@@ -89,6 +102,7 @@ async def silent(session, name, args):
 
 
 ROUTES = {name: Method(empty, (0,), 'catalog') for name in EMPTY}
+ROUTES.update({name: Method(guide, (0,), 'catalog') for name in GUIDE})
 ROUTES.update({
     'report_enter_action_end': Method(enter_action_end, (3,), 'catalog'),
     'rpc_interactcom_get_spaceid_pos_multi': Method(map_positions, (2,), 'catalog'),

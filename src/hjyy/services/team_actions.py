@@ -326,6 +326,10 @@ async def handle(session, name, args):
             if name != 'team_deal_invite':
                 directory.expire(request.now)
             try:
+                # homeland_lm_set:186,188 adds 'homeland_xiayuan'. Reject
+                # before the ordinary two-argument check or invitation.
+                if name == 'team_invite' and len(args) == 3:
+                    raise Denied(tc.FORBIDDEN)
                 if name in ('team_invite', 'team_deal_invite'):
                     from .p12_combat_dungeon_gaps import check_invite
                     await check_invite(world, player, name, args)

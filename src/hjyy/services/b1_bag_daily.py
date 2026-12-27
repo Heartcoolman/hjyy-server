@@ -153,22 +153,56 @@ def _platform(tw, ident, entity):
     return platform
 
 
+def _formula_costs(recipe):
+    costs = Counter()
+    # com_formula[10001,6002] use sparse material vectors. A zero
+    # quantity occupies a column but consumes nothing from that tab.
+    for no, count in zip(recipe['stuff_id_list'], recipe['stuff_num_list'], strict=True):
+        if count == 0:
+            continue
+        require(positive(no) and positive(count), shop.FORBIDDEN)
+        costs[no] += count
+    require(costs and 0 <= recipe['rate'] <= 1, shop.FORBIDDEN)
+    return costs
+
+
+def _formula_materials(state, tw, recipe):
+    # A 341xxx number is not proof of the bag: 341146 maps to -1
+    # (homeworld), while 341018 maps to 341 (identity).
+    materials = []
+    for no, count in _formula_costs(recipe).items():
+        root = item_routing.destination(tw, no)
+        require(root in item_routing.GRANT_BAGS, shop.FORBIDDEN)
+        available = sum(item['wrap_count'] for _, item in item_entries(state.get(root, {}))
+                        if isinstance(item, dict) and item.get('No') == no
+                        and not item.get('locked') and not item.get('is_lock'))
+        require(available >= count, life_skills.LACK_STUFF)
+        materials.append((root, no, count))
+    return materials
+
+
+def _known_formula(state, tw, number):
+    recipe = _row(tw, 'com_formula', number)
+    require(number in tw.get('com_formula_auto_learn', 1)['formula_id_lst']
+            or number in state.get('interactcom_skill', {}).get('compose_formula_id_lst', ()),
+            shop.FORBIDDEN)
+    require(state['base']['school'] not in recipe.get('forbidden_school', ()), shop.FORBIDDEN)
+    return recipe
+
+
 def formula(state, tw, platform, number, entity, now, *, rng=None):
     """com_formula and com_composing_table, not a caller-supplied output."""
     place = _platform(tw, platform, entity)
-    recipe = _row(tw, 'com_formula', number)
+    recipe = _known_formula(state, tw, number)
     if (recipe.get('type') in (2, 3, 4) and place.get('plat_type') == recipe.get('type')
             and platform in tw.rows.get('life_skills_create_to_use', {})
             and any(recipe.get(k) for k in ('description_power_consume', 'description_durability_consume'))):
         return life_skills.craft_formula(state, tw, platform, number, entity, now, rng=rng)
     skills = state.get('interactcom_skill', {})
-    known = tw.get('com_formula_auto_learn', 1)['formula_id_lst']
-    require(number in known or number in skills.get('compose_formula_id_lst', ()), shop.FORBIDDEN)
     level, kind = recipe['level'], recipe['type']
-    require(any(kind == k and level <= grade for k, grade in
-                zip(place['sample_type'], place['sample_level'], strict=True)), shop.FORBIDDEN)
-    base = state['base']
-    require(base['school'] not in recipe.get('forbidden_school', ()), shop.FORBIDDEN)
+    require(place.get('sample_type') and place.get('sample_level')
+            and any(kind == k and level <= grade for k, grade in
+                    zip(place['sample_type'], place['sample_level'], strict=True)), shop.FORBIDDEN)
     if level and not recipe.get('learn_self'):
         learned = skills.get('compose_skill', {}).get(kind)
         require(learned and learned[0] >= level, life_skills.NOT_COLLECTED_SKILL)
@@ -176,15 +210,10 @@ def formula(state, tw, platform, number, entity, now, *, rng=None):
     require(not any(recipe.get(k) for k in ('description_power_consume', 'description_durability_consume',
                                               'time_all', 'final_with', 'life_equip_fee')), shop.FORBIDDEN)
     require(not recipe.get('borrow_fee'), shop.FORBIDDEN)
-    costs = Counter()
-    for no, count in zip(recipe['stuff_id_list'], recipe['stuff_num_list'], strict=True):
-        require(positive(no) and positive(count), shop.FORBIDDEN)
-        costs[no] += count
-    require(costs and 0 <= recipe['rate'] <= 1, shop.FORBIDDEN)
     require(state[LOCAL].get('last_compose', 0) <= now, gifts.COOLDOWN)
     bound = False
-    for n, count in costs.items():
-        bound |= _take(state, n, count)
+    for root, n, count in _formula_materials(state, tw, recipe):
+        bound |= _take(state, n, count, bag=root)
     success = (rng or day_play.RANDOM).random() < recipe['rate']
     item = recipe['stuff_no'] if success else recipe.get('fail_stuff_no')
     if item:
@@ -223,18 +252,22 @@ def free_formula(state, tw, platform, materials, entity, duration):
 
 
 def one_key(state, tw, raw_id, now):
-    key, stack = _owned(state, raw_id)
+    """stuff_service:141–145,239–240. Check the item, never craft on action 15.
+
+    The player chooses the workbench on the second call. Recheck its grade,
+    skill, tools, costs and cooldown then, just like rpc_formula_synthetic.
+    """
+    _, stack = _owned(state, raw_id)
     no = stack['No']
-    # recipe_to_stuff_no and formula_id_vs_item_mapping have the same key.
-    candidates = [k for k, r in tw.rows['recipe_to_stuff_no'].items()
-                  if r['stuff_no'] == no and tw.rows['formula_id_vs_item_mapping'].get(k, {}).get('item_no') == no]
-    require(len(candidates) == 1, shop.BAD_ID)
-    number = candidates[0]
-    recipe = _row(tw, 'com_formula', number)
-    platforms = [k for k, p in tw.rows['com_composing_table'].items()
-                 if recipe['type'] in p.get('sample_type', ()) and not p.get('borrow_fee')]
-    require(len(platforms) == 1 and key, shop.FORBIDDEN)
-    return formula(state, tw, platforms[0], number, '-1', now)
+    number = _row(tw, 'stuff_items', no).get('recipe_id')
+    require(positive(stack.get('wrap_count')) and positive(number)
+            and tw.rows['recipe_to_stuff_no'].get(number, {}).get('stuff_no') == no
+            and tw.rows['formula_id_vs_item_mapping'].get(number, {}).get('item_no') == no,
+            life_skills.CANNOT_FIND_SYNTHETIC)
+    recipe = _known_formula(state, tw, number)
+    require(state[LOCAL].get('last_compose', 0) <= now, gifts.COOLDOWN)
+    _formula_materials(state, tw, recipe)
+    return dict(formula_id=number)
 
 
 def compound(state, tw, number, count, now):
@@ -324,6 +357,18 @@ def change_body(state, tw, args):
 
 
 def item_change(state, tw, name, args):
+    if name == 'rpc_gadget_trans_from_stuff':
+        # stuff_func:2253, imp_homeworld_gadget:19–25. An invalid source
+        # uses errcode.ERR_GADGET_CANNOT_FROM_STUFF (= ERR_INVALID_PARA).
+        # Valid furniture still hits text_msg[168038] while housing is closed.
+        key = trade.text_id(args[0])
+        stack = state.get('homeworld_stuffs_data', {}).get(key) or state.get(NORMAL_BAG, {}).get(key)
+        require(key and isinstance(stack, dict) and not stack.get('locked') and not stack.get('is_lock')
+                and positive(args[1]) and args[1] <= stack.get('wrap_count', 0)
+                and any(v['no'] == stack.get('No') for v in tw.rows['gadget_no2stuff'].values()),
+                shop.INVALID)
+        from .p13_frozen_fallback import CLOSED
+        raise Refused(CLOSED)
     if name == 'rpc_transfer_paimai_stuff':
         # stuff_func.zhenfa_trans_to_bind:903–921. This is a binding action,
         # never an auction or a request to mint a second copy.
@@ -356,12 +401,6 @@ def item_change(state, tw, name, args):
         bound = _take(state, no, 1, key=key)
         item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound), recycle=True)
         return dict(No=target)
-    if name == 'rpc_gadget_trans_from_stuff':
-        # imp_homeworld_gadget:19 requires a real furniture instance. The
-        # frozen housing inventory cannot receive it. Never burn the source.
-        require(positive(args[1]) and args[1] <= stack['wrap_count']
-                and any(v['no'] == no for v in tw.rows['gadget_no2stuff'].values()), shop.BAD_ID)
-        raise Refused(shop.CLOSED)
     if name == 'rpc_use_stuff_specific':
         # rebate_shop_service:58 sends item_id/count. Only a configured,
         # one-to-one view_exchange_data choice can be spent here.
@@ -455,6 +494,10 @@ def buy_limited(state, tw, raw, count, now):
             and state['base']['level'] >= max(row.get('recommend_level', 0), cfg['unlock_level']),
             shop.FORBIDDEN)
     offer = limited[str(sid)]
+    # tlshop_items[20004/30004/40004/50004] -> stuff_items[500669]
+    # -> rewards[5407]. Both fixed items (201152,202152) require the
+    # unsupported add_time_num=30. Reject before charging or recording a sale.
+    require(row['stuff_no'] != 500669, shop.FORBIDDEN)
     require(offer['No'] == row['stuff_no'] and offer['price'] == row['real_price']
             and offer['currency_type'] == row['currency_type'], shop.FORBIDDEN)
     require(positive(count) and offer['count'] + count <= row['purchase_limit'], shop.LIMIT)
@@ -1116,10 +1159,11 @@ def shop_action(state, tw, name, args, now):
     if kind == p10_fuben_shop.SHOP:
         p10_fuben_shop.refresh(state, tw, now)
         if name == 'rpc_shop_try_refresh':
-            code = p10_fuben_shop.refresh_market(state, tw, now)
-        else:
-            require(type(args[1]) is list and len(args[1]) == 2, shop.INVALID)
-            code = p10_fuben_shop.buy(state, tw, *args[1], now)
+            # common_shop_service:22 only checks periods. Paid replacement
+            # belongs to rpc_fuben_shop_try_refresh in imp_p10_fuben_shop.
+            return {}
+        require(type(args[1]) is list and len(args[1]) == 2, shop.INVALID)
+        code = p10_fuben_shop.buy(state, tw, *args[1], now)
         require(not code, code)
         return {}
     require(kind == 13 and name == 'rpc_shop_buy_ex', shop.FORBIDDEN)
