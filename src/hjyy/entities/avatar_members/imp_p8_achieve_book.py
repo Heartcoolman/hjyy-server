@@ -71,6 +71,28 @@ async def _commit(session, player, mutate, replies):
     return receipt
 
 
+async def _refresh_yayun(session, player, state, *, show_time=None):
+    """Repair old entitlements even when a subsequent claim or purchase fails."""
+    # A partial projection without wardrobe ownership cannot disprove an old score.
+    previous = state.get('yayun_achieve', {}).copy()
+    replies = []
+    if 'has_views' in state.get('equip_views', {}):
+        replies = rules.recalculate_yayun(state, session.app.world.tw)
+    if show_time is not None:
+        _, reason = rules.show_refresh(state, show_time)
+        if reason:
+            _gap(session, 'rpc_yayun_show_refresh', reason)
+            return
+    if state.get('yayun_achieve') == previous:
+        return
+
+    def apply(live):
+        live['yayun_achieve'] = state['yayun_achieve']
+        return b'p8c_yayun_refresh'
+
+    await _commit(session, player, apply, replies)
+
+
 # ------------------------------------------------------------------- chat R3
 
 async def chat_use_custom_show(session, name, args):
@@ -152,6 +174,7 @@ async def achievement_get_reward(session, name, args):
         tw = world.tw
         props = player.actor.properties
         state = props.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state)
         level = state.get('base', {}).get('level', 1)
         claim = rules.plan_achievement_claim(state, tw, aid, level)
         for reason in claim.gaps:
@@ -221,6 +244,7 @@ async def show_achievement(session, name, args):
         tw = session.app.world.tw
         props = player.actor.properties
         state = props.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state)
         plan = rules.show_plan(state, tw, args)
         for reason in plan.gaps:
             _gap(session, name, reason)
@@ -300,28 +324,15 @@ async def rpc_finish_read_book(session, name, args):
 # --------------------------------------------------------------------- yayun
 
 async def rpc_yayun_show_refresh(session, name, args):
-    """Set yayun_achieve.show_ts once; no S2C callback."""
+    """Rebuild the book on every query, including saves with a banner timestamp."""
     if len(args) != 0:
         _gap(session, name, 'invalid_argument')
         return
     async with _owned_player(session) as player:
         if player is None:
             return
-        props = player.actor.properties
-        now = int(time.time())
-        state = props.snapshot(View.STORE)
-        changed, reason = rules.show_refresh(state, now)
-        if reason:
-            _gap(session, name, reason)
-            return
-        if not changed:
-            return
-
-        def apply(live):
-            rules.show_refresh(live, now)
-            return b'p8c_rpc_yayun_show_refresh'
-
-        await _commit(session, player, apply, ())
+        state = player.actor.properties.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state, show_time=int(time.time()))
 
 
 async def rpc_sort_yayun_group(session, name, args):
@@ -335,6 +346,7 @@ async def rpc_sort_yayun_group(session, name, args):
             return
         props = player.actor.properties
         state = props.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state)
         code, reason = rules.sort_groups(state, args[0])
         if reason:
             _gap(session, name, reason)
@@ -362,6 +374,7 @@ async def yayun_bitch_buy_jinfangxiu(session, name, args):
         tw = world.tw
         props = player.actor.properties
         state = props.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state)
         plan = rules.plan_jfx_buy(state, tw, args[0])
         for reason in plan.gaps:
             _gap(session, name, reason)
@@ -406,6 +419,7 @@ async def rpc_yayun_reback_event(session, name, args):
         tw = world.tw
         props = player.actor.properties
         state = props.snapshot(View.STORE)
+        await _refresh_yayun(session, player, state)
         now = int(time.time())
         plan = rules.plan_reback(state, tw, payload, now)
         for reason in plan.gaps:

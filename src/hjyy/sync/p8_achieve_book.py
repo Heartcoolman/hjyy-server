@@ -40,7 +40,11 @@ _ACHIEVEMENT_STATE = Rule(dict, SYNC, children={
     'reward': Rule(int, SYNC),
     'time': Rule(int, SYNC),
 })
-_YAYUN_ACHIEVEMENT = Rule(dict, SYNC, children={'finish': Rule(int, SYNC)})
+# yayun_service:229-249 looks up str(it_or) on AchieveItem, or 'count'
+# for dyes. The keys are collection requirements, not bag instances.
+_YAYUN_ACHIEVEMENT = Rule(dict, SYNC, keys=(str,), string_key=re.compile(r'[0-9]+'),
+                           item=Rule(int, SYNC), children={
+                               'finish': Rule(int, SYNC), 'count': Rule(int, SYNC)})
 # yayun_consts.get_new_achievements_group: 'is_group_init' selects the saved order;
 # every other key is a group whose value keeps an 'index'.
 _YAYUN_GROUP_KEY = re.compile(r'[0-9]+')
@@ -108,6 +112,19 @@ PERMISSIONS_GROUPS = {
 }
 
 
+def ensure_yayun(data):
+    ya = data.setdefault('yayun_achieve', {})
+    ya.setdefault('achievements', {})
+    ya.setdefault('charm_score', 0)
+    ya.setdefault('charm_level', 0)
+    ya.setdefault('new_achievements', {})
+    ya.setdefault('part_score', {})
+    ya.setdefault('show_ts', 0)
+    ya.setdefault('ver', 0)
+    ya.setdefault('d_dyeing_used', {})
+    return ya
+
+
 def restore(data):
     """Add missing P8-C roots and chat cosmetic maps without replacing saved values."""
     ach = data.setdefault('achievement', {})
@@ -120,15 +137,7 @@ def restore(data):
     ach.setdefault('tag_achievements', [])
     data.setdefault('fetch_book_reward_got', {})
     data.setdefault('book_read_got', {})
-    ya = data.setdefault('yayun_achieve', {})
-    ya.setdefault('achievements', {})
-    ya.setdefault('charm_score', 0)
-    ya.setdefault('charm_level', 0)
-    ya.setdefault('new_achievements', {})
-    ya.setdefault('part_score', {})
-    ya.setdefault('show_ts', 0)
-    ya.setdefault('ver', 0)
-    ya.setdefault('d_dyeing_used', {})
+    ensure_yayun(data)
     data.setdefault('yayun_shop_data', {})
     # yayun_reback_open_index[1].data_index; the tab hides itself outside its window.
     reback = data.setdefault('activity_info', {}).setdefault('yayun_reback_info', {})

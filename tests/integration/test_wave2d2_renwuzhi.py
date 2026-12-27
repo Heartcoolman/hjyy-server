@@ -347,12 +347,12 @@ class Persona(Loopback):
         name = 'rpc_renwuzhi_card_plan_switch'
         self.assertEqual(await self.rpc(peer, name, 1, back=name + '_back'), [0])
 
-        amount, gold = zw.lvup_cost(self.tw, 0, 24)
+        amount, gold = zw.lvup_cost(self.tw, 0, 96)
         inner = self.tw.get('ziwei_break_inner_limit', 5)
         await self.grant(role, self.tw.get('ziwei_upgrade_cost', 1)['level_up_item'][0], amount)
         await self.grant(role, inner['level_up_item'][0], inner['level_up_item_num'][0])
         await self.edit(role, lambda s: s['base'].update(gold=gold + inner['level_up_bronze']))
-        for action, args in (('upgrade', (24,)), ('break', ())):
+        for action, args in (('upgrade', (96,)), ('break', ())):
             event, = await self.rpc(peer, 'rpc_ziwei_doushu_' + action, *args, back='ziwei_do_event')
             self.assertEqual(event['errcode'], 0)
         self.assertTrue(event['data']['inner_break'])

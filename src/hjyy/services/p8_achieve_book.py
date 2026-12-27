@@ -55,9 +55,10 @@ import time
 
 from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync import p8_social
-from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
+from hjyy.sync.p8_achieve_book import CUSTOM_KEYS, ensure_yayun
 from . import day_play, level_cap
 from .tables import TableError
+from .tw_data import generation_index
 
 RANDOM = random.SystemRandom()
 OK = 0
@@ -599,6 +600,120 @@ def yayun_level(tw, charm_score):
     return max(bisect_right(ranges, charm_score) - 1, 0) + start
 
 
+def _yayun_rank_tags(tw):
+    # yayun_rank:640-643 reads part_score[rank_name]. yayun_service:817-819
+    # resolves phb -> real_tag. Rank tabs and collection groups differ in order.
+    groups = {row['group_name']: key for key, row in
+              tw.rows['yayun_collect_book_class'].items()}
+    tags = {}
+    for row in tw.rows['yayun_rank_sub_info'].values():
+        group = groups.get(row['sub_class'])
+        if group is not None:
+            tags.setdefault(group, []).append(tw.get('rank_data', row['phb'])['real_tag'])
+    return tags
+
+
+def _yayun_sources(state):
+    # yayun_service:27-37,378-405, text_msg[121440,222715]. Deadlines
+    # belong to the entitlement, not the worn slot or the preview item.
+    def permanent(container, field):
+        return {no for no, end in container.get(field, {}).items() if end == -1}
+
+    views = permanent(state.get('equip_views', {}), 'has_views')
+    mounts = state.get('mounts_data', {})
+    return {
+        'unlock_cloth': views, 'unlock_fashion': views,
+        'unlock_aroundeffect': views, 'unlock_footstep_effect': views,
+        'unlock_horse': permanent(mounts, 'has_mounts'),
+        'unlock_horse_saddle': permanent(mounts, 'has_saddles'),
+        # avatar/replace_effect:18-25. Skill effects use a separate bag.
+        'unlock_effect': {no for no, item in state.get('replace_effect', {}).get('bag', {}).items()
+                          if item.get('expire_ts', 1) <= 0},
+        # face_service:1000-1040, stuff_items.action_no and avatar/emotion:18.
+        'unlock_make_up': set(state.get('appearance', {}).get('makeup', {})),
+        'unlock_motion': set(state.get('emotion', {}).get('unlock_emotions', {})),
+    }
+
+
+def _yayun_item(row, owned, requirements):
+    # yayun_service:243-249 counts AND groups with OR alternatives. A second
+    # school/body variant must never pay the same part twice.
+    progress = {}
+    matched = points = 0
+    parts = row.get('partcharm_num') if row.get('is_partcharm') else None
+    for index, alternatives in enumerate(requirements):
+        hits = owned.intersection(alternatives) if owned else ()
+        if hits:
+            progress.update((str(no), 1) for no in hits)
+            matched += 1
+            if parts:
+                points += parts[index]
+    if not matched:
+        return {}, 0
+    complete = matched >= row.get('need_acc_count', len(requirements))
+    progress['finish'] = int(complete)
+    # yayun_collect_book_detail:361-364,446-465 and text_msg[121440]:
+    # charm_num already includes the completion bonus. 1886 pays by count.
+    if complete:
+        points = row['charm_num']
+    elif row.get('series2_charm_num'):
+        points = sum(value for n, value in row['series2_charm_num'] if n <= matched)
+    return progress, points
+
+
+def recalculate_yayun(state, tw):
+    """Rebuild private progress on a detached draft. Send replies only after commit."""
+    ya = ensure_yayun(state)
+    sources = _yayun_sources(state)
+    previous = ya['achievements']
+    entries, scores, replies = {}, {}, []
+    for aid, row in tw.rows['yayun_achievement'].items():
+        key = str(aid)
+        old = previous.get(key, {})
+        if 'color_count' in row:
+            # yayun_service:230-241 uses cumulative spend, never inventory.
+            no, threshold = row['color_count']
+            used = ya['d_dyeing_used'].get(no, 0)
+            if not used:
+                continue
+            count = min(used // threshold, row.get('times', 1))
+            item = {'count': used, 'finish': int(count > 0)}
+            points = count * row['charm_num']
+        else:
+            field = next((name for name in sources if name in row), None)
+            if field is None:
+                # No scene/showroom or pet entitlement in this schema.
+                # Retain existing evidence without inferring it from view IDs.
+                if not old:
+                    continue
+                item = old
+                points = row['charm_num'] if old.get('finish') else 0
+            else:
+                item, points = _yayun_item(row, sources[field], row[field])
+                if not item:
+                    continue
+        entries[key] = item
+        group = row['group_id']
+        scores[group] = scores.get(group, 0) + points
+        if item.get('finish') and not old.get('finish') and not row.get('hide'):
+            # imp_yayun:13-17 uses only aid. ldata is logged, then ignored.
+            replies.append(('rpc_yayun_achieve_finish', aid, []))
+
+    tags = generation_index(tw, 'yayun', 'rank_tags', lambda: _yayun_rank_tags(tw))
+    total = sum(scores.values())
+    ya.update(achievements=entries, charm_score=total, charm_level=yayun_level(tw, total),
+              part_score={tag: points for group, points in scores.items()
+                          for tag in tags.get(group, ())})
+    return replies
+
+
+def restore_yayun(state, tw):
+    """Login repair. Publish the rebuilt book in the snapshot without replaying toasts."""
+    before = state.get('yayun_achieve', {}).copy()
+    recalculate_yayun(state, tw)
+    return before != state['yayun_achieve']
+
+
 def show_refresh(state, now):
     """Set yayun_achieve.show_ts once. Returns (changed, gap)."""
     ya = state.get('yayun_achieve')
@@ -785,8 +900,8 @@ def plan_reback(state, tw, payload, now):
     items = REBACK_REWARDS.get(theme)
     if not items:
         return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_reward_missing',))
-    # yayun_reback_view_collect maps view ids to stuff_ids, but ownership of
-    # equip views is not recoverable from the archive export; unlock is not checked.
+    # Theme requirements and view-to-item groups are not in the runtime
+    # catalog. A charm level cannot stand in for that separate entitlement.
     return Reback(REBACK_ERR_OK, theme, data_index, tuple(items),
                   ('yayun_reback_unlock_unverified',))
 

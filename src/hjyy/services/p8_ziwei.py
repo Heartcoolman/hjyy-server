@@ -6,12 +6,14 @@ Client evidence (hexm/client/gui/controller/zwds/):
   and level_up_bronze=10000 for the first spend_times=2 upgrades of the day;
   afterwards full price. ``int(dis * n)`` floors both values and the item
   count has a floor of 1.
-- zwds_util.insert_exp: exp is consumed step by step from
+- zwds_peiyang:109-110 and zwds_lvup:213 display text_msg[143142,143157]:
+  one random eligible chart receives 100 exp per purchase, not all four.
+  common/property_define/avatar/ziwei.py:65-108 consumes exp step by step from
   ziwei_upgrade_exp_cost[level_up_exp]['level_<lv+1>'] until the node reaches
   min(ziwei_upgrade_base[key].level, level_all=60); the remainder stays on the
   final level, excess at the cap is dropped.
-- zwds_util.check_can_break: outer break (破招) requires every active node at
-  its base level and base.level >= ziwei_break_limit[stage+1].start_level,
+- zwds_util.check_can_break: outer break (升重) requires every active node at
+  its cap and the cap >= ziwei_break_limit[stage+1].start_level,
   and is blocked once all nodes reach level_all. zwds_util.check_inner_break:
   inner break requires every node at its base level; cost is looked up from
   the current node level in ziwei_break_inner_limit.
@@ -28,11 +30,10 @@ SERVER_DRAFT_POLICY:
   ziwei_upgrade_cost[1].spend_dis/spend_times) using the hidden
   ``daily_reset_day`` date ordinal from refresh_config[1]; the client property
   itself has no timestamp.
-- Upgrade applies item_exp * times to every node that is below its base level
-  cap. Nodes already at cap receive exp 0 in mingpu_dict. If all four nodes are
-  capped the request is rejected with ERR_NO_MINGPU_CAN_UPGRADE (143151) before
-  any cost is taken. The reported exp is the amount fed into the node, matching
-  the client's line animation and multi-upgrade tip.
+- The archive supplies no per-chart weighting. Choose uniformly among the
+  remaining charts. Stop at the first unpaid step or when all charts are full.
+  zwds_lvup:397-416 / zwds_util:202-221 impose no fixed batch size. A zero-step
+  batch uses ziwei_doushu_consts:32-37, including 143151 at either cap.
 - Outer break keeps level/exp and moves every ``d_3_s`` node to ``d_1_<s+1>``
   (stage+1, order reset to 1), which lands on the next stage's unlock_level
   exactly as ziwei_upgrade_base's unlock ladder (0/5/11/20/25/31/40/45/51)
@@ -46,6 +47,7 @@ SERVER_DRAFT_POLICY:
   the avatar's collect attributes later.
 """
 import copy
+from random import SystemRandom
 
 from hjyy.services.p8_renwuzhi import DAY_RESET_HOURS, advance_day, day_index
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -65,7 +67,7 @@ ERR_NO_GOLD_BREAK = 143155
 ERR_CURRENT_LEVEL_CANNOT_BREAK = 143156
 EVENT_UPGRADE = 'e_ziwei_upgrade'
 EVENT_BREAK = 'e_ziwei_break'
-MAX_UPGRADE_TIMES = 1000
+RNG = SystemRandom()
 
 DEFAULT_NODES = {f'{d}_1_0': {'level': 0, 'exp': 0} for d in DIRECTIONS}
 
@@ -115,66 +117,34 @@ def ensure(state):
 def lvup_cost(tw, daily_times, times=1):
     """(stuff_count, bronze) for ``times`` upgrades at ``daily_times`` spent today."""
     row = tw.rows['ziwei_upgrade_cost'][1]
-    spend_times = row['spend_times']
     item_num = row['level_up_item_num'][0]
     bronze = row['level_up_bronze']
-    if daily_times > spend_times:
-        return item_num * times, bronze * times
-    spend_dis = row['spend_dis']
-    left = spend_times - daily_times
-    stuff_cnt = 0
-    gold = 0
-    if left < times:
-        for i in range(left):
-            dis = spend_dis[daily_times + i]
-            stuff_cnt += max(int(dis * item_num), 1)
-            gold += int(dis * bronze)
-        rest = times - left
-        stuff_cnt += rest * item_num
-        gold += rest * bronze
-    else:
-        for i in range(times):
-            dis = spend_dis[daily_times + i]
-            stuff_cnt += max(int(dis * item_num), 1)
-            gold += int(dis * bronze)
+    discounted = min(times, max(0, row['spend_times'] - daily_times))
+    regular = times - discounted
+    stuff_cnt, gold = regular * item_num, regular * bronze
+    for i in range(discounted):
+        dis = row['spend_dis'][daily_times + i]
+        stuff_cnt += max(int(dis * item_num), 1)
+        gold += int(dis * bronze)
     return stuff_cnt, gold
 
 
-def insert_exp(entry, exp, base_row, exp_cost):
-    """Apply ``exp`` to one node in place following zwds_util.insert_exp."""
-    start_level = entry.get('level', 0)
-    start_exp = entry.get('exp', 0)
-    limit = min(base_row.get('level', 0), LEVEL_ALL)
-    if start_level >= limit:
-        entry['exp'] = start_exp
-        entry['level'] = start_level
-        return index_level(entry)
-    table = exp_cost.get(base_row.get('level_up_exp', 1), {})
-    level = start_level
-    remain = table.get(f'level_{level + 1}', 10000) - start_exp
-    budget = max(int(exp), 0)
-    steps = 0
-    while budget >= remain and remain > 0 and level < LEVEL_ALL:
-        budget -= remain
+def insert_exp(entry, exp, base_row, exp_cost, level_all=LEVEL_ALL):
+    """Apply exp to one node as in avatar/ziwei.py:65-108."""
+    level = entry.get('level', 0)
+    limit = min(base_row['level'], level_all)
+    if level >= limit:
+        return level
+    table = exp_cost[base_row['level_up_exp']]
+    budget = entry.get('exp', 0) + max(int(exp), 0)
+    while level < limit:
+        cost = table[f'level_{level + 1}']
+        if budget < cost:
+            break
+        budget -= cost
         level += 1
-        steps += 1
-        if level + 1 <= limit:
-            remain = table.get(f'level_{level + 1}', 10000)
-        else:
-            budget = 0
-            break
-        if steps > 10000:
-            break
-    if start_level != level:
-        entry['exp'] = budget
-    else:
-        entry['exp'] = start_exp + budget
-    entry['level'] = level
-    return index_level(entry)
-
-
-def index_level(entry):
-    return entry.get('level', 0)
+    entry.update(level=level, exp=budget if level < limit else 0)
+    return level
 
 
 def _bag_count(state, number):
@@ -298,7 +268,7 @@ def _migrate_inner(levels, base_table):
 
 def upgrade(state, tw, times, now, rng=None):
     """rpc_ziwei_doushu_upgrade(times) -> ziwei_do_event payload."""
-    if type(times) is not int or not 1 <= times <= MAX_UPGRADE_TIMES:
+    if type(times) is not int or times <= 0:
         return _error(EVENT_UPGRADE, ERR_INVALID_PARA)
     root = ensure_root(state.get(ROOT))
     reset_daily(root, now, tw)
@@ -306,37 +276,42 @@ def upgrade(state, tw, times, now, rng=None):
     exp_cost = tw.rows['ziwei_upgrade_exp_cost']
     cost_row = tw.rows['ziwei_upgrade_cost'][1]
     levels = root['level']
-    active = []
-    for key, entry in levels.items():
-        base_row = base_table.get(key)
-        if base_row is None:
-            continue
-        if entry.get('level', 0) < min(base_row.get('level', 0), LEVEL_ALL):
-            active.append((key, entry, base_row))
+    limit = tw.rows['ziwei_upgrade_limit'][1]['level_all']
+    caps = {k: min(base_table[k]['level'], limit) for k in levels if k in base_table}
+    active = sorted(k for k in caps if levels[k]['level'] < caps[k])
     if not active:
         return _error(EVENT_UPGRADE, ERR_NO_MINGPU_CAN_UPGRADE)
     stuff_no = cost_row['level_up_item'][0]
-    stuff_cnt, gold = lvup_cost(tw, root.get('upgrade_daily_times', 0), times)
-    if _bag_count(state, stuff_no) < stuff_cnt:
-        return _error(EVENT_UPGRADE, ERR_NO_STUFF_UPGRADE)
-    if (state.get('base') or {}).get('gold', 0) < gold:
-        return _error(EVENT_UPGRADE, ERR_NO_GOLD_UPGRADE)
+    available = _bag_count(state, stuff_no)
+    balance = state.get('base', {}).get('gold', 0)
     item_exp = cost_row['item_exp']
-    gained = item_exp * times
-    mingpu = {}
-    for key, entry, base_row in active:
-        insert_exp(entry, gained, base_row, exp_cost)
-        mingpu[key] = {'mingpu_no': key, 'level': entry['level'], 'exp': gained}
-    for key, entry in levels.items():
-        if key not in mingpu:
-            mingpu[key] = {'mingpu_no': key, 'level': entry.get('level', 0), 'exp': 0}
-    if not _bag_take(state, stuff_no, stuff_cnt):
-        return _error(EVENT_UPGRADE, ERR_NO_STUFF_UPGRADE)
-    if not _spend_gold(state, gold):
-        return _error(EVENT_UPGRADE, ERR_NO_GOLD_UPGRADE)
-    root['upgrade_daily_times'] = root.get('upgrade_daily_times', 0) + times
+    gained = dict.fromkeys(levels, 0)
+    rng = RNG if rng is None else rng
+    count = stuff_cnt = gold = 0
+    # All four exp tables use multiples of item_exp. Delivering one dose at
+    # a time reaches the cap exactly and never feeds a batch into a full node.
+    while active and count < times:
+        items, bronze = lvup_cost(tw, root['upgrade_daily_times'])
+        if stuff_cnt + items > available or gold + bronze > balance:
+            if not count:
+                code = ERR_NO_STUFF_UPGRADE if items > available else ERR_NO_GOLD_UPGRADE
+                return _error(EVENT_UPGRADE, code)
+            break
+        key = rng.choice(active)
+        if insert_exp(levels[key], item_exp, base_table[key], exp_cost, limit) >= caps[key]:
+            active.remove(key)
+        gained[key] += item_exp
+        stuff_cnt += items
+        gold += bronze
+        count += 1
+        root['upgrade_daily_times'] += 1
+    # The owner lock covers both balances. Debit only the simulated prefix.
+    _bag_take(state, stuff_no, stuff_cnt)
+    _spend_gold(state, gold)
     state[ROOT] = root
-    return _result(EVENT_UPGRADE, ERR_OK, {'mingpu_dict': mingpu, 'count': times})
+    mingpu = {k: {'mingpu_no': k, 'level': v['level'], 'exp': gained[k]}
+              for k, v in levels.items()}
+    return _result(EVENT_UPGRADE, ERR_OK, {'mingpu_dict': mingpu, 'count': count})
 
 
 def break_piece(state, tw, now):

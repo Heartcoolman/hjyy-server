@@ -14,6 +14,13 @@ async def use_ultimate_locked(world, player, draft, key):
     no = draft[NORMAL_BAG][key]['No']
     err = growth.use_ultimate_item(draft, world.tw, key)
     if err == growth.OK:
+        # server-only draft: skill_detail:390-395 hides single enhancement,
+        # juexue_use_tips:48-90 only uses the item. The quick button may
+        # disappear with the last pill (skill_force_equip_op:264-280,297-311).
+        # Infer settlement here. misc:202-209 requires only stored exp.
+        skill = draft['skills']['slot'][9]  # SLOT_BIG_SKILL, validated above
+        upgraded = growth.enhance(draft, world.tw, [skill], quick=True) == growth.OK
+
         def apply(state):
             state['skills'] = draft['skills']
             if key in draft[NORMAL_BAG]:
@@ -27,6 +34,9 @@ async def use_ultimate_locked(world, player, draft, key):
         if err == growth.OK:
             await world.flush_owner(player)
         await player.session.reply('rpc_stuff_operation_back', USE, err, {'No': no})
+        if err == growth.OK and upgraded:
+            # skill_upgrade_handler:110-129 -> skill_detail:260-264.
+            await player.session.reply('rpc_skill_manager', 'enhance', growth.OK, {'ID': skill})
     if err == growth.OK:
         await world.app.db.delivered(receipt)
 
