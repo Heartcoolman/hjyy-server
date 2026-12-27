@@ -28,7 +28,7 @@ class Contracts(unittest.TestCase):
         # the main history. Never permit arbitrary table rows as a fallback.
         paths = {p for p, _, _ in preflight_server.task_writes()}
         self.assertEqual(paths, {
-            'chapter.py', 'jinling_trial.py', 'adventure.py', 'tasks.py', 'p9_guanshan.py',
+            'chapter.py', 'jinling_trial.py', 'adventure.py', 'tasks.py', 'p8_renwuzhi.py', 'p9_guanshan.py',
             'p9_zongpai.py', 'p9_jianghu_adventure.py', 'p9_jianghu_guide.py',
         })
 
