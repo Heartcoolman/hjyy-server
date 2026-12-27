@@ -638,7 +638,67 @@ class RaidPeer(coop.Peer):
             super()._handle(method, msg)
 
 
-class RaidSockets(OfflineTest):
+class RaidProgress:
+    """Timer and encounter fixtures shared by both socket regression suites."""
+
+    async def step(self, delay=0):
+        self.clock += delay
+        await self.mgr.tick(self.clock, time.time())
+
+    @staticmethod
+    def kill(actor):
+        actor.body.attrs['HP'] = 0
+        actor.body.died = time.time()
+
+    async def light_fire(self, inst, serial):
+        """Use the actual actor and wait for the channel before the graph can change."""
+        player, peer, flow = self.players[0], self.peers[0], inst.flow
+        point = flow.interact_points[serial]
+        await self.step()  # flush warps queued by the previous fixture pump
+        player.actor.body.position = point['position']
+        await self.step()
+        self.assertEqual(tuple(player.actor.body.position), tuple(point['position']))
+        key = f"{point['No']}_{point['state']}"
+        change = self.world.tw.get('com_change', key)
+        wire, data = await self.interact_actor(peer, key, serial)
+        self.assertNotIn(serial, flow.used_points)
+        await peer.call('rpc_interactcom_change_state', wire, change['change_state_id'][0],
+                        {'way_id': change['change_way_1'][0][0], 'stuff_id': 0})
+        self.assertEqual(await peer.wait_rpc('rpc_interactcom_change_state_back'), [0])
+        await self.step(change['change_wait_time_1'][0][0])
+        self.assertIn(serial, flow.used_points)
+        await peer.wait_for(lambda: data['No'] == f"{point['No']}_{change['change_state_id'][0]}".encode())
+
+    async def interact_actor(self, peer, key, serial):
+        def found():
+            return next(((wire, fields) for kind, wire, fields in peer.scene_objects.values()
+                         if kind == b'InteractComEntity' and fields['com_serial_id'] == serial
+                         and fields['No'] == key.encode()), None)
+        await peer.wait_for(found, desc=f'InteractComEntity {key}/{serial}')
+        return found()
+
+    async def reach_boss(self, inst, number):
+        """Walk actual placed triggers and defeat preceding waves, never set a quest."""
+        flow = inst.flow
+        for _ in range(80):
+            self.clock += 15
+            flow.pump(self.world, inst, self.clock)
+            if number in inst.boss_actors:
+                return inst.boss_actors[number]
+            for point in sorted(flow.interactive - flow.used_points):
+                if flow.point_event(self.world, point):
+                    await self.light_fire(inst, point)
+            for serial in flow._active_trap_serials():
+                if flow.traps[serial].get('type') in (0, 1, None):
+                    flow.trigger_trap(self.world, inst, serial, now=self.clock)
+            for serial, actor in list(inst.by_serial.items()):
+                if actor.template not in inst.boss_numbers and serial not in flow.killed:
+                    self.kill(actor)
+                    flow.record_kill(self.world, inst, actor)
+        self.fail((number, flow.quest, flow.gaps))
+
+
+class RaidSockets(RaidProgress, OfflineTest):
     """Real server, auth, RPC routing and receipts; the clock and HP are controlled."""
     open_peers = coop.DungeonCoop.open_peers
     asyncTearDown = coop.DungeonCoop.asyncTearDown
@@ -650,7 +710,7 @@ class RaidSockets(OfflineTest):
     async def asyncSetUp(self):
         names = ('rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
                  'rpc_space_wanfa_yesu_enter_house_back', 'rpc_shop_buy',
-                 'rpc_interactcom_change_state_back', 'rpc_interactcom_collect_back',
+                 'rpc_interactcom_collect_back',
                  'rpc_interactcom_finish_collect_back', 'rpc_interactcom_get_spaceid_pos_multi_back',
                  'rpc_interactcom_pick_up_back', 'rpc_interactcom_put_down_back',
                  'rpc_interactcom_initiative_operation_back', 'bot_leader_enter',
@@ -709,15 +769,6 @@ class RaidSockets(OfflineTest):
                             for p in self.players))
         self.clock = time.monotonic()
         return inst
-
-    async def step(self, delay=0):
-        self.clock += delay
-        await self.mgr.tick(self.clock, time.time())
-
-    @staticmethod
-    def kill(actor):
-        actor.body.attrs['HP'] = 0
-        actor.body.died = time.time()
 
     async def test_2050_query_select_await_each_room_through_real_rpcs(self):
         first = await self.group(2, 5)
@@ -924,33 +975,6 @@ class RaidSockets(OfflineTest):
         self.assertEqual((await first.wait_rpc('on_teleport_in'))[:2], [inst.spaceno, inst.space_id])
         await first.confirm_arrival()
         self.assertEqual(role.actor.body.spaceno, inst.spaceno)
-
-    async def light_fire(self, inst, serial):
-        """Use the actual actor and wait for the channel before the graph can change."""
-        player, peer, flow = self.players[0], self.peers[0], inst.flow
-        point = flow.interact_points[serial]
-        await self.step()  # flush warps queued by the previous fixture pump
-        player.actor.body.position = point['position']
-        await self.step()
-        self.assertEqual(tuple(player.actor.body.position), tuple(point['position']))
-        key = f"{point['No']}_{point['state']}"
-        change = self.world.tw.get('com_change', key)
-        wire, data = await self.interact_actor(peer, key, serial)
-        self.assertNotIn(serial, flow.used_points)
-        await peer.call('rpc_interactcom_change_state', wire, change['change_state_id'][0],
-                        {'way_id': change['change_way_1'][0][0], 'stuff_id': 0})
-        self.assertEqual(await peer.wait_rpc('rpc_interactcom_change_state_back'), [0])
-        await self.step(change['change_wait_time_1'][0][0])
-        self.assertIn(serial, flow.used_points)
-        await peer.wait_for(lambda: data['No'] == f"{point['No']}_{change['change_state_id'][0]}".encode())
-
-    async def interact_actor(self, peer, key, serial):
-        def found():
-            return next(((wire, fields) for kind, wire, fields in peer.scene_objects.values()
-                         if kind == b'InteractComEntity' and fields['com_serial_id'] == serial
-                         and fields['No'] == key.encode()), None)
-        await peer.wait_for(found, desc=f'InteractComEntity {key}/{serial}')
-        return found()
 
     async def positions(self, peer, scene, *keys):
         await peer.call('rpc_interactcom_get_spaceid_pos_multi', scene, list(keys))
@@ -1194,26 +1218,6 @@ class RaidSockets(OfflineTest):
         self.assertFalse(inst.flow.point_holds)
         self.assertEqual(await self.positions(second, inst.spaceno, key), {key: {}})
         self.assertFalse(second.has_rpc('rpc_interactcom_initiative_operation_back'))
-
-    async def reach_boss(self, inst, number):
-        """Walk actual placed triggers and defeat preceding waves, never set a quest."""
-        flow = inst.flow
-        for _ in range(80):
-            self.clock += 15
-            flow.pump(self.world, inst, self.clock)
-            if number in inst.boss_actors:
-                return inst.boss_actors[number]
-            for point in sorted(flow.interactive - flow.used_points):
-                if flow.point_event(self.world, point):
-                    await self.light_fire(inst, point)
-            for serial in flow._active_trap_serials():
-                if flow.traps[serial].get('type') in (0, 1, None):
-                    flow.trigger_trap(self.world, inst, serial, now=self.clock)
-            for serial, actor in list(inst.by_serial.items()):
-                if actor.template not in inst.boss_numbers and serial not in flow.killed:
-                    self.kill(actor)
-                    flow.record_kill(self.world, inst, actor)
-        self.fail((number, flow.quest, flow.gaps))
 
     async def rejoin(self, inst, index, *, room=None):
         peer, old = self.peers[index], self.players[index]
