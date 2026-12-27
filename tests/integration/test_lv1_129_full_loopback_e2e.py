@@ -262,7 +262,10 @@ class Frozen(Loopback):
         peer, role = await self.new_peer(0, level=129)
         forms = [(name, count, keys) for name, (_, shapes) in frozen.DECLARATIONS.items()
                  for count, keys in shapes]
-        self.assertEqual(len(forms), 664)
+        # couple_action_service:333,356 now route to the live two-player
+        # action handler, covered by test_wave2d1_world.
+        self.assertTrue({'action_state_reply_agree', 'action_state_reply_disagree'}.isdisjoint(frozen.DECLARATIONS))
+        self.assertEqual(len(forms), 662)
         Random(631179).shuffle(forms)
         # The simulator normally absorbs rewards. Check that channel as well.
         peer.raw.notices.clear()
