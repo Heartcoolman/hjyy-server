@@ -184,7 +184,7 @@ class LinkedControls(unittest.IsolatedAsyncioTestCase):
                 hit, = state.pending_hits
                 async with player.lock:
                     await boss_ai.resolve(arena.world, arena.inst, arena.mob, arena.now, holder=player)
-                    dungeon_mechanics.linked_effect(state, arena.mob, player, hit.point, arena.now)
+                self.assertTrue(state.mechanics)
                 self.assertEqual(player.combat.effects[30534].duration, 30.)
                 await self.advance(arena, .099)
                 self.assertFalse(arena.inst.summons)

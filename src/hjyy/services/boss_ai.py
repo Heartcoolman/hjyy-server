@@ -333,6 +333,10 @@ def _spawn_fields(tw, state, skill, mob, now, aggro, victims, *, trigger):
     entry = tw.rows['magic_fields'].get(f'{trigger}_1')
     if not entry:
         return
+    if entry.get('cf_create_type') == 2:
+        from . import dungeon_mechanics
+        dungeon_mechanics.spawn(tw, state, skill, mob, now, aggro, victims, entry)
+        return
     # A cue can be an actual field, a projectile or a parent creator.
     # Do not trigger every variant on each of several individual cues.
     if trigger in numbers or entry.get('use_skill_num') == skill_id:
@@ -424,6 +428,7 @@ def _victims(world, inst, mob, hit):
 
 async def resolve(world, inst, mob, now, holder=None):
     """Land due hits. `holder` is locked by the caller; busy allies wait a tick."""
+    from . import dungeon_mechanics
     from .battle_hits import monster_hit
     body, state = mob.body, mob.body.boss_state
     due = sorted((h for h in state.pending_hits if h.due <= now), key=lambda h: h.due)
@@ -437,6 +442,7 @@ async def resolve(world, inst, mob, now, holder=None):
                 return
             if player is holder:
                 await monster_hit(world, player, mob, skill, hit.point, now, index=index)
+                dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
             elif player.lock.locked():
                 state.pending_hits.append(replace(
                     hit, target=player.session.entity.wire_id, locked_in=True,
@@ -450,6 +456,7 @@ async def resolve(world, inst, mob, now, holder=None):
                                 and not player.combat.dead):
                             await monster_hit(world, player, mob, skill, hit.point, now,
                                               index=index)
+                            dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
                 except (ConnectionError, OSError, TimeoutError, MoveError, ValueError) as exc:
                     player.session.log('protocol', event='boss_hit_failed',
                                        skill=hit.skill_id, error=type(exc).__name__)
@@ -704,6 +711,7 @@ def _advance_fields(world, inst, mob, now):
 
 async def tick(world, inst, now):
     """Advance delayed cues and magic fields of every engaged boss."""
+    from . import dungeon_mechanics
     from .b1_equip_combat import tick_bosses
     tick_bosses(world.tw, inst, now)
     for mob in list(inst.monsters.values()):
@@ -715,9 +723,12 @@ async def tick(world, inst, now):
             # its ServerSkill, before evaluating the next impact.
             continue
         if body.died is not None or body.retired or body.returning:
+            await dungeon_mechanics.clear(world, inst, mob)
             body.boss_state.reset()
             continue
         _advance_animation(world, inst, mob, now)
+        if body.boss_state.mechanics:
+            await dungeon_mechanics.tick(world, inst, mob, now)
         if body.boss_state.active_fields:
             _advance_fields(world, inst, mob, now)
         await resolve(world, inst, mob, now)

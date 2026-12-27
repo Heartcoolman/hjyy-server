@@ -1736,6 +1736,7 @@ class DungeonManager:
             await self._advance_flow(inst)
 
     async def _settle_boss_death(self, inst, actor):
+        from . import dungeon_mechanics
         number, siblings = actor.template, ()
         if inst.flow is not None:
             encounter = dungeon_flow.boss_encounter(inst.flow, actor.placement)
@@ -1755,6 +1756,7 @@ class DungeonManager:
             for serial in siblings:
                 twin = inst.by_serial.get(serial)
                 if twin is not None and twin.body.died is None:
+                    await dungeon_mechanics.clear(self.world, inst, twin)
                     boss_ai.reset(twin.body)
                     twin.body.hate.clear()
                     twin.body.target = b''
@@ -1776,10 +1778,12 @@ class DungeonManager:
         return counter_key(self.world.tw, inst.spaceno, number)
 
     async def _pay_boss(self, inst, actor, number):
+        from . import dungeon_mechanics
         flow = getattr(inst, 'flow', None)
         if flow is not None:
             flow.record_kill(self.world, inst, actor)
             flow.on_boss_settled(inst, actor)
+        await dungeon_mechanics.clear(self.world, inst, actor)
         boss_ai.reset(actor.body)
         for key in list(inst.summons):
             if key[0] == actor.guid:
@@ -2322,7 +2326,10 @@ class DungeonManager:
 
     async def _reset_wipe(self, inst):
         """Reset surviving bosses to full HP and revive all members at entrance/save point."""
+        from . import dungeon_mechanics
         try:
+            for mob in list(inst.boss_actors.values()):
+                await dungeon_mechanics.clear(self.world, inst, mob)
             for key in list(inst.summons):
                 _retire_wave(inst, key)
             for actor in inst.monsters.values():
@@ -2432,6 +2439,7 @@ class DungeonManager:
                 await self._send_rpc(p, 'rpc_enter_space_back', (vote.spaceno, code, {}))
 
     async def _destroy_instance(self, inst, *, notify=False):
+        from . import dungeon_mechanics
         if inst.destroyed:
             return
         inst.destroyed = True
@@ -2457,6 +2465,7 @@ class DungeonManager:
         except Exception:
             pass
         for actor in inst.boss_actors.values():
+            await dungeon_mechanics.clear(self.world, inst, actor)
             boss_ai.reset(actor.body)
         inst.monsters.clear()
         inst.objects = SceneActors()

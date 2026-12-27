@@ -306,6 +306,10 @@ class Monster:
         elapsed = max(now - self.last_step, 0)
         self.last_step = now
         if self.returning:
+            # The encounter tick releases restraints under the affected
+            # players' locks. Do not erase their link while returning home.
+            if self.boss_state is not None and self.boss_state.mechanics:
+                return False
             if self._move(self.point.location.position, elapsed):
                 self.returning = False
                 self.yaw = self.point.location.yaw
