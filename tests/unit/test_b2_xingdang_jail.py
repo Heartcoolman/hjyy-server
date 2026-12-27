@@ -104,7 +104,10 @@ class Rules(unittest.TestCase):
         with self.assertRaises(rules.Refused):
             act('jieyu_start_collect', [key])
         self.s[fields.LOCAL].update(rescue_phase=2, rescue_key=key)
-        self.assertEqual(act('jieyu_start_collect', [key])['state'], 3)
+        # A trap serial never substitutes for the live CollectedEntity wire id.
+        with self.assertRaises(rules.Refused):
+            act('jieyu_start_collect', [key])
+        self.assertFalse(self.s['jieyu']['jieyu_has_key'])
         act('jieyu_leave', [])
         self.assertFalse(self.s['jieyu']['in_jieyu'])
 
@@ -122,14 +125,12 @@ class Rules(unittest.TestCase):
         data = run('xingshang_get_npc_inventory', npc, 0)
         price = tw.get('paoshang_price_base', f'{npc}_{no}')['buy_exp']
         self.assertEqual(data['buy_price'][no], price)
+        run('paoshang_guild_money_exchange')
+        tid = self.s[fields.LOCAL]['market_task']
+        self.assertEqual(self.s['tasks_data'][tid]['No'], cfg['link_paoshang_task'])
+        self.assertEqual(self.s['base']['baochao'], cfg['guild_money_exchange_quota'])
         with self.assertRaises(rules.Refused):
             run('paoshang_guild_money_exchange')
-        self.assertNotIn('baochao', self.s['base'])
-        tid = new_id().hex()
-        self.s['tasks_data'] = {tid: dict(No=cfg['link_paoshang_task'])}
-        self.s['paoshang']['is_during'] = True
-        self.s[fields.LOCAL].update(market_task=tid, market_start=self.now)
-        self.s['base']['baochao'] = cfg['guild_money_exchange_quota']
         with self.assertRaises(rules.Refused):
             run('xingshang_buy_goods', npc, no, 1, price + 1, 0, 0)
         run('xingshang_buy_goods', npc, no, 1, price, 0, 0)

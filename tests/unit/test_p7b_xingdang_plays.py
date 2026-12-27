@@ -88,13 +88,16 @@ class Hunt(Play):
         self.assertEqual(game.state()['assassination']['current_task']['task_id'], task_id)
         code, _ = await self.hunt(game, assassination.E_FINISH_TASK,
                                   'assassination_finish_task', '1', task_id)
-        self.assertEqual(code, assassination.OK)
+        self.assertEqual(code, assassination.ERR_STATE)
         saved = game.state()
-        self.assertEqual(count(saved, 323004), 1)
-        self.assertEqual(saved['assassination']['current_task'], {})
+        self.assertEqual(count(saved, 323004), 2)
+        self.assertEqual(saved['assassination']['current_task']['task_id'], task_id)
+        code, _ = await self.hunt(game, assassination.E_RETURN_TASK,
+                                  'assassination_return_task', '1', task_id)
+        self.assertEqual(code, assassination.OK)
         code, data = await self.hunt(game, assassination.E_GET_TASKS,
                                      'assassination_get_tasks_by_page', [1], 0, 1)
-        self.assertNotIn(task_id, [row['task']['ID'].decode() for row in data['tasks']])
+        self.assertIn(task_id, [row['task']['ID'].decode() for row in data['tasks']])
 
     async def test_paid_publication_rejected_before_any_debit_or_checkpoint(self):
         # A paid listing used to count as success despite having no settlement path.
