@@ -1,11 +1,11 @@
-"""TW 2040/2041. Real R5 accepted frames, reconstructed rejected frames only."""
+"""TW qfly edge coverage, paid landing and R5 regression with missing frames rebuilt."""
 import math
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from hjyy.protocol.entity_id import IdCodec, new_id
-from hjyy.services import actions, mounts, qinggong, xianyu_roof
+from hjyy.services import actions, mounts, qinggong, world_traps, xianyu_roof
 from hjyy.services.airborne import Airborne
 from hjyy.services.movement import Limits, MoveError, Travel
 from hjyy.services.tw_data import TwData
@@ -126,41 +126,121 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
         # One further same-height sample is needed; no exact R5 final pose exists.
         self.assertTrue(self.move(13.044, rebuilt(7.128627, -202.023)))
         self.assertIs(p.actor.body, self.home)
-        self.assertTrue(xianyu_roof.inside(self.flow.traps[20], self.home.position))
+        self.assertTrue(world_traps.inside(self.flow.traps[20], self.home.position))
         self.assertFalse(await p.air.tick(p, 17))
         p.session.app.gaps.record.assert_not_called()
 
-    async def test_wrong_copy_wrong_stage_and_unconfirmed_contact_cannot_relaunch(self):
+    async def test_wrong_copy_wrong_scene_and_unconfirmed_contact_cannot_relaunch(self):
         await self.first()
         p = self.p
         self.assertTrue(p.air.can_relaunch(p, 11.357))
         for obj, key, value in ((p.view, 'epoch', p.view.epoch + 1), (p, 'space_id', new_id()),
-                                (p.air, 'on_land', False), (self.flow, 'quest', 32),
-                                (p.air, '_crossed_first', False), (self.inst, 'members_in_space', set())):
+                                (p.air, 'on_land', False), (p.actor.body, 'spaceno', 2041),
+                                (p.air, '_crossed', None), (self.inst, 'members_in_space', set())):
             with self.subTest(key=key), patch.object(obj, key, value):
                 self.assertFalse(p.air.can_relaunch(p, 11.357))
         await self.jump(11.357, 401)
         self.assertTrue(await p.air.tick(p, p.air.deadline))
         self.assertEqual(self.home.position, self.origin)
 
-    def test_wanjie_routes_require_the_live_matching_first_trap(self):
+    def test_scripted_routes_are_independent_of_quest_and_trap_state(self):
         for scene in (2050, 2060, 2070):
             with self.subTest(scene=scene):
-                flow = self.inst.flow = SimpleNamespace(
-                    quest=1, ended=False, created_traps={1}, triggered_traps=set(), deleted_traps=set(),
-                    navipoints=self.tw.rows[f'spaces.s{scene}.navipoint'],
-                    quests=self.tw.rows[f'spaces.s{scene}.quest'],
-                    traps=self.tw.rows[f'spaces.s{scene}.trap'])
                 self.home.spaceno = scene
-                self.home.position = flow.navipoints[223]['position']
-                path = xianyu_roof.route(self.p, scripted=True)
-                self.assertEqual(path.dest, flow.traps[1]['position'])
-                self.assertIsNone(xianyu_roof.route(self.p))
-                for key, value in (('quest', 2), ('created_traps', set()),
-                                   ('triggered_traps', {1}), ('deleted_traps', {1})):
-                    with patch.object(flow, key, value):
-                        self.assertIsNone(xianyu_roof.route(self.p, scripted=True))
+                point = self.tw.get(f'spaces.s{scene}.navipoint', 223)
+                self.home.position = point['position']
+                path, = xianyu_roof.routes(self.p, scripted=True)
+                self.assertEqual(path.dest, self.tw.get(f'spaces.s{scene}.trap', 1)['position'])
+                self.assertTrue(path.valid(self.p))
+                for obj, key, value in ((self.flow, 'ended', True),
+                                        (self.inst, 'members_in_space', set()),
+                                        (self.p, 'pending', True),
+                                        (self.p, 'space_id', None)):
+                    with patch.object(obj, key, value):
+                        self.assertFalse(xianyu_roof.routes(self.p, scripted=True))
                         self.assertFalse(path.valid(self.p))
+
+    def test_all_official_flight_edges_are_bidirectional_with_a_verified_choice(self):
+        from hjyy.services.dungeon import SUPPORTED_SPACENOS
+        directions = 0
+        graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
+        for scene in sorted(SUPPORTED_SPACENOS):
+            self.home.spaceno = scene
+            for serial, row in self.tw.rows[f'spaces.s{scene}.navipoint'].items():
+                if row.get('No') != 2:
+                    continue
+                src, dst = row['position'], row['qinggong_coordinate']
+                for a, b in ((src, dst), (dst, src)):
+                    with self.subTest(scene=scene, serial=serial, destination=b):
+                        directions += 1
+                        self.home.position = a
+                        paths = xianyu_roof.routes(self.p, scripted=True)
+                        jump = xianyu_roof.ScriptedJump(paths, xianyu_roof.time.monotonic())
+                        data = dict(graph=graph, flag=row['qinggong_choice'],
+                                    anim_name=b'qfly', dest=list(b))
+                        self.assertIsNone(jump.arm(self.p, data | {'flag': -1}))
+                        self.assertIsNotNone(jump.arm(self.p, data))
+                        self.assertEqual(jump.path.edge.nav, serial)
+                        self.assertEqual(jump.path.dest, b)
+                        self.p.air.on_land = False
+                        mid = tuple((x + y) / 2 for x, y in zip(a, b))
+                        elapsed = math.dist(a, b) / self.p.travel.limits.max_speed + .1
+                        self.assertTrue(jump.sample(self.p, mid, 0, 0, jump.start + elapsed/2))
+                        self.assertTrue(jump.sample(self.p, b, 0, 0, jump.start + elapsed))
+                        self.assertTrue(jump.arrived(self.p, [list(b), 1], jump.start + elapsed))
+        self.assertEqual(directions, 36)
+
+    def test_every_exported_flight_has_the_exact_endpoints_or_is_a_stationary_marker(self):
+        graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
+        scenes = moving = stationary = 0
+        for name in self.tw.rows:
+            if not name.startswith('spaces.s') or not name.endswith('.navipoint'):
+                continue
+            rows = self.tw.rows[name]
+            placements = {i: r for i, r in rows.items() if r.get('No') == 2}
+            if not placements:
+                continue
+            scenes += 1
+            scene = int(name.split('.')[1][1:])
+            edges = xianyu_roof.edges(self.tw, scene)
+            expected = set()
+            for i, row in placements.items():
+                a, b = row['position'], row['qinggong_coordinate']
+                if a == b:
+                    # Example: the "普通路点" marker in Jinling. There is
+                    # no displacement to grant, including on a reverse edge.
+                    stationary += 1
+                    continue
+                moving += 1
+                for start, end in ((a, b), (b, a)):
+                    choice = row.get('qinggong_choice')
+                    edge = xianyu_roof.Edge(i, start, end, choice)
+                    expected.add(edge)
+                    data = dict(graph=graph, anim_name=b'qfly', dest=list(end), flag=choice or 0)
+                    chosen, payload = xianyu_roof.match_event(self.p, data, [edge])
+                    self.assertEqual(chosen, edge, (scene, i))
+                    self.assertEqual(payload['dest'], list(end))
+            self.assertSetEqual(set(edges), expected, name)
+        self.assertEqual((scenes, moving, stationary), (357, 4310, 16))
+
+    def test_world_without_quest_and_without_choice_resolves_missing_flag(self):
+        # s101.nav_data maps the missing choice of point 1280 to 0 in both directions.
+        self.home.spaceno = 101
+        nav = self.tw.get('spaces.s101.navipoint', 1280)
+        self.assertNotIn('qinggong_choice', nav)
+        self.home.position = nav['position']
+        self.world.dungeons = None
+        self.p.space_id = None
+        self.world.visits = SimpleNamespace(instances={101: new_id()})
+        graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
+        paths = xianyu_roof.routes(self.p, scripted=True)
+        jump = xianyu_roof.ScriptedJump(paths, xianyu_roof.time.monotonic())
+        data = dict(graph=graph, flag=0, anim_name=b'qfly', dest=list(nav['qinggong_coordinate']))
+        self.assertIsNotNone(jump.arm(self.p, data))
+        self.assertEqual(jump.path.edge.nav, 1280)
+        self.assertTrue(jump.path.valid(self.p))
+        self.world.visits.instances[101] = new_id()
+        self.assertFalse(jump.path.valid(self.p))
 
     async def test_script_needs_current_copy_authorized_graph_and_real_motion(self):
         p, world = self.p, self.world
@@ -202,3 +282,81 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
         p.view.epoch += 1
         await xianyu_roof.local_locked(world, p, False, [list(end), True], 2.5)
         world.transform_locked.assert_not_called()
+
+    def test_manor_descent_cannot_grant_a_jump_or_a_free_move(self):
+        p = self.p
+        self.home.spaceno = 2050
+        self.home.position = self.tw.get('spaces.s2050.navipoint', 223)['position']
+        path, = xianyu_roof.routes(p, scripted=True)
+        start = self.home.position = path.dest
+        floor = self.tw.get('spaces.s2050.navipoint', 205)['position']
+        run = self.tw.get('move_speed', 1)['run']
+        forward = tuple((b - a) / math.dist(start[::2], floor[::2])
+                        for a, b in zip(start[::2], floor[::2]))
+
+        def sample(dt):
+            return (start[0] + forward[0] * run * dt,
+                    max(floor[1], start[1] - .5 * 10 * dt**2),
+                    start[2] + forward[1] * run * dt)
+
+        before = p.travel.updated, p.travel.remaining
+        t = 44.339  # 00:53 R6, synthetic gravity trace at the original cadence.
+        p.air.contact(p, False, t)
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            self.move(t + 1.244, sample(1.244))  # No authorized flight.
+        p.air.descent = xianyu_roof.LandingDescent.at_landing(p, path, t - .043)
+        self.assertEqual(p.air.descent.floor, floor)
+        p.air.contact(p, False, t)
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            self.move(t + 1.244, sample(1.244))  # No previous descending sample.
+        self.assertEqual((p.travel.updated, p.travel.remaining), before)
+        self.move(t + .2, sample(.2))
+        self.move(t + .227, sample(.227))
+        x, y, z = sample(1.244)
+        old = self.home.position
+        before = p.travel.updated, p.travel.remaining
+        for dt, pos in ((1.244, (x, start[1], z)),  # horizontal
+                        (1.244, (x, start[1] + (start[1] - y), z)),  # upward
+                        (.6, (x, y, z)),  # premature
+                        (1.244, floor),  # past the horizontal budget
+                        (1.244, (old[0], y, old[2] - run)),  # off the route
+                        (2.3, (floor[0], floor[1] - run, floor[2])),  # below the floor
+                        (5., (x, y, z))):  # expired
+            with self.subTest(dt=dt, pos=pos), self.assertRaisesRegex(MoveError, 'distance_limit'):
+                self.move(t + dt, pos)
+            self.assertEqual((p.travel.updated, p.travel.remaining), before)
+        for obj, key, value in ((p, 'pending', True), (p, 'space_id', new_id()),
+                                (p.view, 'epoch', p.view.epoch + 1)):
+            with patch.object(obj, key, value), self.assertRaisesRegex(MoveError, 'distance_limit'):
+                self.move(t + 1.244, sample(1.244))
+        self.move(t + 1.244, sample(1.244))
+        self.assertEqual(p.travel.remaining, 0)
+        p.air.contact(p, True, t + 1.245)
+        self.assertIsNone(p.air.descent)
+        p.air.contact(p, False, t + 1.246)
+        with self.assertRaisesRegex(MoveError, 'distance_limit'):
+            self.move(t + 2.3, floor)
+
+    async def test_last_contact_can_confirm_a_stable_landing_but_not_the_apex(self):
+        p = self.p
+        dest = self.flow.navipoints[50]['qinggong_coordinate']
+        # A nearby higher table point supplies altitude for an aerial sample.
+        height = self.flow.navipoints[51]['qinggong_coordinate'][1]
+        apex = (dest[0], height, dest[2])
+        await self.jump(1., 401)
+        p.air.contact(p, False, 1.01)
+        for i in range(1, 7):
+            self.move(1. + i * .25, tuple(a + i * (b - a) / 6
+                                          for a, b in zip(self.origin, apex)))
+        self.move(2.6, apex)
+        await self.jump(2.7, 2177)
+        self.assertFalse(p.air.contact(p, True, 2.75))
+        self.assertIsNot(p.actor.body, self.home)
+        p.air.contact(p, False, 2.76)
+        self.move(3., (dest[0], (height + dest[1]) / 2, dest[2]))
+        self.move(3.3, dest)
+        self.move(3.4, dest)
+        self.assertIsNot(p.actor.body, self.home)
+        self.assertTrue(p.air.contact(p, True, 3.5))
+        self.assertIs(p.actor.body, self.home)
+        self.assertEqual(self.home.position, dest)

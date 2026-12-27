@@ -38,6 +38,9 @@ class Actor:
     activity: Activity = field(default_factory=Activity)
 
     stream: SyncStream = field(default_factory=SyncStream)
+    # Private encounter objects already passed the copy, room and roster
+    # filters. Keep their lifecycle independent of the public map radius.
+    instance_wide: bool = False
 
     def sync(self, event, data, *, owner=True, observers=True):
         """Queue an archive-declared event after this tick's visible properties."""
@@ -191,7 +194,11 @@ class Visibility:
             await self.session.reply('rpc_hide_collect_bar')
         if self.members:
             packet = pb.AoiGuid(guid=self.owner.actor.guid, remove=sorted(self.members))
-            await self.session.conn.send(*frame('update_aoi_guid', packet))
+            retired = [m.actor.entity.destroy() for m in self.members.values() if m.actor.instance_wide]
+            if retired:
+                await self.session.conn.send_batch([*retired, frame('update_aoi_guid', packet)])
+            else:
+                await self.session.conn.send(*frame('update_aoi_guid', packet))
             for member in self.members.values():
                 member.actor.properties.leave(member.audience)
                 self._log('remove', member.actor, cause='map_exit')
@@ -252,7 +259,7 @@ class Visibility:
             # The local scene's entry radius can be smaller than TW sight_range.
             if actor.entity.kind == 'Monster' and actor.body.point.task_id and actor.body.point.watch:
                 radius = max(radius, actor.body.point.template['sight_range'])
-            if separation(actor) <= radius:
+            if actor.instance_wide or separation(actor) <= radius:
                 current[guid] = actor
             elif guid in self.members and actor.entity.kind == 'Avatar':
                 # A nearby revive can move an already subscribed player out of
@@ -279,7 +286,7 @@ class Visibility:
                 mode = 'leave' if candidates.get(guid) is self.members[guid].actor else 'remove'
                 getattr(packet, mode).append(guid)
                 member = self.members.pop(guid)
-                if mode == 'remove' and member.actor.entity.kind == 'Monster':
+                if mode == 'remove' and (member.actor.instance_wide or member.actor.entity.kind == 'Monster'):
                     # SelectTargetService._on_entity_destroyed clears a matching
                     # entity id. A guid-only AOI exit leaves the target selected.
                     frames.append(member.actor.entity.destroy())

@@ -8,7 +8,7 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_b3_scene_interact
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.prop_codec import decode_args, encode_args
-from hjyy.services import b3_scene_interact as svc, item_routing, p10_scene as scene
+from hjyy.services import b3_scene_interact as svc, battle_effects, item_routing, p10_scene as scene
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
@@ -78,6 +78,35 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
     async def tick(self, p):
         async with p.lock:
             await svc.tick_locked(self.world, p, time.monotonic())
+
+    async def test_battle_ally_can_release_the_actual_pressure_point_after_channel(self):
+        helper, target = self.avatar(number=2081), self.avatar(number=2081)
+        helper.combat.in_battle = target.combat.in_battle = True
+        inst = object()
+        self.world.dungeons = SimpleNamespace(instance_for_player=lambda p: inst)
+        no = self.tw.get('hit_points', '300508_1_30050801')['buffs'][0]['no']
+        cfg = self.tw.get('buff_interact', self.tw.get('buffs', f'{no}_1')['Interact_id'])
+        start = time.time()
+        battle_effects.apply(target.combat.effects, self.tw, no, start, 2081)
+        wire = scene.eid(target)
+        with patch.object(svc.time, 'time', return_value=start + cfg['Interact_duration'] - .01):
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+        self.assertIn(no, target.combat.effects)
+        with patch.object(svc.time, 'time', return_value=start + cfg['Interact_duration']):
+            x, y, z = target.actor.body.position
+            helper.actor.body.position = (x + cfg['Interact_radius'] + .1, y, z)
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            helper.actor.body.position = (x, y, z)
+            helper.space_id = b'other-instance'
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            helper.space_id = target.space_id
+            await self.rpc(target, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+        self.assertNotIn(no, target.combat.effects)
+        self.assertTrue(helper.combat.in_battle and target.combat.in_battle)
 
     def test_routes_and_permissions(self):
         routes = imp_b3_scene_interact.ROUTES

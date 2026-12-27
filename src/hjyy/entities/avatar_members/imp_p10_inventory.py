@@ -76,7 +76,7 @@ async def handle(session, name, args):
                 elif name == _CART:
                     audit = svc.settle(world, state, *args, now)
                 else:
-                    extra = svc.use_multi(world, state, *args)
+                    extra = svc.use_multi(world, state, *args, player=player)
             except TableError as exc:
                 session.app.gaps.record('inventory', name, str(exc), session=session)
                 raise svc.Refused(svc.CART_CONFIG if name == _CART else stacks.BAD_ITEM) from None

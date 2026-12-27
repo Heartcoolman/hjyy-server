@@ -1,5 +1,6 @@
 """Integration tests for Wave 3 5-person dungeon co-op over real loopback sockets."""
 import asyncio
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 import time
@@ -8,7 +9,7 @@ from unittest import mock
 from generated import common_pb2 as pb
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import dungeon as dmod, mail, piaomiaolu
+from hjyy.services import dungeon as dmod, growth, mail, piaomiaolu
 from hjyy.services.combat import Combat
 from hjyy.services.equipment import BAG as EQUIP_BAG
 from hjyy.storage import emails as email_store
@@ -27,7 +28,7 @@ RPC_NAMES = [
     'rpc_instance_get_email_reward', 'rpc_instance_team_reward_mode_notify',
     'rpc_email_receive_email', 'rpc_email_unread_num_changed', 'team_event',
     'team_positions_event', 'client_sync_with_errcode',
-    'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
+    'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap', 'rpc_stuff_operation_back',
 ]
 IDX_MAP = {calculate_rpc_index(n): n for n in RPC_NAMES}
 
@@ -43,6 +44,8 @@ class Peer:
         self.teleports = []
         self.transforms = []
         self.mob_creates = []
+        self.scene_objects = {}
+        self.destroyed = []
         self._closed = False
         self._read_error = None
         self._task = asyncio.create_task(self._reader())
@@ -66,7 +69,9 @@ class Peer:
             self._read_error = exc
 
     def _handle(self, method, msg):
-        if method in (11, 13):
+        if method == 4:
+            self.destroyed.append(msg.id)
+        elif method in (11, 13):
             name = IDX_MAP.get(msg.method.index, f'idx_{msg.method.index}')
             args = read_prop(msg.param) or []
             self.inbox.append((name, args))
@@ -80,15 +85,20 @@ class Peer:
         elif method == 9:
             for guid in (*msg.leave, *msg.remove):
                 self.nearby.pop(guid, None)
+                self.scene_objects.pop(guid, None)
         elif method == 10 and msg.guid == self.raw.entity.guid:
             apply_area_updates(self.props, msg.props)
         elif method == 10 and msg.guid in self.nearby:
             apply_area_updates(self.nearby[msg.guid], msg.props)
+        elif method == 10 and msg.guid in self.scene_objects:
+            apply_area_updates(self.scene_objects[msg.guid][2], msg.props)
         elif method == 12 and msg.name == b'Avatar':
             self.nearby[msg.guid] = read_area_fields(msg.props.props)
-        elif method == 12 and msg.name == b'Monster':
+        elif method == 12:
             fields = read_area_fields(msg.props.props)
-            self.mob_creates.append((msg.guid, fields))
+            self.scene_objects[msg.guid] = (msg.name, msg.id, fields)
+            if msg.name == b'Monster':
+                self.mob_creates.append((msg.guid, deepcopy(fields)))
 
     async def pump_once(self, timeout=0.03):
         await asyncio.sleep(min(timeout, 0.02))
@@ -200,6 +210,9 @@ class DungeonCoop(OfflineTest):
                     state['base']['school'] = school
                     state['base']['old_school'] = school
                     state['skills'] = Combat.skills(self.world.tw, state['base'])
+                # Spawn in the same fully healed state as an ordinary fresh
+                # character. Keeping level-one HP makes the first guard lethal.
+                growth.recalculate(state, self.world.tw, initial=True)
                 return b'peer_setup'
             await self.world.change_locked(player, f'peer_setup_{index}', setup)
         await peer.drain(0.15)
@@ -285,6 +298,7 @@ class DungeonCoop(OfflineTest):
             trap_id, _ = await peer.wait_rpc(
                 'rpc_trigger_interactive_trap',
                 lambda args: args[1] in (str(serial), str(serial).encode()))
+            await self._flow_step(inst, row.get('jiaohu_shijian', 0))
             await peer.call('rpc_instance_press_interactive_trap', trap_id)
             await peer.wait_rpc('rpc_leave_interactive_trap',
                                 lambda args: args[0] == trap_id)
@@ -304,16 +318,16 @@ class DungeonCoop(OfflineTest):
             actor.body.died = time.time()
         await self._flow_step(inst)
 
-    async def _reach_first_xianyu_boss(self, inst):
-        """Follow the real 2040/2041 traps and event dependencies to RELEASE17.
-
-        This fixture moves to archive trap positions and drives combat deaths
-        and event delays; production still controls which actors can exist.
-        """
+    async def _reach_first_xianyu_wave(self, inst):
+        """Start with real entry actors and let RELEASE 3 create the first wave."""
         self.assertIn(inst.spaceno, (2040, 2041))
         await self._stop_dungeon_loop()
         flow = inst.flow
         self.assertFalse(inst.boss_actors)
+        self.assertFalse(inst.by_serial)
+        if 50 not in flow.created_traps:
+            start = flow.events[1]
+            await self._flow_step(inst, start['next_event_delay'][start['next_event'].index(133)])
         await self._flow_trap(inst, 50)
         await self._flow_step(inst, flow.events[132]['next_event_delay'][0])
         await self._flow_trap(inst, 1)
@@ -321,7 +335,24 @@ class DungeonCoop(OfflineTest):
         for serial in flow.events[62]['check_trap_id']:
             await self._flow_trap(inst, serial)
         await self._flow_step(inst, flow.events[62]['next_event_delay'][0])
+        self.assertEqual(set(inst.by_serial), set(flow.events[3]['monster_id_released']))
+
+    async def _reach_first_xianyu_boss(self, inst):
+        """Use the focused fixture for deaths and delays up to RELEASE 17."""
+        await self._reach_first_xianyu_wave(inst)
+        flow = inst.flow
         await self._flow_kill_wait(inst, 4)
+        # spaces.s2040/2041.monster[30].jinzhan_chufa_event=10 arms
+        # WAIT_KILL 11 on engagement, not on completing the preceding wave.
+        guard = inst.by_serial[30]
+        player = self.mgr._online_player(inst, inst.leader_pid)
+        peer = next(p for p in self.open_peers if p.raw.entity.guid == player.actor.guid)
+        await peer.wait_for(lambda: guard.guid in peer.scene_objects, desc='second wave delivered')
+        async with player.lock:
+            player.actor.body.position = guard.body.point.location.position
+        await peer.wait_for(lambda: player.actor.guid in guard.body.hate, desc='guard noticed player')
+        await self._flow_step(inst)
+        self.assertIn(guard.body.point.serial, flow.released)
         await self._flow_kill_wait(inst, 11)
         await self._flow_trap(inst, 4)
         await self._flow_kill_wait(inst, 14)
@@ -380,6 +411,45 @@ class DungeonCoop(OfflineTest):
         # Restore config for teardown consistency.
         self.world.app.config = self.config
 
+    async def test_open_all_formal_first_clear_boxes_over_single_and_batch_rpc(self):
+        # Isolate the inventory side after delivery. This fixture uses the
+        # original first-clear rows and neither enters nor advances a scene.
+        tw = self.world.tw
+        scenes = sorted(dmod.SUPPORTED_SPACENOS)
+        for start in range(0, len(scenes), 5):
+            peer, player = await self.new_peer(start // 5, level=129)
+            grants = [self.mgr._reward_payload(tw.get('fuben_rewards', scene)['one_time_bonus'], 129)
+                      for scene in scenes[start:start + 5]]
+            boxes = [reward['stuffs'][0][0] for reward in grants]
+
+            def delivered(state):
+                for reward in grants:
+                    mail.apply_reward(self.world, state, reward)
+                return b'clear_box_inventory'
+
+            async with player.lock:
+                await self.world.change_locked(player, f'first-boxes:{start}', delivered)
+                await self.world.flush_owner(player)
+            props = player.actor.properties
+            ids = [next(key for key, stack in props.snapshot_root(destination(tw, no), View.STORE).items()
+                        if isinstance(stack, dict) and stack.get('No') == no) for no in boxes]
+            before = props.snapshot_root('character', View.STORE)['character_values'].get(1, 0)
+            for rpc, args in (('rpc_use_stuff_multi', [ids[0], 1]),
+                              ('rpc_use_multi_stuffs', [ids[1:], [1] * (len(ids) - 1)])):
+                await peer.call(rpc, *args)
+                reply = await peer.wait_rpc('rpc_stuff_operation_back')
+                self.assertEqual(reply[:2], [1, 0], (boxes, rpc, reply))
+            after = props.snapshot_root('character', View.STORE)['character_values'].get(1, 0)
+            minimum = 0
+            for no in boxes:
+                self.assertEqual(self._count_item(player, no), 0)
+                row = tw.get('rewards', tw.get('stuff_items', no)['item_box'])
+                for item, low, _ in row.get('fixed_stuff', ()):
+                    self.assertGreaterEqual(self._count_item(player, item), low)
+                minimum += sum(v for key, v in row.get('zhijie_zengjia_guding_xingge', ()) if key == 1)
+            self.assertGreaterEqual(after - before, minimum)
+            self.assertLessEqual(after - before, len(boxes))
+
     async def test_solo_entry_all_three_dungeons_and_dynamic_clamp(self):
         levels_expect = {2040: (40, 70), 2041: (50, 75), 2050: (60, 90)}
         for idx, spaceno in enumerate((2040, 2041, 2050)):
@@ -393,6 +463,20 @@ class DungeonCoop(OfflineTest):
             inst = self.mgr.instance_for_player(player)
             self.assertIsNotNone(inst)
             await self._stop_dungeon_loop()
+            self.assertFalse(inst.monsters or peer.mob_creates)
+            expected_npcs = {sid: row['npc_no'] for sid, row in inst.flow.npcs.items()
+                             if row.get('is_loaded')
+                             and row['npc_no'] not in self.world.tw.rows['local_npc_with_task']}
+            expected_traps = {sid for sid in inst.flow._active_trap_serials()
+                              if inst.flow.traps[sid].get('effect_id')}
+            await peer.wait_for(lambda: len(peer.scene_objects) >= len(expected_npcs) + len(expected_traps),
+                                desc='initial NPC and trap creation')
+            npcs = {fields['serial_id']: fields['No']
+                    for kind, _, fields in peer.scene_objects.values() if kind in (b'Npc', b'BattleNpc')}
+            self.assertEqual(npcs, expected_npcs)
+            traps = {fields['No'] for kind, _, fields in peer.scene_objects.values()
+                     if kind == b'HeightTrapEntity'}
+            self.assertEqual(traps, expected_traps)
             if spaceno == 2050:
                 self.assertEqual(inst.monsters, {})
                 self.assertEqual(inst.boss_actors, {})
@@ -402,10 +486,10 @@ class DungeonCoop(OfflineTest):
                 self.assertEqual(set(inst.by_serial), {1})
                 self.assertEqual(set(inst.boss_actors), {18027})
             else:
-                expected = (set(inst.flow.events[3]['monster_id_released'])
-                            | set(inst.flow.events[5]['monster_id_released']))
-                self.assertEqual(set(inst.by_serial), expected)
+                await self._reach_first_xianyu_wave(inst)
                 self.assertEqual(inst.boss_actors, {})
+            await peer.wait_for(lambda: set(inst.monsters) <= peer.scene_objects.keys(),
+                                desc='event-released actors delivered over TCP')
             lo, hi = levels_expect[spaceno]
             for actor in inst.monsters.values():
                 self.assertTrue(lo <= actor.body.attrs['level'] <= hi)
@@ -595,6 +679,14 @@ class DungeonCoop(OfflineTest):
 
         await self._reach_first_xianyu_boss(inst_a)
         await self._reach_first_xianyu_boss(inst_b)
+        for peer, inst in ((la, inst_a), (ma, inst_a), (lb, inst_b), (mb, inst_b)):
+            await peer.wait_for(lambda: inst.boss_actors[18017].guid in peer.scene_objects,
+                                desc='both copies received their own boss')
+            npcs = {v['serial_id']: v['No'] for kind, _, v in peer.scene_objects.values()
+                    if kind in (b'Npc', b'BattleNpc')}
+            self.assertNotIn(33, npcs)
+            self.assertEqual(npcs[34], inst.flow.npcs[34]['npc_no'])
+            self.assertTrue(set(inst.monsters).intersection(peer.scene_objects))
         # Retire progression corpses before recording the unrelated instance;
         # subsequent A combat must preserve every B actor's complete state.
         corpse_deadline = max(a.body.died + a.body.point.corpse_time
@@ -637,7 +729,8 @@ class DungeonCoop(OfflineTest):
         self.assertTrue(mob.body.retired)
         self.assertNotIn(mob.guid, self.mgr.candidates_for(lpa))
         await self.mgr.tick(now_wall=boss_a.body.died + boss_a.body.point.corpse_time)
-        self.assertFalse(boss_a.body.retired)
+        self.assertTrue(boss_a.body.retired)
+        self.assertIs(inst_a.boss_actors[18017], boss_a)
         self.assertEqual(
             {guid: (dict(a.body.attrs), a.body.died, a.body.retired)
              for guid, a in inst_b.monsters.items()}, b_before)
@@ -649,7 +742,7 @@ class DungeonCoop(OfflineTest):
         # AOI candidates: A players never see B monsters or B avatars.
         async with lpa.lock:
             cands_a = self.world.candidates(2040, viewer=lpa)
-        self.assertIn(boss_a.guid, cands_a)
+        self.assertNotIn(boss_a.guid, cands_a)
         self.assertNotIn(boss_b.guid, cands_a)
         self.assertIn(mpa.actor.guid, cands_a)
         for guid in cands_a:
@@ -660,8 +753,15 @@ class DungeonCoop(OfflineTest):
             from hjyy.services.movement import movement_delivery
             async with movement_delivery(lpa.session):
                 await self.world.flush_owner(lpa)
-        self.assertIn(boss_a.guid, lpa.view.members)
+        self.assertNotIn(boss_a.guid, lpa.view.members)
         self.assertNotIn(boss_b.guid, lpa.view.members)
+        for peer in (la, ma):
+            await peer.wait_for(lambda: boss_a.entity.wire_id in peer.destroyed
+                                and boss_a.guid not in peer.scene_objects, desc='retired boss removed')
+            self.assertEqual(peer.destroyed.count(boss_a.entity.wire_id), 1)
+        for peer in (lb, mb):
+            self.assertIn(boss_b.guid, peer.scene_objects)
+            self.assertNotIn(boss_b.entity.wire_id, peer.destroyed)
 
     async def test_mail_retry_keeps_distinct_rewards_from_the_same_boss(self):
         (leader, lp, _), _ = await self.make_team(0, [])
@@ -727,6 +827,16 @@ class DungeonCoop(OfflineTest):
             lambda: email_store.list_emails(self.server.db.db, char_hex, mail.SYS_EMAIL, int(time.time()), limit=50))
         self.assertGreaterEqual(len(mail_db_rows), 1)
         count_505100_first = self._count_item(lp, 505100)
+        # The first two equipment pools always contain gear. A full bag
+        # must leave both the earned box and its character bonuses intact.
+        key = next(k for k, v in lp.actor.properties.snapshot_root(NORMAL_BAG, View.STORE).items()
+                   if isinstance(v, dict) and v.get('No') == 505100)
+        points = lp.actor.properties.snapshot_root('character', View.STORE)['character_values']
+        await leader.call('rpc_use_stuff_multi', key, 1)
+        reply = await leader.wait_rpc('rpc_stuff_operation_back')
+        self.assertEqual(reply[:2], [1, 30])
+        self.assertEqual(self._count_item(lp, 505100), count_505100_first)
+        self.assertEqual(lp.actor.properties.snapshot_root('character', View.STORE)['character_values'], points)
         # Re-settle finish must not give one_time_bonus again.
         inst.rewarded_once.clear()
         await self.mgr._finish_dungeon(inst)

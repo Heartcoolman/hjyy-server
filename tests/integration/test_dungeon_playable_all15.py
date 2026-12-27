@@ -1,0 +1,1009 @@
+"""TW 63.1.1.79 solo play against a listening server and a temporary SQLite file.
+
+A newly created character receives a validated pre-entry loadout. The only
+accelerator is a game clock: movement, cooldowns, monster attacks, status
+effects, channel times and expiry advance together. Actions and observations
+cross the same loopback gateway as an untrusted peer. No private encounter
+data is used to choose the next step. See docs/dungeon_system_deep_audit.md.
+"""
+import asyncio
+from collections import Counter
+from contextlib import closing
+from dataclasses import replace
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import time
+from unittest.mock import patch
+
+from hjyy.entities import player_avatar
+from hjyy.entities.avatar_members import imp_bot_leader, imp_combat
+from hjyy.services import (battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
+                           equip_repair, equipment,
+                           level_cap, mail, p10_scene_actions, qinggong, recovery,
+                           runtime, story_navigation, visibility, visits, world_traps,
+                           xianyu_roof)
+from hjyy.services.task_items import NORMAL_BAG
+from hjyy.services.item_routing import destination
+from hjyy.services.tw_contracts import sync_event
+from hjyy.sync.store import _unpack
+from hjyy.sync.p10_inventory import BANK, SOURCES
+from scripts.dungeon_topology import inspect
+from tests.e2e.support import OfflineTest
+from tests.integration.dungeon_wire import GameTime, Phone, text
+from tests.integration.dungeon_character import (
+    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, prepare_character)
+from tests.simulator.client import CHARACTER
+
+
+SCENES = (2040, 2041, 2042, 2050, 2060, 2070, 2081, 2082, 2084, 2085, 2090, 2091, 2092, 2126, 2127)
+
+
+class ProtocolAudit:
+    """Read all journal records before rotation, retaining only aggregate counts.
+
+    A long raid exceeds the journal's 4 MiB limit many times. Always let
+    the real handler write the record and leave its retention policy intact.
+    These counters are only read at the end, never used to drive the phone.
+    """
+    def __init__(self):
+        self.events = Counter()
+        self.relocations = Counter()
+        self.rejections = Counter()
+
+    def filter(self, record):
+        row = json.loads(record.getMessage())
+        event = row.get('event', '')
+        self.events[event] += 1
+        if event in ('rejected_move', 'position_correction', 'observer_sync_rejected',
+                     'action_rejected', 'jump_recovery', 'combat_cue_rejected', 'avatar_died',
+                     'npc_dialog_rejected', 'boss_hit_failed'):
+            self.rejections[event, row.get('reason')] += 1
+        if event == 'local_relocation':
+            self.relocations[row['source']] += 1
+        return True
+
+
+class Playable(OfflineTest):
+    async def asyncSetUp(self):
+        asyncio.get_running_loop().set_debug(False)
+        self.config = replace(self.config, framework=True, catalog_items=True, spaceno=74,
+                              travel_checks=True, share_avatars=True, tick_seconds=.04,
+                              id_format='base64', level_cap=None)
+        await self.start()
+        self.audit = ProtocolAudit()
+        protocol = self.server.logs.handlers['protocol']
+        protocol.addFilter(self.audit)
+        self.addCleanup(protocol.removeFilter, self.audit)
+        self.world = self.server.world
+        self.tw = self.world.tw
+        client = await self.client().__aenter__()
+        await client.login(self.config.users[0])
+        school = self.tw.get('school_show', SCHOOL)
+        body = school['bodytype'][0]
+        self.model_id = school['model_id_2'][0]
+        self.model = self.tw.get('model', school['model_id_2'][0])
+        with patch.dict(CHARACTER, school=SCHOOL, body_type=body):
+            pid = await client.create('听雨少侠')
+        await client.enter(pid)
+        self.peer = Phone(client)
+        self.addAsyncCleanup(self.peer.close)
+        self.viewer = self.world.players[client.entity.guid]
+        await self.world.change(client.entity.guid, 'dungeon_role', lambda state: prepare_character(state, self.world))
+        await self.peer.wait_for(lambda: self.peer.props['base']['level'] == level_cap.HARD_CAP,
+                                 desc='level and equipment')
+        self.clock = GameTime()
+        self.peer.now = lambda: self.clock.elapsed
+        for manager in (self.world.dungeons, self.world.p11_team):
+            self.enterContext(patch.object(manager, 'clock', self.clock.time))
+        self.enterContext(patch.object(self.world.dungeons, 'monotonic', self.clock.monotonic))
+        for module in (player_avatar, imp_bot_leader, imp_combat, battle_hits, combat, dungeon, dungeon_cues, dungeon_flow,
+                       dungeon_interactions, p10_scene_actions, qinggong, recovery, runtime,
+                       story_navigation, visibility, visits, world_traps, xianyu_roof):
+            if getattr(module, 'time', None) is time:
+                self.enterContext(patch.object(module, 'time', self.clock))
+        # Registry._read loads a private copy for hot reload. Its clock must
+        # agree with the character tick or every delayed hit expires early.
+        handler = self.server.avatar_members.current.by_name['combat_hit'].handler
+        self.enterContext(patch.dict(handler.__globals__, time=self.clock))
+        self.run_speed = self.tw.get('move_speed', 1)['run']
+        Playable.reset_controls(self)
+        self.danger = {}
+        for field in self.tw.rows['magic_fields'].values():
+            if (field.get('use_skill_num') and field.get('movement') == 1 and field.get('center') in (2, 5)
+                    and 0 < field.get('radius', 0) < 15 and field.get('use_skill_num_per')):
+                self.danger.setdefault(field['use_skill_num'], []).append(field)
+        self.trace = bool(os.environ.get('HJYY_DUNGEON_TRACE'))
+        self.debug_battle = bool(os.environ.get('HJYY_DUNGEON_BATTLE'))
+
+    def reset_controls(self):
+        """Each connection owns its own inputs, cooldowns and observed hazards."""
+        self.cd = {}
+        self.tid = 0
+        self.skills_used = Counter()
+        self.buttons = []
+        self.flights = []
+        self.chests = []
+        self.portals = []
+        self.opens = []
+        self.stamped = None
+        self.reacted = 0
+        self.dodges = 0
+        self.avoided = set()
+        self.markers = []
+
+    def note(self, *description):
+        if self.trace:
+            print(self.scene, round(self.clock.elapsed, 2), self.peer.stages[-1:], *description, flush=True)
+
+    def rows(self, key):
+        return self.tw.rows.get(f'spaces.s{self.peer.raw.map_no}.{key}', {})
+
+    async def step(self, seconds=0):
+        """Run the ordinary game timers, including combat, at the packet boundary."""
+        # During a long cast the server still processes enemies. Never step
+        # over several attacks or defer an incoming stun until our cast ends.
+        while (seconds > .4 and self.peer.props.get('combat', {}).get('in_battle')
+               and not self.peer.receipts['rpc_instance_get_email_reward']):
+            await self.step(.2)
+            seconds -= .2
+        self.clock.elapsed += seconds
+        player = self.viewer
+        hp = self.peer.props['attr']['HP']
+        cursor = len(self.peer.hostile_casts)
+        if not player.pending:
+            async with player.lock:
+                await player.air.tick(player, self.clock.monotonic())
+                await player.combat.tick(player)
+                await recovery.tick(self.world, player)
+                await self.world.flush_owner(player)
+        await self.world.dungeons.tick()
+        await self.peer.barrier()
+        if self.debug_battle and self.peer.battles:
+            for when, source, args in self.peer.hostile_casts[cursor:]:
+                self.note('incoming', args[1], 'at', round(when, 3), 'selected', source == self.stamped,
+                          'range', round(math.dist(args[6], self.peer.raw.xyz), 3))
+            if hp > self.peer.props['attr']['HP']:
+                self.note('hurt', hp - self.peer.props['attr']['HP'], 'hp', self.peer.props['attr']['HP'],
+                          'dodges', self.dodges)
+        self.assertEqual(self.server.counters['rejected_moves'], 0, self.where())
+        self.assertEqual(self.server.counters['position_corrections'], 0, self.where())
+        if self.peer.deaths or not self.peer.props['attr']['HP']:
+            self.fail(f'avatar died {self.where()}')
+        while self.peer.movies:
+            no, token = self.peer.movies.pop(0)
+            await self.peer.keyword('rpc_start_cutscene', cutscene_no=no, cutscene_id=token,
+                                    skill_id_interrupted=0)
+            await self.peer.keyword('rpc_stop_cutscene', cutscene_no=no, cutscene_id=token,
+                                    skip=1, save=1)
+
+    def where(self):
+        p = self.peer
+        return (self.scene, p.raw.map_no, p.stages[-4:], p.events[-5:], p.order,
+                tuple(round(x, 2) for x in p.raw.xyz), p.props['attr']['HP'], self.tid)
+
+    async def arrive(self, scene):
+        p = self.peer
+        await p.wait_for(lambda: p.raw.map_no == scene, desc=f'enter {scene}')
+        await p.pose(p.raw.xyz, p.raw.yaw, moving=False)
+        await p.barrier()
+        await self.step(.1)
+
+    async def enter(self, scene):
+        self.scene = scene
+        p = self.peer
+        self.start_map = p.raw.map_no
+        guide = self.tw.get('instance_guide', scene)
+        await p.call('team_create', guide['member_limit'])
+        await p.barrier()
+        await p.call('apply_enter_space', scene, b'', {})
+        await self.arrive(scene)
+        self.assertIn(scene, p.space['fuben_info'])
+        self.assertIn(p.space['quest_no'], self.rows('quest'))
+        self.assertIn('monster_target', p.space)
+        self.assertIn('trap_target', p.space)
+        self.space_id = p.raw.space_id
+        self.initial = Counter(e.kind for e in p.entries.values())
+        self.assertEqual(p.props['base']['level'], level_cap.HARD_CAP)
+        self.assertEqual(p.props['attr']['HP'], p.props['attr']['HP_MAX'])
+        self.note('entry', Counter(e.kind for e in p.entries.values()), p.props['attr']['HP'])
+        expected = {i for i, r in self.rows('monster').items() if r['is_loaded']}
+        self.assertLessEqual(expected, {e.serial for e in p.entries.values() if e.kind == 'Monster'})
+        expected = {i for i, r in self.rows('npc').items() if r['is_loaded']
+                    and r['npc_no'] not in self.tw.rows['local_npc_with_task']
+                    and not (self.tw.get('npcs', r['npc_no']).get('npc_show') is not None
+                             and self.tw.get('npcs', r['npc_no']).get('chang_task_1'))}
+        self.assertLessEqual(expected, {e.serial for e in p.entries.values() if e.kind in ('Npc', 'BattleNpc')})
+        await self.jump()
+        await p.call('rpc_change_current_task', [p.props.get('tasks_data', {}).get('current_task_id', b''), b'dungeon'])
+        await p.call('bot_leader_start')
+        await p.barrier()
+        await self.step(.1)
+        self.assertIn('bot_leader_enter', p.receipts)
+        self.note('order', p.order)
+
+    async def jump(self):
+        """Replay the recorded standing arc relative to this map's entrance."""
+        trace = json.loads((Path(__file__).parents[1] / 'fixtures/standing_jumps.json').read_text())[0]
+        p = self.peer
+        start = self.clock.elapsed
+        ground = trace['ground']['position']
+        origin = p.raw.xyz
+        initial = p.props['jump']['JP']
+        for frame in trace['timeline']:
+            self.clock.elapsed = start + frame['ms'] / 1000
+            if 'position' in frame:
+                await p.pose([x + y - z for x, y, z in zip(origin, frame['position'], ground)], p.raw.yaw)
+            elif frame['rpc'] == 'rpc_jump_state_change':
+                await p.call(frame['rpc'], frame['code'], list(origin), origin[1])
+            else:
+                await p.call(frame['rpc'], frame['code'])
+            await p.barrier()
+            if frame.get('code') == 305:
+                self.assertLess(p.props['jump']['JP'], initial)
+            await self.step()
+        self.assertLess(math.dist(origin, p.raw.xyz), .01)
+
+    async def walk(self, dest):
+        p = self.peer
+        origin = p.raw.xyz
+        length = math.dist(origin, dest)
+        if length < .01:
+            return True
+        # R6 ordinary gait: 1.2 metres roughly every .24 s.
+        steps = max(1, math.ceil(length / 1.2))
+        duration = length / self.run_speed
+        yaw = math.atan2(dest[0] - origin[0], dest[2] - origin[2])
+        old = len(p.transforms)
+        for index in range(1, steps + 1):
+            if self.prohibited('fb_move'):
+                await self.step(.25)
+                return False
+            effects = p.props.get('buffs_data', {}).get('oc_buffs', {}).values()
+            speed_rate = min((self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get('SPD_SLOW_RATE', 0)
+                              for fx in effects), default=0)
+            if speed_rate <= -1:
+                await self.step(.25)
+                return False
+            self.clock.elapsed += duration / (steps * (1 + min(0, speed_rate)))
+            pos = tuple(a + (b - a) * index / steps for a, b in zip(origin, dest))
+            await p.pose(pos, yaw)
+            await p.barrier()
+            await self.step()
+            if old != len(p.transforms):
+                for i, row in self.rows('trap').items():
+                    if row.get('type') == 6 and math.dist(row['chuansong_zuobiao'], p.raw.xyz) < .01:
+                        self.portals.append(i)
+                        self.note('portal', i)
+                        break
+                else:
+                    self.note('transform', p.raw.xyz)
+                return False
+        return True
+
+    async def fly(self, number, row, start, dest):
+        if not await self.walk(start):
+            return
+        p = self.peer
+        data = dict(graph=self.model['navigation_fly_graph'], anim_name='qfly',
+                    flag=row.get('qinggong_choice', 0), dest=list(dest))
+        await p.keyword('start_local_move', space_id=p.raw.space_id)
+        await p.keyword('call_other_clients', rpc_name='client_sync', args=[],
+                        kwargs=dict(event=sync_event('JumpDes'), data=[data]))
+        await p.call('jump_change_land_state', 0)
+        await p.barrier()
+        duration = math.dist(start, dest) / self.tw.get('move_speed', 1)['riding_run']
+        frames = math.ceil(duration / .24)
+        for i in range(1, frames + 1):
+            self.clock.elapsed += duration / frames
+            await p.pose([a + (b - a) * i / frames for a, b in zip(start, dest)])
+            await p.barrier()
+            await self.step()
+        await p.keyword('stop_local_move', pos=list(dest), b=True)
+        await p.call('jump_change_land_state', 1)
+        await p.barrier()
+        await self.step(.1)
+        self.assertTrue(p.transforms)
+        self.assertLess(math.dist(p.transforms[-1][0], dest), .01)
+        self.flights.append(number)
+        self.note('qfly', number)
+
+    async def navigate(self, dest):
+        origin = self.peer.raw.xyz
+        choices = []
+        for serial, row in self.rows('navipoint').items():
+            if row.get('No') != 2 or serial in self.flights:
+                continue
+            a, b = row['position'], row['qinggong_coordinate']
+            for start, end in ((a, b), (b, a)):
+                cost = math.dist(origin, start) + math.dist(end, dest)
+                if (cost < math.dist(origin, dest) and math.dist(start, dest) > math.dist(end, dest)
+                        and math.dist(origin, start) < math.dist(origin, end)):
+                    choices.append((math.dist(origin, start), serial, start, end))
+        if choices:
+            _, serial, start, end = min(choices)
+            await self.fly(serial, self.rows('navipoint')[serial], start, end)
+        else:
+            await self.walk(dest)
+
+    async def press(self, serial):
+        p = self.peer
+        token = p.prompts[serial]
+        row = self.rows('trap')[serial]
+        await self.step(row['jiaohu_shijian'])
+        self.assertEqual(p.prompts.get(serial), token, self.where())
+        await p.call('rpc_instance_press_interactive_trap', token)
+        await p.barrier()
+        self.assertNotIn(serial, p.prompts)
+        self.buttons.append(serial)
+        self.note('press', serial)
+        await self.step(.1)
+
+    async def use(self, no):
+        p = self.peer
+        key = next(k for k, entry in p.props[NORMAL_BAG].items()
+                   if isinstance(entry, dict) and entry.get('No') == no)
+        await p.call('rpc_use_stuff', key)
+        reply = await p.wait_rpc('rpc_stuff_operation_back')
+        self.assertEqual(reply[1], 0, (no, reply, self.where()))
+        if no in FOOD:
+            self.cd[no] = self.clock.elapsed + self.tw.get('stuff_items', no)['buff_time']
+        else:
+            self.cd[no] = self.clock.elapsed + self.tw.get('stuff_items', no)['medicine_cd']
+
+    async def sustain(self):
+        p = self.peer
+        attrs = p.props['attr']
+        t = self.clock.elapsed
+        for food in FOOD:
+            if t >= self.cd.get(food, 0):
+                await self.use(food)
+        for name, no in (('HP', POTION), ('MP', MANA)):
+            if attrs[name] < attrs[name + '_MAX'] * .55 and t >= self.cd.get(no, 0):
+                await self.use(no)
+        worn = [item for item in p.props[equipment.WORN].values()
+                if isinstance(item, dict) and 'durability' in item]
+        if any(item['durability'] <= 100 for item in worn):
+            await p.call('equip_repair', b'', equip_repair.SPECIAL, True)
+            reply = await p.wait_rpc('rpc_equip_studio')
+            self.assertEqual(reply[1], 0, reply)
+
+    async def cast(self, sid, targets):
+        p = self.peer
+        eid = targets[0]
+        xyz, yaw = list(p.raw.xyz), p.raw.yaw
+        self.tid += 2
+        tid = self.tid
+        await p.call('combat_skill_begin', [yaw, xyz, b'', 0, eid, b'', 0, 1, sid, tid, [], b'', []])
+        await p.barrier()
+        ok = p.take('rpc_combat_skill_begin_succ')
+        if not ok:
+            self.fail((sid, self.where(), p.inbox[-3:], self.last_rejections()))
+        self.assertEqual(ok[-1][0]['skill_tid'], tid)
+        self.skills_used[sid] += 1
+        skill = self.tw.get('skill', f'{sid}_1')
+        source = skill.get('skill_id') or sid
+        clip = dungeon_cues.timeline(source, self.model_id)
+        previous = 0.
+        main = skill.get('main_skill') or sid
+        interrupted = False
+        field_number = 0
+        for at, kind, key in clip['events']:
+            if at > previous:
+                await self.step(at - previous)
+            previous = at
+            if self.controlled() and not skill.get('decontrol') == 1:
+                interrupted = True
+                break
+            if kind == dungeon_cues.HIT:
+                await p.call('combat_hit', tid + 1, [sid, int(key), xyz, yaw, [[w] for w in targets], eid],
+                             dict(client_hit_ts=0, discard_entities_data=[]))
+            if kind == dungeon_cues.MAGIC:
+                field_number += 1
+                await p.call('combat_magic_field', [b'', int(key), 1, b'', b'', b'', b'', b'', eid, b'',
+                                                    f'create_{field_number}'.encode(), yaw, xyz, sid, b''])
+        # For a tap attack, respect the animation's minimum interval. Let
+        # support animations finish or be interrupted by real incoming control.
+        end = clip.get('min_duration', previous) if main == BASIC else clip.get('end', previous)
+        if not interrupted and end > previous:
+            await p.barrier()
+            await self.step(end - previous)
+        # SkillBase.clear also reports the owner cooldown on interruption.
+        # Never skip leaving a cast when control arrived before its cue.
+        await p.keyword('combat_skill_start_cd', skill_id=[sid if skill.get('use_same_cd') else main])
+        await p.call('rpc_combat_skill_end', [sid, 0, tid + 1])
+        await p.barrier()
+        self.cd[main] = self.clock.elapsed + self.tw.get('skill', f'{main}_1')['cd']
+        if interrupted:
+            await self.step(max(.1, skill.get('common_cd', 0)))
+        return not interrupted
+
+    def prohibited(self, field):
+        visible = self.peer.props.get('buffs_data', {})
+        return any(
+            self.tw.rows['buffs'].get(f"{buff['No']}_{buff['level']}", {}).get(field)
+            for buff in visible.get('oc_buffs', {}).values())
+
+    def controlled(self):
+        return self.peer.props.get('buffs_data', {}).get('control') or self.prohibited('fb_skill')
+
+    def last_rejections(self):
+        path = self.root / 'logs/protocol.jsonl'
+        return [(r.get('event'), r.get('reason')) for line in path.read_text().splitlines()[-200:]
+                if (r := json.loads(line)).get('reason')][-5:]
+
+    def aggro(self):
+        enemies = self.peer.living({k.encode() if isinstance(k, str) else k
+                                    for k in self.peer.props.get('reverse_aggro_table', {})})
+        # Some hostile mechanisms (e.g. the moving shadow) have aggro
+        # without a selectable body. They remain active and can still attack.
+        return [m for m in enemies if self.tw.get('monsters', m.number).get('is_able_choosed', 1)]
+
+    @staticmethod
+    def stand_off(origin, target, distance):
+        dx, dz = origin[0] - target[0], origin[2] - target[2]
+        span = math.hypot(dx, dz)
+        if not span:
+            return target
+        return (target[0] + dx * distance / span, target[1], target[2] + dz * distance / span)
+
+    def clear_arc(self, center, width, *, line=False):
+        """Find a reachable point on the attack ring clear of known ground effects."""
+        origin = self.peer.raw.xyz
+        dx, dz = origin[0] - center[0], origin[2] - center[2]
+        distance = math.hypot(dx, dz)
+        if distance <= width:
+            return
+        radius = self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal'] - .08
+        angle = math.atan2(dx, dz)
+        delta = math.asin(width / radius) if line else 2 * math.asin(width / (2 * radius))
+        self.markers = [(end, x, z, r) for end, x, z, r in self.markers if end > self.clock.elapsed]
+        for extra in range(6):
+            for sign in (1, -1):
+                theta = angle + sign * (delta + extra * .12)
+                x = center[0] + radius * math.sin(theta)
+                z = center[2] + radius * math.cos(theta)
+                if all(math.hypot(x-u, z-v) > r + .5 for _, u, v, r in self.markers):
+                    return x, origin[1], z
+
+    async def evade(self, mob):
+        """Back out of an announced rectangle, circle or fan at ordinary run speed."""
+        p = self.peer
+        if self.prohibited('fb_move') or self.controlled():
+            return False
+        # Some warnings have an AOI actor but no animation cue. The actual
+        # field pose is fixed even when the boss turns for a later attack.
+        for e in list(p.entries.values()):
+            if (e.kind != 'MagicFieldEntity' or e.wire in self.avoided
+                    or e.data.get('owner_id') != mob.wire):
+                continue
+            field = self.tw.get('magic_fields', f"{e.number}_{e.data['level']}")
+            if field.get('movement') != 1 or not field.get('width') or not field.get('length'):
+                continue
+            ahead = math.sin(e.yaw), math.cos(e.yaw)
+            side = ahead[1], -ahead[0]
+            dx, dz = p.raw.xyz[0]-e.xyz[0], p.raw.xyz[2]-e.xyz[2]
+            front = dx*ahead[0] + dz*ahead[1]
+            across = dx*side[0] + dz*side[1]
+            margin = self.model['cap_box'][0]
+            width = field['width'] * .5 + margin
+            if not (-margin <= front <= field['length'] + margin and abs(across) <= width):
+                continue
+            remaining = e.data['create_time'] + field.get('delay_settlement', 0) - self.clock.time()
+            shift = math.copysign(width + .55 - abs(across), across)
+            if remaining <= abs(shift) / self.run_speed:
+                continue
+            dest = (p.raw.xyz[0] + shift*side[0], p.raw.xyz[1], p.raw.xyz[2] + shift*side[1])
+            dest = self.stand_off(dest, mob.xyz, self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal'] - .08)
+            if (abs((dest[0]-e.xyz[0])*side[0] + (dest[2]-e.xyz[2])*side[1]) <= width
+                    or math.dist(dest, p.raw.xyz) > remaining * self.run_speed):
+                continue
+            if await self.walk(dest):
+                self.avoided.add(e.wire)
+                self.dodges += 1
+            return True
+        recent = p.hostile_casts[self.reacted:]
+        self.reacted = len(p.hostile_casts)
+        for when, caster, args in reversed(recent):
+            if caster != mob.wire or len(args) < 7:
+                continue
+            _, sid, _, _, _, variant, pos = args[:7]
+            clip = dungeon_cues.monster_clip(self.tw, mob.number, sid, variant=variant)
+            if not clip:
+                continue
+            for ts, kind, name in clip['events']:
+                if kind == dungeon_cues.MAGIC and sid in self.danger:
+                    # Stationary effects centred on the target's position.
+                    # Wait for the cast, then sidestep around the boss, away
+                    # from the ground marker, without changing the attack range.
+                    field = max(self.danger[sid], key=lambda row: row['radius'])
+                    radius = field['radius']
+                    delay = field.get('delay_settlement', 0)
+                    if (field.get('interval', 0) >= field.get('lifetime', 0)
+                            and delay < (radius + .5) / self.run_speed):
+                        continue
+                    if radius + 1 >= self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal']:
+                        continue
+                    if (wait := when + ts - self.clock.elapsed) >= 0:
+                        await self.step(wait + .02)
+                    # Wait for the server's actual landing, including any
+                    # flight. A carrier is neither a ground marker nor a hit.
+                    marker = None
+                    while self.clock.elapsed <= when + ts + 1.5:
+                        marker = next((e for e in p.entries.values() if e.kind == 'MagicFieldEntity'
+                                       and e.number == field['no'] and e.data.get('owner_id') == mob.wire
+                                       and e.data.get('create_time', 0) >= self.clock.epoch + when - .05), None)
+                        if marker or self.controlled():
+                            break
+                        await self.step(.1)
+                    if self.controlled():
+                        return False
+                    if not marker:
+                        continue
+                    x, _, z = marker.xyz
+                    self.markers.append((self.clock.elapsed + marker.data['lifetime'], x, z, radius))
+                    dest = self.clear_arc(pos, radius + 1)
+                    if dest and await self.walk(dest):
+                        self.dodges += 1
+                    return True
+                if kind != dungeon_cues.HIT:
+                    continue
+                point = self.tw.rows['hit_points'].get(f"{sid}_1_{name.split(':')[0]}")
+                if not point or point.get('center_type') != 1 or point.get('area_type') not in (2, 3, 4):
+                    continue
+                reach = (point.get('length') or point.get('radius') or 0) + point.get('offset', (0,))[-1]
+                distance = math.hypot(pos[0]-p.raw.xyz[0], pos[2]-p.raw.xyz[2])
+                retreat = reach + self.model['cap_box'][0] + .12
+                remaining = when + ts - self.clock.elapsed
+                if (point['area_type'] == 3 and point.get('width') and retreat > distance + 3
+                        and 0 < remaining and distance > point['width'] / 2 + .6):
+                    width = point['width'] / 2 + self.model['cap_box'][0] + .04
+                    dest = self.clear_arc(pos, width, line=True)
+                    if dest and math.dist(p.raw.xyz, dest) < self.run_speed * remaining:
+                        if await self.walk(dest):
+                            self.dodges += 1
+                        return True
+                if not 0 < retreat - distance < self.run_speed * remaining or retreat - distance > 3.:
+                    continue
+                origin = p.raw.xyz
+                dest = self.stand_off(origin, (pos[0], origin[1], pos[2]), retreat)
+                if await self.walk(dest):
+                    await self.step(max(0, when + ts - self.clock.elapsed) + .03)
+                    self.dodges += 1
+                    if self.debug_battle:
+                        self.note('evade', sid, retreat, ts, 'before', round(distance, 2))
+                    if not self.controlled():
+                        reach = self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal']
+                        await self.walk(self.stand_off(origin, pos, reach - .08)
+                                        if abs(reach + self.model['cap_box'][0] + .12 - retreat) < .05
+                                        else origin)
+                return True
+        return False
+
+    async def portal(self, mob):
+        """Use a visible doorway at a boss approach. Confirm the exact warp on the wire."""
+        p = self.peer
+        doors = [self.rows('trap')[e.number] for e in p.entries.values()
+                 if e.kind == 'HeightTrapEntity' and self.rows('trap')[e.number].get('type') == 6
+                 and self.rows('trap')[e.number].get('boss_id', mob.number) == mob.number]
+        if not doors:
+            return False
+        door = min(doors, key=lambda d: math.dist(mob.xyz, d['chuansong_zuobiao']))
+        if math.dist(mob.xyz, door['chuansong_zuobiao']) > 65:
+            return False
+        if await self.walk(door['position']):
+            self.fail(('unresponsive portal', door['serial_id'], self.where()))
+        return True
+
+    async def fight(self, enemies):
+        p = self.peer
+        mob = min(enemies, key=lambda m: math.dist(m.xyz, p.raw.xyz))
+        if mob.wire != self.stamped:
+            self.note('target', mob.serial, mob.number, mob.hp, 'hp', p.props['attr']['HP'], 'casts', self.tid // 2)
+            self.stamped = mob.wire
+            await p.call('combat_change_target', mob.wire)
+            await p.barrier()
+            self.assertEqual(p.props['combat']['target_id'], mob.wire)
+        if self.controlled():
+            await self.step(.25)
+            return
+        template = self.tw.get('monsters', mob.number)
+        boss = template.get('base_type') == 'BOSS'
+        if boss and not self.portals and not self.aggro() and await self.portal(mob):
+            return
+        if boss:
+            await self.evade(mob)
+            if self.controlled():
+                return
+        span = math.dist(mob.xyz, p.raw.xyz)
+        reach = self.tw.get('skill', f'{BASIC}_1')['attack_distance_horizontal']
+        if span > reach or abs(p.raw.xyz[1] - mob.xyz[1]) > 1.7:
+            await self.sustain()
+            dest = (self.stand_off(p.raw.xyz, mob.xyz, reach - .08)
+                    if boss and template.get('run_move_speed') else mob.xyz)
+            if span > 17:
+                await self.navigate(dest)
+            else:
+                await self.walk(dest)
+            return
+        await self.sustain()
+        attrs = p.props['attr']
+        # The normal slot switches from reviving a dead friend to healing
+        # the caster. The client sends the selected skill directly.
+        if (boss and self.clock.elapsed >= self.cd.get(RENEW, 0)
+                and attrs['MP'] >= self.tw.get('skill_dmg', f'{RENEW}_{level_cap.HARD_CAP}')['MP']):
+            mode, number = self.tw.get('skill', f'{RENEW}_1')['skill_change_on_start']
+            self.assertEqual(mode, 3)
+            if await self.cast(number, [p.raw.entity.id]):
+                self.assertIn('3019', p.props['buffs_data']['oc_buffs'])
+                self.assertNotIn('3036', p.props['buffs_data']['oc_buffs'])
+            return
+        stacks = p.props.get('buffs_data', {}).get('oc_buffs', {}).get('3168196', {}).get('charge_level', 0)
+        power = self.tw.get('buffs', '3168196_1')
+        boost = boss and stacks < len(power['buff_level_coefficient']) and p.props['combat']['in_battle']
+        if (boost or attrs['HP'] < attrs['HP_MAX'] * .85) and self.clock.elapsed >= self.cd.get(HEAL, 0):
+            if attrs['MP'] >= self.tw.get('skill_dmg', f'{HEAL}_{level_cap.HARD_CAP}')['MP']:
+                if not await self.cast(HEAL, [p.raw.entity.id]):
+                    return
+        sid = BASIC
+        if self.clock.elapsed < self.cd.get(BASIC, 0):
+            await self.step(self.cd[BASIC] - self.clock.elapsed)
+        if boss and not self.controlled():
+            await self.evade(mob)
+        if '3003' in p.props.get('buffs_data', {}).get('oc_buffs', {}):
+            sid = self.tw.get('buffs', '3003_1')['skill_replace'][1]
+        # Aim the rectangle from the last accepted pose. The server independently
+        # checks collision, height, range, ownership and the per-cast cue.
+        target = mob.xyz
+        yaw = math.atan2(target[0] - p.raw.xyz[0], target[2] - p.raw.xyz[2])
+        await p.pose(p.raw.xyz, yaw, moving=False)
+        point = self.tw.get('hit_points', '301_1_30101')
+        group = [mob.wire]
+        for other in p.entries.values():
+            if other.kind != 'Monster' or not other.hp or other.wire == mob.wire:
+                continue
+            if not self.tw.get('monsters', other.number).get('is_able_choosed', 1):
+                continue
+            dx, dy, dz = (a-b for a, b in zip(other.xyz, p.raw.xyz))
+            along = dx*math.sin(yaw) + dz*math.cos(yaw) - point['offset'][-1]
+            side = abs(dx*math.cos(yaw) - dz*math.sin(yaw))
+            if (0 <= along <= point['length'] and side <= point['width'] / 2
+                    and point['height'][1] < dy < point['height'][0]):
+                group.append(other.wire)
+        before = mob.hp
+        if self.controlled():
+            return
+        if mob.guid not in p.entries or not mob.hp:
+            return
+        if not await self.cast(sid, group):
+            return
+        if boss and mob.hp and mob.guid in p.entries:
+            await self.evade(mob)
+        await self.step(.1)
+        self.assertLess(mob.hp, before, (mob.number, self.where(), self.last_rejections() if mob.hp == before else []))
+        if self.tid % 200 == 0 or self.debug_battle and boss and self.tid % 20 == 0:
+            self.note('fighting', self.tid // 2, mob.number, mob.hp, 'player hp', p.props['attr']['HP'],
+                      'dodges', self.dodges, 'stacks', stacks, 'skill', sid, 'damage', before - mob.hp)
+
+    async def dialogue(self, params):
+        p = self.peer
+        who = next(e for e in p.entries.values() if e.kind in ('BattleNpc', 'Npc')
+                   and e.serial == params['npc_sid'])
+        request = dict(npc_id=who.wire, npc_no=who.number)
+        await p.call('chat_with_npc_begin', request)
+        await p.call('chat_with_npc_end', request)
+        self.note('dialog', who.number)
+        if p.raw.map_no == self.scene:
+            await p.call('space_wanfa_yesu_get_house_status')
+            ok, rooms = await p.wait_rpc('rpc_space_wanfa_yesu_get_house_status_back')
+            self.assertTrue(ok)
+            room = next(i for i, (state, ids) in rooms.items() if state == 1 and not ids)
+            await p.call('space_wanfa_yesu_try_enter_house', room)
+            ok, info = await p.wait_rpc('rpc_space_wanfa_yesu_enter_house_back')
+            self.assertTrue(ok)
+            self.assertIn(p.raw.entity.id, info[room][1])
+            dest = self.tw.get('subspace_options', 1)[f'room{room}_no']
+        else:
+            await p.call('subspace_back_parent_space')
+            dest = self.scene
+        await self.arrive(dest)
+
+    async def light(self, point):
+        p = self.peer
+        source = text(point.number)
+        change = self.tw.get('com_change', source)
+        way = change['change_way_1'][0][0]
+        state = change['change_state_id'][0]
+        await p.call('rpc_interactcom_change_state', point.wire, state, {'way_id': way, 'stuff_id': 0})
+        self.assertEqual(await p.wait_rpc('rpc_interactcom_change_state_back'), [0])
+        await self.step(change['change_wait_time_1'][0][0] + .1)
+        self.assertEqual(text(point.number), f"{source.split('_')[0]}_{state}")
+        self.opens.append(point.serial)
+        self.note('fire', point.serial)
+
+    async def collect(self, chest):
+        p = self.peer
+        if math.dist(chest.xyz, p.raw.xyz) > .5:
+            await self.walk(chest.xyz)
+            return
+        cfg = self.tw.get('components', text(chest.number))
+        collection = self.tw.get('collection_stuffs', cfg['collect_stuff_no'])
+        await p.call('rpc_interactcom_collect', chest.wire, b'-1')
+        self.assertEqual(await p.wait_rpc('rpc_interactcom_collect_back'), [0])
+        await self.step(collection['duration'] + .1)
+        self.assertEqual(await p.wait_rpc('rpc_interactcom_finish_collect_back'), [0])
+        self.chests.append(chest.serial)
+        self.note('chest', chest.serial)
+
+    def check_ledger(self, bosses):
+        """Read a second, read-only connection to this test's single-character database."""
+        path = self.config.database.resolve()
+        self.assertTrue(path.is_relative_to(self.root.resolve()))
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+            [(document,)] = db.execute('SELECT document FROM sync_state').fetchall()
+            saved = _unpack(json.loads(document))
+            self.assertEqual(saved['instance_data']['finished_inst_no'][self.scene],
+                             self.peer.props['instance_data']['finished_inst_no'][self.scene])
+            counts = saved['drop_ascrip_data']['num_map']
+            for boss in bosses:
+                key = dungeon.counter_key(self.tw, self.scene, boss)
+                self.assertEqual(counts.get(key), 1, (self.scene, boss, key))
+            rows = db.execute("SELECT operation, delivered FROM sync_results "
+                              "WHERE operation LIKE 'dungeon:boss:%' OR operation LIKE 'dungeon:clear:%'")
+            space = self.space_id.hex()
+            expected = [(f'dungeon:boss:{space}:drop_{n}', 1) for n in bosses]
+            self.assertCountEqual(rows.fetchall(), [*expected, (f'dungeon:clear:{space}', 1)])
+            mail = db.execute("SELECT count(*) FROM character_emails WHERE source = 'dungeon' "
+                              "AND idempotency_key LIKE ?", (f'dungeon:{space}:%:clear',)).fetchone()[0]
+            self.assertEqual(mail, 1)
+
+    def verify_fights(self, bosses):
+        p = self.peer
+        by_number = {}
+        for scene, kind, serial, number, wire in p.created:
+            if scene == self.scene and kind == 'Monster':
+                by_number.setdefault(number, set()).add(wire)
+        events = self.rows('event')
+        for number in bosses:
+            # A single award can be gated on the death of any one sibling.
+            group = {number}
+            for event in events.values():
+                if (event['No'] == dungeon_flow.WAIT_KILL and event.get('number_killed') == 1
+                        and any(events[n].get('corresponding_boss_id') == number
+                                for n in event.get('next_event', ()))):
+                    group.update(self.rows('monster')[s]['monster_no'] for s in event['monsters_id_detected'])
+            self.assertTrue(group & p.battles, (group, p.battles))
+            seen = set().union(*(by_number.get(n, set()) for n in group))
+            self.assertTrue(seen & p.kills & p.hits.keys(), (self.scene, group, by_number.keys()))
+        self.assertGreater(len(p.kills), len(bosses))
+        self.assertTrue(p.hostile_casts, self.where())
+        self.assertGreater(p.receipts['rpc_skill_notify'], 0, self.where())
+        self.assertFalse(any(k.startswith('boss_in_battle_') for k in p.space), self.where())
+        self.assertEqual(p.receipts['rpc_combat_skill_begin_succ'], self.tid // 2)
+        self.assertEqual(p.receipts['rpc_combat_skill_begin_error'], 0)
+        self.assertEqual(p.receipts['rpc_combat_skill_begin_report_in_cd'], 0)
+
+    async def store_loot(self, keep=None):
+        """Free slots in the most crowded tabs by banking unopened loot."""
+        p = self.peer
+        page = p.props[BANK][0]
+        candidates = []
+        for tab in SOURCES:
+            items = p.props.get(tab, {})
+            if not items.get('capacity'):
+                continue
+            keys = [k for k, v in items.items() if k != keep and isinstance(v, dict)
+                    and v.get('No') and self.tw.rows['stuff_item_no_to_type'].get(
+                        v['No'], {}).get('stuff_type') not in (4, 3102)]
+            candidates.extend(((i + 1) / items['capacity'], k) for i, k in enumerate(keys))
+        free = page['capacity'] - sum(isinstance(v, dict) for v in page.values())
+        self.assertGreater(free, 0)
+        store = [k for _, k in sorted(candidates, reverse=True)[:free]]
+        self.assertTrue(store)
+        await p.call('bank_store_all', 0, store)
+        reply = await p.wait_rpc('rpc_bank')
+        self.assertEqual([text(reply[0]), reply[1]], ['store', 0], reply)
+        await p.barrier()
+        self.note('storage', len(store))
+
+    async def claim_bonus(self, number):
+        p = self.peer
+        await p.call('rpc_email_pull_emails', mail.SYS_EMAIL, 0, mail.PULL_EMAIL_NUM_LIMIT)
+        result, letters, category, offset = await p.wait_rpc('rpc_email_pull_emails_back')
+        self.assertEqual((result, category, offset), (0, mail.SYS_EMAIL, 0))
+        matching = [r for r in letters if not r['info'].get('is_re')
+                    and dict(r['info'].get('reward', {}).get('stuffs', ())).get(number) == 1]
+        self.assertEqual(len(matching), 1, ('missing bonus', self.scene, number, len(letters)))
+        eid = matching[0]['eid']
+        await self.store_loot()
+        await p.call('rpc_email_receive_email_reward', category, eid)
+        self.assertEqual(await p.wait_rpc('rpc_email_receive_email_reward_back'), [0, category, eid])
+        await p.barrier()
+        self.note('mail', number)
+
+    async def open_bonus(self):
+        """Open the actual delivered box after returning to the original map."""
+        p = self.peer
+        reward = self.tw.get('fuben_rewards', self.scene)['one_time_bonus']
+        number, = [no for no, low, high in self.tw.get('rewards', reward)['fixed_stuff']
+                   if low == high == 1 and self.tw.rows['stuff_items'].get(no, {}).get('item_box')]
+        bag = destination(self.tw, number)
+        def boxes():
+            return [k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number]
+        if not boxes():
+            await self.claim_bonus(number)
+        self.assertEqual(len(boxes()), 1, number)
+        key, = boxes()
+        held = dict(p.props[bag][key])
+        before = dict(p.props.get('character', {}).get('character_values', {}))
+        await p.call('rpc_use_stuff_multi', key, 1)
+        result = await p.wait_rpc('rpc_stuff_operation_back')
+        if result[1] == 30:
+            # Fresh characters can collect enough drops to fill a tab.
+            # Verify that failure was atomic, store other items and use the
+            # very same box. Never delete an item or enlarge a test bag.
+            self.assertEqual(p.props[bag][key], held)
+            self.assertEqual(p.props.get('character', {}).get('character_values', {}), before)
+            await self.store_loot(key)
+            await p.call('rpc_use_stuff_multi', key, 1)
+            result = await p.wait_rpc('rpc_stuff_operation_back')
+        self.assertEqual(result[:2], [1, 0], (number, result))
+        await p.barrier()
+        self.assertNotIn(key, p.props[bag])
+        return number
+
+    async def finish(self):
+        scene, p = self.scene, self.peer
+        bosses = self.tw.get('fuben_rewards', scene)['boss_no']
+        graph = inspect(self.tw.rows, scene)
+        child = next((m for m, _ in p.teleports if m != scene), None)
+        self.assertTrue(any(set(route['quests']) == set(p.stages) and route['over']
+                            for route in graph['scenarios']), (p.stages, graph['unassigned_quests']))
+        if any(row['No'] == dungeon_flow.OPEN_GAMEPLAY for row in self.rows('event').values()):
+            self.assertIn(child, self.tw.get('scene_info', scene)['child_ins_no'])
+            self.assertEqual(p.receipts['rpc_space_wanfa_yesu_enter_house_back'], 1)
+            self.assertTrue(any(m == child and kind == 'Monster' and wire in p.kills
+                                for m, kind, _, _, wire in p.created))
+            local = [wire for m, kind, _, _, wire in p.created if m == child and kind == 'Monster']
+            self.assertEqual(len(local), sum(bool(r.get('is_loaded')) for r in
+                                             self.tw.rows[f'spaces.s{child}.monster'].values()))
+            self.assertLessEqual(set(local), p.kills)
+        chests = [serial for m, kind, serial, no, _ in p.created if kind == 'InteractComEntity'
+                  and self.tw.get('components', text(no)).get('collect') and m in (child, scene)]
+        self.assertCountEqual(self.chests, set(chests))
+        self.assertCountEqual(self.flights, [i for i, r in self.rows('navipoint').items() if r['No'] == 2])
+        self.assertTrue(self.portals, (scene, p.transforms))
+        self.assertCountEqual(self.opens, [i for i, row in self.rows('interactPointStuff').items()
+                                           if 6 in row.get('ai_mode', ())])
+        self.assertEqual(p.take('rpc_instance_get_email_reward'), [[scene]])
+        self.assertGreater(p.props['instance_data']['finished_inst_no'][scene], 1)
+        end, = (i for i, row in self.rows('event').items() if row['No'] == dungeon_flow.OVER)
+        key = f'forsee_space_events_{end}'
+        await self.step(.1)
+        self.assertIn(key, p.space)
+        self.assertEqual(set(p.space[key]), {'delay', 'time'})
+        self.assertGreater(p.space[key]['delay'], 0)
+        self.verify_fights(bosses)
+        self.check_ledger(bosses)
+        clear_time = self.clock.elapsed
+        # TW closes the countdown on the final space event. Send a normal
+        # quit before the following frame would auto-evacuate idle players.
+        await self.step(p.space[key]['time'] + p.space[key]['delay'] - self.clock.time() + .05)
+        await p.wait_for(lambda: p.space.get(f'space_events_{end}') == end, desc='final OVER event')
+        self.assertEqual(p.space.get(f'space_events_{end}'), end)
+        self.assertNotIn(key, p.space)
+        self.assertEqual(p.raw.map_no, scene)
+        await p.call('apply_quit_space')
+        await self.arrive(self.start_map)
+        self.assertNotIn('quest_no', p.space)
+        self.assertFalse(p.space.get('trap_target'))
+        self.assertFalse(p.space.get('monster_target'))
+        self.assertFalse(p.prompts)
+        private = {wire for m, kind, _, _, wire in p.created if m in (scene, child)
+                   and kind in ('Monster', 'Npc', 'BattleNpc', 'HeightTrapEntity', 'InteractComEntity')}
+        self.assertLessEqual(private, p.gone)
+        self.assertEqual(p.receipts['rpc_instance_get_email_reward'], 1)
+        self.check_ledger(bosses)
+        bonus = await self.open_bonus()
+        self.assertFalse(self.audit.rejections)
+        events, relocations = self.audit.events, self.audit.relocations
+        self.assertEqual(events['skill_begin'], self.tid // 2)
+        self.assertGreaterEqual(events['jump_settled'], 1)
+        if child:
+            self.assertEqual(events['npc_dialog'], 4)
+        self.assertEqual(relocations['dungeon_portal'], len(self.portals))
+        self.assertEqual(relocations['navigation_flight'], len(self.flights))
+        self.assertEqual(relocations['dungeon_event'], sum(bool(r.get('tele_des'))
+                            for r in self.tw.rows[f'spaces.s{scene}.event'].values()))
+        record = dict(scene=scene, seconds=round(clear_time, 2), initial=self.initial,
+                      creates=Counter(kind for _, kind, *_ in p.created), removals=len(p.gone),
+                      quests=list(dict.fromkeys(p.stages)), kills=len(p.kills), bosses=bosses,
+                      attacks=self.tid // 2, skills=self.skills_used,
+                      hits=sum(p.hits.values()), hostile=len(p.hostile_casts),
+                      notices=p.receipts['rpc_skill_notify'], evades=self.dodges, steps=p.frame,
+                      buttons=self.buttons, portals=self.portals, warps=relocations['dungeon_event'],
+                      qfly=self.flights, fires=self.opens, chests=self.chests, room=child,
+                      over=end, exit=p.raw.map_no, clears=1, bonus=bonus,
+                      claimed=p.receipts['rpc_email_receive_email_reward_back'],
+                      corrections=self.server.counters['position_corrections'], deaths=p.deaths,
+                      rejected_moves=self.server.counters['rejected_moves'], jumps=events['jump_settled'],
+                      jump_recoveries=events['jump_recovery'], npc_dialogs=events['npc_dialog'])
+        self.note('verified', json.dumps(record, ensure_ascii=False))
+        if report := os.environ.get('HJYY_DUNGEON_REPORT'):
+            with open(report, 'a', encoding='utf-8') as out:
+                print(json.dumps(record, ensure_ascii=False), file=out)
+
+    async def play(self, scene):
+        await self.enter(scene)
+        await self.drive(scene)
+        await self.finish()
+
+    async def drive(self, scene):
+        p = self.peer
+        deadline = self.tw.get('scene_info', scene)['duration']
+        previous = None
+        last_progress = 0
+        while not p.receipts['rpc_instance_get_email_reward']:
+            stamp = (len(p.events), len(p.stages), len(p.kills), sum(p.hits.values()),
+                     len(self.opens), len(self.buttons), len(self.flights), len(p.teleports))
+            if stamp != previous:
+                previous, last_progress = stamp, self.clock.elapsed
+            self.assertLess(self.clock.elapsed, deadline, self.where())
+            self.assertLess(self.clock.elapsed - last_progress, 120, (self.where(), self.last_rejections()
+                           if self.clock.elapsed - last_progress > 100 else []))
+            op, data = p.order or (None, {})
+            enemies = p.living(data.get('ID', [])) if op == 'start_kill_monsters' else []
+            threats = self.aggro()
+            fire = next((e for e in p.entries.values() if e.kind == 'InteractComEntity'
+                         and self.tw.rows['com_change'].get(text(e.number), {}).get('change_way_1')
+                         and 6 in self.rows('interactPointStuff').get(e.serial, {}).get('ai_mode', ())
+                         and math.dist(e.xyz, p.raw.xyz) < .5), None)
+            chest = next((e for e in p.entries.values() if e.kind == 'InteractComEntity'
+                          and e.serial not in self.chests
+                          and self.tw.get('components', text(e.number)).get('collect')
+                          and math.dist(e.xyz, p.raw.xyz) <= 25), None)
+            # A visible warning which creates a disabling effect can be
+            # dispelled before it matures. The actual skill owns the purge.
+            warning = any(any(self.tw.get('buffs', f'{child}_1').get('control')
+                              for _, child in self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get(
+                                  'create_new_buffs', ()))
+                          for fx in p.props.get('buffs_data', {}).get('oc_buffs', {}).values())
+            if self.controlled() or warning and self.clock.elapsed >= self.cd.get(CLEANSE, 0):
+                if (self.clock.elapsed >= self.cd.get(CLEANSE, 0)
+                        and p.props['attr']['MP'] >= self.tw.get('skill_dmg', f'{CLEANSE}_{level_cap.HARD_CAP}')['MP']):
+                    await self.cast(CLEANSE, [p.raw.entity.id])
+                await self.step(.25)
+            elif threats or enemies:
+                await self.fight(threats or enemies)
+            elif p.prompts:
+                await self.press(next(iter(p.prompts)))
+            elif fire:
+                await self.light(fire)
+            elif chest:
+                await self.collect(chest)
+            elif op == 'try_interact_npc':
+                await self.dialogue(data)
+            elif op == 'start_navigate' and math.dist(p.raw.xyz, data['pos']) > .01:
+                self.note('navigate', [round(x, 1) for x in data['pos']])
+                await self.navigate(data['pos'])
+            else:
+                await self.step(.5)
+        self.note('clear', len(p.kills), p.stages, self.flights, self.buttons, self.opens)
+
+
+def _case(scene):
+    async def play_scene(self):
+        try:
+            await self.play(scene)
+        except Exception as exc:
+            if self.trace:
+                self.note('failed', self.where(), self.peer.props.get('buffs_data', {}).get('oc_buffs', {}).keys(),
+                          self.last_rejections(), repr(exc)[:400])
+            raise
+    return play_scene
+
+
+for _scene in SCENES:
+    setattr(Playable, f'test_{_scene}', _case(_scene))

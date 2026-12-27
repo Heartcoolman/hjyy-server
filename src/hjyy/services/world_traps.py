@@ -13,14 +13,15 @@ Client evidence (TW 63.1.1.79 bytecode):
   rpc_instance_press_interactive_trap(trap_id) before closing itself.
 
 Server-only draft. Inclusive boundaries and |dy| <= height follow
-chapter._inside and are pending Android. No server event arms a trap yet.
-step_traps_locked drives prompts from a confirmed position, but the movement
-owner does not call it yet. Nothing here grants a reward.
+chapter._inside and are pending Android. DungeonFlow owns arming, disarming
+and entry transitions. simple_interact_ui:31,82-92 sends only after progress
+finishes. Measure the earliest possible completion from issuing the prompt.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import logging
 import math
+import time
 from uuid import uuid4
 
 from .scene_catalog import SceneCatalog
@@ -114,6 +115,14 @@ class TrapMemory:
     triggered: set = field(default_factory=set)    # {(scope, serial)}
     scope: tuple | None = None                     # where `active` was seen
     active: frozenset = frozenset()                # serials the player stands in
+    ready_at: dict = field(default_factory=dict)
+
+    def reset(self, scope):
+        self.prompts.clear()
+        self.triggered.clear()
+        self.ready_at.clear()
+        self.active = frozenset()
+        self.scope = scope
 
 
 def memory_for(session):
@@ -135,7 +144,7 @@ def _ready(player):
             and not player.combat.dead)
 
 
-async def enter_interactive(world, player, serial):
+async def enter_interactive(world, player, serial, *, now=None):
     """Prompt one trap that the caller knows is armed. Caller holds player.lock.
 
     Returns the new trap_id, or None if the player is not standing in the trap,
@@ -153,6 +162,8 @@ async def enter_interactive(world, player, serial):
         return None
     trap_id = uuid4().hex
     memory.prompts[trap_id] = key
+    if now is not None:
+        memory.ready_at[trap_id] = now + row['jiaohu_shijian']
     await player.session.reply('rpc_trigger_interactive_trap', trap_id, str(serial))
     return trap_id
 
@@ -164,6 +175,7 @@ async def leave_interactive(world, player, serial):
     for trap_id, (prompt_scope, number) in list(memory.prompts.items()):
         if prompt_scope == scope and number == serial:
             del memory.prompts[trap_id]
+            memory.ready_at.pop(trap_id, None)
             await player.session.reply('rpc_leave_interactive_trap', trap_id, str(serial))
             return True
     return False
@@ -172,23 +184,38 @@ async def leave_interactive(world, player, serial):
 async def press_interactive(world, player, trap_id):
     """Check rpc_instance_press_interactive_trap. Caller holds player.lock.
 
-    Only a trap_id issued to this connection is known. Any press consumes it,
-    matching the client UI closing itself. Returns the accepted serial or None.
+    Only an unexpired prompt in this connection and instance is eligible.
+    Claim it before the first await, so simultaneous presses cannot both win.
     """
     if type(trap_id) is bytes:  # C2S Str values arrive as raw bytes
         trap_id = trap_id.decode('utf-8', 'replace')
     memory = memory_for(player.session)
-    key = memory.prompts.pop(trap_id, None) if type(trap_id) is str else None
+    key = memory.prompts.get(trap_id) if type(trap_id) is str else None
     if key is None:
         LOG.debug('Ignored interactive trap press without an open prompt')
         return None
     scope, serial = key
+    manager = getattr(world, 'dungeons', None)
+    inst = manager.instance_for_player(player) if manager else None
+    flow = getattr(inst, 'flow', None)
+    now = time.monotonic()
+    if flow:
+        now = max(now, flow.last_now)
+        if (player.air.active or player.roof is not None
+                or player.session.entity.wire_id not in inst.members_in_space
+                or serial not in flow._active_trap_serials()
+                or now < memory.ready_at.get(trap_id, 0)):
+            return None
+    memory.prompts.pop(trap_id)
+    memory.ready_at.pop(trap_id, None)
     if not _ready(player) or scope != _scope(world, player):
         LOG.debug('Ignored interactive trap %s press: player or scene changed', serial)
         return None
     row = interactive_row(world.tw, scope[0], serial)
     if row is None or not inside(row, player.actor.body.position):
         LOG.debug('Ignored interactive trap %s press: out of range', serial)
+        return None
+    if flow and not flow.trigger_trap(world, inst, serial, now=now):
         return None
     memory.triggered.add(key)
     await player.session.reply('rpc_leave_interactive_trap', trap_id, str(serial))
@@ -208,10 +235,7 @@ async def step_traps_locked(world, player, *, armed=()):
     scope = _scope(world, player)
     memory = memory_for(player.session)
     if memory.scope != scope:
-        memory.scope, memory.active = scope, frozenset()
-        # The client dropped these panels with the old world.
-        memory.prompts = {key: value for key, value in memory.prompts.items()
-                          if value[0] == scope}
+        memory.reset(scope)
     change = evaluate_traps(world.tw, scope[0], player.actor.body.position,
                             active_traps=memory.active, armed=armed)
     memory.active = change.inside

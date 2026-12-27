@@ -203,7 +203,7 @@ def _mob(world, scene, serial, number, xyz, yaw, *, hp=None):
         raise TableError('monsters', number, 'HP_MAX', 'invalid_health')
     attrs.update(level=row['level'], HP=maximum, HP_MAX=maximum)
     point = MonsterPoint(scene, serial, number, Stationary(tuple(xyz), float(yaw)), row,
-                         attrs, innate, _attack(tw, proto), proto.get('death_remain_time', 8), None)
+                         attrs, innate, _attack(tw, proto, row), proto.get('death_remain_time', 8), None)
     actor = point.create(world.app)
     actor.body = TimedMonster(point, actor.body.position, actor.body.yaw, actor.body.attrs)
     return actor

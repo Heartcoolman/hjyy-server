@@ -348,9 +348,18 @@ class Prologue(ChapterCase):
                 clock = SimpleNamespace(monotonic=lambda: now)
                 with patch.object(player_avatar, 'time', clock), patch.object(story_navigation, 'time', clock):
                     await self.named(c, 'start_local_move', space_id=space)
+                    school = self.world.tw.get('school_show', player.actor.body.school)
+                    models = dict(zip(school['bodytype'], school['model_id_2'], strict=True))
+                    model = self.world.tw.get('model', models[player.actor.body.body_type])
+                    point = self.world.tw.get('spaces.s74.navipoint', serial)
+                    data = dict(graph=model['navigation_fly_graph'], flag=point['qinggong_choice'],
+                                anim_name='qfly', dest=end)
+                    await self.named(c, 'call_other_clients', rpc_name='client_sync', args=[],
+                                     kwargs=dict(event=20, data=[data]))
                     await self.call(c, 'jump_change_land_state', 0)
                     await c.send(c.movement(*origin, speed=0))
                     await c.time_sync()
+                    self.assertTrue(player.roof.announced)
                     self.assertIsNotNone(player.roof.anchor)
                     now += seconds / 2
                     mid = [(x + y) / 2 for x, y in zip(origin, end)]

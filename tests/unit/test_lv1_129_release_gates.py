@@ -48,7 +48,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertEqual((len(lock), len(actual)), (113, 2210))
+        self.assertEqual((len(lock), len(actual)), (115, 2500))
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():
@@ -80,8 +80,8 @@ class Gates(unittest.TestCase):
         self.assertEqual(blocked, set(frozen.DECLARATIONS))
         self.assertFalse(active & blocked)
         self.assertEqual(active | blocked, registry.by_name.keys())
-        self.assertEqual((len(active), len(blocked), len(indirect)), (1577, 660, 48))
-        self.assertEqual(len(registry.by_index), 2237)
+        self.assertEqual((len(active), len(blocked), len(indirect)), (1579, 660, 48))
+        self.assertEqual(len(registry.by_index), 2239)
         self.assertEqual(ACCOUNT_ONLY, {'fetch_used_names', 'get_chat_face_info', 'get_chat_nickname',
                                         'set_chat_nickname', 'account_reset_face_info'})
         self.assertEqual(ACCOUNT_CATALOG, ACCOUNT_ONLY | {'face_info_share', 'face_info_fetch_data'})

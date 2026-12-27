@@ -87,6 +87,7 @@ async def dialog(session, name, args):
                         scene=body.spaceno)
             return
         if (actor is None or current.get(actor.guid) is not actor or row['npc_no'] != actor.template
+                or actor.instance_wide and world.tw.get('npcs', actor.template).get('forbid_to_click')
                 or math.dist(body.position, actor.body.position) > NPC_RADIUS):
             session.app.gaps.record('npc_dialog', name, 'unavailable_target', session=session)
             session.log('protocol', event='npc_dialog_rejected', action=name, scene=body.spaceno,

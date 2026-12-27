@@ -145,9 +145,23 @@ async def _refresh_weather(world, player, data, *, force=False):
     table, slot = _weather(world, data)
     if not force and data.weather_slot == slot:
         return
+    # WeatherProp:14-15 and WeatherService:109-136,162-164 are owner-only.
+    # Space events override this instance, never the realm or the next scene.
+    manager = getattr(world, 'dungeons', None)
+    instance = manager.instance_for_player(player) if manager else None
+    flow = getattr(instance, 'flow', None)
+    if flow and flow.weather in world.tw.rows.get('weather_info', {}):
+        data.override = flow.weather
     selected = data.override if data.override is not None else table.get(data.scene)
-    if selected is not None and root(player, 'weather').get('current_weather') != selected:
-        receipts = await commit(world, [(player, {'weather': {'current_weather': selected}})])
+    current = root(player, 'weather')
+    delta = {}
+    if selected is not None and current.get('current_weather') != selected:
+        delta['current_weather'] = selected
+    hour = (flow.time_setting if flow else None) or 0
+    if current.get('fuben_shichen', 0) != hour:
+        delta['fuben_shichen'] = hour
+    if delta:
+        receipts = await commit(world, [(player, {'weather': delta})])
         await finish(world, receipts, player)
     data.weather_slot = slot
 

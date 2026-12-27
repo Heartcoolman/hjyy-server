@@ -16,7 +16,7 @@ from hjyy.sync.live import FieldError, NPC
 from hjyy.sync.p10_scene import INTERACT_ENTITY
 from hjyy.sync.schema import View
 from . import item_routing, mounts, p10_scene as scene, p10_scene_actions, p10_scene_seats as seats
-from . import p11_spar, qinggong, visits
+from . import dungeon_interactions, p11_spar, qinggong, visits
 from .movement import MoveError
 from .p10_scene import Refused, close_to, deliver, eid, root
 from .tables import TableError
@@ -552,22 +552,27 @@ async def _travel(world, player, name, args):
         local['next_teleport'] = now + tw.get('same_space_trans_config', 1)['same_space_transport_to_time']
         return
     if name == 'subspace_back_parent_space':
-        # DungeonFlow.select_room retains the actual parent scene. Only the
-        # assigned player, after server-side room completion, can return.
+        # npc_func.py:980–982 sends no destination. Only the room owner can
+        # use the NPC placed by their own child scene's WAIT_KILL successor.
         inst = world.dungeons.instance_for_player(player)
         flow = inst and inst.flow
-        require(flow and flow.scene == no and eid(player) in inst.members_in_space,
-                'not_in_subspace')
-        room = next((r for r, pid in flow.room_members.items() if pid == eid(player)), None)
-        require(room and room in flow.room_exits and room not in local.get('returned', ()),
-                'unfinished_subspace')
-        quest = flow.quests.get(3, {})
-        npc = flow.npcs.get(quest.get('duiying_npc_id'), {})
-        require(npc.get('position') and flow.room_options.get(f'room{room}_no')
-                == tw.get('subspace_options', 1)[f'room{room}_no'], 'missing_parent_anchor')
-        await world.transform_locked(player, tuple(npc['position']), float(npc.get('orientation', 0)),
-                                     source='subspace_back_parent_space')
-        local.setdefault('returned', set()).add(room)
+        require(flow and flow.room_scene(eid(player)) == no and not inst.wipe_in_progress
+                and eid(player) in world.dungeons._sync_roster(inst), 'not_in_subspace')
+        room = flow.room_for(eid(player))
+        require(any(dungeon_interactions.at_npc(world, player, row, 201)
+                    for row in flow.room_exits.get(room, ())),
+                'unfinished_or_distant_subspace')
+        npc = flow.room_chooser()
+        require(npc and npc.get('position') and flow.scene not in player.session.missing_maps,
+                'missing_parent_anchor')
+        # SERVER_DRAFT_POLICY: the client supplies no return coordinates.
+        # Restore the authored selector anchor in this exact parent difficulty,
+        # not scene_info[child].main_scene (common to multiple difficulties).
+        await world.visits.dungeon_transfer(player, flow.scene, inst.space_id, npc['position'],
+                                           float(npc['orientation']), 'subspace_back_parent_space')
+        dungeon_interactions.leave(flow, eid(player))
+        flow.room_returned.add(room)
+        await flow.send_snapshot_locked(world, inst, player)
         return
     # world_area_manager:77,93 and imp_moving_airwall:151. Ground and target
     # hints must never move a character within valid bounds, or another actor.
@@ -1040,16 +1045,32 @@ async def _action(world, player, name, args):
 
 
 async def _buff(world, player, args):
-    # world_interaction_controller:59-85, buffs.No/Interact_id,
-    # buff_interact.Interact_radius/Interact_effect. A buff number alone
-    # cannot cause a debuff removal. Effect 2 requires an independent skill.
+    # BuffHandler._check_add_interact:1274–1287 registers only other players
+    # within Interact_radius. BuffInteraction:59–85 waits Interact_duration,
+    # then sends (eid, buff_no). 310000 explicitly requires an ally's help
+    # during combat. Effect 2 instead requires an independent skill.
     wire, number = args
     target = scene.by_id(world, wire)
     require(target and type(number) is int, 'missing_buff_target')
     fx = target.combat.effects.get(number)
     cfg = fx and world.tw.rows['buff_interact'].get(fx.row.get('Interact_id'))
-    require(cfg and cfg.get('Interact_effect') == 1 and scene.idle(player)
+    now = time.time()
+    require(cfg and cfg.get('Interact_effect') == 1 and fx.scene == target.actor.body.spaceno
+            and not target.combat.dead and now >= fx.start + cfg.get('Interact_duration', 0.)
+            and (not fx.duration or now < fx.start + fx.duration)
             and scene.nearby(world, player, target, cfg['Interact_radius']), 'invalid_buff_interaction')
+    if player.combat.in_battle:
+        manager = getattr(world, 'dungeons', None)
+        inst = manager and manager.instance_for_player(player)
+        require(inst is not None and manager.instance_for_player(target) is inst
+                and not player.combat.forbid_move and not player.combat.cast
+                and not any(e.row.get('fb_skill') for e in player.combat.effects.values())
+                and not player.air.active and not scene.engaged(player)
+                and not root(player, 'mount').get('is_riding')
+                and not root(player, 'fall').get('is_disabled')
+                and root(player, 'attr').get('HP', 0) > 0, 'invalid_buff_interaction')
+    else:
+        require(scene.idle(player), 'invalid_buff_interaction')
     effects = dict(target.combat.effects)
     del effects[number]
     receipt = await target.combat.commit(world, target, effects=effects)
@@ -1174,7 +1195,8 @@ async def tick_locked(world, player, now):
         if obj.expires <= now:
             del local['objects'][wire]
     interact = root(player, 'interactcom')
-    if interact.get('pick_up_id') and interact['pick_up_id'] not in local.get('objects', {}):
+    if (interact.get('pick_up_id') and interact['pick_up_id'] not in local.get('objects', {})
+            and not dungeon_interactions.holding(world, player, interact['pick_up_id'])):
         changes['interactcom'] = dict(pick_up_no='', pick_up_id=b'')
     catch = local.get('catch')
     if ((catch and (now > catch['deadline'] or not _horse(world, player, catch['wire'])))
@@ -1254,6 +1276,8 @@ async def request(session, name, args):
         # Existing managers own their return point, scene teardown and locks.
         from hjyy.entities.avatar_members import imp_instance
         return await imp_instance.handle(session, 'apply_exit_space', ())
+    if await dungeon_interactions.request(session, name, args):
+        return
     async with scene.realm(world).lock, AsyncExitStack() as locks:
         links = list(args[:2])
         if name in ('rpc_attach_action_end', 'action_state_end_action'):

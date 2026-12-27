@@ -844,13 +844,12 @@ class World:
                 return p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
             if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
                 return {}
-        if self.dungeons is not None and self.dungeons.supported(scene_id):
-            if viewer is not None:
-                scoped = self.dungeons.candidates_for(viewer)
-                if scoped is not None:
-                    return scoped
+        if (self.dungeons is not None and self.app.config.catalog_items
+                and self.visits.is_dungeon(scene_id)):
+            if viewer is None or viewer.actor.body.spaceno != scene_id:
+                return {}
             # Dungeon scenes never expose global NPCs or monsters of another instance.
-            return {}
+            return self.dungeons.candidates_for(viewer) or {}
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
         if scene_id == task_receiver.SCENE and self.task_receiver:
