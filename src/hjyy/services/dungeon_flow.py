@@ -176,6 +176,11 @@ class DungeonFlow:
         self.room_owners = {}
         self.room_exits = {}
         self.room_returned = set()
+        self.room_notices = set()
+        self.point_actors = {}
+        self.point_actions = {}
+        self.point_holds = {}
+        self.point_pulses = {}
         self.deleted_traps = set()
         self.active_walls = {sid for sid, x in self.dynamic_airwalls.items() if x.get('is_loaded')}
         self.boss_walls = set()
@@ -725,37 +730,31 @@ class DungeonFlow:
         return result
 
     def select_room(self, world, inst, pid, room, now):
-        """Resolve a room from real parent events 20..24, never from client kill counts.
-
-        SERVER_DRAFT_POLICY: keep the parent map loaded. Translate the child
-        placements relative to its actual entrance onto the parent quest NPC.
-        Keep rooms private and never put a child NPC into the parent namespace.
-        """
+        """Bind a child room to this player and validate its authored death set."""
         config = self.room_options
-        if (not config or 1 not in self.gameplay_open
-                or 1 in self.gameplay_done or pid not in inst.members_in_space
+        if (not config or config['id'] not in self.gameplay_open
+                or config['id'] in self.gameplay_done or pid not in inst.members_in_space
                 or type(room) is not int or room not in self.room_status()):
             return False
         if room in self.room_members:
-            return self.room_members[room] == pid
+            return self.room_members[room] == pid and room not in self.room_returned
         if pid in self.room_members.values():
             return False
         child = config[f'room{room}_no']
-        sources = world.tw.rows[f'spaces.s{child}.monster']
-        entrance = world.tw.get('scene_info', child)['entrance']
+        if child not in world.tw.get('scene_info', self.scene).get('child_ins_no', ()):
+            return False
+        sources = world.tw.rows.get(f'spaces.s{child}.monster', {})
         wait_id = config['gefangjian_guaiwusiwang'][room - 1]
         exit_id = config['wanfa_jieshu_jianting_event'][room - 1]
         wait, finish = self.events.get(wait_id, {}), self.events.get(exit_id, {})
         detected = wait.get('monsters_id_detected', ())
-        # 2070.quest[3] has duiying_npc_id, without the optional yesu_choose_room flag.
-        quest = self.quests.get(3, {})  # set by 2070.event[10], 2050/2060.event[11]
-        npc = self.npcs.get(quest.get('duiying_npc_id'))
+        npc = self.room_chooser()
         if (not npc or wait.get('No') != WAIT_KILL or wait.get('effective_scene') != (room,)
                 or not detected or wait.get('number_killed') != len(set(detected))
                 or set(detected) != {n for n, row in sources.items() if row.get('is_loaded')}
                 or wait.get('next_event') != (exit_id,) or finish.get('No') != NPC_PUT
                 or finish.get('effective_scene') != (room,) or not finish.get('npc_put')
-                or any(n not in world.tw.rows[f'spaces.s{child}.npc'] for n in finish['npc_put'])):
+                or any(n not in world.tw.rows.get(f'spaces.s{child}.npc', {}) for n in finish['npc_put'])):
             return False
         from .dungeon import dungeon_point
         first = max((*self.monsters, *inst.by_serial), default=0)
@@ -763,15 +762,18 @@ class DungeonFlow:
         for offset in detected:
             serial = first + offset
             source = sources[offset]
-            xyz = tuple(origin + x - start for origin, x, start in
-                        zip(npc['position'], source['position'], entrance))
-            point = dungeon_point(world.tw, self.scene, serial, source['monster_no'],
-                                  self.monster_level, placement=dict(source, position=xyz))
-            actors[serial] = point.create(world.app)
+            point = dungeon_point(world.tw, child, offset, source['monster_no'], self.monster_level)
+            actor = point.create(world.app)
+            # The client sees the original child-map serial. Only the parent
+            # scheduler needs disjoint keys for simultaneous rooms and waves.
+            actor.placement = serial
+            actors[serial] = actor
         self.room_roster.update(inst.members_in_space)
         self.room_owners.update((actor.guid, pid) for actor in actors.values())
         self.room_members[room] = pid
         self.room_targets[room] = set(actors)
+        self.entities_dirty = self.guidance_dirty = True
+        self.outbox.extend(self.room_ops())
         self.fired.add(wait_id)
         self.fired_order.append(wait_id)
         inst.by_serial.update(actors)
@@ -783,24 +785,39 @@ class DungeonFlow:
         self.pump(world, inst, now)
         return True
 
-    def use_points(self, position, now):
-        """SERVER_DRAFT_POLICY: proximity at a placed fire (s2081/2/4),
-        using the corresponding type-3 trap's exact cylinder. No client event id.
+    def point_event(self, world, serial):
+        """Resolve an initiative change through its active NPC and type-3 trap.
+
+        interactcom_consts:61, InteractComEntity.get_ai_event_modes:2244–2252.
+        The trigger comes from ai_para, never from a client action parameter.
         """
-        from .world_traps import inside
-        for point in sorted(self.interactive - self.used_points):
-            item = self.interact_points[point]
-            for mode, action in zip(item.get('ai_mode', ()), item.get('ai_para', ())):
-                event = self.events.get(action, {})
-                if mode != 6 or event.get('No') != TRIGGER_TRAP:
-                    continue
-                for target in event.get('trigger_trap_id', ()):
-                    trap = self.traps.get(target, {})
-                    if (trap.get('type') == 3 and target not in self.deleted_traps
-                            and inside(dict(trap, position=item['position']), position)):
-                        self.used_points.add(point)
-                        self._schedule(action, now)
-                        break
+        if serial not in self.interactive or serial in self.used_points:
+            return
+        row = self.interact_points[serial]
+        links = zip(row.get('ai_mode', ()), row.get('ai_event', ()), row.get('ai_para', ()))
+        for mode, event, action in links:
+            if mode != 6 or world.tw.rows['npc_talk_event'].get(event, {}).get('name') != 'interact_event':
+                continue
+            # Some rows omit npc_id and only specify the NPC template.
+            controllers = row.get('npc_id') or self.npcs_present
+            if not any(n in self.npcs_present and self.npcs[n]['npc_no'] in row.get('npc_no', ())
+                       for n in controllers):
+                continue
+            event = self.events.get(action, {})
+            targets = event.get('trigger_trap_id', ())
+            if (event.get('No') == TRIGGER_TRAP and targets and action not in self.fired
+                    and all(t in self.created_traps and t not in self.deleted_traps
+                            and t not in self.triggered_traps and self.traps[t].get('type') == 3
+                            for t in targets)):
+                return action
+
+    def complete_point(self, world, serial, now):
+        action = self.point_event(world, serial)
+        if action is None:
+            return False
+        self.used_points.add(serial)
+        self._schedule(action, now)
+        return True
 
     def _advance_gameplay(self, world, inst, now):
         for number, row in list(self.gameplay_checks.items()):
@@ -818,13 +835,22 @@ class DungeonFlow:
                 event_id = self.room_options['wanfa_jieshu_jianting_event'][room - 1]
                 npcs = world.tw.rows[f'spaces.s{child}.npc']
                 self.room_exits[room] = tuple(npcs[n] for n in self.events[event_id]['npc_put'])
+                self.entities_dirty = self.guidance_dirty = True
+                self.outbox.extend(self.room_ops())
                 self.fired.add(event_id)
                 self.fired_order.append(event_id)
-            # A disconnect cannot clear an unchosen room. An explicit exit
-            # releases the slot, but leaves spawned enemies for the party.
-            if (not (self.room_roster - inst.departed).issubset(self.room_members.values())
-                    or self.room_targets.keys() != self.room_exits.keys()):
+            # An offline member retains their room. An explicit departure
+            # cannot require teammates to attack monsters in an inaccessible
+            # child scene. Never award progress by emptying the entire room.
+            roster = self.room_roster - inst.departed
+            required = {n for n, owner in self.room_members.items() if owner in roster}
+            if (not required or not roster.issubset(self.room_members.values())
+                    or not required.issubset(self.room_exits)):
                 continue
+            for room in self.room_targets.keys() - required:
+                self.room_returned.add(room)
+                for key in self.room_targets[room]:
+                    inst.by_serial[key].body.retired = True
             self.gameplay_done.add(gameplay)
             del self.gameplay_checks[number]
             self._emit_targets(world, inst, force=True)
@@ -1019,6 +1045,7 @@ class DungeonFlow:
         return self.ended or any(self.events.get(i, {}).get('No') == OVER for _, _, i in self.scheduled)
 
     async def tick(self, inst, manager, now_mono, now_wall, present=None):
+        from . import dungeon_interactions
         world = manager.world
         if not self.started:
             self.start(world, inst, now_mono)
@@ -1035,6 +1062,7 @@ class DungeonFlow:
                 async with player.lock:
                     if manager.instance_for_player(player) is not inst:
                         continue
+                    await dungeon_interactions.tick_locked(world, inst, player, now_mono)
                     await self.check_position_locked(world, inst, player, now_mono)
             except _NETWORK:
                 continue
@@ -1149,10 +1177,17 @@ class DungeonFlow:
         for op in ops:
             kind = op[0]
             if kind == 'space' and op[1].startswith('space_events_'):
-                row = self.events[int(op[1].rsplit('_', 1)[1])]
+                number = int(op[1].rsplit('_', 1)[1])
+                row = self.events[number]
                 scope = row.get('effective_scene')
                 if (child and room not in (scope or ())) or (not child and scope):
                     continue
+                if child and row['No'] in (CUTSCENE, DIALOG):
+                    # A player can load their room after other members have
+                    # received its scene-specific introduction.
+                    if (pid, number) in self.room_notices:
+                        continue
+                    self.room_notices.add((pid, number))
                 if row['No'] == CUTSCENE:
                     self.issued_movies.add((pid, op[2]['id']))
             if kind == 'space' and op[1] == 'quest_no' and self.gameplay_open - self.gameplay_done:
@@ -1224,6 +1259,12 @@ class DungeonFlow:
             return
         pid = player.session.entity.wire_id
         ops = self.snapshot_ops(inst, now_wall)
+        room = self.room_for(pid)
+        if player.actor.body.spaceno != self.scene and room and room not in self.room_exits:
+            for number, value in self.emitted_events:
+                row = self.events[number]
+                if row['No'] in (CUTSCENE, DIALOG) and room in row.get('effective_scene', ()):
+                    ops.append(('space', f'space_events_{number}', value))
         if pid not in self.joined:
             ops.extend(op for op in self.initial_ops
                        if op[0] == 'rpc' or op[0] == 'space' and op[1].startswith('space_events_')
@@ -1265,63 +1306,10 @@ class DungeonFlow:
 
     # -------------------------------------------------------------- guidance
     def guidance_target(self, world, inst, player=None):
-        """Position the client bot leader should navigate to, or None."""
-        if self.ended:
-            return None
-        quest = self.quests.get(self.quest) or {}
-        for point in sorted(self.interactive - self.used_points):
-            item = self.interact_points[point]
-            if 6 in item.get('ai_mode', ()):
-                return list(item['position'])
-        if self.gameplay_checks and not self.room_targets and quest.get('duiying_npc_id') in self.npcs:
-            return list(self.npcs[quest['duiying_npc_id']]['position'])
-        navipoint = quest.get('corresponding_quest_navipoint')
-        if isinstance(navipoint, int):
-            row = self.navipoints.get(navipoint)
-            if row and row.get('position'):
-                return [float(v) for v in row['position']]
-        # 2050 quests have no corresponding_quest_navipoint; guide to the
-        # current quest trap or active untriggered trap, then live boss/mob.
-        trap_ids = list(quest.get('trap_id') or ()) + sorted(self.created_traps)
-        seen = set()
-        for serial in trap_ids:
-            if serial in seen:
-                continue
-            seen.add(serial)
-            row = self.traps.get(serial)
-            if row is None:
-                continue
-            if (serial in self.triggered_traps or row.get('type') == TRAP_TELEPORT
-                    or row.get('always_live')):
-                continue
-            if row.get('position'):
-                return [float(v) for v in row['position']]
-        # nearest live released monster / boss
-        origin = None
-        if player is not None:
-            origin = getattr(getattr(player.actor, 'body', None), 'position', None)
-        best = None
-        for number, actor in inst.boss_actors.items():
-            body = getattr(actor, 'body', None)
-            if body is None or body.died is not None or body.attrs.get('HP', 1) <= 0:
-                continue
-            pos = getattr(body, 'position', None)
-            if pos is not None:
-                return [float(v) for v in pos]
-        for serial, actor in inst.by_serial.items():
-            body = getattr(actor, 'body', None)
-            if body is None or body.died is not None:
-                continue
-            pos = getattr(body, 'position', None)
-            if pos is None:
-                continue
-            target = [float(v) for v in pos]
-            if origin is None:
-                return target
-            d = math.hypot(pos[0] - origin[0], pos[2] - origin[2])
-            if best is None or d < best[0]:
-                best = (d, target)
-        return best[1] if best is not None else None
+        """Position for consumers which do not need the complete bot order."""
+        from .dungeon_guidance import order
+        command = order(world, inst, player)
+        return list(command.position) if command else None
 
     def take_guidance_dirty(self):
         value = self.guidance_dirty

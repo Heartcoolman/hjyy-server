@@ -927,11 +927,7 @@ async def _bot(world, player, name, args, now):
         return False
     if captain:
         from hjyy.entities.avatar_members import imp_bot_leader
-        pos = inst.flow.guidance_target(world, inst, player) if inst.flow else None
-        if pos is None:
-            await imp_bot_leader.stop_for_player_locked(world, player)
-        else:
-            await imp_bot_leader._send_navigate_locked(player.session, pos, enter_state=True)
+        await imp_bot_leader.update_locked(world, inst, player, nav, restart=True)
     else:
         await player.session.reply('bot_fellow_enter', 'follow')
     return True

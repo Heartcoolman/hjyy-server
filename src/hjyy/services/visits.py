@@ -64,9 +64,11 @@ class Visits:
 
     def is_dungeon(self, number):
         from . import p11_treasure_guild_war as wars
+        from .dungeon import is_child_scene
         return (self.is_solo_or_duel(number)
                 or self.world.app.config.catalog_items and number in (wars.CAVE_SPACE, wars.FORCE_SPACE)
-                or self.world.dungeons is not None and self.world.dungeons.supported(number))
+                or self.world.dungeons is not None and (self.world.dungeons.supported(number)
+                    or self.world.app.config.catalog_items and is_child_scene(self.world.tw, number)))
 
     def limits_for(self, number):
         """Reuse verified movement limits; never mutate the frozen Tables."""
