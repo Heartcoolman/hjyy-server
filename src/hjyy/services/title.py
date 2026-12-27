@@ -53,6 +53,11 @@ def _held(root, tid, now):
     return info is not None and not _expired(info, now)
 
 
+def has_expired(title_state, now):
+    """An owner can open the sheet between expiry and the next transaction."""
+    return any(_expired(info, now) for info in title_state.get('title', {}).values())
+
+
 def prune_expired(title_state, tw, now=None):
     """Drop expired titles and take them off. Return the removed ids."""
     now = _now(now)
