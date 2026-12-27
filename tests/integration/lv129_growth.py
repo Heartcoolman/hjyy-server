@@ -1,12 +1,13 @@
 """S1/S2, TW 63.1.1.79. Checkpoints and supplies are fixtures, actions are wire requests."""
 from dataclasses import replace
 import json
+from unittest.mock import patch
 
 from hjyy.entities.avatar_members import imp_p9_zongpai as zrpc
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import chapter, chapter_rules as rules, diamonds, equip_forge, equipment, mail
 from hjyy.services import p8_renwuzhi as cards, p9_branch_quest as yiwen, p9_guanshan as gs
-from hjyy.services import p9_zongpai as zp, p10_shenbing as artifact, story_engine, tasks
+from hjyy.services import p9_zongpai as zp, p10_shenbing as artifact, recovery, story_engine, tasks
 from hjyy.services.task_items import NORMAL_BAG
 from hjyy.sync.equipment import BAG, WORN
 from hjyy.sync.p8_xingzhen import CARDS_ROOT
@@ -217,6 +218,8 @@ class Growth(Loopback):
         self.assertTrue(self.active(role, 14281))
 
     async def test_s1_main_chapters_and_replayed_finish(self):
+        # Do not let a natural MP tick change the snapshot during a rejected replay.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         peer, role = await self.new_peer(0, level=129)
         # Pick the actual prefix of one valid school-specific path, stopping BEFORE
         # each tested objective. Only finish_task on the socket can retire it.
