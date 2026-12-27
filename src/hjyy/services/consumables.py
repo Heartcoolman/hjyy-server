@@ -329,6 +329,113 @@ def box_reward(tw, row, count, level):
     return result
 
 
+def _clear_boxes(tw):
+    """Only direct one_time_bonus -> fixed_stuff -> item_box links."""
+    from .dungeon import SUPPORTED_SPACENOS
+    from .tw_data import generation_index
+
+    def build():
+        boxes = {}
+        for scene in SUPPORTED_SPACENOS:
+            rid = tw.rows.get('fuben_rewards', {}).get(scene, {}).get('one_time_bonus')
+            parent = tw.rows['rewards'].get(rid)
+            if not parent or parent.get('id') != rid:
+                continue
+            for no, low, high in parent.get('fixed_stuff', ()):
+                row = tw.rows['stuff_items'].get(no)
+                if low == high == 1 and row and row.get('no') == no and row.get('item_box'):
+                    boxes[no] = row['item_box']
+        return boxes
+
+    return generation_index(tw, 'consumables.first_clear', None, build)
+
+
+@dataclass(frozen=True, slots=True)
+class BoxAward:
+    reward: dict
+    character: dict
+
+    def apply(self, world, state):
+        from hjyy.sync import p8_mingge
+        values = dict(state.get('character', {}).get('character_values', {}))
+        for no, amount in self.character.items():
+            # avatar/character.CharacterProp uses character_attr IDs. Direct
+            # awards never spend or increase the player's allocated points.
+            row = world.tw.get('character_attr', no)
+            former = values.get(no, 0)
+            if (row.get('id') != no or row.get('type') != 1 or type(former) is not int
+                    or not row['down_limit'] <= former <= row['up_limit']):
+                raise MailError('invalid box character attribute')
+            values[no] = min(row['up_limit'], former + amount)
+        apply_reward(world, state, self.reward)
+        if self.character:
+            p8_mingge.restore(state)
+            state['character']['character_values'] = values
+
+
+def inventory_boxes(tw, selections, level, player):
+    """Pre-roll once before debit, shared by single-stack and batch C2S."""
+    from . import battle_effects
+    boxes = _clear_boxes(tw)
+    packs, attrs = [], {}
+    for row, count in selections:
+        no = row.get('no')
+        if no not in boxes:
+            packs.append(box_reward(tw, row, count, level))
+            continue
+        item, reward = _box_row(tw, no)
+        if item is not row or not reward or reward['id'] != boxes[no]:
+            raise MailError('invalid first clear box binding')
+        base = dict(reward)
+        # reward_pack.py:433–438,1148–1153 uses max for the apprenticeship
+        # modifier, not an increment to mentor points. None of the 58 rows
+        # reachable from these boxes grant experience or mentorship points.
+        flag = base.pop('mentorship_exp', None)
+        if type(flag) is not int or flag != 1 or 'exp' in base:
+            raise MailError('unsupported mentorship condition')
+        # GuiRewardHandler._check_stuff_for_score:958–978 maps the awarded
+        # item to an iOS rating prompt. It is never an item grant.
+        stars = base.pop('IOS_star_no', ())
+        rated = base.pop('IOS_star_stuff_no', ())
+        if len(stars) != len(rated) or any(type(v) is not int or v <= 0 for v in (*stars, *rated)):
+            raise MailError('invalid rating configuration')
+        # RewardPack.add_reward:1123–1128 adds each matching sub-reward
+        # once per draw. Only live server effects can authorize a bonus.
+        conditional = base.pop('buff_reward', ())
+        extra = []
+        if conditional:
+            if player is None:
+                raise MailError('missing buff owner')
+            active = battle_effects.active(player.combat.effects, time.time(), player.actor.body.spaceno,
+                                           battle=player.combat.in_battle, death=player.combat.dead)
+            for buff, child in conditional:
+                bonus = tw.get('rewards', child)
+                if (not tw.rows['buffs'].get(f'{buff}_1') or bonus.get('id') != child
+                        or set(bonus) - _BOX_KEYS):
+                    raise MailError('invalid first clear bonus')
+                if buff in active:
+                    extra.append(child)
+        # RewardPack.add_reward:1030–1042 and parse_random_stuff:1595–1620.
+        # Both columns award the base character attribute. No unverified
+        # identity multiplier is inferred. ID zero denotes an empty draw.
+        fixed = base.pop('zhijie_zengjia_guding_xingge', ())
+        pools = base.pop('random_char_list', ())
+        stuffs, tokens = {}, {}
+        for _ in range(count):
+            if _roll_once(tw, base, stuffs, tokens, level):
+                raise MailError('unexpected first clear experience')
+            for child in extra:
+                if _roll_once(tw, tw.get('rewards', child), stuffs, tokens, level, 1):
+                    raise MailError('unexpected conditional experience')
+            for attr, amount in (*fixed, *(_pick(pool)[:2] for pool in pools)):
+                if type(attr) is not int or attr < 0 or type(amount) is not int or amount <= 0:
+                    raise MailError('invalid character award')
+                if attr:
+                    attrs[attr] = attrs.get(attr, 0) + amount
+        packs.append(_payload(stuffs, tokens))
+    return BoxAward(combine(packs), attrs)
+
+
 async def use_box_locked(world, player, key, count=1):
     """Open an ordinary box/money bag (item_box or related_box_num). Return False if neither."""
     props, session = player.actor.properties, player.session
@@ -360,20 +467,20 @@ async def use_box_locked(world, player, key, count=1):
         await _reply_error(session, 112006, item_no)  # ERR_LACK_LEVEL
         return True
     try:
-        payload = box_reward(world.tw, row, count, draft['base']['level'])
+        award = inventory_boxes(world.tw, [(row, count)], draft['base']['level'], player)
     except (TypeError, ValueError):
         await _reply_error(session, BAD_ITEM, item_no)
         return True
     try:
         _deduct(draft, key, item_no, count, root=root)
-        apply_reward(world, draft, payload)
+        award.apply(world, draft)
     except (FieldError, MailError, TableError) as exc:
         await _reply_error(session, _reward_error(exc), item_no)
         return True
 
     def apply(state):
         _deduct(state, key, item_no, count, root=root)
-        apply_reward(world, state, payload)
+        award.apply(world, state)
         return b'use_box'
 
     receipt = await world.change_locked(player, _use_operation(session), apply)

@@ -227,7 +227,7 @@ def temporary(state, tw, name, *args):
     bag['count'] = sum(1 for _ in entries(bag))
 
 
-def use_multi(world, state, ids, counts):
+def use_multi(world, state, ids, counts, *, player=None):
     """stuff_service.py:1263 sends parallel lists. RewardBoxBatch:369,378,446
     groups at most 5 stacks and splits at 300 units, respecting maxopen_limit.
     instance_service.py:407 groups five units. rpc_use_stuff_multi remains
@@ -258,11 +258,10 @@ def use_multi(world, state, ids, counts):
         selected.append((key, row, count))
     level = state['base']['level']
     try:
-        rewards = consumables.combine(consumables.box_reward(tw, row, count, level)
-                                      for _, row, count in selected)
+        award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), level, player)
         for key, row, count in selected:
             consumables._deduct(state, key, row['no'], count, root=destination(tw, row['no']))
-        mail.apply_reward(world, state, rewards)
+        award.apply(world, state)
     except (ValueError, TypeError) as exc:
         raise Refused(consumables._reward_error(exc), {'No': selected[0][1]['no']}) from None
     return {'No': selected[0][1]['no']}

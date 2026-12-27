@@ -28,7 +28,7 @@ RPC_NAMES = [
     'rpc_instance_get_email_reward', 'rpc_instance_team_reward_mode_notify',
     'rpc_email_receive_email', 'rpc_email_unread_num_changed', 'team_event',
     'team_positions_event', 'client_sync_with_errcode',
-    'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap',
+    'rpc_trigger_interactive_trap', 'rpc_leave_interactive_trap', 'rpc_stuff_operation_back',
 ]
 IDX_MAP = {calculate_rpc_index(n): n for n in RPC_NAMES}
 
@@ -411,6 +411,45 @@ class DungeonCoop(OfflineTest):
         # Restore config for teardown consistency.
         self.world.app.config = self.config
 
+    async def test_open_all_formal_first_clear_boxes_over_single_and_batch_rpc(self):
+        # Isolate the inventory side after delivery. This fixture uses the
+        # original first-clear rows and neither enters nor advances a scene.
+        tw = self.world.tw
+        scenes = sorted(dmod.SUPPORTED_SPACENOS)
+        for start in range(0, len(scenes), 5):
+            peer, player = await self.new_peer(start // 5, level=129)
+            grants = [self.mgr._reward_payload(tw.get('fuben_rewards', scene)['one_time_bonus'], 129)
+                      for scene in scenes[start:start + 5]]
+            boxes = [reward['stuffs'][0][0] for reward in grants]
+
+            def delivered(state):
+                for reward in grants:
+                    mail.apply_reward(self.world, state, reward)
+                return b'clear_box_inventory'
+
+            async with player.lock:
+                await self.world.change_locked(player, f'first-boxes:{start}', delivered)
+                await self.world.flush_owner(player)
+            props = player.actor.properties
+            ids = [next(key for key, stack in props.snapshot_root(destination(tw, no), View.STORE).items()
+                        if isinstance(stack, dict) and stack.get('No') == no) for no in boxes]
+            before = props.snapshot_root('character', View.STORE)['character_values'].get(1, 0)
+            for rpc, args in (('rpc_use_stuff_multi', [ids[0], 1]),
+                              ('rpc_use_multi_stuffs', [ids[1:], [1] * (len(ids) - 1)])):
+                await peer.call(rpc, *args)
+                reply = await peer.wait_rpc('rpc_stuff_operation_back')
+                self.assertEqual(reply[:2], [1, 0], (boxes, rpc, reply))
+            after = props.snapshot_root('character', View.STORE)['character_values'].get(1, 0)
+            minimum = 0
+            for no in boxes:
+                self.assertEqual(self._count_item(player, no), 0)
+                row = tw.get('rewards', tw.get('stuff_items', no)['item_box'])
+                for item, low, _ in row.get('fixed_stuff', ()):
+                    self.assertGreaterEqual(self._count_item(player, item), low)
+                minimum += sum(v for key, v in row.get('zhijie_zengjia_guding_xingge', ()) if key == 1)
+            self.assertGreaterEqual(after - before, minimum)
+            self.assertLessEqual(after - before, len(boxes))
+
     async def test_solo_entry_all_three_dungeons_and_dynamic_clamp(self):
         levels_expect = {2040: (40, 70), 2041: (50, 75), 2050: (60, 90)}
         for idx, spaceno in enumerate((2040, 2041, 2050)):
@@ -788,6 +827,16 @@ class DungeonCoop(OfflineTest):
             lambda: email_store.list_emails(self.server.db.db, char_hex, mail.SYS_EMAIL, int(time.time()), limit=50))
         self.assertGreaterEqual(len(mail_db_rows), 1)
         count_505100_first = self._count_item(lp, 505100)
+        # The first two equipment pools always contain gear. A full bag
+        # must leave both the earned box and its character bonuses intact.
+        key = next(k for k, v in lp.actor.properties.snapshot_root(NORMAL_BAG, View.STORE).items()
+                   if isinstance(v, dict) and v.get('No') == 505100)
+        points = lp.actor.properties.snapshot_root('character', View.STORE)['character_values']
+        await leader.call('rpc_use_stuff_multi', key, 1)
+        reply = await leader.wait_rpc('rpc_stuff_operation_back')
+        self.assertEqual(reply[:2], [1, 30])
+        self.assertEqual(self._count_item(lp, 505100), count_505100_first)
+        self.assertEqual(lp.actor.properties.snapshot_root('character', View.STORE)['character_values'], points)
         # Re-settle finish must not give one_time_bonus again.
         inst.rewarded_once.clear()
         await self.mgr._finish_dungeon(inst)

@@ -1045,16 +1045,32 @@ async def _action(world, player, name, args):
 
 
 async def _buff(world, player, args):
-    # world_interaction_controller:59-85, buffs.No/Interact_id,
-    # buff_interact.Interact_radius/Interact_effect. A buff number alone
-    # cannot cause a debuff removal. Effect 2 requires an independent skill.
+    # BuffHandler._check_add_interact:1274–1287 registers only other players
+    # within Interact_radius. BuffInteraction:59–85 waits Interact_duration,
+    # then sends (eid, buff_no). 310000 explicitly requires an ally's help
+    # during combat. Effect 2 instead requires an independent skill.
     wire, number = args
     target = scene.by_id(world, wire)
     require(target and type(number) is int, 'missing_buff_target')
     fx = target.combat.effects.get(number)
     cfg = fx and world.tw.rows['buff_interact'].get(fx.row.get('Interact_id'))
-    require(cfg and cfg.get('Interact_effect') == 1 and scene.idle(player)
+    now = time.time()
+    require(cfg and cfg.get('Interact_effect') == 1 and fx.scene == target.actor.body.spaceno
+            and not target.combat.dead and now >= fx.start + cfg.get('Interact_duration', 0.)
+            and (not fx.duration or now < fx.start + fx.duration)
             and scene.nearby(world, player, target, cfg['Interact_radius']), 'invalid_buff_interaction')
+    if player.combat.in_battle:
+        manager = getattr(world, 'dungeons', None)
+        inst = manager and manager.instance_for_player(player)
+        require(inst is not None and manager.instance_for_player(target) is inst
+                and not player.combat.forbid_move and not player.combat.cast
+                and not any(e.row.get('fb_skill') for e in player.combat.effects.values())
+                and not player.air.active and not scene.engaged(player)
+                and not root(player, 'mount').get('is_riding')
+                and not root(player, 'fall').get('is_disabled')
+                and root(player, 'attr').get('HP', 0) > 0, 'invalid_buff_interaction')
+    else:
+        require(scene.idle(player), 'invalid_buff_interaction')
     effects = dict(target.combat.effects)
     del effects[number]
     receipt = await target.combat.commit(world, target, effects=effects)
