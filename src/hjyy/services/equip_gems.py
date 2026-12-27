@@ -1,14 +1,18 @@
-"""TW gemstone sockets and ordinary synthesis on detached owner state."""
+"""TW gemstone sockets and synthesis on detached owner state. server-only draft."""
+from random import SystemRandom
+
 from hjyy.sync.equipment import BAG
 from hjyy.sync.live import FieldError
 from . import diamonds
-from .equip_upgrade import INVALID, LEVEL, NO_EQUIP, OK, find_item, unlocked
+from .equip_upgrade import INVALID, LEVEL, NO_EQUIP, OK, find_item, pay, unlocked
 from .tables import positive
+from .task_items import NORMAL_BAG
 
 # equip_attr_consts:78–101,118–121,163.
 NOT_GEM, LEVEL_HIGH, SOCKET_LEVEL = 112017, 112018, 113835
 FULL, WRONG_TYPE, BAD_RECIPE, NOT_ENOUGH = 112019, 112020, 112021, 112022
-MUST_PROTECT = 112087
+RAND_FAIL, RAND_ONE, MUST_PROTECT, PROTECTOR_NUM = 112085, 112086, 112087, 112088
+RNG = SystemRandom()
 LOCKED, BAD_SLOT = 260530, 260531
 # DiamondSelectItem.on_btn_more_click:210–217 and common/errcode.py.
 PROP_LOCKED = {115: 143109, 116: 143110}
@@ -129,7 +133,7 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
     return OK, extra
 
 
-def _ingredients(tw, base, target):
+def _ingredients(tw, base, target, *, protected=False):
     """Follow forward links like StuffService.get_max_level:993 and the compound UI."""
     prop, level = target['gem_prop'], target['gem_level']
     if target.get('sym_num') != 2:
@@ -141,7 +145,9 @@ def _ingredients(tw, base, target):
         entry = tw.rows['jewel_type_level'].get(key)
         row = entry and _gem(tw, entry['jewel_no'])
         if (not row or row['gem_level'] != i or row['gem_prop'] != prop
-                or previous is not None and previous.get('syn_target_gem') != row['no']):
+                or previous is not None and previous.get('syn_target_gem') != row['no']
+                or protected and row.get('use_jewel_harmer_num')
+                and (not previous or row.get('syn_material') != previous['no'])):
             return BAD_RECIPE, {}
         if (base['level'] < row.get('unlock_level', 0)
                 or base.get('rebirth_level', 0) < row.get('unlock_rebirth_level', 0)):
@@ -151,9 +157,15 @@ def _ingredients(tw, base, target):
         previous = row
     if previous['no'] != target['no']:
         return BAD_RECIPE, {}
-    if target.get('must_use_jewel_harmer'):
+    # diamond_consts:5–7. All 54 high-level targets in this build use MUST=2.
+    if protected:
+        if (target.get('must_use_jewel_harmer') != 2
+                or not 0 < target.get('success_probability', 0) <= 1
+                or target.get('syn_material') not in ingredients):
+            return BAD_RECIPE, {}
+    elif target.get('must_use_jewel_harmer'):
         return MUST_PROTECT, {}
-    if target.get('success_probability') != 1.0:
+    elif target.get('success_probability') != 1.0:
         return BAD_RECIPE, {}
     return OK, ingredients
 
@@ -182,8 +194,20 @@ def _buy(trial, tw, purchases, now):
     return err
 
 
-def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
-    """Return an error and callback data. A rejected exchange leaves every bag intact."""
+def _protectors(tw, number):
+    """equip_attr_manager:108–140, total boxes embedded in one gem."""
+    total, scale = 0, 1
+    row = tw.get('stuff_items', number)
+    while row.get('use_jewel_harmer_num'):
+        total += scale * row['use_jewel_harmer_num']
+        scale *= 2
+        row = tw.get('stuff_items', row['syn_material'])
+    return total
+
+
+def combine(state, tw, no, count, source, purchases=None, *, quick=False, now,
+            protected=False, rng=RNG):
+    """RAND_FAIL is a settled roll. All other errors leave both bags untouched."""
     from .chamber import BOOK
 
     if not unlocked(state, tw, 4):
@@ -195,9 +219,11 @@ def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
     # ordinary panel accepts the 1–499 quantity selector.
     if not positive(count) or count > (1 if quick else 499):
         return INVALID, {}
-    err, ingredients = _ingredients(tw, state['base'], target)
+    err, ingredients = _ingredients(tw, state['base'], target, protected=protected)
     if err:
         return err, {}
+    if protected and count != 1:
+        return RAND_ONE, {}
     if quick:
         # Manual deselection can leave zeroes in _compound_dict, never in shop_dict.
         if (not _valid_amounts(source, ingredients, allow_zero=True)
@@ -225,16 +251,48 @@ def combine(state, tw, no, count, source, purchases=None, *, quick=False, now):
 
     trial = _trial(state)
     bag = diamonds.DiamondItems.load(tw)
-    if err := _exchange(trial, bag, source, None):
+    # If the player supplied the preceding grade, reserve one original
+    # stone until the roll. A failed roll keeps its ID and binding.
+    previous = target.get('syn_material')
+    reserved = {previous: 1} if protected and source.get(previous) else {}
+    consumed = source.copy()
+    if reserved:
+        consumed[previous] -= 1
+    if err := _exchange(trial, bag, consumed, None):
         return err, {}
     if purchases:
         trial['base'] = state['base'].copy()
         if err := _buy(trial, tw, purchases, now):
             return err, {}
-    if err := _exchange(trial, bag, purchases, no, count):
+    if err := _exchange(trial, bag, purchases, None):
         return err, {}
+    result = OK
+    if protected:
+        # JewelCompoundMain and JewelCompoundFast read special_stuff_no
+        # (龙栖匣), not the hammer in decompose_cost_stuff. No client quote.
+        boxes = tw.get('diamond_compound_setting', 1)['special_stuff_no']
+        due = _protectors(tw, no) - sum(qty * _protectors(tw, n)
+                                        for group in (source, purchases) for n, qty in group.items())
+        if not positive(due):
+            return BAD_RECIPE, {}
+        trial[NORMAL_BAG] = {k: v.copy() if type(v) is dict else v for k, v in state[NORMAL_BAG].items()}
+        if pay(trial, 0, {boxes: due}):
+            return PROTECTOR_NUM, {}
+        # text_msg[112085] and jewel_compound_main.get_rand_fail_msg:18
+        # return one gem of the preceding grade. Preflight both outcomes
+        # before rolling so a full bag cannot selectively discard a loss.
+        failed = _trial(trial)
+        if not reserved:
+            if err := _exchange(failed, bag, {}, previous):
+                return err, {}
+    if err := _exchange(trial, bag, reserved, no, count):
+        return err, {}
+    if protected:
+        if rng.random() >= target['success_probability']:
+            result, trial = RAND_FAIL, failed
+        state[NORMAL_BAG] = trial[NORMAL_BAG]
     if purchases:
         state[BOOK] = trial[BOOK]
         state['base']['gold'] = trial['base']['gold']
     state[diamonds.BAG] = trial[diamonds.BAG]
-    return OK, {'des_No': no, 'des_count': count}
+    return result, {'des_No': no, 'des_count': count if result == OK else 0}

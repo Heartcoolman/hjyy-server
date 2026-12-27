@@ -415,10 +415,10 @@ def recycle(state, tw, args, multi):
     """secret_book_service:251–258, common_exchange_stuff_shop:939–982.
     imp_stuffs:14 uses ACTION_EXCHANGE_STUFF2MONEY=19 (stuff_consts:275).
 
-    SERVER_DRAFT_POLICY: shop_type=1 is the smith's iron counter. The
-    dedicated conversion prices are outside the approved dataset. Return
-    only traceable purchases to this merchant at the original amount.
-    Gifts, other currencies and missing rates cannot create tokens.
+    homeland_armory_qingtie:38 opens shop_type=1. The client indexes
+    stuff_exchange_money by (No, shop_type, bind) at :725–759. These
+    200 recipes allow 意韵心得 from other sources to fund the first purchase.
+    Keep the previous draft's verified smith refunds separate.
     Neither a return nor an expired quota window restores purchase limits.
     """
     way = args[0]
@@ -432,20 +432,30 @@ def recycle(state, tw, args, multi):
         require(key not in normalized and positive(n), shop.BAD_COUNT)
         stack = bag.get(key)
         require(stack, shop.BAD_ID)
-        require(stack.get('_paid_npc') == SMITH and stack.get('_goods')
-                and stack.get('_paid_count') == stack['wrap_count'], shop.CANNOT_SELL)
         require(stack['wrap_count'] >= n, shop.BAD_COUNT)
-        row = _npc_goods(tw, IRON_SHOP, stack['No'], IRON)
-        require(row['goods_no'] == stack['_goods'] and row['price'] == stack.get('_price'),
-                shop.CANNOT_SELL)
+        if any(k in stack for k in ('_paid_npc', '_goods', '_paid_count', '_price')):
+            require(stack.get('_paid_npc') == SMITH and stack.get('_goods')
+                    and stack.get('_paid_count') == stack['wrap_count'], shop.CANNOT_SELL)
+            row = _npc_goods(tw, IRON_SHOP, stack['No'], IRON)
+            require(row['goods_no'] == stack['_goods'] and row['price'] == stack.get('_price'),
+                    shop.CANNOT_SELL)
+            total += n * row['price']
+        else:
+            recipe = (stack['No'], way, stack.get('bind', 0))
+            row = tw.rows['stuff_exchange_money'].get(recipe)
+            require(row and row['id'] == recipe and row['data_group'] == way
+                    and row['is_bounded'] == recipe[2] and row['coin_id'] == IRON
+                    and positive(row['single_num']) and positive(row['coin_num'])
+                    and n % row['single_num'] == 0, shop.CANNOT_SELL)
+            total += n // row['single_num'] * row['coin_num']
         normalized[key] = n
-        total += n * row['price']
     balance = state['base'].get('weapon_coins', 0) + total
     require(balance < 1 << 63, shop.CANNOT_SELL)
     for key, count in normalized.items():
         stack = bag[key]
         stack['wrap_count'] -= count
-        stack['_paid_count'] -= count
+        if '_paid_count' in stack:
+            stack['_paid_count'] -= count
         if not stack['wrap_count']:
             del bag[key]
     state['base']['weapon_coins'] = balance

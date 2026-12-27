@@ -461,13 +461,17 @@ def swap(state, tw, raw, target):
 
 
 def gold_recipe(tw, no):
-    """equip_onekey_transform:98,112–118,171. The helper call at :357
-    (rpc_exchange_equip_jinwu) is not one of the B1 wire names. Verify the
-    reverse cast chain from equips.cast_target_equip_no, never assume a fee.
+    """equip_onekey_transform:98,112–118,171 and text_msg[304134–137].
+    Only source templates in the mapping are exchangeable. The cast cost
+    and the separate level cost can include the same material.
     """
     item = tw.get('equips', no)
-    link = tw.get('equip_auto_level_up_data', no)
-    require(link['pve_id'] == no)
+    link = tw.rows['equip_auto_level_up_data'].get(no)
+    require(link and link['pve_id'] == no and item['subtype'] == 2, 304134)
+    target = equipment._template(tw, link['gold_id'])
+    require(target['subtype'] == item['subtype']
+            and target.get('school_require') == item.get('school_require')
+            and target['level_require'] == item['level_require'], 304134)
     token, fee = tw.get('equip_auto_level_up_config', 1)['token']
     require(token == 3 and positive(fee))
     keys, cursor = set(), no
@@ -475,7 +479,7 @@ def gold_recipe(tw, no):
         previous = [k for k, r in tw.rows['equips'].items() if r.get('cast_target_equip_no') == cursor]
         if not previous:
             break
-        require(len(previous) == 1 and cursor not in keys)
+        require(len(previous) == 1 and cursor not in keys, 304135)
         keys.add(cursor)
         cursor = previous[0]
     parts = [tw.get('equip_auto_level_up_upgrade_stuff', item['level_require'])['item']]
@@ -485,13 +489,28 @@ def gold_recipe(tw, no):
 
 
 def auto_upgrade(state, tw, raw):
-    key, item = owned(state, raw, bag_only=True)
+    """TW text_msg[304137–140], equip_onekey_transform:132–171,221–250,360–379.
+    Retire the old ID. The preview is bound, unequipped, fully repaired and
+    stage one. A bag source releases its own slot, a worn source needs one.
+    """
+    trial = growth._trial(state)
+    key, item = owned(trial, raw)
     target, coin, goods = gold_recipe(tw, item['No'])
-    require(item.get('stage', 1) == 1)
-    pay(state, coin, goods)
-    _replace(tw, state, item, target)
-    item['bind'] = 1
-    return dict(r=True, equip_id=key, stuffs={})
+    if key in trial[WORN]:
+        equipment.move(trial, tw, key, remove=True)
+        item = trial[BAG][key]
+    require(trial['base'].get('gold', 0) >= coin, 304136)
+    pay(trial, coin, goods)
+    before = trial['base']['gold']
+    refunds = _return_stages(trial, tw, item, 1)
+    _replace(tw, trial, item, target)
+    durability = tw.get('equips', target)['durability']
+    item.update(bind=1, durability=durability, durability_max=durability)
+    result = new_id().hex()
+    trial[BAG][result] = trial[BAG].pop(key)
+    equipment.validate(trial, tw)
+    growth._commit(state, trial)
+    return dict(r=True, equip_id=result, stuffs=refunds, gold=trial['base']['gold'] - before)
 
 
 def _fate_day(state, tw, now):
@@ -545,6 +564,8 @@ def help_fate(helper, owner, tw, mode, no, now, *, rng=randint):
 
 
 def gear(state, tw, name, args, now):
+    if name == 'rpc_exchange_equip_jinwu':
+        return auto_upgrade(state, tw, args[0])
     if name == 'rpc_select_target_config':
         # select_target_consts:4–25. Only the four declared exclusion flags.
         tag, = args
@@ -574,12 +595,6 @@ def gear(state, tw, name, args, now):
         return engrave(state, tw, *args)
     elif name in ('rpc_deupstage_equip', 'rpc_clear_equip'):
         return clear(state, tw, args[0], stages_only=name == 'rpc_deupstage_equip')
-    elif name in ('rpc_quick_sym_diamond_protected', 'rpc_sym_diamond_protected'):
-        # Same recipe as the ordinary path at levels 1–129. All rows with a
-        # mandatory hammer require 160, checked by _ingredients before debit.
-        code, data = gems.combine(state, tw, *args, quick=len(args) == 4, now=now)
-        require(not code, code)
-        return data
     elif name == 'rpc_equip_add_refine_fate':
         return add_fate(state, tw, args[0])
     elif name == 'equip_refine_fate_help':

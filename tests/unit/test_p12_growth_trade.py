@@ -614,7 +614,7 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply[0][1][1], shop.CANNOT_SELL)
         self.assertEqual(self.base(p)['weapon_coins'], 60)
 
-    async def test_smith_material_exchange_and_wrong_vendor_have_no_iron_value(self):
+    async def test_smith_material_exchange_uses_bound_rate_and_rejects_wrong_vendor(self):
         p = await self.player(level=120)
         await self.give(p, 301772)
         before = self.state(p)
@@ -626,10 +626,12 @@ class GrowthTrade(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count(p, 301772), 0)
         (key, entry), = svc.item_entries(self.state(p)[sync.XINDE])
         self.assertEqual((entry['No'], entry['bind']), (3113008, 1))
-        # The conversion rate of this note is not in the approved A tables.
-        self.assertEqual((await self.send(p, member._SINGLE, 1, key, 1))[0][1][1], shop.CANNOT_SELL)
-        self.assertEqual(self.base(p)['weapon_coins'], 0)
-        self.assertEqual(self.state(p)[sync.XINDE][key], entry)
+        rate = self.tw.get('stuff_exchange_money', (3113008, 1, 1))
+        self.assertEqual((rate['coin_id'], rate['coin_num']), (33, 5))
+        self.assertEqual((await self.send(p, member._SINGLE, 1, key, 1))[0][1][1], 0)
+        self.assertEqual(self.base(p)['weapon_coins'], 5)
+        self.assertNotIn(key, self.state(p)[sync.XINDE])
+        self.assertEqual((await self.send(p, member._SINGLE, 1, key, 1))[0][1][1], shop.BAD_ID)
 
     async def test_smith_weekly_limit_and_level_gate(self):
         p = await self.player(level=119)
