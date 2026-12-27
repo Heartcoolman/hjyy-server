@@ -190,6 +190,39 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(jump.arrived(self.p, [list(b), 1], jump.start + elapsed))
         self.assertEqual(directions, 36)
 
+    def test_every_exported_flight_has_the_exact_endpoints_or_is_a_stationary_marker(self):
+        graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
+        scenes = moving = stationary = 0
+        for name in self.tw.rows:
+            if not name.startswith('spaces.s') or not name.endswith('.navipoint'):
+                continue
+            rows = self.tw.rows[name]
+            placements = {i: r for i, r in rows.items() if r.get('No') == 2}
+            if not placements:
+                continue
+            scenes += 1
+            scene = int(name.split('.')[1][1:])
+            edges = xianyu_roof.edges(self.tw, scene)
+            expected = set()
+            for i, row in placements.items():
+                a, b = row['position'], row['qinggong_coordinate']
+                if a == b:
+                    # Example: the "普通路点" marker in Jinling. There is
+                    # no displacement to grant, including on a reverse edge.
+                    stationary += 1
+                    continue
+                moving += 1
+                for start, end in ((a, b), (b, a)):
+                    choice = row.get('qinggong_choice')
+                    edge = xianyu_roof.Edge(i, start, end, choice)
+                    expected.add(edge)
+                    data = dict(graph=graph, anim_name=b'qfly', dest=list(end), flag=choice or 0)
+                    chosen, payload = xianyu_roof.match_event(self.p, data, [edge])
+                    self.assertEqual(chosen, edge, (scene, i))
+                    self.assertEqual(payload['dest'], list(end))
+            self.assertSetEqual(set(edges), expected, name)
+        self.assertEqual((scenes, moving, stationary), (357, 4310, 16))
+
     def test_world_without_quest_and_without_choice_resolves_missing_flag(self):
         # s101.nav_data maps the missing choice of point 1280 to 0 in both directions.
         self.home.spaceno = 101
