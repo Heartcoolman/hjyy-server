@@ -2203,8 +2203,13 @@ class DungeonManager:
                 await flow.tick(inst, self, now_mono, now_wall, present)
                 await self._refresh_bot_leaders(inst)
 
-            # Finish countdown cleanup.
+            # The OVER notification closes the countdown and dispatches
+            # E_DUNGEON_OVER in the old world (handler:306–307). Do not tear
+            # down that view in the frame which delivered it. A voluntary
+            # apply_quit_space is still valid before the next cleanup tick.
             if inst.finish_at is not None and now_mono >= inst.finish_at and not inst.active_rolls:
+                if flow is not None and (flow.ended_at is None or now_mono <= flow.ended_at):
+                    continue
                 for pid in list(present):
                     p = self._online_player(inst, pid)
                     if p is not None:

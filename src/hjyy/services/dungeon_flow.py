@@ -194,6 +194,7 @@ class DungeonFlow:
         self.outbox = []               # pending client ops
         self.boss_battle_keys = {}     # boss_no -> active boss_in_battle key
         self.ended = False
+        self.ended_at = None
         self.over_event = None
         self.over_notified = False
         self.guidance_dirty = False
@@ -601,6 +602,7 @@ class DungeonFlow:
                 self._push('space_del', self.countdown[0])
                 self.countdown = None
             self.ended = True
+            self.ended_at = now
             self.over_event = number
         self._emit_event(number, row)
 
