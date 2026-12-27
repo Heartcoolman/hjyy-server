@@ -1,6 +1,6 @@
-"""TW 63.1.1.79 solo play against a listening server and a temporary SQLite file.
+"""TW 63.1.1.79 party play against a listening server and a temporary SQLite file.
 
-A newly created character receives a validated pre-entry loadout. The only
+Each newly created character receives a validated pre-entry loadout. The only
 accelerator is a game clock: movement, cooldowns, monster attacks, status
 effects, channel times and expiry advance together. Actions and observations
 cross the same loopback gateway as an untrusted peer. No private encounter
@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from hjyy.entities import player_avatar
 from hjyy.entities.avatar_members import imp_bot_leader, imp_combat
+from hjyy.protocol.entity_id import IdCodec
 from hjyy.services import (battle_hits, combat, dungeon, dungeon_cues, dungeon_flow, dungeon_interactions,
                            dungeon_mechanics, equip_repair, equipment,
                            level_cap, mail, p10_scene_actions, qinggong, recovery,
@@ -34,7 +35,8 @@ from scripts.dungeon_topology import inspect
 from tests.e2e.support import OfflineTest
 from tests.integration.dungeon_wire import GameTime, Phone, text
 from tests.integration.dungeon_character import (
-    BASIC, CLEANSE, FOOD, HEAL, MANA, POTION, RENEW, SCHOOL, clear_box, prepare_character)
+    BASIC, CLEANSE, HEAL, HUASHAN, MANA, POTION, RENEW, SCHOOL, WUDANG, clear_box, food_for, prepare_character)
+from tests.integration.dungeon_party import PartyBattle, Voter
 from tests.simulator.client import CHARACTER
 
 
@@ -57,9 +59,8 @@ class ProtocolAudit:
         row = json.loads(record.getMessage())
         event = row.get('event', '')
         self.events[event] += 1
-        if event in ('rejected_move', 'position_correction', 'observer_sync_rejected',
-                     'action_rejected', 'jump_recovery', 'combat_cue_rejected', 'avatar_died',
-                     'npc_dialog_rejected', 'boss_hit_failed'):
+        if (event.endswith(('_rejected', '_denied')) or event.startswith('reject')
+                or event in ('position_correction', 'jump_recovery', 'avatar_died', 'boss_hit_failed')):
             self.rejections[event, row.get('reason')] += 1
         if event == 'local_relocation':
             self.relocations[row['source']] += 1
@@ -122,6 +123,8 @@ class DungeonPlayer(OfflineTest):
 
     def reset_controls(self):
         """Each connection owns its own inputs, cooldowns and observed hazards."""
+        self.party = (self,)
+        self.food = food_for(self.peer.props['base']['school'])
         self.cd = {}
         self.tid = 0
         self.skills_used = Counter()
@@ -149,22 +152,32 @@ class DungeonPlayer(OfflineTest):
         """Run the ordinary game timers, including combat, at the packet boundary."""
         # During a long cast the server still processes enemies. Never step
         # over several attacks or defer an incoming stun until our cast ends.
-        while (seconds > .4 and self.peer.props.get('combat', {}).get('in_battle')
+        while (seconds > .4 and any(r.peer.props.get('combat', {}).get('in_battle') for r in self.party)
                and not self.peer.receipts['rpc_instance_get_email_reward']):
             await self.step(.2)
             seconds -= .2
         self.clock.elapsed += seconds
-        player = self.viewer
         hp = self.peer.props['attr']['HP']
         cursor = len(self.peer.hostile_casts)
-        if not player.pending:
-            async with player.lock:
-                await player.air.tick(player, self.clock.monotonic())
-                await player.combat.tick(player)
-                await recovery.tick(self.world, player)
-                await self.world.flush_owner(player)
+        for role in self.party:
+            player = role.viewer
+            if not player.pending:
+                async with player.lock:
+                    await player.air.tick(player, self.clock.monotonic())
+                    await player.combat.tick(player)
+                    await recovery.tick(self.world, player)
+                    if len(self.party) == 1:
+                        await self.world.flush_owner(player)
         await self.world.dungeons.tick()
-        await self.peer.barrier()
+        for role in self.party:
+            # A later party member's field can kill an earlier member's
+            # target. Publish after all three ticks, before the next cue.
+            if len(self.party) > 1:
+                async with role.viewer.lock:
+                    if not role.viewer.pending:
+                        await self.world.flush_owner(role.viewer)
+            await role.peer.barrier()
+            await role.observe()
         if self.debug_battle and self.peer.battles:
             for when, source, args in self.peer.hostile_casts[cursor:]:
                 self.note('incoming', args[1], 'at', round(when, 3), 'selected', source == self.stamped,
@@ -174,7 +187,11 @@ class DungeonPlayer(OfflineTest):
                           'dodges', self.dodges)
         self.assertEqual(self.server.counters['rejected_moves'], 0, self.where())
         self.assertEqual(self.server.counters['position_corrections'], 0, self.where())
-        if self.peer.deaths or not self.peer.props['attr']['HP']:
+
+    async def observe(self):
+        # A follower may be targeted by 310 before the party reports the
+        # failed no-death check. Never clear the receipt or journal entry.
+        if (self.peer.deaths or not self.peer.props['attr']['HP']) and not getattr(self, 'healer', None):
             self.fail(f'avatar died {self.where()}')
         while self.peer.movies:
             no, token = self.peer.movies.pop(0)
@@ -202,8 +219,33 @@ class DungeonPlayer(OfflineTest):
         guide = self.tw.get('instance_guide', scene)
         await p.call('team_create', guide['member_limit'])
         await p.barrier()
+        # TeamHandler.create:74, TeamInviteHandler:45,76–78. The
+        # applicant consents on apply, both invitees answer the same vote.
+        ids = [role.peer.raw.entity.id for role in self.party]
+        for member in self.party[1:]:
+            await p.call('team_invite', member.peer.raw.entity.id, self.config.server_id)
+            await p.barrier()
+            await member.peer.call('team_deal_invite', ids[0], '0', {})
+            await member.peer.barrier()
+        if len(ids) > 1:
+            for role in self.party:
+                await role.peer.wait_for(lambda: [i for i in role.peer.props['team']['members'] if i] == ids,
+                                         desc='three-member team')
         await p.call('apply_enter_space', scene, b'', {})
-        await self.arrive(scene)
+        vote = None
+        for member in self.party[1:]:
+            token, = await member.peer.wait_rpc('rpc_start_fuben_vote')
+            if vote is not None:
+                self.assertEqual(token, vote)
+            vote = token
+            await member.peer.call('rpc_fuben_vote_result', token, 'a')
+        for role in self.party:
+            await role.arrive(scene)
+            if vote is not None:
+                self.assertEqual(role.peer.receipts['rpc_start_fuben_vote'], 1)
+            self.assertEqual(role.peer.raw.space_id, p.raw.space_id)
+            self.assertIn(scene, role.peer.space['fuben_info'])
+            self.assertEqual(role.peer.props['attr']['HP'], role.peer.props['attr']['HP_MAX'])
         self.assertIn(scene, p.space['fuben_info'])
         self.assertIn(p.space['quest_no'], self.rows('quest'))
         self.assertIn('monster_target', p.space)
@@ -250,8 +292,13 @@ class DungeonPlayer(OfflineTest):
             await self.step()
         self.assertLess(math.dist(origin, p.raw.xyz), .01)
 
+    def formation(self):
+        # A night-stay room has its own clients and movement stream.
+        return [r for r in self.party if r.peer.raw.map_no == self.peer.raw.map_no]
+
     async def walk(self, dest):
         p = self.peer
+        group = self.formation()
         origin = p.raw.xyz
         length = math.dist(origin, dest)
         if length < .01:
@@ -263,10 +310,11 @@ class DungeonPlayer(OfflineTest):
         old = len(p.transforms)
         for index in range(1, steps + 1):
             doors = [e.number for e in p.entries.values() if e.kind == 'HeightTrapEntity']
-            if self.prohibited('fb_move'):
+            if any(r.prohibited('fb_move') for r in group):
                 await self.step(.25)
                 return False
-            effects = p.props.get('buffs_data', {}).get('oc_buffs', {}).values()
+            effects = (effect for r in group for effect in
+                       r.peer.props.get('buffs_data', {}).get('oc_buffs', {}).values())
             speed_rate = min((self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get('SPD_SLOW_RATE', 0)
                               for fx in effects), default=0)
             if speed_rate <= -1:
@@ -274,8 +322,10 @@ class DungeonPlayer(OfflineTest):
                 return False
             self.clock.elapsed += duration / (steps * (1 + min(0, speed_rate)))
             pos = tuple(a + (b - a) * index / steps for a, b in zip(origin, dest))
-            await p.pose(pos, yaw)
-            await p.barrier()
+            for role in group:
+                await role.peer.pose(pos, yaw)
+            for role in group:
+                await role.peer.barrier()
             await self.step()
             if old != len(p.transforms):
                 # Several effects can occupy the same entrance. The wire
@@ -289,7 +339,9 @@ class DungeonPlayer(OfflineTest):
                         matching.append(i)
                 if matching:
                     self.crossings.append(matching)
-                    self.portals.append(matching[0])
+                    for role in group:
+                        self.assertLess(math.dist(role.peer.raw.xyz, p.raw.xyz), .01)
+                        role.portals.append(matching[0])
                     self.note('portal', matching)
                 else:
                     self.note('transform', p.raw.xyz)
@@ -299,28 +351,33 @@ class DungeonPlayer(OfflineTest):
     async def fly(self, number, row, start, dest):
         if not await self.walk(start):
             return
-        p = self.peer
-        data = dict(graph=self.model['navigation_fly_graph'], anim_name='qfly',
-                    flag=row.get('qinggong_choice', 0), dest=list(dest))
-        await p.keyword('start_local_move', space_id=p.raw.space_id)
-        await p.keyword('call_other_clients', rpc_name='client_sync', args=[],
-                        kwargs=dict(event=sync_event('JumpDes'), data=[data]))
-        await p.call('jump_change_land_state', 0)
-        await p.barrier()
+        group = self.formation()
+        for role in group:
+            p = role.peer
+            data = dict(graph=role.model['navigation_fly_graph'], anim_name='qfly',
+                        flag=row.get('qinggong_choice', 0), dest=list(dest))
+            await p.keyword('start_local_move', space_id=p.raw.space_id)
+            await p.keyword('call_other_clients', rpc_name='client_sync', args=[],
+                            kwargs=dict(event=sync_event('JumpDes'), data=[data]))
+            await p.call('jump_change_land_state', 0)
+            await p.barrier()
         duration = math.dist(start, dest) / self.tw.get('move_speed', 1)['riding_run']
         frames = math.ceil(duration / .24)
         for i in range(1, frames + 1):
             self.clock.elapsed += duration / frames
-            await p.pose([a + (b - a) * i / frames for a, b in zip(start, dest)])
-            await p.barrier()
+            for role in group:
+                await role.peer.pose([a + (b - a) * i / frames for a, b in zip(start, dest)])
+                await role.peer.barrier()
             await self.step()
-        await p.keyword('stop_local_move', pos=list(dest), b=True)
-        await p.call('jump_change_land_state', 1)
-        await p.barrier()
+        for role in group:
+            await role.peer.keyword('stop_local_move', pos=list(dest), b=True)
+            await role.peer.call('jump_change_land_state', 1)
+            await role.peer.barrier()
         await self.step(.1)
-        self.assertTrue(p.transforms)
-        self.assertLess(math.dist(p.transforms[-1][0], dest), .01)
-        self.flights.append(number)
+        for role in group:
+            self.assertTrue(role.peer.transforms)
+            self.assertLess(math.dist(role.peer.transforms[-1][0], dest), .01)
+            role.flights.append(number)
         self.note('qfly', number)
 
     async def navigate(self, dest):
@@ -379,7 +436,7 @@ class DungeonPlayer(OfflineTest):
         await p.call('rpc_use_stuff', key)
         reply = await p.wait_rpc('rpc_stuff_operation_back')
         self.assertEqual(reply[1], 0, (no, reply, self.where()))
-        if no in FOOD:
+        if no in self.food:
             self.cd[no] = self.clock.elapsed + self.tw.get('stuff_items', no)['buff_time']
         else:
             self.cd[no] = self.clock.elapsed + self.tw.get('stuff_items', no)['medicine_cd']
@@ -388,11 +445,12 @@ class DungeonPlayer(OfflineTest):
         p = self.peer
         attrs = p.props['attr']
         t = self.clock.elapsed
-        for food in FOOD:
+        for food in self.food:
             if t >= self.cd.get(food, 0):
                 await self.use(food)
         for name, no in (('HP', POTION), ('MP', MANA)):
-            if attrs[name] < attrs[name + '_MAX'] * .55 and t >= self.cd.get(no, 0):
+            threshold = .7 if name == 'HP' and self.scene == 2126 and hasattr(self, 'healer') else .55
+            if attrs[name] < attrs[name + '_MAX'] * threshold and t >= self.cd.get(no, 0):
                 await self.use(no)
         worn = [item for item in p.props[equipment.WORN].values()
                 if isinstance(item, dict) and 'durability' in item]
@@ -575,7 +633,7 @@ class DungeonPlayer(OfflineTest):
             if not clip:
                 continue
             for ts, kind, name in clip['events']:
-                if kind == dungeon_cues.MAGIC and sid in self.danger:
+                if kind == dungeon_cues.MAGIC and sid in self.danger and len(self.party) == 1:
                     # Stationary effects centred on the target's position.
                     # Wait for the cast, then sidestep around the boss, away
                     # from the ground marker, without changing the attack range.
@@ -842,11 +900,12 @@ class DungeonPlayer(OfflineTest):
         self.note('chest', chest.serial)
 
     def check_ledger(self, bosses):
-        """Read a second, read-only connection to this test's single-character database."""
+        """Check the character's own rows on a second, read-only connection."""
         path = self.config.database.resolve()
         self.assertTrue(path.is_relative_to(self.root.resolve()))
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-            [(document,)] = db.execute('SELECT document FROM sync_state').fetchall()
+            owner = IdCodec(self.config.id_format).parse(self.peer.raw.entity.id)
+            [(document,)] = db.execute('SELECT document FROM sync_state WHERE entity=?', (owner,)).fetchall()
             saved = _unpack(json.loads(document))
             self.assertEqual(saved['instance_data']['finished_inst_no'][self.scene],
                              self.peer.props['instance_data']['finished_inst_no'][self.scene])
@@ -855,12 +914,14 @@ class DungeonPlayer(OfflineTest):
                 key = dungeon.counter_key(self.tw, self.scene, boss)
                 self.assertEqual(counts.get(key), 1, (self.scene, boss, key))
             rows = db.execute("SELECT operation, delivered FROM sync_results "
-                              "WHERE operation LIKE 'dungeon:boss:%' OR operation LIKE 'dungeon:clear:%'")
+                              "WHERE entity=? AND (operation LIKE 'dungeon:boss:%' OR operation LIKE 'dungeon:clear:%')",
+                              (owner,))
             space = self.space_id.hex()
             expected = [(f'dungeon:boss:{space}:drop_{n}', 1) for n in bosses]
             self.assertCountEqual(rows.fetchall(), [*expected, (f'dungeon:clear:{space}', 1)])
             mail = db.execute("SELECT count(*) FROM character_emails WHERE source = 'dungeon' "
-                              "AND idempotency_key LIKE ?", (f'dungeon:{space}:%:clear',)).fetchone()[0]
+                              "AND character_id=? AND idempotency_key=?",
+                              (owner.hex(), f'dungeon:{space}:{owner.hex()}:clear')).fetchone()[0]
             self.assertEqual(mail, 1)
 
     def verify_objectives(self, graph, route):
@@ -1041,40 +1102,55 @@ class DungeonPlayer(OfflineTest):
         self.assertIn(key, p.space)
         self.assertEqual(set(p.space[key]), {'delay', 'time'})
         self.assertGreater(p.space[key]['delay'], 0)
-        self.verify_fights(bosses)
-        self.check_ledger(bosses)
+        if len(self.party) > 1:
+            await self.battle.check_stats()
+        for role in self.party:
+            if role is not self:
+                self.assertEqual(role.peer.take('rpc_instance_get_email_reward'), [[scene]])
+                self.assertEqual(set(role.peer.stages), set(p.stages))
+                self.assertIn(key, role.peer.space)
+                self.assertEqual(role.flights, self.flights)
+                self.assertEqual(role.portals, self.portals)
+            role.verify_fights(bosses)
+            self.assertEqual(role.peer.deaths, 0, role.where())
+            role.check_ledger(bosses)
         clear_time = self.clock.elapsed
         # TW closes the countdown on the final space event. Send a normal
         # quit before the following frame would auto-evacuate idle players.
         await self.step(p.space[key]['time'] + p.space[key]['delay'] - self.clock.time() + .05)
-        await p.wait_for(lambda: p.space.get(f'space_events_{end}') == end, desc='final OVER event')
-        self.assertEqual(p.space.get(f'space_events_{end}'), end)
-        self.assertNotIn(key, p.space)
-        self.assertEqual(p.raw.map_no, scene)
-        await p.call('apply_quit_space')
-        await self.arrive(self.start_map)
-        self.assertFalse(p.props['space_data'].get('fuben_info'))
-        self.assertFalse(p.space.get('fuben_info'))
-        await p.wait_for(lambda: not p.props.get('weather', {}).get('fuben_shichen'), desc='home time')
-        self.assertNotIn('quest_no', p.space)
-        self.assertFalse(p.space.get('trap_target'))
-        self.assertFalse(p.space.get('monster_target'))
-        self.assertFalse(p.prompts)
-        private = {wire for m, kind, _, _, wire in p.created if m in (scene, child)
-                   and kind in ('Monster', 'Npc', 'BattleNpc', 'HeightTrapEntity', 'InteractComEntity')}
-        self.assertLessEqual(private, p.gone)
-        self.assertEqual(p.receipts['rpc_instance_get_email_reward'], 1)
-        self.check_ledger(bosses)
-        bonus = await self.open_bonus()
+        for role in self.party:
+            p = role.peer
+            await p.wait_for(lambda: p.space.get(f'space_events_{end}') == end, desc='final OVER event')
+            self.assertEqual(p.space.get(f'space_events_{end}'), end)
+            self.assertNotIn(key, p.space)
+            self.assertEqual(p.raw.map_no, scene)
+        await asyncio.gather(*(role.peer.call('apply_quit_space') for role in self.party))
+        for role in self.party:
+            p = role.peer
+            await role.arrive(self.start_map)
+            self.assertFalse(p.props['space_data'].get('fuben_info'))
+            self.assertFalse(p.space.get('fuben_info'))
+            await p.wait_for(lambda: not p.props.get('weather', {}).get('fuben_shichen'), desc='home time')
+            self.assertNotIn('quest_no', p.space)
+            self.assertFalse(p.space.get('trap_target'))
+            self.assertFalse(p.space.get('monster_target'))
+            self.assertFalse(p.prompts)
+            private = {wire for m, kind, _, _, wire in p.created if m in (scene, child)
+                       and kind in ('Monster', 'Npc', 'BattleNpc', 'HeightTrapEntity', 'InteractComEntity')}
+            self.assertLessEqual(private, p.gone)
+            self.assertEqual(p.receipts['rpc_instance_get_email_reward'], 1)
+            role.check_ledger(bosses)
+            bonus = await role.open_bonus()
+        p = self.peer
         self.assertFalse(self.audit.rejections)
         events, relocations = self.audit.events, self.audit.relocations
-        self.assertEqual(events['skill_begin'], self.tid)
+        self.assertEqual(events['skill_begin'], sum(r.tid for r in self.party))
         self.assertGreaterEqual(events['jump_settled'], 1)
         if child:
-            self.assertEqual(events['npc_dialog'], 4)
-        self.assertEqual(relocations['dungeon_portal'], len(self.portals))
-        self.assertEqual(relocations['navigation_flight'], len(self.flights))
-        self.assertEqual(relocations['dungeon_event'], sum(bool(r.get('tele_des'))
+            self.assertEqual(events['npc_dialog'], 4 * len(self.party))
+        self.assertEqual(relocations['dungeon_portal'], sum(len(r.portals) for r in self.party))
+        self.assertEqual(relocations['navigation_flight'], sum(len(r.flights) for r in self.party))
+        self.assertEqual(relocations['dungeon_event'], len(self.party) * sum(bool(r.get('tele_des'))
                             for r in self.tw.rows[f'spaces.s{scene}.event'].values()))
         first_health = {n: p.initial_hp[wire][0] for m, kind, _, n, wire in p.created
                         if m == scene and kind == 'Monster' and n in bosses}
@@ -1091,11 +1167,17 @@ class DungeonPlayer(OfflineTest):
                       crossings=self.crossings,
                       warps=relocations['dungeon_event'],
                       qfly=self.flights, fires=self.opens, chests=self.chests, room=child,
-                      over=end, exit=p.raw.map_no, clears=1, bonus=bonus,
+                      over=end, exit=p.raw.map_no, clears=len(self.party), bonus=bonus,
                       claimed=p.receipts['rpc_email_receive_email_reward_back'],
                       corrections=self.server.counters['position_corrections'], deaths=p.deaths,
                       rejected_moves=self.server.counters['rejected_moves'], jumps=events['jump_settled'],
                       jump_recoveries=events['jump_recovery'], npc_dialogs=events['npc_dialog'])
+        if len(self.party) > 1:
+            record.update(casts={r.peer.props['base']['school']: r.skills_used for r in self.party},
+                          real_seconds=round(time.perf_counter() - self.started, 2),
+                          combat_cue_rejected=events['combat_cue_rejected'], avatar_died=events['avatar_died'],
+                          rejections=sum(self.audit.rejections.values()), **self.battle.stats)
+            print('party', json.dumps(record, ensure_ascii=False), flush=True)
         self.note('verified', json.dumps(record, ensure_ascii=False))
         if report := os.environ.get(self.report_environment):
             with open(report, 'a', encoding='utf-8') as out:
@@ -1136,7 +1218,14 @@ class DungeonPlayer(OfflineTest):
                               for _, child in self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get(
                                   'create_new_buffs', ()))
                           for fx in p.props.get('buffs_data', {}).get('oc_buffs', {}).values())
-            if self.controlled() or warning and self.clock.elapsed >= self.cd.get(CLEANSE, 0):
+            if len(self.party) > 1 and (threats or enemies):
+                await self.battle.fight(self, threats or enemies)
+            elif len(self.party) > 1 and self.battle.spread:
+                # A quota can advance the objective while a surviving
+                # monster is withdrawn. Walk back to the leader before
+                # accepting the next shared navigation frame.
+                await self.battle.regroup()
+            elif self.controlled() or warning and self.clock.elapsed >= self.cd.get(CLEANSE, 0):
                 if (self.clock.elapsed >= self.cd.get(CLEANSE, 0)
                         and p.props['attr']['MP'] >= self.tw.get('skill_dmg', f'{CLEANSE}_{level_cap.HARD_CAP}')['MP']):
                     await self.cast(CLEANSE, [p.raw.entity.id])
@@ -1150,7 +1239,10 @@ class DungeonPlayer(OfflineTest):
             elif chest:
                 await self.collect(chest)
             elif op == 'try_interact_npc':
-                await self.dialogue(data)
+                if len(self.party) > 1:
+                    await self.visit_rooms(data)
+                else:
+                    await self.dialogue(data)
             elif op == 'start_navigate' and (gate := self.optional_gate()):
                 await self.walk(gate)
             elif op == 'start_navigate' and math.dist(p.raw.xyz, data['pos']) > .01:
@@ -1162,11 +1254,87 @@ class DungeonPlayer(OfflineTest):
 
 
 class Playable(DungeonPlayer):
-    """One full single-character route through every formal dungeon."""
+    """Three independently logged-in characters, one shared instance."""
+
+    async def start(self):
+        # step() services every movement frame and combat cue itself. Let
+        # the background watcher coalesce team-stat broadcasts between ticks.
+        self.config = replace(self.config, tick_seconds=1.)
+        await super().start()
+
+    async def teammate(self, index, school, name):
+        client = await self.client().__aenter__()
+        await client.login(self.config.users[index])
+        spec = self.tw.get('school_show', school)
+        with patch.dict(CHARACTER, school=school, body_type=spec['bodytype'][0]):
+            pid = await client.create(name)
+        await client.enter(pid)
+        role = DungeonPlayer()
+        role.config, role.root, role.server = self.config, self.root, self.server
+        role.tw, role.world, role.clock = self.tw, self.world, self.clock
+        role.scene, role.space_id = self.scene, None
+        role.trace, role.debug_battle = self.trace, self.debug_battle
+        role.model_id = spec['model_id_2'][0]
+        role.model = self.tw.get('model', role.model_id)
+        role.danger, role.run_speed = self.danger, self.run_speed
+        role.peer = Voter(client)
+        self.addAsyncCleanup(role.peer.close)
+        role.peer.now = lambda: self.clock.elapsed
+        role.viewer = self.world.players[client.entity.guid]
+        await self.world.change(client.entity.guid, 'dungeon_role',
+                                lambda state: prepare_character(state, self.world, school=school))
+        await role.peer.wait_for(lambda: role.peer.props['base']['level'] == level_cap.HARD_CAP,
+                                 desc='party loadout')
+        role.reset_controls()
+        role.step = self.step
+        return role
+
+    async def play(self, scene):
+        self.scene = scene
+        self.party = (self, await self.teammate(1, HUASHAN, '霜天少侠'),
+                      await self.teammate(2, WUDANG, '太和少侠'))
+        self.battle = PartyBattle(self)
+        for role in self.party:
+            role.healer = self if role is not self else None
+        await self.enter(scene)
+        for role in self.party:
+            role.space_id = self.space_id
+        await self.drive(scene)
+        await self.finish()
+
+    async def visit_rooms(self, params):
+        # subspace_options[1] and instance_service:166–196. Each occupant
+        # must clear their own five guards before the parent gate opens.
+        targets = []
+        for role in self.party:
+            await role.dialogue(params)
+            self.assertIn(role.peer.raw.map_no, self.tw.get('scene_info', self.scene)['child_ins_no'])
+            guards = {e.wire for e in role.peer.entries.values() if e.kind == 'Monster'}
+            self.assertEqual(len(guards), sum(bool(r['is_loaded']) for r in role.rows('monster').values()))
+            targets.append(guards)
+        self.assertEqual(len({r.peer.raw.map_no for r in self.party}), len(self.party))
+        self.note('rooms', [r.peer.raw.map_no for r in self.party])
+        for role, guards in zip(self.party, targets):
+            start = self.clock.elapsed
+            while alive := role.peer.living(guards):
+                self.assertLess(self.clock.elapsed - start, 120, role.where())
+                await self.battle.fight(role, alive)
+            self.assertLessEqual(guards, role.peer.kills & role.peer.hits.keys())
+        for role in self.party:
+            gate, = (e for e in role.peer.entries.values() if e.kind in ('Npc', 'BattleNpc')
+                     and self.tw.get('npcs', e.number).get('button_1_function') == 201)
+            for chest in list(role.peer.entries.values()):
+                if chest.kind == 'InteractComEntity' and self.tw.get('components', text(chest.number)).get('collect'):
+                    self.assertTrue(await role.walk(chest.xyz))
+                    await role.collect(chest)
+            self.assertTrue(await role.walk(gate.xyz))
+            await role.dialogue(dict(npc_sid=gate.serial))
+            self.assertEqual((role.peer.raw.map_no, role.peer.raw.space_id), (self.scene, self.space_id))
 
 
 def _case(scene):
     async def play_scene(self):
+        self.started = time.perf_counter()
         try:
             await self.play(scene)
         except Exception as exc:
