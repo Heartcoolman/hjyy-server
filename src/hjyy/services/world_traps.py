@@ -201,7 +201,8 @@ async def press_interactive(world, player, trap_id):
     now = time.monotonic()
     if flow:
         now = max(now, flow.last_now)
-        if (player.session.entity.wire_id not in inst.members_in_space
+        if (player.air.active or player.roof is not None
+                or player.session.entity.wire_id not in inst.members_in_space
                 or serial not in flow._active_trap_serials()
                 or now < memory.ready_at.get(trap_id, 0)):
             return None

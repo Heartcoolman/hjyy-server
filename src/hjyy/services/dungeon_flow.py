@@ -555,7 +555,15 @@ class DungeonFlow:
             # Five rows only create portals. A real warp must have both
             # fields read by SpaceEventHandlerManager._handle_teleport.
             if row.get('tele_des') is not None and row.get('tele_face') is not None:
-                recipients = {pid: inst.member_guids.get(pid) for pid in inst.members_in_space}
+                # Re-entering a copy can reuse the avatar GUID. A delayed
+                # relocation belongs only to the connection and world view
+                # which saw the encounter begin.
+                recipients = {
+                    pid: (member.session.session_id, member.view.epoch)
+                    for pid in inst.members_in_space
+                    if (member := world.players.get(inst.member_guids.get(pid)))
+                    and not member.pending and member.actor.body.spaceno == self.scene
+                }
                 self.teleports.append((now + row.get('tele_delay', 0), number, recipients))
                 return
         elif kind == WEATHER:
@@ -1176,6 +1184,9 @@ class DungeonFlow:
         room = self.room_for(pid) if child else None
         for op in ops:
             kind = op[0]
+            if (child and kind in ('space', 'space_del', 'prop_set', 'prop_del')
+                    and op[1].startswith('boss_in_battle_')):
+                continue
             if kind == 'space' and op[1].startswith('space_events_'):
                 number = int(op[1].rsplit('_', 1)[1])
                 row = self.events[number]
@@ -1204,7 +1215,7 @@ class DungeonFlow:
             if kind == 'warp':
                 _, number, members = op
                 if (child or player.pending or player.combat.dead
-                        or members.get(pid) != player.actor.guid):
+                        or members.get(pid) != (player.session.session_id, player.view.epoch)):
                     continue
                 row = self.events[number]
                 yield ('transform', tuple(row['tele_des']), row['tele_face'])
