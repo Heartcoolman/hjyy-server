@@ -53,9 +53,9 @@ class Catalog(unittest.TestCase):
                 self.assertEqual(result[no]['index'], self.tw.get('equip_views', no)['view_type'])
             if key not in accepted:
                 blocked[key] = reasons
-        self.assertEqual((len(accepted), len(blocked)), (38, 52))
-        self.assertEqual({k for k, v in blocked.items() if 'appearance_unsupported_duration' not in v},
-                         {47, 48})
+        self.assertEqual((len(accepted), len(blocked)), (88, 2))
+        self.assertEqual(set(blocked), {47, 48})
+        self.assertTrue(all('appearance_unverified_item' in reasons for reasons in blocked.values()))
         self.assertEqual([self.tw.get('mall_items_view', k)['stuff_no'] for k in (47, 48)],
                          [201152, 202152])
 

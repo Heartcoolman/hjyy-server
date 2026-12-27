@@ -32,8 +32,10 @@ SERVER_DRAFT_POLICY and gaps
 - Free gifts (mall_items_gift rows 1-3, can_be_free=1 and price=0) belong to
   mall_fetch_gift (imp_gifts); mall_buy refuses them so the cooldown cannot be
   bypassed.
-- bind_diamond_item (type 10) is not in the TW export; rpc_shop_buy refuses
-  without granting.
+- Only rpc_shop_buy(15, id, count) reaches bind_diamond_item. ShopItem:37–58
+  reads limit, price, currency_no and limit_period. Row 1 costs currency 0,
+  the other 149 rows cost 2000. MallService._check_auto_sell:183 gates 150.
+  errcode.ERR_BIND_DIAMOND_SHOP_LIMIT=709111.
 - Item numbers resolve through day_play.split_bound (bind_items and the
   10_000_000 offset) and day_play.grant into the template’s bag. Equipment
   templates would use equipment.grant; no current mall row resolves to equips.
@@ -48,7 +50,7 @@ from hjyy.sync.gifts import MALL
 from hjyy.sync.live import FieldError
 from . import day_play, equipment
 from .money_exchange import LACK as EXCHANGE_LACK, _available, _charge
-from .outfits import ITEM_SUBTYPES, OutfitError, Outfits
+from .outfits import OutfitError, Outfits, is_outfit_item
 from .tables import TableError, positive
 
 # common/errcode.py
@@ -59,6 +61,7 @@ LACK = {**EXCHANGE_LACK, 1: 24}
 CURRENCIES = frozenset(LACK)
 # basic_shop_consts.py SHOP_TYPE_BIND_DIAMOND; coupon_buy sends this as arg 0.
 SHOP_TYPE_BIND_DIAMOND = 15
+BIND_LIMIT = 709111
 PERIOD_VALUES = (0, 1, 2, mall_sync.ALL_TIME)
 
 
@@ -94,7 +97,7 @@ def limit_of(row):
     return cap, row.get('limit_period', 0)
 
 
-def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None):
+def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None, shop=False):
     """Buy one mall row on a detached copy. `state` is untouched unless OK.
 
     Returns (errcode, dict); the dict is empty on every failure. `gaps`
@@ -106,16 +109,20 @@ def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None):
             or type(count) is not int or not 1 <= count <= 999):
         gaps.append('invalid_argument')
         return INVALID, {}
+    if shop and type_no != SHOP_TYPE_BIND_DIAMOND:
+        gaps.append('unsupported_shop')
+        return FORBIDDEN, {}
+    table = mall_sync.BIND_TABLE if shop else mall_sync.TYPE_TO_TABLE.get(type_no)
     trial = deepcopy(state)
-    code, payload = _buy(trial, tw, type_no, item_no, count, int(now), bound, gaps)
+    code, payload = _buy(trial, tw, table, type_no, item_no, count, int(now), bound, gaps)
     if code == OK:
         state.clear()
         state.update(trial)
     return code, payload
 
 
-def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
-    table = mall_sync.TYPE_TO_TABLE.get(type_no)
+def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
+    coupon = table == mall_sync.BIND_TABLE
     if table is None:
         gaps.append(f'unsupported_mall_type_{type_no}')
         return FORBIDDEN, {}
@@ -127,6 +134,11 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
     row = table_rows.get(item_no)
     if row is None or row.get('id') != item_no:
         return MALL_NO, {}
+    if coupon and row.get('is_auto_sell'):
+        start, end = row.get('onsell_time'), row.get('offsell_time')
+        if ((start and now < datetime(*start, tzinfo=mall_sync.TZ).timestamp())
+                or (end and now > datetime(*end, tzinfo=mall_sync.TZ).timestamp())):
+            return FORBIDDEN, {}
     mall_sync.initialize(state, now, tw=tw)
 
     base = state.get('base')
@@ -149,8 +161,15 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
         gaps.append('invalid_price')
         return FORBIDDEN, {}
 
-    counts = state[MALL][mall_sync.COUNTERS_BY_TYPE[type_no]]
-    bought = counts.get(item_no, 0)
+    if coupon:
+        counts = state[mall_sync.BIND]
+        entry = counts.get(item_no, {'ID': item_no, 'count': 0})
+        if type(entry) is not dict or entry.get('ID') != item_no:
+            return FORBIDDEN, {}
+        bought = entry.get('count')
+    else:
+        counts = state[MALL][mall_sync.COUNTERS_BY_TYPE[type_no]]
+        bought = counts.get(item_no, 0)
     if type(bought) is not int or bought < 0:
         gaps.append('invalid_buy_count')
         return FORBIDDEN, {}
@@ -162,11 +181,12 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
         if period not in PERIOD_VALUES:
             gaps.append(f'unsupported_limit_period_{period}')
             return FORBIDDEN, {}
-        if period != mall_sync.ALL_TIME and state[MALL][mall_sync.STAMPS[period]] <= now:
+        stamps, bag = (mall_sync.BIND_STAMPS, counts) if coupon else (mall_sync.STAMPS, state[MALL])
+        if period != mall_sync.ALL_TIME and bag.get(stamps[period], 0) <= now:
             gaps.append('incomplete_limit_tables')
             return FORBIDDEN, {}
         if bought + count > cap:
-            return BUY_LIMIT, {}
+            return (BIND_LIMIT if coupon else BUY_LIMIT), {}
 
     currency_no = row.get('currency_no')
     if type(currency_no) is not int or currency_no not in CURRENCIES:
@@ -199,7 +219,7 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
         if (saddle_deadline(tw, item, now) is None or count != 1 or owned == -1 or owned > now):
             gaps.append('invalid_or_owned_saddle')
             return FORBIDDEN, {}
-    if table == 'mall_items_view' or (item.get('type') == 2 and item.get('subtype') in ITEM_SUBTYPES):
+    if table == 'mall_items_view' or is_outfit_item(item):
         # TW mall_items_view.stuff_no can be bound. The calendar and entitlement
         # use one Taipei timestamp. Never charge on a failed wardrobe preview.
         for key, opening in (('onsell_time', True), ('offsell_time', False)):
@@ -232,6 +252,9 @@ def _buy(state, tw, type_no, item_no, count, now, bound, gaps):
         return FORBIDDEN, {}
 
     _charge(base, currency_no, total)
-    counts[item_no] = bought + count
-    mall_sync.update_owner_fields(state[MALL])
+    if coupon:
+        counts[item_no] = {'ID': item_no, 'count': bought + count}
+    else:
+        counts[item_no] = bought + count
+        mall_sync.update_owner_fields(state[MALL])
     return OK, {'type_no': type_no, 'No': item_no, 'count': count}

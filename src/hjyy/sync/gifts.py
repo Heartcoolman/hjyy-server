@@ -1,6 +1,6 @@
 """TW avatar private roots used by the gift and balance screens. See docs/tw_gifts.md."""
 from .avatar import KEEP, PRIVATE
-from .mall import MALL, MALL_EXTRA_FIELDS
+from .mall import BIND, BIND_BAG, MALL, MALL_EXTRA_FIELDS
 from .schema import Rule
 from .welfare import BANK, BANK_EXTRA_FIELDS
 
@@ -11,6 +11,7 @@ NUMBER = Rule(int, OWN)
 COUNTERS = Rule(dict, OWN, keys=(int,), item=NUMBER)
 
 ROOTS = {
+    BIND: BIND_BAG,
     MALL: Rule(dict, OWN, children={'ts_gift_fetch': COUNTERS, **MALL_EXTRA_FIELDS}),
     ONLINE: Rule(dict, OWN, children={
         'ts_day_refresh': NUMBER, 'ts_last_cal': NUMBER,

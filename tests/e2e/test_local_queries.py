@@ -56,10 +56,12 @@ class LocalQueries(WorldCase):
             self.assertEqual(mentor['mentor_do_event'][0]['data'], {})
             npc = await self.request(c, 'npc_find_all_collections')
             self.assertEqual(npc['rpc_npc_collect_do_event'][0]['data'], dict(local={}, database={}))
-            for event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data', b'cloakroom_create'):
+            for event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data'):
                 room = await self.request(c, 'rpc_cloakroom_event', dict(event=event, data={}))
-                self.assertEqual(room['rpc_notice_pop'], [168038, []])
-                self.assertNotIn('rpc_cloakroom_event_back', room)
+                self.assertEqual(room['rpc_cloakroom_event_back'], [dict(event=event, e_c=157271, data={})])
+            room = await self.request(c, 'rpc_cloakroom_event', dict(event=b'cloakroom_create', data={}))
+            self.assertEqual(room['rpc_notice_pop'], [168038, []])
+            self.assertNotIn('rpc_cloakroom_event_back', room)
             info = await self.request(c, 'weather_get_all_spaces_data', callback_id=-1)
             # weather_service:109,130,200,275. Only selector 0 requests event 1.
             packet, = info['weather_do_event']

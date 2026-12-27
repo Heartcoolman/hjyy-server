@@ -13,9 +13,11 @@ class RoutingChecks:
         name = 'rpc_cloakroom_event_back'
         coop.IDX_MAP[calculate_rpc_index(name)] = name
         before = role.actor.properties.revision
-        for event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data', b'cloakroom_create'):
+        for event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data'):
             self.assertEqual(await self.rpc(peer, 'rpc_cloakroom_event', dict(event=event, data={}),
-                                            back='rpc_notice_pop'), [168038, []])
+                                            back=name), [dict(event=event, e_c=157271, data={})])
+        self.assertEqual(await self.rpc(peer, 'rpc_cloakroom_event', dict(event=b'cloakroom_create', data={}),
+                                        back='rpc_notice_pop'), [168038, []])
         for board in self.tw.get('rank_data', 210)['real_sub_tag']:
             name_bytes = board.encode()
             data, = await self.rpc(peer, 'rank_get_ranklist', name_bytes, 1, back='rank_rpc_get_ranklist')

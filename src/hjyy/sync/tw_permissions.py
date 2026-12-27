@@ -55,6 +55,7 @@ _GROUPS = {
     'school_play': ('avatar/school_play.SchoolPlayProp',),
     'online_gift_data': ('avatar/online_gift.OnlineGiftProp',),
     'mall_data': ('avatar/mall.MallProp',),
+    'bind_diamond': ('avatar/common_shop_item.CommonShop', 'avatar/bind_diamond_shop.ShopBag'),
     'silver_bank_data': ('avatar/silver_bank.SilverBankProp',),
     'hongbao': ('avatar/hongbao.HongBaoProp',),
     'guild': ('other_avatar/guild.GuildProperty', 'avatar/guild.GuildProperty'),

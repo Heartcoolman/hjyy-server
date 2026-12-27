@@ -159,7 +159,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(TW.get('refresh_config', 1)['default_refresh_time'], (5, 0, 0))
         self.assertEqual(len(TW.rows['mall_stuff_types']), 23)
         self.assertEqual(len(TW.rows['mall_tab_show_table']), 4)
-        self.assertNotIn('bind_diamond_item', TW.rows)
+        self.assertEqual(len(TW.rows['bind_diamond_item']), 150)
         catalog = NormalItems.load(TW)
         for type_no, table in TABLES.items():
             rows = TW.rows[table]
@@ -699,12 +699,12 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
     async def test_shop_buy_refuses_without_grant_and_validates_args(self):
         game = self.start(diamond=1000)
         before = deepcopy(game.state())
-        result = await game.call('rpc_shop_buy', 15, 1, 1)
-        self.assertEqual(result, [('rpc_shop_buy', [mall.FORBIDDEN, 15, []])])
-        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'bind_diamond_item_not_locked'))
+        result = await game.call('rpc_shop_buy', 15, 150, 1)
+        self.assertEqual(result, [('rpc_shop_buy', [mall.LACK_MONEY, 15, []])])
+        self.assertFalse(game.gaps)
         result = await game.call('rpc_shop_buy', 10, 7, 1)
         self.assertEqual(result, [('rpc_shop_buy', [mall.FORBIDDEN, 10, []])])
-        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'bind_diamond_item_not_locked'))
+        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'unsupported_shop'))
         # This wire codec serializes bool as Int(1); direct buy type checks
         # are covered separately, while these values survive the round trip.
         for bad in (0, -1, 1000):

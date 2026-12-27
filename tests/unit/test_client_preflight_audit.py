@@ -60,7 +60,9 @@ class Contracts(unittest.TestCase):
         self.assertGreater(counts['sync_event'], 0)
         self.assertFalse([x for x in issues if x[0] in ('snapshot_review', 'duration', 'arity', 'scalar',
                                                         'event', 'sync_envelope', 'tuple_review')])
-        self.assertFalse([s for s in sites if s[2] == repr('rpc_cloakroom_event_back')])
+        room, = [s for s in sites if s[2] == repr('rpc_cloakroom_event_back')]
+        self.assertTrue(room[0].startswith('imp_outfits.py:'))
+        self.assertEqual(self.catalog.by_name['rpc_cloakroom_event_back'].s2c_decls[0].arg_types, ('Dict',))
         for method, types in (('stock_trade_do_event', ('Int', 'Int', 'Dict')),
                               ('rpc_stuff_operation_back', ('Int', 'Int', 'Dict')),
                               ('rpc_show_client_tip', ('Dict',))):

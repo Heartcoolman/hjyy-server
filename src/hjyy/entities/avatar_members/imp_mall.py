@@ -7,8 +7,9 @@ Client contract (TW archive 63.1.1.79)
 - S2C rpc_mall(event: Str, err: Int, d: Dict) -> MallService.on_server_event
   -> rpc_buy(err, d), which assigns d['errcode'] = err, so every reply here
   carries a dict, even on errors.
-- S2C rpc_shop_buy(err: Int, shop_no: Int, ldata: List). The bind_diamond_item
-  table is not in the export, so the handler refuses without granting.
+- imp_shops:17 -> CommonShopService.on_buy_stuff_return:148. The shared
+  rpc_shop_buy(err: Int, shop_no: Int, ldata: List) uses the same successful
+  [[item_id, count]] list as shop 16. Failures carry no purchased items.
 
 mall_fetch_gift and mall_try_refresh already live in imp_gifts.py and are
 never redeclared here.
@@ -61,7 +62,7 @@ async def handle_buy(session, name, args):
 
 
 async def handle_shop_buy(session, name, args):
-    """rpc_shop_buy: refuse type 10 / SHOP_TYPE_BIND_DIAMOND rows safely."""
+    """Keep coupon and dungeon rows separate even when their IDs coincide."""
     from . import imp_p10_fuben_shop
     if args and type(args[0]) is int and args[0] == imp_p10_fuben_shop.shop.SHOP:
         return await imp_p10_fuben_shop.buy(session, name, args)
@@ -69,26 +70,19 @@ async def handle_shop_buy(session, name, args):
         if player is None:
             return
         shop_no = args[0] if args and type(args[0]) is int and 0 <= args[0] < 2**31 else 0
-        valid = (len(args) == 3 and all(type(value) is int for value in args)
-                 and 0 <= args[0] < 2**31 and 0 < args[1] < 2**31 and 1 <= args[2] <= 999)
+        tw, now = session.app.world.tw, int(time.time())
+        bound = supports_bound_items(player.actor.properties.schema)
         seen = []
 
-        def prepare(data):
-            pass
-
         def operate(data):
-            if not valid:
+            if len(args) != 3:
                 seen.append('invalid_argument')
-                return mall.INVALID
-            rows = getattr(session.app.world.tw, 'rows', {})
-            seen.append('bind_diamond_item_not_locked' if 'bind_diamond_item' not in rows
-                        else 'bind_diamond_shop_not_integrated')
-            return mall.FORBIDDEN
+                return mall.INVALID, {}
+            return mall.buy(data, tw, *args, now, bound=bound, gaps=seen, shop=True)
 
-        def replies(code, state):
-            return [('rpc_shop_buy', code, shop_no, [])]
-
-        await day_play.transact(session, player, name, prepare, operate, replies)
+        receipts, code, payload = await trade.settle_wallet_locked(player, name, args, operate)
+        items = [] if code else [[payload['No'], payload['count']]]
+        await trade.deliver(session, player, receipts, [('rpc_shop_buy', code, shop_no, items)])
         for reason in seen:
             day_play.gap(session, name, reason)
 
