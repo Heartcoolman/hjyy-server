@@ -871,6 +871,11 @@ class HitTests(unittest.IsolatedAsyncioTestCase):
                                                       for a in (p, ally, second)})
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self._start(p, 326, target=p.actor.entity.wire_id, tid=2))
+        # 3019 emits 32602 from server timers only. A caller may submit
+        # the animation's 32601, but not claim an extra tick in either form.
+        for key in (32602, b'326_1_32602'):
+            self.assertIsNone(_point(self.tw, p.combat.cast, key))
+        self.assertIsNotNone(_point(self.tw, p.combat.cast, 32601))
         async with p.lock, ally.lock, second.lock, outsider.lock:
             reason = await report(self.world, p, (3,
                 [326, '326_1_32601', 0, 0,

@@ -507,6 +507,9 @@ class AggroTests(_Base):
 
     async def test_periodic_heal_retains_caster_and_respects_immunity(self):
         tank = self.tank
+        team = object()
+        self.world.teams = SimpleNamespace(by_member={p.actor.entity.wire_id: team
+                                                      for p in (self.healer, tank)})
         tank.state['attr']['HP'] = 1
         point = self.tw.get('hit_points', '326_1_32601')
         async with tank.lock:

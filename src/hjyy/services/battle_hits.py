@@ -135,6 +135,37 @@ def _healing_hate(world, player, ally, skill, restored, now, source_guid):
             body.publish(mob)
 
 
+def _timed_only(tw):
+    """Exclude buff-owned hits from the client's ordinary skill report path."""
+    from . import dungeon_cues
+    from .tw_data import generation_index
+
+    def build():
+        # Only make a negative assertion when the animation is actually
+        # present. Include every model and variant of the same attack.
+        authored = {}
+        for key, clip in dungeon_cues.records().items():
+            numbers = authored.setdefault(int(key.partition('_')[0]), set())
+            for _, kind, data in clip['events']:
+                cue = data.partition(':')[0]
+                if kind == dungeon_cues.HIT and cue.isdecimal():
+                    numbers.add(int(cue))
+        result = set()
+        for buff in tw.rows.get('buffs', {}).values():
+            if not buff.get('hit_start_times'):
+                continue
+            for entry in buff.get('add_hit_ids', ()):
+                if not isinstance(entry, (tuple, list)) or not entry:
+                    continue
+                hit = entry[0]
+                owner = _hit_points(tw).get(hit, {}).get('skill_id')
+                if owner in authored and hit not in authored[owner]:
+                    result.add((owner, hit))
+        return frozenset(result)
+
+    return generation_index(tw, 'battle.timed_only', None, build)
+
+
 def _point(tw, cast, key):
     # The client uses either the full string SID or an integer cue. Resolve
     # once against the actual combo, never against a client-provided level.
@@ -160,6 +191,8 @@ def _point(tw, cast, key):
         if type(lookup) is not str or not lookup.startswith(prefix):
             continue
         point = tw.rows['hit_points'].get(lookup)
+        if point and (combo, point.get('hit_point')) in _timed_only(tw):
+            return
         branch = getattr(cast, 'zongpai_no', -1)
         if branch > 0 and lookup[len(prefix):].isdigit() and len(lookup) <= len(prefix) + 12:
             from . import p9_zongpai
