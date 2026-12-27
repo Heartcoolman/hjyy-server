@@ -22,9 +22,10 @@ Inference
 SERVER_DRAFT_POLICY
 - One offline server: the PvE board is every baibang row of that level, once per
   day per character. A client finish request settles it without proof of the
-  fight. assassination_service.py:172,334 reads pages and publishes a single
-  order. The shared page is a projection of the publisher's durable receipts.
-  There is no second write after network delivery.
+  fight. The PvP board only displays legacy receipts until tracking, combat
+  and settlement are available. assassination_service.py:406 dispatches
+  E_PUBLISH_TASK with errcode/data; assassination_publish.py:385 displays
+  the failure for ERR_STATE without implying a ban or a balance problem.
 
 Gaps
 - Publish limits, bounty settlement and refunds, reputation, the PvP instance,
@@ -176,7 +177,6 @@ def pickup(data, tw, task_lv, task_id, now, board):
         return ERR_HAS_TASK, {}
     if state['has_pick_num'] >= tw.rows['assassination_init'][1]['all_number']:
         return ERR_TASK_NUM_LIMIT, {}
-    target = ''
     if lv <= MAX_PVE_INDEX:
         numbers = [row['task_id'] for row in _pve_rows(tw, lv)
                    if _pve_id(state['pick_day'], row['task_id']) == task_id]
@@ -187,17 +187,15 @@ def pickup(data, tw, task_lv, task_id, now, board):
         row = board.get(task_id)
         if row is None or row['task_lv'] != lv:
             return ERR_NO_TASK, {}
-        number, target = 0, row['target']
+        # Legacy paid listings remain visible, but cannot start a dead-end hunt.
+        return ERR_STATE, {}
     if token and _held(data, token) < count:
         return ERR_SHENGSI_LIMIT, {}
     state['current_task'] = {'task_lv': lv, 'task_id': task_id, 'ID': task_id}
     state['pool'] = {task_id: {'No': number, 'task_lv': lv, 'state': STATE_DURING, 'ts': int(now)}}
     state['has_pick_num'] += 1
     state['has_pick_time'] = int(now)
-    payload = {'task_lv': lv, 'task_id': task_id}
-    if target:
-        payload['target_id'] = target
-    return OK, payload
+    return OK, {'task_lv': lv, 'task_id': task_id}
 
 
 def _current(state, task_lv, task_id):
@@ -251,8 +249,9 @@ def bounty_range(tw, task_lv, repeat):
     return row['least_award'], row['most_award'], row
 
 
-def publish(data, tw, order, now, task_id):
-    state = state_of(data, tw, now)
+def publish(data, tw, order, now, task_id=None):
+    """Validate without updating a legacy ledger or reserving any silver."""
+    state = data.get(ROOT, {})
     lv = _level(order.get('task_lv'))
     if lv is None or lv - PVP_OFFSET not in tw.rows['assassination_pvp']:
         return ERR_TASK_LEVEL, {}
@@ -264,28 +263,20 @@ def publish(data, tw, order, now, task_id):
         return ERR_TARGET_WRONG, {}
     current_week = day_play.week_of(day_play.game_day(tw, now))
     week = current_week[0] * 100 + current_week[1]
-    if state.get('publish_week') != week:
-        state['publish_week'], state['publish_week_count'] = week, 0
-    if 'publish_week_count' not in state:
+    repeat = state.get('publish_week_count') if state.get('publish_week') == week else 0
+    if repeat is None:
         # Recover the repeat-price tier only from this week's durable
         # publication receipts, never from requests or the public page.
-        orders = (row for row in state['published'].values() if row.get('task_lv') == PVP_OFFSET + 1)
-        state['publish_week_count'] = sum(
+        orders = (row for row in state.get('published', {}).values() if row.get('task_lv') == PVP_OFFSET + 1)
+        repeat = sum(
             day_play.week_of(day_play.game_day(tw, receipt['ts'])) == current_week
             for receipt in orders if receipt.get('ts'))
-    low, high, row = bounty_range(tw, lv, state['publish_week_count'])
+    low, high, row = bounty_range(tw, lv, repeat)
     if data['base']['level'] < row['level_req']:
         return ERR_LEVEL_LIMIT, {}
     if type(award) is not int or not low <= award <= high:
         return ERR_AWARD_LIMIT, {}
-    if not growth.pay(data, row['money_type'], award):
-        return ERR_SILVER_LIMIT, {}
-    record = {'task_lv': lv, 'target': target, 'price': award, 'ts': int(now),
-              'money_type': row['money_type']}
-    state['published'] = {**state['published'], task_id: record}
-    if lv == PVP_OFFSET + 1:
-        state['publish_week_count'] += 1
-    return OK, {'task_lv': lv, 'task_id': task_id, 'target_id': target, 'award': award}
+    return ERR_STATE, {}
 
 
 def target_state(data, tw, now):
