@@ -138,6 +138,11 @@ class Member:
     shown: dict = field(default_factory=dict)
     restoring: bool = False
     common: object = None
+    rates: dict = field(default_factory=dict)
+    suit_skills: tuple = ()
+    suit_party: tuple = ()
+    suit_cooldowns: dict = field(default_factory=dict)
+    suit_shields: dict = field(default_factory=dict)
 
     @property
     def maximum(self):
@@ -781,6 +786,7 @@ def _spawn(tw, room, member, *, revive=False):
 
 
 def _assemble(world, key, selected, now):
+    from . import battle_hits
     tw = world.tw
     scene = _scene(tw, key)
     tw.get('scene_info', scene)
@@ -812,6 +818,13 @@ def _assemble(world, key, selected, now):
             member = Member(raw, peer.session.entity.wire_id, peer, base, camp, origin, attrs,
                             rating, int(attr.get('XIUWEI', 0)), entry.tid or raw,
                             int(attrs['HP_MAX']), available=pool.copy(), worn=worn)
+            if not normalized:
+                # Freeze private gear and armory at entry for OLD/MOBA only.
+                gear = battle_hits._worn(peer.actor)
+                member.rates = battle_hits.combat_rates(
+                    peer.actor, gear, tw, pvp=True, config=battle_math.battle_config(world))
+                member.suit_skills = equipment.conditional_suits(gear, tw, body.school)
+                member.suit_party = tuple(p.session.char.id for p in entry.peers)
             for item in worn.values():
                 item['ID'] = new_id().hex()
             if key == CHIJI:
@@ -911,8 +924,6 @@ async def _sync_locked(world, room, member):
 
 async def _transfer_locked(world, room, member, *, reconnect=False):
     player = member.player
-    if room.key == MOBA:
-        member.common = _common_actor(world, player)
     xyz, yaw = _spawn(world.tw, room, member)
     if reconnect and member.last_position:
         xyz = member.last_position
@@ -922,6 +933,10 @@ async def _transfer_locked(world, room, member, *, reconnect=False):
                                              space_no=room.scene))
     await world.visits.story_transfer(player, room.scene, xyz, yaw, 'p11-enter',
                                       space_id=world.app.codec.wire(room.raw))
+    if room.key == MOBA:
+        # Visits._transfer replaces the body. The old map's position would
+        # keep CommonPlay out of this owner's visibility subscription.
+        member.common = _common_actor(world, player)
     member.epoch = player.view.epoch
     member.last_position = tuple(xyz)
 
@@ -1242,7 +1257,11 @@ class CastContext:
             skill = {}
         return growth, self.member.attrs.copy(), skill
 
-    def apply(self, additions, debit):
+    @staticmethod
+    def clock():
+        return time.time()
+
+    def apply(self, additions, debit, *, suit=None):
         # Dismount may have yielded. A new control effect, elimination or
         # reconnect must invalidate this cast, never clear a later effect.
         now = time.time()
@@ -1258,7 +1277,28 @@ class CastContext:
             self.member.effects = additions.copy()
             self.member.hp = min(self.member.maximum, self.member.hp)
             self.room.touch()
+        if suit and self.member.suit_skills:
+            # buffs 520131/520132 are the two condition 78 HP shields.
+            for no in (520131, 520132):
+                if no in self.member.effects and self.effects.get(no) != self.member.effects[no]:
+                    self.member.suit_shields[no] = (
+                        self.member.maximum * self.member.effects[no].row['hp_per_shield'])
+            _publish_suits(self.world, self.room, self.member, suit, now)
         return True
+
+
+def _publish_suits(world, room, member, change, now):
+    member.suit_cooldowns.update(change.cooldowns)
+    if change.restore:
+        member.hp = min(member.maximum, member.hp + change.restore)
+    for no, level, area in change.allies:
+        for ally in room.side(member.camp):
+            if (ally is member or ally.raw not in member.suit_party or not ally.hp or not _present(world, room, ally)
+                    or area is not None and math.dist(member.player.actor.body.position,
+                                                       ally.player.actor.body.position) > area):
+                continue
+            battle_effects.apply(ally.effects, world.tw, no, now, room.scene, level=level, battle=True)
+            room.touch()
 
 
 def cast_context(world, player, now):
@@ -1325,6 +1365,7 @@ def _dead(world, room, target, now, attacker=None):
     target.hp = 0
     target.channel = None
     target.effects.clear()
+    target.suit_shields.clear()
     if attacker:
         attacker.kills += 1
     if room.key in FIELDS:
@@ -1504,9 +1545,14 @@ def resolve_hit(world, player, targets, cast, point, now):
         if not monster and (dest.camp == source.camp) != heal:
             return 'p11_side'
         boss = monster and (room.key != MOBA or actor.body.point.template.get('base_type') == 'BOSS')
-        hit = battle_math.calculate(world.tw, 'player', _attributes(world, room, source, wall),
-                                    actor.body.attrs if monster else _attributes(world, room, dest, wall),
-                                    cast.row, growth, point, pvp=not monster, boss=boss,
+        attacker = battle_hits.with_rates(_attributes(world, room, source, wall),
+                                          source.rates, pvp=not monster)
+        if source.suit_skills and battle_effects.has(source.effects, 'must_cri_next_atk'):
+            attacker['MUST_CRI'] = 1
+        victim = actor.body.attrs if monster else battle_hits.with_rates(
+            _attributes(world, room, dest, wall), dest.rates, pvp=True)
+        hit = battle_math.calculate(world.tw, 'player', attacker, victim,
+                                    cast.row, growth, point, pvp=not monster, boss=boss, scene=room.scene,
                                     config=battle_math.battle_config(world))
         if dest is not None and (
                 hit.heal and (6 in dest.effects or battle_effects.has(dest.effects, 'fb_skill_heal'))
@@ -1518,8 +1564,15 @@ def resolve_hit(world, player, targets, cast, point, now):
         room.touch()
     packets = []
     attack = battle_hits._attack(player.actor, point, cast.yaw)
+    landed = []
     for actor, dest, hit in hits:
         amount = max(0, hit.amount)
+        if dest and not hit.heal and dest.suit_shields:
+            dest.effects = battle_effects.active(dest.effects, wall, room.scene, battle=True)
+            remaining, _ = battle_effects.absorb_damage(
+                dest.effects, dest.suit_shields, amount, world.tw, wall, room.scene)
+            amount = math.ceil(remaining)
+            hit = replace(hit, amount=amount)
         if amount and room.key in fair.MODES and dest is not None and not hit.heal:
             amount = fair.strike_bonus(source, dest, hit)
             hit = battle_math.Hit(amount, hit.critical, hit.blocked, hit.heal)
@@ -1528,8 +1581,13 @@ def resolve_hit(world, player, targets, cast, point, now):
                 continue
             _boss_damage(world, room, source, actor, amount, wall)
         elif hit.heal:
-            source.healed += min(dest.maximum - dest.hp, amount)
+            restored = min(dest.maximum - dest.hp, amount)
+            source.healed += restored
             dest.hp = min(dest.maximum, dest.hp + amount)
+            if restored and dest.suit_skills:
+                change = battle_hits.suit_event(world.tw, dest.suit_skills, dest.effects,
+                                                dest.suit_cooldowns, wall, room.scene, healed=True)
+                _publish_suits(world, room, dest, change, wall)
         elif amount:
             room.activity = True
             dest.hits[source.raw] = wall
@@ -1540,13 +1598,35 @@ def resolve_hit(world, player, targets, cast, point, now):
             dest.hp = max(0, dest.hp - amount)
             if not dest.hp:
                 _dead(world, room, dest, wall, source)
+            elif dest.suit_skills:
+                change = battle_hits.suit_event(
+                    world.tw, dest.suit_skills, dest.effects, dest.suit_cooldowns, wall,
+                    room.scene, hp=dest.hp, maximum=dest.maximum, before=dest.hp + dealt,
+                    blocked=hit.blocked)
+                _publish_suits(world, room, dest, change, wall)
+                if change.rebound and source.hp:
+                    reflected = min(source.hp, int(dealt * change.rebound))
+                    source.hp -= reflected
+                    source.taken += reflected
+                    dest.damage += reflected
+                    if not source.hp:
+                        _dead(world, room, source, wall, dest)
             if room.key in fair.MODES:
                 fair.recover_damage(room, source, dest, dealt, wall)
         if room.key in fair.MODES and dest is not None and dest.hp and amount:
             fair.proc(world.tw, room, source, dest, hit.heal, wall)
+        if amount and not hit.heal:
+            landed.append(dest)
         packets.append(battle_hits._behit(actor, hit, cast.row))
         if dest and dest.hp == 0:
             dest.death_hit = [attack, packets[-1]]
+    if landed and source.hp and source.suit_skills:
+        change = battle_hits.next_attack(world.tw, source.effects,
+                                         [(m.effects, ()) for m in landed if m and m.hp],
+                                         wall, room.scene)
+        _publish_suits(world, room, source, change, wall)
+        battle_hits.suit_event(world.tw, source.suit_skills, source.effects,
+                               source.suit_cooldowns, wall, room.scene, dealt=True)
     _decide(world, room, wall)
     battle_hits._packed(player.actor, attack, packets)
 
@@ -1944,6 +2024,12 @@ def _advance(world, room, now):
         if member.effects:
             active = battle_effects.active(member.effects, now, room.scene, battle=True)
             if len(active) != len(member.effects):
+                if member.suit_skills:
+                    from . import battle_hits
+                    if battle_hits.revealed(member.effects, active):
+                        change = battle_hits.suit_event(world.tw, member.suit_skills, active,
+                                                        member.suit_cooldowns, now, room.scene, revealed=True)
+                        _publish_suits(world, room, member, change, now)
                 member.effects = active
                 member.hp = min(member.maximum, member.hp)
                 room.touch()
@@ -2091,7 +2177,7 @@ def _common_actor(world, player):
     no = world.tw.get('common_plays', 25)['id']
     entity = world.app.entity('CommonPlay', new_id())
     fields = Properties(entity.guid, props.COMMON_PLAY, LIVE_VERSION, dict(No=no, wanfa_data=dict(No=no)))
-    return Actor(entity, fields, player.actor.body, template=no)
+    return Actor(entity, fields, player.actor.body, template=no, instance_wide=True)
 
 
 def _common_frame(member, event, data):
@@ -3149,6 +3235,11 @@ async def handle(session, name, args):
         try:
             require(len(args) == REQUESTS[name] + len(KEYWORDS.get(name, ())))
             require(_live(world, player) and not player.pending, fair.NOT_WORLD)
+            # dispatcher flattens keywords into args. Reject the separate poker
+            # protocol before resolving a room, even for a valid Zhulu eid.
+            if (name == 'common_play_do_event'
+                    and getattr(session, 'rpc_shape', {}).get('positional_count') == 3):
+                raise Reject(fair.INVALID)
             if name in fair.TEAM_EVENTS:
                 hub.invites = {k: v for k, v in hub.invites.items() if v[1] > now}
                 data = await fair.team_request(world, player, name, args, now, hub)

@@ -697,12 +697,17 @@ async def _resolve_hit(world, player, targets, cast, point, now):
         return 'invalid_hunt_target'
     actor = targets[0]
     source = player.actor
-    attacker = hits.buffs.adjust(hits.player_attrs(source), player.combat.effects)
-    if is_target(world, player, actor):
+    config = hits.battle_config(world)
+    white = is_target(world, player, actor)
+    attack_effects = hits.buffs.active(player.combat.effects, now, source.body.spaceno, battle=True)
+    attacker = hits.buffs.adjust(hits._combat_attrs(source, world.tw, pvp=not white, config=config),
+                                 attack_effects, player_tw=world.tw)
+    if white:
         stamp = world._white_targets[source.guid][0][0]
         hp = actor.properties.snapshot_root('attr', View.OBSERVER)['HP']
         victim = dict(world.tw.get('monster_attrs', 1), level=1, HP=hp)
-        hit = hits.calculate(world.tw, 'player', attacker, victim, cast.row, cast.growth, point)
+        hit = hits.calculate(world.tw, 'player', attacker, victim, cast.row, cast.growth, point,
+                             config=config)
         hp = max(0, hp - hit.amount)
         receipt = None
         if not hp:
@@ -720,15 +725,18 @@ async def _resolve_hit(world, player, targets, cast, point, now):
     if not peer or not peer.lock.locked() or not can_damage(world, player, peer):
         return 'invalid_hunt_target'
     state = peer.combat
-    if hits._invincible(state.effects):
+    effects = hits.buffs.active(state.effects, now, actor.body.spaceno, battle=True)
+    if hits._invincible(effects):
         return
     order = active_order(world, player) or active_order(world, peer)
-    hit = hits.calculate(world.tw, 'player', attacker, hits.buffs.adjust(hits.player_attrs(actor), state.effects),
-                         cast.row, cast.growth, point, pvp=True)
-    damage = min(hit.amount, hits.player_attrs(actor)['HP'])
+    defender = hits._combat_attrs(actor, world.tw, pvp=True, config=config)
+    hit = hits.calculate(world.tw, 'player', attacker,
+                         hits.buffs.adjust(defender, effects, player_tw=world.tw),
+                         cast.row, cast.growth, point, pvp=True, config=config)
+    damage = min(hit.amount, defender['HP'])
     if damage <= 0:
         return
-    fatal = damage == hits.player_attrs(actor)['HP']
+    fatal = damage == defender['HP']
     issuer = order.issuer
     if fatal and issuer.lock.locked():
         return 'hunt_settlement_busy'
@@ -769,7 +777,9 @@ async def _resolve_hit(world, player, targets, cast, point, now):
 
         if fatal:
             others = jobs.Companions(world, operation, [(player, pay), (issuer, settle)])
-        effects = hits.buffs.active(state.effects, now, actor.body.spaceno, battle=not fatal, death=fatal)
+        if fatal:
+            effects = hits.buffs.active(effects, now, actor.body.spaceno, battle=False, death=True)
+        suit = hits.hurt_suits(world.tw, peer, effects, defender, defender['HP'] - damage, hit, now)
         if fatal:
             from . import combat, qinggong
             await qinggong.cancel_flight_locked(world, peer)
@@ -779,6 +789,7 @@ async def _resolve_hit(world, player, targets, cast, point, now):
         receipt = await state.commit(world, peer, effects=effects, battle=not fatal, target=b'' if fatal else None,
                                      manual=False if fatal else None, edit=hurt, operation=operation,
                                      extra_commit=others.save if fatal else None)
+        hits.publish_suits(world, peer, suit, now)
         if fatal:
             others.publish()
             del world.bounties[order.tid]

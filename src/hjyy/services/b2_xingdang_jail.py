@@ -372,10 +372,46 @@ def work_request(state, tw, now, action, args):
     return dict(work_mode_no=mode)
 
 
+def _reset_cultivation(state, tw, now):
+    """IdentityService.reset_peiyuan_level:337–348, text_msg[152643,152644].
+
+    Refund completed levels and the unspent fraction of the next level once
+    per game week. ACC is the stat, never the paid experience.
+    """
+    field = state['identity']
+    last = field.get('last_clear_cultivate_time', 0)
+    # identity_new_peiyuan:141–146 checks ERR_CLEAR_IN_CD (19), not a text ID.
+    require(not last or day_play.week_of(day_play.game_day(tw, last))
+            < day_play.week_of(day_play.game_day(tw, now)), 19)
+    levels = field.get('attr_cultivate_level', {})
+    points = field.get('attr_cultivate_exp', {})
+    total = 0
+    for key in levels.keys() | points.keys():
+        require(key.lower() in ATTR and key == key.upper(), 11)
+        rows = tw.rows['identity_attr_' + key.lower() + '_sf']
+        level, partial = levels.get(key, 0), points.get(key, 0)
+        require(0 <= level <= len(rows) and (partial == 0 or
+                level < len(rows) and 0 < partial < rows[level + 1]['exp']), 11)
+        total += sum(int(rows[i]['exp']) for i in range(1, level + 1)) + partial
+    if not total:
+        return {}
+    cost = tw.get('identity_attr_base', 1)
+    ticks, remainder = divmod(total, cost['exp'])
+    require(not remainder, 11)
+    yueli = state['base'].get('yueli', 0) + ticks * cost['yueli_fee']
+    require(yueli < 1 << 63, 11)
+    trade.credit(state, trade.TYPE_GOLD, ticks * cost['fee'])
+    state['base']['yueli'] = yueli
+    field.update(attr_cultivate_level={}, attr_cultivate_exp={}, last_clear_cultivate_time=now)
+    return {}
+
+
 def identity(state, tw, now, action, args):
     """identity_service:64-78,150-171,305-315. Never clear a P5 new identity."""
     field = state['identity']
     no = field.get('identity', 0)
+    if action == 'identity_reset_cultivate_level':
+        return _reset_cultivation(state, tw, now)
     if action == 'identity_confirm_identity':
         value, = args
         require(not field.get('new_identity') and not no, 6)
@@ -442,6 +478,23 @@ def legacy_stats(state, tw):
     values = state['identity'].get('attr_cultivate_level', {})
     return {k + '_SF': tw.get('identity_attr_' + k.lower() + '_sf', n)['ACC']
             for k, n in values.items() if k.lower() in ATTR and n}
+
+
+def cultivation_inputs(state, tw):
+    """identity_property_new:32–49, identity_consts:56–65, formula_player
+    1101/2073. One school attack leaf feeds both its minimum and maximum.
+    """
+    values = legacy_stats(state, tw)
+    attack = values.pop('ATK_SF', 0)
+    if attack:
+        base = state['base']
+        physical = tw.get('school_atk_type', 1)['school_list']
+        magical = tw.get('school_atk_type', 2)['school_list']
+        school = base['school']
+        outer = school in physical or school not in magical and base.get('old_school') in physical
+        yield 'SF_P_ATK' if outer else 'SF_M_ATK', attack
+    for key, value in values.items():
+        yield 'SF_' + key.removesuffix('_SF'), value
 
 
 def profession_nodes(tw, job, level):

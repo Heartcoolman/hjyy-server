@@ -280,9 +280,12 @@ def _equipped_cards(state, tw):
 
 def _panel_sources(state, tw):
     """Collect each table once, without item previews or ordinary BOOK_/AP_."""
-    from . import b1_skills_wuxue, p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
+    from . import b1_skills_wuxue, guild_skills, p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
     training = {key: state[key] for key in ('base', MEMORY, secret_book.BOOK_ROOT) if key in state}
     return {
+        # No additive GANG_* leaves exist in this graph. Use the same
+        # draft-only steady slots as other fixed sources, never a percentage.
+        'guild_fixed': guild_skills.fixed_bonuses(state, tw),
         'ziwei': p8_ziwei.ziwei_attr_bonus(state, tw),
         'renwuzhi': p8_renwuzhi.renwuzhi_attr_bonus(state, tw),
         'renwuzhi_wear': _equipped_cards(state, tw),
@@ -424,6 +427,27 @@ def _zongpai_inputs(state, tw):
         yield 'SKILL_ZONGPAI_SCORE', total
 
 
+def _mask_inputs(state, tw):
+    """TW CharacterService:181–191,337–351 shows the gain on acquisition.
+    character_face_float:126–155 separates equip_id from the collect panel.
+    attr_formula_consts:34. Face 145 has text only, not an MP_MAX column.
+    """
+    result = Counter()
+    for no, item in state.get('character', {}).get('faces', {}).items():
+        if not positive(no) or item.get('ID') != no:
+            continue
+        for name, value in tw.rows['character_face'].get(no, {}).items():
+            if type(value) in (int, float) and 'MASK_' + name in _player_leaves():
+                result['MASK_' + name] += value
+    return result
+
+
+def ride_talent_multiplier(character, tw):
+    """formula_player 2201–2202,2882–2885. Apply once to mounted speed."""
+    from .p8_mingge import talent_attr_bonus
+    return 1.0 + talent_attr_bonus(character, tw).get('SPD_RIDE_FAST_RATE', 0) / 100.0
+
+
 def _character_inputs(state, tw):
     """common/misc.character_core_attr_cal:2798–2819, character_tip:187–220."""
     from .p8_mingge import core_attr_cal
@@ -460,6 +484,10 @@ def formula_inputs(state, tw, *, now=None, config=None):
     if 'guild' in state:
         from .guild_skills import gang_leaves
         inputs.update(gang_leaves(state, tw))
+    if state.get('identity', {}).get('attr_cultivate_level'):
+        from .b2_xingdang_jail import cultivation_inputs
+        inputs.update(cultivation_inputs(state, tw))
+    inputs.update(_mask_inputs(state, tw))
     inputs.update(_skill_inputs(tw, base, state['skills']))
     inputs.update(_zongpai_inputs(state, tw))
     inputs.update(_character_inputs(state, tw))

@@ -57,6 +57,24 @@ def player_cap(tw, player_level):
     return tw.rows['guild_player_level'].get(player_level, {}).get('level_max', 0)
 
 
+def hall_unlocked(tw, skill_id, buildings):
+    """GuildSkillLearningPopup:162–165 and guild_consts:538–539.
+
+    buildings is GuildObj.guild_home_world_get_building_info(), never a
+    client value. CREATE and RECYCLE count, construction does not.
+    """
+    row = tw.get('guild_skill_data', skill_id)
+    if not buildings or not row.get('isnew_skill'):
+        return False
+    for _, no, level in row['unlock_build_id_level']:
+        building = tw.get('guild_estate_unlock', no)
+        if (not building.get('unlock_skill') or building['build_level'] < level
+                or not any(info.get('state') in (2, 3)
+                           for info in buildings.get(no, {}).get('buildings', {}).values())):
+            return False
+    return True
+
+
 def level_limit(tw, skill_id, player_level, building_unlocked=False):
     """(unlocked, limit) as _refresh_skill_data computes them."""
     row = tw.get('guild_skill_data', skill_id)
@@ -134,6 +152,20 @@ def gang_leaves(data, tw):
             if not row.get('isnew_skill')}
 
 
+def fixed_bonuses(data, tw):
+    """GuildProperty.get_guild_new_skill_up_info:6647–6658, guild_skill_data
+    14/15 increase *both* attacks. 16–20 each increase one element.
+    """
+    levels = data.get(sync.ROOT, {}).get('guild_skill_level', {})
+    learned = {no: level for no, level in levels.items()
+               if tw.rows['guild_skill_data'].get(no, {}).get('isnew_skill')}
+    values = attr_add(tw, learned)
+    for suffix in ('MIN', 'MAX'):
+        if bonus := values.pop(f'ATK_{suffix}_P_M', 0):
+            values[f'P_ATK_{suffix}'] = values[f'M_ATK_{suffix}'] = bonus
+    return values
+
+
 def root_of(player):
     document = player.actor.properties
     if not document.has_root(sync.ROOT):
@@ -141,10 +173,10 @@ def root_of(player):
     return document.snapshot_root(sync.ROOT, View.STORE)
 
 
-def upgrade_code(tw, root, base, skill_id):
+def upgrade_code(tw, root, base, skill_id, *, buildings=None):
     """(code, cost) for one more level of skill_id."""
     level = root['guild_skill_level'].get(skill_id, 0)
-    unlocked, limit = level_limit(tw, skill_id, base['level'])
+    unlocked, limit = level_limit(tw, skill_id, base['level'], hall_unlocked(tw, skill_id, buildings))
     if not unlocked:
         return SKILL_LOCKED, None
     cost = next_cost(tw, skill_id, level + 1) if level < limit else None

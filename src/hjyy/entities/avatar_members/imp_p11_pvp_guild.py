@@ -8,6 +8,7 @@ ROUTES = {
     svc.VAULT_RECEIVE: Method(svc.handle, (0,), 'catalog'),
     **{name: Method(svc.handle, (n,), 'catalog')
        for name, n in (svc.WAR_METHODS | svc.HUNT_METHODS).items()},
-    **{name: Method(pvp.handle, (n,), 'catalog', pvp.KEYWORDS.get(name, ()))
+    **{name: Method(pvp.handle, (n,), 'catalog', pvp.KEYWORDS.get(name, ()),
+                    alternatives=((3, ()),) if name == 'common_play_do_event' else ())
        for name, n in pvp.REQUESTS.items()},
 }

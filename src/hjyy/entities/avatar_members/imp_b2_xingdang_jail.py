@@ -25,7 +25,7 @@ _JAIL = dict(jail_buy_out=0, jail_cheat_guard=1, jail_special_release=2,
              jail_release_from_prison=3, jail_release_from_offlinework=3, jail_release_prison=3)
 _RESCUE = dict(jieyu_get_prison_data=1, jieyu_start_jieyu=2, jieyu_apply_help=3,
                jieyu_leave=6, jieyu_get_temp_state=5, jieyu_start_collect=5)
-_IDENTITY = dict(identity_confirm_identity=2, identity_clear_identity=7,
+_IDENTITY = dict(identity_confirm_identity=2, identity_clear_identity=7, identity_reset_cultivate_level=9,
                  identity_upgrade=1, identity_upgrade_multi_level=1, identity_upgrade_attr_to_max=1)
 _MARKET = dict(paoshang_baochao_exchange=4, paoshang_guild_money_exchange=5,
                paoshang_check_today=12, paoshang_drop_baochao=12,

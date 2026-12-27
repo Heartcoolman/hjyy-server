@@ -106,6 +106,9 @@ async def identity_upgrade_craft_skill(session, name, args):
 
 
 async def identity_reset_cultivate_level(session, name, args):
+    from . import imp_b2_xingdang_jail
+    if imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if growth.parse(session, name, args) is None:
         return
     await _old(session, name, growth.E_CLEAR_CULTIVATE,

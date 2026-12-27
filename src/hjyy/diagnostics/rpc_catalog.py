@@ -112,6 +112,15 @@ class RpcMethod:
                and back.get('directions') == directions
                and _number(back.get('c2s_call_count')) == count
                and _number(back.get('s2c_decl_count')) == len(declarations), 'reverse index')
+        # TW 63.1.1.79. Only the first ten of 67 callers were sampled.
+        # PersonaPokerExtractChip._on_click_confirm:85 passes eid, E_EXTRACT,
+        # {extract_num: ...} positionally. This call is already in the total.
+        if name == 'common_play_do_event' and len(samples) < count and 'call_server' in patterns:
+            poker = CallSite(
+                'hexm/client/gui/controller/persona_play_poker/persona_poker_extract_chip.py',
+                'PersonaPokerExtractChip._on_click_confirm', 85, 'call_server', 3, 0)
+            if poker not in samples:
+                samples += (poker,)
         return cls(name, index, tuple(directions), declarations, count, patterns, samples)
 
 

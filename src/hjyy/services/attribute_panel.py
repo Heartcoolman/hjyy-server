@@ -135,7 +135,8 @@ class AttributePanel:
         if delivery.audience.view is not View.OWNER:
             return
         if not any(c.path[0] == 'attr' and (len(c.path) == 1 or c.path[1] in _FIELDS)
-                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title', 'character', 'zongpai')
+                   or c.path[0] in (WORN, 'secret_book', 'jingmai_data', 'title', 'character', 'zongpai',
+                                    'identity', 'guild')
                    or c.path[0] in (CARDS_ROOT, ZIWEI_ROOT, MEMORY, 'bqk_data',
                                     p10_shenbing.WORN, p10_shenbing.DIAMONDS)
                    or c.path == ('base', 'level')
