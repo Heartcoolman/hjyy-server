@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from hjyy.services import dungeon_flow as flow
 from hjyy.services.dungeon import SUPPORTED_SPACENOS
 from hjyy.services.tw_data import TwData
@@ -33,7 +34,7 @@ def child_rooms(rows, events):
 
 
 def inventory(rows, scene, data, rooms):
-    events, quests, traps, monsters, _, nav, _, points, saves = data.values()
+    events, quests, traps, monsters, npcs, nav, _, points, saves = (data[k] for k in TABLES)
     incoming = set()
     issues = []
 
@@ -49,6 +50,8 @@ def inventory(rows, scene, data, rooms):
 
     for i, row in events.items():
         ref = f'event[{i}]'
+        if len(row.get('next_event_delay', ())) > len(row.get('next_event', ())):
+            issues.append(ref + '.next_event_delay')
         check(ref, 'event', row.get('next_event', ()))
         check(ref, 'quest', [row.get('is_quest_updated')])
         for field, target in (
@@ -92,6 +95,21 @@ def inventory(rows, scene, data, rooms):
     for i, row in monsters.items():
         check(f'monster[{i}]', 'event', [row.get('jinzhan_chufa_event'),
                                          *row.get('events_triggered_by_hp', ())])
+        if row.get('events_triggered_by_hp') and len(row.get('trigger_hp_percent', ())) != len(
+                row['events_triggered_by_hp']):
+            issues.append(f'monster[{i}].trigger_hp_percent')
+        if row.get('popo_talk_content') and not (
+                len(row['popo_talk_content']) == len(row.get('popo_talk_trigger', ()))
+                == len(row.get('popo_talk_duration', ()))):
+            issues.append(f'monster[{i}].popo_talk')
+        if row.get('monster_no') not in rows['monsters']:
+            issues.append(f'monster[{i}].monster_no')
+    for i, row in npcs.items():
+        if row.get('npc_no') not in rows['npcs']:
+            issues.append(f'npc[{i}].npc_no')
+    for i, row in nav.items():
+        if row.get('No') == 2 and len(row.get('qinggong_coordinate', ())) != 3:
+            issues.append(f'navipoint[{i}].qinggong_coordinate')
     for i, row in points.items():
         check(f'interactPointStuff[{i}]', 'event',
               (v for mode, v in zip(row.get('ai_mode', ()), row.get('ai_para', ())) if mode == 6))
@@ -100,13 +118,29 @@ def inventory(rows, scene, data, rooms):
     return sorted(set(events) - incoming - {i for i, r in events.items() if r['No'] == flow.START}), issues
 
 
+def _usable_point_events(rows, row, present, npcs):
+    key = f"{row.get('No')}_{row.get('state')}"
+    config = rows['com_change'].get(key)
+    if not config or not config.get('change_way_1') or key not in rows['components']:
+        return
+    controllers = set(row.get('npc_id') or present) & present
+    if not any(npcs[i]['npc_no'] in row.get('npc_no', ()) for i in controllers):
+        return
+    for mode, event, action in zip(row.get('ai_mode', ()), row.get('ai_event', ()), row.get('ai_para', ())):
+        if mode == 6 and rows['npc_talk_event'].get(event, {}).get('name') == 'interact_event':
+            yield action
+
+
 def simulate(rows, scene, data, chosen=None):
     """Saturate causal edges. A blocked gate may become feasible in a later pass."""
-    events, quests, traps, monsters, _, _, _, points, _ = data.values()
+    events, quests, traps, monsters, npcs, _, _, points, _ = (data[k] for k in TABLES)
     pending = {i for i, r in events.items() if r['No'] == flow.START}
     available = {i for i, r in monsters.items() if r.get('is_loaded')}
     armed = {i for i, r in traps.items() if r.get('is_loaded')}
     active = {i for i, r in points.items() if r.get('is_loaded')}
+    present = {i for i, r in npcs.items() if r.get('is_loaded')}
+    created = {i for row in events.values() for i in row.get('trap_no_created', ())}
+    portals, deleted = set(), set()
     done, pressed, stages, killed, bonuses = set(), set(), set(), set(), set()
     children, child_kills = set(), set()
     cleared = False
@@ -115,7 +149,8 @@ def simulate(rows, scene, data, chosen=None):
         before = len(done), len(pending), len(pressed), len(killed)
         for sid in sorted(available - killed):
             row = monsters.get(sid)
-            if not row or row['monster_no'] not in rows['monsters']:
+            spec = rows['monsters'].get(row.get('monster_no')) if row else None
+            if not spec or spec.get('is_able_choosed') == 0:
                 continue
             if row.get('jinzhan_chufa_event'):
                 pending.add(row['jinzhan_chufa_event'])
@@ -123,9 +158,8 @@ def simulate(rows, scene, data, chosen=None):
             killed.add(sid)
         for sid in active:
             row = points.get(sid, {})
-            for mode, event in zip(row.get('ai_mode', ()), row.get('ai_para', ())):
-                if mode == 6:
-                    pending.add(event)
+            pending.update(_usable_point_events(rows, row, present, npcs))
+        portals.update(sid for sid in armed if traps.get(sid, {}).get('type') == 6)
         for sid in armed - pressed:
             trap = traps.get(sid, {})
             if not trap or trap.get('type') not in (None, 0, 1):
@@ -150,39 +184,55 @@ def simulate(rows, scene, data, chosen=None):
                         monsters[k]['monster_no'] in row.get('monster_gameplay_finish', ())
                         for k in required):
                     continue
-            if kind == flow.TRAP_CHECK and not set(row.get('check_trap_id', ())) <= pressed:
+            if kind == flow.TRAP_CHECK and (not row.get('check_trap_id')
+                                            or not set(row['check_trap_id']) <= pressed):
                 continue
             if kind == flow.TRIGGER_TRAP:
                 targets = set(row.get('trigger_trap_id', ()))
                 if not targets or not targets <= armed:
                     continue
                 pressed.update(targets)
-            if kind == flow.OPEN_GAMEPLAY and chosen:
+            if kind == flow.OPEN_GAMEPLAY:
+                if not chosen or not any(rows['npcs'].get(npcs[n]['npc_no'], {}).get('button_1_function') == 200
+                                         for n in present):
+                    continue
                 child, plot, wait, end = chosen
                 if child not in rows['scene_info'][scene].get('child_ins_no', ()):
                     continue
                 pending.update((plot, wait))
-                child_kills.update(k for k, x in rows[f'spaces.s{child}.monster'].items()
-                                   if x.get('is_loaded') and x['monster_no'] in rows['monsters'])
-                if all(k in rows[f'spaces.s{child}.npc'] for k in events[end].get('npc_put', ())):
+                child_kills.update(k for k, x in rows.get(f'spaces.s{child}.monster', {}).items()
+                                   if x.get('is_loaded') and x['monster_no'] in rows['monsters']
+                                   and rows['monsters'][x['monster_no']].get('is_able_choosed') != 0)
+                exits = events.get(end, {}).get('npc_put')
+                placements = rows.get(f'spaces.s{child}.npc', {})
+                if exits and all(k in placements and rows['npcs'].get(placements[k]['npc_no'], {}).get(
+                        'button_1_function') == 201 for k in exits):
                     children.add(end)
             if kind == flow.DETECT_GAMEPLAY and not children.intersection(done):
                 continue
             if kind == flow.BOSS_REWARD:
                 bonuses.add(row['corresponding_boss_id'])
             available.update(row.get('monster_id_released', ()))
-            armed.update(row.get('trap_no_created', ()))
-            armed.difference_update(row.get('e_210_delete_tap', ()))
+            available.difference_update(row.get('monster_id_removed', ()))
+            if not row.get('effective_scene'):
+                present.update(n for n in row.get('npc_put', ()) if n in npcs)
+                present.difference_update(row.get('npc_removed', ()))
+            deleted.update(row.get('e_210_delete_tap', ()))
+            armed.update(set(row.get('trap_no_created', ())) - deleted)
+            armed.difference_update(deleted)
             active.update(row.get('inter_put', ()))
             stage = row.get('is_quest_updated')
             if stage in quests:
                 stages.add(stage)
+                armed.update(t for t in quests[stage].get('trap_id', ()) if t not in created | deleted
+                             and traps.get(t, {}).get('type') in (None, 0, 1))
             pending.update(row.get('next_event', ()))
             done.add(i)
             cleared |= kind == flow.OVER
         if before == (len(done), len(pending), len(pressed), len(killed)):
             break
-    return dict(over=cleared, events=sorted(done), quests=sorted(stages),
+    return dict(over=cleared, room=chosen[0] if chosen else None, portals=sorted(portals),
+                events=sorted(done), quests=sorted(stages),
                 waiting=sorted(pending - done), unrewarded=sorted(
                     set(rows['fuben_rewards'][scene]['boss_no']) - bonuses))
 
@@ -198,12 +248,15 @@ def inspect(rows, scene):
     missing = sorted(events.keys() - reached)
     supported = flow._CONTROL | flow._EMIT_KINDS
     sources = {i for e in events.values() for i in e.get('trap_no_created', ())}
+    sources.update(i for q in stages for i in data['quest'][q].get('trap_id', ()))
     inactive = sorted(i for i, t in data['trap'].items() if not t.get('is_loaded') and i not in sources)
     return dict(scene=scene, counts={k: len(v) for k, v in data.items()},
                 kinds=dict(sorted(Counter(r['No'] for r in events.values()).items())),
                 isolated=isolated, unreachable=missing, inactive_traps=inactive,
                 unassigned_quests=sorted(data['quest'].keys() - stages), broken=sorted(broken),
                 unreachable_gates=[i for i in missing if events[i]['No'] in GATES],
+                unbound_hp=[i for i, r in data['monster'].items() if r.get('trigger_hp_percent')
+                            and not r.get('events_triggered_by_hp')],
                 unsupported=sorted({r['No'] for r in events.values()} - supported),
                 revives=sorted(v for e in events.values() for v in e.get('activate_revive_point', ())),
                 no_solo_entry=rows['scene_info'][scene].get('team_min_num', 1) > 1,
@@ -224,7 +277,8 @@ def main():
             print(x['scene'], 'events', x['counts']['event'], 'roots', x['isolated'],
                   'unreachable', x['unreachable'], 'gates', x['unreachable_gates'],
                   'traps', x['inactive_traps'], 'quests', x['unassigned_quests'],
-                  'links', x['broken'], 'rooms/routes', len(x['scenarios']))
+                  'links', x['broken'], 'unsupported', x['unsupported'], 'revives', x['revives'],
+                  'routes', [(r['room'], r['over'], r['waiting'], r['unrewarded']) for r in x['scenarios']])
     return int(any(x['unsupported'] or x['no_solo_entry'] or any(
         r['waiting'] or r['unrewarded'] or not r['over'] for r in x['scenarios']) for x in reports))
 

@@ -313,6 +313,53 @@ class P8EDungeonFlowTest(OfflineTest):
         await self.step()
         self.assertIn(50, inst.flow.triggered_traps)
 
+    async def test_early_or_replayed_press_does_not_advance_a_different_stage(self):
+        peer, player, inst = await self.enter(2040)
+        point = inst.flow.traps[50]
+        self.move(player, point['position'])
+        await self.step()
+        token, serial = await peer.wait_rpc('rpc_trigger_interactive_trap')
+        self.assertEqual(serial, '50')
+        await peer.call('rpc_instance_press_interactive_trap', token)
+        await peer.call('bot_leader_start')
+        await peer.wait_rpc('bot_leader_enter')
+        self.assertNotIn(50, inst.flow.triggered_traps)
+        self.assertFalse(peer.seen('rpc_leave_interactive_trap'))
+        await self.step(point['jiaohu_shijian'])
+        await peer.call('rpc_instance_press_interactive_trap', token)
+        await peer.wait_rpc('rpc_leave_interactive_trap')
+        await peer.call('rpc_instance_press_interactive_trap', token)
+        await self.step()
+        await self.step(5.1)
+        self.assertEqual(inst.flow.quest, 32)
+        self.assertEqual(inst.flow.fired_order.count(132), 1)
+        self.assertFalse(peer.seen('rpc_leave_interactive_trap'))
+
+    async def test_live_portal_is_per_entry_and_does_not_grant_an_event(self):
+        peer, player, inst = await self.enter(2040)
+        door = inst.flow.traps[51]
+        for count in (1, 2):
+            self.move(player, door['position'])
+            await self.step()
+            await peer.wait_for(lambda: len(peer.transforms) == count)
+            self.assertEqual(peer.transforms[-1][0], door['chuansong_zuobiao'])
+            self.assertEqual(player.actor.body.position, door['chuansong_zuobiao'])
+            await self.step()
+            self.assertEqual(len(peer.transforms), count)
+            self.assertIn(51, inst.flow._active_trap_serials())
+            self.assertEqual(inst.flow.quest, 1)
+
+    async def test_warp_cannot_cross_a_view_or_connection_boundary(self):
+        peer, player, inst = await self.enter(2050, level=65)
+        flow = inst.flow
+        event = next(k for k, r in flow.events.items() if r.get('tele_des'))
+        pid = player.session.entity.wire_id
+        old = [(player.session.session_id, player.view.epoch - 1), (None, player.view.epoch)]
+        for generation in old:
+            operations = [('warp', event, {pid: generation})]
+            self.assertEqual(list(flow._ops_for(inst, player, operations)), [])
+        self.assertFalse(peer.transforms)
+
     # ------------------------------------------------------- two players
     async def enter_team(self, spaceno, level=50):
         (leader, lp, _), members = await self.make_team(0, [1], level=level)

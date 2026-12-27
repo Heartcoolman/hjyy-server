@@ -369,7 +369,8 @@ def dungeon_point(tw, scene_no, serial, number, level, *, placement=None):
     return MonsterPoint(scene_no, serial, number, Stationary(xyz, yaw), tpl,
                         monster_attrs(tw, tpl), innate,
                         boss_ai.engage_attack(tw, number) or _attack(tw, proto, tpl),
-                        proto.get('death_remain_time', 8), None, watch=True)
+                        proto.get('death_remain_time', 8), None, watch=True,
+                        residence=serial if placement is None else None)
 
 
 def _summon_position(inst, mob, point, target, index):
@@ -1303,7 +1304,10 @@ class DungeonManager:
             return None
         for serial, actor in inst.by_serial.items():
             if actor.entity.wire_id == entity_id:
-                if (serial in inst.entered or actor.body.died is not None
+                member = player.view.members.get(actor.guid)
+                if (player.pending or actor.body.point.scene != player.actor.body.spaceno
+                        or member is None or member.actor is not actor
+                        or serial in inst.entered or actor.body.died is not None or actor.body.retired
                         or not actor.body.point.template.get('enter_action')):
                     return None
                 inst.entered.add(serial)

@@ -22,6 +22,7 @@ MONSTER = Rule(dict, PUBLIC, children={
     'task_data': Rule(dict, PUBLIC, children={'task_id': Rule(str, PUBLIC)}),
     'base': Rule(dict, PUBLIC, children={
         'level': Rule(int, PUBLIC), 'VPlayer': Rule(bytes, PUBLIC),
+        'residence': Rule(int, PUBLIC), 'from_reservation': Rule(bool, PUBLIC),
     }),
     'attr': Rule(dict, PUBLIC, children={'HP': Rule(int, PUBLIC), 'HP_MAX': Rule(float, PUBLIC)}),
     'combat': Rule(dict, PUBLIC, children={
@@ -81,6 +82,7 @@ class MonsterPoint:
     refresh: float | None
     task_id: str | None = None
     watch: bool = False
+    residence: int | None = None
 
     @classmethod
     def load(cls, tw, scene, serial, reservation=False):
@@ -131,6 +133,11 @@ class MonsterPoint:
         entity = app.entity('Monster', new_id())
         body = Monster(self, self.location.position, self.location.yaw, self.attrs.copy())
         data = dict(No=self.number, serial_id=self.serial, base=dict(level=self.attrs['level']))
+        if self.residence is not None:
+            # BaseInfo:27–28, SyncCombatEffect._do_local_talk:514–554.
+            # A local bubble reads the authored placement, even in a child
+            # space. Dynamic summons have no corresponding local table row.
+            data['base'].update(residence=self.residence, from_reservation=False)
         if self.task_id:
             # monster/base.py:18 and entity_new/monster/monster.py:322.
             # Task monsters need VPlayer to use the dedicated billboard rules.
