@@ -39,6 +39,18 @@ class GenericStoryCore(unittest.TestCase):
         # level gating blocks 2730 before level 11
         self.assertNotIn(2730, story_engine.next_candidates(self.tw, 6, done | {6020}, level=10))
 
+    def test_debate_direct_route_does_not_reopen_the_detour_after_rejoining(self):
+        before = ancestor_done(self.tw, 2, 2815)
+        self.assertEqual(story_engine.valid_debate_branches(self.tw, 2815), {(2816,), (2752,)})
+
+        def resume(done):
+            return story_engine.next_candidates(self.tw, 2, done, level=19)
+
+        self.assertCountEqual(resume(before), [2816, 2752])
+        self.assertEqual(resume(before | {2816}), [2752])
+        self.assertEqual(resume(before | {2752}), [2844])
+        self.assertEqual(resume(before | {2816, 2752}), [2844])
+
     def test_debate_real_branches(self):
         expected = {
             2459: {(2835,), (2460,)},

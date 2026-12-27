@@ -220,6 +220,7 @@ def _build_main_graph(tw):
     fork_index = {}
     branch_desc = {}
     member_owners = {}
+    detours = set()
     for n in sorted(debate_nodes):
         q = rows[n]['ques_argue_no']
         if q in fork_index:
@@ -227,6 +228,15 @@ def _build_main_graph(tw):
         bs = [b for b in sorted(valid_debate_branches(tw, q)) if b]
         if len(bs) < 2:
             continue
+        # debate_idx[2815_1] -> debate[374] offers 2816 or 2752 directly.
+        # tasks[2752].pre_task_num=1 accepts either predecessor. Once the
+        # join is complete, recovery must not reissue the skipped errand.
+        single = {b[0] for b in bs if len(b) == 1 and b[0] in main_nos}
+        for via in single:
+            for join in single & post_map[via]:
+                if (n in pre_map[via] and post_map[via] == {join}
+                        and {n, via} <= pre_map[join] and rows[join].get('pre_task_num') == 1):
+                    detours.add((n, via, join))
         roots = [b[0] for b in bs]
         groups = []
         for r in roots:
@@ -271,14 +281,15 @@ def _build_main_graph(tw):
 
     forks = {q: None for q in fork_index}
     return dict(main_nos=main_nos, pre_map=pre_map, post_map=post_map, children=children,
-                forks=forks, fork_index=fork_index, member_owners=member_owners, branch_desc=branch_desc)
+                forks=forks, fork_index=fork_index, member_owners=member_owners, branch_desc=branch_desc,
+                detours=detours)
 
 
 def _excluded_branches(tw, done_set, graph=None):
     """Branch-exclusive nodes unreachable from an already-taken debate branch."""
     graph = graph or _main_graph(tw)
-    excl = set()
     done_set = set(done_set)
+    excl = {via for start, via, join in graph['detours'] if start in done_set and join in done_set}
     for q, entry in graph['fork_index'].items():
         roots, descs = entry
         taken = [i for i, r in enumerate(roots) if r in done_set]
