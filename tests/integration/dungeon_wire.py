@@ -176,7 +176,7 @@ class Phone(Peer):
             if args and args[0] == sync_event('ServerSkill'):
                 self.hostile_casts.append((self.now(), msg.id, args[1][0]))
         # Keep acknowledgements consumed by the driver, not thousands of motion cues.
-        if name in ('rpc_enter_space_back', 'rpc_stuff_operation_back', 'rpc_equip_studio',
+        if name in ('rpc_enter_space_back', 'rpc_stuff_operation_back', 'rpc_equip_studio', 'rpc_bank',
                     'rpc_instance_get_email_reward', 'rpc_interactcom_change_state_back',
                     'rpc_interactcom_collect_back', 'rpc_interactcom_finish_collect_back',
                     'rpc_space_wanfa_yesu_get_house_status_back', 'rpc_space_wanfa_yesu_enter_house_back',

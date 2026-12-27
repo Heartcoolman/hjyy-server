@@ -29,6 +29,7 @@ from hjyy.services.task_items import NORMAL_BAG
 from hjyy.services.item_routing import destination
 from hjyy.services.tw_contracts import sync_event
 from hjyy.sync.store import _unpack
+from hjyy.sync.p10_inventory import BANK, SOURCES
 from scripts.dungeon_topology import inspect
 from tests.e2e.support import OfflineTest
 from tests.integration.dungeon_wire import GameTime, Phone, text
@@ -218,7 +219,13 @@ class Playable(OfflineTest):
             if self.prohibited('fb_move'):
                 await self.step(.25)
                 return False
-            self.clock.elapsed += duration / steps
+            effects = p.props.get('buffs_data', {}).get('oc_buffs', {}).values()
+            speed_rate = min((self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get('SPD_SLOW_RATE', 0)
+                              for fx in effects), default=0)
+            if speed_rate <= -1:
+                await self.step(.25)
+                return False
+            self.clock.elapsed += duration / (steps * (1 + min(0, speed_rate)))
             pos = tuple(a + (b - a) * index / steps for a, b in zip(origin, dest))
             await p.pose(pos, yaw)
             await p.barrier()
@@ -422,7 +429,7 @@ class Playable(OfflineTest):
         for when, caster, args in reversed(recent):
             if caster != mob.wire or len(args) < 7:
                 continue
-            _, sid, facing, _, _, variant, pos = args[:7]
+            _, sid, _, _, _, variant, pos = args[:7]
             clip = dungeon_cues.monster_clip(self.tw, mob.number, sid, variant=variant)
             if not clip:
                 continue
@@ -441,10 +448,22 @@ class Playable(OfflineTest):
                         continue
                     if (wait := when + ts - self.clock.elapsed) >= 0:
                         await self.step(wait + .02)
+                    # Wait for the server's actual landing, including any
+                    # flight. A carrier is neither a ground marker nor a hit.
+                    marker = None
+                    while self.clock.elapsed <= when + ts + 1.5:
+                        marker = next((e for e in p.entries.values() if e.kind == 'MagicFieldEntity'
+                                       and e.number == field['no'] and e.data.get('owner_id') == mob.wire
+                                       and e.data.get('create_time', 0) >= self.clock.epoch + when - .05), None)
+                        if marker or self.controlled():
+                            break
+                        await self.step(.1)
                     if self.controlled():
                         return False
-                    x, _, z = p.raw.xyz
-                    self.markers.append((self.clock.elapsed + field['lifetime'], x, z, radius))
+                    if not marker:
+                        continue
+                    x, _, z = marker.xyz
+                    self.markers.append((self.clock.elapsed + marker.data['lifetime'], x, z, radius))
                     dest = self.clear_arc(pos, radius + 1)
                     if dest and await self.walk(dest):
                         self.dodges += 1
@@ -598,8 +617,6 @@ class Playable(OfflineTest):
             await p.call('subspace_back_parent_space')
             dest = self.scene
         await self.arrive(dest)
-        await p.call('bot_leader_start')
-        await p.barrier()
 
     async def light(self, point):
         p = self.peer
@@ -683,8 +700,34 @@ class Playable(OfflineTest):
                    if low == high == 1 and self.tw.rows['stuff_items'].get(no, {}).get('item_box')]
         bag = destination(self.tw, number)
         key = next(k for k, v in p.props[bag].items() if isinstance(v, dict) and v.get('No') == number)
+        held = dict(p.props[bag][key])
+        before = dict(p.props.get('character', {}).get('character_values', {}))
         await p.call('rpc_use_stuff_multi', key, 1)
         result = await p.wait_rpc('rpc_stuff_operation_back')
+        if result[1] == 30:
+            # Fresh characters can collect enough drops to fill a tab.
+            # Verify that failure was atomic, store other items and use the
+            # very same box. Never delete an item or enlarge a test bag.
+            self.assertEqual(p.props[bag][key], held)
+            self.assertEqual(p.props.get('character', {}).get('character_values', {}), before)
+            page = p.props[BANK][0]
+            candidates = []
+            for tab in SOURCES:
+                items = p.props.get(tab, {})
+                if not items.get('capacity'):
+                    continue
+                keys = [k for k, v in items.items() if k != key and isinstance(v, dict)
+                        and v.get('No') and self.tw.rows['stuff_item_no_to_type'].get(
+                            v['No'], {}).get('stuff_type') not in (4, 3102)]
+                candidates.extend(((i + 1) / items['capacity'], k) for i, k in enumerate(keys))
+            store = [k for _, k in sorted(candidates, reverse=True)[:page['capacity']]]
+            self.assertTrue(store)
+            await p.call('bank_store_all', 0, store)
+            reply = await p.wait_rpc('rpc_bank')
+            self.assertEqual([text(reply[0]), reply[1]], ['store', 0], reply)
+            self.note('storage', len(store), 'box', number)
+            await p.call('rpc_use_stuff_multi', key, 1)
+            result = await p.wait_rpc('rpc_stuff_operation_back')
         self.assertEqual(result[:2], [1, 0], (number, result))
         await p.barrier()
         self.assertNotIn(key, p.props[bag])
@@ -791,7 +834,13 @@ class Playable(OfflineTest):
                           and e.serial not in self.chests
                           and self.tw.get('components', text(e.number)).get('collect')
                           and math.dist(e.xyz, p.raw.xyz) <= 25), None)
-            if self.controlled():
+            # A visible warning which creates a disabling effect can be
+            # dispelled before it matures. The actual skill owns the purge.
+            warning = any(any(self.tw.get('buffs', f'{child}_1').get('control')
+                              for _, child in self.tw.get('buffs', f"{fx['No']}_{fx['level']}").get(
+                                  'create_new_buffs', ()))
+                          for fx in p.props.get('buffs_data', {}).get('oc_buffs', {}).values())
+            if self.controlled() or warning and self.clock.elapsed >= self.cd.get(CLEANSE, 0):
                 if (self.clock.elapsed >= self.cd.get(CLEANSE, 0)
                         and p.props['attr']['MP'] >= self.tw.get('skill_dmg', f'{CLEANSE}_{level_cap.HARD_CAP}')['MP']):
                     await self.cast(CLEANSE, [p.raw.entity.id])
@@ -811,9 +860,6 @@ class Playable(OfflineTest):
                 await self.navigate(data['pos'])
             else:
                 await self.step(.5)
-                if self.clock.elapsed - last_progress > 8:
-                    await p.call('bot_leader_start')
-                    await p.barrier()
         self.note('clear', len(p.kills), p.stages, self.flights, self.buttons, self.opens)
         await self.finish()
 
