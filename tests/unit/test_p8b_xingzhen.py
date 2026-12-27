@@ -585,10 +585,13 @@ class ZiweiRules(unittest.TestCase):
         tw = self.tw
         now = 1700000000
         state, items = fresh_state(tw, {3118022: 20}, gold=1000000)
-        payload = zw.upgrade(state, tw, 1, now)
+        first = Mock(choice=lambda keys: keys[0])
+        payload = zw.upgrade(state, tw, 1, now, first)
         keys = [f'{d}_1_0' for d in (1, 2, 3, 4)]
-        exp_nodes = {key: {'level': 1, 'exp': 0} for key in keys}
-        mingpu = {key: {'mingpu_no': key, 'level': 1, 'exp': 100} for key in keys}
+        exp_nodes = ziwei_nodes(1, 0, 0)
+        exp_nodes[keys[0]]['level'] = 1
+        mingpu = {key: {'mingpu_no': key, 'level': v['level'], 'exp': 100 * v['level']}
+                  for key, v in exp_nodes.items()}
         self.assertEqual(payload, {
             'errcode': 0, 'event': 'e_ziwei_upgrade',
             'data': {'mingpu_dict': mingpu, 'count': 1}})
@@ -599,13 +602,12 @@ class ZiweiRules(unittest.TestCase):
                          (0, 1, 0, zw.day_index(now)))
         self.assertEqual(bag_count(state, 3118022), 19)
         self.assertEqual(state['base']['gold'], 996500)
-        payload = zw.upgrade(state, tw, 1, now)
+        payload = zw.upgrade(state, tw, 1, now, first)
         self.assertEqual(payload['errcode'], 0)
-        self.assertEqual(payload['data']['mingpu_dict'],
-                         {key: {'mingpu_no': key, 'level': 1, 'exp': 100}
-                          for key in keys})
+        self.assertEqual(payload['data']['mingpu_dict'], mingpu)
         root = state[p8.ZIWEI_ROOT]
-        self.assertEqual(root['level'], {key: {'level': 1, 'exp': 100} for key in keys})
+        exp_nodes[keys[0]]['exp'] = 100
+        self.assertEqual(root['level'], exp_nodes)
         self.assertEqual((root['upgrade_daily_times'], bag_count(state, 3118022),
                           state['base']['gold']), (2, 17, 989500))
         payload = zw.upgrade(state, tw, 1, now)
@@ -619,18 +621,18 @@ class ZiweiRules(unittest.TestCase):
         root = state[p8.ZIWEI_ROOT]
         self.assertEqual((root['upgrade_daily_times'], bag_count(state, 3118022),
                           state['base']['gold']), (1, 13, 976000))
-        # A big multi-upgrade reaches level 5 on a fresh root and drops excess.
-        state2, _ = fresh_state(tw, {3118022: 100}, gold=1000000)
-        payload = zw.upgrade(state2, tw, 24, now)
+        # text_msg[143157]: 24 doses per chart, one chart per dose.
+        state2, _ = fresh_state(tw, {3118022: 300}, gold=1000000)
+        payload = zw.upgrade(state2, tw, 96, now)
         self.assertEqual(payload['errcode'], 0)
-        self.assertEqual(payload['data']['count'], 24)
+        self.assertEqual(payload['data']['count'], 96)
         self.assertEqual(payload['data']['mingpu_dict'],
                          {key: {'mingpu_no': key, 'level': 5, 'exp': 2400}
                           for key in keys})
         self.assertEqual(state2[p8.ZIWEI_ROOT]['level'],
                          {key: {'level': 5, 'exp': 0} for key in keys})
-        self.assertEqual(bag_count(state2, 3118022), 100 - 69)
-        self.assertEqual(state2['base']['gold'], 1000000 - 230500)
+        self.assertEqual(bag_count(state2, 3118022), 300 - 285)
+        self.assertEqual(state2['base']['gold'], 1000000 - 950500)
         before = copy.deepcopy(state2)
         payload = zw.upgrade(state2, tw, 1, now)
         self.assertEqual(payload, {
@@ -642,7 +644,7 @@ class ZiweiRules(unittest.TestCase):
         now = 1700000000
         state, _ = fresh_state(tw, {3118022: 10}, gold=1000000)
         before = copy.deepcopy(state)
-        for bad in (0, -1, 1.5, True, '1', 1001, None):
+        for bad in (0, -1, 1.5, True, '1', None):
             with self.subTest(times=bad):
                 payload = zw.upgrade(state, tw, bad, now)
                 self.assertEqual(payload, {
@@ -668,13 +670,13 @@ class ZiweiRules(unittest.TestCase):
                 '3_1_0': {'level': 0, 'exp': 0},
                 '4_1_0': {'level': 0, 'exp': 0},
             }}
-        payload = zw.upgrade(state, tw, 1, now)
+        payload = zw.upgrade(state, tw, 1, now, Mock(choice=lambda keys: keys[0]))
         self.assertEqual(payload['errcode'], 0)
         self.assertEqual(payload['data']['mingpu_dict'], {
             '1_1_0': {'mingpu_no': '1_1_0', 'level': 5, 'exp': 0},
             '2_1_0': {'mingpu_no': '2_1_0', 'level': 1, 'exp': 100},
-            '3_1_0': {'mingpu_no': '3_1_0', 'level': 1, 'exp': 100},
-            '4_1_0': {'mingpu_no': '4_1_0', 'level': 1, 'exp': 100},
+            '3_1_0': {'mingpu_no': '3_1_0', 'level': 0, 'exp': 0},
+            '4_1_0': {'mingpu_no': '4_1_0', 'level': 0, 'exp': 0},
         })
         self.assertEqual(state[p8.ZIWEI_ROOT]['level']['1_1_0'],
                          {'level': 5, 'exp': 0})
@@ -2166,10 +2168,14 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         await self.call(env, 'rpc_ziwei_doushu_upgrade', 1)
         after_t = int(time.time())
         keys = [f'{d}_1_0' for d in (1, 2, 3, 4)]
+        stored = env.props.snapshot_root(p8.ZIWEI_ROOT, View.STORE)
+        self.assertEqual(sorted(item['level'] for item in stored['level'].values()), [0, 0, 0, 1])
+        chosen = next(k for k in keys if stored['level'][k]['level'])
         payload = {
             'errcode': 0, 'event': 'e_ziwei_upgrade',
             'data': {'mingpu_dict': {
-                key: {'mingpu_no': key, 'level': 1, 'exp': 100} for key in keys},
+                key: {'mingpu_no': key, 'level': int(key == chosen),
+                      'exp': 100 if key == chosen else 0} for key in keys},
                 'count': 1}}
         env.session.reply.assert_awaited_once_with('ziwei_do_event', payload)
         self.assertEqual(env.order, ['flush', ('reply', 'ziwei_do_event', payload)])
@@ -2179,9 +2185,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         operation, result = env.receipts[0]
         self.assertRegex(operation, r'^p8b:rpc_ziwei_doushu_upgrade:[0-9a-f]{32}$')
         self.assertEqual(result, b'rpc_ziwei_doushu_upgrade')
-        stored = env.props.snapshot_root(p8.ZIWEI_ROOT, View.STORE)
         self.assertEqual(stored['level'],
-                         {key: {'level': 1, 'exp': 0} for key in keys})
+                         {key: {'level': int(key == chosen), 'exp': 0} for key in keys})
         self.assertIn(stored['daily_reset_day'],
                       {zw.day_index(before_t), zw.day_index(after_t)})
         self.assertEqual(bag_count({NORMAL_BAG: env.props.snapshot_root(

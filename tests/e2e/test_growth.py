@@ -33,7 +33,7 @@ class Growth(WorldCase):
             await self.reply(a, b'quick_enhance_all', 0, {'ID': 1201, 'skills': {1201: 2}})
             self.assertEqual(owner.actor.properties.snapshot(View.STORE)['base']['gold'], 0)
 
-    async def test_manual_ultimate_item_persists_before_upgrade_and_is_never_auto_spent(self):
+    async def test_manual_ultimate_item_settles_at_threshold_without_spending_another_pill(self):
         await self.start()
         use = self.server.rpc_catalog.get('rpc_use_stuff').index
         multi = self.server.rpc_catalog.get('rpc_use_stuff_multi').index
@@ -62,18 +62,18 @@ class Growth(WorldCase):
                 await a.call(use, key.encode())
                 delta = await update(a)
                 self.assertEqual(delta[NORMAL_BAG][key]['wc'], remaining)
-                self.assertEqual(delta['skills'][123]['exp'], (11 - remaining) * 10)
+                self.assertEqual(delta['skills'][123]['exp'], (11 - remaining) * 10 % 100)
                 await item_reply(a)
-            self.assertEqual(a.properties['attr']['XIUWEI'], score)
-            self.assertEqual(a.properties['skills'][123]['_level'], 1)
+            await self.reply(a, b'enhance', 0, {'ID': 123})
+            self.assertEqual(a.properties['attr']['XIUWEI'], score + 20)
+            self.assertEqual(a.properties['skills'][123]['_level'], 2)
             await b.time_sync()
         await self.wait_empty()
         async with self.client() as a:
             await self.enter(a)
-            self.assertEqual(a.properties['skills'][123]['exp'], 100)
+            self.assertEqual(a.properties['skills'][123]['_level'], 2)
             await a.call(batch, [123])
-            await update(a)
-            await self.reply(a, b'quick_enhance_all', 0, {'skills': {123: 2}})
+            await self.reply(a, b'quick_enhance_all', 10106, {})
             self.assertEqual(a.properties['skills'][123]['exp'], 0)
             self.assertEqual(a.properties[NORMAL_BAG][key]['wc'], 1)
             self.assertEqual(a.properties['base']['max_xiuwei'], score + 20)
