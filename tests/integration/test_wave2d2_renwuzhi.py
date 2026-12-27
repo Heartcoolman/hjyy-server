@@ -10,6 +10,7 @@ from unittest.mock import patch
 from hjyy.entities import player_avatar
 from hjyy.services import (b3_collect_look as look, chapter, chapter_rules as rules, combat,
                            p8_renwuzhi as rw, story_monsters)
+from tests.integration.dungeon_character import HUASHAN, prepare_character
 from tests.integration.lv129_support import Loopback
 
 
@@ -107,6 +108,7 @@ class Persona(Loopback):
                         while role.combat.last_tid != seq or role.combat.cast:
                             self.assertFalse([k for k in gaps if k[0] == 'combat'], (skill, seq, gaps))
                             await asyncio.sleep(.001)
+                    self.assertFalse(role.combat.dead, (mob.template, skill, seq))
                     self.assertLess(mob.body.attrs['HP'], was, (mob.template, was, self.server.gaps.counts))
                     clock += self.tw.get('avatar_skill_base', basic)['cd']
             self.combat_time = clock
@@ -153,7 +155,10 @@ class Persona(Loopback):
         return next_no
 
     async def test_mowen(self):
-        peer, role = await self.new_peer(0, school=1, level=129)
+        peer, role = await self.new_peer(0, school=HUASHAN, level=129)
+        # A level-only character dies to the level-160 training boss. Use the
+        # same TW PvE loadout as the party tests before starting the story.
+        await self.edit(role, lambda state: prepare_character(state, self.world, school=HUASHAN))
         # Wave 2A persists absolute skill deadlines across restarts. Anchor each
         # new task monster's lifetime to the same accelerated clock as its hits.
         self.combat_time = time.time()
@@ -212,14 +217,18 @@ class Persona(Loopback):
         origin = role.actor.body.position
         self.assertEqual(rw._bag_count(self.snapshot(role), 500987), 1)
         self.assertEqual(self.base(role)['festival_coins'][1157], 200)
-        self.assertEqual(await self.rpc(peer, 'rpc_renwuzhi_fuben_start', back='rpc_renwuzhi_start_makeup'),
-                         [[1]])
+        # renwuzhi_consts[1] -> spaces.s90291.event[3] -> monster[9].
+        with patch.object(look, 'secrets', SimpleNamespace(choice=lambda options: options[-1])):
+            self.assertEqual(await self.rpc(peer, 'rpc_renwuzhi_fuben_start', back='rpc_renwuzhi_start_makeup'),
+                             [[1]])
         await self.land(peer, role)
         self.assertIn(role.actor.body.spaceno, self.tw.get('renwuzhi_consts', 1)['space_list'])
         await peer.call('rpc_renwuzhi_start_makeup', 1, False)
         await peer.wait_for(lambda: '9588' in peer.props.get('buffs_data', {}).get('oc_buffs', {}), desc='Mo Wen buff')
         self.assertEqual(role.combat.effects[9588].row['change_model_with_skill'], 504)
         local = self.snapshot(role)[look.LOCAL]
+        spawn = self.tw.get(f"spaces.s{local['disguise_space']}.monster", local['training_serial'])
+        self.assertEqual(spawn['monster_no'], 70202)
         await self.battle(peer, role, local['training_id'])
         await peer.wait_for(lambda: peer.props['renwuzhi_fuben']['fuben_finish_times'] == 1)
         self.assertEqual(rw._bag_count(self.snapshot(role), 500987), 5)
