@@ -251,6 +251,17 @@ def managed(tw, number):
     return positive(number) and (number in index(tw)[0] or is_task(tw, number))
 
 
+def active_extra(tw, props, row, tid):
+    """Use the same owner, chapter and selected-role gates for spawns and travel."""
+    from .chapter import DOING
+    if row.get('task_type') != 2 or row.get('chapter_no') not in EXTRA:
+        return False
+    state = objective_state(props, row)
+    task = state[TASKS].get(tid, {})
+    return (task.get('ID') == tid and task.get('No') == row['no'] and task.get('state') == DOING
+            and not state['base'].get('rebirth_level') and not request_error(state, tw, row['no']))
+
+
 def _question_ids(tw):
     """debate_idx keys point to the debate.id used by the client's _click_data."""
     def build():
@@ -808,6 +819,15 @@ def change_school(state, tw, previous, now):
         raise FieldError((TASKS,), 'unavailable_school_anchor')
 
 
+def missing_reward(tw, row):
+    # TW 63.1.1.79 has 47 references but no entry in HD/bin_table/rewards
+    # (index9#0), rewards_switch (index156#96), rewards_old or rewards_switch_index.
+    reward = row.get('reward_table_no')
+    if (row.get('chapter_no') == fenxi.FENXI_CHAPTER and reward == 350112
+            and reward not in tw.rows['rewards']):
+        return reward
+
+
 def reward_row(tw, row):
     """Do not pay the same 51070 at task retirement and again at the Yiwen button."""
     reward = row.get('reward_table_no')
@@ -818,11 +838,7 @@ def reward_row(tw, row):
         config = tw.get('branch_task_data', branch)
         if row['no'] in config['finish_quest'] and reward == config['reward_id']:
             return {k: v for k, v in row.items() if k != 'reward_table_no'}
-    # SERVER_DRAFT_POLICY: 47 chapter 57 rows reference 350112, absent from
-    # rewards (HD/bin_table/index9#0), rewards_switch and rewards_old.
-    # Grant only the separately declared fields. The caller logs this gap.
-    if (row.get('chapter_no') == fenxi.FENXI_CHAPTER and reward == 350112
-            and reward not in tw.rows['rewards']):
+    if missing_reward(tw, row):
         return {k: v for k, v in row.items() if k != 'reward_table_no'}
     return row
 

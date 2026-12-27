@@ -665,6 +665,8 @@ async def _strike(world, player, targets, cast, point, now):
         victim = buffs.adjust(body.attrs, body.effects)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
                         boss=body.point.template.get('base_type') == 'BOSS')
+        if body.point.task_id:
+            hit = story_monsters.entry_hit(tw, player, target, effects, hit, now)
         health = max(0, body.attrs['HP'] - hit.amount)
         health = p11_guild_bandit_pve.limit_health(world, player, target, health)
         gp_damage = _skill_gp_damage(cast, point)

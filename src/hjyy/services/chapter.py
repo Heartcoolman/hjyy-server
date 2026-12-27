@@ -428,12 +428,15 @@ def material_updates(props, delivery):
         return
     before = props.previous_root(delivery, TASKS) or {}
     for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
-        key = 'normal_stuffs_num'
+        fields = (('normal_stuffs_num', 'seller_stuff_num', 'need_stuffs_num')
+                  if 'cycle_number' in item and tid != str(cycled_tasks.GUILD_LOOP)
+                  else ('normal_stuffs_num',))
         if (tid in before and before[tid].get('No') == item['No']
-                and (item['No'] == side.NUMBER or tid == str(cycled_tasks.GUILD_LOOP))
-                and item['state'] == DOING and not item.get(side.HANDED)
-                and before[tid].get(key) != item.get(key)):
-            yield tid, {'task_no': item['No']}, MODIFY, [key]
+                and (item['No'] == side.NUMBER or 'cycle_number' in item)
+                and item['state'] == DOING and not item.get(side.HANDED)):
+            keys = [key for key in fields if before[tid].get(key) != item.get(key)]
+            if keys:
+                yield tid, {'task_no': item['No']}, MODIFY, keys
 
 
 def completed_updates(props, delivery, remaining):
@@ -750,6 +753,16 @@ async def recover_locked(world, player):
     if session.chapter_recovered or player.pending:
         return
     props = player.actor.properties
+    if not props.has_root('adventure') and any(
+            item['state'] == DOING and world.tw.get('tasks', item['No']).get('need_collection_stuff_no')
+            for _, item in instances(props.snapshot_root(TASKS, View.OWNER))):
+        # Older saves can already be at a collection step without ever having
+        # entered the adventure system. Enable the shared mining tick on login.
+        def restore_timer(data):
+            data.setdefault('adventure', {})
+            return b'collection'
+        receipt = await world.change_locked(player, uuid4().hex, restore_timer)
+        await world.app.db.delivered(receipt)
     receipts = [r for r in await world.app.db.pending(props.entity_id)
                 if r.operation.startswith('chapter.finish_task.') and r.result == b'finished'
                 and r.revision <= props.revision]
@@ -780,9 +793,14 @@ def target(tw, player):
     body = player.actor.body
     for tid, item in sorted(instances(tasks), key=lambda pair: pair[0] != tasks.get(CURRENT)):
         row = tw.get('tasks', item['No'])
+        if row.get('need_collection_stuff_no'):
+            from .task_collection import placement
+            if pose := placement(tw, row, item, body.spaceno, body.position):
+                return pose[1:]
         if item['No'] in adventure.CHAIN:
             if body.spaceno != adventure.SCENE:
                 continue
+            # The follow-up dialogue still belongs at the collection point.
             if item['No'] in adventure.COLLECTIONS:
                 return row['collection_stuff_pos'], row['collection_stuff_yaw']
             point = tw.get('spaces.s5.npc', adventure.SERIAL)
@@ -833,6 +851,12 @@ def _grant_event_items(state, world, item, row):
     if len(nums) != len(npc['get_item_no']):
         return
     tw = world.tw
+    # npcs[502142..502144] consume the paper/brush purchased on the prior
+    # school step and produce the painting. Apply both in the objective edit.
+    if 'cycle_number' in item and npc.get('item_no'):
+        costs = dict(zip(npc['item_no'], npc['item_num'], strict=True))
+        if not task_materials.take(state, tw, {'need_stuffs_num': costs}, None):
+            raise FieldError((TASKS,), 'event_materials')
     for ino, qty in zip(npc['get_item_no'], nums):
         if not positive(ino) or not positive(qty):
             continue
@@ -843,7 +867,8 @@ def _grant_event_items(state, world, item, row):
 
 
 async def _mark(world, player, tid, number, field, *, value=None):
-    generic = story_engine.is_generic_main(world.tw, number) and not _legacy_segment(world.tw, number)
+    generic = (story_engine.is_generic_main(world.tw, number) and not _legacy_segment(world.tw, number)
+               or tid in cycled_tasks.SCHOOL_IDS)
 
     def change(state):
         entry = state[TASKS][tid]
@@ -929,6 +954,10 @@ def on_kill(state, tw, monster_no, *, task_id, scene):
         row = tw.get('tasks', item['No'])
         if task_id is not None:
             if tid != task_id or row.get('special_monsters_world') != scene:
+                continue
+            if row.get('task_type') == 2 and late.is_task(tw, item['No']) and late.request_error(
+                    state, tw, item['No']):
+                # A role switch may precede the next private-view reconciliation.
                 continue
             field = rules.KILLS
         else:
@@ -1069,10 +1098,13 @@ def arm_interrupt(player, mode):
 async def _transfer_to_task_inst_locked(world, player, tid, row):
     """try_transfer_to_task_inst: move owner into the task's parallel instance scene."""
     tw = world.tw
-    if not story_engine.is_generic_main(tw, row['no']) or _island_segment(row['no']):
+    if row.get('task_type') == 2:
+        if not late.active_extra(tw, player.actor.properties, row, tid):
+            return 'unsupported_request'
+    elif not story_engine.is_generic_main(tw, row['no']) or _island_segment(row['no']):
         return 'unsupported_request'
     space = (row.get('parallel_universes') or row.get('fetch_space_no')
-             or row.get('task_npc_world') or row.get('target_space'))
+             or row.get('task_npc_world') or row.get('target_space') or row.get('special_monsters_world'))
     if not positive(space):
         return 'invalid_story_destination'
     target = story_engine.transfer_target(tw, row, space)
@@ -1119,6 +1151,8 @@ async def _generic_hand_in_locked(world, player, name, tid, number, row, item, s
     if not row.get('receiver_id') or not _material_targets(tw, row, props_level(player)):
         return 'unsupported_request'
     snapshot = player.actor.properties.snapshot(View.OWNER)
+    if tid in cycled_tasks.SCHOOL_IDS:
+        snapshot['cycled_tasks_data'] = player.actor.properties.snapshot_root('cycled_tasks_data', View.STORE)
 
     def try_submit(state):
         return task_materials.hand_in(state, tw, tid, stuffs, scene=body.spaceno, npc_no=row['receiver_id'])
@@ -1162,7 +1196,44 @@ def valid_answer_percent(percent):
     return type(percent) in (int, float) and 0 <= percent <= 1
 
 
-async def _cycle_request(world, player, name, tid, item, stuffs=None):
+async def _school_objective(world, player, name, tid, item, row, stuffs, extra):
+    """TaskService uses the same objective RPCs with a short loop ID."""
+    body, tw = player.actor.body, world.tw
+    if player.air.active:
+        return 'task_conditions'
+    if name == guild_tasks.TALK:
+        return await guild_tasks.objective(world, player, name, tid, item, stuffs)
+    pending = _missing(tw, row, item)
+    if name == side.HAND_IN:
+        if (rules.HAND_IN not in pending
+                or not story_engine.near_npc(tw, body, row['receiver_space_id'], row['receiver_id'])):
+            return 'task_conditions'
+        return await _generic_hand_in_locked(world, player, name, tid, row['no'], row, item, stuffs)
+    key = rules.REQUESTS.get(name)
+    if key not in pending:
+        return 'unrelated_action'
+    if key == rules.DEBATE:
+        if (len(extra) != 2 or not isinstance(stuffs, (list, tuple)) or extra[1] != []
+                or not story_engine.debate_choice(tw, row['ques_argue_no'], stuffs, extra[1])[0]
+                or late._outcome(tw, row['no'], extra[0]) != ()):
+            return 'debate_branch'
+    if key == rules.NORMAL_Q and not valid_answer_percent(stuffs):
+        return 'task_conditions'
+    if key == rules.CUTSCENE and len(pending) != 1:
+        return 'premature_animation'
+    if (key == rules.EVENT and row.get('need_event_no') != row.get('event_npc_no')
+            or not rules.in_range(tw, row, key, body.spaceno, body.position)):
+        return await _failure(player.session, name, tid, row['no'], rules.REQUIRED[key])
+    try:
+        await _mark(world, player, tid, row['no'], key)
+    except FieldError as exc:
+        if exc.reason not in ('event_materials', 'bag_full', 'over_limit'):
+            raise
+        code = task_materials.SPECIAL if exc.reason == 'event_materials' else task_materials.REWARD
+        return await _failure(player.session, name, tid, row['no'], code)
+
+
+async def _cycle_request(world, player, name, tid, item, stuffs=None, *extra):
     """TaskService:501 and master_task:135. Never finish an unverified objective."""
     session, body, tw = player.session, player.actor.body, world.tw
     now = time.time()
@@ -1195,9 +1266,23 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None):
     extra_commit = None
     if guild_ring and name in guild_tasks.OBJECTIVES:
         return await guild_tasks.objective(world, player, name, tid, item, stuffs)
+    if item and tid in cycled_tasks.SCHOOL_IDS and name != 'abandon_task':
+        running = {'base': props.snapshot_root('base', View.OWNER),
+                   'cycled_tasks_data': props.snapshot_root('cycled_tasks_data', View.STORE)}
+        entry = cycled_tasks._valid_entry(running, tw, tid, now)
+        row = tw.get('tasks', number)
+        if (not entry or entry['ring_task_no'] != number or item.get('ID') != tid
+                or item.get('cycle_number') != entry['total_cnt'] + 1 or item.get('state') != DOING
+                or row.get('task_type') != 3 or body.school not in row.get('school_no', ())
+                or body.level < row['open_level']):
+            return 'stale_cycle'
+        if name in rules.REQUESTS or name in guild_tasks.OBJECTIVES:
+            return await _school_objective(world, player, name, tid, item, row, stuffs, extra)
     if item and name == 'try_transfer_to_task_inst':
         row = tw.get('tasks', number)
-        dest = row.get('task_npc_world') or row.get('event_npc_world') or row.get('target_space')
+        dest = (row.get('find_space_no') if not item.get(guild_tasks.TALKED) else None)
+        dest = (dest or row.get('seller_space_id') or row.get('task_npc_world')
+                or row.get('event_npc_world') or row.get('target_space'))
         if (not dest or dest not in tw.rows['scene_info'] or world.visits.is_dungeon(dest)
                 or dest == tw.get('guild_sit_config', 588)['map_id']
                 or not player.travel or row.get('parallel_universes')):
@@ -1223,10 +1308,20 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None):
         row = tw.get('tasks', number)
         ready = guild_tasks.ring_ready if guild_ring else cycle_ready
         if not ready(tw, item, row, body):
+            if not guild_ring and _missing(tw, row, item) == (rules.CUTSCENE,):
+                await session.reply('task_play_finish_animation', {'task_no': number})
+                return
             return await _failure(session, name, tid, number, STATE_ERROR)
         follow = row.get('post_task', ())
         if follow and (len(follow) != 1 or not _cycle_follow(tw, row, follow[0])):
             return 'unsupported_cycle_successor'
+        materials = not guild_ring and any(row.get(k) for k in (
+            'normal_stuffs_no', 'need_stuffs_no', 'seller_stuff_no', 'need_collection_stuff_no'))
+        if materials:
+            snapshot = props.snapshot(View.OWNER)
+            snapshot['cycled_tasks_data'] = props.snapshot_root('cycled_tasks_data', View.STORE)
+            if code := task_materials.check(snapshot, tw, tid):
+                return await _failure(session, name, tid, number, code)
         pay = None
         if guild_ring:
             try:
@@ -1244,8 +1339,10 @@ async def _cycle_request(world, player, name, tid, item, stuffs=None):
 
         def change(state):
             entry = state['cycled_tasks_data'][tid]
-            if not cycled_tasks._valid_entry(state, tw, tid, now):
+            if not cycled_tasks._valid_entry(state, tw, tid, now) or entry['ring_task_no'] != number:
                 raise cycled_tasks.Unsupported('stale_cycle')
+            if materials and task_materials.settle(state, tw, tid):
+                raise cycled_tasks.Unsupported('cycle_materials_changed')
             if pay:
                 pay(state)
             if follow:
@@ -1308,29 +1405,19 @@ def cycle_ready(tw, item, row, body, *, confirmed=()):
     if (row.get('task_type') != 3 or item.get('state') != DOING
             or body.school not in row.get('school_no', ()) or body.level < row['open_level']):
         return False
-    if any(row.get(key) for key in ('normal_stuffs_no', 'need_stuffs_no', 'talk_npc_no',
-                                    'receiver_id', 'reward_table_no', 'parallel_universes')):
+    if (row.get('reward_table_no') or row.get('parallel_universes')
+            or row.get('talk_npc_no') and not item.get(guild_tasks.TALKED)):
         return False
     objectives = set(rules.requirements(tw, row))
-    if objectives - {rules.KILLS, rules.EVENT, rules.DESTINATION, rules.DIALOG}:
-        return False
-    scene, xyz = body.spaceno, body.position
     if row.get('finish_npc_no'):
-        if scene != row.get('task_npc_world') or not any(
-                math.dist(xyz, point) <= rules.NPC_RADIUS
-                for point in story_engine.npc_points(tw, scene, row['finish_npc_no'])):
+        if not story_engine.near_npc(tw, body, row.get('task_npc_world'), row['finish_npc_no']):
+            return False
+    elif row.get('seller_id'):
+        if not story_engine.near_npc(tw, body, row['seller_space_id'], row['seller_id']):
             return False
     elif not objectives:
         return False
-    if rules.KILLS in objectives and any(
-            item.get(rules.KILLS, {}).get(no, 0) < amount for no, amount in rules.quotas(row).items()):
-        return False
-    if rules.DIALOG in objectives and not row.get('finish_npc_no'):
-        return False
-    if rules.EVENT in objectives and rules.EVENT not in confirmed and row.get('need_event_no') != row['event_npc_no']:
-        return False
-    return all(story_engine.in_range_generic(tw, row, key, scene, xyz)
-               for key in (objectives & {rules.EVENT, rules.DESTINATION}).difference(confirmed))
+    return not set(rules.missing(tw, row, item)).difference(confirmed)
 
 
 @dataclass(slots=True)
@@ -1377,7 +1464,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     tid = instance_key(value, owned)
     item = owned.get(tid) if tid else None
     if tid and len(tid) <= 3 and props.has_root('cycled_tasks_data'):
-        return await _cycle_request(world, player, name, tid, item, stuffs)
+        return await _cycle_request(world, player, name, tid, item, stuffs, *extra)
     if not item:
         return 'no_owner_task'
     number = item['No']
@@ -1634,6 +1721,8 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             raise
         await _failure(session, name, tid, number, 119)
         return 'reward_capacity'
+    if not fetching and (reward := late.missing_reward(tw, row)):
+        session.log('protocol', event='task_reward_missing', template=number, reward=reward)
     if interrupt == 'lost':
         session.log('protocol', event='chapter_notification_lost', template=number, revision=receipt.revision)
         raise SettlementInterrupted()

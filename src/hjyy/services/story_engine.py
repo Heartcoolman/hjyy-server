@@ -395,6 +395,12 @@ def npc_points(tw, scene, npc_no):
             if r.get('npc_no') == npc_no and position(r.get('position'))]
 
 
+def near_npc(tw, body, scene, npc_no):
+    """A school purchase or hand-in needs an actual NPC placement."""
+    return body.spaceno == scene and any(
+        math.dist(body.position, point) <= NPC_RADIUS for point in npc_points(tw, scene, npc_no))
+
+
 def _find_radius(tw):
     try:
         value = tw.get('npc_navigate', 1).get('find_npc_radius')

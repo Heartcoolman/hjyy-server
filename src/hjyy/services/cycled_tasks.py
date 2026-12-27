@@ -55,6 +55,7 @@ from hjyy.sync.live import FieldError
 
 # common/consts/cycled_task_consts.Cycled_Task_School_Map and Cycled_Task_BangPai
 SCHOOL_LOOPS = {1: 1, 2: 7, 3: 9, 4: 33, 5: 34, 6: 111, 7: 179, 8: 217, 9: 251, 10: 293}
+SCHOOL_IDS = frozenset(map(str, SCHOOL_LOOPS.values()))
 GUILD_LOOP = 5
 # common/consts/task_const E_OK / E_TASK_*; 40 reads 任務正在進行中不能刷新.
 OK, NOT_EXIST, OPEN_LEVEL, SCHOOL, STATE, SIMPLE_STUFF, IN_PROGRESS = 0, 1, 2, 4, 5, 8, 40

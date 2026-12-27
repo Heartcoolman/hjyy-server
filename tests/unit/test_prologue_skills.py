@@ -6,7 +6,7 @@ from hjyy.entities.avatar_members import imp_combat
 from hjyy.services import battle_fields, skill_panel
 from hjyy.services.combat import SCHOOL_RES_MAX
 from hjyy.services.tw_data import TwData
-from tests.unit.test_school_skills_p1a import _World, _character, _cast_args
+from tests.unit.test_school_skills_p1a import _World, _character, _cast_args, _monster
 
 
 class PrologueSkills(unittest.IsolatedAsyncioTestCase):
@@ -38,7 +38,29 @@ class PrologueSkills(unittest.IsolatedAsyncioTestCase):
                     p = self.player(school, scene=info['space_no'][0], done=(info['unlock_task_no'],))
                     p.state['attr']['SCHOOL_RES'] = SCHOOL_RES_MAX
                     original = deepcopy(p.state['skills'])
-                    self.assertIsNone(await self.cast(p, panel['default_skill']))
+                    number = panel['default_skill']
+                    skill = self.tw.get('skill', f'{number}_1')
+                    target = b''
+                    if skill.get('target_type') == 3 or (skill.get('skill_class') == 4
+                                                          and skill.get('magic_ids')):
+                        # Revive needs a fallen ally. Channels lock a live target
+                        # before casting, including 904 → 913 for a monster.
+                        if 1 in skill['target_party']:
+                            ally = _character(self.tw, guid=2, scene=p.actor.body.spaceno, level=1)
+                            ally.combat.dead = skill.get('target_type') == 3
+                            self.world.add(ally)
+                            target = ally.actor.entity.wire_id
+                        else:
+                            wave = self.tw.get('tasks', 15238)
+                            pos = wave['special_monsters_pos'][0][0]
+                            p.actor.body.position = pos
+                            mob = _monster(self.tw, no=wave['kill_special_monsters_no'][0],
+                                           scene=wave['special_monsters_world'], pos=pos)
+                            target = self.world.add_monster(mob).entity.wire_id
+                            if skill['target_type'] == 4:
+                                number = skill['skill_change_on_start'][1]
+                    self.assertIsNone(await p.combat.begin(self.world, p, _cast_args(number, target=target), 100.0))
+                    self.assertEqual(p.combat.cast.main, panel['default_skill'])
                     self.assertEqual(p.state['skills'], original)
                     self.assertEqual(p.state['base']['level'], 1)
 
