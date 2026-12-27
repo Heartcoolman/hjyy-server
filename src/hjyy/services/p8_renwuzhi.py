@@ -1602,6 +1602,38 @@ def card_refine_confirm(state, tw, card_id, refine_type):
     return code
 
 
+def active_plan(root, tw):
+    """RenWuZhiCards:505–506,587–591. Zero is the unset default, not a slot.
+
+    server-only draft: recover the first populated, valid plan in UI order
+    for old saves. Respect an explicitly selected empty plan (take off all).
+    """
+    current = root.get('current_plan', 0)
+    if current != 0:
+        return current
+    plans = root.get('equip_plans', {})
+    for index in range(1, EQUIP_PLAN_INDEX_NUM + 1):
+        slots = set()
+        for cid, slot in plans.get(index, {}).items():
+            if cid in ('miaowu', 'miaowu_link', 'link_category'):
+                continue
+            card = _find_card(root, cid)
+            if (not card or card.get('ID') != cid or card['No'] not in tw.rows['renwuzhi_card']
+                    or type(slot) is not int or not 1 <= slot <= EQUIP_PLAN_SLOT_NUM or slot in slots):
+                break
+            slots.add(slot)
+        else:
+            if slots:
+                return index
+    return 0
+
+
+def repair_current_plan(state, tw):
+    root = _cards_root(state)
+    if root and not root.get('current_plan') and (index := active_plan(root, tw)):
+        root['current_plan'] = index
+
+
 def _card_plan_save(work, tw, plan_index, plan_dict, miaowu_link):
     if type(plan_index) is not int or not 1 <= plan_index <= EQUIP_PLAN_INDEX_NUM:
         return ERR_INVALID_PLAN_INDEX, False
@@ -1634,6 +1666,7 @@ def _card_plan_save(work, tw, plan_index, plan_dict, miaowu_link):
     if last_switch is not None:
         plans['last_switch_ts'] = last_switch
     root['equip_plans'] = plans
+    repair_current_plan(work, tw)
     return ERR_OK, True
 
 
@@ -1654,7 +1687,9 @@ def _card_plan_switch(work, tw, plan_index, now):
     plans = root.get('equip_plans') or {}
     if not isinstance(plans.get(plan_index), dict):
         return ERR_INVALID_PLAN_INDEX, False
-    if root.get('current_plan', 0) == plan_index:
+    # PersonaChuzhan.save_plan/switch_to_plan:373,378 and _handle_switch_plan:446.
+    # First explicit confirmation after auto-selection starts the normal cooldown.
+    if root.get('current_plan', 0) == plan_index and plans.get('last_switch_ts'):
         return ERR_PLAN_INDEX_NOT_CHANGE, False
     cooldown = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get('plan_switch_cd', 3)
     last = plans.get('last_switch_ts', 0)

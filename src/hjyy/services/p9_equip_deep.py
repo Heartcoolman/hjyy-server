@@ -589,6 +589,12 @@ def teji_xiuwei(item, tw):
     return total + peak - peak_discount
 
 
+def worn_teji_xiuwei(state, tw):
+    """formula_player[486,2656]. Excludes bag, broken gear and jade previews."""
+    return sum(teji_xiuwei(item, tw) for item, _ in _active(state, tw)
+               if item.get('passive_skill') or item.get('own_skills'))
+
+
 def teji_attack_preview(state, tw):
     """stuff_info_special_skill:207, 雁行 description only, not a second stat grant."""
     copies = sum(item.get('passive_skill') == 87 for item, _ in _active(state, tw))
@@ -709,7 +715,7 @@ def inherit(state, tw, *args):
 def bonuses(state, tw):
     """Only the additional unrounded values. equipment.bonuses already adds base refine."""
     result = Counter()
-    for item, row in _active(state, tw):
+    for item, row in sorted(_active(state, tw), key=lambda pair: pair[0]['No']):
         # Equip.get_equip_skill_attr:787 adds the active entry only.
         result.update(item.get('add_skill', {}))
         if item.get('purify_level'):
