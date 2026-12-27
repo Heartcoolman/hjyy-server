@@ -176,6 +176,7 @@ class DungeonFlow:
         self.room_owners = {}
         self.room_exits = {}
         self.room_returned = set()
+        self.room_notices = set()
         self.point_actors = {}
         self.point_actions = {}
         self.point_holds = {}
@@ -1176,10 +1177,17 @@ class DungeonFlow:
         for op in ops:
             kind = op[0]
             if kind == 'space' and op[1].startswith('space_events_'):
-                row = self.events[int(op[1].rsplit('_', 1)[1])]
+                number = int(op[1].rsplit('_', 1)[1])
+                row = self.events[number]
                 scope = row.get('effective_scene')
                 if (child and room not in (scope or ())) or (not child and scope):
                     continue
+                if child and row['No'] in (CUTSCENE, DIALOG):
+                    # A player can load their room after other members have
+                    # received its scene-specific introduction.
+                    if (pid, number) in self.room_notices:
+                        continue
+                    self.room_notices.add((pid, number))
                 if row['No'] == CUTSCENE:
                     self.issued_movies.add((pid, op[2]['id']))
             if kind == 'space' and op[1] == 'quest_no' and self.gameplay_open - self.gameplay_done:
@@ -1251,6 +1259,12 @@ class DungeonFlow:
             return
         pid = player.session.entity.wire_id
         ops = self.snapshot_ops(inst, now_wall)
+        room = self.room_for(pid)
+        if player.actor.body.spaceno != self.scene and room and room not in self.room_exits:
+            for number, value in self.emitted_events:
+                row = self.events[number]
+                if row['No'] in (CUTSCENE, DIALOG) and room in row.get('effective_scene', ()):
+                    ops.append(('space', f'space_events_{number}', value))
         if pid not in self.joined:
             ops.extend(op for op in self.initial_ops
                        if op[0] == 'rpc' or op[0] == 'space' and op[1].startswith('space_events_')

@@ -47,8 +47,9 @@ def _fight(inst, player, serials, origin, *, child=False, approach_only=False):
     actors = []
     for serial in sorted(serials):
         actor = inst.by_serial.get(serial)
-        if (actor and not actor.body.retired and actor.body.died is None
-                and actor.body.attrs['HP'] > 0):
+        if (actor and serial not in inst.flow.killed and not actor.body.retired
+                and actor.body.died is None and actor.body.attrs['HP'] > 0
+                and actor.body.point.template.get('is_able_choosed') != 0):
             actors.append(actor)
     if not actors:
         return

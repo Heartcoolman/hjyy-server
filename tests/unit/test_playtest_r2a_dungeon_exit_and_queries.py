@@ -27,6 +27,9 @@ class PlaytestR2A(OfflineTest):
     open_peers = coop.DungeonCoop.open_peers
     new_peer = coop.DungeonCoop.new_peer
     make_team = coop.DungeonCoop.make_team
+    _stop_dungeon_loop = coop.DungeonCoop._stop_dungeon_loop
+    _flow_step = coop.DungeonCoop._flow_step
+    _flow_trap = coop.DungeonCoop._flow_trap
 
     async def enter_2040(self, leader, members=()):
         await leader.call('apply_enter_space', 2040, b'', {})
@@ -99,13 +102,13 @@ class PlaytestR2A(OfflineTest):
         (leader, lp, _), _ = await self.make_team(0, [])
         await self.enter_2040(leader)
         inst = self.mgr.instance_for_player(lp)
+        await coop.DungeonCoop._reach_first_xianyu_wave(self, inst)
         entering = {serial: actor for serial, actor in inst.by_serial.items()
                     if actor.body.point.template.get('enter_action')}
         self.assertEqual(sorted(entering), list(range(3, 12)))
         first = entering[3]
         pose = first.body.position, first.body.yaw
-        other = next(a for s, a in inst.by_serial.items() if s not in entering)
-        for bad in ((b'unknown', list(pose[0]), 0.0), (other.entity.wire_id, list(pose[0]), 0.0),
+        for bad in ((b'unknown', list(pose[0]), 0.0),
                     (first.entity.wire_id, [1.0, 2.0], 0.0),
                     (first.entity.wire_id, list(pose[0]), float('nan'))):
             await leader.call('report_enter_action_end', *bad)
@@ -122,12 +125,21 @@ class PlaytestR2A(OfflineTest):
         session = lp.session
         self.assertIsNone(self.mgr.finish_enter_action(
             session, first.entity.wire_id, list(pose[0]), 0.0))
+        # The actors without enter_action do not exist until RELEASE 5.
+        await coop.DungeonCoop._flow_kill_wait(self, inst, 4)
+        other = next(a for s, a in inst.by_serial.items() if s not in entering)
+        self.assertFalse(other.body.point.template.get('enter_action'))
+        await leader.call('report_enter_action_end', other.entity.wire_id, list(pose[0]), 0.0)
+        await leader.call('rpc_team_add_is_team_has_add')
+        await leader.wait_rpc('rpc_team_add_is_team_has_add_back')
+        self.assertEqual(inst.entered, set(range(3, 12)))
 
     async def test_team_reports_share_one_marker_without_changing_combat(self):
         (leader, lp, _), members = await self.make_team(0, [1])
         await self.enter_2040(leader, members)
         member, mp = members[0]
         inst = self.mgr.instance_for_player(lp)
+        await coop.DungeonCoop._reach_first_xianyu_wave(self, inst)
         actor = inst.by_serial[3]
         before = (inst.stage_index, inst.boss_in_combat, actor.body.attrs['HP'])
         for peer in (leader, member):

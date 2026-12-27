@@ -541,12 +541,20 @@ class Dungeons(Case):
         before = len(events(a, 'bot_leader_operation'))
         await self.rooms._refresh_bot_leaders(inst)
         self.assertEqual(before, len(events(a, 'bot_leader_operation')))
-        self.world.now += TW.get('dungeon_bot_config', 1)['zhandouhuifu_shijian']
+        self.world.now += 2
+        self.assertFalse(await self.rpc(a, 'bot_leader_leave_from_pause'))
+        self.world.now += 1
         self.assertTrue(await self.rpc(a, 'bot_leader_leave_from_pause'))
         self.assertTrue(await self.rpc(b, 'bot_fellow_leave_from_pause'))
         self.assertEqual(before + 1, len(events(a, 'bot_leader_operation')))
         self.assertEqual(events(b, 'bot_fellow_enter'), [('stop',)])
         self.assertFalse(await self.rpc(a, 'bot_leader_leave_from_pause'))
+        with patch.object(a.combat, 'in_battle', True):
+            self.assertTrue(await self.rpc(a, 'bot_leader_enter_in_pause'))
+            self.world.now += 3
+            self.assertFalse(await self.rpc(a, 'bot_leader_leave_from_pause'))
+            self.world.now += TW.get('dungeon_bot_config', 1)['zhandouhuifu_shijian'] - 3
+            self.assertTrue(await self.rpc(a, 'bot_leader_leave_from_pause'))
 
     async def test_unmatched_payloads_leave_all_character_snapshots_and_rooms_unchanged(self):
         p = await self.make(1)

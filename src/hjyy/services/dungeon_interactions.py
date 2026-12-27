@@ -7,6 +7,7 @@ interact_handler:735–755,771,782–848,877–892 and interact_com_service:
 751–777,797–835 read the transition, wait time, input and cancel by eid.
 mining:246–252,440 and imp_interactcom:37–43 start and cancel collection.
 interact_com_service:414–430 and imp_interactcom:16–33 cover carry actions.
+imp_interactcom_farm:15–53 dispatches one (err, info) operation response.
 Each command is scoped to the issuing avatar's current view. server-only draft.
 """
 from dataclasses import dataclass
@@ -163,6 +164,7 @@ async def _take(world, flow, player, point):
             or not scene.idle(player)):
         return await deliver(player, _PICK + '_back', 108148)
     flow.point_holds[pid] = point
+    flow.entities_dirty = True
     fields = dict(pick_up_id=point.actor.entity.wire_id, pick_up_no=point.key)
     try:
         receipts = await scene.commit(world, [(player, {'interactcom': fields})])
@@ -179,6 +181,7 @@ async def _drop(world, flow, player):
     pid = eid(player)
     flow.point_holds.pop(pid, None)
     flow.point_actions.pop(pid, None)
+    flow.entities_dirty = True
     fields = dict(pick_up_id=b'', pick_up_no='')
     receipts = await scene.commit(world, [(player, {'interactcom': fields})])
     await scene.finish(world, receipts, player)
@@ -311,6 +314,7 @@ async def _collect(world, inst, player, point):
     if receipt.result == b'limited':
         return await deliver(player, _FINISH, 108311)
     point.consumed = True
+    inst.flow.entities_dirty = True
     await manager._flush_reward_locked(player)
     await deliver(player, _FINISH, 0)
 
@@ -334,7 +338,6 @@ async def _complete_locked(world, inst, player, action, now):
         if flow.point_holds.get(eid(player)) is point:
             point.consumed = True
             await _drop(world, flow, player)
-        await deliver(player, _USE_BACK, 0, {'way_id': action.way})
 
 
 async def _areas(world, flow, player, now):

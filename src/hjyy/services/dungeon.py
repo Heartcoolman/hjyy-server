@@ -98,7 +98,9 @@ SUPPORTED_SPACENOS = FIVE_PERSON | TEN_PERSON
 
 def is_child_scene(tw, number):
     """A night room is part of a dungeon but never a public entry point."""
-    scenes = tw.rows['scene_info']
+    if type(number) is not int or tw is None:
+        return False
+    scenes = tw.rows.get('scene_info', {})
     parent = scenes.get(number, {}).get('main_scene')
     return (parent in SUPPORTED_SPACENOS
             and number in scenes.get(parent, {}).get('child_ins_no', ()))
@@ -571,6 +573,8 @@ class DungeonManager:
 
     def _in_copy(self, inst, player):
         raw = getattr(player, 'space_id', None)
+        if getattr(inst, 'flow', None) is not None and not raw:
+            return False
         if raw and self.world.app.codec.wire(raw) != inst.space_id:
             return False
         scene = player.actor.body.spaceno
@@ -2002,11 +2006,8 @@ class DungeonManager:
         await self._refresh_bot_leaders(inst)
 
     async def _refresh_bot_leaders(self, inst):
-        try:
-            from hjyy.entities.avatar_members import imp_bot_leader
-            await imp_bot_leader.refresh(self, inst)
-        except Exception:
-            pass
+        from hjyy.entities.avatar_members import imp_bot_leader
+        await imp_bot_leader.refresh(self, inst)
 
     async def _finish_dungeon(self, inst):
         if (inst.destroyed or inst.flow is None or not inst.flow.ready_for_clear()
