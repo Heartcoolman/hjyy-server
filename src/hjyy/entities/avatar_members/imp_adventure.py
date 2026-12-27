@@ -16,6 +16,10 @@ async def request(session, name, args):
             or await pvp.intercept(session, name, args)
             or await wars.collect_force(session, name, args) or await wars.abandon_collection(world, player)):
         return
+    if name == 'rpc_abandon_collect':
+        from . import imp_life_craft
+        if await imp_life_craft.abandon(session):
+            return
     if not world.adventure_npc:
         return
     async with player.lock:

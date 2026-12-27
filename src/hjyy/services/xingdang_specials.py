@@ -31,7 +31,7 @@ Inference
 - max_bury_count limits burials per day; an appraisal product marked
   collection=1 enters grave_antique_collection; money_start opens a stock
   account; tax_deal is charged on sales; grow_full is the growth of one feed;
-  on_sale_fee is a percentage; the talisman costs haoxia_huafu.cost 侠义.
+  the talisman costs haoxia_huafu.cost 侠义.
 - Which ERR_XUANSHANG_* code answers which refusal follows the code's name.
 - A drinking round is one hand, the other hand, then which of the two to keep;
   drink_max is the player's capacity and drink_capacity the NPC's; a lost cup
@@ -39,24 +39,38 @@ Inference
 - haoxia_cultivate.unlock_difficulty gates the difficulty the level screen asks for.
 - Reply payload keys the client readers above do not name.
 
-SERVER_DRAFT_POLICY (single character, no other players or market)
+SERVER_DRAFT_POLICY
 - Taking back a buried antique returns exactly what was buried.
 - Stock prices stay at trader_stock_info.price_initial.
 - A lost drinking game raises drunk_level by one.
-- The bounty market lists no one else's tasks.
+- No new bounty escrow until a shared claim/settlement service exists.
+- chef_cook_process:37,167 and chef_cook_service:113,298 use a process
+  graph (op, add_stuff, undertake), charging the maximum step energy.
+  Match only complete elite_chef_flow_path rows with unlocked operations
+  and unambiguous menu rewards. state_chef_cook:52 reads the five reply keys.
+- delivery_shop_sell_detail:136 multiplies on_sale_fee by price, capped,
+  paid in TYPE_GOLD. elite_chef_shop_service:119 sends pid/sid/price/stuff_no.
+  delivery_shop_page:902 removes sid after purchase. SERVER_DRAFT_POLICY:
+  settle in currency_no with fee rounded up, immediate credit to an online
+  seller, no mail, comments, cooked quality, double dishes or offline sales.
 
 Gaps
-- Digging others' antiques; dish recipes (rpc_elite_chef_cook); other shops and
-  turtles; 太歲 talismans; bounty acceptance, completion and expiry; drinking
-  and 正气值 score columns of the reward rows; drinking difficulties 4 and 5
+- Digging others' antiques; noncanonical cooking graphs; other players'
+  turtles; 太歲 talismans; bounty acceptance, completion and expiry;
+  unmapped reward scores and drinking difficulties 4 and 5
   (difficulty_drink_factor has three entries).
 """
+import asyncio
+from collections import Counter
+from contextlib import AsyncExitStack
 from copy import deepcopy
 from datetime import datetime, timedelta
 from math import ceil
 from uuid import uuid4
 
-from hjyy.services import day_play, xingdang_growth as growth
+from hjyy.services import day_play, item_routing, xingdang_growth as growth
+from hjyy.sync.live import FieldError
+from hjyy.sync.schema import View
 from hjyy.services.cycled_tasks import _consume
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.p7_xingdang import show_stock_account
@@ -88,6 +102,7 @@ ERR_MAX_COUNT = 136189
 ERR_NOT_ENOUGH_MONEY = 136190
 ERR_NOT_ITEM = 136191
 ERR_NOT_ITEM_WHEN_UNSELL = 136192
+ERR_SERVER_BUSY = 136195
 ERR_NOT_BUY_SELF = 136196
 ERR_STUFF_FULL = 136210
 ERR_NOT_PARAM = 209780
@@ -326,19 +341,95 @@ def collection_reward(data, tw, *, bound):
 
 # 神厨
 
-def cook(data):
+def _graph(rows):
+    if type(rows) not in (tuple, list) or any(type(r) not in (tuple, list)
+                                             or any(type(n) is not int for n in r) for r in rows):
+        return None
+    return tuple(tuple(r) for r in rows)
+
+
+def cook(data, tw=None, process=None, *, now=None, rng=growth.RANDOM):
     if growth.current(data) != ELITE_CHEF:
         return ERR_NOT_ELITE_CHEF, {}
-    raise Unsupported('dish_recipe_resolution_unknown')
+    if tw is None or not tw.rows.get('elite_chef_flow_path'):
+        raise Unsupported('dish_recipe_resolution_unknown')
+    if type(process) is not dict or process.get('shenxiangu', 0) != 0:
+        return ERR_NOT_PARAM, {}
+    ops = process.get('op')
+    if not ops or type(ops) not in (tuple, list) or any(type(n) is not int for n in ops):
+        return ERR_NOT_PARAM, {}
+    ingredients, parents = _graph(process.get('add_stuff')), _graph(process.get('undertake'))
+    level = growth.level_of(data)
+    rank = tw.get('new_identity_attr', f'1_{level}')
+    if (not ingredients or not parents or len(ops) > rank['cook_step_num']
+            or not len(ops) == len(ingredients) == len(parents)):
+        return ERR_NOT_PARAM, {}
+    flows = [row for row in tw.rows['elite_chef_flow_path'].values()
+             if tuple(ops) == row['op_id'] and ingredients == row['ingredients_id']
+             and parents == row['pre_id']]
+    if len(flows) != 1:
+        return ERR_NOT_PARAM, {}
+    flow, = flows
+    no = flow['food_id']
+    menu = tw.get('elite_chef_menu_normal', flow['recipe_id'])
+    unlock = tw.rows.get('elite_chef_reborn_menu_unlock_rule', {}).get(no)
+    if (not unlock or level < unlock['unlock_level'] or menu['item_id'] != no
+            or len(menu.get('reward_id', ())) != 1 or menu.get('grade_threshold') != (0,)
+            or any(growth.skill_rank(data, tw, 1, op) < need for op, need in
+                   zip(unlock['op_ids'], unlock['op_levels'], strict=True))):
+        return ERR_NOT_PARAM, {}
+    activity, sizes = 0, []
+    for i, op in enumerate(ops):
+        step = tw.get('new_identity_skill', f'1_{op}_{growth.skill_rank(data, tw, 1, op)}')
+        inputs = {k: v for j in parents[i] for k, v in sizes[j].items()}
+        inputs.update({n: tw.get('stuff_items', n)['initial_size'] for n in ingredients[i]})
+        if not inputs:
+            return ERR_NOT_PARAM, {}
+        if 'size_condition' in step:
+            low, high = step['size_condition']
+            if any(not low <= size < high for size in inputs.values()):
+                return ERR_NOT_PARAM, {}
+        sizes.append({n: step.get('size_absolute', size * step.get('size_relative', 1))
+                      for n, size in inputs.items()})
+        energy = max(tw.get('stuff_items', n)['energy_consumed'] for n in inputs)
+        activity = max(activity, ceil(energy * step.get('energy_consumed_times', 1)))
+    if data['identity'].get('new_identity_jingli', 0) < activity:
+        return ERR_NOT_PARAM, {}
+    trial = deepcopy(data)
+    for item, qty in Counter(n for group in ingredients for n in group).items():
+        if not item_routing.consume_material(trial, tw, item, qty):
+            return ERR_NOT_ITEM, {}
+    trial['identity']['new_identity_jingli'] -= activity
+    # A cooked dish must have its own instance ID for state_chef_cook:52.
+    if tw.get('stuff_items', no).get('wraplimit', 1) != 1:
+        return ERR_NOT_PARAM, {}
+    before = set(trial.get(DISHES, {}))
+    try:
+        item_routing.grant_stacks(trial, tw, [(no, 1)], bind=0)
+        new, = (key for key, obj in item_entries(trial[DISHES])
+                if key not in before and obj['No'] == no)
+        _, unpaid = growth.reward(trial, tw, menu['reward_id'][0], bound=True, rng=rng, now=now)
+    except FieldError:
+        return ERR_STUFF_FULL, {}
+    data.update(trial)
+    return OK, dict(op=list(ops), op_whether_success=[True] * len(ops), stuff_no=no,
+                    stuff_id=new, is_double=False, unpaid=unpaid)
 
 
-def shop_sell(data, tw, now, stuff_id, price, hide_tags):
+def shop_sell(data, tw, now, stuff_id, price, hide_tags, *, market=False):
     dishes = data.get(DISHES, {})
-    item = None if stuff_id == 'capacity' else dishes.get(stuff_id)
-    goods = tw.rows['chef_commerce_shop_goods'].get(item['No']) if item else None
+    item = dishes.get(stuff_id)
+    if type(item) is not dict:
+        return ERR_NOT_ITEM, {}
+    goods = tw.rows['chef_commerce_shop_goods'].get(item.get('No'))
     if goods is None:
         return ERR_NOT_ITEM, {}
-    if not goods['price_lower_limit'] <= price <= goods['price_upper_limit']:
+    if (type(price) is not int or not goods['price_lower_limit'] <= price <= goods['price_upper_limit']
+            or item.get('bind') or not item.get('wrap_count') or hide_tags):
+        return ERR_NOT_PARAM, {}
+    if not market:
+        return ERR_SERVER_BUSY, {}  # The legacy adapter cannot transfer the dish.
+    if growth.current(data) != ELITE_CHEF:
         return ERR_NOT_PARAM, {}
     setting = tw.rows['chef_commerce_shop_setting'][1]
     shop = data.setdefault(SHOP, {})
@@ -347,11 +438,11 @@ def shop_sell(data, tw, now, stuff_id, price, hide_tags):
     numbers = {listing['No'] for listing in shop.values()}
     if item['No'] not in numbers and len(numbers) >= setting['type_max']:
         return ERR_MAX_NO, {}
-    fee = min(ceil(price * setting['on_sale_fee'] / 100), setting['on_sale_fee_max'])
-    if not growth.pay(data, goods['currency_no'], fee):
+    fee = min(round(price * setting['on_sale_fee']), setting['on_sale_fee_max'])
+    if not growth.pay(data, 3, fee):
         return ERR_NOT_ENOUGH_MONEY, {}
     sid = _new_id()
-    listing = {key: value for key, value in item.items() if key != 'index'}
+    listing = {key: value for key, value in item.items() if key in ('No', 'bind', 'stuff_add_ts')}
     shop[sid] = {**listing, 'wrap_count': 1, 'price': price, 'ts': now, 'sid': sid}
     if item.get('wrap_count', 1) > 1:
         item['wrap_count'] -= 1
@@ -367,7 +458,7 @@ def shop_unsell(data, tw, sid):
         return ERR_NOT_ITEM_WHEN_UNSELL, {}
     dishes = data.setdefault(DISHES, {})
     capacity = dishes.setdefault('capacity', tw.rows['stuff_config'][28]['initial_num'])
-    used = {item.get('index') for key, item in dishes.items() if key != 'capacity'}
+    used = {item['index'] for _, item in item_entries(dishes)}
     index = next((i for i in range(1, capacity + 1) if i not in used), None)
     if index is None:
         return ERR_STUFF_FULL, {}
@@ -378,8 +469,91 @@ def shop_unsell(data, tw, sid):
 
 
 def shop_buy(data, sid):
-    """No other character lists anything, so only the refusals are reachable."""
+    """Legacy adapter lacks the seller and quote. Never debit it."""
     return (ERR_NOT_BUY_SELF if sid in data.get(SHOP, {}) else ERR_NOT_ITEM), {}
+
+
+def purchase(buyer, seller, tw, sid, price, stuff_no):
+    """Two detached, independently authenticated character states."""
+    if buyer is seller:
+        return ERR_NOT_BUY_SELF, {}
+    listing = seller.get(SHOP, {}).get(sid)
+    if not listing or listing.get('sid') != sid or listing.get('wrap_count') != 1:
+        return ERR_NOT_ITEM, {}
+    goods = tw.rows['chef_commerce_shop_goods'].get(listing.get('No'))
+    if (not goods or type(price) is not int or type(stuff_no) is not int
+            or listing.get('bind') or stuff_no != listing['No'] or price != listing.get('price')
+            or not goods['price_lower_limit'] <= price <= goods['price_upper_limit']):
+        return ERR_NOT_PARAM, {}
+    trial = deepcopy(buyer)
+    if not growth.pay(trial, goods['currency_no'], price):
+        return ERR_NOT_ENOUGH_MONEY, {}
+    try:
+        item_routing.grant_stacks(trial, tw, [(stuff_no, 1)], bind=1)
+    except FieldError:
+        return ERR_STUFF_FULL, {}
+    growth.earn(seller, goods['currency_no'], price - ceil(price * goods['fee']))
+    del seller[SHOP][sid]
+    buyer.update(trial)
+    return OK, {'sid': sid}
+
+
+async def shop_purchase(session, pid, sid, price, stuff_no):
+    """Locked pair + one SQLite transaction. No remote stall lookup."""
+    from hjyy.services import p10_scene
+    from hjyy.storage.lunjian import save_opponent
+
+    world = session.app.world
+    wire = pid.encode() if isinstance(pid, str) else pid
+    buyer = world.players.get(session.entity.guid)
+    seller = p10_scene.by_id(world, wire)
+    if not buyer or not seller or buyer.session is not session:
+        return ERR_NOT_ITEM, {}
+    if buyer is seller:
+        return ERR_NOT_BUY_SELF, {}
+    async with AsyncExitStack() as stack:
+        for peer in sorted((buyer, seller), key=lambda p: p.actor.guid):
+            await stack.enter_async_context(peer.lock)
+        if (not p10_scene.active(world, buyer) or buyer.session is not session
+                or p10_scene.by_id(world, wire) is not seller):
+            return ERR_NOT_ITEM, {}
+        mirror = seller.actor.properties.fork()
+        sale = mirror.snapshot(View.STORE)
+        trial = buyer.actor.properties.snapshot(View.STORE)
+        code, payload = purchase(trial, sale, world.tw, sid, price, stuff_no)
+        if code != OK:
+            return code, payload
+        operation = 'chef.' + uuid4().hex
+        receipts = []
+
+        def paid(state):
+            state['base']['silver'] = trial['base']['silver']
+            state[DISHES] = trial[DISHES]
+            return b'purchase'
+
+        def sold(state):
+            state['base']['silver'] = sale['base']['silver']
+            state[SHOP] = sale[SHOP]
+            return b'sold'
+
+        def persist(db, entity, saved):
+            receipts.append(save_opponent(db, mirror, operation, sold))
+
+        # Like lunjian_battle.settle, keep both locks until BOTH in-memory
+        # revisions have caught up with the joint SQLite commit.
+        pending = asyncio.create_task(world.change_locked(buyer, operation, paid, extra_commit=persist))
+        cancelled = False
+        while not pending.done():
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                cancelled = True
+        receipts.append(pending.result())
+        seller.actor.properties.publish(mirror)
+        if cancelled:
+            raise asyncio.CancelledError
+        await p10_scene.finish(world, receipts, buyer, seller)
+        return code, payload
 
 
 # 大亨: stocks
@@ -787,7 +961,7 @@ def drink_phase(data, tw, now, phase_idx, choice, pid, *, bound, rng=growth.RAND
     else:
         won = not drink['npc_hp']
         stuffs, unpaid = growth.reward(data, tw, npc['hero_success' if won else 'hero_fail'],
-                                       bound=bound, rng=rng)
+                                       bound=bound, rng=rng, now=now)
         state['drink'] = {}
         state['task_num_today'] += 1
         # play_index[544].gameplay_info: daily first participation in
@@ -901,12 +1075,23 @@ def _add(mapping, key, amount):
     return result
 
 
-def bounty_page(rpc_data):
-    """The market shows other characters' bounties; there are none."""
+def bounty_page(rpc_data, *, boards=(), viewer=None, now=0):
+    """Only persisted, unclaimed listings from other owners may be shown."""
     page, play = rpc_data.get('page_index', 0), rpc_data.get('play_index', 0)
     if type(page) is not int or type(play) is not int:
         raise Unsupported('invalid_bounty_page')
-    return OK, {'total_task_num': 0, 'page_inx': page, 'play_inx': play, 'data': []}
+    # reward_service.rpc_reward_fetch_data_back:287 reads play_inx per row.
+    rows = []
+    for pid, public in boards:
+        if pid == viewer:
+            continue
+        for sid, item in public.items():
+            if (type(item) is dict and item.get('ID') == sid and not item.get('fetch')
+                    and item['start_ts'] <= now < item['end_ts'] and (not play or play == item['No'])):
+                rows.append(dict(ID=sid, pid=pid, play_inx=item['No'], inst_no=item['inst_no'],
+                                 start_ts=item['start_ts'], cost=item['cost'], num=item['num']))
+    return OK, dict(total_task_num=len(rows), page_inx=page, play_inx=play, data=rows,
+                    page_count=int(bool(rows)))
 
 
 def publish_bounty(data, tw, now, play_id, count, cost_count, inst_no):
@@ -916,7 +1101,7 @@ def publish_bounty(data, tw, now, play_id, count, cost_count, inst_no):
     token, least = row['poster_reward_cost_token_least']
     if count < 1 or cost_count < least:
         return ERR_XUANSHANG_STUFF_COST_NUM, {}
-    board = data.setdefault('xuanshang', {})
+    board = data.get('xuanshang', {})
     if board.get('num_map', {}).get(play_id, 0) + count > row.get('daily_max', 0):
         return ERR_XUANSHANG_DAY_PLAY_NUM, {}
     total = count * cost_count
@@ -924,16 +1109,9 @@ def publish_bounty(data, tw, now, play_id, count, cost_count, inst_no):
     high = total - low
     if held(data, TOKEN_HIGH) < high:
         return ERR_XUANSHANG_STUFF_COUNT, {}
-    for number, amount in ((TOKEN_LOW, low), (TOKEN_HIGH, high)):
-        if amount:
-            _consume(data, number, amount)
-    item_id = _new_id()
-    board[item_id] = {'ID': item_id, 'No': play_id, 'num': count, 'cost': cost_count,
-                      'inst_no': inst_no, 'start_ts': now, 'end_ts': next_refresh(tw, now),
-                      'fetch': 0, 'paid_low': low, 'paid_high': high}
-    board['num_map'] = _add(board.get('num_map', {}), play_id, count)
-    board['instance_num_map'] = _add(board.get('instance_num_map', {}), inst_no, count)
-    return OK, {'ID': item_id}
+    # A personal receipt cannot establish a shared claim or settle an
+    # activity completed by a second player. Old escrow remains refundable.
+    return ERR_XUANSHANG_CANNOT_XUANSHANG, {}
 
 
 def _bounty(data, item_id):

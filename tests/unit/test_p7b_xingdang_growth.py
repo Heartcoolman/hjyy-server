@@ -170,6 +170,7 @@ def event(sent_args):
 
 class Contract(unittest.TestCase):
     ARITIES = {
+        'rpc_elite_chef_shop_get_item_by_pid': 1,
         'new_identity_upgrade_level': 0, 'new_identity_upgrade_skill': 1,
         'new_identity_assign_attr': 1, 'new_identity_take_on_equip': 1,
         'new_identity_take_off_equip': 1, 'identity_upgrade': 2,
@@ -179,7 +180,7 @@ class Contract(unittest.TestCase):
         'rpc_new_identity_steal_npc': 1, 'rpc_new_identity_rob_npc': 1,
     }
 
-    def test_routes_are_the_fifteen_client_calls(self):
+    def test_routes_match_client_calls(self):
         routes = Registry(catalog=RPCS).current.by_name
         self.assertEqual(set(imp_xingdang_growth.ROUTES), set(self.ARITIES))
         for name, arity in self.ARITIES.items():
@@ -320,11 +321,10 @@ class Growth(Flow):
         self.assertEqual(await upgrade(102), growth.OLD_ERR_CRAFT_LEVEL_LIMIT)
         await game.server_event('level', lambda s: s['identity'].update(
             craft_cultivate_level=row['job_level_req']))
-        self.assertEqual(await upgrade(102), growth.OLD_OK)
-        saved = game.state()
-        self.assertEqual((saved['identity']['craft_skill_level'], saved['base']['gold']),
-                         ({102: 1}, 0))
-        self.assertEqual(await upgrade(102), growth.OLD_ERR_CRAFT_LEVEL_LIMIT)
+        before = game.state()
+        self.assertEqual(await game.call('identity_upgrade_craft_skill', 102), [])
+        self.assertEqual(game.gaps[-1][1], 'identity_skill_effect_unknown')
+        self.assertEqual(game.state(), before)
 
         other = self.harness(character(identity=2))
         args = self.answer(await other.call('identity_upgrade_craft_skill', 102),

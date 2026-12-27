@@ -22,8 +22,12 @@ async def _call(session, name, reply, operate):
             result[:] = [number]
             return code
 
+        def prepare(data):
+            day_play.refresh(data, tw, now)
+            fuyuan.refresh(data, tw, now)
+
         await day_play.transact(
-            session, player, name, lambda data: day_play.refresh(data, tw, now), apply,
+            session, player, name, prepare, apply,
             lambda code, data: [(reply, code, [result[0]] if code == fuyuan.OK else [])])
 
 

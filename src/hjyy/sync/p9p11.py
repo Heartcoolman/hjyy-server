@@ -64,6 +64,12 @@ def extend(schema):
         'arena': _with(old['arena'], p11_pvp_guild.ARENA_CHILDREN),
         'team': _with(team, {'task_data': _with(team.children['task_data'],
                                                   p11_dmj_pve.TEAM_TASK_CHILDREN, {
+            # yabiao_service:125-142 and yabiao_manager:53-62.
+            'yabiao_team_data_key': Rule(dict, PRIVATE, children={
+                'dest_man_id': Rule(int, PRIVATE), 'dest_space': Rule(int, PRIVATE),
+                'mache_id': Rule(bytes, PRIVATE), 'mache_space_no': Rule(int, PRIVATE),
+                'mache_position': Rule(list, PRIVATE, item=Rule(float, PRIVATE))}),
+        }, {
             # xingshang_service.get_goods_inventory:170 / get_goods_last_price:180
             name: Rule(dict, PRIVATE, keys=(int,), item=Rule(int, PRIVATE))
             for name in ('xingshang_count_data', 'xingshang_price_data')})}),
