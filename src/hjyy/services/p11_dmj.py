@@ -434,7 +434,7 @@ def _spawn(world, scene, serial, number, xyz, yaw, level, effects, now):
     proto = tw.get('proto_monsters', template['prototype_id'])
     innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
     point = MonsterPoint(scene, serial, number, Stationary(tuple(xyz), float(yaw)), template,
-                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto),
+                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto, template),
                          proto.get('death_remain_time', 8), None, watch=True)
     mob = point.create(world.app)
     for buff in effects:

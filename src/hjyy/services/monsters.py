@@ -32,18 +32,32 @@ MONSTER = Rule(dict, PUBLIC, children={
 })
 
 
-def _attack(tw, proto):
+def positive_skills(template, proto):
+    # common/property_define/monster/skills.py:64–70 uses the combatant's
+    # own list first. Several different AIs share the same prototype.
+    return template.get('skill_list') or proto.get('posi_skill', ())
+
+
+def _attack(tw, proto, template=None):
     """Select the first direct, repeatable attack from the prototype's positive skills."""
-    for no in proto.get('posi_skill', ()):
+    for no in positive_skills(template or {}, proto):
         row = tw.rows['skill'].get(f'{no}_1')
         if not row or not row.get('atk_type'):
+            continue
+        if template and template.get('skill_list') and not row.get('SKILL_POWER'):
+            # The school list can include Avatar moves with no monster
+            # formula. Do not borrow a player's skill_dmg level.
             continue
         delay = max(row.get('cd', 0), row.get('common_cd', 0))
         points = tw.rows['hit_points']
         # Some story prototypes (e.g. 23108) omit the array even though
         # hit_points contains a single cue with this exact skill_id.
-        numbers = row.get('hitpoint') or tuple(p['hit_point'] for p in points.values()
-                                                if p.get('skill_id') == no)
+        numbers = row.get('hitpoint') or ()
+        if not numbers or (template and template.get('skill_list')
+                           and not any(f'{no}_1_{number}' in points for number in numbers)):
+            # 201301 still lists the points of 200603. Keep only a direct
+            # binding to the current skill's own hit_points.
+            numbers = tuple(p['hit_point'] for p in points.values() if p.get('skill_id') == no)
         for number in numbers:
             point = points.get(f'{no}_1_{number}')
             if not point or not point.get('damage_pct') or point['skill_id'] != no:
@@ -144,6 +158,7 @@ class Monster:
     retired: bool = False
     returning: bool = False
     resolving: bool = False
+    resolution: object | None = None
     moved: bool = False
     last_step: float = 0
     next_attack: float = 0
@@ -296,6 +311,12 @@ class Monster:
             return False
         if not self.target or not self.point.attack or leader is None:
             return False
+        if self.boss_state is not None:
+            animation = self.boss_state.animation
+            if animation is not None and now < animation.until:
+                # A telegraphed attack keeps the announced facing. A moving
+                # target can leave the box or fan before the actual hit cue.
+                return False
         _, point, radius, _ = self.point.attack
         destination = leader.actor.body.position
         if not within(self.position, destination, radius, point['height']):

@@ -345,7 +345,7 @@ def dungeon_point(tw, scene_no, serial, number, level, *, placement=None):
     innate = tuple(tw.get('buffs', f'{n}_1') for n in tpl.get('birth_buff', ()))
     return MonsterPoint(scene_no, serial, number, Stationary(xyz, yaw), tpl,
                         monster_attrs(tw, tpl), innate,
-                        boss_ai.engage_attack(tw, number) or _attack(tw, proto),
+                        boss_ai.engage_attack(tw, number) or _attack(tw, proto, tpl),
                         proto.get('death_remain_time', 8), None, watch=True)
 
 
@@ -2218,7 +2218,9 @@ class DungeonManager:
             if stage:
                 for pid in present:
                     player = self._online_player(inst, pid)
-                    if player is not None:
+                    if (player is not None and not player.pending
+                            and player.actor.body.spaceno == actor.body.point.scene
+                            and actor.guid in player.view.members):
                         await self._send_rpc(player, 'rpc_boss_stage_changed',
                                              (no, False, stage))
         inst.boss_in_combat = bool(in_combat and alive_bosses)
