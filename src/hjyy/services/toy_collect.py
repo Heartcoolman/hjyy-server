@@ -121,3 +121,22 @@ def clear_notify(draft, tw, toy_nos):
             del notify[no]
             changed = True
     return changed
+
+
+def placement(tw, toys, story, key):
+    """stuff_func.put_interact_com_in_water:1163-1184 sends toyID, not No.
+
+    A collection entry and a live ToyStuffs instance must refer to the same
+    reusable toy. Never fall back to the ordinary bag or mint a replacement.
+    """
+    stack = toys.get(key)
+    if not isinstance(stack, Mapping) or stack.get('wrap_count') != 1:
+        return None
+    no = stack.get('No')
+    toy = tw.rows['toy_items'].get(no, {})
+    item = tw.rows['stuff_items'].get(no, {})
+    if (toy.get('toy_type') and story.get('toy_collected', {}).get(no)
+            and item.get('if_deduct') and item.get('CD', 0) > 0
+            and item.get('interact_stuff_no')
+            and toy.get('interact_stuff_no') == item['interact_stuff_no']):
+        return stack

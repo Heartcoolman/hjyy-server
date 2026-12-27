@@ -148,6 +148,17 @@ class Travel:
               vertical_return=0.0, player=None):
         self.limits.destination(xyz, yaw)
         maximum = max(self.limits.max_speed, speed_limit or 0)
+        if player is not None and arrival_yaw is None and not player.air.active:
+            from .mounts import motion_limit
+            riding = motion_limit(player, now, xyz)
+            if riding is not None:
+                # Same verified rate as SPD_RIDE_FAST. The generic transport
+                # ceiling also covers boats and swimming and masks slower rides.
+                maximum = riding
+                # PositionInfo carries float32. Tolerate only rounding of
+                # the reported rate, never grant extra distance.
+                if speed > maximum and math.isclose(speed, maximum, rel_tol=1e-7):
+                    speed = maximum
         if not 0 <= speed <= maximum:
             raise MoveError('speed_range')
         dx, dy, dz = (b - a for a, b in zip(old, xyz))

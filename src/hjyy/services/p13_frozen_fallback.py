@@ -205,7 +205,7 @@ _GROUPS = (
         rpc_xy_tour_unlock_space_forever rpc_xy_tour_vote
     """),
     ('侠缘休闲', 2, """
-        action_state_reply_agree action_state_reply_disagree jiayuan_pray_drop_pid
+        jiayuan_pray_drop_pid
         rpc_couple_jump_start_jump rpc_do_invite_couple_sitdown rpc_xy_double_instance_push_gate
         rpc_xy_double_instance_reunion rpc_xy_party_get_title_stuff rpc_xy_party_put_title_stuff
         rpc_xy_party_send_invitations rpc_xy_tour_buy_ticket rpc_xy_tour_use_experience_coupon

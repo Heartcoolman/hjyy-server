@@ -635,10 +635,26 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         owner, rider = self.avatar(ride=1), self.avatar()
         await self.rpc(owner, 'rpc_couple_ride_invite_other', scene.eid(rider))
         self.assertEqual(self.last(owner, 'rpc_couple_ride_invite_back')['e_c'], 111011)
-        self.fixture(owner, mounts_data=dict(dressed_mount_saddles={1: 1}, has_saddles={1: 1}))
-        await self.rpc(owner, 'rpc_couple_ride_invite_other', scene.eid(rider))
-        self.assertEqual(self.last(owner, 'rpc_couple_ride_invite_back')['e_c'], 111011)
-        self.fixture(owner, mounts_data=dict(has_saddles={1: -1}))
+        from hjyy.services.task_items import NormalItems, NORMAL_BAG, item_entries
+        items = NormalItems.load(self.tw)
+        owner.b3_scene_runtime = {}
+        for source in (209012, 209002):
+            before = owner.actor.properties.snapshot(View.STORE)
+            items.initialize(before)
+            items.grant(before, source, 1)
+            self.fixture(owner, **{NORMAL_BAG: before[NORMAL_BAG]})
+            key = next(k for k, v in item_entries(before[NORMAL_BAG]) if v['No'] == source)
+            async with owner.lock:
+                await mounts.unlock_mount_locked(self.world, owner, key)
+            await self.registry.by_name['rpc_mount_equip_saddle'].handler(
+                owner.session, 'rpc_mount_equip_saddle', [1, 1])
+            end = scene.root(owner, 'mounts_data')['has_saddles'][1]
+            if end != -1:
+                async with owner.lock:
+                    await mounts.expire_locked(self.world, owner, end)
+                self.assertFalse(scene.root(owner, 'mounts_data')['dressed_mount_saddles'])
+                await self.rpc(owner, 'rpc_couple_ride_invite_other', scene.eid(rider))
+                self.assertEqual(self.last(owner, 'rpc_couple_ride_invite_back')['e_c'], 111011)
         await self.join_ride(owner, rider)
         await self.rpc(rider, 'rpc_couple_ride_leave_riding')
         self.assertFalse(scene.anchored(rider))

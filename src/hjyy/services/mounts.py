@@ -1,4 +1,4 @@
-"""Mount item ownership and active riding state. See docs/tw_mobility.md."""
+"""Mount item ownership and active riding state. TW 63.1.1.79 server-only draft. See docs/tw_mobility.md."""
 import time
 from uuid import uuid4
 
@@ -11,6 +11,7 @@ from .movement import movement_delivery
 from .task_items import NORMAL_BAG
 from .stacks import BAD_ITEM, USE
 from .tw_contracts import sync_event
+from .tw_data import generation_index
 
 LAND, WATER = 1, 2
 DEFAULT_MODE = 1
@@ -53,20 +54,93 @@ def _purge(mount, data, now):
         if data['dress_mount'] == no:
             data['dress_mount'] = -1
             _clear(mount, data)
-    return bool(expired)
+    saddles = data.get('has_saddles', {})
+    stale = [no for no, end in saddles.items() if end != -1 and end <= now]
+    for no in stale:
+        del saddles[no]
+    worn = data.get('dressed_mount_saddles', {})
+    for ride, saddle in list(worn.items()):
+        if saddle in stale or ride in expired:
+            del worn[ride]
+    return bool(expired or stale)
 
 
 def _speeds(tw, mount, data):
     # formula_player config(move_speed, ..., spd_mode). The only available
     # speed profile is move_speed[1]. Server input comes only from server tables.
-    base = evaluate(tw, 'player', ('BASE_SPD_SLOW', 'BASE_SPD_FAST', 'BASE_SPD_RIDE_FAST'),
-                    {'spd_mode': 1})
+    base = generation_index(tw, 'ride_base', 1, lambda: evaluate(
+        tw, 'player', ('BASE_SPD_SLOW', 'BASE_SPD_FAST', 'BASE_SPD_RIDE_FAST'), {'spd_mode': 1}))
     result = {key.removeprefix('BASE_'): float(v) for key, v in base.items()}
     if mount['is_riding']:
         model = tw.get('ride_data', data['dress_mount'])
         mode = tw.get('riding_mode_data', mount['riding_mode'])
         result['SPD_RIDE_FAST'] *= 1 + mode.get('speedup', model.get('speedup', 0))
     return result
+
+
+def riding_speed(tw, mount, data, navigating=False, boost=False):
+    """Return the public speed and the same speed in world units per second.
+
+    Physics.reset_navi_speed:951, Ride:165-173,892, AnimStateBase._run_acc:590.
+    SERVER_DRAFT_POLICY: for the boost window publish the peak attainable
+    speed (acceleration * duration above cruising, capped by speed_node).
+    No client-supplied speed, cooldown or accumulated multipliers are used.
+    """
+    row = tw.get('ride_data', data['dress_mount'])
+    rate = _speeds(tw, {'is_riding': False}, {})['SPD_RIDE_FAST'] / tw.get('move_speed', 1)['riding_run']
+    speed = _speeds(tw, mount, data)['SPD_RIDE_FAST'] / rate
+    if navigating:
+        speed *= row.get('navigate_speed_key', 1.) * row.get('navigate_speed_up', 1.)
+    if boost and row.get('acc_cd'):
+        speed += row['accelerate_add'] * row['max_acc_time']
+        if row.get('speed_node'):
+            speed = min(speed, row['speed_node'][-1])
+    return speed * rate, speed
+
+
+def motion_limit(player, now, xyz):
+    from . import p10_scene as scene
+    from .movement import MoveError
+
+    props = player.actor.properties
+    if not props.has_root('mount'):
+        return None
+    mount = props.snapshot_root('mount', View.OWNER)
+    if not mount.get('is_riding'):
+        return None
+    world = player.session.app.world
+    data = props.snapshot_root('mounts_data', View.OWNER)
+    no = data['dress_mount']
+    area = player.actor.body.spaceno
+    info = world.tw.get('scene_info', area)
+    if (not _valid(data, no, time.time()) or mount['used_mount'] != str(no)
+            or info.get('fb_riding')):
+        raise MoveError('invalid_mount')
+    local = getattr(player, 'b3_scene_runtime', {})
+    height = xyz[1]
+    scoped = local.get('scope') == (player.view.epoch, area, player.space_id)
+    if mount['is_flying']:
+        # ride_fly_height_detect:64,82 checks terrain height. Without a mesh
+        # use the accepted takeoff elevation, and retain the map ceiling.
+        row = world.tw.get('ride_data', no)
+        bounds = world.tw.rows['space_overstep'].get(area, {})
+        if (not scoped or local.get('flight_mount') != no or info.get('fb_ride_flying')
+                or not row.get('support_fly') or not scene.mobile(player)
+                or height > local['takeoff_y'] + row['flying_height']
+                or height > bounds.get('valid_Y_highest_bound', float('inf'))
+                or height < bounds.get('valid_Y_axis_bound', -float('inf'))):
+            raise MoveError('flight_limit')
+    else:
+        # A ground mount can climb a slope. Vertical lift beyond ordinary
+        # arrival tolerance requires a server-approved flying mount.
+        from .movement import ARRIVAL_RADIUS, slope_step
+        old = player.actor.body.position
+        if height > old[1] + ARRIVAL_RADIUS and not slope_step(old, xyz, player.travel.limits.burst):
+            raise MoveError('ground_mount_lift')
+    mobile = scene.mobile(player)
+    nav = mobile and scene.local(world, player).navigating == no
+    boost = mobile and scoped and local.get('boost_mount') == no and now < local['boost_until']
+    return riding_speed(world.tw, mount, data, nav, boost)[1]
 
 
 def validate(state, tw):
@@ -79,6 +153,13 @@ def validate(state, tw):
     for pos, no in data['dress_mounts'].items():
         if no not in data['has_mounts'] or not _supports(table[no], pos):
             raise FieldError(('mounts_data', 'dress_mounts'), 'invalid_slot')
+    owned = data.get('has_saddles', {})
+    worn = data.get('dressed_mount_saddles', {})
+    if (any(key not in tw.rows['saddle_items'] or end != -1 and end <= 0
+            for key, end in owned.items()) or len(set(worn.values())) != len(worn)
+            or any(ride not in data['has_mounts'] or key not in owned
+                   or key not in table[ride].get('saddle_id', ()) for ride, key in worn.items())):
+        raise FieldError(('mounts_data', 'has_saddles'), 'invalid_saddle')
     no = data['dress_mount']
     if no != -1 and no not in data['dress_mounts'].values():
         raise FieldError(('mounts_data', 'dress_mount'), 'not_equipped')
@@ -127,6 +208,8 @@ def _snapshot(player):
 
 async def _publish(world, player, mount, data, event=None, *, key=None):
     speeds = _speeds(world.tw, mount, data)
+    if event is None and mount['is_riding']:
+        speeds['SPD_RIDE_FAST'] = player.actor.properties.snapshot_root('attr', View.OWNER)['SPD_RIDE_FAST']
 
     def save(draft):
         draft['mount'], draft['mounts_data'] = mount, data
@@ -139,10 +222,62 @@ async def _publish(world, player, mount, data, event=None, *, key=None):
         return b'mount'
 
     receipt = await world.change_locked(player, uuid4().hex, save)
+    # Mode changes and dismounts revoke temporary movement permissions. Keep
+    # the cooldown, so riding again cannot reset acc_cd.
     if event is not None:
+        from . import p10_scene as scene
+        scene.local(world, player).navigating = 0
+        local = getattr(player, 'b3_scene_runtime', {})
+        local.pop('boost_mount', None)
+        if not mount['is_flying']:
+            local.pop('flight_mount', None)
         player.actor.sync(sync_event(event[0]), event[1])
     await world.flush_owner(player)
     await world.app.db.delivered(receipt)
+
+
+def saddle_deadline(tw, item, now):
+    # TW 63.1.1.79 HD/bin_table source audit (saddle -> source table keys).
+    # 1,2 mall_items_horse 16,17; 5 npcshop_items 993; 6 rewards 70069;
+    # 7,8,10 yayun_shop_data 24,104,235; 9,12 rewards 65437,231536;
+    # 11 qizhen_shop_stuff_data 206; 13,14 festival_sale 4750,5027;
+    # 17 badge_collect_config 1. These are source references, never grants
+    # or reasons to reopen old events. yayun_achievement.preview_item is not
+    # a reward. Only consume actual instances issued by a supported service.
+    # mount_service:374-395 has_saddles stores -1 or a Unix timestamp.
+    # stuff_items[209001,209012] describe effect_time in DAYS, unlike mounts.
+    # 209017 uses unlock_mode=2. Cross-check all three tables before spending.
+    no = item.get('saddle')
+    row = tw.rows['saddle_items'].get(no, {})
+    sources = tw.rows['saddle_stuffs'].get(no, {})
+    if (item.get('type') != 2 or item.get('subtype') != 9 or not item.get('if_couple_saddle')
+            or row.get('no') != no or sources.get('saddle_no') != no
+            or row.get('stuff_no') not in sources.get('stuff_nos', ())
+            or item.get('no') not in sources.get('stuff_nos', ())):
+        return None
+    days = item.get('effect_time')
+    if days == -1 or item.get('unlock_mode') == 2:
+        return -1
+    if type(days) is int and days > 0:
+        return now + days * 86400
+
+
+async def _unlock_saddle(world, player, key, item):
+    mount, data = _snapshot(player)
+    now = int(time.time())
+    no = item['saddle']
+    end = saddle_deadline(world.tw, item, now)
+    owned = data.setdefault('has_saddles', {})
+    code = BAD_ITEM
+    if end is not None:
+        if owned.get(no) == -1 or owned.get(no, 0) > now:
+            code = 6
+        else:
+            owned[no] = end
+            await _publish(world, player, mount, data, key=key)
+            code = 0
+    await player.session.reply('rpc_stuff_operation_back', USE, code, {'No': item['no']})
+    return True
 
 
 async def unlock_mount_locked(world, player, key):
@@ -153,6 +288,8 @@ async def unlock_mount_locked(world, player, key):
         return False
     number = stack['No']
     item = tw.get('stuff_items', number)
+    if item.get('saddle'):
+        return await _unlock_saddle(world, player, key, item)
     no = item.get('horse_change')
     if not no:
         return False
@@ -251,7 +388,13 @@ async def request(session, name, args):
             no, pos = args
             if (type(no) is not int or type(pos) is not int or not _valid(data, no, now)
                     or not _supports(tw.get('ride_data', no), pos)):
-                return session.app.gaps.record('mount', name, 'bad_selection', session=session)
+                session.app.gaps.record('mount', name, 'bad_selection', session=session)
+                if (type(no) is int and type(pos) is int and pos in (LAND, WATER)
+                        and _valid(data, no, now)
+                        and not tw.get('scene_info', player.actor.body.spaceno).get('fb_riding')):
+                    await session.reply('rpc_notice_pop', 152216,
+                                        ['請選擇相符的陸地或水上欄位。'])
+                return
             if data['dress_mounts'].get(pos) == no and data['dress_mount'] == no:
                 return
             if mount['is_riding']:

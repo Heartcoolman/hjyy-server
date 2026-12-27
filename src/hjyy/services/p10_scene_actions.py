@@ -107,10 +107,11 @@ async def _speed(world, player, data, flag):
         raise Refused('not_mounted')
     if flag and (mounts.blocked(player) or player.combat.in_battle):
         raise Refused('cannot_navigate')
-    row = world.tw.get('ride_data', number)
-    speed = mounts._speeds(world.tw, mount, inventory)['SPD_RIDE_FAST']
-    if flag:
-        speed *= row.get('navigate_speed_key', 1.0) * row.get('navigate_speed_up', 1.0)
+    local = getattr(player, 'b3_scene_runtime', {})
+    boost = (local.get('scope') == (player.view.epoch, player.actor.body.spaceno, player.space_id)
+             and local.get('boost_mount') == number and time.monotonic() < local['boost_until']
+             and mobile(player))
+    speed, _ = mounts.riding_speed(world.tw, mount, inventory, flag, boost)
     if not math.isfinite(speed) or speed <= 0:
         raise Refused('invalid_speed')
     if root(player, 'attr').get('SPD_RIDE_FAST') != speed:

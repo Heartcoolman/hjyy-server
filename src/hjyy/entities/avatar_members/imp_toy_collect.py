@@ -1,7 +1,7 @@
 """TW story_collect toy box. Owner-only replies and committed bag updates."""
 from uuid import uuid4
 
-from hjyy.services import toy_collect
+from hjyy.services import b3_scene_interact, toy_collect
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
@@ -63,6 +63,8 @@ async def request(session, name, args):
 
 
 ROUTES = {
+    'rpc_interactcom_use_toy_stuff': Method(b3_scene_interact.request, (2,), 'catalog'),
+    'rpc_use_toy_stuff': Method(b3_scene_interact.request, (1,), 'catalog'),
     'tianji_collect_toy': Method(request, (1,), 'catalog'),
     'clear_toy_collect_notify': Method(request, (1,), 'catalog'),
 }

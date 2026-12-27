@@ -21940,6 +21940,35 @@
         "sha256": "ac9fdff0e7da42095f1688a469365b33ece9f92b78a87b08d82d4f208d4ceaec",
         "file_sha256": "5658bf35ce367a78c6f81cf57ca8768350159ff4beff78a000f12b687c3e519d"
       }
+    },
+    "tw-typed-wave2d1-wild-mounts": {
+      "com_wild_animal": {
+        "source_ref": "HD/bin_table/index84#60",
+        "key_type": "int",
+        "row_count": 10,
+        "col_count": 40,
+        "bytes": 6222,
+        "sha256": "b19497543d5fca5dbb5bc246001a1d1c178a11d6ae54f3b50469a08971acbb1b",
+        "file_sha256": "438d91a759725101b440fc79422d6b32dc82964c6e5f55d34c7228cd375da51a"
+      },
+      "wild_animal_map": {
+        "source_ref": "HD/bin_table/index10#82",
+        "key_type": "int",
+        "row_count": 7,
+        "col_count": 3,
+        "bytes": 896,
+        "sha256": "b20e3986f3a5e6b4f6ed079a4aeca5b518625508dd3c7f707f12ea8f915ae6c8",
+        "file_sha256": "99f6e8732799eb91fb975bc963c7616c432432a1c8d9e4358bfead23336378c9"
+      },
+      "wild_anim_fresh_config": {
+        "source_ref": "HD/bin_table/index165#234",
+        "key_type": "int",
+        "row_count": 44,
+        "col_count": 9,
+        "bytes": 76172,
+        "sha256": "7da23f9ec71ebb8fabbe452f4a238a55ea9dec2b0941599a337e718d67aa5bae",
+        "file_sha256": "315d030445109984fbd8d0a1b251732630a649468d46256594aecbf66016227a"
+      }
     }
   }
 }
