@@ -187,6 +187,8 @@ class Visibility:
 
     async def depart(self, epoch):
         """Drop all map-local subscriptions, keeping the global owner cursor."""
+        if self._failed_write:
+            raise ConnectionError('Previous visibility batch failed')
         if self.reverse_aggro:
             await self.session.conn.send(*self._aggro_frame({}))
             self.reverse_aggro.clear()
@@ -225,6 +227,18 @@ class Visibility:
         # Only a new login can establish another delivery baseline.
         if self._failed_write:
             raise ConnectionError('Previous visibility batch failed')
+        joining = {}
+        try:
+            await self._flush(candidates, scene, joining)
+        except (Exception, asyncio.CancelledError):
+            # A codec/size failure can leave a pending property delivery just
+            # like a partial write. Never reuse this view's baselines.
+            self._failed_write = True
+            for member in joining.values():
+                member.actor.properties.leave(member.audience)
+            raise
+
+    async def _flush(self, candidates, scene, joining):
         session = self.session
         me = self.owner.actor
         now = time.monotonic()
@@ -272,9 +286,8 @@ class Visibility:
                     final_revives.add(guid)
 
         npc = self.dialog_npc
-        if npc and (current.get(npc.guid) is not npc or math.dist(me.body.position, npc.body.position) > NPC_RADIUS):
-            self.dialog_npc = None
-            session.log('protocol', event='npc_dialog_closed', template=npc.template)
+        close_dialog = npc and (current.get(npc.guid) is not npc
+                                or math.dist(me.body.position, npc.body.position) > NPC_RADIUS)
         exits = sorted(self.members.keys() - current.keys())
         joins = sorted(current.keys() - self.members.keys())
         existing = sorted(self.members.keys() & current.keys())
@@ -285,21 +298,19 @@ class Visibility:
             for guid in exits:
                 mode = 'leave' if candidates.get(guid) is self.members[guid].actor else 'remove'
                 getattr(packet, mode).append(guid)
-                member = self.members.pop(guid)
+                member = self.members[guid]
                 if mode == 'remove' and (member.actor.instance_wide or member.actor.entity.kind == 'Monster'):
                     # SelectTargetService._on_entity_destroyed clears a matching
                     # entity id. A guid-only AOI exit leaves the target selected.
                     frames.append(member.actor.entity.destroy())
-                member.actor.properties.leave(member.audience)
                 events.append((mode, member.actor, {'distance': round(separation(member.actor), 3)}))
             frames.append(frame('update_aoi_guid', packet))
-            self.initial = False
         for guid in joins:
             target = current[guid]
             state = target.properties
-            who = state.join(session.session_id, self.epoch, me.guid)
             motion = target.motion(now)
-            self.members[guid] = Member(target, who, motion)
+            who = state.join(session.session_id, self.epoch, me.guid)
+            joining[guid] = Member(target, who, motion)
             delivery = state.prepare(who)
             if target.entity.kind == 'Avatar':
                 props = peer_creation(state, delivery, target.transform(motion))
@@ -372,15 +383,15 @@ class Visibility:
 
         # The receiving avatar owns sync_by_id. A newly created observer
         # already has the current snapshot and must not replay prior events.
-        queued = []
+        queued, cursors = [], []
         for member in (self.owner, *(self.members[k] for k in existing)):
             stream = member.actor.stream
             if stream.cursor == member.sync_cursor:
                 continue
             for event in stream.since(member.sync_cursor, own=member is self.owner):
                 queued.append((event, member.actor))
-            # This view has one writer. A failed batch closes its connection.
-            member.sync_cursor = stream.cursor
+            # Capture the exact upper bound before yielding to the writer.
+            cursors.append((member, stream.cursor))
         for event, actor in sorted(queued, key=lambda row: row[0].serial):
             frames.append(event.frame(session.entity, actor.entity))
             events.append(('sync', actor, dict(sync_event=event.number)))
@@ -388,7 +399,7 @@ class Visibility:
         advances = []
         if (getattr(session, 'is_simulator', False) and session.app.config.travel_checks
                 and not session.app.config.catalog_items):
-            for member in (self.owner, *self.members.values()):
+            for member in (self.owner, *(self.members[k] for k in existing), *joining.values()):
                 actor = member.actor
                 if actor.entity.kind != 'Avatar':
                     continue
@@ -397,22 +408,30 @@ class Visibility:
                     events.append(('action', actor, cue))
                 if actor.activity.seq != member.action_cursor:
                     advances.append((member, actor.activity.seq))
-        if not frames:
-            return
-        # A failed or timed-out send closes just this viewer. Never replay a partly
-        # written stream. A subsequent login gets a new generation and snapshot.
-        try:
+        if frames:
             await session.conn.send_batch(frames)
-        except (OSError, asyncio.CancelledError):
-            self._failed_write = True
-            raise
-        self.reverse_aggro = aggro
+        # Publish without yielding. Filtered-only batches need no wire write.
+        for state, delivery in sent:
+            state.check_pending(delivery)
         for state, delivery in sent:
             state.sent(delivery)
+        for guid in exits:
+            member = self.members.pop(guid)
+            member.actor.properties.leave(member.audience)
+        if exits or joins:
+            self.initial = False
+            self.members.update(joining)
+            joining.clear()
+        self.reverse_aggro = aggro
+        for member, cursor in cursors:
+            member.sync_cursor = cursor
         for member, motion in moved:
             member.motion = motion
         for member, cursor in advances:
             member.action_cursor = cursor
+        if close_dialog and self.dialog_npc is npc:
+            self.dialog_npc = None
+            session.log('protocol', event='npc_dialog_closed', template=npc.template)
         for event, target, details in events:
             self._log(event, target, **details)
             key = 'world_positions' if event == 'position' else 'world_' + event

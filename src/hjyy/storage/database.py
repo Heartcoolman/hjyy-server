@@ -44,7 +44,7 @@ class Database:
                               '015_p12_festival.sql', '016_p12_growth_trade.sql',
                               '017_p12_guild_bank.sql', '019_b1_bag_daily.sql',
                               '020_b2_guild_force.sql', '023_b2_pvp_social.sql',
-                              '025_b3_collect_look.sql'):
+                              '025_b3_collect_look.sql', '026_kill_reward_pending.sql'):
                 self.db.executescript((ROOT / 'migrations' / migration).read_text())
             self.db.executescript(email_store.SCHEMA)
             self.db.commit()

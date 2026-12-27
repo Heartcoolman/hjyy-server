@@ -3,6 +3,7 @@ import asyncio
 from collections import Counter
 from itertools import count
 import socket
+import time
 import traceback
 
 from hjyy.config import Config, ROOT
@@ -29,6 +30,7 @@ class Server:
         self._guids = count(1)
         self._sessions = {}
         self.counters = Counter()
+        self.timers = {}
         self._stopping = asyncio.Event()
         self._errors = []
         self.world = None
@@ -70,7 +72,14 @@ class Server:
             self.logs.close()
             raise
         self.port = self.listener.sockets[0].getsockname()[1]
-        self._saver = asyncio.create_task(self._save_loop(), name='save-positions')
+        self._timers = [asyncio.create_task(
+            self.periodic('save_positions', self.config.save_interval,
+                          lambda: self.db.save_positions(self.space.updates())), name='save-positions')]
+        if self.config.catalog_items:
+            from hjyy.services import auction
+            self._timers.append(asyncio.create_task(
+                self.periodic('auction', self.config.save_interval, lambda: auction.tick(self)),
+                name='auction-settlement'))
         from hjyy.entities.avatar_members import FROZEN_OWNER
         routing = self.avatar_members.current
         frozen = len(routing.modules.get(FROZEN_OWNER, ()))
@@ -109,25 +118,39 @@ class Server:
         finally:
             del self._sessions[session]
 
-    async def _save_loop(self):
+    async def periodic(self, name, interval, tick, *, immediate=False):
+        """One worker per timer. Never overlap retries of an unfinished tick."""
+        status = self.timers[name] = dict(last_success=None, last_failure=None,
+                                          last_error=None, failures=0)
+        delay = 0 if immediate else interval
         while not self._stopping.is_set():
+            if delay:
+                try:
+                    await asyncio.wait_for(self._stopping.wait(), delay)
+                    return
+                except TimeoutError:
+                    pass
             try:
-                await asyncio.wait_for(self._stopping.wait(), self.config.save_interval)
-            except TimeoutError:
-                await self.db.save_positions(self.space.updates())
-                if self.config.catalog_items:
-                    from hjyy.services import auction
-                    try:
-                        await auction.tick(self)
-                    except Exception as exc:
-                        # Keep the durable outbox/parcels for the next timer or login.
-                        self.gaps.error(exc)
+                await tick()
+            except Exception as exc:
+                status.update(last_failure=time.time(), last_error=type(exc).__name__,
+                              failures=status['failures'] + 1)
+                delay = min(60.0, interval * 2 ** min(status['failures'] - 1, 4))
+                try:
+                    self.gaps.record('timer', name, status['last_error'])
+                except OSError:
+                    # The journal and SQLite may share the same full volume.
+                    self.counters['timer_log_errors'] += 1
+            else:
+                status.update(last_success=time.time(), failures=0)
+                delay = interval
 
     def snapshot(self):
         active = self.space.occupants
         return dict(sessions=len(self._sessions), online=len(active),
                     positions={self.codec.text(pid): c.position for pid, c in active.items()},
-                    counters=self.counters.copy())
+                    counters=self.counters.copy(),
+                    timers={name: status.copy() for name, status in self.timers.items()})
 
     async def __aexit__(self, exc_type, exc, tb):
         self._stopping.set()
@@ -138,7 +161,7 @@ class Server:
             await asyncio.gather(*(s.conn.close() for s, _ in active))
             await asyncio.gather(*(task for _, task in active))
             await self.listener.wait_closed()
-            await self._saver
+            await asyncio.gather(*self._timers)
         finally:
             if self.world is not None:
                 from .services import kill_rewards, lunjian_battle
