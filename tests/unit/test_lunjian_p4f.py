@@ -327,8 +327,12 @@ class Requests(WorldCase):
             self.assertTrue(arena.apply_damage(world, pa, pb, 10**9)['dead'])
             self.assertIsNone(arena.apply_damage(world, pb, pa, 10))  # verdict is final
             results = await asyncio.gather(arena.settle(world, battle), arena.settle(world, battle))
+            # The arena loop may commit first. Duplicate calls then return the
+            # record while that loop is still delivering the two verdicts.
+            await self.wait(lambda: battle.state != arena.ENDED)
             self.assertEqual(battle.state, arena.SETTLED)
             self.assertIs(results[0], results[1])
+            self.assertIs(results[0], battle.record)
             await self.drain(a)
             await self.drain(b)
             ra, rb = a.properties[ROOT], b.properties[ROOT]

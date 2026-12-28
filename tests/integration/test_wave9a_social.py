@@ -85,6 +85,8 @@ class Social(Loopback):
             result = await self.arena(peer, 4)
             self.assertEqual([result[k]['pid'] for k in ('win', 'lose')], pids)
         self.assertEqual(battle.reason, 'death')
+        for peer in (a, b):
+            await peer.call('arena_leave_battle_space')
         await self.acknowledge_transfer([a, b], [left, right])
         for peer in (a, b):
             self.assertEqual(peer.raw.map_no, 5)
