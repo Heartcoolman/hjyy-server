@@ -6,12 +6,18 @@ from .registry import Method
 async def handle(session, name, args):
     async with trade.actor(session) as player:
         if player is not None:
-            await session.reply(*panels.response(session.app.world, player, name, args))
+            response = panels.response(session.app.world, player, name, args)
+            await session.reply(*response)
+            # imp_lunjian:106–116 discards the failed recommendation silently.
+            if name == 'rpc_competition_recommend' and response[1] == panels.NOT_OPEN:
+                await session.reply('rpc_notice_pop', panels.NOT_OPEN, [])
 
 
 # rpc_catalog_full C2S arities. The conditional argument in
 # camera_setting/custom_setting_config:129 is reviewed in P12_INDIRECT.
 ROUTES = {name: Method(handle, (count,), 'catalog') for name, count in {
+    'client_get_server_time_for_activity': 0,
+    'rpc_fetch_received_deal_info': 1,
     'get_tianji_equips': 0,
     'arena_get_result': 0,
     'rpc_mobile_binding_get_binding_status': 0,

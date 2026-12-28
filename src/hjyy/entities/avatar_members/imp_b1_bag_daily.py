@@ -99,6 +99,8 @@ def _reply(name, args, code, result):
     if name == 'rpc_keju_dishi_play_stuff_skill':
         return name + '_back', not code, args[0] if type(args[0]) is int else 0
     if name == 'wanfa_do_event' and not code:
+        if 'reset' in result:
+            return None  # transform_locked already sent on_transform_updated
         return 'rpc_wanfa_do_event', result['wanfa_no'], result['event'], result['data']
     if code:
         return 'rpc_notice_pop', code, []
@@ -127,7 +129,10 @@ async def _query(session, player, name, args, now):
         lots = await call.attended(dict.fromkeys(trade.text_id(i) for i in ids))
         return dict(auctions=await call.entries([lot for lot in lots if lot['end_time'] > now]))
     if name == 'wanfa_do_event':
-        return svc.wanfa(app.world, player, *args)
+        result = svc.wanfa(app.world, player, *args)
+        if 'reset' in result:
+            await app.world.transform_locked(player, *result['reset'], source='reset_player_pos')
+        return result
     state = player.actor.properties.snapshot(View.STORE)
     if name == 'rpc_onekey_formula_synthetic_one':
         return svc.one_key(state, tw, args[0], now)
@@ -147,7 +152,7 @@ def _mutate(world, state, name, args, now, scene):
     if name in ('rpc_compound_stuff', 'rpc_compound_stuff_and_collect'):
         return svc.compound(state, tw, *args, now)
     if name in _ITEM or name in ('rpc_change_badge_text', 'rpc_gadget_trans_from_stuff'):
-        return svc.item_change(state, tw, name, args)
+        return svc.item_change(state, tw, name, args, now=now)
     if name == 'rpc_put_stuff_to_quick_launch_bar':
         return svc.quick_launch(state, tw, args[0])
     if name == 'rpc_tlshop_open':

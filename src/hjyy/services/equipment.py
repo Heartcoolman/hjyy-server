@@ -244,23 +244,53 @@ def _suit_effects(worn, tw):
 
 # formula_player:1518,2006,2636 use AA/BB rates, not attack panel points.
 SUIT_RATES = ('M_DMG_RATE_UP', 'P_DMG_RATE_UP', 'P_DMG_RATE_RE',
-              'PVP_DMG_RATE_UP', 'PVP_DMG_RATE_RE')
+              'PVP_DMG_RATE_UP', 'PVP_DMG_RATE_RE', 'BOSS_RATE_UP_CRI')
 
 
 def _suit_skills(worn, tw, school):
-    for effect, tier in _suit_effects(worn, tw):
-        if effect.get('attr_or_skill') != 2:
-            continue
-        no = effect.get(f'upstep_{tier}_skill')
+    # passive_skills[16058_1] is a wrapper. Its linked 16009_1 has
+    # condition 0, while 16059_1's own buff still requires condition 78.
+    seen = set()
+
+    def expand(no):
+        if no in seen:
+            return
+        seen.add(no)
         row = tw.rows.get('passive_skills', {}).get(f'{no}_1', {})
-        if row and row.get('school', school) == school and not row.get('only_space'):
-            yield row
+        if not row or row.get('school', school) != school or row.get('only_space'):
+            return
+        yield row
+        for linked in row.get('with_other', ()):
+            yield from expand(linked)
+
+    for effect, tier in _suit_effects(worn, tw):
+        if effect.get('attr_or_skill') == 2:
+            yield from expand(effect.get(f'upstep_{tier}_skill'))
 
 
 def conditional_suits(worn, tw, school):
     """TW 63.1.1.79. Keep the equipped tier's trigger, never its preview buff."""
     return tuple(row for row in _suit_skills(worn, tw, school)
-                 if row.get('condition') and row.get('buff_id'))
+                 if row.get('condition') and row.get('buff_id') and row.get('target', ())[:1] == (0,))
+
+
+def flight_passive(worn, tw, level):
+    """equip_skill[87].with_skill_no_1..4 → condition 64, buff_level -1.
+
+    Count only active, unbroken pieces, as in teji_attack_preview.
+    """
+    from . import p9_equip_deep
+    count = sum(item.get('passive_skill') == 87
+                for item, _ in p9_equip_deep._active({WORN: worn}, tw))
+    if not count:
+        return
+    skill = tw.get('equip_skill', 87)
+    rank = min(count, skill['skill_level_max'])
+    no, = skill[f'with_skill_no_{rank}']
+    row = tw.get('passive_skills', f'{no}_1')
+    if row['condition'] == 64 and row['target'] == (0,) and row['buff_level'] == -1:
+        buff, = row['buff_id']
+        return tw.rows['buffs'].get(f'{buff}_{level}')
 
 
 def suit_triggers(skills, now, cooldowns, *, cast=None, revealed=False, healed=False,

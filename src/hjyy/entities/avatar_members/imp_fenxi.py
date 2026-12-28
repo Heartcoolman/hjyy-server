@@ -13,11 +13,8 @@ Client evidence:
   fenxi_task_service.py:158) carry one positional argument.
 - navigate_set_to_pos: state_zhuiji.py:94/100 sends call_server(
   'navigate_set_to_pos', pos=pos_u) with the keyword 'pos'; main_player.py:233
-  sends navigate_set_to_pos(list(position)) positionally. RpcCatalog samples
-  only those two shapes, and Registry(catalog=...) requires declared signatures
-  to be a subset of the sampled ones, so the route declares (1,) plus the
-  (0, ('pos',)) keyword alternative instead of an arity tuple of (0, 1, 2, 3).
-  The handler still parses 0..3 arguments (see parse_position).
+  sends navigate_set_to_pos(list(position)) positionally. In the same module,
+  _out_of_stuck:423 sends no arguments. This cannot identify a coach.
 
 SERVER_DRAFT_POLICY:
 - unlock/change line use the client constants, the tw-typed-p7-fenxi tables and
@@ -185,5 +182,5 @@ async def navigate(session, name, args):
 ROUTES = {
     UNLOCK: Method(story, (1,), 'catalog'),
     CHANGE: Method(story, (1,), 'catalog'),
-    NAVIGATE: Method(navigate, (1,), 'catalog', alternatives=((0, ('pos',)),)),
+    NAVIGATE: Method(navigate, (0, 1), 'catalog', alternatives=((0, ('pos',)),)),
 }

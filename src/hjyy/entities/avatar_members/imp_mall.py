@@ -94,5 +94,5 @@ async def handle_shop_buy(session, name, args):
 
 ROUTES = {
     'mall_buy': Method(handle_buy, (3,), 'catalog'),
-    'rpc_shop_buy': Method(handle_shop_buy, (3,), 'catalog'),
+    'rpc_shop_buy': Method(handle_shop_buy, (2, 3), 'catalog'),
 }

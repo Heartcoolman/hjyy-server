@@ -66,9 +66,12 @@ def next_attack(tw, effects, targets, now, scene):
     change = SuitChange()
     for no, fx in list(effects.items()):
         row = fx.row
-        if not row.get('next_atk_stun_para') or not row.get('add_teammate_buff_area'):
+        if not row.get('next_atk_stun_para'):
             continue
         del effects[no]
+        if no == 16688:
+            # 16689.CRI_RATE is the attacker's bonus, never a victim buff.
+            continue
         # The third parameter is not a buff level (0 occurs, and the
         # standard stun/slow/root only exist at 1). Use the matching tier
         # for tiered effects, the single base row for shared controls.
@@ -80,8 +83,9 @@ def next_attack(tw, effects, targets, now, scene):
                             duration=duration, battle=True, innate=innate)
         for number in row.get('add_self_buff', ()):
             buffs.apply(effects, tw, number, now, scene, level=row['level'], battle=True)
-        for number in row.get('add_teammate_buff', ()):
-            change.allies.append((number, row['level'], row['add_teammate_buff_area']))
+        if area := row.get('add_teammate_buff_area'):
+            for number in row.get('add_teammate_buff', ()):
+                change.allies.append((number, row['level'], area))
     return change
 
 
@@ -147,6 +151,7 @@ def suit_event(tw, skills, effects, cooldowns, now, scene, *, incoming=(), **eve
             continue
         if row.get('cd'):
             change.cooldowns[no] = now + row['cd']
+            effects[no] = effects[no]._replace(suit_until=change.cooldowns[no])
         if pulse := base.get('change_HPMPJP_PCT'):
             resource, _, rate, repeats, delay = pulse
             if resource == 1 and repeats == 1 and delay == 0:
@@ -180,8 +185,13 @@ def cast_suits(world, player, ctx, effects, additions, now, skill):
         skills = suit_skills(player.actor, world.tw)
         if not skills:
             return SuitChange()
-        attrs = player_attrs(player.actor)
-        hp, cap, timers = attrs['HP'], attrs['HP_MAX'], player.combat.suit_cooldowns
+        from .lunjian_battle import duel_for
+        timers = player.combat.suit_cooldowns
+        if duel := duel_for(world, player):
+            hp, cap = duel.vitals(player)
+        else:
+            attrs = player_attrs(player.actor)
+            hp, cap = attrs['HP'], attrs['HP_MAX']
     return suit_event(world.tw, skills, additions, timers, now, player.actor.body.spaceno,
                       cast=skill, revealed=revealed(effects, additions), hp=hp, maximum=cap)
 
@@ -218,6 +228,12 @@ def receive_suits(world, player, effects, now):
                 and (no not in effects or effects[no].start < start)):
             buffs.apply(effects, world.tw, no, start, player.actor.body.spaceno,
                         level=level, source_guid=guid, battle=True)
+            # 16883 uses the granting 伽蓝's physical attack and the table cap.
+            if no in effects and effects[no].start == start and row.get('add_self_p_atk_per'):
+                rate, cap = row['add_self_p_atk_per']
+                attrs = player_attrs(source.actor)
+                bonus = {k: min(cap, attrs[k] * rate) for k in ('P_ATK_MIN', 'P_ATK_MAX')}
+                effects[no] = effects[no]._replace(row=dict(row, **bonus))
 
 
 def _attack(actor, point, yaw=None):
@@ -595,13 +611,35 @@ async def report(world, player, args, now):
             config = battle_config(world)
             attacker = _combat_attrs(source, world.tw, pvp=True, config=config)
             defender = _combat_attrs(victim, world.tw, pvp=True, config=config)
-            hit = calculate(world.tw, 'player', buffs.adjust(attacker, state.effects),
-                            buffs.adjust(defender, opponent.combat.effects),
+            battle = duel.battle_for(world, player)
+            attacker['HP'], attacker['HP_MAX'] = battle.vitals(player)
+            defender['HP'], defender['HP_MAX'] = battle.vitals(opponent)
+            scene = source.body.spaceno
+            outgoing = buffs.active(state.effects, now, scene, battle=True)
+            incoming = buffs.active(opponent.combat.effects, now, scene, battle=True)
+            hit = calculate(world.tw, 'player', buffs.adjust(attacker, outgoing, player_tw=world.tw),
+                            buffs.adjust(defender, incoming, player_tw=world.tw),
                             cast.row, cast.growth, point, pvp=True, config=config)
             detail = (dict(skill_id=cast.row['id'], critical=hit.critical, blocked=hit.blocked)
                       if duel is p11_spar else {})
-            if hit.amount and duel.apply_damage(world, player, opponent, hit.amount, **detail) is None:
-                return 'invalid_duel_target'
+            if hit.amount:
+                result = duel.apply_damage(world, player, opponent, hit.amount, **detail)
+                if result is None:
+                    return 'invalid_duel_target'
+                previous = incoming.copy()
+                spent = next_attack(world.tw, outgoing, [] if result['dead'] else [(incoming, ())],
+                                    now, scene)
+                controls = tuple(k for k, fx in incoming.items() if previous.get(k) != fx)
+                suit = hurt_suits(world.tw, opponent, incoming, defender, result['hp'], hit, now,
+                                  incoming=controls)
+                if suit.counter:
+                    no, duration = suit.counter
+                    buffs.apply(outgoing, world.tw, no, now, scene, duration=duration, battle=True)
+                for owner, effects, change in ((opponent, incoming, suit), (player, outgoing, spent)):
+                    if effects != owner.combat.effects:
+                        receipt = await owner.combat.commit(world, owner, effects=effects, now=now)
+                        publish_suits(world, owner, change, now)
+                        await finish(world, owner, receipt)
             attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
             _packed(source, attack, [packet])
             return
@@ -782,18 +820,26 @@ async def _heal(world, player, ally, cast, point, now):
 
 
 async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None, source_guid=None):
+    from .lunjian_battle import duel_for
     if hate_skill is None:
         hate_skill = cast.row
     src, tw = player.actor, world.tw
     scene = src.body.spaceno
     state = player.combat
+    duel = duel_for(world, player)
+    if any(ally is not player and (duel or duel_for(world, ally)) for ally in allies):
+        return 'invalid_heal_target'
     effects = state.effects.copy()
     _apply(tw, effects, point, 1, 0, now, scene, state.in_battle)
-    attacker = buffs.adjust(player_attrs(src), effects, player_tw=tw)
+    caster_attrs = player_attrs(src)
+    if duel:
+        caster_attrs['HP'], caster_attrs['HP_MAX'] = duel.vitals(player)
+    attacker = buffs.adjust(caster_attrs, effects, player_tw=tw)
     prepared = []
     for index, ally in enumerate(allies):
         dst = ally.actor
-        victim = buffs.adjust(player_attrs(dst), ally.combat.effects, player_tw=tw)
+        victim = buffs.adjust(caster_attrs if ally is player else player_attrs(dst),
+                              ally.combat.effects, player_tw=tw)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
                         scene=scene, config=battle_config(world))
         if 6 in ally.combat.effects or buffs.has(ally.combat.effects, 'fb_skill_heal'):
@@ -813,7 +859,7 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
     receipts = []
     procs = {}
     for ally, hit, applied in prepared:
-        attr = player_attrs(ally.actor)
+        attr = caster_attrs if ally is player else player_attrs(ally.actor)
         if hit.amount > 0 and attr['HP'] < attr['HP_MAX']:
             procs[ally.actor.guid] = suit_event(
                 tw, suit_skills(ally.actor, tw), applied, ally.combat.suit_cooldowns,
@@ -842,14 +888,14 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
             attr = state['attr']
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + self_hit.amount)
 
-    if self_hit is not None:
-        before = player_attrs(src)['HP']
     caster = await player.combat.commit(
-        world, player, effects=effects, edit=heal_self if self_hit is not None else None)
+        world, player, effects=effects, edit=heal_self if self_hit is not None and not duel else None)
     if src.guid in procs:
         publish_suits(world, player, procs[src.guid], now)
-    if self_hit is not None:
-        _healing_hate(world, player, player, hate_skill, player_attrs(src)['HP'] - before,
+    if self_hit is not None and duel:
+        duel.heal(world, player, self_hit.amount)
+    elif self_hit is not None:
+        _healing_hate(world, player, player, hate_skill, player_attrs(src)['HP'] - caster_attrs['HP'],
                       now, source_guid)
         battle_rewards.assisted(world, player, player)
     _packed(src, _attack(src, point, cast.yaw),
@@ -890,7 +936,7 @@ async def _strike(world, player, targets, cast, point, now):
             attacker = dict(attacker, MUST_CRI=1)
         victim = buffs.adjust(body.attrs, body.effects)
         hit = calculate(tw, 'player', attacker, victim, cast.row, cast.growth, point,
-                        boss=body.point.template.get('base_type') == 'BOSS', config=battle_config(world))
+                        boss=buffs.is_boss(body.point.template), config=battle_config(world))
         if body.point.task_id:
             hit = story_monsters.entry_hit(tw, player, target, effects, hit, now)
         health = max(0, body.attrs['HP'] - hit.amount)
@@ -1066,7 +1112,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
         hit = Hit(0, False, False, False)
     else:
         hit = calculate(tw, 'monster', attacker, attrs, skill, skill, point,
-                        boss=body.point.template.get('base_type') == 'BOSS', config=battle_config(world))
+                        boss=buffs.is_boss(body.point.template), config=battle_config(world))
         bonus = _extra_skill_dmg(effects, skill['id'])
         if bonus:
             hit = Hit(int(hit.amount * (1 + bonus)), hit.critical, hit.blocked, hit.heal)

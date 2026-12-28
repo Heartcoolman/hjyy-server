@@ -114,14 +114,16 @@ class Protocols(Loopback):
         version = role.actor.properties.revision
         one, two = 'rpc_onekey_formula_synthetic_one', 'rpc_onekey_formula_synthetic_two'
         for _ in range(2):
-            self.assertEqual(await self.rpc(peer, one, key, back=back), [15, 0, {'formula_id': 10001}])
+            action, code, extra = await self.rpc(peer, one, key, back=back)
+            self.assertEqual((action, code, extra['formula_id']), (15, 0, 10001))
+            self.assertTrue(extra['interact_id'])
         self.assertEqual(role.actor.properties.revision, version)
         self.assertEqual(self.snapshot(role), before)
         bad = await self.rpc(peer, two, 28, 10001, '-1', back=back)
         self.assertEqual(bad[0], 13)
         self.assertNotEqual(bad[1], 0)
         self.assertEqual(self.snapshot(role), before)
-        self.assertEqual(await self.rpc(peer, two, 27, 10001, '-1', back=back),
+        self.assertEqual(await self.rpc(peer, two, 27, extra['formula_id'], extra['interact_id'], back=back),
                          [13, 0, dict(No=recipe['stuff_no'], formula_id=10001)])
         after = self.snapshot(role)
         self.assertEqual(after[NORMAL_BAG], before[NORMAL_BAG])
@@ -214,6 +216,6 @@ class Protocols(Loopback):
                 args = {3: (1, 1, 0, 1), 4: (1, 1, 1), 6: (1, 1), 13: (), 18: ()}.get(event, (1,))
                 self.assertEqual(await self.rpc(peer, name, *args, back='rpc_formation_operation_back'),
                                  [event, 121669 if event == 9 else 121706, {}])
-        self.assertEqual(await peer.wait_rpc('rpc_notice_pop'), [112006, []])
+        self.assertEqual(await peer.wait_rpc('rpc_notice_pop'), [109097, []])
         self.assertEqual(self.snapshot(role), before)
         self.assertEqual(self.server.counters['unknown_rpc'], unknown)
