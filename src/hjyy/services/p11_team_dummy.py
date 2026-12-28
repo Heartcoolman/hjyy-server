@@ -139,10 +139,14 @@ class Dummies:
                     await self._leave(room)
                 return True
             scene, sid, control = args
+            # Direct service callers use the same contract as imp_instance.
+            # There is no dummy-specific ticket in cntl_info.
+            from hjyy.entities.avatar_members.imp_instance import normalize_control
             tw = self.world.tw
             try:
                 row, point = _point(tw, scene)
-                permitted = (sid == b'' and control == {} and self._permitted(player, row))
+                permitted = (sid == b'' and normalize_control(control) is not None
+                             and self._permitted(player, row))
             except (ValueError, KeyError):
                 permitted = False
             if not permitted:
@@ -278,6 +282,13 @@ class Dummies:
             await self.manager.deliver(player)
             await self._leave(room)
         elif room.dirty:
-            stat = deepcopy(room.stat)
-            await self.manager.commit(player, lambda data: data.update(dummy_stat_data=stat))
+            from .combat import live_edit
+
+            def update(data):
+                data['dummy_stat_data'] = deepcopy(room.stat)
+
+            if live_edit(self.world, player, ('dummy_stat_data',), update):
+                await self.world.flush_owner(player)
+            else:
+                await self.manager.commit(player, update)
             room.dirty = False

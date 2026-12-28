@@ -43,6 +43,7 @@ import asyncio
 import math
 import random
 import time
+from time import perf_counter
 from collections import defaultdict, deque
 from contextlib import AsyncExitStack
 from copy import deepcopy
@@ -360,6 +361,7 @@ class Binding:
     ready: bool = False
     effect: battle_effects.Effect | None = None
     observer: Actor | None = None
+    acknowledged: int = 0
 
     def current(self, player, now):
         if (self.location != _location(player) or player.combat.dead
@@ -564,7 +566,13 @@ class Fields:
                 key = link.zone.cast.row['id']
                 result.setdefault(key, dict(ID=key, ids=[], ts=int(link.zone.start)))['ids'].append(eid)
         if result != owner(player, 'skill_runtime_data')['skill2mf']:
-            await self.manager.commit(player, lambda d: d['skill_runtime_data'].update(skill2mf=result))
+            def update(data):
+                data['skill_runtime_data']['skill2mf'] = result
+
+            if combat.live_edit(self.world, player, ('skill_runtime_data',), update):
+                await self.world.flush_owner(player)
+            else:
+                await self.manager.commit(player, update)
 
     def valid_target(self, player, link, eid):
         actor = combat.visible(self.world, player, eid)
@@ -716,28 +724,51 @@ class Fields:
                 payload['source'] = source
             player.actor.sync(sync_event('MFEffect'), payload, owner=False)
             return True
-        # A matching report may wake a due timer. It cannot advance the timer,
-        # trust targets, repeat a pulse, or bypass the ordinary server tick.
-        if (zone.index >= len(zone.timers) or not any(f is zone for f in player.combat.fields)
-                or now < zone.start + zone.timers[zone.index]):
+        # MagicField.on_hit:1021–1036 and MFCoreDamage.deal_targets:229–242
+        # report a local pulse, possibly after our timer killed its targets.
+        # Acknowledge that exact result once. Never rerun a completed pulse.
+        due = (zone.index < len(zone.timers) and now >= zone.start + zone.timers[zone.index]
+               and any(f is zone for f in player.combat.fields))
+        if not due and (zone.index <= link.acknowledged or zone.last_targets is None):
             return False
         if name == 'mf_hit':
             token = link.next_sequence(b'hit', args[0])
             ids = _targets(data[4])
             if (token is None or not positive(data[1]) or data[1] != zone.row['no']
                     or not _vec(data[2]) or type(data[3]) not in (int, float)
-                    or not math.isfinite(data[3]) or not ids or type(data[5]) is not dict
-                    or not all(self.valid_target(player, link, eid) for eid in ids)):
+                    or not math.isfinite(data[3]) or not ids or type(data[5]) is not dict):
                 return False
-            link.sequence[b'hit'] = token
+            if due:
+                targets = [self.valid_target(player, link, eid) for eid in ids]
+                if not all(targets):
+                    return False
+                mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
+                if mobs and zone.row.get('damage_calc_type') in (1, 2, 3):
+                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, zone)}
+                    if not chosen.issuperset(mobs):
+                        return False
+            elif not zone.last_targets.issuperset(ids):
+                return False
         else:
+            # core.py:235–239 sends the raw geometric candidates, not a
+            # command to cancel enemy damage. Reject an out-of-area hint.
             ids = data[1]
             if (type(ids) is not list or not all(type(eid) is bytes for eid in ids)
-                    or len(set(ids)) != len(ids) or any(not combat.visible(self.world, player, eid) for eid in ids)
-                    or any(self.valid_target(player, link, eid) for eid in ids)
-                    or battle_fields._field_mobs(self.world, player, zone)):
+                    or len(set(ids)) != len(ids)
+                    or any(not (actor := combat.visible(self.world, player, eid))
+                           or not battle_fields._inside(self.world, zone, actor) for eid in ids)):
                 return False
-        await battle_fields.tick(self.world, player, now)
+            if due:
+                if (0 in (zone.row.get('target_party') or ())
+                        and battle_fields._field_mobs(self.world, player, zone)):
+                    return False
+            elif zone.last_targets:
+                return False
+        if due:
+            await battle_fields.tick(self.world, player, now)
+        if name == 'mf_hit':
+            link.sequence[b'hit'] = token
+        link.acknowledged = zone.index
         return True
 
 
@@ -1656,6 +1687,7 @@ async def request(session, name, args):
     player = world.teams.active(session.entity.wire_id)
     if not player or player.session is not session:
         return False
+    started = perf_counter()
     participants = _participants(world, player, name, args)
     async with AsyncExitStack() as stack:
         for peer in participants:
@@ -1664,6 +1696,8 @@ async def request(session, name, args):
         if (any(world.teams.active(pid_of(p)) is not p for p in participants)
                 or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
             return False
+        if name.startswith(('combat_', 'mf_')):
+            stack.enter_context(combat.observe(session, name, started))
         accepted = await _request_locked(world, player, name, args)
         if not accepted:
             session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)

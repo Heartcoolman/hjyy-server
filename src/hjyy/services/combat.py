@@ -1,14 +1,19 @@
 """TW 63.1.1.79 skill state. The client reports animation cues, never outcomes."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import json
 import math
 import time
+from time import perf_counter
 from uuid import uuid4
 
+from hjyy.sync.engine import Properties
+from hjyy.sync.equipment import WORN
 from hjyy.sync.schema import Rule, View
 from . import battle_effects as buffs, skill_panel
 from .battle_math import attack_kind, battle_config, elemental_inputs, elements, player_attrs
-from .battle_range import facing, in_reach
+from .battle_range import can_begin, facing, in_reach, incidental_target
 from .monsters import refresh
 from .movement import movement_delivery
 from .tables import TableError, positive
@@ -16,6 +21,50 @@ from .tw_contracts import sync_event
 
 SCHOOL_RES_MAX = 100
 TIMERS = '_combat_timers'  # Optional SERVER | KEEP bytes in base. Never a wire field.
+_timing = ContextVar('combat_timing', default=None)
+
+
+@contextmanager
+def observe(session, name, started):
+    """One record per locked RPC. Never add timing data to client packets."""
+    locked = perf_counter()
+    times = dict(commit_ms=0., push_ms=0.)
+    token = _timing.set(times)
+    try:
+        yield
+    finally:
+        _timing.reset(token)
+        elapsed = (perf_counter() - locked) * 1000
+        times['compute_ms'] = max(0., elapsed - sum(times.values()))
+        times['lock_ms'] = (locked - started) * 1000
+        session.log('protocol', event='combat_timing', rpc_name=name,
+                    **{k: round(v, 3) for k, v in times.items()})
+
+
+@contextmanager
+def measure_phase(key):
+    times = _timing.get()
+    if times is None:
+        yield
+        return
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        times[key] += (perf_counter() - start) * 1000
+
+
+def live_edit(world, player, roots, mutate):
+    """Only a live character owner can publish without a database receipt."""
+    props = player.actor.properties
+    if not isinstance(props, Properties) or props.entity_id is None:
+        return False
+    if not player.lock.locked():
+        raise RuntimeError('Character lock required')
+    if world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME':
+        raise ValueError('Expired character session')
+    props.edit_live(roots, mutate)
+    return True
 
 
 def _stores_timers(player):
@@ -233,12 +282,13 @@ def valid_party(player, actor, row):
     return False
 
 
-def _cast_error(tw, player, actor, row):
+def _cast_error(tw, player, actor, row, *, starting=True):
     if actor is None:
         return 'cast_target_not_visible'
-    if not valid_party(player, actor, row):
+    if not (starting and incidental_target(row)) and not valid_party(player, actor, row):
         return 'cast_target_party'
-    if not in_reach(tw, player.actor, actor, row):
+    check = can_begin if starting else in_reach
+    if not check(tw, player.actor, actor, row):
         return 'cast_out_of_reach'
 
 
@@ -250,7 +300,7 @@ def _visible_target(world, player, target_id, row):
     if (row.get('target_type') or 0) == 3:
         actor = visible_dead_ally(world, player, target_id)
         return actor is not None and valid_party(player, actor, row)
-    return _cast_error(world.tw, player, visible(world, player, target_id), row) is None
+    return _cast_error(world.tw, player, visible(world, player, target_id), row, starting=False) is None
 
 
 def _target_variant(first, row):
@@ -322,10 +372,12 @@ class Cast:
 
 
 async def finish(world, player, receipt=None):
-    async with movement_delivery(player.session):
-        await world.flush_owner(player)
+    with measure_phase('push_ms'):
+        async with movement_delivery(player.session):
+            await world.flush_owner(player)
     if receipt:
-        await world.app.db.delivered(receipt)
+        with measure_phase('commit_ms'):
+            await world.app.db.delivered(receipt)
 
 
 async def dismount(world, player):
@@ -386,7 +438,8 @@ class Combat:
     replaced_skills: dict = field(default_factory=dict)
     same_cd: dict = field(default_factory=dict)
     pending_since: float = 0
-    _saved_timers: bytes = b''
+    # Matches the live base root, which may be newer than SQLite.
+    _projected_timers: bytes = b''
 
     def checkpoint(self, tw, now, *, closing=False):
         """Only absolute Unix expirations and consumable balances. Scene cues,
@@ -504,21 +557,30 @@ class Combat:
                     self.spent_gp.add((no, start))
         if self.effects:
             data['buffs_data'] = buffs.fields(self.effects)
-        self._saved_timers = self.checkpoint(tw, now)
-        _put_timers(base, self._saved_timers)
-        return self._saved_timers != encoded
+        self._projected_timers = self.checkpoint(tw, now)
+        _put_timers(base, self._projected_timers)
+        return self._projected_timers != encoded
 
     def logout_change(self, player, ended):
         if not _stores_timers(player):
             return
         encoded = self.checkpoint(player.session.app.world.tw, ended, closing=True)
-        if encoded == self._saved_timers:
+        if encoded == self._projected_timers and getattr(player.actor.properties, 'dirty_since', None) is None:
             return
 
         def save(state):
             _put_timers(state['base'], encoded)
             return b'combat_logout'
         return save
+
+    async def save_dirty(self, world, player, *, periodic=False):
+        """Use the same owner lock and transaction as rewards and logout."""
+        since = getattr(player.actor.properties, 'dirty_since', None)
+        if since is None or periodic and time.monotonic() - since < world.app.config.save_interval:
+            return
+        receipt = await self.commit(world, player, checkpoint=True)
+        if receipt:
+            await world.app.db.delivered(receipt)
 
     @property
     def forbid_move(self):
@@ -567,8 +629,8 @@ class Combat:
 
     async def commit(self, world, player, *, effects=None, battle=None, target=None, manual=None,
                      edit=None, operation=None, extra_commit=None, now=None, timers=None, pools=None,
-                     death=False):
-        """Project session changes in the same revision as a debit, heal or kill."""
+                     death=False, realtime=False, roots=(), checkpoint=False, wear=None):
+        """Opt in only for transient combat edits. All economic edits stay durable."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
         if self.flight_ended is not None:
@@ -595,7 +657,7 @@ class Combat:
                     gp.pop(no, None)
             if buffs.pending_shields(effects, hp, gp, spent):
                 buffs.init_shields(effects, _shield_attrs(player), hp, gp, spent)
-            # Include the suit's deadline in the same SQLite revision as
+            # Include the suit's deadline in the same live revision as
             # its first activation, even when the buff itself cannot travel.
             suits = staged.suit_cooldowns.copy()
             for no, fx in effects.items():
@@ -606,14 +668,18 @@ class Combat:
         encoded = b''
         if _stores_timers(player):
             encoded = staged.checkpoint(world.tw, time.time() if now is None else now, closing=death)
-        if (effects == self.effects and not status and self.manual_epoch == epoch and not edit
-                and self._saved_timers == encoded and pools is None):
+        if (not checkpoint and not wear and effects == self.effects and not status
+                and self.manual_epoch == epoch and not edit
+                and self._projected_timers == encoded and pools is None):
             self._sync_effects(player)
             return
 
         public_target = _public_target(player, target)
 
         def change(state):
+            if wear:
+                for key, durability in wear.items():
+                    state[WORN][key]['durability'] = durability
             if effects != self.effects:
                 fields = buffs.fields(effects)
                 if fields != buffs.fields(self.effects):
@@ -624,12 +690,44 @@ class Combat:
                 state.setdefault('combat', {})['in_manual_battle'] = manual
             if edit:
                 edit(state)
-            if encoded != self._saved_timers:
+            if encoded != self._projected_timers:
                 _put_timers(state['base'], encoded)
             return b'combat'
 
-        options = dict(extra_commit=extra_commit) if extra_commit else {}
-        receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)
+        durable = (checkpoint or death or self.dead or operation is not None or extra_commit is not None
+                   or self.in_battle and not battle)
+        live_roots = set(roots)
+        broken = wear and 0 in wear.values()
+        if wear:
+            live_roots.add(WORN)
+        if broken and realtime and not durable:
+            # Equip._get_equip_basic_attr:710–725. Recalculate only on
+            # crossing zero, before the next skill reads the new caps.
+            live_roots.update(player.actor.properties.schema.children)
+        if status or self.manual_epoch != epoch:
+            live_roots.add('combat')
+        if effects != self.effects:
+            live_roots.add('buffs_data')
+        if encoded != self._projected_timers:
+            live_roots.add('base')
+
+        def update_live(data):
+            change(data)
+            if broken:
+                from . import growth
+                growth.recalculate(data, world.tw, config=world.app.config)
+            if 'attr' in data:
+                attr = data['attr']
+                for key in ('HP', 'MP', 'GP'):
+                    minimum = 1 if key == 'HP' else 0
+                    if not minimum <= attr[key] <= attr[key + '_MAX']:
+                        raise ValueError('Invalid live combat resource')
+
+        receipt = None
+        if not (realtime and not durable and live_edit(world, player, live_roots, update_live)):
+            options = dict(extra_commit=extra_commit) if extra_commit else {}
+            with measure_phase('commit_ms'):
+                receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)
         self.flight_ended = None
         for no in self.effects.keys() | effects.keys():
             previous, current = self.effects.get(no), effects.get(no)
@@ -640,7 +738,7 @@ class Combat:
         self.effects, self.in_battle, self.target = effects, battle, target
         self.suit_cooldowns = staged.suit_cooldowns
         self.shields, self.gp_shields, self.spent_gp = staged.shields, staged.gp_shields, staged.spent_gp
-        self._saved_timers = encoded
+        self._projected_timers = encoded
         self.manual_epoch = epoch
         self._sync_effects(player)
         return receipt
@@ -922,7 +1020,9 @@ class Combat:
                     if variant and (not _matches_living_target(player, locked, row)
                                     or _matches_living_target(player, locked, first)):
                         return 'cast_target_party'
-                    if (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
+                    if incidental_target(row):
+                        target, locked = b'', None
+                    elif (not ctx and locked is not actor and locked.entity.kind == 'Avatar'
                             and row.get('type') != 6 and 0 in (row.get('target_party') or (0,))
                             and not (3 in row.get('target_party', ()) and _teammates(world, player, locked))):
                         from . import assassination, lunjian_battle, p11_spar, p11_treasure_guild_war as wars
@@ -1075,8 +1175,9 @@ class Combat:
         else:
             planned = replace(self, pending_cd=main, pending_since=now, duration=first['cd'], charges=charges)
             changed = cost or res_cost or res_gain or jump_payment is not None or (suit.restore and not duel)
+            roots = ('attr', 'jump') if jump_payment is not None else ('attr',) if changed else ()
             receipt = await self.commit(world, player, effects=additions, now=now, timers=planned,
-                                        edit=debit if changed else None)
+                                        edit=debit if changed else None, realtime=True, roots=roots)
             if duel:
                 duel.heal(world, player, suit.restore)
             battle_hits.publish_suits(world, player, suit, now)
@@ -1130,7 +1231,8 @@ class Combat:
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])
         if waiting:
-            await player.session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=tid))
+            with measure_phase('push_ms'):
+                await player.session.reply('rpc_combat_skill_begin_succ', dict(skill_tid=tid))
         await finish(world, player, receipt)
 
     async def tick(self, player):
@@ -1178,8 +1280,10 @@ class Combat:
         if self.suit_pending:
             battle_hits.receive_suits(world, player, effects, now)
             self.suit_pending.clear()
-        receipt = await self.commit(world, player, battle=battle, target=target, effects=effects)
+        receipt = await self.commit(world, player, battle=battle, target=target, effects=effects,
+                                    realtime=True)
         if suit:
             battle_hits.publish_suits(world, player, suit, now)
         if receipt:
             await finish(world, player, receipt)
+        await self.save_dirty(world, player, periodic=True)

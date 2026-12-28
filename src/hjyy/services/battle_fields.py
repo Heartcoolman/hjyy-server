@@ -31,6 +31,9 @@ class Field:
     reduced: bool = False
     target_id: bytes = b''
     yaw: float = 0.0
+    # Only the latest authoritative pulse can still be acknowledged. It
+    # outlives removal from Combat.fields until its owner's binding expires.
+    last_targets: frozenset | None = None
 
 
 def _number(value):
@@ -473,9 +476,8 @@ async def _apply_ally_buff(world, player, ally, buff, index, now):
         _apply_one_buff(world.tw, effects, buff, index, now,
                         ally.actor.body.spaceno, ally.combat.in_battle)
         if effects != ally.combat.effects:
-            receipt = await ally.combat.commit(world, ally, effects=effects)
-            if receipt:
-                await finish(world, ally, receipt)
+            receipt = await ally.combat.commit(world, ally, effects=effects, realtime=True)
+            await finish(world, ally, receipt)
         return
     if ally.lock.locked():
         return
@@ -486,9 +488,8 @@ async def _apply_ally_buff(world, player, ally, buff, index, now):
         _apply_one_buff(world.tw, effects, buff, index, now,
                         ally.actor.body.spaceno, ally.combat.in_battle)
         if effects != ally.combat.effects:
-            receipt = await ally.combat.commit(world, ally, effects=effects)
-            if receipt:
-                await finish(world, ally, receipt)
+            receipt = await ally.combat.commit(world, ally, effects=effects, realtime=True)
+            await finish(world, ally, receipt)
 
 
 async def _apply_mob_buff(world, player, field, mob, buff, index, now):
@@ -563,9 +564,11 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
             others.append(ally)
         others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
         friends.extend(others)
+    healed = set()
     for ally in friends:
         if ally is player:
             await _heal_many(world, player, [player], sub_cast, point, now, hate_skill=field.cast.row)
+            healed.add(player.actor.entity.wire_id)
             continue
         if ally.lock.locked():
             continue
@@ -573,6 +576,8 @@ async def _heal_field(world, player, field, sub_cast, point, row, now):
             if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
                 continue
             await _heal_many(world, player, [ally], sub_cast, point, now, hate_skill=field.cast.row)
+            healed.add(ally.actor.entity.wire_id)
+    field.last_targets = frozenset(healed)
 
 
 def _reduce_cooldown(player, field, targets):
@@ -616,10 +621,12 @@ async def _fire(world, player, field, now):
     if dct in (1, 2, 3):
         targets = _field_mobs(world, player, field) if 0 in party else []
         if not targets:
+            field.last_targets = frozenset()
             await _dispatch_buffs(world, player, field, now, codes=_BUFF_TARGETS)
             return
         result = await strike(world, player, targets, sub_cast, point, now)
         if not result:
+            field.last_targets = frozenset(actor.entity.wire_id for actor in targets)
             _reduce_cooldown(player, field, targets)
         await _dispatch_buffs(world, player, field, now, codes=(2, 3, 8, 9, 12, 13),
                               after_strike=True)
@@ -657,6 +664,7 @@ async def tick(world, player, now):
             # magic_field/component/trigger.py:457 schedules the difference
             # between consecutive entries, not the sum of the delays.
             field.index += 1
+            field.last_targets = None
             await _fire(world, player, field, now)
         if field.index == len(timers):
             combat.fields.remove(field)

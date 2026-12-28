@@ -36,7 +36,7 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.storage import guild as store
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, INSTANCE_ID, LIVE_VERSION, NPC
-from . import chapter, dungeon_flow
+from . import chapter, combat, dungeon_flow
 from .visibility import Actor
 from . import bandit_boss as bandit, battle_math, day_play, dungeon, guild, level_cap, mail
 from . import p11_dmj as dmj, world_boss as boss
@@ -517,6 +517,7 @@ class Jinling:
     wait: int = 0
     ready: bool = False
     dirty: bool = False
+    hp_checkpoint: float | None = None
     shown: dict = field(default_factory=dict)
     io: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -606,7 +607,7 @@ class Jinling:
                     and actor.body.died is None and not actor.body.retired)
 
     def trigger_hp(self, tw, actor):
-        percent, = _jinling_rows(tw, 'monster')[999]['trigger_hp_percent']
+        percent, = _jinling_rows(tw, 'monster')[actor.placement]['trigger_hp_percent']
         return math.floor(actor.body.attrs['HP_MAX'] * percent / 100)
 
     def death(self, manager, run, actor):
@@ -732,12 +733,14 @@ class Jinling:
             await self.flush_locked(world, run)
 
     async def flush_locked(self, world, run):
-        while self.dirty:
+        while self.dirty or self.hp_checkpoint is not None:
             self.dirty = False
+            self.hp_checkpoint = None
             done = len(run.departed) == len(run.homes)
             record = None if done else self.pack(run)
             try:
-                await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
+                with combat.measure_phase('commit_ms'):
+                    await world.app.db.chat(store.atomic, _save_jinling, run.space_id, record)
             except BaseException:
                 self.dirty = True
                 raise
@@ -823,14 +826,25 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
     previous = state.alive[serial]
     if not 0 < previous - hp <= amount:
         return
+    is_boss = actor.template in run.bosses
+    first_hit = is_boss and serial not in state.first
+    threshold = _jinling_rows(world.tw, 'monster')[serial].get('events_triggered_by_hp') if is_boss else None
+    phase_change = threshold and threshold[0] not in state.fired and hp <= state.trigger_hp(world.tw, actor)
+    if hp and not first_hit and not phase_change:
+        state.alive[serial] = hp
+        if state.hp_checkpoint is None:
+            state.hp_checkpoint = manager.clock() + getattr(world.app.config, 'save_interval', 0)
+        return
+    # Preserve the original team attribution across a cold restart, even
+    # before the next room tick. The phase roll and kills are also atomic.
     before = state.pack(run)
-    was_dirty = state.dirty
-    if serial == 999 and serial not in state.first:
+    was_dirty, pending = state.dirty, state.hp_checkpoint
+    if first_hit:
         state.first[serial] = _lookup_first(world, player, run)
     if hp > 0:
         state.alive[serial] = hp
-        if serial == 999 and 4 not in state.fired and hp <= state.trigger_hp(world.tw, actor):
-            state.fire(manager, run, 4, manager.clock())
+        if phase_change:
+            state.fire(manager, run, threshold[0], manager.clock())
             actor.body.target = b''
             actor.body.hate.clear()
             actor.body.publish(actor)
@@ -847,6 +861,7 @@ async def _commit_jinling_hit(manager, run, player, actor, amount):
         saved = Jinling.unpack(world, before)
         saved.jinling.io = state.io
         saved.jinling.dirty = was_dirty
+        saved.jinling.hp_checkpoint = pending
         state.__dict__.update(vars(saved.jinling))
         run.monsters = saved.monsters
         actor.body.attrs['HP'] = previous
@@ -863,7 +878,8 @@ async def step_jinling(manager, run, players, now):
             if (run.phase == dmj.START and players and len(players) == len(run.homes) - len(run.departed)
                     and all(p.combat.dead for p in players)):
                 run.phase, state.dirty = dmj.FAIL, True
-        await state.flush_locked(manager.world, run)
+        if state.dirty or state.hp_checkpoint is not None and now >= state.hp_checkpoint:
+            await state.flush_locked(manager.world, run)
     for player in players:
         await state.display(manager, run, player)
     if run.phase != dmj.START:
@@ -1033,6 +1049,14 @@ class PublicBosses:
         self.loaded = False
         self.actors, self.first = {}, {}
         self._next_claim = 0
+        self.hp_checkpoint = None
+
+    async def _checkpoint_locked(self):
+        # While this lock is held no other hit can advance the dealer totals.
+        # Keep failed periodic or phase snapshots pending for the next refresh.
+        self.hp_checkpoint = 0
+        await self.world.app.db.chat(store.atomic, _store_shared, self._snapshot(), [], [])
+        self.hp_checkpoint = None
 
     def _snapshot(self):
         b, w = self.bandits, self.manager
@@ -1111,8 +1135,9 @@ class PublicBosses:
             w._roll()
             b.refresh()
             self._sync_actors()
-            if first_load or before != (w.day, b.round_id, b.stage):
-                await self.world.app.db.chat(store.atomic, _store_shared, self._snapshot(), [], [])
+            if (first_load or before != (w.day, b.round_id, b.stage)
+                    or self.hp_checkpoint is not None and self.clock() >= self.hp_checkpoint):
+                await self._checkpoint_locked()
 
     async def claim(self, player):
         """Login and periodic delivery. Never run this from the locked strike handler."""
@@ -1162,6 +1187,8 @@ class PublicBosses:
 
     async def close(self):
         async with self.lock:
+            if self.hp_checkpoint is not None:
+                await self._checkpoint_locked()
             for key in list(self.actors):
                 self._detach(key)
 
@@ -1207,7 +1234,13 @@ class PublicBosses:
                                 source='bandit_boss',
                                 idempotency_key=f'bandit:{kill.key}:{number}:{pid.hex()}'))
                             events.append((pid, kill.key, 62, now))
-                await world.app.db.chat(store.atomic, _store_shared, self._snapshot(), letters, events)
+                if loss < prior:
+                    if self.hp_checkpoint is None:
+                        self.hp_checkpoint = self.clock() + getattr(world.app.config, 'save_interval', 0)
+                    return
+                with combat.measure_phase('commit_ms'):
+                    await world.app.db.chat(store.atomic, _store_shared, self._snapshot(), letters, events)
+                self.hp_checkpoint = None
             except Exception:
                 self._restore(json.loads(before))
                 actor.body.attrs['HP'] = prior
@@ -1230,6 +1263,10 @@ class PublicBosses:
             code = w.bid_error(cid, lot, price, count, money_type)
             if code or type(price) is not int or type(money_type) is not int:
                 return await boss._bid_reply(session, code or boss.PRICE_CHANGED)
+            # A cancelled bid reloads this shared row. Include any unrelated
+            # pending bandit health before opening the auction transaction.
+            if self.hp_checkpoint is not None:
+                await self._checkpoint_locked()
             key = f'world_boss:bid:{eid}:{lot.left - count}'
             fields = mail.prepare_record(world.tw, cid, title='首領拍賣', content='競拍成功，物品請查收。',
                                          reward={'stuffs': [[lot.item, count]]}, source='world_boss',
