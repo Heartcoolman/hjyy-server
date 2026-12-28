@@ -292,18 +292,21 @@ def _restore_wallets(base):
 
     misc.py:332 and mall_page_new.py:1259 read festival_coins[2000]. Move the
     old credit and clear its source in the same revision-checked store repair.
+    Wave 5B1 introduced com_token in this repair. Its presence (even zero)
+    marks a converted checkpoint, without adding a client property.
     """
+    if 'com_token' in base:
+        return False
     legacy = base.get('free_diamond', 0)
     coins = base.get('festival_coins', {})
     bound = coins.get(2000, 0)
     if (type(legacy) is not int or type(bound) is not int or min(legacy, bound) < 0
             or legacy + bound >= 1 << 63):
         raise FieldError(('base', 'festival_coins', 2000), 'range')
-    base.setdefault('com_token', 0)
-    if not legacy:
-        return False
-    base.setdefault('festival_coins', {})[2000] = bound + legacy
-    base['free_diamond'] = 0
+    base['com_token'] = 0
+    if legacy:
+        base.setdefault('festival_coins', {})[2000] = bound + legacy
+        base['free_diamond'] = 0
     return True
 
 

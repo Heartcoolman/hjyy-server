@@ -266,11 +266,11 @@ async def show_achievement(session, name, args):
 
 
 async def tianjige_get_friend_achievement(session, name, args):
-    """0-arg dongtai query. No friend graph is available; reply an empty list."""
+    """0-arg dongtai query. No friend graph is available; reply with the empty Dict declared by imp_tianjige:12."""
     if len(args) != 0:
         _gap(session, name, 'invalid_argument')
     _gap(session, name, 'friend_achievement_dongtai_unavailable')
-    await _send(session, 'tianjige_get_friend_achievement_back', rules.ERR_OK, [])
+    await _send(session, 'tianjige_get_friend_achievement_back', rules.ERR_OK, {})
 
 
 # ---------------------------------------------------------------------- book

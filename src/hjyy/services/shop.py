@@ -3,12 +3,13 @@
 NpcshopService:167,254 and avatar/npcshop:42–81 use goods_no, price,
 currency_type and limit_max. npcshop_consts.level_limit_headers names
 school_limit, level_limit and mentorship_level_limit. money_consts and
-the four earning services keep counters on the respective player roots.
+the earning services keep counters on the respective player roots.
 """
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from hjyy.sync.live import FieldError
+from . import day_play, level_cap, mall
 from .chapter import DOING, instance_key
 from .tables import positive, TableError
 from .task_items import NORMAL_BAG
@@ -16,7 +17,8 @@ from .task_items import NORMAL_BAG
 # common/consts/money_consts: TYPE_SILVER, TYPE_GOLD. No token substitution.
 CURRENCIES = {2: 'silver', 3: 'gold'}
 TOKENS = {5: ('arena', 'arena_score'), 6: ('battlefield', 'score'),
-          20: ('school_play', 'gongxun'), 27: ('mentor', 'taolizhi')}
+          20: ('school_play', 'gongxun'), 27: ('mentor', 'taolizhi'),
+          8: ('base', 'yueli'), 25: ('base', 'token_hongfu'), 1157: ('base', 'festival_coins')}
 SCHOOL, MENTOR_LEVEL = 112187, 120001  # errcode.ERR_NPCSHOP_{SCHOOL,MENTOR_LEVEL}
 # Reject all unfamiliar cost, promotion, entitlement and combined-limit columns.
 COLUMNS = frozenset(('goods_no', 'prop_equip_no', 'price', 'currency_type', 'npcshop_np',
@@ -132,6 +134,16 @@ def _buy_guide_face(state, bag, row, count, body, now):
     return FORBIDDEN
 
 
+def token_wallet(state, token):
+    """money_consts 8/25. rewards[83208].gamescore credits festival_coins[1157]
+    in grant_persona_reward. Never initialize an absent wallet on a refusal.
+    """
+    root, field = TOKENS[token]
+    if field == 'festival_coins':
+        return state[root].get(field, {}), token
+    return state.get(root, {}), field
+
+
 def _buy_token(state, bag, row, count, now, body):
     from . import equipment
 
@@ -140,7 +152,13 @@ def _buy_token(state, bag, row, count, now, body):
     # Shops 65–67 are indexed but have no calendar. NpcshopService:167
     # uses {} for absent calendars. Never relax this for a cash shop.
     group = tw.rows['npcshop_type_items'].get(vendor, {})
-    if (not row.keys() <= COLUMNS | {'school_limit', 'mentorship_level_limit'}
+    columns = COLUMNS | {'school_limit', 'mentorship_level_limit'}
+    if row['currency_type'] == 1157 and row.get('is_auto_sell') == 1 and row.get('onsell_time'):
+        # npcshop_items 280–282 include 135 dated listings.
+        if now < datetime(*row['onsell_time'], tzinfo=TW).timestamp():
+            return CLOSED
+        columns |= {'is_auto_sell', 'onsell_time'}
+    if (not row.keys() <= columns
             or no not in group.get('items_no', ()) or not positive(row.get('price'))
             or row.get('limit_time') not in (1, 3, 7, 9999) or not positive(row.get('limit_max'))):
         return FORBIDDEN
@@ -150,7 +168,7 @@ def _buy_token(state, bag, row, count, now, body):
     school = body.school if body else base.get('school')
     if 'school_limit' in row and school not in row['school_limit']:
         return SCHOOL
-    if base['level'] < row.get('level_limit', 0):
+    if min(base['level'], level_cap.HARD_CAP) < row.get('level_limit', 0):
         return LEVEL
     if state.get('mentor', {}).get('mentor_level', 0) < row.get('mentorship_level_limit', 0):
         return MENTOR_LEVEL
@@ -160,11 +178,15 @@ def _buy_token(state, bag, row, count, now, body):
         bought = previous['count']
     if bought + count > row['limit_max']:
         return LIMIT
-    root, field = TOKENS[row['currency_type']]
-    cost = row['price'] * count
-    if state.get(root, {}).get(field, 0) < cost:
-        return LACK
     template = row['prop_equip_no']
+    real, _ = day_play.split_bound(template, tw)
+    code = mall.check_purchase(state, tw, real, count, now)
+    if code:
+        return LEVEL if code == mall.LACK_LEVEL else code
+    wallet, field = token_wallet(state, row['currency_type'])
+    cost = row['price'] * count
+    if wallet.get(field, 0) < cost:
+        return LACK
     try:
         if template in tw.rows['equips']:
             # Roll once. A failed multi-grant must leave even the draft intact.
@@ -183,7 +205,7 @@ def _buy_token(state, bag, row, count, now, body):
         return FULL if exc.reason in ('bag_full', 'over_limit') else FORBIDDEN
     except TableError:
         return FORBIDDEN
-    state[root][field] -= cost
+    wallet[field] -= cost
     state.setdefault(SHOP, {})[no] = dict(ID=no, count=bought + count, ts_refresh=now)
     return OK
 
@@ -231,6 +253,11 @@ def buy(state, bag, no, count, now, *, body=None):
         bought = prev['count']
     if bought + count > row['limit_max']:
         return LIMIT
+    if not task_good:
+        real, _ = day_play.split_bound(template, tw)
+        code = mall.check_purchase(state, tw, real, count, now)
+        if code:
+            return LEVEL if code == mall.LACK_LEVEL else code
     currency = CURRENCIES[row['currency_type']]
     cost = row['price'] * count
     if base.get(currency, 0) < cost:

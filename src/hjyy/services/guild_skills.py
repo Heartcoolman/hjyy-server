@@ -22,8 +22,8 @@ Evidence (63.1.1.79):
   avatar.guild; rpc_notify_guild_learn_skill_back is a no-op there and its
   recipient is unproven, so it is not sent.
 
-Gaps kept: home building 8 is not implemented, so new skills stay locked; hired
-guest skills and the yanwu cap are not modelled; skills and their GANG_* bonus
+Gaps kept: construction is not implemented. Only guilds with an actual saved
+hall can learn the new skills. Hired guests are not modelled. Skills and their GANG_* bonus
 are kept after leaving a guild (inference). The reset refund is not shown
 anywhere in the client, so a reset that passes every other check is refused
 instead of destroying learned levels.
@@ -69,7 +69,7 @@ def hall_unlocked(tw, skill_id, buildings):
     for _, no, level in row['unlock_build_id_level']:
         building = tw.get('guild_estate_unlock', no)
         if (not building.get('unlock_skill') or building['build_level'] < level
-                or not any(info.get('state') in (2, 3)
+                or not any(info.get('state') in (2, 3) and info.get('level', 1) >= level
                            for info in buildings.get(no, {}).get('buildings', {}).values())):
             return False
     return True
@@ -218,7 +218,12 @@ async def learn(session, name, args):
     async with core.guild_lock(world):
         if core.actor(session)[1] is not player:
             return
-        code = await _member(world, player, session, name)
+        if not core.ready(player):
+            core.gap(session, name, 'schema_not_integrated')
+            code = core.PARA
+        else:
+            member, buildings = await world.app.db.chat(core.skill_context, world.tw, session.char.id)
+            code = core.OK if member else core.NO_GUILD_DATA
         if code == core.OK and (type(skill_id) is not int
                                 or skill_id not in world.tw.rows['guild_skill_data']):
             code = core.PARA
@@ -227,7 +232,7 @@ async def learn(session, name, args):
                 if core.actor(session)[1] is not player:
                     return
                 code, cost = upgrade_code(world.tw, root_of(player),
-                                          core.base_of(player), skill_id)
+                                          core.base_of(player), skill_id, buildings=buildings)
                 if code == core.OK:
                     def upgrade(state):
                         levels = state[sync.ROOT]['guild_skill_level']
@@ -238,9 +243,12 @@ async def learn(session, name, args):
                                 state['base'][field] -= amount
 
                     def require_membership(db, entity, saved):
-                        member = store.membership(db, entity)
-                        if not member or world.app.codec.wire(member[0]) != saved['guild']['gid']:
+                        current, halls = core.skill_context(db, world.tw, entity)
+                        if current != member or world.app.codec.wire(member[0]) != saved['guild']['gid']:
                             raise core.GuildError(core.NO_GUILD_DATA)
+                        if (world.tw.get('guild_skill_data', skill_id).get('isnew_skill')
+                                and not hall_unlocked(world.tw, skill_id, halls)):
+                            raise core.GuildError(SKILL_LOCKED)
 
                     try:
                         await core.sync_locked(world, player, mutate=upgrade,

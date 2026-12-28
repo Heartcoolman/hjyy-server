@@ -369,6 +369,38 @@ def reward_commit(tw, pid, gid, tokens, *, score=0):
     return commit
 
 
+def skill_buildings(tw, record):
+    """imp_guild_home_world:52,136,634. Only expose persisted hall instances.
+
+    The shared B2 ledger belongs to one gid. Neither a guild's rank nor the
+    static estate definition grants it a constructed building.
+    """
+    result = {}
+    source = record.get('guild_home_world', {}).get('building_info', {})
+    for no, group in source.items():
+        row = tw.rows['guild_estate_unlock'].get(no)
+        if not row or not row.get('unlock_skill'):
+            continue
+        instances = {}
+        for key, value in group.get('buildings', {}).items():
+            level, state = value.get('level', 1), value.get('state', 1)
+            if (type(level) is int and 1 <= level <= row['build_level']
+                    and type(state) is int and state in (1, 2, 3, 4)):
+                instances[key] = dict(level=level, state=state)
+        if instances:
+            result[no] = {'buildings': instances}
+    return result
+
+
+def skill_context(db, tw, pid):
+    from . import b2_guild_force
+    member = store.membership(db, pid)
+    if not member or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='b2_guild_state'").fetchone():
+        return member, {}
+    return member, skill_buildings(tw, b2_guild_force._load(db, member[0]))
+
+
 def syn_data(db, codec, tw, pid, online_ids, now):
     """__cc_gid__/__cc_guild__ for one viewer. Non-members get an empty guild."""
     member = store.membership(db, pid)
@@ -416,6 +448,13 @@ def syn_data(db, codec, tw, pid, online_ids, now):
     b2_guild_force.enrich_guild(db, codec, tw, gid, result, now)
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='b2_guild_state'").fetchone():
         earned = b2_guild_force._load(db, gid)
+        buildings = skill_buildings(tw, earned)
+        if buildings:
+            obj = result['__cc_guild__']
+            obj['guild_home_world'] = {'building_info': buildings}
+            obj['yanwu_level'] = max((entry['level'] for group in buildings.values()
+                                      for entry in group['buildings'].values()
+                                      if entry['state'] in (2, 3)), default=1)
         for row in members:
             mem[codec.wire(row['pid'])]['dkp_accum'] = _earned(earned, row['pid'], row['joined_at'])
     return result

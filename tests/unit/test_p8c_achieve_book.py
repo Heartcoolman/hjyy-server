@@ -464,12 +464,12 @@ class Achievement(Harness):
         self.assertEqual(world.gaps.records[-1],
                          ('p8c', 'show_achievement', 'achievement_not_finished'))
 
-    async def test_tianjige_friend_achievement_replies_empty_list(self):
+    async def test_tianjige_friend_achievement_replies_empty_dict(self):
         state = self.make_state(50)
         world, player, props, session = self.make_player(state)
         await self.call('tianjige_get_friend_achievement', session)
         self.assertEqual(self.replies(session), [
-            ('tianjige_get_friend_achievement_back', 0, [])])
+            ('tianjige_get_friend_achievement_back', 0, {})])
         self.assertEqual(world.gaps.records, [
             ('p8c', 'tianjige_get_friend_achievement',
              'friend_achievement_dongtai_unavailable')])
@@ -477,7 +477,7 @@ class Achievement(Harness):
         session.reply.reset_mock()
         await self.call('tianjige_get_friend_achievement', session, 1)
         self.assertEqual(session.reply.await_args_list[-1].args[1:],
-                         (0, []))
+                         (0, {}))
         self.assertIn(('p8c', 'tianjige_get_friend_achievement', 'invalid_argument'),
                       world.gaps.records)
 

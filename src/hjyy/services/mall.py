@@ -101,6 +101,119 @@ def limit_of(row):
     return cap, row.get('limit_period', 0)
 
 
+def _unusable(item):
+    # 63.1.1.79 stuff_items: home_stuff_id, pet_function_type, flying_horse,
+    # 3169385.click_button_config=1270, and 31922xx..31924xx (铄金) need
+    # handlers/generation unavailable locally. Do not charge for the preview.
+    kind = item.get('type'), item.get('subtype')
+    if kind == (3, 903):
+        return 'unsupported_furniture'
+    if kind == (3, 131) and item.get('pet_function_type') == 9:
+        return 'unsupported_realpet'
+    if kind == (3, 192):
+        return 'unsupported_shuojin'
+    if item.get('click_button_config') == 1270:
+        return 'unsupported_exhibition_room'
+    if item.get('flying_horse') or kind == (2, 19):
+        return 'unsupported_mount_or_pendant'
+    if item.get('no') == 207001:
+        return 'unsupported_shared_duration'
+    # SERVER_DRAFT_POLICY: yayun_shop_item 24/104/235. No verified
+    # redemption for these three offers. Leave existing ownership untouched.
+    if item.get('saddle') in (7, 8, 10):
+        return 'unsupported_saddle'
+
+
+def _box_gap(state, tw, item, count, now, seen):
+    """Inspect possible payouts without opening the box or drawing a random result."""
+    # Non-box items (e.g. treasure map 301002) also use item_box for
+    # activity rewards. They are not opened through the type-5 box handler.
+    if item.get('type') != 5:
+        return
+    level = min(state['base'].get('level', 1), level_cap.HARD_CAP)
+    if item.get('school_box_id'):
+        school = state['base'].get('school')
+        groups = item['school_box_id']
+        if not positive(school) or school > len(groups):
+            return 'invalid_school_box'
+        rewards = list(groups[school - 1])
+    elif item.get('item_box'):
+        rewards = [item['item_box']]
+    else:
+        rewards = list(item.get('related_box_num', ()))
+    while rewards:
+        number = rewards.pop()
+        if number in seen:
+            continue
+        seen.add(number)
+        row = tw.rows['rewards'].get(number)
+        if not row:
+            return 'missing_box_reward'
+        # 46015/46016 have token_type + token_id, no verified money curve.
+        if row.get('token_id'):
+            return 'missing_token_curve'
+        for (low, high), group in zip(row.get('reward_level_limit', ()), row.get('extra_reward_list', ())):
+            if low <= level <= high:
+                rewards.extend(group)
+        for pool in row.get('sub_reward_list', ()):
+            rewards.extend(n for n, weight in pool if n and weight)
+        contents = [(n, high) for n, _, high in row.get('fixed_stuff', ()) if n and high]
+        for pool in row.get('random_stuff_list', ()):
+            contents.extend((n, amount) for n, amount, weight in pool if n and amount and weight)
+        for raw, amount in contents:
+            real, _ = day_play.split_bound(raw, tw)
+            child = tw.rows['stuff_items'].get(real)
+            if not child:
+                if real in tw.rows['equips']:
+                    continue
+                return 'missing_box_template'
+            # E.g. mall_items_normal[218]. Both pieces must be redeemable
+            # by this character. A sealed box cannot bypass duplicate rights.
+            if child.get('type') == 2 and check_purchase(state, tw, real, count * amount, now):
+                return 'unusable_box_appearance'
+            gap = _unusable(child) or _box_gap(state, tw, child, count * amount, now, seen)
+            if gap:
+                return gap
+
+
+def check_purchase(state, tw, real, count, now, *, gaps=None, view=False):
+    """Shared, read-only check after split_bound. Never consume a purchase slot here."""
+    gaps = [] if gaps is None else gaps
+    base = state['base']
+    item = tw.rows.get('stuff_items', {}).get(real)
+    if not item:
+        if real in tw.rows.get('equips', {}):
+            return OK
+        gaps.append('missing_template')
+        return FORBIDDEN
+    level = min(base.get('level', 1), level_cap.HARD_CAP)
+    gap = _unusable(item) or _box_gap(state, tw, item, count, now, set())
+    if gap:
+        gaps.append(gap)
+        return FORBIDDEN
+    if item.get('level_require', 1) > level:
+        return LACK_LEVEL
+    if item.get('effect_change'):
+        return replace_effects.check_item(state, tw, item, buying=True, count=count)[0]
+    if item.get('saddle'):
+        from .mounts import saddle_available, saddle_deadline
+        no = item['saddle']
+        owned = state.get('mounts_data', {}).get('has_saddles', {}).get(no, 0)
+        if (not saddle_available(tw, no) or saddle_deadline(tw, item, now) is None
+                or count != 1 or owned == -1 or owned > now):
+            gaps.append('invalid_or_owned_saddle')
+            return FORBIDDEN
+    if view or is_outfit_item(item):
+        try:
+            Outfits(tw).check_purchase(state, real, count, now)
+        except OutfitError as exc:
+            gaps.append('appearance_' + exc.reason)
+            # stuff_consts.E_ERROR_FASHION_HAS_UNLOCK / E_ERROR_SCHOOL_LIMIT.
+            return {'already_unlocked': 112077, 'ineligible': 105079,
+                    'invalid_level': LACK_LEVEL}.get(exc.reason, FORBIDDEN)
+    return OK
+
+
 def buy(state, tw, type_no, item_no, count, now, *, bound=True, gaps=None, shop=False):
     """Buy one mall row on a detached copy. `state` is untouched unless OK.
 
@@ -220,42 +333,11 @@ def _buy(state, tw, table, type_no, item_no, count, now, bound, gaps):
     except (day_play.Unsupported, TableError) as exc:
         gaps.append(str(exc))
         return FORBIDDEN, {}
-    item = rows.get('stuff_items', {}).get(real, {})
-    if not item and real not in rows.get('equips', {}):
-        gaps.append('missing_template')
-        return FORBIDDEN, {}
-    if item.get('type') == 3 and item.get('subtype') == 903:
-        gaps.append('unsupported_furniture')
-        return FORBIDDEN, {}
-    if item.get('type') == 3 and item.get('subtype') == 131 and item.get('pet_function_type') == 9:
-        gaps.append('unsupported_realpet')
-        return FORBIDDEN, {}
-    if real == 207001:
-        gaps.append('unsupported_shared_duration')
-        return FORBIDDEN, {}
-    if item.get('level_require', 1) > min(base.get('level', 1), level_cap.HARD_CAP):
-        return LACK_LEVEL, {}
-    if item.get('effect_change'):
-        code, _ = replace_effects.check_item(state, tw, item, buying=True, count=count)
-        if code:
-            return code, {}
+    code = check_purchase(state, tw, real, count, now, gaps=gaps, view=table == 'mall_items_view')
+    if code:
+        return code, {}
     if _available(base, currency_no) < total:
         return LACK[currency_no], {}
-    if item.get('saddle'):
-        from .mounts import saddle_deadline
-        no = item['saddle']
-        owned = state.get('mounts_data', {}).get('has_saddles', {}).get(no, 0)
-        if (saddle_deadline(tw, item, now) is None or count != 1 or owned == -1 or owned > now):
-            gaps.append('invalid_or_owned_saddle')
-            return FORBIDDEN, {}
-    if table == 'mall_items_view' or is_outfit_item(item):
-        try:
-            Outfits(tw).check_purchase(state, real, count, now)
-        except OutfitError as exc:
-            gaps.append('appearance_' + exc.reason)
-            # stuff_consts.E_ERROR_FASHION_HAS_UNLOCK / E_ERROR_SCHOOL_LIMIT.
-            return {'already_unlocked': 112077, 'ineligible': 105079,
-                    'invalid_level': LACK_LEVEL}.get(exc.reason, FORBIDDEN), {}
     try:
         if real in rows.get('equips', {}):
             equipment.initialize(state, tw)
