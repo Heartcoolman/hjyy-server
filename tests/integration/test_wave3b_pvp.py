@@ -116,6 +116,8 @@ class Battles(Loopback):
         await a.call('arena_battle_end')
         await b.wait_for(lambda: battle.state == duel.SETTLED)
         self.assertEqual((battle.winner, battle.reason), (right.actor.guid, 'concede'))
+        for peer in (a, b):
+            await peer.call('arena_leave_battle_space')
         await self.acknowledge_transfer([a, b], [left, right])
         self.assertEqual(left.actor.body.spaceno, 5)
         for peer in (a, b):

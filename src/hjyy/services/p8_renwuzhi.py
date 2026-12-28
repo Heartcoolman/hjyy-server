@@ -2082,14 +2082,25 @@ async def _enter(world, player, target):
                                       space_id=world.app.codec.wire(new_id()) if private else None)
 
 
-async def enter_story(world, player, number):
+def _entry_target(tw, row):
     from . import story_engine
+    # TW 63.1.1.79 server-only draft. 42185 repeats 42181's map 27
+    # fetch point verbatim. Wave 9 P13577: it has no floor on map 18.
+    # scene_info[21045].entrance is beside 42185.target_position and
+    # 42186.event_npc_pos. Keep 42198's separate finish point intact.
+    if (row['no'] == 42185 and row.get('parallel_universes') == 21045
+            and row.get('fetch_space_position') == tw.get('tasks', 42181)['fetch_space_position']):
+        return story_engine.transfer_target(tw, {}, row['parallel_universes'])
+    return story_engine.transfer_target(tw, row)
+
+
+async def enter_story(world, player, number):
     row = world.tw.get('tasks', number)
     current = player.actor.body.spaceno
     if current in world.tw.get('renwuzhi_consts', 1)['space_list']:
         return
     if row.get('parallel_universes') != current:
-        await _enter(world, player, story_engine.transfer_target(world.tw, row))
+        await _enter(world, player, _entry_target(world.tw, row))
 
 
 async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
@@ -2137,14 +2148,12 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
             return 'invalid_answer'
         if key == rules.CUTSCENE and len(missing) != 1:
             return 'premature_animation'
-        await chapter._mark(world, player, tid, number, key)
-        return
+        return await chapter._mark(world, player, tid, number, key)
     if name == task_receiver.HAND_IN and rules.HAND_IN in missing and chapter._near_receiver(tw, row, body):
         return await chapter._generic_hand_in_locked(world, player, name, tid, number, row, item, stuffs)
     if name != 'finish_task' or missing:
         if name == 'finish_task' and missing == [rules.CUTSCENE]:
-            await session.reply('task_play_finish_animation', {'task_no': number})
-            return
+            return await chapter.play_finish_animation(player, tid, row)
         return await chapter._failure(session, name, tid, number,
                                       rules.REQUIRED[missing[0]] if missing else chapter.STATE_ERROR)
     outcome, informs = [], []
@@ -2180,7 +2189,7 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
     dest = story_engine.finish_transfer_target(tw, row)
     if not dest and (next_row.get('fetch_space_no') or
                      next_row.get('parallel_universes', body.spaceno) != body.spaceno):
-        dest = story_engine.transfer_target(tw, next_row)
+        dest = _entry_target(tw, next_row)
     if dest:
         await _enter(world, player, dest)
 
@@ -2215,12 +2224,20 @@ async def travel(session, name, args):
                 return await b3_collect_look.exit_training(world, player)
             return False
         dest, instance, control = args
-        if instance or type(control) is not dict or control:
+        # renwuzhi_task_service:180,203 sends (space, ''). imp_space:321–332
+        # appends exactly these two true flags (wire ivalue). No client pose
+        # or private instance id is accepted for persona travel.
+        if instance not in ('', b'') or type(control) is not dict:
+            return False
+        if control and (control.keys() != {'call_from_client', 'not_has_map_change'}
+                        or any(type(v) not in (int, bool) or v != 1 for v in control.values())):
             return False
         info = tw.rows['scene_info'].get(scene, {})
         if info.get('is_persona') and dest == info.get('out_space_no_online', 5):
             target = story_engine.transfer_target(tw, {}, dest)
             if target:
+                if info.get('out_point'):
+                    target = dest, info['out_point'], target[2]
                 await _enter(world, player, target)
             return True
         active = _instances(tw, player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER))

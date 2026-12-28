@@ -90,7 +90,6 @@ GAPS = {
     'below_open_level': 'no client errcode for level < 19; the request is dropped and recorded',
     'bucket_semantics': 'xiuwei_range band and map tier widening follow the dialog text only',
     'ask_timing': 'ask_to_add_wei after xiuwei_wait_time_server, add_map after map_time_next_level',
-    'return_rpc': 'arena_return_to_enter_battle_space is out of scope; return after back_time',
     'result_world_entities': 'client display report, never a verdict; recorded and ignored',
 }
 

@@ -30,6 +30,7 @@ class Flight:
     last: tuple | None = None
     passed: bool = False
     announced: bool = False
+    guided_jump: bool = False
 
     @property
     def nav(self):
@@ -180,7 +181,12 @@ def deck_height(player, xyz, now):
 
 def _valid(world, player, now):
     flight = player.roof
-    return (0 <= now - flight.started <= ARRIVAL_TIMEOUT
+    # TW 63.1.1.79 server-only draft. Wave 9 pure P2934–2995:
+    # the forced pauses last past 25 s and guide_finish clears the cursor
+    # before stop_local_move. Allow one extra timeout on this flight only.
+    # Never move started, reset the distance budget or waive trap 19.
+    timeout = ARRIVAL_TIMEOUT * (2 if flight.guided_jump else 1)
+    return (0 <= now - flight.started <= timeout
             and _current(world, player) == (flight.task, flight.number, flight.epoch))
 
 
@@ -203,6 +209,14 @@ def sample_locked(world, player, xyz, yaw, speed, now):
         travel.check(origin, xyz, yaw, speed, now)
         flight.anchor, flight.last = origin, xyz
         flight.started = now
+        # Guider.pre_exec_task:727, guider_section[12], guider_task[19..23]
+        # set is_stop during the manual jump. Step 19 names nav 48's endpoint.
+        guide = getattr(player, 'guide_progress', None)
+        if (flight.number == 50606 and guide and guide.epoch == flight.epoch
+                and guide.active == (12, 19)):
+            step = world.tw.get('guider_task', 19)
+            flight.guided_jump = (step['related_task_id'] == flight.number and step['is_stop'] == 1
+                                  and step['special_list'] == flight.air_end)
         _trace(player, flight.number, 'takeoff')
         return True
     limits = travel.limits
