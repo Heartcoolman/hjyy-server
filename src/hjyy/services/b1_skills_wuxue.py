@@ -236,15 +236,22 @@ def equip_anqi(state, tw, args, now):
     row = tw.rows['anqis'].get(no)
     stuff = tw.rows['stuff_items'].get(no)
     key = trade.text_id(raw_key)
-    item = state.get(NORMAL_BAG, {}).get(key)
-    require(row and stuff and (stuff['type'], stuff['subtype']) == (9, 2)
-            and key and item and item['No'] == no and positive(item['wrap_count']), ANQI_LACK)
+    # AnqiService.equip:105, get_life_weapon_id:238 and interact_com:800,
+    # 4763,4787 use the same slot for a real gathering tool in the life bag.
+    require(stuff and key, ANQI_LACK)
+    if stuff.get('life_skill_type'):
+        from . import life_skills
+        require(life_skills.can_equip_tool(state, tw, no, key), ANQI_LACK)
+    else:
+        item = state.get(NORMAL_BAG, {}).get(key)
+        require(row and (stuff['type'], stuff['subtype']) == (9, 2)
+                and item and item['No'] == no and positive(item['wrap_count'])
+                and not stuff.get('life_skill_level'), ANQI_LACK)
     require(state['base']['level'] >= stuff.get('level_require', 0), PLAYER_LEVEL)
-    require(not stuff.get('life_skill_type') and not stuff.get('life_skill_level'), ANQI_LACK)
     data = state.setdefault('anqi_data', {})
     current = data.get('slot_1', {})
     if current.get('No'):
-        old = tw.get('anqis', current['No'])
+        old = tw.rows['anqis'].get(current['No']) or tw.get('life_equip_data', current['No'])
         require(current.get('_start_ts', 0) + old.get('cd', 0) <= now, ANQI_CD)
     data['slot_1'] = dict(No=no, ID=key, _start_ts=0)
 

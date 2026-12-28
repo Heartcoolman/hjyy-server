@@ -99,10 +99,10 @@ class FakeRng:
 
 
 class Contract(unittest.TestCase):
-    def test_routes_are_the_twenty_one_client_calls(self):
+    def test_routes_are_the_twenty_two_client_calls(self):
         routes = Registry(catalog=RPCS).current.by_name
-        self.assertEqual(len(imp_life_craft.ROUTES), 21)
-        self.assertEqual(len(imp_life_craft.ROUTE_NAMES), 21)
+        self.assertEqual(len(imp_life_craft.ROUTES), 22)
+        self.assertEqual(len(imp_life_craft.ROUTE_NAMES), 22)
         for name, arity in imp_life_craft.C2S.items():
             method = routes[name]
             self.assertEqual((method.arity, method.requires), ((arity,), 'catalog'), name)
@@ -877,6 +877,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         before = game.state()
         calls = {
             'interact_com_learn_skill': (0, 1, 1), 'rpc_interactcom_collect': (1001, TOOL),
+            'rpc_interactcom_fish_pool_collect': (1, KEY_A),
             'rpc_interactcom_collect_accelerate': (1001, 0), 'rpc_ahead_finish_collect': (1001,),
             'rpc_interactcom_occupy_use': (501,), 'rpc_interactcom_release_use': (501,),
             'rpc_interactcom_get_build_interactcom_info': (1,),
@@ -904,6 +905,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await game.call('interact_com_learn_skill', 'bad', 'x', 1),
                          [('interact_com_learn_skill_back', [103008, {'data': [0, 0]}])])
         self.assertEqual(await game.call('rpc_interactcom_collect', 'x', 'abc'),
+                         [('rpc_interactcom_collect_back', [109306])])
+        self.assertEqual(await game.call('rpc_interactcom_fish_pool_collect', 'x', 'abc'),
                          [('rpc_interactcom_collect_back', [109306])])
         self.assertEqual(await game.call('rpc_interactcom_collect_accelerate', 'x', 'y'),
                          [('rpc_interactcom_collect_accelerate_back',

@@ -293,7 +293,7 @@ class Contract(TradeCase):
         self.assertNotIn('get_auction_bid_with_flag', ROUTES)
         self.assertIn('get_auction_bid_with_flag', imp_gifts.ROUTES)
         self.assertFalse(ROUTES.keys() & imp_gifts.ROUTES.keys())
-        self.assertEqual(len(imp_auction.ROUTES), 13)
+        self.assertEqual(len(imp_auction.ROUTES), 14)
         loaded = Registry().current.by_name
         self.assertTrue(set(ROUTES) <= set(loaded))
         catalog = RpcCatalog.load(EXPORT)

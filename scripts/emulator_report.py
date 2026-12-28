@@ -118,8 +118,11 @@ def world_report(directory, session=None):
     peers, previous, catalog = {}, {}, set()
     for record in selected('world.jsonl'):
         action = record['event']
-        key = record['epoch'], record['observer'], record['target']
         events[action] += 1
+        # A frozen request belongs to a session, not to an observed entity.
+        if action == 'frozen_feature_rejected':
+            continue
+        key = record['epoch'], record['observer'], record['target']
         role = ('owner' if key[1] == key[2] else 'peer') if record['kind'] == 'Avatar' else record['kind'].lower()
         if role in replay:
             if action == 'update' and 'replay' in record:

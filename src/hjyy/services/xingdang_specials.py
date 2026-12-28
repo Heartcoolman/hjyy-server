@@ -107,6 +107,8 @@ ERR_NOT_BUY_SELF = 136196
 ERR_STUFF_FULL = 136210
 ERR_NOT_PARAM = 209780
 E_SHOP_SELL, E_SHOP_UNSELL, E_SHOP_BUY, E_SHOP_RECOMMEND = 1, 2, 3, 6
+# common/consts/elite_chef_shop_consts.py: E_GET_BY_NO, MAX_RECOMMEND, MAX_NO_COUNT
+E_SHOP_BY_NO, MAX_RECOMMEND, MAX_NO_COUNT = 9, 40, 15
 DISHES = 'elite_chef_stuffs_data'
 SHOP = 'elite_chef_shop'
 
@@ -471,6 +473,63 @@ def shop_unsell(data, tw, sid):
 def shop_buy(data, sid):
     """Legacy adapter lacks the seller and quote. Never debit it."""
     return (ERR_NOT_BUY_SELF if sid in data.get(SHOP, {}) else ERR_NOT_ITEM), {}
+
+
+def shop_sales(tw, listings):
+    """delivery_shop_page:262,974 reads only these public fields per sid."""
+    sales = {}
+    for sid, item in listings.items():
+        no, price = item.get('No'), item.get('price')
+        goods = tw.rows['chef_commerce_shop_goods'].get(no)
+        if (goods and item.get('sid') == sid and item.get('wrap_count') == 1
+                and not item.get('bind') and type(price) is int
+                and goods['price_lower_limit'] <= price <= goods['price_upper_limit']):
+            sales[sid] = dict(sid=sid, No=no, price=price)
+    return sales
+
+
+def browse_shops(world, buyer, stuff_no=None):
+    """Read published snapshots without yielding. Purchase rechecks under both locks.
+
+    delivery_shop_main:331,341,424 takes pid -> stall. delivery_shop_list:80,188
+    uses no_to_price[No] = [min, max] and player_info.base. CompareList in
+    delivery_shop_sell_detail:36,81 sorts data.items by price. Only live local
+    sellers can settle. No account, private bag or rating leaves the server.
+    """
+    from hjyy.services import p10_scene
+
+    tw = world.tw
+    if stuff_no is not None:
+        goods = tw.rows['chef_commerce_shop_goods'].get(stuff_no)
+        if not goods:
+            return ERR_NOT_PARAM, {}
+    stalls, quotes = {}, {}
+    for seller in world.players.values():
+        if seller is buyer or not p10_scene.active(world, seller):
+            continue
+        sales = shop_sales(tw, p10_scene.root(seller, SHOP))
+        if not sales:
+            continue
+        prices = {}
+        for sid, sale in sales.items():
+            no, price = sale['No'], sale['price']
+            if stuff_no is not None:
+                if no == stuff_no:
+                    quotes[sid] = dict(No=no, price=price, price_type=goods['currency_no'])
+                continue
+            bounds = prices.setdefault(no, [price, price])
+            bounds[0], bounds[1] = min(price, bounds[0]), max(price, bounds[1])
+        if prices:
+            base = p10_scene.root(seller, 'base')
+            public = {k: base[k] for k in ('nickname', 'school', 'body_type') if k in base}
+            stalls[p10_scene.eid(seller)] = dict(hostnum=world.app.config.server_id,
+                                                player_info=dict(base=public), no_to_price=prices)
+            if len(stalls) >= MAX_RECOMMEND:
+                break
+    if stuff_no is not None:
+        cheapest = sorted(quotes, key=lambda sid: (quotes[sid]['price'], sid))[:MAX_NO_COUNT]
+        return OK, dict(items={sid: quotes[sid] for sid in cheapest})
+    return OK, stalls
 
 
 def purchase(buyer, seller, tw, sid, price, stuff_no):

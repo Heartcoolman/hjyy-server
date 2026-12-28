@@ -452,12 +452,26 @@ async def _chef_shop(session, name, event, operate):
     await _send(session, name, CHEF_SHOP_NEED, operate, replies)
 
 
+async def _browse(session, name, event, *args):
+    # imp_elite_chef_shop:13 -> elite_chef_shop_service:68,110,152.
+    async with day_play.owner(session, specials.SHOP, name) as buyer:
+        if buyer is None:
+            return
+        code, data = specials.browse_shops(session.app.world, buyer, *args)
+        async with movement_delivery(session):
+            await session.reply('rpc_elite_chef_shop_do_event', dict(event=event, e_c=code, data=data))
+
+
 async def rpc_elite_chef_shop_get_recommend(session, name, args):
     if growth.parse(session, name, args) is None:
         return
-    # No other character has a shop, so there is nothing to recommend.
-    await _chef_shop(session, name, specials.E_SHOP_RECOMMEND,
-                     lambda data, tw, now, bound: (specials.OK, {}))
+    await _browse(session, name, specials.E_SHOP_RECOMMEND)
+
+
+async def rpc_elite_chef_shop_find_by_no(session, name, args):
+    values = growth.parse(session, name, args, NUMBER)
+    if values is not None:
+        await _browse(session, name, specials.E_SHOP_BY_NO, *values)
 
 
 async def rpc_elite_chef_shop_buy(session, name, args):
@@ -775,6 +789,7 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
     (rpc_rob_antique_obtain_collection_reward, (0,)),
     (rpc_elite_chef_cook, (1,)),
     (rpc_elite_chef_shop_get_recommend, (0,)),
+    (rpc_elite_chef_shop_find_by_no, (1,)),
     (rpc_elite_chef_shop_buy, (4,)),
     (rpc_elite_chef_shop_sell, (3,)),
     (rpc_elite_chef_shop_unsell, (1,)),

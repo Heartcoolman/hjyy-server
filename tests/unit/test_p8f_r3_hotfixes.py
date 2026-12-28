@@ -467,14 +467,14 @@ class RankBoards(unittest.IsolatedAsyncioTestCase):
         world.players[1] = player
 
     async def test_known_unimplemented_board_logs_its_name_and_replies_empty(self):
-        await imp_xiuwei_rank.request(self.session, 'rank_get_ranklist', (b'rank_gold', 1))
+        await imp_xiuwei_rank.request(self.session, 'rank_get_ranklist', (b'war_camp', 1))
         self.assertEqual(self.session.reply.await_args.args, (
             xiuwei_rank.RANKLIST,
-            dict(r=0, rank_name='rank_gold', page=1, rank=[],
+            dict(r=0, rank_name='war_camp', page=1, rank=[],
                  my_rank=xiuwei_rank.NOT_LISTED, my_data={})))
         self.session.log.assert_called_once_with(
             'protocol', event='xiuwei_rank_rejected', rpc_name='rank_get_ranklist',
-            reason='unavailable_board', board='rank_gold')
+            reason='unavailable_board', board='war_camp')
         self.assertEqual(self.gaps.counts[
             ('xiuwei_rank', 'rank_get_ranklist', 'unavailable_board')], 1)
 
