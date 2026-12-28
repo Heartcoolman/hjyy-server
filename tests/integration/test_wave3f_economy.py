@@ -218,11 +218,11 @@ class Economy(Loopback):
         a = await mail.send_mail(self.server, owner, title='银钱', content='', reward={'tokens': [(3, cash)]})
         b = await mail.send_mail(self.server, owner, title='物资', content='',
                                  reward={'tokens': [(3, cash)], 'stuffs': [(cloth, 1)]})
-        await self.claim(peer, b, mail.SYS_EMAIL, mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+        await self.claim(peer, b, mail.SYS_EMAIL, mail.ERR_BAG_NORMAL_FULL)
         request, back = 'rpc_email_receive_multi_emails_reward', 'rpc_email_receive_email_reward_back'
         self.assertEqual(await self.rpc(peer, request, 3, [a, b], back=back), [0, 3, a.encode()])
         self.assertEqual(await self.read_event(peer, back),
-                         [mail.ERR_EMAIL_RECEIVE_REWARD_FAILED, 3, b.encode()])
+                         [mail.ERR_BAG_NORMAL_FULL, 3, b.encode()])
         self.assertEqual(self.base(player)['gold'], gold + cash)
         self.assertEqual(await self.scalar('SELECT is_claimed FROM character_emails WHERE eid=?', b), 0)
         await self.restart()

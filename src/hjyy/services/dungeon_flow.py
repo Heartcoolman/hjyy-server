@@ -330,6 +330,37 @@ class DungeonFlow:
                 if body.died is not None or hp <= maximum * ratio:
                     self._schedule(event, now)
 
+    def notice_linked_wave(self, inst, player, now):
+        """Re-engage the current pack using its live positions and leash.
+
+        TW s2040.monster[30..41].link_id=30, [30].jinzhan_chufa_event
+        -> event[10] -> WAIT_KILL[11]. Android W2521–2529: the survivors
+        reset home outside sight (8), still inside release_range (15).
+        Server-only inference: a casualty alerts linked guards still in
+        this active fight. No pull across waves, rooms or release bounds.
+        """
+        if self.ended or self.scene != 2040 or self.quest != 4:
+            return
+        for wait in self.armed.values():
+            ids = wait.get('monsters_id_detected', ())
+            links = {self.monsters[i].get('link_id') for i in ids if i in self.killed}
+            for serial in ids:
+                link = self.monsters[serial].get('link_id')
+                if not link or link not in links or link not in ids or serial in self.killed:
+                    continue
+                mob = inst.by_serial.get(serial)
+                if mob is None or mob.guid not in player.view.members:
+                    continue
+                body = mob.body
+                row = body.point.template
+                if (not body.point.attack or body.retired or body.resolving or body.returning
+                        or body.died is not None or body.hate or body.target
+                        or row.get('aggro_type') != 0 or not row.get('release_range')
+                        or not body._eligible(player)):
+                    continue
+                body.last_step = now
+                body.hate[player.actor.guid] = 0
+
     def _rebase_clock(self, now_mono):
         """Allow unit tests to drive the flow with their own monotonic origin."""
         if not self._clock_anchored:

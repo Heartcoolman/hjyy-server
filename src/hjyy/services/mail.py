@@ -28,6 +28,7 @@ import time
 from uuid import uuid4
 
 from hjyy.storage import emails as store
+from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.sync.p10_inventory import FORMATION
 from . import diamonds as diamond_service, equipment, level_cap, money_exchange
@@ -63,6 +64,9 @@ ERR_EMAIL_RECEIVE_REWARD_FAILED = 16007
 ERR_EMAIL_NO_PULL = 16008
 ERR_EMAIL_REWARD_NOT_RECEIVE = 16009
 ERR_EMAIL_INDEX = 16010
+# TW email_service.receive_email_reward_back:595 maps only this error
+# to BAG_FULL_TIP_ID (112019), even for equipment. 16007 shows 116051.
+ERR_BAG_NORMAL_FULL = 112051
 
 DEFAULT_SENDER = '系统管理员'
 DEFAULT_SENDER_NPC = 8007
@@ -327,6 +331,20 @@ def serialize_email(row, character_id=None):
     # sys_emails through info.sysid. Only this source is known to use that
     # table: dungeon template_no, for example, belongs to fuben_emails.
     source = row['source'] if 'source' in row.keys() else None
+    content = str(row['content'])
+    if (source == 'trade' and row['etype'] == TRAN_EMAIL and row['template_no'] in (1, 2)
+            and content.startswith('{')):
+        # TW email_trade_list._get_content:38 otherwise defaults to item
+        # 301001 and zero. Legacy plain text stays readable as-is.
+        try:
+            sale = json.loads(content)
+        except (ValueError, RecursionError):
+            sale = {}
+        keys = ('stuff_no', 'stuff_num', 'price', 'price_type')
+        if (isinstance(sale.get('content'), str)
+                and all(type(sale.get(k)) is int for k in keys)):
+            content = sale['content']
+            info.update(tran_num=row['template_no'], **{k: sale[k] for k in keys})
     if source == 'diamond_new_prop_unlock' and int(row['etype']) == SYS_EMAIL:
         info['sysid'] = int(row['template_no'])
     elif source in ('npc_favor', 'guild_force', 'p11_arena_season'):
@@ -348,7 +366,7 @@ def serialize_email(row, character_id=None):
         'etime': int(row['created_at']),
         'expire_ts': int(row['expire_at']),
         'title': str(row['title']),
-        'content': str(row['content']),
+        'content': content,
         'is_read': bool(row['is_read']),
         'is_favorites': False,
         'info': info,
@@ -594,7 +612,6 @@ def grant_item(state, tw, number, count):
             artifact.grant(state, tw, no, count, bind=bind)
         except artifact.Refused as exc:
             if exc.code in artifact.FULL.values():
-                from hjyy.sync.live import FieldError
                 raise FieldError((kind,), 'bag_full') from None
             raise MailError('invalid artifact grant') from exc
     elif kind == FORMATION:
@@ -688,8 +705,14 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
         # and instance IDs. Never reconstruct them as newly rolled goods.
         def grant(state, pack):
             if row['source'] == 'p12_guild_bank':
+                from . import p10_inventory
                 from .p12_pvp_guild_gaps import claim_bank_return
-                claim_bank_return(world.tw, state, row, pack)
+                try:
+                    claim_bank_return(world.tw, state, row, pack)
+                except p10_inventory.Refused as exc:
+                    if exc.code == p10_inventory.BAG_FULL:
+                        raise FieldError(('reward',), 'bag_full') from exc
+                    raise
             else:
                 before = state['base'].get('exp')
                 apply_reward(world, state, pack)
@@ -702,6 +725,9 @@ async def claim_reward(world, player, etype, eid, *, _already_locked=False):
         draft = player.actor.properties.snapshot(View.STORE)
         try:
             grant(draft, reward)
+        except FieldError as exc:
+            code = ERR_BAG_NORMAL_FULL if exc.reason == 'bag_full' else ERR_EMAIL_RECEIVE_REWARD_FAILED
+            return code, None, unread
         except Exception:
             return ERR_EMAIL_RECEIVE_REWARD_FAILED, None, unread
 

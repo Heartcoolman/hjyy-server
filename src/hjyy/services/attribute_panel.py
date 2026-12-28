@@ -90,6 +90,33 @@ def _values(props, tw, keys, *, config=None):
     return values
 
 
+# TW 63.1.1.79 CharacterPropertyLife.seek_node:1842, on_life_attr_back:1887
+# writes _<key>_t. LifeAttrData:19–40 reads attr.TEMP/HUM and attr_formula,
+# not the internal lock, water level and suffer flags. server-only draft.
+_LIFE_FIELDS = dict(power='TILI', endur='NAILI', fate='XINGYUN', night='YEXING',
+                    equip_hit='ANQI_HIT', equip_hit_def='ANQI_DEF', temp='TEMP', hum='HUM')
+
+
+def life_values(props, tw):
+    attr = props.snapshot_root('attr', View.OWNER)
+    # formula_player.BASE_ANQI_HIT = config(anqis, hit_rate, anqi_no).
+    # AnqiProp.slot_1.No identifies the equipped item. An empty slot adds
+    # no base hit and must not try to read a nonexistent anqis[0].
+    anqi = props.snapshot_root('anqi_data', View.OWNER) if props.has_root('anqi_data') else {}
+    no = anqi.get('slot_1', {}).get('No')
+    inputs = dict(ID1=1, BASE_TEMPERATURE=tw.get('life_attr_temp_config', 1)['original_tem'])
+    if no in tw.rows['anqis']:
+        inputs['anqi_no'] = no
+    else:
+        inputs['BASE_ANQI_HIT'] = 0
+    # Use existing totals when available, including HUM in the NAILI
+    # calculation. Unimplemented sources stay absent from the formula.
+    inputs.update({k: attr[k] for k in _LIFE_FIELDS.values() if k in attr})
+    missing = set(_LIFE_FIELDS.values()) - inputs.keys()
+    inputs.update(evaluate(tw, 'player', missing, inputs))
+    return {key: inputs[target] for key, target in _LIFE_FIELDS.items()}
+
+
 def _reply(name, data):
     if name == ATTR_REQUEST:
         return ATTR_REPLY, data

@@ -5,7 +5,7 @@ import time
 
 from hjyy.sync.schema import View
 from . import chapter, chapter_rules as rules, xianyu_roof
-from .movement import MoveError
+from .movement import ARRIVAL_RADIUS, MoveError
 from .tables import position
 from .visits import ARRIVAL_TIMEOUT
 
@@ -57,6 +57,11 @@ class Flight:
         # 50606 may start on the roof slope, already along the route.
         # Keep the takeoff inside the lateral corridor of navipoint 48.
         near = math.dist(first, self.source[::2]) <= self.radius
+        if self.number == 50608 and self.announced:
+            # Pure Android P6389–6399 starts qfly before reaching point
+            # 31. Require its verified graph, choice and destination, plus
+            # the ordinary first-step and forward-progress checks below.
+            near |= math.dist(start, self.source[::2]) <= xianyu_roof.START_NAV_DIST + self.radius
         if self.number == 50606:
             a, b = self.source[::2]
             dx, dz = end[0] - a, end[1] - b
@@ -125,6 +130,52 @@ def _current(world, player):
 def _trace(player, number, action, **fields):
     player.session.log('protocol', event='chapter_navigation', action=action,
                        template=number, **fields)
+
+
+def deck_catchup(player, xyz, elapsed):
+    """One delayed ground sample, never a flight or a new speed budget.
+
+    TW 63.1.1.79 server-only draft. Pure P6238–6251: the accepted part
+    of 605 stops at z=73.861. P6362: after 50607/15258 the first ground
+    report continues on that heading to z=79.032, still within 605's
+    reach from z=68.256. Rejecting it strands the player before nav 31.
+    """
+    world = player.session.app.world
+    epoch, tid, origin, yaw = player.travel.banquet_dash
+    if (player.view.epoch != epoch or player.combat.last_ended != (epoch, 605, 605, tid)
+            or player.roof or not player.air.on_land):
+        return False
+    key = _current(world, player)
+    if not key or key[1] != 50608:
+        return False
+    player.travel.banquet_dash = None
+    row = world.tw.get('skill', '605_1')
+    old = player.actor.body.position
+    dx, dy, dz = (b - a for a, b in zip(origin, xyz))
+    sx, sz = math.sin(yaw), math.cos(yaw)
+    ox, oz = old[0] - origin[0], old[2] - origin[2]
+    prior = ox * sx + oz * sz
+    return (player.actor.body.school == row['school'] and row.get('attack_move_control') == 1
+            and 0 < prior < dx * sx + dz * sz <= row['attack_distance_horizontal']
+            and abs(ox * sz - oz * sx) <= ARRIVAL_RADIUS
+            and math.hypot(dx * sz - dz * sx, dy) <= ARRIVAL_RADIUS
+            and abs(old[1] - xyz[1]) <= ARRIVAL_RADIUS
+            and math.dist(old, xyz) <= world.tw.get('move_speed', 1)['run'] * elapsed)
+
+
+def deck_height(player, xyz, now):
+    # TW SyncMainPlayer.stop_local_move:51. P6504–6511: one late frame
+    # at -15.4837 follows qfly's -15.468, before finish_task_position.
+    # Preserve the validated tasks[50608] deck Y only for that frame.
+    # Horizontal motion, facing and speed still pass Travel.check.
+    flight, landed = player.travel.deck_end
+    player.travel.deck_end = None
+    limits = player.travel.limits
+    if (0 <= now - landed <= limits.burst / limits.max_speed
+            and player.actor.body.position == flight.ground and not player.air.active
+            and player.view.epoch == flight.epoch and math.dist(xyz, flight.air_end) <= ARRIVAL_RADIUS):
+        return xyz[0], flight.ground[1], xyz[2]
+    return xyz
 
 
 def _valid(world, player, now):
@@ -250,4 +301,6 @@ async def local_move(session, name, args):
             return
         player.roof = None
         await world.transform_locked(player, flight.ground, body.yaw, source='chapter_navigation')
+        if flight.number == 50608:
+            player.travel.deck_end = flight, now
         await chapter.check_trap_locked(world, player)

@@ -119,6 +119,8 @@ class Airborne:
     _touched_down: bool = False
     _contact_pos: tuple | None = None
     _confirmed: bool = False
+    _run_start: float | None = None
+    _run_fall: bool = False
     scripted: xianyu_roof.ScriptedJump | None = None
     descent: xianyu_roof.LandingDescent | None = None
 
@@ -143,6 +145,48 @@ class Airborne:
                             and self._crossed.near(path.edge.start)
                             for path in xianyu_roof.routes(player)))
 
+    def running_down(self, player, now):
+        return (self._run_start is not None and self._run_fall and self.active
+                and player.actor.body is self._flight and not player.pending
+                and self._run_start <= now < self.deadline and self._off_ground
+                and self._flight.position[1] < self._ground.position[1] - STABLE_HEIGHT)
+
+    def run_phase(self, now, *, falling):
+        # TW StateJump.enter:96, __cue_jump_fall:504, __cue_jump_land:520.
+        # Android 2040 P3997–4096 crosses several eaves in one descent.
+        # A fresh RUN keeps the same rollback pose and timeout.
+        if self._run_start is None:
+            self._run_start = now
+        if not falling:
+            self._ended = self._land_cue = self._stable = False
+        self._run_fall = falling
+
+    def _covers_run(self, player, xyz, now, available):
+        # server-only draft. StateJump._set_speed:274 keeps animation XZ
+        # and Y velocities separate. Physics.init_gravity:259 uses -10 Y.
+        # Bound both the packet and the full descent, allowing one transport
+        # window of timing jitter. No client timestamp or claimed land_pos.
+        if not self.running_down(player, now):
+            return False
+        old = self._flight.position
+        dt = now - player.travel.updated
+        if dt <= 0 or xyz[1] >= old[1]:
+            return False
+        limits = player.travel.limits
+        rate, burst = limits.max_speed, limits.burst
+        age = now - self._run_start
+        gravity = xianyu_roof.GRAVITY
+        # P4191,4244,4325 span more than one burst. Only a steep descent
+        # can carry a second window, still at the ordinary horizontal rate.
+        # A token decrease in Y cannot authorize a long horizontal stride.
+        horizontal = math.dist(old[::2], xyz[::2])
+        if horizontal > available and (old[1] - xyz[1] <= horizontal
+                                       or horizontal > min(rate * dt, 2 * burst)):
+            return False
+        return (math.dist(self._ground.position[::2], xyz[::2]) <= burst + rate * age
+                and old[1] - xyz[1] <= ARRIVAL_RADIUS + dt * (rate + gravity * (age + burst / rate))
+                and self._ground.position[1] - xyz[1] <= burst + rate * age + gravity * age**2 / 2)
+
     def begin(self, player, now, *, relaunch=False):
         if not player.travel or player.pending or (self.active and not relaunch):
             return False
@@ -160,6 +204,7 @@ class Airborne:
         self._contact_pos = None
         self._fast_third = self._standing_arc = None
         self._drop_return = self._land_cue = self._off_ground = False
+        self._run_start, self._run_fall = None, False
         self._peak = self._flight.position[1]
         self.deadline = now + FLIGHT_TIMEOUT
         self._ended = self._lifted = self._stable = False
@@ -176,6 +221,8 @@ class Airborne:
                             if active else None)
 
     def covers_motion(self, player, xyz, now, available):
+        if self._run_start is not None:
+            return self._covers_run(player, xyz, now, available)
         if self.descent and not self.active and not self.on_land:
             return self.descent.covers(player, xyz, now)
         if (not self.active or not self._lifted or player.pending or now >= self.deadline
@@ -272,6 +319,10 @@ class Airborne:
             return True
         if not (self._land_cue and self._off_ground and self.on_land):
             return False
+        if self._run_fall and pos[1] < ground[1] - STABLE_HEIGHT:
+            # RUN can descend without an upward jump. _settle still requires
+            # two accepted stable heights and an unexpired landing signal.
+            return True
         # A sloping roof can rise again above the contact height before
         # two stationary samples arrive (R6 protocol:16726–16736).
         if ((self._touched_down or self._peak - pos[1] > STABLE_HEIGHT)
@@ -292,6 +343,8 @@ class Airborne:
             self._fast_third.descending = True
         self._peak = max(self._peak, pos[1])
         self._off_ground |= not self.on_land
+        if self._run_start is not None and pos[1] < self._ground.position[1] - STABLE_HEIGHT:
+            self._lifted = True
         if not self.on_land:
             for path in self._routes:
                 if (math.dist(pos[::2], path.dest[::2])
@@ -340,6 +393,7 @@ class Airborne:
         self._ground.level = self._flight.level
         player.actor.body = self._ground
         self._ground = self._flight = None
+        self._run_start, self._run_fall = None, False
         self._routes = ()
         self._crossed = self._contact_pos = None
         self._standing_arc = None

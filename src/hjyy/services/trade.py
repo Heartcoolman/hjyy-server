@@ -25,6 +25,7 @@ SERVER_DRAFT_POLICY (no table or client evidence, the integrator may change it)
 - auction_sale_setting[1].info returns unsold goods by mail. Keep an
   asset-bearing return until claimed, even across the ordinary notice TTL.
 """
+import json
 import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
@@ -152,7 +153,7 @@ def tax(tw, kind, no, gross):
     return int(gross * rate) // 1000
 
 
-def queue_sold_notice(db, tw, kind, listing, income, now):
+def queue_sold_notice(db, tw, kind, listing, amount, income, now):
     template = tw.rows.get('tran_emails', {}).get(kind.sold_mail)
     if template is None:
         return
@@ -160,7 +161,12 @@ def queue_sold_notice(db, tw, kind, listing, income, now):
     row = tw.rows['equips' if listing['kind'] == 'equip' else 'stuff_items'].get(no) or {}
     content = template['content'].replace('{stuff}', row.get('name') or str(no)).replace(
         '{price}', f'{income}{MONEY_NAME[listing["money_type"]]}')
-    store.queue_mail(db, 'sale-' + uuid4().hex, listing['seller'], template['system'], content,
+    # TW email_trade_list._get_content:38 reads info, not the formatted
+    # text. Persist both in the existing text column through outbox replay.
+    # The notice has no attachments; the proceeds stay in the stall.
+    notice = json.dumps(dict(content=content, stuff_no=no, stuff_num=amount, price=income,
+                             price_type=listing['money_type']), ensure_ascii=False)
+    store.queue_mail(db, 'sale-' + uuid4().hex, listing['seller'], template['system'], notice,
                      {}, now, kind.sold_mail)
 
 
@@ -655,7 +661,7 @@ class Call:
                 store.add_history(db, listing['seller'], kind.name, 'sell',
                                   self.record(no, amount, price, income,
                                               listing['money_type'], now), limit)
-                queue_sold_notice(db, tw, kind, listing, income, now)
+                queue_sold_notice(db, tw, kind, listing, amount, income, now)
 
         if batch is None:
             await self.commit(pay, settle)

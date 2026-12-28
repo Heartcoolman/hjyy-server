@@ -91,6 +91,10 @@ async def decompose(session, name, args):
         extra = {}
         if action == bag_decompose.SINGLE and result.item_no is not None:
             extra['No'] = result.item_no
+        elif action == bag_decompose.MULTI and result.err == bag_decompose.OK:
+            # TW bag_batch_type:499,554,627 (also :911). Only a source No
+            # in _stuff_nos releases _is_operating. One callback per batch.
+            extra['stuff_no'] = result.item_no
         async with movement_delivery(session):
             if receipt is not None:
                 await world.flush_owner(player)

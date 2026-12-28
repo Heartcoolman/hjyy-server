@@ -1117,6 +1117,13 @@ class Combat:
                          now + window + tw.get('operation_config', 1)['skill_save_time'],
                          yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues,
                          combo_target=combo_target)
+        if getattr(player, 'travel', None):
+            # TW skill[605_1], SkillHelper.check_dest_pos:421. The 50607
+            # boss can already be dead at cast start (pure P6231–6249).
+            # Remember only the authoritative origin of the untargeted dash.
+            player.travel.banquet_dash = (
+                (player.view.epoch, tid, actor.body.position, self.cast.yaw)
+                if no == 605 and not target and actor.body.spaceno == 74 else None)
         if roll and getattr(player, 'travel', None):
             player.travel.begin_roll(tw, player, time.monotonic())
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
@@ -1145,6 +1152,12 @@ class Combat:
         inst = dungeons.instance_for_player(player) if dungeons is not None else None
         pool = (dungeons.private_monster_pool(inst) if inst is not None
                 else (*world.monsters.values(), *player.view.private_monsters.values()))
+        # TW Target.check_target_in_attack:479 uses attack distances plus
+        # the target capsule. find_distance is only acquisition (:321).
+        # Move live linked guards via MonsterBody.advance, never widen the
+        # skill or use client-supplied transforms to hit a distant target.
+        if scene == 2040 and inst is not None and inst.flow:
+            inst.flow.notice_linked_wave(inst, player, now)
         for mob in pool:
             body = mob.body
             if body.point.scene != scene or body.retired or body.died is not None:

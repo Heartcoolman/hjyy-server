@@ -165,8 +165,11 @@ async def _change(world, player, code, *, force_fall=False):
         return _reject(player, actions.JUMP, 'invalid_transition')
     end = not code or bool(code & LAND)
     tick = time.monotonic()
+    # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
+    # A transient contact can restart RUN before the first stable ground.
+    downhill = (not old and code == (RUN | START) and air.running_down(player, tick))
     relaunch = bool(not old and code & START and air.can_relaunch(player, tick))
-    if not old and ((air.active and not relaunch) or not player.travel or player.pending):
+    if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):
         return _reject(player, actions.JUMP, 'unsettled_landing')
     if not end and (mounts.blocked(player)
                     or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
@@ -187,9 +190,11 @@ async def _change(world, player, code, *, force_fall=False):
     def advance():
         # The lock spans validation, the SQLite commit and this transition.
         # Never expose a new airborne body before its charge has committed.
-        if not old:
+        if not old and not downhill:
             player.travel.roll = None
             air.begin(player, tick, relaunch=relaunch)
+        if code & RUN and not end:
+            air.run_phase(tick, falling=bool(code & FALL))
         # A 0 directly after 403 may precede the drop skill. Any other
         # transition disarms that motion, including stage 4 and gliding.
         if code:
@@ -209,7 +214,8 @@ async def _change(world, player, code, *, force_fall=False):
             return
         if code == GLIDE and jump['JP_resume_speed'] < 0:
             air.glide_until = tick + jump['JP'] / -jump['JP_resume_speed'] + 0.1
-        air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
+        if not code & RUN:
+            air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
 
     await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
                    after_commit=advance)

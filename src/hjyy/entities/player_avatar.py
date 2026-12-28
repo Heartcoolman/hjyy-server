@@ -116,6 +116,8 @@ async def move(session, msg):
                 if (player.air.scripted and info.pos.HasField('y')
                         and player.air.scripted.sample(player, xyz, yaw, info.speed, now)):
                     return
+                if player.travel.deck_end and info.pos.HasField('y'):
+                    xyz = story_navigation.deck_height(player, xyz, now)
                 vertical_return = player.air.check(player, xyz, now)
                 if (player.roof and info.pos.HasField('y')
                         and story_navigation.sample_locked(world, player, xyz, yaw, info.speed, now)):

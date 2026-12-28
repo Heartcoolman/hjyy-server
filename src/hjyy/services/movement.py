@@ -105,6 +105,8 @@ class Travel:
     correct_after: float = 0.0
     loading_hint_seen: bool = False
     roll: _Roll | None = None
+    banquet_dash: tuple | None = None
+    deck_end: tuple | None = None
 
     def begin_roll(self, tw, player, now):
         self.roll = None
@@ -143,6 +145,7 @@ class Travel:
         self.updated, self.remaining = now, min(self.limits.burst, 0.5)
         self.correct_after = 0.0
         self.roll = None
+        self.banquet_dash = self.deck_end = None
 
     def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None,
               vertical_return=0.0, player=None):
@@ -183,7 +186,11 @@ class Travel:
                          and distance <= available + min(vertical_return, self.limits.burst))
             rolling = roll and roll.covers(old, xyz, yaw, now, elapsed, burst, available)
             airborne = player and player.air.covers_motion(player, xyz, now, available)
-            if arrival_yaw is not None or not (returning or rolling or airborne):
+            deck_return = False
+            if player and self.banquet_dash and distance <= maximum * elapsed:
+                from .story_navigation import deck_catchup
+                deck_return = deck_catchup(player, xyz, elapsed)
+            if arrival_yaw is not None or not (returning or rolling or airborne or deck_return):
                 raise MoveError('distance_limit')
         if roll and old[::2] != xyz[::2]:
             if roll.heading is None:

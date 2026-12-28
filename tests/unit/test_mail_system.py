@@ -864,7 +864,7 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
                     'stuffs': [(ITEM_BOX, 1), (ITEM_GEM, 1), (ITEM_EQUIP, 1), (spare_normal, 1)]})
         await self.send_rpc(c, 'rpc_email_receive_email_reward', 3, eid_full)
         back = await self.wait_rpc(c, 'rpc_email_receive_email_reward_back')
-        self.assertEqual(back, [mail.ERR_EMAIL_RECEIVE_REWARD_FAILED, 3, eid_full.encode()])
+        self.assertEqual(back, [mail.ERR_BAG_NORMAL_FULL, 3, eid_full.encode()])
         await self.settle(c)
         # Completely untouched: exp, currencies, normal bag, gem bag, equip bag, is_claimed all unchanged.
         after = player.actor.properties.snapshot(View.STORE)
@@ -890,7 +890,7 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
         self.drain_named(c, 'rpc_email_receive_email_reward_back')
         await self.send_rpc(c, 'rpc_email_receive_email_reward', 3, eid_equip)
         self.assertEqual((await self.wait_rpc(c, 'rpc_email_receive_email_reward_back'))[0],
-                         mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+                         mail.ERR_BAG_NORMAL_FULL)
         self.assertEqual((await self.get_row(raw_id, eid_equip))['is_claimed'], 0)
         self.assertEqual(player.actor.properties.snapshot_root('base', View.STORE).get('gold', 0),
                          gold_before_eq)
@@ -950,7 +950,7 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
         b1 = await self.wait_rpc(c, 'rpc_email_receive_email_reward_back', pred=lambda a: text(a[2]) == e1)
         b2 = await self.wait_rpc(c, 'rpc_email_receive_email_reward_back', pred=lambda a: text(a[2]) == e2)
         self.assertEqual(b1[0], 0)
-        self.assertEqual(b2[0], mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+        self.assertEqual(b2[0], mail.ERR_BAG_NORMAL_FULL)
         unread_push = await self.wait_rpc(c, 'rpc_email_unread_num_changed')
         self.assertEqual(unread_push[0], 0)
         await self.settle(c)
