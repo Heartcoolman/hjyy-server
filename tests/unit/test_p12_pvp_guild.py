@@ -169,7 +169,7 @@ class Guild(guild_cases.GuildCase):
         self.assertEqual((await self.rpc(self.leader, GIVE_BACK, slot, 1, 1))[0], 0)
         eid, = (await self.query('SELECT eid FROM character_emails'))[0]
         code, receipt, _ = await mail.claim_reward(self.world, self.member, mail.GUILD_EMAIL, eid)
-        self.assertEqual(code, mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+        self.assertEqual(code, mail.ERR_BAG_NORMAL_FULL)
         self.assertIsNone(receipt)
         self.assertEqual(await self.query('SELECT is_claimed FROM character_emails'), [(0,)])
         self.assertEqual(self.bag(self.member), before)

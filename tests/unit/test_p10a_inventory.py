@@ -344,7 +344,7 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(mail, 'time') as clock:
             clock.time.return_value = self.now
             err, _, _ = await mail.claim_reward(self.world, p, mail.SYS_EMAIL, eid)
-            self.assertEqual(err, mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+            self.assertEqual(err, mail.ERR_BAG_NORMAL_FULL)
             self.assertEqual(self.count(p, MATERIAL, 1), 0)
             await self.call(p, 'bank_store_all', 0, ids[:2])
             claims = await asyncio.gather(*(mail.claim_reward(self.world, p, 3, eid)

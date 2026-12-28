@@ -614,7 +614,7 @@ def build_interactcom_info(state, tw, comp_list):
 
 
 def fetch_life_attrs(state):
-    """Client-side life_attr_fetch_attrs_back payload (life_attr.LifeAttrData)."""
+    """Internal environment state. The GUI projection is attribute_panel.life_values."""
     root = _dict(state.get(p7_life_craft.LIFE_ATTR))
     result = {name: _int_or(root.get(name)) for name in LIFE_ATTR_FIELDS}
     if result['hum_suffer'] == 0 and _int_or(root.get('water_level')):
