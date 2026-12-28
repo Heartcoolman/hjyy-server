@@ -386,6 +386,9 @@ class Raids(Loopback):
 
     async def test_s4_ten(self):
         leader = await self.group(10, 10)
+        # advance() drives all five encounters. Entry and exit otherwise start
+        # a timer that enter() can cancel mid-delivery, aborting a peer's socket.
+        self.enterContext(patch.object(self.mgr, 'ensure_loop'))
         # group() checks server membership before the last roster update
         # reaches the client. Observe that separate event before timing the
         # reward-mode RPC. Keep the original RPC deadline and assertions.

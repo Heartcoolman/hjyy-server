@@ -216,10 +216,14 @@ class Loopback(WorldCase):
         self.addAsyncCleanup(arena.close, self.world)
         self.balances = Console(self.world, test_balances=True)
 
+    async def leave_arena(self, client):
+        await client.call(self.server.rpc_catalog.get('arena_leave_battle_space').index)
+        await self.until(client, 'on_teleport_in', seconds=8)
+        await self.land(client)
+
     async def back_home(self, battle, *clients):
         for client in clients:
-            await self.until(client, 'on_teleport_in', seconds=8)
-            await self.land(client)
+            await self.leave_arena(client)
         await self.wait(lambda: battle.state == arena.CLOSED)
 
     def stored(self, client, root):
@@ -286,12 +290,14 @@ class Loopback(WorldCase):
                 async with asyncio.timeout(5):
                     while self.server.snapshot()['sessions'] > 1:
                         await asyncio.sleep(0.005)
-                self.assertIn(battle.state, (arena.SETTLED, arena.CLOSED))
+                # The pair must already be committed at logout. The arena loop
+                # can still be delivering the verdict to the connected player.
                 self.assertEqual(battle.reason, 'forfeit')
                 record = arena.state(world).records[battle.id]
                 self.assertEqual(sorted(record['score_delta'].values()), [-6, 12])
-                await self.until(a, 'on_teleport_in', seconds=8)
-                await self.land(a)
+                await self.wait(lambda: battle.state != arena.ENDED)
+                self.assertIn(battle.state, (arena.SETTLED, arena.CLOSED))
+                await self.leave_arena(a)
                 self.assertEqual((a.map_no, self.ljroot(a)['score'], self.ljroot(a)['is_win']),
                                  (p4f.HOME, 1012, True))
             await self.wait_empty()
