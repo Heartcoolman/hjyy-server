@@ -373,14 +373,18 @@ class Binding:
         return (self.zone.cast.epoch == player.view.epoch
                 and self.zone.row['id'] in self.zone.cast.points)
 
-    def next_sequence(self, action, token):
+    @staticmethod
+    def parse_sequence(action, token):
         if type(token) is not bytes:
             return
         cmd, _, tail = token.partition(b'_')
         if cmd != action or not tail.isdigit() or len(tail) > 10:
             return
-        value = int(tail)
-        if self.sequence.get(cmd, -1) < value:
+        return int(tail)
+
+    def next_sequence(self, action, token):
+        value = self.parse_sequence(action, token)
+        if value is not None and self.sequence.get(action, -1) < value:
             return value
 
     def contact_allowed(self, eid, now):
@@ -401,6 +405,7 @@ class Fields:
         self.manager = manager
         self.world = manager.world
         self.by_owner = defaultdict(dict)
+        self.retired = defaultdict(lambda: deque(maxlen=32))
 
     def bind(self, player, zone, *, effect=None):
         pid = pid_of(player)
@@ -414,6 +419,106 @@ class Fields:
             link.observer = Actor(entity, other, actor.body, template=zone.row['no'])
         self.by_owner[pid][entity.wire_id] = link
         return actor
+
+    def launch(self, player, row, data, now):
+        """SkillHelper:807–841 starts a projectile, not a damaging pulse."""
+        from . import dungeon_cues
+        cast, tw = player.combat.cast, self.world.tw
+        if not _current_cast(player, cast, now):
+            return 'inactive_magic_cast'
+        if any(data[i] != b'' for i in (0, 3, 4, 9)):
+            return 'invalid_magic_parent'
+        body = player.actor.body
+        show = tw.get('school_show', body.school)
+        model = show['model_id_2'][show['bodytype'].index(body.body_type)]
+        clip = dungeon_cues.timeline(cast.row['id'], model)
+        if (row.get('school') != body.school or not clip or not any(
+                kind == dungeon_cues.MAGIC and key == str(row['no']) for _, kind, key in clip['events'])):
+            return 'unmatched_magic_field'
+        if (not cast.target or data[8] != cast.target
+                or not combat._visible_target(self.world, player, cast.target, cast.row)):
+            return 'invalid_magic_target'
+        center = battle_fields._offset_center(row, body.position, cast.yaw)
+        cast.points.add(row['id'])
+        self.bind(player, battle_fields.Field(cast, row, center, now, (), target_id=cast.target, yaw=cast.yaw))
+
+    def _bounce(self, player, zone, trail, now):
+        """MFCoreCircle:612–709. Only an actual hit earns a new launch."""
+        row = zone.row
+        if (zone.last_targets != frozenset((zone.target_id,)) or len(trail) >= row['launch_times']
+                or row.get('launch_damage_type') != 5):
+            return
+        current = combat.visible(self.world, player, zone.target_id)
+        if not current or current.entity.kind != 'Monster':
+            return
+
+        def marked(actor):
+            effects = battle_effects.active(actor.body.effects, now, actor.body.point.scene, battle=True)
+            return any(no in effects for no in row.get('buff_status', ()))
+
+        if row.get('buff_status') and not row.get('launch_no_buff') and not marked(current):
+            return
+        center = current.body.position
+        area = dict(area_type=row['launch_damage_type'], radius=row['launch_damage_type_para'])
+        candidates = []
+        for member in player.view.members.values():
+            mob = member.actor
+            eid = mob.entity.wire_id
+            if (mob.entity.kind != 'Monster' or eid in trail or mob.body.resolving
+                    or not battle_fields.in_area(self.world.tw, center, zone.yaw, area, mob)
+                    or combat.visible(self.world, player, eid) is not mob
+                    or not combat.valid_party(player, mob, row)
+                    or not p11_guild_bandit_pve.can_hit(self.world, player, mob)):
+                continue
+            distance = math.dist(center, mob.body.position) - battle_fields.collision_radius(self.world.tw, mob)
+            candidates.append((not marked(mob), distance, eid))
+        if candidates:
+            return min(candidates)[2]
+
+    def child(self, player, row, data, now):
+        # MFCreateNetInfo:135; MagicField.create_magic_field:887–929 leaves
+        # skill_id empty. Both mf_id and creator_id name the server parent.
+        pid, uid = pid_of(player), data[0]
+        if (type(uid) is not bytes or not uid or data[3] != pid or data[4] != uid
+                or type(data[5]) is not int or not _vec(data[6])):
+            return 'invalid_magic_parent'
+        link = self.by_owner.get(pid, {}).get(uid)
+        if not link or link.effect or not link.current(player, now) or link.disabled:
+            return 'inactive_magic_parent'
+        parent = link.zone
+        if (parent.row.get('cs_no') != (row['no'],) or data[5] != (parent.row.get('cs_attach') or 0)
+                or row.get('school') != player.actor.body.school
+                or not battle_fields._attributed(self.world.tw, row, parent.cast)):
+            return 'unmatched_magic_field'
+        token = link.next_sequence(b'create', data[10])
+        if token is None or b'create' in link.sequence:
+            return 'duplicate_magic_field'
+        trail = parent.circle_ids
+        if parent.row['magic_type'] == 5:
+            trail += (parent.target_id,)
+            expected = self._bounce(player, parent, trail, now)
+        else:
+            expected = parent.target_id
+        if not expected or data[8] != expected or (data[9] != list(trail) and (trail or data[9] != b'')):
+            return 'invalid_magic_target'
+        target = combat.visible(self.world, player, expected)
+        if (not target or target.entity.kind != 'Monster' or target.body.resolving
+                or not combat.valid_party(player, target, row)
+                or not p11_guild_bandit_pve.can_hit(self.world, player, target)
+                or not trail and not in_reach(self.world.tw, player.actor, target, parent.cast.row)):
+            return 'invalid_magic_target'
+        # A motor only carries its cue. MFCoreCircle:594 hits its one locked
+        # target using the child's own timer, never every nearby monster.
+        pulse = row['magic_type'] == 5
+        timers = battle_fields._build_timers(row) if pulse else ()
+        center = target.body.position if pulse else parent.center
+        zone = battle_fields.Field(parent.cast, row, center, now, timers, yaw=parent.yaw,
+                                   target_id=expected, creator_id=uid, circle_ids=trail)
+        link.sequence[b'create'] = token
+        parent.cast.points.add(row['id'])
+        self.bind(player, zone)
+        if timers:
+            player.combat.fields.append(zone)
 
     def manual(self, player, row, data, now):
         cast = player.combat.cast
@@ -486,14 +591,22 @@ class Fields:
         group = self.by_owner.get(pid_of(player), {})
         for eid, link in tuple(group.items()):
             if not link.current(player, now):
+                expired = now >= link.zone.start + link.zone.row['lifetime']
+                self._retire(player, eid, link, 'expired_field' if expired else 'inactive_field')
                 del group[eid]
                 continue
             if link.effect:
                 link.zone.center = tuple(player.actor.body.position)
-            else:
+            elif link.zone.timers or link.zone.row.get('magic_type') != 3:
+                # Movement.__init__:20 sets an effect target for a motor.
+                # Keep the launch pose for the client to animate the trip.
                 battle_fields._update_movement(self.world, player, link.zone)
             link.entity.body = Stationary(link.zone.center, link.zone.yaw)
         return group
+
+    def _retire(self, player, eid, link, reason):
+        # Bounded owner-local diagnostics. Never retain a cast, actor or request.
+        self.retired[pid_of(player)].append((eid, link.zone.row['no'], reason))
 
     def earned(self, player, skill):
         """zongpai_skills_dec[323101,323201].dj_dec requires a real owner hit.
@@ -593,7 +706,7 @@ class Fields:
         if command == 'mf_collide':
             _, uid, pos, seq = args
             if type(uid) is not bytes:
-                return False
+                return 'invalid_collision_id'
             target = group.get(uid)
             if not target and row.get('trigger_mf_id'):
                 target = next((other for eid, other in self.peers(player, now) if eid == uid), None)
@@ -601,79 +714,95 @@ class Fields:
             if (token is None or not _vec(pos) or not target or target is link or target.disabled
                     or target.zone.row['no'] not in row.get('trigger_mf_id', ())
                     or not row.get('triggerarea_magic') or not link.contact_allowed(uid, now)):
-                return False
+                return 'invalid_collision'
             # MFTriggerCollide._cal_trigger_pos:258+ client position is cosmetic.
             if (not _overlaps(zone, target.zone)
                     or now - target.zone.start < target.zone.row.get('triggerarea_delay', 0)):
-                return False
+                return 'collision_outside_area'
             link.sequence[b'create'] = token
             link.record_contact(uid, now)
             if row.get('triggerarea_disable_both'):
                 link.disabled = target.disabled = True
-            return True
+            return None
         _, no, level, caster, creator, uid, buff, point, seq, pos = args
         token = link.next_sequence(b'addtionhit', seq)
         if (token is None or caster != pid_of(player) or creator != link.entity.entity.wire_id
                 or not positive(no) or no != row['no'] or not positive(level) or level != row['level']
                 or not _vec(pos) or type(uid) is not bytes or not link.contact_allowed(uid, now)
                 or type(buff) is not int or type(point) is not int or not (buff or point)):
-            return False
+            return 'invalid_contact'
         actor = self.valid_target(player, link, uid)
         if actor is None:
-            return False
+            return 'invalid_contact_target'
         if (buff, point) != (row.get('triggerarea_buff', 0), row.get('triggerarea_hitpoint', 0)):
             kind = (1 if actor.entity.kind == 'Avatar' else
                     {'BOSS': 0, 'ELITE': 3}.get(actor.body.point.template.get('base_type'), 2))
             if buff or (kind, point) not in row.get('triggerarea_hitpoint_target_type', ()):
-                return False
+                return 'contact_effect_mismatch'
         if (row.get('triggerarea_radius') and
                 math.dist(zone.center, actor.body.position) > row['triggerarea_radius']):
-            return False
+            return 'contact_outside_area'
         # trigger.py:164–173 checks the target's buffs, not the caster's.
         effects = (actor.body.effects if actor.entity.kind == 'Monster'
                    else self.world.players[actor.guid].combat.effects)
         if (any(key not in effects for key in row.get('need_buff', ()))
                 or any(key in effects for key in row.get('without_buff', ()))):
-            return False
+            return 'contact_buff_condition'
         # 905001_1.triggerarea_hitpoint -> 905_1_90501, pct0_no_dmg=1.
         # Run a verified functional contact once through the existing code.
         # Never turn a supplied point into extra damage or grant a raw buff ID.
         cue = battle_hits._point(self.world.tw, zone.cast, point) if point else None
         if point and (not cue or cue.get('damage_pct') or point in zone.cast.points):
-            return False
+            return 'invalid_contact_point'
         if actor.entity.kind != 'Monster':
-            return False
+            return 'invalid_contact_kind'
         if buff:
             definition = self.world.tw.rows['buffs'].get(f'{buff}_1')
             if (not definition or row.get('use_skill_num') != zone.cast.row['id']
                     or definition['No'] != row.get('triggerarea_buff')):
-                return False
+                return 'invalid_contact_buff'
         link.sequence[b'addtionhit'] = token
         link.record_contact(uid, now)
         if buff:
-            await battle_fields._apply_mob_buff(self.world, actor,
-                {'no': definition['No'], 'level': definition['level']}, 0, now)
+            effect = {'no': definition['No'], 'level': definition['level']}
+            await battle_fields._apply_mob_buff(self.world, player, zone, actor, effect, 0, now)
         if cue:
             zone.cast.points.add(point)
             await battle_hits._functional_hit(self.world, player, [actor], zone.cast, cue, now)
-        return True
+        return None
 
     async def report(self, player, name, args, now):
-        if not _alive(player) or battle_effects.has(player.combat.effects, 'fb_skill'):
+        link = None
+
+        def reject(reason, number=None):
+            # Only catalog IDs resolved from the owner's server bindings.
+            details = {}
+            if link:
+                details.update(field_no=link.zone.row['no'], pulse=link.zone.index,
+                               acknowledged=link.acknowledged)
+                if link.zone.cast:
+                    details['skill'] = link.zone.cast.row['id']
+            elif number is not None:
+                details['field_no'] = number
+            player.session.log('protocol', event='p12_combat_dungeon_rejected',
+                               rpc_name=name, reason=reason, **details)
             return False
+
+        if not _alive(player) or battle_effects.has(player.combat.effects, 'fb_skill'):
+            return reject('caster_disabled')
         group = self.active(player, now)
         if name == 'mf_trigger_hit_by_skill':
             keys, = args
             if type(keys) is not list or len(keys) != 1 or not positive(keys[0]):
-                return False
-            first = min((item for item in group.values() if item.ready),
-                        key=lambda item: item.zone.start, default=None)
-            if not first or first.zone.cast.row['id'] != keys[0]:
-                return False
-            first.ready = False
-            resolved = await self.cooperate(player, first, now)
+                return reject('invalid_trigger')
+            link = min((item for item in group.values() if item.ready),
+                       key=lambda item: item.zone.start, default=None)
+            if not link or link.zone.cast.row['id'] != keys[0]:
+                return reject('trigger_not_ready')
+            link.ready = False
+            resolved = await self.cooperate(player, link, now)
             await self.project(player, now)
-            return resolved
+            return resolved or reject('trigger_unresolved')
         if name in ('mf_collide', 'mf_hit_none'):
             data = args
         else:
@@ -681,19 +810,28 @@ class Fields:
             if type(data) is not list or len(data) != {
                     'mf_hit': 6, 'mf_finish': 3, 'mf_effect': 4,
                     'mf_addition_create_hitpoint_or_buff': 10}[name]:
-                return False
-        link = group.get(data[0]) if type(data[0]) is bytes else None
-        if not link or link.effect and name != 'mf_collide':
-            return False
+                return reject('invalid_shape')
+        if type(data[0]) is not bytes or not data[0]:
+            return reject('invalid_field_id')
+        link = group.get(data[0])
+        if not link:
+            for eid, number, why in reversed(self.retired.get(pid_of(player), ())):
+                if data[0] == eid:
+                    return reject(why, number)
+            return reject('unknown_field')
+        if link.effect and name != 'mf_collide':
+            return reject('collision_only')
         zone = link.zone
         if name in ('mf_collide', 'mf_addition_create_hitpoint_or_buff'):
-            return await self.contacts(player, link, name, data, group, now)
+            error = await self.contacts(player, link, name, data, group, now)
+            return reject(error) if error else True
         if name == 'mf_finish':
-            if (link.next_sequence(b'finish', data[1]) is None or not _vec(data[2])
-                    or zone.index != len(zone.timers)
-                    or zone.row.get('fromer_skill_trigger')):
-                return False
-            del group[data[0]]  # Only retire the visualization. Never finish a cast/quest.
+            if link.next_sequence(b'finish', data[1]) is None or not _vec(data[2]):
+                return reject('invalid_finish')
+            if zone.index != len(zone.timers) or zone.row.get('fromer_skill_trigger'):
+                return reject('unfinished_field')
+            self._retire(player, data[0], link, 'finished_field')
+            del group[data[0]]
             return True
         if name == 'mf_effect':
             _, effect, target, source = data
@@ -701,19 +839,19 @@ class Fields:
             if (type(expected) is not str or not expected or type(effect) is not bytes or effect != expected.encode()
                     or not zone.index and zone.timers and now < zone.start + zone.timers[0]
                     or type(target) is not bytes or type(source) is not bytes):
-                return False
+                return reject('invalid_effect')
             kind = zone.row.get('js_effect_type')
             if kind == 1:
                 if source != data[0] or not self.valid_target(player, link, target):
-                    return False
+                    return reject('invalid_effect_target')
             elif kind == 2:
                 if target or not self.valid_target(player, link, source):
-                    return False
+                    return reject('invalid_effect_source')
             elif target or source:
-                return False
+                return reject('unexpected_effect_target')
             key = (target, source, zone.index)
             if key in link.effects:
-                return False
+                return reject('duplicate_effect')
             link.effects.add(key)
             # sync_consts:101 FLAG_PLAYER_OTHER, sync_mf_effect:12–21. Use only
             # the table's path. The caster already ran the local effect.
@@ -724,52 +862,75 @@ class Fields:
                 payload['source'] = source
             player.actor.sync(sync_event('MFEffect'), payload, owner=False)
             return True
-        # MagicField.on_hit:1021–1036 and MFCoreDamage.deal_targets:229–242
-        # report a local pulse, possibly after our timer killed its targets.
-        # Acknowledge that exact result once. Never rerun a completed pulse.
-        due = (zone.index < len(zone.timers) and now >= zone.start + zone.timers[zone.index]
-               and any(f is zone for f in player.combat.fields))
-        if not due and (zone.index <= link.acknowledged or zone.last_targets is None):
-            return False
-        if name == 'mf_hit':
-            token = link.next_sequence(b'hit', args[0])
+        reason = await self._pulse(player, link, name, args, data, now)
+        return reject(reason) if reason else True
+
+    async def _pulse(self, player, link, name, args, data, now):
+        # MagicField.on_hit:1021–35 numbers only hits. MFCoreDamage:228–42
+        # sends raw candidates on a miss without advancing the hit counter.
+        zone = link.zone
+        hit = name == 'mf_hit'
+        if hit:
+            token = link.parse_sequence(b'hit', args[0])
+            if token is None:
+                return 'invalid_hit_sequence'
+            if token <= link.sequence.get(b'hit', -1):
+                return 'replayed_hit_sequence'
             ids = _targets(data[4])
-            if (token is None or not positive(data[1]) or data[1] != zone.row['no']
-                    or not _vec(data[2]) or type(data[3]) not in (int, float)
-                    or not math.isfinite(data[3]) or not ids or type(data[5]) is not dict):
-                return False
-            if due:
-                targets = [self.valid_target(player, link, eid) for eid in ids]
-                if not all(targets):
-                    return False
-                mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
-                if mobs and zone.row.get('damage_calc_type') in (1, 2, 3):
-                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, zone)}
-                    if not chosen.issuperset(mobs):
-                        return False
-            elif not zone.last_targets.issuperset(ids):
-                return False
+            if (not _vec(data[2]) or type(data[3]) not in (int, float) or not math.isfinite(data[3])
+                    or not ids or type(data[5]) is not dict):
+                return 'invalid_hit_payload'
+            if (not positive(data[1]) or data[1] != zone.row['no']
+                    and (not zone.changed_row or data[1] != zone.changed_row['no'])):
+                return 'field_number_mismatch'
         else:
-            # core.py:235–239 sends the raw geometric candidates, not a
-            # command to cancel enemy damage. Reject an out-of-area hint.
             ids = data[1]
             if (type(ids) is not list or not all(type(eid) is bytes for eid in ids)
-                    or len(set(ids)) != len(ids)
-                    or any(not (actor := combat.visible(self.world, player, eid))
-                           or not battle_fields._inside(self.world, zone, actor) for eid in ids)):
-                return False
-            if due:
-                if (0 in (zone.row.get('target_party') or ())
-                        and battle_fields._field_mobs(self.world, player, zone)):
-                    return False
-            elif zone.last_targets:
-                return False
-        if due:
-            await battle_fields.tick(self.world, player, now)
-        if name == 'mf_hit':
+                    or len(set(ids)) != len(ids)):
+                return 'invalid_candidates'
+            if any(not (actor := combat.visible(self.world, player, eid))
+                   or not battle_fields._inside(self.world, zone, actor) for eid in ids):
+                return 'candidate_outside_area'
+
+        def matching_receipt():
+            for index, (number, targets) in zone.receipts.items():
+                if not hit and not targets:
+                    return index
+                if hit and number == data[1] and targets.issuperset(ids):
+                    return index
+
+        index = matching_receipt()
+        if index is None:
+            due = (zone.index < len(zone.timers) and now >= zone.start + zone.timers[zone.index]
+                   and any(f is zone for f in player.combat.fields))
+            if not due:
+                if zone.receipts:
+                    return 'pulse_target_mismatch' if hit else 'nonempty_pulse'
+                if zone.index and zone.index == link.acknowledged:
+                    return 'duplicate_pulse'
+                return 'pulse_not_due' if zone.index < len(zone.timers) else 'no_pulse'
+            row = zone.pulse_row()
+            if hit:
+                if data[1] != row['no']:
+                    return 'wrong_field_phase'
+                targets = [self.valid_target(player, link, eid) for eid in ids]
+                if not all(targets):
+                    return 'invalid_hit_target'
+                mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
+                if mobs and row.get('damage_calc_type') in (1, 2, 3):
+                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, zone)}
+                    if not chosen.issuperset(mobs):
+                        return 'target_not_selected'
+            elif 0 in (row.get('target_party') or ()) and battle_fields._field_mobs(self.world, player, zone):
+                return 'nonempty_pulse'
+            await battle_fields.fire_due(self.world, player, zone, now)
+            index = matching_receipt()
+            if index is None:
+                return 'pulse_unconfirmed'
+        del zone.receipts[index]
+        if hit:
             link.sequence[b'hit'] = token
-        link.acknowledged = zone.index
-        return True
+        link.acknowledged += 1
 
 
 def _overlaps(a, b):
@@ -891,6 +1052,7 @@ class TeamManager(p11_team.Manager):
         super().offline(player)
         pid = pid_of(player)
         self.fields.by_owner.pop(pid, None)
+        self.fields.retired.pop(pid, None)
         self.notices.pop(pid, None)
         for key in list(self.attend):
             if pid in key:
@@ -1699,7 +1861,7 @@ async def request(session, name, args):
         if name.startswith(('combat_', 'mf_')):
             stack.enter_context(combat.observe(session, name, started))
         accepted = await _request_locked(world, player, name, args)
-        if not accepted:
+        if not accepted and not name.startswith('mf_'):
             session.log('protocol', event='p12_combat_dungeon_rejected', rpc_name=name)
     # Same order as P11. Do not hold a second character's lock during delivery.
     async with player.lock:

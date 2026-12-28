@@ -231,12 +231,29 @@ class Encounters(driver.DungeonPlayer):
                                          back='rpc_dummy_stat_start'), [0, seconds])
             hp = p.props['attr']['HP']
             self.assertLess(hp, p.props['attr']['HP_MAX'])
-            await self.cast(HEAL, [p.raw.entity.id])
+            # The shorter no_move_transfer walk can put a natural recovery
+            # tick inside this cast. Count its actual SyncCombatEffect packet
+            # separately from the skill, without changing the game clock.
+            recovered = []
+            handle = p._handle
+
+            def observe(method, msg):
+                handle(method, msg)
+                if method in (11, 13) and msg.method.md5 == b'sync_by_id':
+                    source, event, data = read_prop(msg.param)
+                    if source == p.raw.entity.id and event == driver.sync_event('CombatEffect'):
+                        code, amount, _ = data[0]
+                        if code == 1041:
+                            recovered.append(amount)
+
+            with patch.object(p, '_handle', observe):
+                await self.cast(HEAL, [p.raw.entity.id])
             await self.tick_stats()
             healed = p.props['dummy_stat_data']['sum_heal']
             self.assertGreater(healed, 0)
             self.assertEqual(p.props['dummy_stat_data']['inst_heal'], healed)
-            self.assertEqual(p.props['attr']['HP'] - hp, healed)
+            self.assertEqual(p.props['attr']['HP'] - hp, healed + sum(recovered))
+            self.assertEqual(p.props['dummy_stat_data']['skill_data'][HEAL]['sum_heal'], healed)
             before = dummy.hp
             by_skill, last_skill, instant = {}, None, 0
             for n in range(1, 4):

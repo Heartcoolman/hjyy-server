@@ -1,5 +1,5 @@
 """TW magic fields (法阵). See docs/tw_magic_fields.md."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import math
 import random
 
@@ -31,9 +31,18 @@ class Field:
     reduced: bool = False
     target_id: bytes = b''
     yaw: float = 0.0
-    # Only the latest authoritative pulse can still be acknowledged. It
-    # outlives removal from Combat.fields until its owner's binding expires.
+    creator_id: bytes = b''
+    circle_ids: tuple = ()
+    # One receipt per fired timer, retired on acknowledgement or field expiry.
+    # Several consecutive timers can elapse between two client reports.
     last_targets: frozenset | None = None
+    receipts: dict[int, tuple[int, frozenset]] = field(default_factory=dict)
+    changed_row: object = None
+
+    def pulse_row(self):
+        if self.changed_row and self.timers[self.index] >= self.row['self_change_no'][0]:
+            return self.changed_row
+        return self.row
 
 
 def _number(value):
@@ -236,20 +245,44 @@ def _consume(cast, row):
         cast.next_field += 1
 
 
+def _circle_pair(tw, row):
+    # TYPE_MOTOR -> TYPE_CIRCLE, with reciprocal cs_no. Other projectiles
+    # (including directly animated explosion fields) have different rules.
+    if row.get('magic_type') not in (3, 5) or row.get('cs_num') != 1:
+        return False
+    children = row.get('cs_no') or ()
+    if len(children) != 1:
+        return False
+    other = tw.rows['magic_fields'].get(f'{children[0]}_1')
+    return bool(other and {row['magic_type'], other.get('magic_type')} == {3, 5}
+                and other.get('cs_no') == (row['no'],) and other.get('school') == row.get('school'))
+
+
+def _transitions(tw):
+    from .tw_data import generation_index
+    return generation_index(tw, 'battle.field_changes', None, lambda: {
+        change[1]: row['no'] for row in tw.rows['magic_fields'].values()
+        if (change := row.get('self_change_no')) and len(change) == 2})
+
+
 def _register(world, player, row, data, now):
     combat = player.combat
     cast = combat.cast
-    if not cast or combat.dead or cast.epoch != player.view.epoch or now >= cast.expiry:
-        return 'inactive_magic_cast'
     if type(data[2]) is not int or data[2] != 1 or row.get('level') != 1:
         return 'invalid_magic_level'
+    manager = getattr(world, 'p11_team', None)
+    registry = getattr(manager, 'fields', None)
+    chain = _circle_pair(world.tw, row)
+    if chain and data[13] == b'' and registry:
+        return registry.child(player, row, data, now)
+    if not cast or combat.dead or cast.epoch != player.view.epoch or now >= cast.expiry:
+        return 'inactive_magic_cast'
     if not positive(data[13]) or data[13] != cast.row['id']:
         return 'invalid_magic_combo'
     if cast.field_cues:
         if reason := _check_channel(world, player, cast, row, data, now):
             return reason
     number = row['no']
-    manager = getattr(world, 'p11_team', None)
     if ((row.get('fromer_skill_trigger') or row.get('trigger_mf_id'))
             and hasattr(manager, 'register_manual_field')):
         return manager.register_manual_field(player, row, data, now)
@@ -259,6 +292,14 @@ def _register(world, player, row, data, now):
         return 'duplicate_magic_field'
     if data[8] and cast.target and cast.target != data[8]:
         return 'invalid_magic_target'
+    if chain or number in _transitions(world.tw):
+        if not registry:
+            # No server entity owner: a visual marker cannot schedule damage.
+            _consume(cast, row)
+            return
+        if not chain or row['magic_type'] != 3:
+            return 'missing_magic_parent'
+        return registry.launch(player, row, data, now)
     if number in _PLACEHOLDERS:
         if (cast.row['id'] != _PLACEHOLDERS[number] or row.get('use_skill_num')
                 or row.get('buffs') or row.get('damage_calc_type')):
@@ -277,6 +318,17 @@ def _register(world, player, row, data, now):
         _consume(cast, row)
         return
     timers = _build_timers(row)
+    changed = None
+    if change := row.get('self_change_no'):
+        # MFNoChanger:19–32 -> MagicField.change_no:991 replaces the core
+        # and restarts its timers on the same entity, without another cast.
+        delay, child = change
+        changed = world.tw.rows['magic_fields'].get(f'{child}_1')
+        if (not changed or changed.get('school') != school or not _attributed(world.tw, changed, cast)
+                or _transitions(world.tw).get(child) != number):
+            return 'unmatched_magic_field'
+        timers = (tuple(t for t in timers if t < delay)
+                  + tuple(delay + t for t in _build_timers(changed) if delay + t < row['lifetime']))
     if not timers:
         _consume(cast, row)
         return
@@ -288,7 +340,7 @@ def _register(world, player, row, data, now):
         target_id = data[8] or cast.target or b''
     _consume(cast, row)
     combat.fields.append(Field(cast, row, center, now, timers,
-                               target_id=target_id, yaw=player.actor.body.yaw))
+                               target_id=target_id, yaw=player.actor.body.yaw, changed_row=changed))
     if hasattr(manager, 'remember_field'):
         manager.remember_field(player, combat.fields[-1], data)
 
@@ -296,7 +348,8 @@ def _register(world, player, row, data, now):
 def _inside(world, field, actor):
     row = field.row
     # A single-target channel must not hit or heal nearby bystanders.
-    if (field.cast and field.cast.field_cues and row.get('attack_range') == 1
+    if (field.cast and (field.cast.field_cues or row.get('magic_type') == 5)
+            and row.get('attack_range') == 1
             and actor.entity.wire_id != field.target_id):
         return False
     width, length = row.get('width'), row.get('length')
@@ -307,6 +360,9 @@ def _inside(world, field, actor):
     radius = row.get('radius') or 0
     if not _positive_number(radius):
         return False
+    if row.get('type') == 5:
+        # MFCore.get_affected_targets:35 uses the same sphere as ordinary cues.
+        return in_area(world.tw, field.center, field.yaw, row, actor)
     height = row.get('height') or (10.0, -10.0)
     return within(field.center, actor.body.position,
                   radius + collision_radius(world.tw, actor), height)
@@ -648,13 +704,28 @@ def _update_movement(world, player, field):
             field.center = tuple(actor.body.position)
 
 
+async def fire_due(world, player, field, now):
+    """Consume one due timer only. Never use a report's target list as input."""
+    row = field.pulse_row()
+    field.index += 1
+    field.last_targets = None
+    pulse = field if row is field.row else replace(field, row=row)
+    await _fire(world, player, pulse, now)
+    field.last_targets = pulse.last_targets
+    if field.last_targets is not None:
+        field.receipts[field.index] = row['no'], field.last_targets
+    if field.index == len(field.timers):
+        player.combat.fields.remove(field)
+
+
 async def tick(world, player, now):
     combat = player.combat
     for field in list(combat.fields):
         row, cast = field.row, field.cast
         elapsed = now - field.start
         lifetime = float(row.get('lifetime') or 0)
-        if combat.dead or cast.epoch != player.view.epoch or elapsed >= lifetime:
+        if (combat.dead or cast.epoch != player.view.epoch or elapsed >= lifetime
+                or field.index >= len(field.timers)):
             combat.fields.remove(field)
             continue
         _update_movement(world, player, field)
@@ -663,8 +734,4 @@ async def tick(world, player, now):
                and elapsed + 1e-9 >= timers[field.index]):
             # magic_field/component/trigger.py:457 schedules the difference
             # between consecutive entries, not the sum of the delays.
-            field.index += 1
-            field.last_targets = None
-            await _fire(world, player, field, now)
-        if field.index == len(timers):
-            combat.fields.remove(field)
+            await fire_due(world, player, field, now)
