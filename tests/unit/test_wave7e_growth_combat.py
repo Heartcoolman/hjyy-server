@@ -85,8 +85,10 @@ class GrowthCombat(TestCase):
         data['guild'] = {'guild_skill_level': {}}
         baseline = data['attr'].copy()
         base = dict(data['base'], **guild_skills.next_cost(tw, 14, 1))
-        for state, ok in ((None, False), (1, False), (2, True), (3, True)):
-            hall = {8: {'buildings': {8: {'state': state}}}} if state else None
+        (_, no, level), = tw.get('guild_skill_data', 14)['unlock_build_id_level']
+        for entry, ok in ((None, False), (dict(state=2), False), (dict(state=1, level=level), False),
+                          (dict(state=2, level=level), True), (dict(state=3, level=level), True)):
+            hall = {no: {'buildings': {no: entry}}} if entry else None
             code, _ = guild_skills.upgrade_code(tw, data['guild'], base, 14, buildings=hall)
             self.assertEqual(code, 0 if ok else guild_skills.SKILL_LOCKED)
         data['guild']['guild_skill_level'] = dict.fromkeys(range(14, 21), 2)
