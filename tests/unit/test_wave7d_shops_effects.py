@@ -29,17 +29,22 @@ class Shops(unittest.TestCase):
         return state
 
     def test_all_438_goods_use_native_wallet_binding_and_bag(self):
-        rows = {i: r for i, r in self.tw.rows['npcshop_items'].items() if r.get('currency_type') in shop.TOKENS}
+        rows = {i: r for i, r in self.tw.rows['npcshop_items'].items() if r.get('currency_type') in (5, 6, 20, 27)}
         self.assertEqual(Counter(r['currency_type'] for r in rows.values()), {5: 152, 6: 121, 20: 120, 27: 45})
         levels = 0
         for no, row in rows.items():
             with self.subTest(no=no):
                 root, field = shop.TOKENS[row['currency_type']]
                 state = self.fresh(row.get('school_limit', (1,))[0])
+                state['base']['body_type'] = self.tw.get('school_show', state['base']['school'])['bodytype'][0]
                 state['mentor'] = {'mentor_level': row.get('mentorship_level_limit', 0)}
                 state.setdefault(root, {})[field] = row['price']
                 before = deepcopy(state)
                 code = shop.buy(state, self.items, no, 1, NOW)
+                if no in (2891, 2892, 2894, 2898, 2901, 2904):  # home furnishings
+                    self.assertEqual(code, shop.FORBIDDEN)
+                    self.assertEqual(state, before)
+                    continue
                 if row.get('level_limit', 0) > 129:
                     self.assertEqual(code, shop.LEVEL)
                     self.assertEqual(state, before)
@@ -169,6 +174,7 @@ class Shops(unittest.TestCase):
         for no, row in rows.items():
             with self.subTest(no=no):
                 state = self.fresh()
+                state['base']['body_type'] = self.tw.get('school_show', 1)['bodytype'][0]
                 state['yayun_achieve'] = {'charm_score': self.tw.get('yayun_class_range', 1)['ranges'][-1]}
                 currency, price = row['currency_no'], row['price']
                 before = deepcopy(state)
@@ -180,9 +186,15 @@ class Shops(unittest.TestCase):
                     state['base']['festival_coins'] = {2000: price}
                 else:
                     state['base'][{0: 'diamond', 2: 'silver', 3: 'gold', 25: 'token_hongfu'}[currency]] = price
+                real, bind = day_play.split_bound(row['stuff_no'], self.tw)
+                if (self.tw.get('stuff_items', real).get('subtype') == 903
+                        or no in (24, 104, 235, 91, 346, 423, 425, 426, 427, 304)):
+                    before = deepcopy(state)
+                    self.assertEqual(mall.buy(state, self.tw, 12, no, 1, NOW, shop=True), (mall.FORBIDDEN, {}))
+                    self.assertEqual(state, before)
+                    continue
                 self.assertEqual(mall.buy(state, self.tw, 12, no, 1, NOW, shop=True), (0, dict(No=no, count=1)))
                 self.assertEqual(state[book.SHOP][no]['count'], 1)
-                real, bind = day_play.split_bound(row['stuff_no'], self.tw)
                 (_, stack), = item_entries(state[item_routing.destination(self.tw, real)])
                 self.assertEqual((stack['No'], stack.get('bind', 0)), (real, bind))
                 if currency <= 2000:
@@ -193,6 +205,7 @@ class Shops(unittest.TestCase):
 
     def test_shared_jfx_and_yayun_refresh_and_hongfu_balance(self):
         state = self.fresh()
+        state['base']['body_type'] = self.tw.get('school_show', 1)['bodytype'][0]
         state['yayun_achieve'] = dict(charm_score=1066)
         state['base'].update(festival_coins={2000: 10000, 25: 10000}, token_hongfu=10000)
         plan = book.plan_jfx_buy(state, self.tw, {51: 19}, NOW)

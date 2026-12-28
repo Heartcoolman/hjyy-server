@@ -624,7 +624,7 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count(state, 501003), 4)
 
     async def test_permanent_limit_stays_while_monthly_row_resets(self):
-        game = self.start(level=40, diamond=100000)
+        game = self.start(level=40, diamond=100000, body_type=TW.get('school_show', 3)['bodytype'][0])
         self.assertEqual((await self.call(game, 'mall_buy', 0, 217, 1))[0][1][:2], [b'buy', 0])
         self.assertEqual((await self.call(game, 'mall_buy', 0, 245, 1))[0][1][:2], [b'buy', 0])
         state = game.state()

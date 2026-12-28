@@ -24,7 +24,7 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
 - tianjige_get_friend_achievement(): 0 args; the reply tianjige_get_friend_achievement_back
   (e_c, data); achievement_do_event:517 dispatches E_GET_ACHIEVEMENT_DONGTAI with
   data and achievement_dongtai._get_dongtai_info:149 uses len(data) and iterates
-  items. No friend graph is available here, so the list is empty.
+  items. imp_tianjige:12 declares (Int, Dict), including an empty result.
 - rpc_finish_read_book(content): book_content_panel.destroy_object sends the book
   content id after the last page; no S2C callback. stuff_items type 8 rows carry
   book_content/first_rewards/fetch_rewards; the books table is not in TwData.
@@ -118,6 +118,22 @@ def chat_equip(state, raw_key, custom_no, now):
         return CHAT_ERR_NOT_UNLOCK, 'chat_not_unlocked'
     shown[key] = custom_no
     return OK, None
+
+
+def repair_expired_chat_custom(data, tw, now):
+    """chat_custom_service:36. Unequip expired selections, retaining unlock history."""
+    chat = data.get('chat', {})
+    shown = chat.get('custom_show', {})
+    expiry = chat.get('custom_show_expire_ts', {})
+    changed = False
+    for key, no in tuple(shown.items()):
+        if key not in CUSTOM_KEYS or (key == HEAD_ICON_KEY and no == HEAD_ICON_DEFAULT):
+            continue
+        end = expiry.get(key, {}).get(no)
+        if type(end) is int and 0 <= end <= now:
+            del shown[key]
+            changed = True
+    return changed
 
 
 def chat_extra(state, raw_key, payload):
@@ -623,7 +639,9 @@ def _shop_check(state, tw, row, count, now):
     entry = state.get(SHOP, {}).get(row['id'], {})
     if 'limit' in row and entry.get('count', 0) + count > row['limit']:
         return SHOP_COUNT
-    return 0
+    from . import mall
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    return mall.check_purchase(state, tw, real, count, now)
 
 
 def _record_sale(state, tw, row, count, now):

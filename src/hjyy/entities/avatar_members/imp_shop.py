@@ -1,9 +1,9 @@
-"""TW NPC shop and ordinary bag recycling, both owner-only."""
+"""TW 63.1.1.79 NPC shop and ordinary bag recycling, both owner-only. server-only draft."""
 import time
 
 from hjyy.services import equipment, trades
 from hjyy.services.movement import movement_delivery
-from hjyy.services.shop import OK, SHOP, TOKENS, buy, sell
+from hjyy.services.shop import OK, SHOP, TOKENS, buy, sell, token_wallet
 from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
 from .registry import Method
@@ -41,10 +41,11 @@ async def trade(session, name, args):
                 if purchase:
                     state[SHOP] = draft[SHOP]
                     row = items.data.get('npcshop_items', args[0])
-                    wallet = TOKENS.get(row['currency_type'])
-                    if wallet:
-                        root, field = wallet
-                        state[root][field] = draft[root][field]
+                    token = row['currency_type']
+                    if token in TOKENS:
+                        wallet, field = token_wallet(state, token)
+                        quoted, _ = token_wallet(draft, token)
+                        wallet[field] = quoted[field]
                         if row['prop_equip_no'] in items.data.rows['equips']:
                             # Preserve transient fields of pre-existing instances.
                             bag = state[equipment.BAG]

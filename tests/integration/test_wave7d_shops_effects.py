@@ -116,7 +116,8 @@ class Shops(Loopback):
         await self.restart()
         peer, player = await self.resume(0)
         restored = self.snapshot(player)
-        for root, field in shop.TOKENS.values():
+        for row in goods.values():
+            root, field = shop.TOKENS[row['currency_type']]
             self.assertEqual(restored[root][field], 0)
         self.assertEqual(restored[equipment.BAG], before[equipment.BAG])
         self.assertEqual(restored[shop.SHOP], before[shop.SHOP])

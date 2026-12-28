@@ -661,6 +661,14 @@ def _record(world, player, run, state, letters):
     floor, tier = run.level, run.tier
     root.update(trial_state=run.phase, trial_state_time=run.cleared_at,
                 trial_finish_duration=run.duration, trial_next_increase_level=step_limit(run.row, run.duration))
+    # fuben_shop_manager._check_trail_single_this_week_condition:272.
+    # A weekly reset carries reduced progress; only a real solo clear can
+    # qualify it again. Do not turn team clears or a login into solo progress.
+    if run.mode == SOLO and 'fuben_shop' in state:
+        shop = state['fuben_shop']
+        highest = root['trial_week_max_level']
+        if floor > highest or (floor == highest and shop['jf_level_up_time'] < week_start(world.tw, run.cleared_at)):
+            shop['jf_level_up_time'] = run.cleared_at
     root['trial_week_max_level'] = max(root['trial_week_max_level'], floor)
     if (tier, floor) > (root['_earned_tier'], root['_earned_level']):
         root['_earned_tier'], root['_earned_level'] = tier, floor
@@ -1501,6 +1509,8 @@ class Instances:
                         r.update(duanwei=tier, trial_week_max_level=0)
                         if event == 5:
                             r['duanwei_up_ts' if up else 'duanwei_down_ts'] = now
+                            if 'fuben_shop' in state:
+                                state['fuben_shop']['jf_level_up_time'] = now
                     await commit(world, player, f'tier:{new_id().hex()}', change)
         await send(player, 'rpc_trial_single_back', {'event': event, 'errcode': code, 'data': data})
 

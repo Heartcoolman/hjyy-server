@@ -25,7 +25,7 @@ from random import SystemRandom
 
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_fuben_shop import ROOT, WALLETS
-from . import day_play
+from . import day_play, mall
 from .tables import TableError
 
 # hexm/common/errcode.py and hexm/common/consts/fuben_shop_consts.py
@@ -172,6 +172,9 @@ def buy(data, tw, item_id, count, now, *, bound=True):
     wallet = WALLETS.get(row['currency_no'])
     if not wallet or row['price'] <= 0:
         return SYS_D
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    if mall.check_purchase(data, tw, real, count, now):
+        return LOCKED
     cost = row['price'] * count
     if data['base'][wallet] < cost:
         return LACK_MONEY
