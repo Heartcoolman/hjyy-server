@@ -264,7 +264,8 @@ ITEM_FIELDS = {
 }
 
 
-BASE_FIELDS = _ints('yueli', 'yinbing', 'vitality')
+# PlayerBase.new_hangdang_token = Property(..., 0, _flag_own), token 54.
+BASE_FIELDS = _ints('yueli', 'yinbing', 'vitality', 'new_hangdang_token')
 
 
 def defaults():

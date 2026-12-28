@@ -1,6 +1,6 @@
 """TW 63.1.1.79 P7-C routes: life skills, 市井百业 (identity work) and 作坊打造. server-only draft.
 
-Registers exactly 21 C2S RPCs from the TW catalog. Never re-registers:
+Registers 22 C2S RPCs from the TW catalog. Never re-registers:
 - life_attr_fetch_attrs (imp_local_queries.py READ stub);
 - rpc_life_equip_unequip / rpc_life_equip_close_umbrella (imp_phone_cleanup.py).
 
@@ -12,6 +12,7 @@ failed request leaves state untouched (except the prepare-time root defaults).
 C2S -> S2C:
   interact_com_learn_skill(3) -> interact_com_learn_skill_back(e_c, data)
   rpc_interactcom_collect(2) -> rpc_interactcom_collect_back(e_c)
+  rpc_interactcom_fish_pool_collect(2) -> rpc_start_show_collect_bar(no, id)
   rpc_interactcom_collect_accelerate(2) -> rpc_interactcom_collect_accelerate_back(e_c, data)
   rpc_ahead_finish_collect(1) -> rpc_interactcom_finish_collect_back(e_c)
   rpc_interactcom_occupy_use(1) -> rpc_interactcom_occupy_use_back(e_c)
@@ -38,6 +39,7 @@ wrong number of arguments answers the route's failure code instead of raising.
 import asyncio
 import time
 
+from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from hjyy.services import day_play, equip_forge, equipment, identity_work, life_skills
 from hjyy.services.task_items import NORMAL_BAG
@@ -46,11 +48,13 @@ from hjyy.sync.equipment import BAG as EQUIP_BAG
 from .registry import Method
 
 OK = day_play.OK
+FISH_POOL = 'rpc_interactcom_fish_pool_collect'
 
 # name -> (sync root checked by day_play.owner, sampled catalog arity)
 ROUTE_INFO = {
     'interact_com_learn_skill': (p7_life_craft.INTERACTCOM_SKILL, 3),
     'rpc_interactcom_collect': (p7_life_craft.INTERACTCOM_SKILL, 2),
+    FISH_POOL: (p7_life_craft.INTERACTCOM_SKILL, 2),
     'rpc_interactcom_collect_accelerate': (p7_life_craft.INTERACTCOM_SKILL, 2),
     'rpc_ahead_finish_collect': (p7_life_craft.INTERACTCOM_SKILL, 1),
     'rpc_interactcom_occupy_use': (p7_life_craft.INTERACTCOM_SKILL, 1),
@@ -158,14 +162,35 @@ async def operate(session, name, args, *, expected=None):
             if (saved.get('collect', {}).get('end_ms') != expected
                     or saved.get('collect_wire') != args[0]):
                 return
+            if saved['collect'].get('water_id'):
+                # A fish must be reeled in. The server timer only expires the
+                # matching cast, never grants a catch or closes a later cast.
+                def expire(state):
+                    life_skills.clear_collect(state[root])
+                    return OK
+
+                # A later scene may already have another progress bar.
+                cast = saved['collect']
+                expired = []
+                if cast['epoch'] == player.view.epoch and cast['scene'] == player.actor.body.spaceno:
+                    expired = [('rpc_interactcom_finish_collect_back', life_skills.FISH_TIMEOUT),
+                               ('rpc_hide_collect_bar',)]
+                await day_play.transact(session, player, name, lambda state: None, expire,
+                                        lambda code, data: expired)
+                return
         schema = player.actor.properties.schema
         if any(entry not in schema.children for entry in p7_life_craft.ROOTS):
             day_play.gap(session, name, 'life_craft_roots_not_integrated')
             return
         tw = session.app.world.tw
         box = {}
-        if name in ('rpc_interactcom_collect', 'rpc_ahead_finish_collect'):
+        if name in ('rpc_interactcom_collect', FISH_POOL, 'rpc_ahead_finish_collect'):
             harvest = life_skills.harvest_view(player, tw)
+        if name == FISH_POOL and len(args) == 2 and type(args[0]) is int:
+            # mining:261 sends (region_id, str(tool_id)). imp_collect:12 sets
+            # collect_id and delivers check_back, so MiningCheck:326 can move
+            # to work without an entity. interact_com_service:1047 echoes id.
+            box['wire'] = session.app.codec.wire(new_id())
 
         def before(state):
             p7_life_craft.initialize(state, tw)
@@ -192,12 +217,18 @@ async def operate(session, name, args, *, expected=None):
                     return life_skills.LEARN_SKILL_FAIL
                 code, box['data'] = life_skills.learn_skill(trial, tw, *args_list)
                 return code
-            if name == 'rpc_interactcom_collect':
+            if name in ('rpc_interactcom_collect', FISH_POOL):
                 if count != 2:
                     return life_skills.COLLECT_DATA_INVALID
                 prior = trial[root].get('collect', {}).get('end_ms')
-                code = life_skills.start_collect(trial, tw, *args_list, view=harvest)
-                if code == OK and trial[root]['collect']['end_ms'] != prior:
+                if name == FISH_POOL:
+                    if 'wire' not in box:
+                        return life_skills.COLLECT_DATA_INVALID
+                    code = life_skills.start_collect(trial, tw, box['wire'], args_list[1],
+                                                     view=harvest, water_id=args_list[0])
+                else:
+                    code = life_skills.start_collect(trial, tw, *args_list, view=harvest)
+                if code == OK and (name == FISH_POOL or trial[root]['collect']['end_ms'] != prior):
                     box['timer'] = trial[root]['collect']['end_ms']
                 return code
             if name == 'rpc_interactcom_collect_accelerate':
@@ -209,6 +240,7 @@ async def operate(session, name, args, *, expected=None):
             if name == 'rpc_ahead_finish_collect':
                 if count != 1:
                     return life_skills.COLLECT_DATA_INVALID
+                box['fishing'] = trial[root].get('collect', {}).get('water_id')
                 code, box['data'] = life_skills.finish_collect(trial, tw, *args_list, view=harvest)
                 return code
             if name == 'rpc_interactcom_occupy_use':
@@ -270,12 +302,19 @@ async def operate(session, name, args, *, expected=None):
             if name == 'interact_com_learn_skill':
                 return [('interact_com_learn_skill_back', code,
                          box.get('data') or {'data': [0, 0]})]
-            if name == 'rpc_interactcom_collect':
+            if name == FISH_POOL and code == OK:
+                water = tw.get('spaces.s5.fishPoint', args[0])
+                return [('rpc_start_show_collect_bar', str(water['fish_interact_no']), box['wire'])]
+            if name in ('rpc_interactcom_collect', FISH_POOL):
                 return [('rpc_interactcom_collect_back', code)]
             if name == 'rpc_interactcom_collect_accelerate':
                 return [('rpc_interactcom_collect_accelerate_back', code,
                          box.get('data') or {'collect_id': 0, 'accelerate_level': 0})]
             if name == 'rpc_ahead_finish_collect':
+                if box.get('fishing') and code == OK:
+                    # imp_interactcom:41 closes the fishing animation, then
+                    # imp_collect:24 dispatches mining_over (mining:430).
+                    return [('rpc_interactcom_finish_collect_back', code), ('rpc_hide_collect_bar',)]
                 return [('rpc_interactcom_finish_collect_back', code)]
             if name == 'rpc_interactcom_occupy_use':
                 return [('rpc_interactcom_occupy_use_back', code)]
@@ -298,7 +337,7 @@ async def operate(session, name, args, *, expected=None):
 
         code = await day_play.transact(session, player, name, before, run, replies)
         if code == OK and box.get('timer'):
-            asyncio.create_task(_complete(session, args[0], box['timer']))
+            asyncio.create_task(_complete(session, box.get('wire', args[0]), box['timer']))
 
 
 ROUTES = {name: Method(operate, (arity,), 'catalog') for name, (_, arity) in ROUTE_INFO.items()}

@@ -76,6 +76,16 @@ PAGE_SIZE = 20
 FIRST_PAGE = 1
 NOT_LISTED = -1
 
+# rank_data.real_sub_tag + rank_name_to_config (real_tag, hostnum_type,
+# data_type). These families have no local score source. RankService:156,214
+# accepts a successful empty page and then asks for the unlisted owner's data.
+EMPTY_FAMILIES = {
+    14: ('chip', 0, 0),
+    23: ('forces', 3, 2),
+    191: ('arena_new', 1, 0),
+    231: ('rank_shenchu', 1, 0),
+}
+
 RANKLIST = 'rank_rpc_get_ranklist'
 MY_DATA = 'rank_rpc_get_my_data'
 RANK_IDX = 'rank_rpc_get_rank_idx'
@@ -152,7 +162,10 @@ def _board(tw, name):
     if number == RANK_NO:
         return boards(tw)[name]
     construction = conf.get('real_tag', '').startswith('feats_')
-    if (not construction and number not in (6, 8, 9, 10, 15, 22, 35, 51, CAREER_NO)
+    if number in EMPTY_FAMILIES:
+        if (conf.get('real_tag'), conf.get('hostnum_type'), conf.get('data_type', 0)) != EMPTY_FAMILIES[number]:
+            raise TableError('rank_name_to_config', reason='empty_board_contract')
+    elif (not construction and number not in (6, 8, 9, 10, 15, 22, 35, 51, CAREER_NO)
             or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
             or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
         raise Rejected('unavailable_board')
@@ -163,6 +176,8 @@ def _board(tw, name):
     if (not positive(limit) or limit > group['num'] or offset not in range(len(tags))
             or tags[offset] != name or conf['real_tag'] != group['real_tag']):
         raise TableError('rank_name_to_config', reason='local_board_contract')
+    if number in EMPTY_FAMILIES:
+        return Board(name, None, limit, 'empty')
     if construction:
         school, = group['school']
         if (school not in tw.rows['school_show'] or len(tags) != 6
@@ -326,6 +341,8 @@ def standings(tw, rows, name, *, level_cap=None):
 
 
 def _listing(tw, rows, board, level_cap):
+    if board.metric == 'empty':
+        return [], {}
     bucket = {}
     gate = open_level(tw)
     listed = []
@@ -367,6 +384,8 @@ def entry(row, host, wire):
 
 
 def _own(tw, board, me, listed, host, wire, level_cap):
+    if board.metric == 'empty':
+        return NOT_LISTED, {}
     item = _project(tw, board, me, level_cap)
     position = _index(listed, item['pid'])
     return position, entry(listed[position] if position >= 0 else item, host, wire)

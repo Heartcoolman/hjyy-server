@@ -169,10 +169,7 @@ async def rpc_elite_chef_shop_get_item_by_pid(session, name, args):
             return
         seller = p10_scene.by_id(session.app.world, args[0])
         listings = seller.actor.properties.snapshot_root(specials.SHOP, View.OWNER) if seller else {}
-        sales = {sid: dict(sid=sid, No=item['No'], price=item['price'])
-                 for sid, item in listings.items()
-                 if item.get('sid') == sid and item.get('wrap_count') == 1
-                 and 'price' in item and 'No' in item}
+        sales = specials.shop_sales(session.app.world.tw, listings)
         await p10_scene.deliver(buyer, 'rpc_elite_chef_shop_do_event',
                                 dict(event=7, e_c=specials.OK if seller else specials.ERR_NOT_ITEM,
                                      data=sales))

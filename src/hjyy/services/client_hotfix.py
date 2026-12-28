@@ -3,7 +3,12 @@
 net/states/hotfix.py -> Account.rpc_hotfix -> hotfix/hotfix.py:54,67,75:
 only newer versions run, with the client's own setattr in the exec scope.
 config/client.py's two rank switches select rank_service.py:29 and imp_rank.py:17
-local RPC routes. Version 2 includes both for first login and upgrades from v1.
+local RPC routes. Version 3 retains both switches and the v2 read filters.
+
+delivery_stall_main:129,154 and delivery_shop_main:341,362 import the common
+UwsgiHelper directly (tavern_consts.FOOD_STALL). On a cache hit both call
+their own callback with ERR_OK and {}. Use that path locally: the shop RPC
+already carries the seller's public base and prices. No ratings are generated.
 
 common/util/uwsgi_helper.py:54 sets path = '/' + service. In the client subclass
 util/uwsgi_http_helper.py:69,188 an unavailable, non-forced request returns
@@ -24,7 +29,7 @@ cloakroom_service.py:399. Recheck open/close, reward text, red dots, login and
 relogin on the isolated client. This is not a replacement for network isolation.
 """
 
-RANK_HOTFIX = dict(version=2, content="""\
+RANK_HOTFIX = dict(version=3, content="""\
 from config import client as _hjyy_cfg
 _hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
 _hjyy_cfg.ENABLE_RANK_UWSGI = False
@@ -50,6 +55,24 @@ else:
     if not getattr(_hjyy_http, '_hjyy_offline_v2', False):
         setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_offline_reads(_hjyy_http.post_to_uwsgi))
         setattr(_hjyy_http, '_hjyy_offline_v2', True)
+
+def _hjyy_stall_reads(post):
+    def local_post(self, path, data, callback):
+        if self.path == '/food_stall/' and path == 'get_stall_info':
+            if callback is not None:
+                callback(0, {})
+            return None
+        return post(self, path, data, callback)
+    return local_post
+
+try:
+    from hexm.common.util.uwsgi_helper import UwsgiHelper as _hjyy_common
+except ImportError:
+    pass
+else:
+    if not getattr(_hjyy_common, '_hjyy_stall_v3', False):
+        setattr(_hjyy_common, 'post_to_uwsgi', _hjyy_stall_reads(_hjyy_common.post_to_uwsgi))
+        setattr(_hjyy_common, '_hjyy_stall_v3', True)
 """)
 
 

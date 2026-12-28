@@ -22,8 +22,8 @@ DISHES = 'elite_chef_stuffs_data'
 class Contract(unittest.TestCase):
     def test_routes_are_new_and_match_client_calls(self):
         ours = {**imp_xingdang_growth.ROUTES, **imp_xingdang_plays.ROUTES}
-        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (16, 65))
-        self.assertEqual(len(ours), 81)
+        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (16, 66))
+        self.assertEqual(len(ours), 82)
         for name in ('new_identity_confirm_identity', 'identity_get_all_count',
                      'rpc_trader_stock_pull_info'):
             self.assertNotIn(name, ours)

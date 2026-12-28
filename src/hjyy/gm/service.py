@@ -469,6 +469,7 @@ class GmService:
             school_id = base.get('school', char.school if char else None)
             scene_id = int(actor.body.spaceno)
             muted_set = getattr(world.chat, '_muted', set()) if world.chat else set()
+            speed = actor.motion(now)[4]  # Omitted while pathfinding, distinct from a stop frame.
             items.append({
                 'guid': guid,
                 'char_id_hex': actor.properties.entity_id.hex(),
@@ -494,7 +495,7 @@ class GmService:
                 'scene_name': cat.scene_name(scene_id),
                 'position': [round(float(v), 3) for v in actor.pose[:3]],
                 'yaw': round(float(actor.pose[3]), 4),
-                'speed': round(float(actor.motion(now)[4]), 3),
+                'speed': None if speed is None else round(float(speed), 3),
                 'pending': bool(player.pending),
                 'revision': actor.properties.revision,
                 'visible': sorted(player.view.members),

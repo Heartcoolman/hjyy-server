@@ -94,6 +94,7 @@ COLLECT_DATA_INVALID = 109306  # ERR_COLLECT_DATA_INVALID
 NOT_COLLECTED_SKILL = 109308  # ERR_NOT_COLLECTED_SKILL
 COLLECT_TOOL_INVALID = 109310  # ERR_COLLECT_TOOL_INVALID
 COLLECT_TOOL_DUR = 109311  # ERR_COLLECT_TOOL_DUR_NOT_ENOUGH (client side)
+FISH_TIMEOUT = 103030  # errcode.ERR_INTERACT_COLLECT_FISH_TIMEOUT
 AVATAR_IN_COLLECTING = 109304  # ERR_AVATAR_IN_COLLECTING
 INTER_COM_CAN_NOT_USE = 109314  # ERR_INTER_COM_CAN_NOT_USE
 AVATAR_IN_USEING = 109320  # ERR_AVATAR_IN_USEING
@@ -279,6 +280,7 @@ class HarvestView:
     scene: int
     epoch: int
     nodes: dict
+    position: tuple = ()
 
 
 def harvest_view(player, tw):
@@ -300,7 +302,7 @@ def harvest_view(player, tw):
         if (actor.template == comp['stuff_id'] and tuple(actor.body.position) == tuple(row['position'])
                 and math.dist(row['position'], body.position) <= radius):
             nodes[actor.entity.wire_id] = actor.placement, comp, action, cooldown
-    return HarvestView(body.spaceno, player.view.epoch, nodes)
+    return HarvestView(body.spaceno, player.view.epoch, nodes, tuple(body.position))
 
 
 def _owned(state, iid):
@@ -310,6 +312,23 @@ def _owned(state, iid):
         if iid in bag:
             return bag[iid]
     return {}
+
+
+def can_equip_tool(state, tw, no, iid):
+    """CollectSkillManager:14 checks the tool's required gathering tier."""
+    item = _owned(state, iid)
+    stuff = _table(tw, 'stuff_items').get(no, {})
+    kind = stuff.get('life_skill_type')
+    skills = state.get('interactcom_skill', {}).get('collect_skill', {})
+    entry = _normalized_skill(skills.get(kind))
+    skill = _table(tw, 'com_collect_skill').get(f'{kind}_{entry[0]}') if entry else None
+    maximum = stuff.get('tools_durability', 0)
+    return (item.get('No') == no and _positive_int(item.get('wrap_count'))
+            and not item.get('locked') and not item.get('is_lock')
+            and _table(tw, 'life_equip_data').get(no, {}).get('collect_type') == 1
+            and 0 < item.get('tools_durability', maximum) <= maximum
+            and skill is not None and _positive_int(stuff.get('life_skill_level'))
+            and skill['stuff_level'] >= stuff['life_skill_level'])
 
 
 def _tool(state, tw, tool, comp):
@@ -349,15 +368,43 @@ def _wear(state, iid, maximum, cost):
     return True
 
 
-def _check(state, tw, view, wire, tool, now):
-    point = view.nodes.get(wire) if view and type(wire) is bytes else None
+def _fish_point(tw, view, water_id):
+    """InteractComUI:2681 indexes fishPoint by water_id, not by NPC serial.
+
+    Water polygons stay on the client. Enforce the authored mining_distance
+    from the pool reference position on both cast and reel. This is a coarse
+    bound, not proof of being at the water's edge (server-only draft).
+    """
+    if not view or view.scene != 5 or not _positive_int(water_id) or len(view.position) != 3:
+        return None
+    row = _table(tw, 'spaces.s5.fishPoint').get(water_id)
+    if not row or row.get('fish_space_signal') != water_id:
+        return None
+    key = f"{row['fish_interact_no']}_{row['fish_interact_state']}"
+    comp = _table(tw, 'components').get(key, {})
+    action = _table(tw, 'collection_stuffs').get(comp.get('collect_stuff_no'), {})
+    windows = comp.get('pool_time_count', ())
+    distance = math.dist(view.position, row['fish_interact_position'])
+    if (not comp.get('collect') or comp.get('stuff_type') != 4 or not windows
+            or len(windows) != len(comp.get('pool_time_fish_group', ()))
+            or not 0 < sum(windows) == comp.get('pool_time') <= action.get('duration', 0)
+            or not 0 <= distance <= action.get('mining_distance', 0)):
+        return None
+    return water_id, comp, action, 0
+
+
+def _check(state, tw, view, wire, tool, now, *, water_id=None):
+    if water_id is not None:
+        point = _fish_point(tw, view, water_id)
+    else:
+        point = view.nodes.get(wire) if view and type(wire) is bytes else None
     if not point:
         return COLLECT_DATA_INVALID, None
     serial, comp, action, cooldown = point
     root = state['interactcom_skill']
     sid = comp['stuff_type']
     key = f'{view.scene}:{serial}'
-    if root.get('harvest_until', {}).get(key, 0) > now:
+    if water_id is None and root.get('harvest_until', {}).get(key, 0) > now:
         return INTER_COM_CAN_NOT_USE, None
     entry = _normalized_skill(root['collect_skill'].get(sid))
     skill = _table(tw, 'com_collect_skill').get(f'{sid}_{entry[0]}') if entry else None
@@ -366,12 +413,18 @@ def _check(state, tw, view, wire, tool, now):
     if state['base'].get('vitality', 0) < comp['power_consume']:
         return 109200, None
     code, iid, number = _tool(state, tw, tool, comp)
+    if water_id is not None and code == OK:
+        anqi = state.get('anqi_data', {})
+        slot = anqi.get('slot_1', {})
+        if (slot.get('ID') != iid or slot.get('No') != number or anqi.get('life_equip_no') != number
+                or not can_equip_tool(state, tw, number, iid)):
+            return COLLECT_TOOL_INVALID, None
     return code, (point, key, iid, number)
 
 
-def start_collect(state, tw, entity_id, tool_id, *, view=None, now=None):
+def start_collect(state, tw, entity_id, tool_id, *, view=None, now=None, water_id=None):
     now = time.time() if now is None else now
-    code, details = _check(state, tw, view, entity_id, tool_id, now)
+    code, details = _check(state, tw, view, entity_id, tool_id, now, water_id=water_id)
     if code:
         return code
     (serial, comp, action, _), _, iid, number = details
@@ -379,12 +432,14 @@ def start_collect(state, tw, entity_id, tool_id, *, view=None, now=None):
     active = root.get('collect', {})
     old = root.get('collect_wire')
     if (active.get('end_ms', 0) > now * 1000 and active.get('epoch') == view.epoch
-            and old in view.nodes):
+            and active.get('scene') == view.scene and (old in view.nodes or active.get('water_id'))):
         return OK if (old == entity_id and root.get('collect_tool') == iid) else AVATAR_IN_COLLECTING
     root['collect'] = dict(entity_id=serial, skill_id=comp['stuff_type'], tool_id=number,
                            scene=view.scene, epoch=view.epoch, accelerate=0,
                            end_ms=math.ceil((now + action['duration']) * 1000))
     root.update(collect_wire=entity_id, collect_tool=iid)
+    if water_id is not None:
+        root['collect']['water_id'] = water_id
     return OK
 
 
@@ -399,6 +454,8 @@ def accelerate_collect(state, tw, collect_id, level):
         return ACCELERATE_NOT_START, out
     if root.get('collect_wire') != collect_id:
         return ACCELERATE_WRONG_TARGET, out
+    if active.get('water_id'):
+        return ACCELERATE_NOT_SUPPORT, out  # Water IDs are not interactPointStuff serials.
     comp = _point(tw, active['scene'], active['entity_id'])
     if type(level) is not int or level not in (0, 1) or not comp or not comp[1].get('support_speedup'):
         return ACCELERATE_NOT_SUPPORT, out
@@ -441,11 +498,13 @@ def finish_collect(state, tw, collect_id, *, view=None, now=None, rng=day_play.R
     now = time.time() if now is None else now
     root = state.get('interactcom_skill', {})
     active = root.get('collect', {})
+    water_id = active.get('water_id')
     if (not active.get('end_ms') or not view or root.get('collect_wire') != collect_id
             or active.get('epoch') != view.epoch or active.get('scene') != view.scene
-            or now * 1000 < active['end_ms']):
+            or water_id is None and now * 1000 < active['end_ms']):
         return COLLECT_DATA_INVALID, {}
-    code, details = _check(state, tw, view, collect_id, root.get('collect_tool') or '-1', now)
+    code, details = _check(state, tw, view, collect_id, root.get('collect_tool') or '-1', now,
+                           water_id=water_id)
     if code:
         return code, {}
     (serial, comp, _, cooldown), key, iid, number = details
@@ -453,7 +512,21 @@ def finish_collect(state, tw, collect_id, *, view=None, now=None, rng=day_play.R
     if (serial, number, sid) != (active['entity_id'], active['tool_id'], active['skill_id']):
         return COLLECT_DATA_INVALID, {}
     if sid == 4:
-        pool, = comp['pool_time_fish_group']
+        if water_id is None:
+            pool, = comp['pool_time_fish_group']
+        else:
+            # interact_com:999,1087,4882 enables 起竿 after duration - pool_time.
+            # Draft: match successive pool_time_count windows to the parallel
+            # weighted groups. No bait bonus or secondary reward inferred.
+            elapsed = now * 1000 - active['end_ms'] + comp['pool_time'] * 1000
+            if elapsed < 0:
+                return COLLECT_DATA_INVALID, {}
+            for length, pool in zip(comp['pool_time_count'], comp['pool_time_fish_group'], strict=True):
+                elapsed -= length * 1000
+                if elapsed < 0:
+                    break
+            else:
+                return FISH_TIMEOUT, {}
         no, qty, _ = rng.choices(pool, weights=[r[2] for r in pool])[0]
     else:
         no, qty = comp['stuff_no']
@@ -470,12 +543,15 @@ def finish_collect(state, tw, collect_id, *, view=None, now=None, rng=day_play.R
         return BAG_FULL, {}
     level, exp = _advance(trial, tw, COLLECT, sid, comp['add_exp'])
     root = trial['interactcom_skill']
-    counts = root.setdefault('harvest_count', {})
-    counts[key] = counts.get(key, 0) + 1
-    if counts[key] >= comp.get('collect_max_times', 1):
-        del counts[key]
-        root['harvest_until'] = {k: t for k, t in root.get('harvest_until', {}).items() if t > now}
-        root['harvest_until'][key] = math.ceil(now + cooldown)
+    if water_id is None:
+        counts = root.setdefault('harvest_count', {})
+        counts[key] = counts.get(key, 0) + 1
+        if counts[key] >= comp.get('collect_max_times', 1):
+            del counts[key]
+            root['harvest_until'] = {k: t for k, t in root.get('harvest_until', {}).items() if t > now}
+            root['harvest_until'][key] = math.ceil(now + cooldown)
+    elif not _owned(trial, iid):
+        trial['anqi_data'].update(slot_1={}, life_equip_no=0)
     clear_collect(root)
     _commit(state, trial)
     return OK, dict(skill_id=sid, skill_level=level, exp=exp, items={no: qty})

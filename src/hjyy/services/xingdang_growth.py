@@ -253,6 +253,12 @@ def _scores(data, tw, row, rng, missing):
     identity = data.get(IDENTITY, {})
     config = tw.rows['new_identity_select'].get(current(data), {})
     for token, lo, hi in row.get('gamescore', ()):
+        # TW money_consts.TOKEN_TAG_ATTR_NAME_DICT[TYPE_TOKEN_NEW_HANGDANG]
+        # and wealth_token_definition[54] 精进积分. Separate from 49/50.
+        if token == 54 and tw.get('wealth_token_definition', token)['token_id'] == token:
+            base = data['base']
+            base['new_hangdang_token'] = base.get('new_hangdang_token', 0) + rng.randint(lo, hi)
+            continue
         if token == config.get('business_fee_type'):
             key = 'business_fee_value'
         elif token == config.get('business_skill_fee_type'):
