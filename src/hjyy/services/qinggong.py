@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
-from . import actions, mounts
+from . import actions, combat, mounts
 from .airborne import FLIGHT_TIMEOUT
 from .movement import Motion
 from .tw_contracts import sync_event
@@ -122,7 +122,7 @@ def _reject(player, name, reason):
 
 
 async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
-                   after_commit=None, dismount=False):
+                   after_commit=None, dismount=False, combat_rate=False):
     replies = []
 
     def save(state):
@@ -131,7 +131,10 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
         state['jump'] = jump
         return b'jump'
 
-    receipt = await world.change_locked(player, uuid4().hex, save)
+    receipt = None
+    if not (combat_rate and combat.live_edit(world, player, ('jump',), save)):
+        with combat.measure_phase('commit_ms'):
+            receipt = await world.change_locked(player, uuid4().hex, save)
     if dismount:
         mounts.publish_event(world, player, ('RideDown', {}))
     if after_commit is not None:
@@ -143,14 +146,17 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
         team = getattr(world, 'p11_team', None)
         if team is not None:
             team.jump(player, number, {'jump_state': code})
-    await world.flush_owner(player)
-    for reply in replies:
-        await player.session.reply(*reply)
-    if refresh:
-        await player.session.reply('rpc_client_jump_on_syn_info')
-    if force_fall:
-        await player.session.reply('rpc_client_jump_fall')
-    await world.app.db.delivered(receipt)
+    with combat.measure_phase('push_ms'):
+        await world.flush_owner(player)
+        for reply in replies:
+            await player.session.reply(*reply)
+        if refresh:
+            await player.session.reply('rpc_client_jump_on_syn_info')
+        if force_fall:
+            await player.session.reply('rpc_client_jump_fall')
+    if receipt is not None:
+        with combat.measure_phase('commit_ms'):
+            await world.app.db.delivered(receipt)
 
 
 def _set_speed(tw, school, attrs, jump, code, battle, now):
@@ -322,11 +328,17 @@ async def tick_locked(world, player, tick, *, interrupted=False, reset_water=Fal
     speed = _movement_rate(world.tw, player, school, attrs, battle, jump, reset_water=reset_water)
     jp = current_jp(jump, cap, now)
     wet = reset_water and (jump['InWater'] or jump['InDeepWater'])
-    if event or wet or jump['JP_resume_speed'] != speed or jump['JP'] < cap == jp:
+    previous = jump['JP_resume_speed']
+    if event or wet or previous != speed or jump['JP'] < cap == jp:
+        # Only a switch between jump_resume's normal and combat rates can
+        # share the combat checkpoint. Water, action and cap-only edits cannot.
+        combat_rate = (previous != speed and not event and not reset_water and not air.jump_state
+                       and not jump['InDeepWater']
+                       and previous == resume_speed(world.tw, school, attrs, 0, not battle))
         if wet:
             jump.update(InWater=0, InDeepWater=0)
         jump.update(JP=jp, JP_resume_ts=now, JP_resume_accelerated_speed=0., JP_resume_speed=speed)
-        await _publish(world, player, jump, event=event)
+        await _publish(world, player, jump, event=event, combat_rate=combat_rate)
 
 
 async def cancel_flight_locked(world, player):

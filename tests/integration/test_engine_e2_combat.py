@@ -7,7 +7,8 @@ import time
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import battle_effects, battle_fields, battle_hits, battle_math, combat, dungeon, equipment
+from hjyy.services import (battle_effects, battle_fields, battle_hits, battle_math, combat,
+                           dungeon, equipment, qinggong)
 from hjyy.sync.store import _unpack
 from tests.integration import test_dungeon_coop as coop, test_wave2a_combat as wire
 from tests.integration.lv129_support import Loopback
@@ -21,7 +22,7 @@ class Realtime(Loopback):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        for name in ('sync_by_id', 'rpc_sync'):
+        for name in ('sync_by_id', 'rpc_sync', 'rpc_client_jump_on_syn_info'):
             coop.IDX_MAP[calculate_rpc_index(name)] = name
         self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
 
@@ -109,6 +110,51 @@ class Realtime(Loopback):
         self.assertIn(405, resumed.combat.deadlines)
         self.assertIsNone(resumed.combat.cast)
 
+    async def test_battle_jump_rate_pushes_live_and_survives_checkpoints(self):
+        peer, p, mob = await self.encounter(0, 6)
+        await self.pause_ticks(p)
+        self.assertFalse(p.combat.in_battle)
+        initial = await self.stored(p)
+        normal = initial['jump']['JP_resume_speed']
+        row = self.tw.get('jump_resume', p.actor.body.school)
+        fighting = row['QP_pve_recovery'] * (1 + initial['attr'].get('QP_RECOVERY_RATE', 0))
+        self.assertNotEqual(normal, fighting)
+        refresh = 'rpc_client_jump_on_syn_info'
+        peer.take(refresh)
+
+        async def rate_tick(expected):
+            db = self.server.db
+            async with p.lock:
+                revision = p.actor.properties.revision
+                with (patch.object(db, 'commit_properties', side_effect=AssertionError('jump write')),
+                      patch.object(db, 'delivered', side_effect=AssertionError('jump receipt')),
+                      combat.observe(p.session, 'qinggong.tick_locked', time.perf_counter())):
+                    await qinggong.tick_locked(self.world, p, time.monotonic())
+                self.assertEqual(p.actor.properties.revision, revision)
+                self.assertIsNotNone(p.actor.properties.dirty_since)
+            self.assertEqual(await peer.wait_rpc(refresh), [])
+            self.assertAlmostEqual(peer.props['jump']['JP_resume_speed'], expected)
+            return self.snapshot(p)['jump']
+
+        await self.damage(peer, p, mob, 606, 60603)
+        await self.end(peer, p, 606)
+        self.assertTrue(p.combat.in_battle)
+        entered = await rate_tick(fighting)
+        self.assertEqual(await self.stored(p), initial)
+        async with p.lock:
+            receipt = await p.combat.commit(self.world, p, realtime=True, battle=False, target=b'')
+            self.assertIsNotNone(receipt)
+            await combat.finish(self.world, p, receipt)
+        self.assertEqual((await self.stored(p))['jump'], entered)
+        exited = await rate_tick(normal)
+        rows = [r for r in self.records('protocol') if r['event'] == 'combat_timing'
+                and r['rpc_name'] == 'qinggong.tick_locked']
+        self.assertEqual([r['commit_ms'] for r in rows], [0, 0])
+        self.assertTrue(all(r['push_ms'] > 0 for r in rows))
+        await peer.close()
+        await self.wait_empty()
+        self.assertEqual((await self.stored(p))['jump'], exited)
+
     async def test_periodic_exit_battle_and_map_checkpoints(self):
         peer, p, mob = await self.encounter(0, 6)
         await self.pause_ticks(p)
@@ -152,7 +198,11 @@ class Realtime(Loopback):
         self.assertIsNotNone(mob.body.died)
         key = 'kill:' + mob.entity.wire_id.hex()
         count = 'SELECT count(*) FROM sync_results WHERE entity=? AND operation=?'
-        self.assertEqual(await self.scalar(count, p.session.char.id, key), 1)
+        # The hit packet precedes db.delivered and the timing log. Both
+        # finish before the RPC handler releases the character lock.
+        async with p.lock:
+            self.assertEqual(await self.scalar(count, p.session.char.id, key), 1)
+            self.assertEqual(await self.scalar(count + ' AND delivered=1', p.session.char.id, key), 1)
         after = await self.stored(p)
         self.assertLess(after['attr']['MP'], before['attr']['MP'])
         self.assertGreater(after['base']['gold'], before['base'].get('gold', 0))
