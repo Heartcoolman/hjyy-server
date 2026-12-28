@@ -603,7 +603,8 @@ class Encounters(driver.DungeonPlayer):
         scene = info['space_no']
         spawn = tuple(info['pos'])
         origin = self.tw.get('scene_info', scene)['entrance']
-        await self.travel(scene, self.stand_off(origin, spawn, 8))
+        # Stay inside enter=8.0 even if float32 wire rounding increases the distance.
+        await self.travel(scene, self.stand_off(origin, spawn, 7.5))
         return await self.visible({info['boss_no']})
 
     async def test_bandits_two_teams_and_restart(self):
