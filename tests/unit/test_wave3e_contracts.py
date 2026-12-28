@@ -26,7 +26,7 @@ class Contracts(unittest.TestCase):
         expected.update(f'wood_pile_{school}_{mode}_{kind}' for school in range(1, 11)
                         for mode in range(1, 5) for kind in ((1, 2) if school == 3 else (1,)))
         expected.update(f'CHARACTER{i}' for i in range(1, 5))
-        supported = set()
+        supported, empty = set(), set()
         for name, row in TW.rows['rank_name_to_config'].items():
             if row.get('hostnum_type') != 0:
                 continue
@@ -35,13 +35,19 @@ class Contracts(unittest.TestCase):
             except rank.Rejected:
                 continue
             supported.add(name)
+            if board.metric == 'empty':
+                empty.add(name)
             if name in expected:
                 self.assertEqual(board.limit, row['PE_limit_num'])
                 self.assertEqual(TW.get('rank_data', row['rank_no'])['real_sub_tag'][row['offset']], name)
         self.assertEqual(len(expected), 108)
         self.assertTrue(expected <= supported)
         self.assertIn('arena', supported)
-        self.assertEqual(len(supported), 141)
+        # TW rank_data[14] has four hostnum_type=0 chip subboards. They
+        # accept queries but have no local score source.
+        self.assertEqual(empty, set(TW.get('rank_data', 14)['real_sub_tag']))
+        self.assertEqual(len(supported - empty), 141)
+        self.assertEqual(len(supported), 145)
         for name in ('camp_rank', 'self_skill', 'instance_2042', 'this_service_hot_list',
                      'lunjian5', 'lunjian6', 'lunjian7', 'lunjian8'):
             self.assertNotIn(name, supported)

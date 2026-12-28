@@ -123,7 +123,16 @@ class PanelChecks:
     async def test_guide_resume_interleaved_sections_and_duplicate_finish(self):
         peer, role = await self.new_peer(0, level=129)
         tasks = self.tw.rows['guider_task']
-        history = {tasks[step]['related_task_id']: True for step in (1068, 1076, 1091, 1099)}
+        # The four UI sections refer to nonconsecutive quests in 浮生星阵.
+        # Follow TW post_task from 50400 through the last prerequisite (50406).
+        required = {tasks[step]['related_task_id'] for step in (1068, 1076, 1091, 1099)}
+        guide = self.tw.get('beginner_treasury_task', 18)
+        number = guide['initiating_task']
+        history = {number: True}
+        while not required.issubset(history):
+            number, = self.tw.get('tasks', number)['post_task']
+            self.assertNotIn(number, history)
+            history[number] = True
         await self.edit(role, lambda s: s['tasks_finish_map'].update(history))
         for no, first in ((168, 1099), (165, 1068), (166, 1076), (167, 1091)):
             await peer.call(guides.START, no)
@@ -146,3 +155,4 @@ class PanelChecks:
         records = [v for v in peer.props['guides'].values() if isinstance(v, dict)]
         self.assertEqual([v['No'] for v in records if v['is_finished']], [165])
         self.assertTrue(history.keys() <= peer.props['tasks_finish_map'].keys())
+        self.assertNotIn(guide['ending_task'], peer.props['tasks_finish_map'])

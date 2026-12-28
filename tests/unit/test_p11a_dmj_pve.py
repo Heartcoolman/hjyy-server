@@ -130,7 +130,8 @@ class Case(harness.Case):
         player.combat = combat.Combat()
         player.view = SimpleNamespace(members={}, private_monsters={}, epoch=1)
         player.session.missing_maps = set()
-        player.travel = True
+        # Combat.begin clears the previous 605 dash on every accepted cast.
+        player.travel = SimpleNamespace(banquet_dash=None)
         player.mail_login_task = None
         return player
 
