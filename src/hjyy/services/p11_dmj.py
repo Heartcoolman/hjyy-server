@@ -16,6 +16,11 @@ Evidence before implementation
   damijing_single_main:880..998 and rank_damijing_service:82 define the event
   envelopes and the 1-based personal rank. damijing_finish:134 uses zero-based
   team and school ranks. day_play credits only a server-confirmed finish.
+* dmj_single_handler:33–58 opens the no-reward result on a trial_state
+  change to TRIAL_FAILED_WITHOUT_SUCCEED only when pre_level != 0.
+  damijing_single_finish:52–84 reads the authoritative previous clear on
+  rpc_trial_single_cur_level_back. Lines 180–200 hide Label_leave_time.
+  _init_left_timer:365–370 sends rpc_dmj_single_failed C2S, never S2C.
 * imp_single_dmj_skill:11, dmj_s_consts, damijing_single_skill:287..411,
   dmj_single_skills:43..60 and util.get_money_by_type:269: cost_1, accum_cost,
   reset_fee, base.festival_coins[1126] (money_consts.TYPE_LIMIT_FESTIVAL_COIN).
@@ -277,7 +282,17 @@ async def send(player, name, *args):
         await player.session.reply(name, *args)
 
 
-async def commit(world, player, key, edit, *, extra=None):
+async def _show_floor(player, level):
+    """Owner-only presentation of the last attempted floor during the FAIL event."""
+    from generated import common_pb2 as pb
+    from hjyy.sync.nested import child_writes
+    from .visibility import frame
+    message = pb.AoiProp(guid=player.actor.guid)
+    message.props.extend(child_writes(SOLO, {}, {'pre_level': level}))
+    await player.session.conn.send(*frame('update_aoi_props', message))
+
+
+async def commit(world, player, key, edit, *, extra=None, failed_floor=None):
     """Locked character transaction including rank/ledger/mail, also safe on re-delivery."""
     letters = []
 
@@ -295,7 +310,15 @@ async def commit(world, player, key, edit, *, extra=None):
     await world.app.db.delivered(receipt)
     if live(world, player) and not player.pending:
         async with movement_delivery(player.session):
+            # SERVER_DRAFT_POLICY: bridge the handler's nonzero display gate
+            # using the actual attempt, never a fabricated clear. Restore the
+            # previous clear before the finish screen's level query. Neither
+            # the stored character nor reward eligibility sees the overlay.
+            if failed_floor is not None:
+                await _show_floor(player, failed_floor)
             await world.flush_owner(player)
+            if failed_floor is not None:
+                await _show_floor(player, owner(player, SOLO)['pre_level'])
             if getattr(player, 'mail_login_task', None) is not None:
                 for fields in letters:
                     await announce_mail(world, player.session, fields)
@@ -1304,17 +1327,28 @@ class Instances:
             if run.mode in TRIALS:
                 if take is None:
                     take = owner(player, run.mode)['is_resume_reward']
+                death = (run.mode == SOLO and run.phase in (FAIL, PARTIAL) and player.combat.dead
+                         and self.instance_for_player(player) is run and not player.pending)
+                if death:
+                    # Finish Revive and retire the failed room's AOI before
+                    # the result opens. A death panel must not replace it.
+                    from . import revive
+                    await revive.revive(self.world, player, 'revive_nearest_place', time.time())
+                    if player.combat.dead:
+                        return
+                    run.minions.clear()
                 await commit(self.world, player, f'end:{run.space_id.hex()}',
                              lambda state, letters: _settle_chain(
                                  self.world, run, player, state, letters, take, run.cleared_at or now),
-                             extra=_close_solo if run.mode == SOLO else None)
-                # TW 63.1.1.79 server-only draft. dmj_single_handler:33 reads
-                # trial_state and pre_level. damijing_single_finish:365 sends
-                # rpc_dmj_single_failed at timer START, not permission to warp.
-                # Infer this grace period even on floor one (no prior prize UI).
-                if run.mode == SOLO and player.combat.dead:
-                    run.death_return_at = self.clock() + self.world.tw.get(
-                        'dmj_single_param', 1)['gameover_countdown']
+                             extra=_close_solo if run.mode == SOLO else None,
+                             failed_floor=run.level if death and run.phase == FAIL else None)
+                if death:
+                    seconds = self.world.tw.get('dmj_single_param', 1)['gameover_countdown']
+                    run.death_return_at = self.clock() + seconds
+                    # The no-reward panel doesn't call _init_left_timer.
+                    # text_msg[152216] displays the actual return interval.
+                    await send(player, 'rpc_notice_pop', 152216,
+                               [f'及鋒之試挑戰失敗，{seconds} 秒後自動離開。'])
             elif run.jinling:
                 await guild_pve.settle_jinling(self.world, run, player)
             elif run.phase == PASS:

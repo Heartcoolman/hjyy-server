@@ -18,6 +18,12 @@ WorldCommonService:535/671/681 reads [graph, clip], dialogs_no and black_text.
 Processes 54..61 use status 37 (s7 region 1) and the expression critic at
 spaces.s7.npc[300339]. world_function achievements have type 25 and unit 1.
 Scene 7 process 218 issues npc_emails[3835] independently of favor thresholds.
+NpcTalk:385–464,1147 and npc_func.transport_and_navigate:458 bind visible
+button slots to goto_btn_config. WorldCommonService.trigger_btn_event:398–435
+confirms token_deduct and sends process_no and btn_cd, including after
+chat_with_npc_end (phone P22291–22298). text_msg[148461], money_consts and
+wealth_token_definition[3] agree on copper. NPC world_function_attr:14,26
+and NpcTalk:394–397 read the hidden slot list on the NPC, never the avatar.
 
 SERVER_DRAFT_POLICY: use Taipei game-day boundaries, [low, high) sections,
 seconds for cooldowns, per-character NPC state, first eligible process by
@@ -29,7 +35,7 @@ duplicate reward. Use game days for simple reward_group_limit.limit only.
 """
 from datetime import datetime
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import time
 
@@ -37,8 +43,8 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.p9_jianghu import JOURNAL, WORLD
-from hjyy.sync.schema import View
-from . import day_play, draft_rewards, mail, p8_achieve_book, story_engine
+from hjyy.sync.schema import Flag, Rule, View
+from . import day_play, draft_rewards, mail, money_exchange, p8_achieve_book, story_engine
 from .p9_jianghu import Observed, Rejected, TriggerFailure, require
 from .movement import movement_delivery
 from .chapter_rules import NPC_RADIUS
@@ -50,6 +56,14 @@ TABLES = tuple('world_common_' + k for k in (
     'trigger_info', 'status_info', 'process_info', 'function_info', 'player', 'npc', 'basic_info'))
 TRIGGERS, STATUS, PROCESSES, EFFECTS, PLAYERS, NPCS, BASIC = TABLES
 CLIENT = 'world_common_new_trigger_info'
+_BUTTON_CALL = re.compile(
+    r'G\.service\.world_common\.trigger_btn_event\(([0-9]+)(?:,([0-9]+),[0-9]+)?\)')
+_ALL = Flag.ALL_CLIENTS
+_PRIVATE_NPC = replace(NPC, children={**NPC.children, WORLD: Rule(dict, _ALL, children={
+    'attr': Rule(dict, _ALL, children={
+        'npc_button_hide': Rule(list, _ALL, item=Rule(int, _ALL)),
+    }),
+})})
 _CONDITIONS = frozenset("""
 id player_attribute player_attribute_section npc_no npc_attribute npc_attribute_section
 player_school date scene_range item_have weather player_buff
@@ -61,6 +75,7 @@ player_popo player_popo_duration goto_id cutscene range_max fetch_task_no
 npc_local_create npc_coordinate npc_yaw lifetime npc_delete
 achievement reward mail_id black_text black_text_duration dialogs_no player_anmi player_buff
 """.split())
+_BUTTON_FUNCTIONS = _FUNCTIONS.union(('npc_button_hide', 'token_deduct', 'if_pop'))
 _PATH = re.compile(r'([a-z_]+)\.([A-Za-z_]+)(?:\[([0-9]+)\])?')
 _NAMES = {'enter_space': 'scene_in', 'enter_range': 'npc_range', 'play_expression': 'player_expression',
           'chat_with_npc': 'npc_chat', 'enter_region_in_space': 'scene_range_in',
@@ -297,12 +312,37 @@ def _world_letter(plan, tw, seen, no):
     sent[no] = seen.now
 
 
-def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
+def _effect(plan, tw, seen, number, source_wire, source_npc, rng, *, button=False):
     from . import p9_jianghu_guide as guide
     row = tw.get(EFFECTS, number)
-    if set(row) - _FUNCTIONS:
+    if set(row) - (_BUTTON_FUNCTIONS if button else _FUNCTIONS):
         raise Rejected(f'unsupported_world_function_{number}', outcome=TriggerFailure.UNSUPPORTED)
+    if button and len(row) == 1:
+        # An id-only function delegates to next_process. If every child
+        # is ineligible, the click must not appear to have succeeded.
+        return False
     npc = row.get('npc_no')
+    if button and npc and npc != source_npc:
+        raise Rejected('unmatched_button_actor')
+    if button and row.get('npc_button_hide'):
+        # A private spawn owns its slot mask until despawn. A public actor
+        # cannot safely share an individual player's choice with bystanders.
+        slot = plan.data.get(JOURNAL, {}).get('local_npcs', {}).get(npc)
+        if (not slot or slot['scene'] != seen.scene or slot['expires'] <= seen.now
+                or tw.get(EFFECTS, slot['function']).get('npc_local_create') != npc
+                or slot.get('button_effect')):
+            raise Rejected('unverified_button_visibility', outcome=TriggerFailure.UNSUPPORTED)
+        slot['button_effect'] = number
+    if button and 'token_deduct' in row:
+        token, cost = row['token_deduct']
+        if (token != money_exchange.TYPE_GOLD or not positive(cost)
+                or tw.get('wealth_token_definition', token)['token_id'] != token
+                or not row.get('npc_button_hide')):
+            raise Rejected('unverified_button_cost', outcome=TriggerFailure.UNSUPPORTED)
+        base = plan.data['base']
+        if base.get('gold', 0) < cost:
+            raise Rejected('world_button_gold', money_exchange.ERR_LACK_GOLD)
+        base['gold'] -= cost
     if npc and npc != source_npc:
         wire = next((w for w, n in seen.nearby(row.get('range_max', tw.get(BASIC, 1)['range_max'])).items()
                      if n == npc), None)
@@ -383,7 +423,7 @@ def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
     return True
 
 
-def _process(plan, tw, seen, number, wire, npc, rng, visited):
+def _process(plan, tw, seen, number, wire, npc, rng, visited, *, button=False):
     if number in visited:
         raise Rejected('cyclic_world_process')
     visited = visited | {number}
@@ -407,7 +447,7 @@ def _process(plan, tw, seen, number, wire, npc, rng, visited):
     applied = False
     for effect in effects:
         try:
-            if _effect(plan, tw, seen, effect, wire, npc, rng):
+            if _effect(plan, tw, seen, effect, wire, npc, rng, button=button and passed):
                 applied = True
         except Rejected as exc:
             if exc.outcome is None:
@@ -476,31 +516,51 @@ def trigger(plan, tw, seen, kind, match, rng):
     return False
 
 
-def _watchman(plan, tw, seen, args, rng):
-    """npc_func.transport_and_navigate:458 -> goto_btn_config[3948..3951]
-    -> WorldCommonService.trigger_btn_event:398..435 (process_no, btn_cd).
-    Compare the four literal call strings only. No script is ever evaluated.
-    """
+def dialog_buttons(tw, npc):
+    """Only parse the exact archived call forms. Never evaluate client scripts."""
+    def build():
+        row = tw.rows['npcs'].get(npc, {})
+        result = {}
+        for slot in range(1, 6):  # NpcTalk._get_options_range:1159
+            key = f'button_{slot}_'
+            params = row.get(key + 'params')
+            if (row.get(key + 'function') != 14 or not row.get(key + 'text')
+                    or type(params) is not tuple or len(params) != 1 or not positive(params[0])):
+                continue
+            command = tw.rows.get('goto_btn_config', {}).get(params[0])
+            if not command or command.get('id') != params[0]:
+                continue
+            match = _BUTTON_CALL.fullmatch(command.get('exec_func', ''))
+            if match:
+                number = int(match[1])
+                delay = int(match[2] or 0) or tw.get(BASIC, 1)['button_cd']
+                result[number] = (slot, delay)
+        return result
+    return story_engine._cached(tw, 'p9_dialog_buttons', npc, build)
+
+
+def _button(plan, tw, seen, args, rng):
     number, delay = args
-    default = tw.get(BASIC, 1)['button_cd']
-    if (seen.scene != 7 or not positive(number) or number not in range(171, 175)
-            or type(delay) not in (int, float) or delay != default or 112285 in seen.buffs):
-        raise Rejected('invalid_watchman_button')
+    if not positive(number) or type(delay) not in (int, float) or delay <= 0:
+        raise Rejected('invalid_world_button')
     npc = seen.target(seen.dialog_id)
-    row = tw.get('npcs', npc)
-    if (npc not in {tw.get('spaces.s7.npc', i)['npc_no'] for i in range(282, 286)}
-            or row.get('button_1_function') != 14 or len(row.get('button_1_params', ())) != 1):
-        raise Rejected('invalid_watchman_speaker')
-    entry = tw.get('goto_btn_config', row['button_1_params'][0])
-    if (entry['id'] not in range(3948, 3952) or
-            entry.get('exec_func') != f'G.service.world_common.trigger_btn_event({number})'):
-        raise Rejected('unmatched_watchman')
-    if not _process(plan, tw, seen, number, seen.dialog_id, npc, rng, set()):
-        raise Rejected('invalid_watchman_process')
-    if plan.buffs != [112285]:
-        raise Rejected('unverified_watchman_buff')
+    route = dialog_buttons(tw, npc).get(number)
+    if not route or delay != route[1]:
+        raise Rejected('unmatched_world_button')
+    slot = plan.data.get(JOURNAL, {}).get('local_npcs', {}).get(npc, {})
+    if slot.get('button_effect') and route[0] in tw.get(EFFECTS, slot['button_effect'])['npc_button_hide']:
+        raise Rejected('hidden_world_button')
+    process = tw.get(PROCESSES, number)
+    # A button authorizes only its own root. Passive trigger conditions
+    # cannot be bypassed by naming a process on the wire.
+    if process.get('trigger') or process.get('id') != number:
+        raise Rejected('unverified_button_process', outcome=TriggerFailure.UNSUPPORTED)
+    if not _process(plan, tw, seen, number, seen.dialog_id, npc, rng, set(), button=True):
+        raise Rejected('unavailable_world_button', outcome=plan.outcome)
+    if not seen.buffs.isdisjoint(plan.buffs):
+        raise Rejected('world_button_buff_active')
     ledger = plan.data.setdefault(JOURNAL, {}).setdefault('process_until', {})
-    ledger[number] = float(seen.now + default)
+    ledger[number] = max(ledger.get(number, 0), float(seen.now + route[1]))
 
 
 def request(plan, tw, seen, name, args, rng):
@@ -509,7 +569,7 @@ def request(plan, tw, seen, name, args, rng):
     journal = plan.data.get(JOURNAL, {})
     wire = npc = None
     if operation == 'button_click':
-        return _watchman(plan, tw, seen, args, rng)
+        return _button(plan, tw, seen, args, rng)
     if kind == 'player_expression':
         arg, = args
         if not positive(arg) or arg != seen.expression:
@@ -725,12 +785,19 @@ def candidates(world, viewer, scene_id):
                 or npc not in world.tw.rows['npcs']):
             continue
         actor = cache.get(key)
+        choice = entry.get('button_effect')
+        hidden = list(world.tw.get(EFFECTS, choice)['npc_button_hide']) if choice else []
         if actor is None:
             entity = world.app.entity('Npc', new_id())
             fields = dict(No=npc, serial_id=0, base=dict(GraphParameters={}))
-            state = Properties(entity.guid, NPC, LIVE_VERSION, fields)
+            if hidden:
+                fields[WORLD] = dict(attr=dict(npc_button_hide=hidden))
+            state = Properties(entity.guid, _PRIVATE_NPC, LIVE_VERSION, fields)
             pose = Stationary(row['npc_coordinate'], float(row.get('npc_yaw', 0)))
             actor = Actor(entity, state, pose, None, npc)
+        elif hidden and not actor.properties.has_root(WORLD):
+            with actor.properties.edit() as fields:
+                fields[WORLD] = dict(attr=dict(npc_button_hide=hidden))
         actors[key] = actor
     view.jianghu_actors = actors
     return shared | {actor.guid: actor for actor in actors.values()}

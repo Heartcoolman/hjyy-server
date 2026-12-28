@@ -100,6 +100,9 @@ async def notice(session, name, args):
         await imp_p9_jianghu.handle(session, name, args)
     else:
         # No argument logging, retention or relay of process lists or telemetry.
+        if name == 'sa_logger_cg_action':
+            from hjyy.services.p8_renwuzhi import movie_exit
+            movie_exit(session, args[0])
         session.app.counters['offline_telemetry_dropped'] += 1
 
 

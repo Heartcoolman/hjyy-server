@@ -40,6 +40,10 @@ renwuzhi_card_manager.py, renwuzhi_card_consts.py):
 
 Task (renwuzhi_task_story, renwuzhi_task_story_node, client
 renwuzhi_task_service.py): start/continue checkpoints and stage rewards.
+TaskService._finish_cut_scene_cb:1327 sends the objective before E_CUTSCENE_END.
+CutsceneManager.clean_up:619–635 drains the callback before CUTSCENE_EXIT
+and sa_logger_cg_action. TaskManager:335–350,384–396,977–993 handles screen
+effects on task changes. ClientEntity:240–250 destroys the old space on OUT.
 
 Poker (renwuzhi_poker_param[1], renwuzhi_poker_prop): exchange_token buys the
 next buy_chouma row with gold (base.gold), signature checks name_limit and
@@ -77,11 +81,14 @@ SERVER_DRAFT_POLICY (all offline choices, no client verification):
   adds festival_coins[1141] only when the merged base schema declares it
   (p8_xingzhen.BASE_FIELDS).
 """
+import asyncio
 import base64
 import copy
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+import math
 import random
 import time
-from datetime import date, datetime, timedelta
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import day_play, money_exchange
@@ -2083,18 +2090,100 @@ async def _enter(world, player, target):
 
 
 def _entry_target(tw, row):
-    from . import story_engine
-    # TW 63.1.1.79 server-only draft. 42185 repeats 42181's map 27
-    # fetch point verbatim. Wave 9 P13577: it has no floor on map 18.
-    # scene_info[21045].entrance is beside 42185.target_position and
-    # 42186.event_npc_pos. Keep 42198's separate finish point intact.
-    if (row['no'] == 42185 and row.get('parallel_universes') == 21045
-            and row.get('fetch_space_position') == tw.get('tasks', 42181)['fetch_space_position']):
-        return story_engine.transfer_target(tw, {}, row['parallel_universes'])
-    return story_engine.transfer_target(tw, row)
+    from . import chapter_rules, story_engine
+    from .tables import position
+    target = story_engine.transfer_target(tw, row)
+    objective = row.get('target_position')
+    if (not target or not position(objective) or target[0] != row.get('target_space')
+            or target[1] != row.get('fetch_space_position') or not row.get('persona_id')
+            or math.dist(target[1], objective) <= chapter_rules.NPC_RADIUS):
+        return target
+    # Wave 9 P13577: a copied fetch point can belong to a different map.
+    # Require evidence for BOTH origins, not a distance-only teleport rule.
+    def origins():
+        result = {}
+        for other in tw.rows['tasks'].values():
+            point = other.get('fetch_space_position')
+            scene = other.get('fetch_space_no')
+            if (other.get('persona_id') and position(point) and position(other.get('target_position'))
+                    and scene == other.get('target_space') and scene in tw.rows['scene_info']
+                    and math.dist(point, other['target_position']) <= chapter_rules.NPC_RADIUS):
+                maps = result.setdefault((other['persona_id'], point), set())
+                maps.add(tw.get('scene_info', scene)['map_no'])
+        return result
+
+    info = tw.get('scene_info', target[0])
+    known = generation_index(tw, 'persona', 'fetch_origins', origins)
+    if (position(info.get('entrance')) and math.dist(info['entrance'], objective) <= chapter_rules.NPC_RADIUS
+            and known.get((row['persona_id'], target[1]), set()) - {info['map_no']}):
+        return story_engine.transfer_target(tw, {}, target[0])
+    return target
+
+
+# data/cutscene/scene42184 and scene42198 both contain BText followed
+# by End. BText.istart:22–33 uses .5 for out_time. ScreenEffectManager:
+# 149–167 resets motion blur with (0, 0, .5, .5) and filters over .1s.
+# SERVER_DRAFT_POLICY: allow a blend interval for rendering after exit, and
+# bound the wait for an optional exit notice to one such interval as well.
+_BLEND_SECONDS = .5
+
+
+@dataclass
+class _SceneChange:
+    epoch: int
+    movies: tuple
+    exited: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
+
+
+def movie_exit(session, data):
+    """A post-CUTSCENE_EXIT hint only. It can never create a trip or grant a task."""
+    player = getattr(session.app.world, 'players', {}).get(session.entity.guid)
+    if not player or player.session is not session or type(data) is not dict:
+        return
+    change = getattr(player.view, 'persona_change', None)
+    if (change and change.epoch == player.view.epoch and type(data.get('cg_id')) is int
+            and data['cg_id'] in change.movies):
+        change.exited.set()
+
+
+async def _after_movie(world, player, change, tid, number, dest):
+    from . import chapter, visits
+    view, session = player.view, player.session
+    try:
+        try:
+            async with asyncio.timeout(_BLEND_SECONDS):
+                await change.exited.wait()
+        except TimeoutError:
+            pass
+        await asyncio.sleep(_BLEND_SECONDS)
+        async with player.lock:
+            if (session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player
+                    or player.session is not session or player.view is not view or change.epoch != view.epoch
+                    or view.persona_change is not change or player.pending or player.combat.dead
+                    or player.air.active or visits.occupied(world, player)
+                    or not active_task(world.tw, player.actor, number)):
+                return
+            tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+            if tasks.get(tid, {}).get('No') != number or tasks[tid].get('state') != chapter.DOING:
+                return
+            session.log('protocol', event='persona_movie_transfer', dest=dest[0],
+                        epoch=view.epoch, exit_seen=change.exited.is_set())
+            await _enter(world, player, dest)
+    except (ConnectionError, TimeoutError):
+        await session.conn.close()
+    except Exception as exc:
+        world.app.gaps.error(exc, session)
+        await session.conn.close()
+    finally:
+        if view.persona_change is change:
+            view.persona_change = None
 
 
 async def enter_story(world, player, number):
+    waiting = getattr(player.view, 'persona_change', None)
+    if waiting and waiting.epoch == player.view.epoch:
+        return
     row = world.tw.get('tasks', number)
     current = player.actor.body.spaceno
     if current in world.tw.get('renwuzhi_consts', 1)['space_list']:
@@ -2191,7 +2280,15 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
                      next_row.get('parallel_universes', body.spaceno) != body.spaceno):
         dest = _entry_target(tw, next_row)
     if dest:
-        await _enter(world, player, dest)
+        movies = tuple(no for no, kind in zip(row.get('animation_no', ()), row.get('animation_type', ()))
+                       if kind == 1)
+        if movies and dest[0] != body.spaceno and item.get(rules.CUTSCENE):
+            # Run outside the player lock so the same TCP stream can deliver
+            # the end-of-movie marker. Always use the shared visit/AOI path.
+            change = player.view.persona_change = _SceneChange(player.view.epoch, movies)
+            change.task = asyncio.create_task(_after_movie(world, player, change, next_id, following, dest))
+        else:
+            await _enter(world, player, dest)
 
 
 async def travel(session, name, args):
