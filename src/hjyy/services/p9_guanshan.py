@@ -45,11 +45,11 @@ from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_guanshan import FINISHED, ROLLS, ROOT, restore
 from hjyy.sync.schema import View
 from . import (chapter, equip_gems, equip_rebuild, equip_refine, equip_upgrade,
-               equipment, growth, qinggong, skill_panel)
+               equipment, growth, qinggong, replace_effects, skill_panel)
 from .battle_math import attack_kind
 from .combat import Combat
 from .movement import movement_delivery
-from .outfits import OutfitError, Outfits
+from .outfits import OutfitError, Outfits, repair_unsafe_outfits
 from .tables import TableError, positive
 from .task_items import NORMAL_BAG
 from .zongmen_buildings import Refused
@@ -667,7 +667,9 @@ def _migrate_views(state, tw, previous, now):
     changed = {}
     for no in equip['has_views']:
         try:
-            catalog.eligible_items(base, no)
+            # equip_view_change_data is needed only for incompatible variants.
+            # Resource vetoes detach selections, never invalidate ownership.
+            catalog.owned_sources(base, no, equip['has_views'])
         except OutfitError:
             mapped = {row[after] for row in tw.rows['equip_view_change_data'].values()
                       if row.get(before) == no and positive(row.get(after))
@@ -679,6 +681,7 @@ def _migrate_views(state, tw, previous, now):
             updated = {changed.get(no, no): value for no, value in equip[field].items()}
             _require(len(updated) == len(equip[field]), WRONG_TYPE, 'view_collision')
             equip[field] = updated
+    repair_unsafe_outfits(state, tw)
     catalog.restore_live(state, now)
 
 
@@ -730,6 +733,8 @@ def switch_school(state, tw, target_school, now, *, body_type=None):
             _convert(key, item, target, state, tw)
         qinggong.initialize(state, tw, now)
         _migrate_views(state, tw, previous, now)
+        if replace_effects.ROOT in state:
+            replace_effects.initialize(state, tw, int(now))
     except (FieldError, TableError, OutfitError) as exc:
         raise Refused(SWAP_FAILED, 'incompatible_saved_state') from exc
 

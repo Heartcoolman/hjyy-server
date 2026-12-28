@@ -114,7 +114,7 @@ class Shops(unittest.TestCase):
         rows = [r for r in self.tw.rows['stuff_items'].values() if r.get('effect_change')]
         self.assertEqual(Counter(r['effect_time'] for r in rows), {0: 23, 72: 10, 720: 1})
         for item in rows:
-            no, school = item['effect_change'][0]
+            no, school = next((n, s) for n, s in item['effect_change'] if effects._slot(self.tw, s, n))
             state = self.fresh(school)
             self.items.grant(state, item['no'], 1)
             (key, _), = item_entries(state[NORMAL_BAG])

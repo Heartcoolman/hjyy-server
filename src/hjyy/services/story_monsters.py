@@ -1,4 +1,4 @@
-"""TW main-story special monsters. One private view per task instance."""
+"""TW 63.1.1.79 main-story special monsters. One private view per task. server-only draft."""
 from dataclasses import replace
 import math
 import time
@@ -11,7 +11,7 @@ from .battle_math import _MONSTER_ATTRS, monster_attrs
 from . import b3_collect_look, cycled_tasks, p8_renwuzhi, tasks as late
 from .formula import evaluate, graphs
 from .chapter import DOING, FINISHED, TASKS, instances
-from .monsters import MonsterPoint, Stationary, _attack
+from .monsters import MonsterPoint, Stationary, _attack, check_template
 from .tables import TableError, position, positive
 from .visibility import Actor
 
@@ -196,10 +196,7 @@ def story_monster_point(tw, actor, row, scene, no, xyz, yaw, duration, tid):
     level = int(level)
     if template.get('level') != level or row.get('task_type') == 2:
         template = dict(template, level=level)
-        display = tw.get('monsters_show', no)
-        if (template.get('No') != no or display.get('No') != no
-                or not positive(display.get('model_id'))):
-            raise TableError('monsters', no, reason='invalid_template')
+        check_template(tw, no, template)
         proto = tw.get('proto_monsters', template['prototype_id'])
         innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
         return MonsterPoint(
@@ -266,7 +263,12 @@ def reconcile(world, player, *, now=None):
         if key in current or key in view.expired_monsters:
             continue
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
-        point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
+        try:
+            point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
+        except TableError as exc:
+            if exc.reason != 'missing_model':
+                raise
+            continue  # Never publish a bad actor or grant its kill credit.
         ai = point.template.get('ai_SM')
         deck = (row['no'] in (15238, 15256, 15244)
                 and ai in ('haichuan_monster_melee_circle_fsm', 'xinhaichuan_elite_monster_fsm'))

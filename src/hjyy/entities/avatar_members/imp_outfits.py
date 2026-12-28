@@ -1,6 +1,6 @@
 """TW 63.1.1.79. Only catalog characters have the verified clothing inventory.
 
-Wave 6B effects, permanent mounts and room queries are server-only draft.
+Effects, permanent mounts, room queries and identity food are server-only draft.
 """
 import time
 from uuid import uuid4
@@ -10,7 +10,7 @@ from hjyy.services import replace_effects, title
 from hjyy.services.chapter import instance_key
 from hjyy.services.outfits import OutfitError, is_outfit_item, view_safe
 from hjyy.services.stacks import BAD_ID, BAD_ITEM, USE
-from hjyy.services.recovery import use_locked
+from hjyy.services.recovery import IDENTITY_BAG, use_locked
 from hjyy.services.task_items import BAG, NORMAL_BAG
 from hjyy.sync.schema import View
 from .imp_growth import use_ultimate_locked
@@ -115,6 +115,14 @@ async def apply_outfit(session, name, args):
         state = player.actor.properties.snapshot(View.OWNER)
         if name == 'rpc_use_stuff':
             key = instance_key(args[0])
+            # npcshop_items[135,198] grant 341026 to the identity tab.
+            # Resolve the exact instance before falling through to box retries.
+            if key in state.get(IDENTITY_BAG, {}):
+                if (key not in state[NORMAL_BAG] and key not in state[BAG]
+                        and await use_locked(world, player, key, 1)):
+                    return
+                await session.reply('rpc_stuff_operation_back', USE, BAD_ID, {})
+                return
             if (key not in state[NORMAL_BAG] and getattr(world, 'festivals', None)
                     and await world.festivals.retry_empty_box_locked(player, key, 1)):
                 return

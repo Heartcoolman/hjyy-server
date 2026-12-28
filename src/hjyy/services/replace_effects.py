@@ -23,13 +23,42 @@ from .task_items import NORMAL_BAG, item_entries
 NOT_UNLOCKED, PERMANENT, SCHOOL, LEVEL = 35001, 126015, 105079, 109053
 SLOTS = {3: 'equip_no', 12: 'fly_no', 11: 'effects'}
 
+# TW 63.1.1.79 only. client_in_audit joins replace_effects.name to
+# effects.effect_path and resource.repository (228 distinct absent paths).
+# This is a school × effect veto, not a ban on the underlying stuff_items.
+# In particular 10_1/4/7 lack GY/.../skill_d_02 for 1001013/1001014.
+MISSING_PATHS = {
+    1: {18, 20, 21, 23, 29},
+    2: {17, 18, 20, 21, 23, 29},
+    3: {16},
+    5: {17, 18, 20, 21, 23, 29},
+    6: {18, 20, 21, 23, 29},
+    7: {5, 6, 8, 9, 12, 15, 18, 20, 21, 23, 29},
+    8: {4, 9, 11, 12, 15, 16, 17, 23},
+    10: {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20, 21, 23, 29},
+}
+# replace_model_effects[7152_*,7153_*].change_model_id=6185 exists only
+# in magic_model, not model. Keep this independent of the particle paths.
+MISSING_MODELS = {10: {2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 16, 17, 18, 21, 29}}
 
-def _slot(tw, school, no):
+
+def _slot(tw, school, no, bag=()):
     if not positive(no) or school not in tw.rows['replace_effects_school_skill']:
         return None
     row = tw.rows['replace_effects'].get(f'{school}_{no}', {})
     if row.get('school') == school and row.get('id') == no and row.get('display'):
+        blocked = MISSING_PATHS.get(school, set()) | MISSING_MODELS.get(school, set())
+        # ReplaceEffectService:79–103,161–186 picks from available category 3
+        # entries in the owner's bag. The server cannot filter a client-side draw.
+        if no in blocked or row.get('random_effect_if') and not blocked.isdisjoint(bag):
+            return None
         return SLOTS.get(row.get('category_sub'))
+
+
+def _entitled(bag, no):
+    # avatar/replace_effect:16–29 defaults a missing expiry to 1, not 0
+    # (permanent). Preserve incomplete rows for recovery, never renew or wear.
+    return no in bag and bag[no].get('ID') == no and 'expire_ts' in bag[no]
 
 
 def initialize(data, tw, now):
@@ -43,13 +72,13 @@ def initialize(data, tw, now):
     school = data['base'].get('school')
     bag = root['bag']
     for no, item in tuple(bag.items()):
-        if 0 < item['expire_ts'] < now:
+        if 'expire_ts' in item and 0 < item['expire_ts'] < now:
             del bag[no]
             changed = True
 
     def valid(no, slot):
-        return (no in bag and bag[no]['ID'] == no and no not in root['freeze_bag']
-                and _slot(tw, school, no) == slot)
+        return (_entitled(bag, no) and no not in root['freeze_bag']
+                and _slot(tw, school, no, bag) == slot)
 
     for slot in ('equip_no', 'fly_no'):
         if root[slot] and not valid(root[slot], slot):
@@ -68,13 +97,14 @@ def check_item(data, tw, item, *, buying=False, count=1):
     if data['base'].get('level', 1) < item.get('level_require', 1):
         return LEVEL, None
     matches = [n for n, s in item['effect_change'] if s == school]
-    if len(matches) != 1 or not _slot(tw, school, matches[0]):
+    root = data.get(ROOT, {})
+    bag = root.get('bag', {})
+    if len(matches) != 1 or not _slot(tw, school, matches[0], bag):
         return SCHOOL, None
     no = matches[0]
-    root = data.get(ROOT, {})
-    if no in root.get('freeze_bag', {}):
+    if no in root.get('freeze_bag', {}) or no in bag and not _entitled(bag, no):
         return NOT_UNLOCKED, None
-    if root.get('bag', {}).get(no, {}).get('expire_ts', 1) <= 0:
+    if no in bag and bag[no]['expire_ts'] <= 0:
         return PERMANENT, None
     if buying:
         if count != 1 and not item['effect_time']:
@@ -110,8 +140,8 @@ def activate(data, tw, key, now):
 def equip(data, tw, no, remove, now):
     initialize(data, tw, now)
     root = data[ROOT]
-    slot = _slot(tw, data['base'].get('school'), no)
-    if not slot or no not in root['bag'] or no in root['freeze_bag']:
+    slot = _slot(tw, data['base'].get('school'), no, root['bag'])
+    if not slot or not _entitled(root['bag'], no) or no in root['freeze_bag']:
         return NOT_UNLOCKED
     if slot == 'effects':
         if remove:
@@ -157,7 +187,7 @@ async def use_item_locked(world, player, key):
 async def expire_locked(world, player, now):
     props = player.actor.properties
     if not props.has_root(ROOT) or not any(
-            0 < item['expire_ts'] < now for item in props.snapshot_root(ROOT, View.OWNER)['bag'].values()):
+            0 < item.get('expire_ts', 0) < now for item in props.snapshot_root(ROOT, View.OWNER)['bag'].values()):
         return
 
     def apply(state):
