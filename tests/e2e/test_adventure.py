@@ -11,6 +11,8 @@ from .world_case import WorldCase
 
 
 class Adventure(WorldCase):
+    client = WorldCase.client_with_residents
+
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True, auto_chapter=True)

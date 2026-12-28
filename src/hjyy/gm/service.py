@@ -354,7 +354,7 @@ class GmService:
             return scenes
         world = self.app.world
         home = int(world.scene['id'])
-        ids = [home] + sorted(int(k) for k in world.tables.rows.get('visits', {}))
+        ids = [home] + sorted(n for n in world.visits.destinations() if n != home)
         return [{
             'id': sid,
             'name': catalog.scene_name(sid) if catalog else None,
@@ -497,6 +497,7 @@ class GmService:
                 'yaw': round(float(actor.pose[3]), 4),
                 'speed': None if speed is None else round(float(speed), 3),
                 'pending': bool(player.pending),
+                'missing_maps': sorted(player.session.missing_maps),
                 'revision': actor.properties.revision,
                 'visible': sorted(player.view.members),
                 'riding': bool(data.get('mount', {}).get('is_riding')),

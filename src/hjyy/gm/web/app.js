@@ -1171,12 +1171,23 @@
 
   function renderPlayerTravelTab(p) {
     const markerInput = el('input', { type: 'text', value: 'home', placeholder: 'home 或标记点名', class: 'input grow' });
-    const mapSel = el('select', { class: 'select grow' },
-      el('option', { value: 'home', text: 'home（返回主场景）' }),
-      ...state.playerScenes.filter((s) => !s.is_home).map((s) =>
-        el('option', { value: String(s.id), text: `${s.id} · ${s.name || '未知场景'}` })
-      )
-    );
+    const maps = state.playerScenes.filter((s) => !(p.missing_maps || []).includes(s.id));
+    const mapSel = el('select', { class: 'select grow', 'aria-label': '传送目的地' });
+    const travel = el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景',
+      onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') });
+    const filterMaps = (query) => {
+      const current = mapSel.value;
+      const options = maps.map((s) => el('option', {
+        value: s.is_home ? 'home' : String(s.id),
+        text: (s.is_home ? 'home（返回主场景）' : '') + s.id + ' · ' + (s.name || '未知场景')
+      })).filter((option) => option.textContent.toLowerCase().includes(query.trim().toLowerCase()));
+      mapSel.replaceChildren(...options);
+      if (options.some((option) => option.value === current)) mapSel.value = current;
+      travel.disabled = !!p.pending || !options.length;
+    };
+    const search = el('input', { type: 'search', class: 'input grow', placeholder: '搜索场景名或编号',
+      oninput: (e) => filterMaps(e.target.value) });
+    filterMaps('');
     const btnSel = el('select', { class: 'select' },
       el('option', { value: 'dress', text: 'dress (外观入口 → 15229)' }),
       el('option', { value: 'bag', text: 'bag (背包入口 → 15229)' })
@@ -1200,9 +1211,8 @@
         ),
         el('div', { class: 'action-box' },
           el('h3', { text: '跨图传送 (@map)' }),
-          el('div', { class: 'form-row' }, mapSel,
-            el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景', onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') })
-          )
+          search,
+          el('div', { class: 'form-row' }, mapSel, travel)
         ),
         el('div', { class: 'action-box action-box-amber' },
           el('div', { class: 'row-between' },

@@ -873,7 +873,7 @@ class World:
         login_revision = player.actor.properties.revision
         player.task = asyncio.create_task(self._watch(player, login_revision), name=f'world-view-{key}')
 
-    def candidates(self, scene_id=None, *, simulator=None, viewer=None):
+    def candidates(self, scene_id=None, *, simulator=None, viewer=None, radius=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
         if self.app.config.catalog_items:
             if scene_id == self.tw.get('jieyu_data', 1)['scene']:
@@ -925,7 +925,6 @@ class World:
             result[self.adventure_npc.guid] = self.adventure_npc
         if scene_id == piaomiaolu_instance.ENTRANCE_SCENE and self.piaomiaolu_npc:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
-        result.update(self.entrance_npcs.get(scene_id, {}))
         if self.app.config.catalog_items and viewer is not None:
             result.update(self.festivals.candidates(scene_id))
             result.update(p10_scene.candidates(self, scene_id))
@@ -940,6 +939,12 @@ class World:
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
             if guide is not None:
                 result[guide.guid] = guide
+        if self.app.config.catalog_items:
+            residents = self.entrance_npcs.nearby(scene_id, viewer, radius)
+            if residents:
+                owned = {a.placement for a in result.values()
+                         if a.entity.kind in ('Npc', 'BattleNpc') and a.placement is not None}
+                result.update((g, a) for g, a in residents.items() if a.placement not in owned)
         if self.monsters:
             result.update(public_candidates(self.monsters, scene_id, viewer))
         if self.app.config.share_avatars:
@@ -957,7 +962,8 @@ class World:
             return
         number = player.actor.body.spaceno
         scene = self.visits.scene(number)
-        candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
+        candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player,
+                                     radius=scene['leave'])
         if self.app.config.catalog_items:
             candidates = candidates | self.p11_team.field_candidates(player)
         await player.view.flush(candidates, scene)

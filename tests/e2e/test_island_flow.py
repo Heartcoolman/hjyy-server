@@ -13,6 +13,8 @@ from .chapter_case import ChapterCase
 
 
 class IslandFlow(ChapterCase):
+    client = ChapterCase.client_with_residents
+
     async def land(self, c, *, new=False):
         self.assertEqual(await c.transferred(), 23)
         await c.send(c.movement(*c.xyz, yaw=c.yaw, speed=0))
