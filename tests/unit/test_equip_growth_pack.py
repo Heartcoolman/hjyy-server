@@ -976,7 +976,7 @@ class WireCallbacks(OfflineTest):
                 guid, lambda state: enhance.enhance(state, self.tw, k_src2.encode(), 302001, 1))
             inherit8 = 'b64inherit0008arg'
             replies8 = await self.roundtrip_rpc(c, 'rpc_inherit_equip', [
-                k_src2.encode(), k_dst.encode(), True, False, False, [], [], inherit8,
+                k_src2.encode(), k_src.encode(), True, False, False, [], [], inherit8,
             ])
             self.assertIn(('rpc_inherit_equip_back', [112026, 0, inherit8.encode()]), replies8)
             self.assertFalse(any(n == 'rpc_helper_from_server' for n, _ in replies8), replies8)

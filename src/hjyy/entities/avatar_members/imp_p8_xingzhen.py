@@ -41,10 +41,8 @@ import copy
 import random
 import secrets
 import time
-from hashlib import sha256
 from uuid import uuid4
 
-from hjyy.protocol.prop_codec import encode_args
 from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei, trade
 from hjyy.services.movement import movement_delivery
 from hjyy.services.item_routing import GRANT_BAGS
@@ -369,10 +367,34 @@ def _has_festival_coins(props):
     return 'festival_coins' in base.children
 
 
+async def _unseen_draw(player, name, fingerprint):
+    # PersonaDrawcardMain:2825 sends (pool_index, extra_param), no nonce.
+    # A login snapshot restores cards but cannot show a lost draw result.
+    # Replay only this owner's matching pending result from a previous
+    # connection. Keep its new frame associated until the next request.
+    session = player.session
+    frame = trade.wallet_frame(session)
+    owner = trade.owner_of(player)
+    last = getattr(session, '_draw_retry', None)
+    if last and last[:2] == (owner, frame):
+        return [last[2]], rw.ERR_OK, trade.wallet_result(last[2], name, [fingerprint])
+    for receipt in await session.app.db.pending(owner):
+        if (not receipt.operation.startswith('trade.')
+                or receipt.operation.startswith(f'trade.{session.session_id}.')
+                or receipt.revision > player.actor.properties.revision):
+            continue
+        try:
+            result = trade.wallet_result(receipt, name, [fingerprint])
+        except ValueError:
+            continue  # Different order or legacy non-JSON receipt.
+        session._draw_retry = (owner, frame, receipt)
+        return [receipt], rw.ERR_OK, result
+
+
 async def _settle_cards(player, spec, name, args, ctx, seed):
     """Return the original draw (including generated card IDs) on frame replay."""
     session = player.session
-    fingerprint = sha256(encode_args(args).SerializeToString()).hexdigest()
+    fingerprint = trade.fingerprint(args)
 
     def operate(state):
         payload, informs = spec.operation(args, state, ctx, random.Random(seed))
@@ -380,7 +402,9 @@ async def _settle_cards(player, spec, name, args, ctx, seed):
         return code, (payload, informs)
 
     try:
-        receipts, code, result = await trade.settle_wallet_locked(player, name, [fingerprint], operate)
+        retry = await _unseen_draw(player, name, fingerprint) if spec.operation is _draw_once else None
+        receipts, code, result = retry or await trade.settle_wallet_locked(
+            player, name, [fingerprint], operate)
     except ValueError:
         _gap(session.app.world, session, name, 'grant_failed')
         receipts, code = [], rw.ERR_UNKNOWN
@@ -451,7 +475,7 @@ async def request(session, name, args):
         # Use the bounded frame-receipt transaction for paid draws and
         # dismantling. A replay can arrive after the last ticket was spent.
         if (getattr(session, 'session_id', None) and getattr(session, 'frame_number', 0)
-                and spec.operation in (_draw_once, _draw_ten, _draw_100, _card_resolve)
+                and spec.operation in (_draw_once, _draw_ten, _draw_100, _draw_buy, _card_resolve)
                 and (spec.operation is not _card_resolve or args[0])):
             return await _settle_cards(player, spec, name, args, ctx, seed)
         try:

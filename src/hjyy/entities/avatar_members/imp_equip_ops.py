@@ -1,4 +1,4 @@
-"""Equipment repair and decompose routes.
+"""Equipment repair and decompose routes. server-only draft.
 
 C2S: EquipStudioService.repair:78 sends equip_repair(eid, repair_type, repair_all);
 StuffService sends rpc_decompose_stuff(ID, num, idx) and
@@ -95,6 +95,12 @@ async def decompose(session, name, args):
             if receipt is not None:
                 await world.flush_owner(player)
             await session.reply('rpc_stuff_operation_back', action, result.err, extra)
+            # imp_notice:15, text_msg[152216] takes one string. 105082
+            # alone only says that the equipment cannot be dismantled.
+            if result.gap == 'socketed_equipment':
+                await session.reply('rpc_notice_pop', 152216, ['請先取下裝備上的寶石或銘綴，再進行分解。'])
+            elif result.gap == 'equipment_refund_unverified':
+                await session.reply('rpc_notice_pop', 152216, ['此裝備的培養材料暫無法返還，已取消分解。'])
             if result.returned:
                 await session.reply('rpc_clear_equip_by_decompose_back',
                                     bag_decompose.OK, {'stuffs': result.returned})

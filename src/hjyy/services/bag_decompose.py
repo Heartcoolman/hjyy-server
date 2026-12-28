@@ -1,4 +1,4 @@
-"""TW 63.1.1.79 equipment and ordinary-stuff decompose.
+"""TW 63.1.1.79 equipment and ordinary-stuff decompose. server-only draft.
 
 Client evidence:
 - stuff_service.decompose_stuff(ID, num=1, idx=0) sends rpc_decompose_stuff;
@@ -49,6 +49,27 @@ class _Refused(Exception):
         self.result = Result(err, item_no, gap=gap)
 
 
+def _check_equipment(item):
+    # Equip:40, text_msg[112360]. The template's fixed decompose reward
+    # does not describe any instance refunds. Reject before rolling anything.
+    # A closed (-1) or opened but empty (0) jade socket holds no jade.
+    number = item['No']
+    if (item.get('diamond_info') or item.get('_diamond_bind')
+            or item.get('mingzhui_slot', -1) not in (-1, 0)):
+        raise _Refused(105082, number, 'socketed_equipment')  # 该装备无法分解
+    if item.get('power') or item.get('enhance_level'):
+        raise _Refused(112189, number)  # transfer enhancement first
+    if any(item.get(k) for k in ('refine_info', 'refine_info_new', 'refine_info_cand',
+                                  'refine_info_new_cand')):
+        raise _Refused(112190, number)
+    if item.get('passive_skill', -1) > 0 or item.get('own_skills') or item.get('add_skill'):
+        raise _Refused(112191, number)
+    if item.get('stage', 1) > 1 or any(item.get(k) for k in (
+            'purify_level', 'purify_enhance_level', 'refine_enhance_level',
+            'refine_enhance_failed_cnt', 'REBUILD_BASE_ATTR', 'kezi')):
+        raise _Refused(105082, number, 'equipment_refund_unverified')
+
+
 def _source(tw, state, raw_id, count):
     key = instance_key(raw_id)
     if key is None:
@@ -64,6 +85,8 @@ def _source(tw, state, raw_id, count):
     else:
         raise _Refused(BAD_ID)
     number = item['No']
+    if root == equipment.BAG:
+        _check_equipment(item)
     template = tw.rows[table].get(number)
     if template is None:
         raise _Refused(BAD_ITEM, number)

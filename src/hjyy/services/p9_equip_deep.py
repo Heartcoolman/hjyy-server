@@ -672,7 +672,7 @@ def inherit(state, tw, *args):
     if old is new:
         return growth.INHERIT_EMPTY
     if old_row['subtype'] != new_row['subtype']:
-        return INHERIT_SUBTYPE if purified else INVALID
+        return INHERIT_SUBTYPE if purified else growth.INHERIT_SLOT
     level = new_row.get('level_require', 1)
     price = next((row for row in tw.rows['inherit_cost'].values()
                   if row['level_min'] <= level <= row['level_max']), None)

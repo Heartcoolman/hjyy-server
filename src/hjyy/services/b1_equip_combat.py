@@ -251,7 +251,7 @@ def diamond_plan(state, tw, number, now, *, unlock):
     # SERVER_DRAFT_POLICY: first switch starts from the currently fitted gems.
     current.setdefault(number, deepcopy(current.get(current['current_fangan'], {})))
     wanted = current[number]
-    changes, need, freed = {}, Counter(), Counter()
+    changes, need, freed = {}, Counter(), {}
     for key, item in iter_items(state[WORN]):
         row = tw.get('equips', item['No'])
         if row['subtype'] not in wanted:
@@ -263,18 +263,38 @@ def diamond_plan(state, tw, number, now, *, unlock):
             no = ref['jewel_no']
             require(not gems._slot(tw, state, row, item, hole, no), gems.BAD_SLOT)
             desired[hole] = no
-        need.update(desired.values())
-        freed.update(item.get('diamond_info', {}).values())
-        changes[key] = desired
+        # Keep stationary stones where they are. Pool the actual bindings of
+        # displaced stones only. A saved plan contains no binding information.
+        previous = item.get('diamond_info', {})
+        bound = item.get('_diamond_bind', {})
+        retained = {}
+        for hole, no in previous.items():
+            if desired.get(hole) != no:
+                freed.setdefault(no, []).append(bound.get(hole, 0))
+            elif hole in bound:
+                retained[hole] = 1
+        need.update(no for hole, no in desired.items() if previous.get(hole) != no)
+        changes[key] = desired, retained
     if need or freed:
         bag = diamonds.DiamondItems.load(tw)
         trial = gems._trial(state)
-        code = gems._exchange(trial, bag, need - freed, None)
+        missing = need - Counter({no: len(flags) for no, flags in freed.items()})
+        code = gems._exchange(trial, bag, missing, None, taken=freed)
         require(not code, code)
-        for no, qty in (freed - need).items():
-            bag.grant(trial, no, qty)
+        for key, (slots, retained) in changes.items():
+            previous = state[WORN][key].get('diamond_info', {})
+            for hole, no in slots.items():
+                if previous.get(hole) != no and freed[no].pop():
+                    retained[hole] = 1
+        for no, flags in freed.items():
+            for bind, qty in Counter(flags).items():
+                bag.grant(trial, no, qty, bind=bind)
         state[diamonds.BAG] = trial[diamonds.BAG]
-        for key, slots in changes.items():
+        for key, (slots, retained) in changes.items():
+            if retained:
+                state[WORN][key]['_diamond_bind'] = retained
+            else:
+                state[WORN][key].pop('_diamond_bind', None)
             if slots:
                 state[WORN][key]['diamond_info'] = slots
             else:
@@ -383,8 +403,9 @@ def clear(state, tw, raw_id, *, stages_only):
         require(item.get('diamond_info') or item.get('stage', 1) > 1)
         result = Counter(_return_stages(state, tw, item, 1))
         bag = diamonds.DiamondItems.load(tw)
-        for no in item.pop('diamond_info', {}).values():
-            bag.grant(state, no, 1)
+        bound = item.pop('_diamond_bind', {})
+        for hole, no in item.pop('diamond_info', {}).items():
+            bag.grant(state, no, 1, bind=bound.get(hole, 0))
             result[no] += 1
     return {'stuffs': dict(result)}
 

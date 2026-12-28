@@ -14,6 +14,7 @@ has no corresponding client clear callback. Treat it as bulk discard with
 the same discard event. No evidence supports expiring temporary items.
 All mutation helpers below operate inside World.change_locked's draft.
 """
+from collections import Counter
 from copy import deepcopy
 from uuid import uuid4
 
@@ -239,23 +240,39 @@ def _selections(world, state, ids, counts):
     keys = [_key(value, stacks.BAD_ID) for value in ids]
     require(len(set(keys)) == len(keys), stacks.BAD_INPUT)
     selected, tw = [], world.tw
+    totals = Counter()
+    sweeps = state.get('saodang_fuben_stuffs_data', {})
+    if any(key in sweeps for key in keys):
+        # text_msg[235259], InstanceService._try_use_items:407–437.
+        require(all(key in sweeps for key in keys), 235259)
+        require(sum(counts) <= 5, stacks.BAD_COUNT)
+        for key, count in zip(keys, counts):
+            require(list(_owners(state, key)) == ['saodang_fuben_stuffs_data'], stacks.BAD_ID)
+            stack = sweeps[key]
+            require(count <= stack['wrap_count'], stacks.BAD_COUNT)
+            row = tw.get('stuff_items', stack['No'])
+            require(row.get('clear_instance_no') and destination(tw, stack['No'])
+                    == 'saodang_fuben_stuffs_data', stacks.BAD_TYPE)
+            code = consumables.sweep_error(tw, state, row)
+            if code != 6:
+                raise Refused(code, {'No': stack['No']})
+        raise Refused(6, {'No': sweeps[keys[0]]['No']})
     for key, count in zip(keys, counts):
-        # instance_service.py:402,407,439 uses the same wire call for
-        # 3118 tokens. They require an independent dungeon entitlement and
-        # a reward with reason=use_saodang_stuff_reward. Neither an ordinary
-        # box nor a first-clear award can settle them. Preserve the whole batch.
-        require(key not in state.get('saodang_fuben_stuffs_data', {}), stacks.BAD_TYPE)
         owners = list(_owners(state, key))
         require(len(owners) == 1 and owners[0] in consumables.BOX_BAGS, stacks.BAD_ID)
         stack = state[owners[0]][key]
         require(destination(tw, stack['No']) == owners[0], stacks.BAD_TYPE)
         row = tw.get('stuff_items', stack['No'])
         require(not row.get('clear_instance_no'), stacks.BAD_TYPE)
-        require(count <= stack['wrap_count'] and count <= row.get('maxopen_limit', count),
-                stacks.BAD_COUNT)
+        totals[stack['No']] += count
+        require(count <= stack['wrap_count']
+                and totals[stack['No']] <= row.get('maxopen_limit', 300), stacks.BAD_COUNT)
         require(consumables._level_ok(state, row), trade.ERR_LACK_LEVEL)
         require(consumables.is_box(row), stacks.BAD_ITEM)
         selected.append((key, row, count))
+    # stuff_items[508930]: after four openings the next is selectable.
+    # Without the guarantee ledger do not consume even a single box.
+    require(not any(row.get('zixuan_token_cond') for _, row, _ in selected), 6)
     return selected
 
 
@@ -298,24 +315,25 @@ async def festival_batch_locked(world, player, state, ids, counts):
     return True
 
 
-def use_multi(world, state, ids, counts, *, player=None, effects=None):
+def use_multi(world, state, ids, counts, *, player=None, effects=None, now=None):
     selected = _selections(world, state, ids, counts)
     require(not _festival(world, selected), stacks.BAD_ITEM)
     tw, base = world.tw, state['base']
+    now = trade.clock() if now is None else now
     try:
-        selected = consumables.limit_experience(world, state, selected)
+        trial = deepcopy(state)
+        selected = consumables.limit_experience(world, trial, selected, now)
         award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), base['level'],
                                             player, school=base.get('school'))
         if award.funds and effects is None:
             raise mail.MailError('guild commit required')
         # Include all touched bags and ledgers in the isolated draft, even
         # for service callers that are outside World.change_locked.
-        trial = deepcopy(state)
         for key, row, count in selected:
             root = destination(tw, row['no'])
             consumables._deduct(trial, key, row['no'], count, root=root)
         informs = []
-        award.apply(world, trial, informs=informs)
+        award.apply(world, trial, informs=informs, now=now)
         if effects is not None:
             effects.update(award=award, informs=informs)
         state.update(trial)
