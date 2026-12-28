@@ -6,6 +6,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from . import actions, mounts
 from .airborne import FLIGHT_TIMEOUT
+from .movement import Motion
 from .tw_contracts import sync_event
 
 WATER = 'rpc_jump_chg_water'
@@ -121,12 +122,18 @@ def _reject(player, name, reason):
 
 
 async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
-                   after_commit=None):
+                   after_commit=None, dismount=False):
+    replies = []
+
     def save(state):
+        if dismount:
+            replies[:] = mounts.apply_dismount(world.tw, state)
         state['jump'] = jump
         return b'jump'
 
     receipt = await world.change_locked(player, uuid4().hex, save)
+    if dismount:
+        mounts.publish_event(world, player, ('RideDown', {}))
     if after_commit is not None:
         after_commit()
     if event is not None:
@@ -137,6 +144,8 @@ async def _publish(world, player, jump, *, event=None, force_fall=False, refresh
         if team is not None:
             team.jump(player, number, {'jump_state': code})
     await world.flush_owner(player)
+    for reply in replies:
+        await player.session.reply(*reply)
     if refresh:
         await player.session.reply('rpc_client_jump_on_syn_info')
     if force_fall:
@@ -171,9 +180,14 @@ async def _change(world, player, code, *, force_fall=False):
     relaunch = bool(not old and code & START and air.can_relaunch(player, tick))
     if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):
         return _reject(player, actions.JUMP, 'unsettled_landing')
-    if not end and (mounts.blocked(player)
-                    or player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
-        return _reject(player, actions.JUMP, 'state_forbidden')
+    dismount = False
+    if not end:
+        mount = player.actor.properties.snapshot_root('mount', View.OWNER)
+        # StateJump._report_state:265 can precede MountService.down:110.
+        # A duplicate down following the combined commit is a no-op.
+        dismount = bool(not old and code & START and code & STAGE == 1 and mounts.solo_rider(mount))
+        if mounts.blocked(player) or mount['is_riding'] and not dismount:
+            return _reject(player, actions.JUMP, 'state_forbidden')
     school, attrs, jump, battle = _context(player)
     now = time.time()
     jump['JP'] = current_jp(jump, attrs['QINGGONG_VALUE'], now)
@@ -218,7 +232,7 @@ async def _change(world, player, code, *, force_fall=False):
             air.deadline = max(tick, air.glide_until) + FLIGHT_TIMEOUT
 
     await _publish(world, player, jump, event=(action, code), force_fall=force_fall,
-                   after_commit=advance)
+                   after_commit=advance, dismount=dismount)
 
 
 def _movement_rate(tw, player, school, attrs, battle, jump, *, reset_water=False):
@@ -253,6 +267,11 @@ async def _water(world, player, code, scene):
 
 
 async def handle_locked(world, player, name, args):
+    mode = player.air.mode(player, time.monotonic())
+    if mode is Motion.CUTSCENE:
+        return
+    if mode is Motion.NAVIGATION and name in (actions.JUMP, actions.ROLL_COST):
+        return _reject(player, name, 'state_forbidden')
     if name == actions.GROUND:
         if args[0] not in (0, 1):
             return _reject(player, name, 'invalid_ground_state')
