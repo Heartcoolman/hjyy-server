@@ -1,8 +1,10 @@
 """TW BattleNpcService:25–35. Never trust a client-supplied number by itself."""
 import math
+import time
 
 from hjyy.protocol.entity_id import validate_client_id
 from hjyy.services import adventure, chapter, chapter_rules, coach, island_story as island, p9_jianghu_adventure
+from hjyy.services import p9_jianghu_world as events
 from hjyy.services.chapter_rules import NPC_RADIUS
 from hjyy.services.tables import positive
 from hjyy.sync.schema import View
@@ -70,11 +72,14 @@ async def dialog(session, name, args):
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:
             return
         row, = args
+        view = player.view
+        if name == 'chat_with_npc_begin':
+            view.closed_button_dialog = None
         if (type(row) is not dict or set(row) != {'npc_id', 'npc_no'}
                 or type(row['npc_id']) is not bytes or not row['npc_id'] or not positive(row['npc_no'])):
             session.app.gaps.record('npc_dialog', name, 'invalid_shape', session=session)
             return
-        view, body = player.view, player.actor.body
+        body = player.actor.body
         current = world.candidates(body.spaceno, simulator=session.is_simulator, viewer=player)
         actor = next((member.actor for member in view.members.values()
                       if member.actor.entity.kind in ('Npc', 'BattleNpc')
@@ -98,8 +103,16 @@ async def dialog(session, name, args):
             if player.combat.dead or player.air.active or view.dialog_npc is actor:
                 return
             view.dialog_npc = actor
+            view.button_used = False
         elif view.dialog_npc is actor:
             view.dialog_npc = None
+            # Phone P22291–22298 closes the chat before sending the choice.
+            # Keep one reference for at most the table's button cooldown.
+            if (not getattr(view, 'button_used', False) and not player.combat.dead
+                    and not player.air.active and world.tw.rows.get(events.BASIC)
+                    and events.dialog_buttons(world.tw, actor.template)):
+                ttl = world.tw.get(events.BASIC, 1)['button_cd']
+                view.closed_button_dialog = (actor, view.epoch, time.monotonic() + ttl)
             if actor is world.adventure_npc:
                 await adventure.chat_ended_locked(world, player)
             else:

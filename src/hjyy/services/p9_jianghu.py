@@ -135,6 +135,16 @@ def _context(world, player, name, args):
         if action and time.monotonic() < action[2] and p10_scene_actions._allowed(world, player, action[0]):
             expression = action[0]
     actors, dialog = {}, None
+    speaker = getattr(player.view, 'dialog_npc', None)
+    if name == 'rpc_bigjianghu_button_click':
+        view = player.view
+        closed = getattr(view, 'closed_button_dialog', None)
+        view.closed_button_dialog = None
+        if speaker is not None and getattr(view, 'button_used', False):
+            speaker = None
+        elif speaker is None and closed and closed[1] == view.epoch and time.monotonic() < closed[2]:
+            speaker = closed[0]
+        view.button_used = True
     if name in GIFTS or name in (PREFERENCE, 'rpc_npc_collect', 'rpc_bigjianghu_enter_range',
                                  'rpc_bigjianghu_chat_with_npc', 'rpc_bigjianghu_enter_region_in_space',
                                  'rpc_bigjianghu_leave_region_in_space', 'rpc_bigjianghu_enter_space',
@@ -147,7 +157,7 @@ def _context(world, player, name, args):
                 continue
             wire = actor.entity.wire_id
             actors[wire] = actor.template, actor.body.position
-            if actor is player.view.dialog_npc:
+            if actor is speaker:
                 dialog = wire
         if name == 'rpc_bigjianghu_enter_range':
             from .p9_jianghu_world import local_range
@@ -216,6 +226,14 @@ async def request_locked(world, player, name, args):
         overflow = Overflow(world, seen.character, operation, seen.now)
 
     def save(state):
+        if name == 'rpc_bigjianghu_button_click':
+            # Only the confirmed token_deduct delta belongs to this draft.
+            # Do not overwrite a live wallet with a snapshot of base.
+            cost = data['base'].get('gold', 0) - plan.data['base'].get('gold', 0)
+            if cost:
+                if cost < 0 or state['base'].get('gold', 0) < cost:
+                    raise Rejected('world_button_gold')
+                state['base']['gold'] -= cost
         state.update(changes)
         if overflow:
             overflow.apply(state, {'stuffs': plan.drops})
@@ -266,6 +284,22 @@ async def failure(session, name, exc):
     if isinstance(exc, TableError):
         reason = f'{exc.table}_{reason}'
     session.app.gaps.record('jianghu', name, reason, session=session)
+    if name == 'rpc_bigjianghu_button_click':
+        if reason == 'world_button_gold':
+            text = '銅錢不足，未扣款。'
+        elif reason == 'hidden_world_button':
+            text = '此選項已使用。'
+        elif getattr(exc, 'outcome', None) == TriggerFailure.RANGE:
+            text = '請靠近對方再交談。'
+        elif getattr(exc, 'outcome', None) == TriggerFailure.CONDITION:
+            text = '尚未滿足條件或選項冷卻中。'
+        elif getattr(exc, 'outcome', None) == TriggerFailure.EXPIRED:
+            text = '此活動已結束。'
+        elif getattr(exc, 'outcome', None) or isinstance(exc, (TableError, FieldError)):
+            text = '本機尚未支援此選項的效果，未扣款。'
+        else:
+            text = '此選項不可用，請重新與附近的人物對話。'
+        await session.reply('rpc_notice_pop', 152216, [text])
     if name in GIFTS:
         await session.reply(name, getattr(exc, 'code', INVALID), {})
     if name in ('rpc_add_npc_favor_mail', 'rpc_del_npc_favor_mail'):

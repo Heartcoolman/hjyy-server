@@ -77,7 +77,7 @@ ROOTS = {
         'scene': Rule(int, _HIDDEN),
         'regions': _map(flags=_HIDDEN),
         'local_npcs': Rule(dict, _HIDDEN, keys=(int,), item=Rule(dict, _HIDDEN, children={
-            k: Rule(int, _HIDDEN) for k in ('scene', 'function', 'expires')
+            k: Rule(int, _HIDDEN) for k in ('scene', 'function', 'expires', 'button_effect')
         })),
     }),
 }
