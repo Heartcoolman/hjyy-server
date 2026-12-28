@@ -10,6 +10,7 @@ _ARITIES = {
     'battle_team_get_all': (1,),
     'battle_watching_enter': (8,),
     'battle_watching_leave': (0,),
+    'chaqi_invite': (4,),
     'chat_del_history': (1,),
     'chat_del_lastest_chat_person': (1,),
     'chat_forbid_bail': (0,),

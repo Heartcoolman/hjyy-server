@@ -21,7 +21,7 @@ class OfflineReads(unittest.TestCase):
         helper = ModuleType('hexm.client.util.uwsgi_http_helper')
         helper.UwsgiHttpHelper = Helper
         [item] = entries(SimpleNamespace(catalog_items=True))
-        self.assertEqual(item['version'], 3)
+        self.assertEqual(item['version'], 4)
         handle = Helper()
         callback = Mock(side_effect=AssertionError('no synthetic callback'))
         with patch.dict(sys.modules, {'config': config, helper.__name__: helper}):

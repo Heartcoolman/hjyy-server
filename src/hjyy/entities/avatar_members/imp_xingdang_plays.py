@@ -481,6 +481,9 @@ async def rpc_elite_chef_shop_buy(session, name, args):
     if session.state != 'IN_GAME' or session.entity is None:
         return
     code, payload = await specials.shop_purchase(session, *values)
+    if code == specials.ERR_NOT_ITEM:
+        # delivery_shop_page:905–913 removes this stale quote by its sid.
+        payload = {'sid': values[1]}
     async with movement_delivery(session):
         await session.reply('rpc_elite_chef_shop_do_event',
                             {'event': specials.E_SHOP_BUY, 'e_c': code, 'data': payload})

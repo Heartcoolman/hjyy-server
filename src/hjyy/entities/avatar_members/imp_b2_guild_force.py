@@ -10,6 +10,7 @@ _SIGNATURES = {
     'forces_get_forces_all_score': (1, ()),
     'get_all_cur_event': (0, ()),
     'get_force_member_info': (1, ()),
+    'get_forces_event_diff_end': (0, ()),
     'get_shilizhan_panacea_task_info': (0, ()),
     'guild_send_email': (2, ()),
     'navigate_guild_force_battle_to_pos': (0, ()),
