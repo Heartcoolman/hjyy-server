@@ -167,10 +167,14 @@ def _formula_costs(recipe):
 
 
 def _formula_materials(state, tw, recipe):
+    return _materials(state, tw, _formula_costs(recipe))
+
+
+def _materials(state, tw, costs):
     # A 341xxx number is not proof of the bag: 341146 maps to -1
     # (homeworld), while 341018 maps to 341 (identity).
     materials = []
-    for no, count in _formula_costs(recipe).items():
+    for no, count in costs.items():
         root = item_routing.destination(tw, no)
         require(root in item_routing.GRANT_BAGS, shop.FORBIDDEN)
         available = sum(item['wrap_count'] for _, item in item_entries(state.get(root, {}))
@@ -267,14 +271,37 @@ def one_key(state, tw, raw_id, now):
     recipe = _known_formula(state, tw, number)
     require(state[LOCAL].get('last_compose', 0) <= now, gifts.COOLDOWN)
     _formula_materials(state, tw, recipe)
-    return dict(formula_id=number)
+    # interact_compose_manager:274–282 requires a truthy interact_id.
+    # Use the same local, unborrowed station sentinel as _platform.
+    return dict(formula_id=number, interact_id='-1')
+
+
+# stuff_service.can_compound:1316–1327 sends the OUTPUT number. The five
+# reviewed synthesis vectors consume six distinct fragment types. Avoid
+# reversible costumes and unrelated crafting systems.
+_FRAGMENT_OUTPUTS = frozenset((301711, 356008, 367051, 367055, 367057))
 
 
 def compound(state, tw, number, count, now):
     # stuff_service:1306 sends item number/count. Refuse to treat a mere
     # stuff_items.compose pointer (often a reversible costume pair) as a price.
-    require(positive(count) and count == 1, shop.BAD_COUNT)
-    _row(tw, 'stuff_items', number)
+    require(positive(count), shop.BAD_COUNT)
+    row = _row(tw, 'stuff_items', number)
+    if number in _FRAGMENT_OUTPUTS:
+        costs = Counter()
+        for piece, units in row['synthesis']:
+            require(positive(units) and _row(tw, 'stuff_items', piece).get('compose') == number,
+                    life_skills.CANNOT_FIND_SYNTHETIC)
+            costs[piece] += units * count
+        require(costs, life_skills.CANNOT_FIND_SYNTHETIC)
+        # Verify both halves of 太渊心印 in the jingmai tab before debit.
+        materials = _materials(state, tw, costs)
+        bound = False
+        for root, piece, amount in materials:
+            bound |= _take(state, piece, amount, bag=root)
+        item_routing.grant_stacks(state, tw, [(number, count)], bind=int(bound), recycle=True)
+        return dict(No=number)
+    require(count == 1, shop.BAD_COUNT)
     recipes = [(k, r) for k, r in tw.rows['com_formula'].items() if r.get('stuff_no') == number]
     require(len(recipes) == 1, life_skills.CANNOT_FIND_SYNTHETIC)
     key, recipe = recipes[0]
@@ -356,7 +383,7 @@ def change_body(state, tw, args):
     return preview
 
 
-def item_change(state, tw, name, args):
+def item_change(state, tw, name, args, *, now=None):
     if name == 'rpc_gadget_trans_from_stuff':
         # stuff_func:2253, imp_homeworld_gadget:19–25. An invalid source
         # uses errcode.ERR_GADGET_CANNOT_FROM_STUFF (= ERR_INVALID_PARA).
@@ -387,6 +414,19 @@ def item_change(state, tw, name, args):
         target = row.get('upgraded_stuff_no')
         require(target in tw.rows['stuff_items'] and len(row.get('catalyst_no', ())) == 1, shop.FORBIDDEN)
         consume, count = row['catalyst_no'][0]
+        from . import outfits
+        if outfits.is_outfit_item(tw.get('stuff_items', target)):
+            # 201213/202213 and their permanent upgrades share a view.
+            # Remove only the exchanged unit in the quote so other stacks
+            # and existing rights still participate in duplicate checks.
+            trial = state.copy()
+            trial[NORMAL_BAG] = state[NORMAL_BAG].copy()
+            trial[NORMAL_BAG][key] = stack.copy()
+            _take(trial, no, 1, key=key)
+            try:
+                outfits.Outfits(tw).check_purchase(trial, target, 1, trade.clock() if now is None else now)
+            except outfits.OutfitError:
+                raise Refused(shop.FORBIDDEN) from None
         bound = _take(state, no, 1, key=key)
         bound |= _take(state, consume, count)
         item_routing.grant_stacks(state, tw, [(target, 1)], bind=int(bound), recycle=True)
@@ -1189,10 +1229,30 @@ def wanfa(world, player, mid, event, payload):
     """
     from .p12_combat_dungeon_gaps import _instance
     event = _text(event, limit=32)
-    require(type(mid) in (bytes, str) and mid and type(payload) is dict and not payload
-            and event in ('hp_cd', 'mf_bb_num'), shop.INVALID)
+    require(type(mid) in (bytes, str) and mid and type(payload) is dict, shop.INVALID)
     require(getattr(world, 'dungeons', None) and getattr(world, 'teams', None), shop.FORBIDDEN)
     inst = _instance(world, player)
+    require(inst is not None, shop.FORBIDDEN)
+    if event == 'reset_player_pos':
+        # imp_moving_airwall:43,141–151,178–179 sends the owner id and
+        # this avatar's id. wanfa_tieguchen_boss_qiangzhen[56010] belongs
+        # to 铁孤城. Never use a public spawn or a client-supplied point.
+        pid = player.actor.entity.wire_id
+        require(payload == {'target_id': pid}, shop.INVALID)
+        require(inst.spaceno == player.actor.body.spaceno == 2104 and not inst.destroyed
+                and pid in inst.members_in_space and not inst.wipe_in_progress
+                and not player.combat.dead and not player.pending, shop.FORBIDDEN)
+        no = world.tw.get('instance_guide', inst.spaceno)['kill_boss_id']
+        boss = inst.boss_actors.get(no)
+        require(no == 56010 and boss and boss.template == no and boss.entity.wire_id == mid
+                and inst.monsters.get(boss.guid) is boss and not boss.body.retired
+                and boss.body.died is None and boss.body.hate and inst.boss_in_combat,
+                shop.FORBIDDEN)
+        # SERVER_DRAFT_POLICY: reuse the third encounter's authored
+        # teleport (event 48), without respawning, advancing or rewarding.
+        point = world.tw.get('spaces.s2104.event', 48)
+        return dict(reset=(point['tele_des'], point['tele_face']))
+    require(not payload and event in ('hp_cd', 'mf_bb_num'), shop.INVALID)
     if event == 'hp_cd':
         row = world.tw.get('wanfa_jqg_funv', 2806001)
         no, source, target = row['boss1_no'], 'cd', 'cd'

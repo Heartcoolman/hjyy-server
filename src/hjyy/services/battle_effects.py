@@ -24,6 +24,7 @@ class Effect(NamedTuple):
     duration: float
     stacks: int
     source_guid: int | None = None
+    suit_until: float = 0  # stage alongside the effect, survive its removal in Combat
 
 
 def transferable(row):
@@ -247,6 +248,18 @@ def adjust(attrs, effects, *, player_tw=None):
         result[key] = result.get(key, 0) * max(0.0, 1 + rate)
     for key in _RATE_KEYS:
         result[key] = attrs.get(key, 0) + modifier(effects, key)
+    if 16783 in effects:
+        # The elemental component reads AA.PRO_ATK_{A..E}_DMG_UP.
+        for letter in 'ABCDE':
+            key = f'PRO_ATK_{letter}_DMG_UP'
+            result[key] = attrs.get(key, 0) + effects[16783].row.get(key, 0)
+    if 16689 in effects:
+        result['CRI_RATE_UP'] = attrs.get('CRI_RATE_UP', 0) + effects[16689].row['CRI_RATE']
+    elif 16688 in effects and player_tw is not None:
+        row = effects[16688].row
+        number = row['next_atk_stun_para'][0]
+        bonus = player_tw.get('buffs', f"{number}_{row['level']}")['CRI_RATE']
+        result['CRI_RATE_UP'] = attrs.get('CRI_RATE_UP', 0) + bonus
     # Timed equipment passives from passive_skills condition 78.
     for no in (520129, 520133, 520137):
         if no in effects:
@@ -271,13 +284,19 @@ def adjust(attrs, effects, *, player_tw=None):
     return result
 
 
+def is_boss(template):
+    # monsters[81052,81091] use lowercase. 18012 (boss召唤物) is a summon.
+    return template.get('base_type') in ('BOSS', 'boss')
+
+
 def against(tw, attrs, effects, template):
     result = adjust(attrs, effects, player_tw=tw)
-    if template.get('base_type') != 'BOSS':
+    if not is_boss(template):
         return result
     # skill[324_1].des_show: each 破敌 layer adds the greater of 8% water
     # attack and 10% healing to magic attack against bosses only.
     power = max(attrs.get('PRO_ATK_E', 0) * .08, attrs.get('PRO_ATK_F', 0) * .10)
     bonus = power * modifier(effects, 'YM_MATK')
-    return dict(result, RATE_UP_CRI=result['RATE_UP_CRI'] + modifier(effects, 'BOSS_RATE_UP_CRI'),
+    critical = result['RATE_UP_CRI'] + result.get('BOSS_RATE_UP_CRI', 0) + modifier(effects, 'BOSS_RATE_UP_CRI')
+    return dict(result, RATE_UP_CRI=critical,
                 M_ATK_MIN=result['M_ATK_MIN'] + bonus, M_ATK_MAX=result['M_ATK_MAX'] + bonus)

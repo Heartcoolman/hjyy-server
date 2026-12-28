@@ -77,6 +77,16 @@ class Battle:
     def other(self, guid):
         return next(side for key, side in self.sides.items() if key != guid)
 
+    def vitals(self, player):
+        side = self.sides[player.actor.guid]
+        return side.hp, side.hp_max
+
+    def heal(self, world, player, amount):
+        if (amount > 0 and battle_for(world, player) is self
+                and can_damage(world, player, self.other(player.actor.guid).player)):
+            side = self.sides[player.actor.guid]
+            side.hp = min(side.hp_max, side.hp + amount)
+
 
 @dataclass(eq=False)
 class State:
@@ -210,6 +220,12 @@ def battle_for(world, player):
     if battle is None or battle.sides[player.actor.guid].player is not player:
         return None
     return battle
+
+
+def duel_for(world, player):
+    """Both 1v1 modes own HP separately until their overlay is removed."""
+    from . import p11_spar
+    return battle_for(world, player) or p11_spar.battle_for(world, player)
 
 
 def candidates_for(world, viewer):

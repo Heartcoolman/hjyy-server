@@ -590,7 +590,7 @@ def _reduce_cooldown(player, field, targets):
         return
     reduction = times[index]
     if not _positive_number(reduction) or not any(
-            m.body.point.template.get('base_type') == 'BOSS' for m in targets):
+            battle_effects.is_boss(m.body.point.template) for m in targets):
         return
     field.reduced = True
     reduction = float(reduction)

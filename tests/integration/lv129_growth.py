@@ -395,7 +395,11 @@ class Growth(Loopback):
         unknown = self.server.counters['unknown_rpc']
         revision = role.actor.properties.revision
         for name, args in capped:
-            self.assertEqual(await self.rpc(peer, name, *args, back='rpc_notice_pop'), [112006, []])
+            if name == 'rpc_formation_activate':
+                self.assertEqual(await self.rpc(peer, name, *args, back='rpc_formation_operation_back'),
+                                 [5, 121706, {}])
+            else:
+                self.assertEqual(await self.rpc(peer, name, *args, back='rpc_notice_pop'), [112006, []])
             self.assertEqual(self.snapshot(role), before)
             self.assertEqual(role.actor.properties.revision, revision)
         self.assertEqual(self.server.counters['unknown_rpc'], unknown)

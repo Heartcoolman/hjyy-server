@@ -91,7 +91,7 @@ class Contract(unittest.TestCase):
             self.assertNotIn(name, snapshot.modules['imp_mall'])
         for name in ('mall_buy', 'rpc_shop_buy'):
             method = snapshot.by_name[name]
-            self.assertEqual((method.arity, method.requires), ((3,), 'catalog'))
+            self.assertEqual((method.arity, method.requires), ((2, 3) if name == 'rpc_shop_buy' else (3,), 'catalog'))
             evidence = RPCS.get(calculate_rpc_index(name))
             self.assertIn('C2S', evidence.directions)
             self.assertTrue(method.signatures <= set(evidence.sampled_arities))

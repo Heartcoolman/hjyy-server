@@ -330,6 +330,10 @@ async def handle(session, name, args):
                 # before the ordinary two-argument check or invitation.
                 if name == 'team_invite' and len(args) == 3:
                     raise Denied(tc.FORBIDDEN)
+                # imp_gm.gm_to_all_client:424 sends $to_team(tid, '0')
+                # without TeamHandler.apply's cross-server context.
+                if name == 'team_apply' and len(args) == 2:
+                    raise Denied(tc.FORBIDDEN)
                 if name in ('team_invite', 'team_deal_invite'):
                     from .p12_combat_dungeon_gaps import check_invite
                     await check_invite(world, player, name, args)

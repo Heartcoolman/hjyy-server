@@ -471,12 +471,12 @@ class Navigate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.registry.modules['imp_fenxi']),
                          {NAVIGATE, 'rpc_fenxi_unlock_story_line',
                           'rpc_fenxi_change_story_line'})
-        self.assertEqual((self.route.arity, self.route.requires), ((1,), 'catalog'))
-        self.assertEqual(self.route.wire_signatures, ((1, ()), (0, ('pos',))))
+        self.assertEqual((self.route.arity, self.route.requires), ((0, 1), 'catalog'))
+        self.assertEqual(self.route.wire_signatures, ((0, ()), (1, ()), (0, ('pos',))))
         self.assertEqual(self.route.match_keywords(0, {'pos': [1, 2, 3]}), ('pos',))
         evidence = RpcCatalog.load(EXPORT).by_name[NAVIGATE]
         self.assertTrue(self.route.signatures.issubset(set(evidence.sampled_arities)))
-        self.assertEqual(evidence.sampled_arities, ((0, 1), (1, 0)))
+        self.assertEqual(evidence.sampled_arities, ((0, 0), (0, 1), (1, 0)))
 
     async def test_valid_same_map_coach_points_teleport_without_reply(self):
         world, session, player = self.make()

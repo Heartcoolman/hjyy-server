@@ -1,4 +1,6 @@
 """TW 63.1.1.79 owner-only panel reads and terminal errors. server-only draft."""
+import time
+
 from hjyy.sync.equipment import BAG, WORN
 from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.schema import View
@@ -68,6 +70,14 @@ def arena_result(world, player):
 
 
 def response(world, player, name, args):
+    if name == 'client_get_server_time_for_activity':
+        # imp_growup_activity:9 dispatches (Str, Dict) to G.gui_dispatcher.
+        # function_unlock_service:758–785 waits for festival_consts'
+        # E_CLIENT_SYNC_SERVER_TIME with a nonzero Unix time in seconds.
+        return 'do_green_hand_event', 'e_client_sync_server_time', dict(server_time=int(time.time()))
+    if name == 'rpc_fetch_received_deal_info':
+        from .p13_frozen_fallback import received_deal_failure
+        return received_deal_failure()
     if name == 'get_tianji_equips':
         return 'rpc_get_tianji_equips_back', tianji_equips(world.tw, player)
     if name == 'arena_get_result':

@@ -381,6 +381,15 @@ _PARTY = {
 # face_deal_consts:9–12, imp_face_deal:10, face_to_face_deal:269–277,291–299.
 _FACE = {f'rpc_{verb}_face_deal': f'e_rpc_try_{verb}_a_face_deal'
          for verb in ('launch', 'cancel', 'receive', 'reject')}
+
+
+def received_deal_failure():
+    # face_deal_confirm_page:214 and face_deal_consts:13. The buyer
+    # listens for the query result separately from the receive operation.
+    return 'rpc_face_deal_back', dict(event='e_rpc_try_fetch_received_face_deal',
+                                      errcode=CLOSED, is_other=False)
+
+
 # imp_homeworld_bank:13–72 and imp_interactcom_farm:59–71. Error events carry
 # no successful inventory, prices, tokens, house instances or transaction ids.
 _REFRESH = frozenset("""
@@ -410,7 +419,7 @@ async def reject(session, name, args):
         # zhenfa_data_handle:937 sends the integer formation number.
         # imp_formation:34–50 uses E_OP_ACTIVATE for the terminal error.
         if name == 'rpc_formation_activate' and type(args[0]) is int:
-            await session.reply('rpc_formation_operation_back', 5, 121706, {})
+            return await session.reply('rpc_formation_operation_back', 5, 121706, {})
         return await session.reply('rpc_notice_pop', LEVEL, [])
     if name in _PARTY:
         return await session.reply('rpc_xy_party_operation_callback', _PARTY[name], CLOSED, {})

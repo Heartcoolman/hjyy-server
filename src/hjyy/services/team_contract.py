@@ -57,7 +57,7 @@ CALLS = {
     'team_find_recommend_players': (3, Event.RECOMMEND),
     'team_invite': ((2, 3), Event.INVITE),
     'team_deal_invite': (3, Event.DEAL_INVITE),
-    'team_apply': (3, Event.APPLY),
+    'team_apply': ((2, 3), Event.APPLY),
     'team_apply_teams': (3, Event.APPLY),
     'team_deal_apply': (2, Event.DEAL_APPLY),
     'team_clear_applys': (0, Event.CLEAR),

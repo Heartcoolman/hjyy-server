@@ -98,6 +98,18 @@ class Battle:
     profiles: dict
     ring: bool
 
+    def vitals(self, player):
+        pid = _pid(player)
+        return self.hp[pid], self.maximum[pid]
+
+    def heal(self, world, player, amount):
+        # The caller may have awaited an effect commit. Do not apply a
+        # late heal to a new match, a departed player or a defeated side.
+        if battle_for(world, player) is self and world.p11_team.spar.valid(self):
+            hp, maximum = self.vitals(player)
+            if hp > 0 and amount > 0:
+                self.hp[_pid(player)] = min(maximum, hp + amount)
+
 
 def battle_for(world, player):
     manager = getattr(world, 'p11_team', None)

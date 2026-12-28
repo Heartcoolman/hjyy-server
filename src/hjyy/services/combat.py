@@ -30,6 +30,22 @@ def _put_timers(base, encoded):
         base.pop(TIMERS, None)
 
 
+def _timer_number(value):
+    # Absolute times and pools must also be representable when projected
+    # in tenths on the signed integer wire. Reject bool and non-finite JSON.
+    return type(value) in (float, int) and 0 <= value < 2**63 // 10
+
+
+def _timer_entries(saved, group):
+    entries = saved.get(group)
+    if type(entries) is not dict:
+        return
+    for key, entry in entries.items():
+        if (type(entry) is dict and _timer_number(entry.get('expires_at'))
+                and key.isascii() and key.isdecimal() and len(key) <= 10):
+            yield int(key), entry, entry['expires_at']
+
+
 def _row(tw, school, no):
     # common_prop/skills.py:26,400 creates default SkillItem(_level=1).
     sid = f'{no}_1'
@@ -355,6 +371,7 @@ class Combat:
     effects: dict = field(default_factory=dict)
     suit_cooldowns: dict = field(default_factory=dict)
     suit_pending: dict = field(default_factory=dict)
+    flight_ended: tuple | None = None
     shields: dict[int, float] = field(default_factory=dict)
     gp_shields: dict[int, float] = field(default_factory=dict)
     # A spent pool stays absent until the next application of the buff.
@@ -408,10 +425,13 @@ class Combat:
                 if index < len(times):
                     entry['next_hit'] = dict(expires_at=fx.start + times[index])
             effects[no] = entry
-        if not (deadlines or charges or effects):
+        suits = {no: dict(expires_at=end) for no, end in self.suit_cooldowns.items() if end > now}
+        if not (deadlines or charges or effects or suits):
             return b''
         data = dict(cooldowns={no: dict(expires_at=end) for no, end in deadlines.items()},
                     charges=charges, effects=effects)
+        if suits:
+            data['suit_cooldowns'] = suits
         return json.dumps(data, separators=(',', ':'), allow_nan=False).encode()
 
     def restore_checkpoint(self, tw, data, scene, now):
@@ -420,15 +440,22 @@ class Combat:
         encoded = base.get(TIMERS)
         if not encoded:
             return False
-        saved = json.loads(encoded)
+        try:
+            saved = json.loads(encoded)
+        except (ValueError, TypeError, RecursionError):
+            saved = {}
+        if type(saved) is not dict:
+            saved = {}
+        for no, _, end in _timer_entries(saved, 'suit_cooldowns'):
+            if end > now and f'{no}_1' in tw.rows['buffs']:
+                self.suit_cooldowns[no] = end
         for group in ('cooldowns', 'charges'):
-            for key, entry in saved[group].items():
-                no, end = int(key), entry['expires_at']
+            for no, entry, end in _timer_entries(saved, group):
                 row = tw.rows['skill'].get(f'{no}_1')
-                if not row or not math.isfinite(end):
+                if not row:
                     continue
                 if group == 'charges':
-                    left = entry['remaining']
+                    left = entry.get('remaining')
                     if not positive(left) or left >= row.get('release_count', 1):
                         continue
                     if end > now:
@@ -437,24 +464,32 @@ class Combat:
                     end += row['cd']
                 if end > now:
                     self.deadlines[no] = max(self.deadlines.get(no, 0), end)
-        for key, entry in saved['effects'].items():
-            no, end = int(key), entry['expires_at']
+        for no, entry, end in _timer_entries(saved, 'effects'):
+            if not positive(entry.get('level')) or any(
+                    not _timer_number(entry[k]) for k in ('shield', 'gp') if k in entry):
+                continue
             row = tw.rows['buffs'].get(f"{no}_{entry['level']}")
-            if (not row or row['No'] != no or not buffs.transferable(row)
-                    or not math.isfinite(end) or end <= now
+            if (not row or row['No'] != no or not buffs.transferable(row) or end <= now
                     or base.get('dead_client_info') and row.get('die_delete', 1)):
                 continue
-            stacks = entry['stacks']
+            stacks = entry.get('stacks')
             if not positive(stacks) or stacks > len(row.get('buff_level_coefficient') or (1,)):
                 continue
             start = now
             times = row.get('hit_start_times')
             if times:
+                if type(entry.get('remaining')) is not int:
+                    continue
                 index = len(times) - entry['remaining']
                 if not 0 <= index <= len(times):
                     continue
                 if index < len(times):
-                    start = entry['next_hit']['expires_at'] - times[index]
+                    next_hit = entry.get('next_hit')
+                    if type(next_hit) is not dict or not _timer_number(next_hit.get('expires_at')):
+                        continue
+                    start = next_hit['expires_at'] - times[index]
+                    if start > now or start >= end:
+                        continue
                     # Never replay missed attacks or heals on login.
                     while index < len(times) and start + times[index] < now:
                         index += 1
@@ -536,6 +571,15 @@ class Combat:
         """Project session changes in the same revision as a debit, heal or kill."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
+        if self.flight_ended is not None:
+            epoch, ended, row = self.flight_ended
+            if (not (death or self.dead) and player.view.epoch == epoch
+                    and ended + row['rm_param'] > (time.time() if now is None else now)):
+                effects = {k: fx for k, fx in effects.items() if k not in range(11569, 11573)}
+                buffs.apply(effects, world.tw, row['No'], ended, player.actor.body.spaceno,
+                            level=row['level'], battle=battle)
+            else:
+                self.flight_ended = None
         target = self.target if target is None else target
         # combat_service.py:507 clears the local button mode on world load.
         if manual is None:
@@ -551,7 +595,14 @@ class Combat:
                     gp.pop(no, None)
             if buffs.pending_shields(effects, hp, gp, spent):
                 buffs.init_shields(effects, _shield_attrs(player), hp, gp, spent)
-            staged = replace(staged, effects=effects, shields=hp, gp_shields=gp, spent_gp=spent)
+            # Include the suit's deadline in the same SQLite revision as
+            # its first activation, even when the buff itself cannot travel.
+            suits = staged.suit_cooldowns.copy()
+            for no, fx in effects.items():
+                if fx.suit_until and fx != self.effects.get(no):
+                    suits[no] = fx.suit_until
+            staged = replace(staged, effects=effects, shields=hp, gp_shields=gp, spent_gp=spent,
+                             suit_cooldowns=suits)
         encoded = b''
         if _stores_timers(player):
             encoded = staged.checkpoint(world.tw, time.time() if now is None else now, closing=death)
@@ -579,6 +630,7 @@ class Combat:
 
         options = dict(extra_commit=extra_commit) if extra_commit else {}
         receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)
+        self.flight_ended = None
         for no in self.effects.keys() | effects.keys():
             previous, current = self.effects.get(no), effects.get(no)
             if ((current or previous).row.get('buff_level_coefficient')
@@ -586,6 +638,7 @@ class Combat:
                 player.session.log('protocol', event='buff_stack', buff=no,
                                    stacks=current.stacks if current else 0)
         self.effects, self.in_battle, self.target = effects, battle, target
+        self.suit_cooldowns = staged.suit_cooldowns
         self.shields, self.gp_shields, self.spent_gp = staged.shields, staged.gp_shields, staged.spent_gp
         self._saved_timers = encoded
         self.manual_epoch = epoch
@@ -697,6 +750,16 @@ class Combat:
             world = getattr(getattr(session, 'app', None), 'world', None)
             tw = getattr(world, 'tw', None)
             self._on_end_replacement(cast, now, tw)
+            # jump_cost.is_fly_skill identifies skill exits (including
+            # interruption and expiry), not ordinary jump state changes.
+            if tw and cast.row.get('is_fly_skill') and cast.epoch == player.view.epoch and not self.dead:
+                key = f"{player.actor.body.school}_skill_{cast.row['id']}"
+                if tw.rows.get('jump_cost', {}).get(key, {}).get('is_fly_skill'):
+                    from . import equipment, p11_battlefield
+                    from .battle_hits import _worn
+                    row = equipment.flight_passive(_worn(player.actor), tw, player.actor.body.level)
+                    if row and not p11_battlefield.battle_for(world, player):
+                        self.flight_ended = cast.epoch, now, row
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
         if cast.row['id'] == 400 and getattr(player, 'travel', None):
             player.travel.roll = None
@@ -975,10 +1038,12 @@ class Combat:
             b1_skills_wuxue.apply_fly_self_buff(tw, skill, additions, now, actor.body.spaceno, in_battle)
 
         from . import battle_hits
+        from .lunjian_battle import duel_for
         suit = battle_hits.cast_suits(world, player, ctx, effects, additions, now, no)
+        duel = duel_for(world, player) if suit.restore and not ctx else None
 
         def debit(state):
-            if suit.restore and not ctx:
+            if suit.restore and not ctx and not duel:
                 attr = state['attr']
                 attr['HP'] = min(attr['HP_MAX'], attr['HP'] + suit.restore)
             if jump_payment is not None:
@@ -1009,9 +1074,11 @@ class Combat:
             receipt = None
         else:
             planned = replace(self, pending_cd=main, pending_since=now, duration=first['cd'], charges=charges)
-            changed = cost or res_cost or res_gain or jump_payment is not None or suit.restore
+            changed = cost or res_cost or res_gain or jump_payment is not None or (suit.restore and not duel)
             receipt = await self.commit(world, player, effects=additions, now=now, timers=planned,
                                         edit=debit if changed else None)
+            if duel:
+                duel.heal(world, player, suit.restore)
             battle_hits.publish_suits(world, player, suit, now)
         if roll:
             self.stop(player, now)
