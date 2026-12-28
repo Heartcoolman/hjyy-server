@@ -39,7 +39,10 @@ class GrowthWire(Loopback):
         await peer.call('rpc_check_change_move_speed', True)
         navigating = normal * 1.1 * ride['navigate_speed_key']
         await peer.wait_for(lambda: abs(peer.props['attr']['SPD_RIDE_FAST'] - navigating) < .0001)
-        limit = mounts.motion_limit(player, time.monotonic(), player.actor.body.position)
+        # _speed flushes the owner delta before setting the navigation flag.
+        # Read the limit under the same lock as the next movement packet.
+        async with player.lock:
+            limit = mounts.motion_limit(player, time.monotonic(), player.actor.body.position)
         self.assertAlmostEqual(limit, navigating / base * self.tw.get('move_speed', 1)['riding_run'])
         await self.restart()
         peer, player = await self.resume(0)

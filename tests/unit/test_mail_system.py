@@ -13,6 +13,7 @@ import sqlite3
 import struct
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -970,7 +971,10 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
 
     async def test_expired_mail_filtered_cleaned_and_never_expire(self):
         raw_id = await self.create_offline_character(4)
-        long_ago = int(time.time()) - 40 * mail.ONE_DAY_SECOND
+        # Keep login on the valid side of the boundary regardless of socket latency.
+        now = int(time.time())
+        self.enterContext(patch.object(mail, 'time', SimpleNamespace(time=lambda: now)))
+        long_ago = now - 40 * mail.ONE_DAY_SECOND
         eid_exp = await mail.send_mail(self.server, raw_id, title='过期信', content='c',
                                       reward={'tokens': [(3, 999)]}, now=long_ago)
         self.assertEqual((await self.get_row(raw_id, eid_exp))['expire_at'],
@@ -981,7 +985,7 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
             lambda conn: store.insert_email(
                 conn, eid='s' * 32, character_id=raw_id.hex(), etype=3, title='短命', content='c',
                 reward_json=json.dumps({'tokens': [[3, 555]]}),
-                created_at=int(time.time()) - 30, expire_at=int(time.time()) + 1))
+                created_at=now - 30, expire_at=now + 1))
         self.assertEqual(short_row['eid'], 's' * 32)
         eid_alive = await mail.send_mail(self.server, raw_id, title='有效信', content='c')
         eid_forever = await mail.send_mail(
@@ -1002,8 +1006,8 @@ class MailSecurityAndAtomicityLiveTests(_MailLoopback):
                          mail.ERR_EMAIL_EID_INVALID)
         self.assertEqual(player.actor.properties.snapshot_root('base', View.STORE).get('gold', 0), 0)
 
-        # Wait past the 1-second TTL of short mail -> pull no longer returns it, claim returns 16002.
-        await asyncio.sleep(1.3)
+        # At expire_at the short mail must disappear and its reward must be refused.
+        now = short_row['expire_at']
         await self.send_rpc(c, 'rpc_email_pull_emails', 3, 0, 50)
         _, lst, _, _ = await self.wait_rpc(c, 'rpc_email_pull_emails_back')
         self.assertEqual({text(x['eid']) for x in lst}, {eid_alive, eid_forever})

@@ -154,8 +154,8 @@ class ReadOnly(unittest.IsolatedAsyncioTestCase):
         point = TW.get('spaces.s5.fishPoint', 46)
         actor = SimpleNamespace(properties=props, body=SimpleNamespace(spaceno=5),
                                 pose=(*point['fish_interact_position'], 0))
-        player = SimpleNamespace(actor=actor, session=SimpleNamespace(char=None), pending=False,
-                                 view=SimpleNamespace(members={}))
+        session = SimpleNamespace(char=None, missing_maps=frozenset())
+        player = SimpleNamespace(actor=actor, session=session, pending=False, view=SimpleNamespace(members={}))
         world = SimpleNamespace(players={1: player}, scene={'id': 5}, chat=None)
         service = SimpleNamespace(app=SimpleNamespace(world=world, config=SimpleNamespace(catalog_items=True)),
                                   _require_live=AsyncMock(), get_catalog=AsyncMock(return_value=Mock()),
@@ -164,6 +164,7 @@ class ReadOnly(unittest.IsolatedAsyncioTestCase):
             actor.motion = lambda now: (*actor.pose, speed)
             entry, = (await GmService.players(service))['players']
             self.assertEqual(entry['speed'], expected)
+            self.assertEqual(entry['missing_maps'], [])
 
 
 class Jiangnan(unittest.TestCase):

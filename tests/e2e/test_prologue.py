@@ -13,6 +13,8 @@ from .chapter_case import ChapterCase
 
 
 class Prologue(ChapterCase):
+    client = ChapterCase.client_with_residents
+
     async def test_fresh_offer_and_successor_replay_wrong_distance_and_relogin(self):
         async with Server(self.config) as server:
             self.attach(server)

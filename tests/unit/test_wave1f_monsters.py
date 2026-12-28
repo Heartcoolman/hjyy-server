@@ -13,9 +13,11 @@ from unittest.mock import AsyncMock, patch
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import battle_hits, day_play, kill_rewards, monsters, world_traps
 from hjyy.services.combat import Cast
+from hjyy.services.movement import MoveError
 from hjyy.services.tables import TableError
 from hjyy.sync.p10_inventory import TEMP
 from hjyy.sync.schema import View
+from tests.e2e.world_case import transfer_for_test
 from tests.unit import test_p5_combat as p5
 
 
@@ -200,7 +202,15 @@ class Population(p5.Arena):
         await self.strike(mob, 1)
         self.assertTrue(mob.body.hate)
         self.assertLess(mob.body.attrs['HP'], mob.body.attrs['HP_MAX'])
-        await self.visit(a, 74)
+        # A console trip cannot interrupt combat. An internal transfer still
+        # has to release the last fighter's aggro in the previous scene.
+        with self.assertRaisesRegex(MoveError, 'visits_unavailable'):
+            await self.visit(a, w.visits.home)
+        self.assertTrue(mob.body.hate)
+        await transfer_for_test(w, a, w.visits.home)
+        async with a.lock:
+            w.visits.landed(a)
+            await a.combat.tick(a)
         self.assertFalse(mob.body.hate or mob.body.target)
         self.assertEqual(mob.body.attrs['HP'], mob.body.attrs['HP_MAX'])
 

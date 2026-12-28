@@ -9,7 +9,7 @@ from unittest.mock import patch
 from generated import common_pb2 as pb
 from hjyy.entities import player_avatar
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import guild, guild_sit, guild_tasks, story_engine
+from hjyy.services import guild_sit, guild_tasks, story_engine
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from tests.integration import test_dungeon_coop as coop
 from tests.integration.lv129_support import Loopback
@@ -41,16 +41,6 @@ class GuildLife(Loopback):
         ticks = count(time.monotonic() + 1, .5)
         self.enterContext(patch.object(player_avatar, 'time', SimpleNamespace(
             monotonic=lambda: next(ticks), time=time.time)))
-        # Exercise the two-line World.candidates integration while runtime.py is owned elsewhere.
-        candidates = self.world.candidates
-
-        def scoped(scene_id=None, *, simulator=None, viewer=None):
-            result = candidates(scene_id, simulator=simulator, viewer=viewer)
-            if scene_id == self.map and viewer:
-                result.update(guild.steward_candidates(self.world, viewer))
-            return result
-
-        self.enterContext(patch.object(self.world, 'candidates', scoped))
 
     def state(self):
         return self.snapshot(self.role)

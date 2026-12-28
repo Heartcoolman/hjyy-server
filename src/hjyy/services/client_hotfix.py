@@ -14,6 +14,10 @@ IdManager:46 validates PIDs. hefu_map_consts:12,20 resolves merged hosts.
 TeamService.on_server_event:58 dispatches action/errcode. float_menu.py:286,328
 and team_main.py:1153 distinguish self kick/leave from teammate notices.
 
+GuiderDialog:112,115,174 runs exec_func before registering the move listener.
+PersonaPeizhi:661–678 can emit E_GUIDER_MOVE_NODE synchronously for an empty
+list. Defer execution one timer turn while the same dialog step is live.
+
 9B: cloth_new/cloth_main.py:338,607 forces an equip_view_plan write at
 initialization. uwsgi_http_helper.py:120,175 reports an offline error to
 :615, which triggers a second lookup and error at :187,196. Skip only that
@@ -220,6 +224,32 @@ else:
     if not getattr(_hjyy_menu, '_hjyy_close_menu_v3', False):
         setattr(_hjyy_menu, 'do_event', _hjyy_close_menu(_hjyy_menu.do_event))
         setattr(_hjyy_menu, '_hjyy_close_menu_v3', True)
+
+def _hjyy_after_listen(original):
+    def run(self):
+        conf = self._task_conf
+        if (self._finish_event != 'E_MOVE_NODE'
+                or not conf.get('exec_func')
+                or not self._timer_root):
+            return original(self)
+
+        def ready(*unused):
+            if (not self._is_end and self._task_conf is conf
+                    and getattr(self, '_gui_dispatcher', None) is not None):
+                original(self)
+
+        self.add_timer(ready, interval=0, repeat_times=0, delay=0)
+    return run
+
+try:
+    from hexm.client.gui.controller.guider.guider_dialog import GuiderDialog as _hjyy_dialog
+except ImportError:
+    pass
+else:
+    if not getattr(_hjyy_dialog, '_hjyy_move_listener_v5', False):
+        setattr(_hjyy_dialog, '_check_exec_func',
+                _hjyy_after_listen(_hjyy_dialog._check_exec_func))
+        setattr(_hjyy_dialog, '_hjyy_move_listener_v5', True)
 """
 
 

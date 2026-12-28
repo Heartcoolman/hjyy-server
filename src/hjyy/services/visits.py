@@ -2,6 +2,7 @@
 from dataclasses import replace
 import time
 
+from generated import common_pb2 as pb
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
 from . import chapter, chapter_rules, mounts, qinggong
@@ -9,7 +10,7 @@ from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
 from .tables import TableError, _freeze
 from .tw_data import generation_index
-from .visibility import Actor
+from .visibility import Actor, frame
 
 ARRIVAL_TIMEOUT = 25.0
 
@@ -267,9 +268,17 @@ class Visits:
             if dest not in self.instances:
                 self.instances[dest] = new_id()
             space_id = world.app.codec.wire(self.instances[dest])
-        batch = [session.entity.rpc('on_teleport_out', dest),
-                 session.entity.rpc('on_teleport_in', dest, space_id,
-                                    list(map(float, body.position)), float(body.yaw))]
+        # ClientEntity:246–250 creates Space without the pose. WorldLoad:502,564
+        # reads avatar.pos, so update the existing owner in the same batch.
+        replacement = Actor(actor.entity, actor.properties, body)
+        batch = [
+            session.entity.rpc('on_teleport_out', dest),
+            session.entity.rpc(
+                'on_teleport_in', dest, space_id,
+                list(map(float, body.position)), float(body.yaw),
+            ),
+            frame('update_aoi_info', pb.AoiInfo(pos=[replacement.transform()])),
+        ]
         if world.app.config.catalog_items:
             await player.combat.save_dirty(world, player)
             await qinggong.tick_locked(world, player, time.monotonic(), interrupted=True, reset_water=True)
@@ -288,7 +297,6 @@ class Visits:
         player.story_movie = None
         # The scene number alone cannot distinguish two private copies.
         player.space_id = world.app.codec.parse(space_id)
-        replacement = Actor(actor.entity, actor.properties, body)
         replacement.stop_run(now, landing=True)
         player.view.owner.actor = replacement
         player.view.owner.motion = replacement.motion(now)

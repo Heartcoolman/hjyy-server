@@ -231,14 +231,7 @@ class Roles(Loopback):
     async def test_harvest_cancel_and_brew_guild_medicine(self):
         peer, role = await self.new_peer(0)
         await self.arrive(peer, role, 5)
-        tw = with_extra(self.tw)
-        original = self.world.candidates
-
-        def candidates(scene_id=None, *, simulator=None, viewer=None):
-            result = original(scene_id, simulator=simulator, viewer=viewer)
-            if viewer and scene_id == 5:
-                result.update(life.candidates(self.world, viewer, scene_id))
-            return result
+        tw = self.tw
 
         async def collect(serial, tool, *, cancel=False):
             actor = next(a for a in life.candidates(self.world, role, 5).values()
@@ -293,17 +286,15 @@ class Roles(Loopback):
                                             rng=SimpleNamespace(random=lambda: 0.0))
                 self.assertEqual(output['No'], row['stuff_no'])
 
-        # Only the test installs additional candidates pending runtime.py integration.
-        with patch.object(self.world, 'tw', tw), patch.object(self.world, 'candidates', candidates):
-            for serial in (100191, 100194, -1725, 100224, 100225, 100226):
-                await collect(serial, None)
-            await self.edit(role, lambda data: make(data, 3011, 3021, 3031))
-            await collect(100203, 348008, cancel=True)
-            await collect(100203, 348008)
-            await collect(-298, 348013)
-            await collect(100241, 348018)
-            await self.edit(role, lambda data: make(data, 3071, 4021))
-            await collect(243, 348003)
+        for serial in (100191, 100194, -1725, 100224, 100225, 100226):
+            await collect(serial, None)
+        await self.edit(role, lambda data: make(data, 3011, 3021, 3031))
+        await collect(100203, 348008, cancel=True)
+        await collect(100203, 348008)
+        await collect(-298, 348013)
+        await collect(100241, 348018)
+        await self.edit(role, lambda data: make(data, 3071, 4021))
+        await collect(243, 348003)
         await self.edit(role, lambda data: make(data, 2045, 2045, 2045))
         await self.restart()
         _, role = await self.resume(0)

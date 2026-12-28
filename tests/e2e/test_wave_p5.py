@@ -131,9 +131,10 @@ class Entrances(CoachHelpers):
             self.assertIn(2034, self.visible(player))
             self.assertNotIn(406007, self.visible(player))
         from hjyy.services import entrance_npcs
-        for scene, serial, npc, kind, param in entrance_npcs.POINTS:
-            point, row = entrance_npcs.verify(self.world.scenes, scene, serial, npc, kind, param)
-            self.assertEqual((point['scene'], point['serial'], row[kind[0]]), (scene, serial, kind[1]))
+        for scene in self.world.entrance_npcs:
+            for serial, row, npc in entrance_npcs.placements(self.world.scenes, scene):
+                self.assertEqual(row['serial_id'], serial)
+                self.assertEqual(row['npc_no'], npc['npc_id'])
 
 
 class EntranceRefusal(WorldCase):

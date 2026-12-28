@@ -1,4 +1,5 @@
 """TW 63.1.1.79 server-only draft. Real TCP, disposable SQLite, no Android."""
+from contextlib import asynccontextmanager
 import math
 from unittest.mock import patch
 
@@ -14,6 +15,30 @@ class PersonaWire(Loopback):
     walk = motion.Stories.walk
     advance = motion.Stories.advance
     animation = motion.Stories.animation
+
+    @asynccontextmanager
+    async def transfer_batch(self, peer, role):
+        handle = peer._handle
+        packets = []
+
+        def record(method, msg):
+            handle(method, msg)
+            if not packets and (method != 11 or msg.method.md5 != b'on_teleport_out'):
+                return
+            if len(packets) < 3:
+                packets.append((len(peer.raw.history), msg))
+
+        with patch.object(peer, '_handle', record):
+            yield
+            await peer.wait_for(lambda: len(packets) == 3, desc='owner pose after teleport')
+        (start, out), (_, entry), (end, update) = packets
+        # Include even notices filtered out by the peer's background reader.
+        self.assertEqual(peer.raw.history[start - 1:end], [11, 11, 8])
+        self.assertEqual(entry.method.md5, b'on_teleport_in')
+        dest, _, xyz, yaw = read_prop(entry.param)
+        self.assertEqual(read_prop(out.param), [dest])
+        peer.raw.check_transfer_pose(update, xyz, yaw)
+        self.assertEqual(update.pos[0], role.actor.transform())
 
     async def movie_transfer(self, peer, role, number, successor):
         row = self.tw.get('tasks', number)
@@ -50,9 +75,10 @@ class PersonaWire(Loopback):
 
         peer.inbox.clear()
         with patch.object(peer, '_handle', record):
-            await self.animation(peer, old, number)
-            await peer.call('sa_logger_cg_action', dict(cg_id=row['animation_no'][0]))
-            dest, space, xyz, yaw = await peer.wait_rpc('on_teleport_in')
+            async with self.transfer_batch(peer, role):
+                await self.animation(peer, old, number)
+                await peer.call('sa_logger_cg_action', dict(cg_id=row['animation_no'][0]))
+                dest, space, xyz, yaw = await peer.wait_rpc('on_teleport_in')
         self.assertEqual(events, [
             (chapter.MODIFY, number, number, chapter.DOING, False, [chapter_rules.CUTSCENE.encode()]),
             (chapter.DELETE, number, number, 4, True, []),
@@ -106,7 +132,8 @@ class PersonaWire(Loopback):
         await self.arrive(peer, role, 7)
         peer.inbox.clear()
         flags = dict(call_from_client=True, not_has_map_change=True)
-        entry = await self.rpc(peer, 'apply_enter_space', room, b'', flags, back='on_teleport_in')
+        async with self.transfer_batch(peer, role):
+            entry = await self.rpc(peer, 'apply_enter_space', room, b'', flags, back='on_teleport_in')
         self.assertEqual(entry[0], room)
         self.assertEqual(peer.take('on_teleport_out'), [[room]])
         self.assertLess(math.dist(entry[2], self.tw.get('scene_info', room)['entrance']), .001)
