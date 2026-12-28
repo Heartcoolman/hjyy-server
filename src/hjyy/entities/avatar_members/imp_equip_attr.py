@@ -1,9 +1,9 @@
-"""Owner-only TW equipment operations, committed before the client callback."""
+"""Owner-only TW equipment operations. Commit before the callback. server-only draft."""
 import time
 from uuid import uuid4
 
 from hjyy.services import (chamber, diamonds, equip_gems, equip_growth, equip_refine,
-                           equip_upgrade as upgrade, p9_equip_deep)
+                           equip_upgrade as upgrade, p9_equip_deep, trade)
 from hjyy.services.movement import movement_delivery
 from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.equipment import BAG, WORN
@@ -38,6 +38,25 @@ async def operate(session, name, args):
         return
     async with player.lock:
         if session.state != 'IN_GAME' or world.players.get(guid) is not player or player.pending:
+            return
+        if name in ('rpc_enhance_equip', 'rpc_enhance_equip_multi'):
+            # EquipEnhance:441–456 has no order id. Check the transport
+            # receipt first, even when the previous call used the last stone.
+            def enhance(state):
+                code = upgrade.enhance(state, world.tw, *args, multi=name.endswith('_multi'))
+                return code, [upgrade.SUCCEED, upgrade.OK, 0]
+
+            try:
+                receipts, err, reply = await trade.settle_wallet_locked(
+                    player, name, [trade.fingerprint(args)], enhance)
+            except ValueError:
+                receipts, err = [], upgrade.INVALID
+            async with movement_delivery(session):
+                if receipts:
+                    await world.flush_owner(player)
+                await session.reply(name + '_back', *([upgrade.FAILED, err, 0] if err else reply))
+            for receipt in receipts:
+                await session.app.db.delivered(receipt)
             return
         draft = player.actor.properties.snapshot(View.STORE)
         if name in _GROWTH_NAMES:
@@ -79,10 +98,6 @@ async def operate(session, name, args):
             extra = (e_no,)
         elif name == 'rpc_upstage_equip':
             err = equip_growth.upstage(draft, world.tw, *args) if len(args) == 1 else upgrade.INVALID
-        else:
-            err = upgrade.enhance(draft, world.tw, *args, multi=name.endswith('_multi'))
-            # EquipEnhance:441–456. No fortune bonus without an evidenced active benefit.
-            extra = (0,)
         receipt = None
         if not err:
             def save(state):

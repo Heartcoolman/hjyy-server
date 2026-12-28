@@ -109,6 +109,7 @@ class _BoxRoll:
     cards: Counter = field(default_factory=Counter)
     vitality: int = 0
     funds: int = 0
+    limited: Counter = field(default_factory=Counter)
 
     def extras(self, tw, reward):
         # RewardPack.add_reward:1030–1042,1162–1168. These are owner
@@ -154,7 +155,7 @@ def _roll_once(tw, reward, stuffs, tokens, level, depth=0, *, roll=None):
     if level is not None:
         unknown = set(reward) - _BOX_KEYS
         if inventory:
-            unknown -= {'zhijie_zengjia_guding_xingge', 'random_card'}
+            unknown -= {'zhijie_zengjia_guding_xingge', 'random_card', 'gamescore_limit_id'}
         if unknown:
             raise ValueError('unresolved reward columns')
         if inventory:
@@ -167,8 +168,21 @@ def _roll_once(tw, reward, stuffs, tokens, level, depth=0, *, roll=None):
     for field, token in _CURRENCY.items():
         if field in reward:
             _add_token(tokens, token, _roll_range(reward[field]))
-    for token, low, high in reward.get('gamescore', ()):
+    scores = reward.get('gamescore', ())
+    # Non-box callers without a level own their separate score ledgers.
+    limits = reward.get('gamescore_limit_id', ()) if inventory else ()
+    if limits and len(limits) != len(scores):
+        raise MailError('unresolved gamescore limit')
+    for index, (token, low, high) in enumerate(scores):
         amount = _roll_range((low, high))
+        if limits:
+            # rewards[68102].gamescore_limit_id is positional. Other
+            # wallets (arena/battlefield) have dedicated award counters.
+            rule = tw.get('top_limit_wanfa', limits[index])
+            if (rule.get('link_id') != token or rule.get('property')
+                    or token != tw.get('top_limit', 6)['money_type'] or not positive(amount)):
+                raise MailError('unsupported gamescore wallet')
+            roll.limited[limits[index]] += amount
         # money_consts:22,30,217. Guild funds are not the avatar's
         # trading currency (13). Only the guild commit may credit them.
         if inventory and token == 9:
@@ -357,7 +371,21 @@ def box_item(props, key):
 
 
 def is_box(row):
-    return bool(row.get('item_box') or row.get('related_box_num') or row.get('school_box_id'))
+    # imp_stacks routes multi-use here too. A sweep has its own refusal
+    # before any box roll, including on the single-stack route.
+    return bool(row.get('item_box') or row.get('related_box_num') or row.get('school_box_id')
+                or row.get('clear_instance_no') and row.get('subtype') == 118)
+
+
+def sweep_error(tw, state, row):
+    # InstanceService._try_use_items:407–437, on_gain_saodang_reward:461.
+    # fuben_rewards contains boss/first-clear awards, not a sweep receipt.
+    # Never consume a ticket without the shared boss quota and reward path.
+    if not _level_ok(state, row):
+        return 113838  # text_msg: 等级不足，无法速通该副本
+    if row['clear_instance_no'] not in tw.rows['fuben_rewards']:
+        return 113832
+    return 6  # text_msg: 功能暂未开启
 
 
 def _related_boxes(tw, row, school=None):
@@ -398,6 +426,8 @@ def box_reward(tw, row, count, level, *, roll=None, school=None):
     """Use either the direct item_box or its related_box_num alternative once."""
     if not positive(count) or not positive(level):
         raise MailError('invalid box quantity or level')
+    if row.get('zixuan_token_cond') or row.get('clear_instance_no'):
+        raise MailError('box requires a separate settlement')
     if row.get('item_box') and not row.get('school_box_id'):
         _, reward = _box_row(tw, row['no'])
         if not reward:
@@ -440,6 +470,64 @@ def _clear_boxes(tw):
     return generation_index(tw, 'consumables.first_clear', None, build)
 
 
+def _character_value(tw, no, former, amount):
+    # avatar/character.CharacterProp and character_attr: signed type 2
+    # axes have a negative floor. Some type 1 rows have no cap.
+    row = tw.get('character_attr', no)
+    if (row.get('id') != no or row.get('type') not in (1, 2) or type(former) is not int
+            or not row['down_limit'] <= former <= row.get('up_limit', former)):
+        raise MailError('invalid box character attribute')
+    total = former + amount
+    return max(row['down_limit'], min(row.get('up_limit', total), total))
+
+
+def _routine_room(tw, state, now):
+    # Both the preflight and the commit use the same instant, including
+    # when a character remains logged in across the 05:00 refresh.
+    from . import b1_bag_daily
+    b1_bag_daily.refresh(state, tw, now)
+    base = state['base']
+    earned = state[LOCAL].get('events', {}).get('today_richang_exp', 0)
+    limit = tw.get('player_max_exp', base['level'])['routine_exp_max_init']
+    return earned, max(0, limit + base.get('today_max_server_exp', 0) - earned)
+
+
+def _reserve_scores(tw, state, limited, now):
+    # money_consts.get_next_limit_refresh_ts:312, refresh_consts.REFRESH_PERIOD_WEEK=1,
+    # avatar/money_limit:32–46. Spending tokens never restores the cap.
+    # top_limit[6] covers token 1017 across sources. Track each wanfa
+    # separately in the private ledger, using its own game-week stamp.
+    cfg = tw.get('top_limit', 6)
+    if cfg['type'] != 1:
+        raise MailError('unsupported score period')
+    token = cfg['money_type']
+    today = day_play.game_day(tw, now)
+    week = today.toordinal() - today.weekday()
+    events = state.setdefault(LOCAL, {}).setdefault('events', {})
+    bag = state.setdefault('money_limit_data', {}).setdefault('bag', {})
+    stamp = f'score_week_{token}'
+    last = events.get(stamp, week)
+    if week < last:
+        raise MailError('game week moved backwards')
+    total = bag.get(token, 0) if week == last else 0
+    amounts = {}
+    for sid, amount in limited.items():
+        rule = tw.get('top_limit_wanfa', sid)
+        key = f'score_wanfa_{sid}'
+        amounts[key] = (events.get(key, 0) if week == last else 0) + amount
+        total += amount
+        # SERVER_DRAFT_POLICY: preserve the unopened box if the full
+        # advertised amount cannot be credited. Never pay just the bills.
+        if rule['link_id'] != token or amounts[key] > rule['max'] or total > cfg['max']:
+            raise MailError('weekly score limit')
+    if week > last:
+        for sid, rule in tw.rows['top_limit_wanfa'].items():
+            if rule.get('link_id') == token:
+                events.pop(f'score_wanfa_{sid}', None)
+    events.update(amounts)
+    events[stamp], bag[token] = week, total
+
+
 @dataclass(frozen=True, slots=True)
 class BoxAward:
     reward: dict
@@ -448,6 +536,8 @@ class BoxAward:
     cards: dict = field(default_factory=dict)
     vitality: int = 0
     funds: int = 0
+    limited: dict = field(default_factory=dict)
+    character_steps: tuple = ()
 
     def guild_commit(self, tw, db, pid):
         from hjyy.storage import guild
@@ -461,31 +551,26 @@ class BoxAward:
             raise Refused(FULL)
         guild.add_assets(db, gid, self.funds, 0, 0, limit)
 
-    def apply(self, world, state, *, informs=None):
+    def apply(self, world, state, *, informs=None, now=None):
         from hjyy.sync import p8_mingge
-        values = dict(state.get('character', {}).get('character_values', {}))
-        for no, amount in self.character.items():
-            # avatar/character.CharacterProp uses character_attr IDs. Direct
-            # awards never spend or increase the player's allocated points.
-            row = world.tw.get('character_attr', no)
-            former = values.get(no, 0)
-            # character_reset: type 2 axes are signed, as in
-            # p8_mingge.grant_goal_rewards. Some type 1 rows have no cap.
-            if (row.get('id') != no or row.get('type') not in (1, 2) or type(former) is not int
-                    or not row['down_limit'] <= former <= row.get('up_limit', former)):
-                raise MailError('invalid box character attribute')
-            total = former + amount
-            values[no] = max(row['down_limit'], min(row.get('up_limit', total), total))
+        now = int(time.time()) if now is None else now
+        initial = state.get('character', {}).get('character_values', {})
+        values = dict(initial)
+        for no, amount in self.character_steps or self.character.items():
+            values[no] = _character_value(world.tw, no, values.get(no, 0), amount)
+        if (self.character and not (self.reward or self.cards or self.vitality or self.funds)
+                and all(values[no] == initial.get(no, 0) for no in self.character)):
+            raise MailError('no character change')
+        if self.limited:
+            _reserve_scores(world.tw, state, self.limited, now)
         reward = self.reward
         if self.daily_exp:
             # PlayerBase:28–35, schedule2_main:48–50,588–596. The existing
             # catalog has no today_richang_exp wire field. Track box XP in
             # the private daily ledger only. No catch-up bonus is inferred.
             base = state['base']
-            earned = state.get(LOCAL, {}).get('events', {}).get('today_richang_exp', 0)
-            limit = world.tw.get('player_max_exp', base['level'])['routine_exp_max_init']
-            limit += base.get('today_max_server_exp', 0)
-            daily = min(self.daily_exp, max(0, limit - earned))
+            earned, room = _routine_room(world.tw, state, now)
+            daily = min(self.daily_exp, room)
             total = self.reward['exp'] - self.daily_exp + daily
             if not total and not self.reward.keys() - {'exp'}:
                 raise MailError('daily box experience exhausted')
@@ -516,16 +601,33 @@ class BoxAward:
                          informs if informs is not None else [])
 
 
-def limit_experience(world, state, selections):
-    """Reserve both caps in stack order before rolling or debiting fixed EXP packs."""
+def limit_experience(world, state, selections, now=None):
+    """Reserve fixed rewards in request order. Never shorten a random draw."""
+    now = int(time.time()) if now is None else now
     tw, base = world.tw, state['base']
     result = []
     room = daily = None
+    initial = state.get('character', {}).get('character_values', {})
+    values = {}
     for key, row, count in selections:
         # stuff_items[500504] -> rewards[61530]. Only pure fixed EXP
         # packs can be shortened without changing the probability of loot.
         ids = (row['item_box'],) if row.get('item_box') else row.get('related_box_num', ())
         reward = tw.rows['rewards'].get(ids[0], {}) if len(ids) == 1 else {}
+        # The 28 signed/unsigned scrolls, drinks and foods have one
+        # deterministic attribute and no other benefit (e.g. 55105/55106).
+        fixed = reward.get('zhijie_zengjia_guding_xingge', ())
+        if (len(fixed) == 1 and not row.get('school_box_id')
+                and not reward.get('extra_reward_list') and reward.keys() <= {
+                    'id', 'skip', 'is_random', 'extra_reward_list', 'reward_level_limit',
+                    'source_no', 'notice_id', 'zhijie_zengjia_guding_xingge'}):
+            no, amount = fixed[0]
+            former = values.get(no, initial.get(no, 0))
+            after = _character_value(tw, no, former, amount * count)
+            if after == former:
+                continue
+            count = (abs(after - former) + abs(amount) - 1) // abs(amount)
+            values[no] = after
         pair = reward.get('exp')
         if (pair and positive(pair[0]) and pair[0] == pair[1] and not row.get('school_box_id')
                 and not reward.get('extra_reward_list') and not set(reward) - {
@@ -533,12 +635,11 @@ def limit_experience(world, state, selections):
                     'reward_level_limit', 'source_no'}):
             if room is None:
                 config = getattr(getattr(world, 'app', None), 'config', None)
-                ceiling = level_cap.exp_ceiling(tw, level_cap.realm_cap(tw, config))
+                ceiling = level_cap.exp_ceiling(tw, level_cap.realm_cap(tw, config, now))
                 room = 0 if base.get('rebirth_level') else max(0, ceiling - base['exp'])
-                earned = state.get(LOCAL, {}).get('events', {}).get('today_richang_exp', 0)
-                limit = tw.get('player_max_exp', base['level'])['routine_exp_max_init']
-                daily = max(0, limit + base.get('today_max_server_exp', 0) - earned)
             routine = not reward.get('exp_mode')
+            if routine and daily is None:
+                _, daily = _routine_room(tw, state, now)
             available = min(room, daily) if routine else room
             unit = pair[0]
             count = min(count, (available + unit - 1) // unit)
@@ -548,8 +649,8 @@ def limit_experience(world, state, selections):
                 daily -= credited
         if count:
             result.append((key, row, count))
-    if not result:
-        raise MailError('experience exhausted')
+    if not result or any(after == initial.get(no, 0) for no, after in values.items()):
+        raise MailError('exhausted or cancelled reward')
     return result
 
 
@@ -560,6 +661,7 @@ def inventory_boxes(tw, selections, level, player, *, school=None):
     packs = []
     roll = _BoxRoll(inventory=True)
     attrs = roll.character
+    steps = []
     for row, count in selections:
         no = row.get('no')
         if no not in boxes:
@@ -570,7 +672,9 @@ def inventory_boxes(tw, selections, level, player, *, school=None):
             roll.daily_exp += part.daily_exp
             roll.vitality += part.vitality
             roll.funds += part.funds
+            roll.limited.update(part.limited)
             attrs.update(part.character)
+            steps.extend(part.character.items())
             roll.cards.update(part.cards)
             if pack:
                 packs.append(pack)
@@ -624,8 +728,10 @@ def inventory_boxes(tw, selections, level, player, *, school=None):
                     raise MailError('invalid character award')
                 if attr:
                     attrs[attr] = attrs.get(attr, 0) + amount
+                    steps.append((attr, amount))
         packs.append(_payload(stuffs, tokens))
-    return BoxAward(combine(packs), dict(attrs), roll.daily_exp, dict(roll.cards), roll.vitality, roll.funds)
+    return BoxAward(combine(packs), dict(attrs), roll.daily_exp, dict(roll.cards),
+                    roll.vitality, roll.funds, dict(roll.limited), tuple(steps))
 
 
 async def use_box_locked(world, player, key, count=1):
@@ -655,11 +761,16 @@ async def use_box_locked(world, player, key, count=1):
     if count > row.get('maxopen_limit', count):
         await _reply_error(session, BAD_COUNT, item_no)
         return True
+    if row.get('clear_instance_no') or row.get('zixuan_token_cond'):
+        code = sweep_error(world.tw, draft, row) if row.get('clear_instance_no') else 6
+        await _reply_error(session, code, item_no)
+        return True
     if not _level_ok(draft, row):
         await _reply_error(session, 112006, item_no)  # ERR_LACK_LEVEL
         return True
+    now = int(time.time())
     try:
-        (_, _, count), = limit_experience(world, draft, [(key, row, count)])
+        (_, _, count), = limit_experience(world, draft, [(key, row, count)], now)
         award = inventory_boxes(world.tw, [(row, count)], draft['base']['level'], player,
                                 school=draft['base'].get('school'))
     except (TypeError, ValueError):
@@ -667,7 +778,7 @@ async def use_box_locked(world, player, key, count=1):
         return True
     try:
         _deduct(draft, key, item_no, count, root=root)
-        award.apply(world, draft)
+        award.apply(world, draft, now=now)
     except (FieldError, MailError, TableError) as exc:
         await _reply_error(session, _reward_error(exc), item_no)
         return True
@@ -676,7 +787,7 @@ async def use_box_locked(world, player, key, count=1):
 
     def apply(state):
         _deduct(state, key, item_no, count, root=root)
-        award.apply(world, state, informs=informs)
+        award.apply(world, state, informs=informs, now=now)
         return b'use_box'
 
     def treasury(db, pid, saved):
@@ -712,6 +823,8 @@ async def use_choose_locked(world, player, key, count, choose):
     row, reward = _box_row(world.tw, item_no)
     if row and count > row.get('maxopen_limit', count):
         return await _reply_error(session, BAD_COUNT, item_no)
+    if row and row.get('zixuan_token_cond'):
+        return await _reply_error(session, 6, item_no)
     if row and not _level_ok(draft, row):
         return await _reply_error(session, 112006, item_no)
     choose_ids = reward.get('choose_reward_id') if isinstance(reward, Mapping) else None
@@ -742,15 +855,16 @@ async def use_choose_locked(world, player, key, count, choose):
         award = BoxAward(normalize_reward(world.tw, payload, catalog_tokens=True), {}, roll.daily_exp)
     except (TypeError, ValueError):
         return await _reply_error(session, BAD_ITEM, item_no)
+    now = int(time.time())
     try:
         _deduct(draft, key, item_no, count, root=root)
-        award.apply(world, draft)
+        award.apply(world, draft, now=now)
     except (FieldError, MailError, TableError) as exc:
         return await _reply_error(session, _reward_error(exc), item_no)
 
     def apply(state):
         _deduct(state, key, item_no, count, root=root)
-        award.apply(world, state)
+        award.apply(world, state, now=now)
         return b'use_choose_reward'
 
     receipt = await world.change_locked(player, _use_operation(session), apply)

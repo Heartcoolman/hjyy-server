@@ -29,9 +29,11 @@ import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import sha256
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.protocol.prop_codec import encode_args
 from hjyy.storage import trade as store
 from hjyy.sync.daily import NORMAL_BAG, supports_bound_items
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN
@@ -344,15 +346,30 @@ async def change(world, player, mutate, extra=None):
     return await world.change_locked(player, name, apply, extra_commit=extra)
 
 
-async def settle_wallet_locked(player, name, args, operate):
+def fingerprint(args):
+    return sha256(encode_args(args).SerializeToString()).hexdigest()
+
+
+def wallet_frame(session):
+    sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
+    return f'trade.{sid}.{frame}' if sid and frame else None
+
+
+def wallet_result(receipt, name, args):
+    saved_name, saved_args, payload = store.unpack(receipt.result)
+    if saved_name != name or saved_args != list(args):
+        raise ValueError('Conflicting wallet frame')
+    return payload
+
+
+async def settle_wallet_locked(player, name, args, operate, *, extra_commit=None):
     """Replay a committed exchange or mall order once per serial Gate frame.
 
     Neither TW call carries a client order id. A separate click gets a new
     frame, even for identical arguments. Use the bounded trade receipt window.
     """
     session = player.session
-    sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
-    operation = f'trade.{sid}.{frame}' if sid and frame else uuid4().hex
+    operation = wallet_frame(session) or uuid4().hex
 
     def apply(state):
         code, payload = operate(state)
@@ -361,13 +378,11 @@ async def settle_wallet_locked(player, name, args, operate):
         return store.pack([name, args, payload]).encode()
 
     try:
-        receipt = await session.app.world.change_locked(player, operation, apply)
+        options = {'extra_commit': extra_commit} if extra_commit is not None else {}
+        receipt = await session.app.world.change_locked(player, operation, apply, **options)
     except Refused as exc:
         return [], exc.code, {}
-    saved_name, saved_args, payload = store.unpack(receipt.result)
-    if saved_name != name or saved_args != list(args):
-        raise ValueError('Conflicting wallet frame')
-    return [receipt], OK, payload
+    return [receipt], OK, wallet_result(receipt, name, args)
 
 
 async def deliver(session, player, receipts, messages):
@@ -612,7 +627,7 @@ class Call:
         await self.commit(escrow, insert)
         return {'ID': record['sale_id'], 'No': record['stuff_no'], 'wc': count, 'price': price}
 
-    async def _buy(self, picks):
+    async def _buy(self, picks, *, batch=None):
         """Buy [(listing, amount)] in one transaction: all of it or nothing."""
         kind, tw, now = self.kind, self.tw, clock()
         limits = setting(tw, kind)
@@ -642,9 +657,22 @@ class Call:
                                               listing['money_type'], now), limit)
                 queue_sold_notice(db, tw, kind, listing, income, now)
 
-        await self.commit(pay, settle)
+        if batch is None:
+            await self.commit(pay, settle)
+        else:
+            request, response = batch
+
+            def purchase(state):
+                pay(state)
+                return OK, response
+
+            receipts, code, response = await settle_wallet_locked(
+                self.player, 'peddler_batch_buy', [request], purchase, extra_commit=settle)
+            if code:
+                raise Refused(code)
+            self.receipts.extend(receipts)
         self.others.update(listing['seller'] for listing, _ in picks)
-        return total
+        return total if batch is None else response
 
     async def _quote(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
         if hostnum is not _OMITTED and (not is_int(hostnum, 1)
@@ -711,6 +739,24 @@ class Call:
 
     async def batch_buy(self, items):
         """Normalize each sale ID once, validate all quotes and commit a single purchase."""
+        request = fingerprint([items])
+        if operation := wallet_frame(self.session):
+            # The original sale may be depleted or withdrawn by now. Look up
+            # the committed answer before attempting to quote live listings.
+            from hjyy.sync.store import Receipt
+
+            def lookup(db):
+                return db.execute('SELECT revision,result FROM sync_results '
+                                  'WHERE entity=? AND operation=?', (self.owner, operation)).fetchone()
+
+            if row := await self.read(lookup):
+                receipt = Receipt(self.owner, operation, *row)
+                try:
+                    data = wallet_result(receipt, 'peddler_batch_buy', [request])
+                except ValueError:
+                    raise Refused(ERR_SEARCH_PARAM) from None
+                self.receipts.append(receipt)
+                return data
         # EquipRepairHandler._try_buy_peddler_items:172 groups four-tuples
         # by item number. Validate the entire envelope before the first debit.
         keys = ('pid', 'sale_id', 'count', 'price', 'No')
@@ -751,15 +797,15 @@ class Call:
             try:
                 # _buy validates total cost and capacity on the detached
                 # draft, then checks every listing again inside SQLite.
-                await self._buy(list(picks.values()))
+                response = {'results': [
+                    dict(errcode=OK, sale_id=sale, ID=sale, No=row['stuff_no'],
+                         count=count, price=row['price'], money=count * row['price'])
+                    for sale, (row, count) in picks.items()]}
+                return await self._buy(list(picks.values()), batch=(request, response))
             except Refused as exc:
                 codes = dict.fromkeys(codes, exc.code)
-        if any(codes.values()):
-            return {'results': [{'errcode': code or ERR_BUY_FAILED, 'sale_id': sale}
-                                for sale, code in codes.items()]}
-        return {'results': [dict(errcode=OK, sale_id=sale, ID=sale, No=row['stuff_no'],
-                                 count=count, price=row['price'], money=count * row['price'])
-                            for sale, (row, count) in picks.items()]}
+        return {'results': [{'errcode': code or ERR_BUY_FAILED, 'sale_id': sale}
+                            for sale, code in codes.items()]}
 
     async def unsell(self, sale_id):
         listing = await self.own_listing(sale_id)

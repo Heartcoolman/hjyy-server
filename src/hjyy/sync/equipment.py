@@ -1,5 +1,5 @@
 """TW avatar/__init__.Properties:406 marks both equipment collections owner-only."""
-from .avatar import KEEP, PRIVATE
+from .avatar import KEEP, PRIVATE, SERVER
 from . import p9_equip_deep
 from .schema import Rule
 
@@ -25,6 +25,9 @@ _ITEM = Rule(dict, _FLAGS, children={
                                          'limit_refine_count', 'limit_refine_last_ts')},
     'refine_info': _REFINE, 'refine_info_new': _REFINE,
     'diamond_info': Rule(dict, _FLAGS, keys=(int,), item=Rule(int, _FLAGS)),
+    # server-only draft. Equip.diamond_info exposes only hole -> template.
+    # Remember which holes consumed bound stacks without changing that RPC.
+    '_diamond_bind': Rule(dict, SERVER | KEEP, keys=(int,), item=Rule(int, SERVER | KEEP)),
     'BASE_ATTR': Rule(dict, _FLAGS, children={
         **{k: Rule(int, _FLAGS) for k in ATTRS},
         **{k + '_rat': Rule(float, _FLAGS) for k in ATTRS},

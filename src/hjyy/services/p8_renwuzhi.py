@@ -1234,12 +1234,12 @@ def buy_stuff(state, tw, items, use_bound, stuff_dict, pool_index, now=0, rng=No
     # renwuzhi_goods_price.type_list=(2000, 0). Opt in to spending token
     # 2000 first, without adding it to the ordinary type-0 wallet.
     bound = min(cost, money_exchange.balance(base, 2000)) if use_bound else 0
-    if cost - bound > base.get('diamond', 0):
+    if cost - bound > money_exchange._available(base, 0):
         return _err(event, ERR_DRAW_MONEY_NOT_ENOUGH), []
     if bound:
         money_exchange._charge(base, 2000, bound)
     if cost > bound:
-        base['diamond'] -= cost - bound
+        money_exchange._charge(base, 0, cost - bound)
     for no, qty in stuff_dict.items():
         items.grant(work, no, qty)
     _commit(state, work)
@@ -1497,11 +1497,18 @@ def _card_inherit(work, tw, card_id, from_card_id):
     for _, plan in plans.items():
         if isinstance(plan, dict) and from_card_id in plan:
             return ERR_INHERIT_FROM_EQUIPED, False
-    ratio = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get(
-        'enhance_inherit_ratio', 0.8)
-    new_power = target.get('power', 0) + int(ratio * source.get('power', 0))
+    ratio = tw.get('renwuzhi_card_misc', 1)['enhance_inherit_ratio']
+    gain = int(ratio * source['power'])
+    new_power = target.get('power', 0) + gain
     level, power = enhance_level_and_power(
         tw, new_power, enh.get('enhance_exp_mode', 1), limit)
+    # renwuzhi_card_jicheng:355–372 prompts with text_msg[102374] for
+    # general loss. Only the help text [102364] mentions overflow. The
+    # two-ID RPC has no confirmation for discarding excess experience.
+    if not gain:
+        return ERR_INHERIT_FROM_ZERO_POWER, False
+    if power != new_power:
+        return ERR_INHERIT_TO_FULL_ENHANCE, False
     target['enhance_level'] = level
     target['power'] = power
     source['enhance_level'] = 0

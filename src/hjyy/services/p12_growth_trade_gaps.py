@@ -15,7 +15,7 @@ from uuid import uuid4
 from hjyy.storage import trade as store
 from hjyy.sync import p12_growth_trade as props
 from hjyy.sync.equipment import WORN
-from . import day_play, diamonds, equip_gems, equip_upgrade, money_exchange
+from . import day_play, diamonds, equip_gems, equip_upgrade, item_routing, money_exchange
 from . import p10_shenbing as artifact
 from . import secret_book, shop, silver_bank, trade
 from .tables import positive
@@ -269,6 +269,16 @@ class Purchase:
 # the XinDe bag and token 33. Confirm the exact goods in both shop indices.
 SMITH, NOTES, IRON_SHOP, IRON = 21026, 159, 162, 33
 
+# npcshop_items.currency_type -> stuff_item_no_to_type.stuff_type, verified
+# against both shop indices below. The vouchers and their outputs can live
+# on different tabs. Do not authorize unrelated specialized item types.
+_VOUCHER_ROUTES = {
+    **dict.fromkeys(range(301664, 301668), (392,)),  # 玉露令 -> 心诀
+    **dict.fromkeys((301192, 301193), (3, 3103)),   # 经脉
+    391013: (32,),                                 # 秘籍
+    **dict.fromkeys(range(3130124, 3130128), (3130,)),  # 妙物
+}
+
 
 def _vendor(tw, vendor, target, count, material, cost):
     if vendor == SMITH:
@@ -360,7 +370,8 @@ def npc_exchange(state, tw, args, now, bound):
     item = tw.rows['stuff_items'].get(real)
     require(item and not item.get('cycle_max_num') and real != material, shop.FORBIDDEN)
     route = tw.get('stuff_item_no_to_type', real)['stuff_type']
-    require((vendor == SMITH and route == 3113) or (vendor != SMITH and route == 3), shop.FORBIDDEN)
+    routes = (3113,) if vendor == SMITH else _VOUCHER_ROUTES.get(material, (3,))
+    require(route in routes, shop.FORBIDDEN)
     base = state['base']
     require(min(129, base['level']) >= max(row.get('level_limit', 0), item.get('level_require', 0)),
             shop.LEVEL)
@@ -371,6 +382,13 @@ def npc_exchange(state, tw, args, now, bound):
     if material == IRON:
         require(vendor == SMITH and base.get('weapon_coins', 0) >= cost, EXCHANGE_LACK)
         base['weapon_coins'] -= cost
+    elif material in _VOUCHER_ROUTES:
+        source = item_routing.destination(tw, material)
+        for root in {source, NORMAL_BAG}:
+            for instance, stack in item_entries(state.get(root, {})):
+                if stack['No'] == material:
+                    require(list(artifact._owners(state, instance)) == [root], INVALID)
+        require(item_routing.consume_material(state, tw, material, cost), EXCHANGE_LACK)
     else:
         require(material in tw.rows['stuff_items'], shop.FORBIDDEN)
         artifact._consume(state, tw, material, cost, EXCHANGE_LACK)
@@ -672,6 +690,8 @@ def transfer_gems(state, tw, args):
     for slot, number in source['diamond_info'].items():
         require(not equip_gems._slot(tw, state, new, target, slot, number), equip_upgrade.FAILED)
     target['diamond_info'] = source.pop('diamond_info')
+    if '_diamond_bind' in source:
+        target['_diamond_bind'] = source.pop('_diamond_bind')
     if source_id in state[WORN]:
         _save_slots(state, tw, source)
     if target_id in state[WORN]:

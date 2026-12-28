@@ -59,12 +59,22 @@ def _slot(tw, state, row, item, slot, no):
 
 def saved_fields(item, tw, row, state):
     if 'diamond_info' not in item:
+        if '_diamond_bind' in item:
+            raise FieldError((BAG,), 'invalid_diamond_bind')
         return {}
     slots = item['diamond_info']
     if (not unlocked(state, tw, 4) or type(slots) is not dict or len(slots) > len(SLOTS)
             or any(_slot(tw, state, row, item, i, no) for i, no in slots.items())):
         raise FieldError((BAG,), 'invalid_diamond')
-    return {'diamond_info': slots}
+    saved = {'diamond_info': slots}
+    if '_diamond_bind' in item:
+        bound = item['_diamond_bind']
+        if (type(bound) is not dict or not bound or any(
+                not positive(i) or i not in slots or type(v) is not int or v != 1
+                for i, v in bound.items())):
+            raise FieldError((BAG,), 'invalid_diamond_bind')
+        saved['_diamond_bind'] = bound
+    return saved
 
 
 def _trial(state):
@@ -74,20 +84,22 @@ def _trial(state):
                                     for k, v in state[diamonds.BAG].items()}}
 
 
-def _exchange(trial, bag, needs, output, count=1):
+def _exchange(trial, bag, needs, output, count=1, *, output_bind=0, taken=None):
     remaining = needs.copy()
     entries = sorted(diamonds.item_entries(trial[diamonds.BAG]), key=lambda pair: pair[1]['index'])
     for key, stack in entries:
         no = stack['No']
         if remaining.get(no):
             used = min(remaining[no], stack['wrap_count'])
+            if taken is not None:
+                taken.setdefault(no, []).extend([stack.get('bind', 0)] * used)
             bag.consume(trial, key, used)
             remaining[no] -= used
     if any(remaining.values()):
         return NOT_ENOUGH
     if output:
         try:
-            bag.grant(trial, output, count)
+            bag.grant(trial, output, count, bind=output_bind)
         except FieldError as exc:
             if exc.reason in ('bag_full', 'over_limit'):
                 return FULL
@@ -119,12 +131,20 @@ def socket(state, tw, raw_id, slot, no=None, *, remove=False):
         return (OK if available else NOT_ENOUGH), extra
     trial = _trial(state)
     needs = {} if remove else {no: 1}
-    if err := _exchange(trial, diamonds.DiamondItems.load(tw), needs, old):
+    bound, taken = item.get('_diamond_bind', {}).copy(), {}
+    if err := _exchange(trial, diamonds.DiamondItems.load(tw), needs, old,
+                        output_bind=bound.pop(slot, 0), taken=taken):
         return err, extra
     if remove:
         del slots[slot]
     else:
         slots[slot] = no
+        if taken[no][0]:
+            bound[slot] = 1
+    if bound:
+        item['_diamond_bind'] = bound
+    else:
+        item.pop('_diamond_bind', None)
     state[diamonds.BAG] = trial[diamonds.BAG]
     if slots:
         item['diamond_info'] = slots
