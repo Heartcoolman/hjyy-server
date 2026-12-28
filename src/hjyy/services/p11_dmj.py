@@ -506,6 +506,7 @@ class Run:
     jinling: object | None = None
     opening: bool = False
     prior_room: tuple | None = None
+    death_return_at: float | None = None
 
     def add(self, actor):
         self.monsters[actor.guid] = actor
@@ -769,6 +770,9 @@ class Instances:
         return others
 
     def private_monster_pool(self, run):
+        # No new combat while a failed solo room displays its result.
+        if run.mode == SOLO and (run.settled or run.phase in (FAIL, PARTIAL)):
+            return []
         return [mob for mob in run.monsters.values() if not mob.body.retired
                 and (not run.jinling or not run.jinling.hidden(mob))]
 
@@ -1304,6 +1308,13 @@ class Instances:
                              lambda state, letters: _settle_chain(
                                  self.world, run, player, state, letters, take, run.cleared_at or now),
                              extra=_close_solo if run.mode == SOLO else None)
+                # TW 63.1.1.79 server-only draft. dmj_single_handler:33 reads
+                # trial_state and pre_level. damijing_single_finish:365 sends
+                # rpc_dmj_single_failed at timer START, not permission to warp.
+                # Infer this grace period even on floor one (no prior prize UI).
+                if run.mode == SOLO and player.combat.dead:
+                    run.death_return_at = self.clock() + self.world.tw.get(
+                        'dmj_single_param', 1)['gameover_countdown']
             elif run.jinling:
                 await guild_pve.settle_jinling(self.world, run, player)
             elif run.phase == PASS:
@@ -1320,6 +1331,15 @@ class Instances:
                         and run.prior_room == (player.actor.body.spaceno, self.world.app.codec.wire(location)))
             if self.instance_for_player(player) is run or stranded:
                 if player.pending:
+                    return
+                # Wave 9 P15610–26: changing maps while dead raced the death UI.
+                # Flush the normal Revive event in the source room first.
+                if run.mode == SOLO and player.combat.dead:
+                    from . import revive
+                    await revive.revive(self.world, player, 'revive_nearest_place', time.time())
+                    if player.combat.dead:
+                        return
+                if run.death_return_at is not None and self.clock() < run.death_return_at:
                     return
                 await _remove_effects(self.world, run, player)
                 if run.jinling:

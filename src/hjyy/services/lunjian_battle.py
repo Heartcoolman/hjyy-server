@@ -38,6 +38,10 @@ ENTERING, PREPARING, FIGHTING, ENDED, SETTLED, ABANDONED, CLOSED = (
     'entering', 'preparing', 'fighting', 'ended', 'settled', 'abandoned', 'closed')
 # arena_consts.py, ArenaService.arena_do_event:212 and arena_top.py:595–708.
 BEGIN, REMOVE_BARRIER, PREPARE, BATTLE_END, GET_PREPARE, PLAYER_INFO, BATTLE_STATE = 1, 2, 3, 4, 5, 7, 11
+# TW 63.1.1.79 server-only draft. LunjianResultUI.__init__:23 sets
+# _time_leave_left=10. :271,288 tick once a second until close. Use the
+# running timer for a displayed verdict, lunjian[1].back_time for abandon.
+RESULT_SECONDS = 10
 # Server scheduling only, not a game rule.
 POLL_SECONDS = 0.2
 _STATES = WeakKeyDictionary()
@@ -60,6 +64,7 @@ class Side:
     profiles_sent: bool = False
     epoch: int | None = None
     returned: bool = False
+    leave_requested: bool = False
     gone: bool = False  # forfeit policy only: disconnected, not required in the arena
 
 
@@ -625,7 +630,6 @@ async def settle(world, battle):
         loser = battle.other(battle.winner)
         battle.record = dict(id=battle.id, arena=battle.arena, winner=winner.pid, loser=loser.pid,
                              finished=int(now), reason=battle.reason, score_delta={}, sides={})
-        battle.return_at = time.monotonic() + rules.config(world.tw)['back_time']
         for side in (first, second):
             player = side.player
             base = player.actor.properties.snapshot_root('base', View.OWNER)
@@ -640,13 +644,12 @@ async def settle(world, battle):
             player.session.log('protocol', event='lunjian_settle', battle=battle.id,
                                won=side is winner)
         state(world).records[battle.id] = battle.record
-    if cancelled:
-        battle.state = SETTLED
-        raise asyncio.CancelledError
     # Writes to one connection must never block another character lock. Keep the
     # battle ENDED until both sides have received their rewards, so tests and
     # callers waiting for SETTLED observe every settlement frame.
     try:
+        if cancelled:
+            raise asyncio.CancelledError
         for side in (first, second):
             if side.guid not in receipts:
                 continue
@@ -666,8 +669,19 @@ async def settle(world, battle):
                     except (OSError, ValueError) as exc:
                         world.app.gaps.error(exc, side.player.session)
     finally:
+        battle.return_at = time.monotonic() + RESULT_SECONDS
         battle.state = SETTLED
     return battle.record
+
+
+def request_leave(world, player):
+    """A result click can arrive while the other peer is receiving its verdict."""
+    battle = battle_for(world, player)
+    if not battle or battle.record is None or battle.state not in (ENDED, SETTLED):
+        return
+    side = battle.sides[player.actor.guid]
+    if not side.returned and not player.pending and _in_arena(world, battle, side):
+        side.leave_requested = True
 
 
 async def return_side(world, battle, side):
@@ -728,7 +742,11 @@ async def tick_battles(world, now):
                 abandon(world, battle, 'left')
         if battle.state == ENDED:
             await settle(world, battle)
-        if battle.state in (SETTLED, ABANDONED) and now >= battle.return_at:
+        if battle.state in (SETTLED, ABANDONED):
             for side in sides:
-                await return_side(world, battle, side)
-            close_battle(world, battle)
+                if not side.returned and (side.leave_requested or now >= battle.return_at):
+                    await return_side(world, battle, side)
+                    if current.by_guid.get(side.guid) is battle:
+                        del current.by_guid[side.guid]
+            if all(side.returned for side in sides):
+                close_battle(world, battle)

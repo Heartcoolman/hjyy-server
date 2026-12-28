@@ -891,6 +891,20 @@ def _grant_event_items(state, world, item, row):
             (getattr(world, 'task_items', None) or TaskItems.load(tw)).grant(state, ino, qty)
 
 
+async def play_finish_animation(player, tid, row):
+    """TW 63.1.1.79 server-only draft. Resume one pending hand-in on its callback.
+
+    imp_tasks:368 resolves task_no to the owned ID. TaskService:1318–1327
+    calls finish_task_animation(tid) without another finish_task (Wave 9
+    P15073–81). Main chapters have a separate second hand-in, e.g. 50606.
+    A standalone animation objective never implies intent to hand in.
+    """
+    session = player.session
+    if row.get('task_type') != 1:
+        session.finish_after_animation = (tid, row['no'], player.view.epoch)
+    await session.reply('task_play_finish_animation', {'task_no': row['no']})
+
+
 async def _mark(world, player, tid, number, field, *, value=None):
     generic = (story_engine.is_generic_main(world.tw, number) and not _legacy_segment(world.tw, number)
                or tid in cycled_tasks.SCHOOL_IDS)
@@ -917,6 +931,12 @@ async def _mark(world, player, tid, number, field, *, value=None):
         keys = tuple([field] + [k for k in extra if k and k != field])
     await notify_locked(world, player, receipt, tid, number, MODIFY, keys=keys,
                         client=field != ENTERED)
+    pending = getattr(player.session, 'finish_after_animation', None)
+    if field == rules.CUTSCENE and pending and pending == (tid, number, player.view.epoch):
+        # Consume before rechecking ownership, materials, rewards and transfer
+        # through the normal locked handler. A replay cannot settle twice.
+        player.session.finish_after_animation = None
+        return await request_locked(world, player, 'finish_task', tid.encode('ascii'))
 
 
 async def check_trap_locked(world, player):
@@ -1575,6 +1595,14 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
     if name in rules.REQUESTS:
         key = rules.REQUESTS[name]
         if key not in pending:
+            # TW npc_talk:822 → TaskService:1154 reports the local dialogue
+            # immediately before finish_task (Wave 9 P15072–73). 31457 has
+            # no finish_npc_no. This notice grants no objective or reward.
+            if (key == rules.DIALOG and number in beginner_treasury.GUIDES
+                    and pending == (rules.CUTSCENE,) and item.get(rules.DESTINATION)
+                    and not row.get('finish_npc_no')
+                    and tw.rows['finish_task_dialogs'].get(number, {}).get('type') == 2):
+                return None
             code = 15 if (item.get(key) or (key == rules.NORMAL_Q and item.get(key, -1) >= 0)) else STATE_ERROR
             return await _failure(session, name, tid, number, code)
         if strict_legacy and body.spaceno == island.SCENE and key != pending[0]:
@@ -1645,8 +1673,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                     return None
                 return await _failure(session, name, tid, number, rules.REQUIRED.get(key, 26))
         value_arg = 1 if key == rules.NORMAL_Q else (1 if key == rules.GAMEPLAY else None)
-        await _mark(world, player, tid, number, key, value=value_arg)
-        return None
+        return await _mark(world, player, tid, number, key, value=value_arg)
 
     if not fetching and name == side.HAND_IN:
         if rules.HAND_IN in pending:
@@ -1664,8 +1691,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             player.task_arrival.finish = True
             return None
         if pending == (rules.CUTSCENE,):
-            await session.reply('task_play_finish_animation', {'task_no': number})
-            return None
+            return await play_finish_animation(player, tid, row)
         return await _failure(session, name, tid, number, rules.REQUIRED.get(pending[0], STATE_ERROR))
     if not fetching and mat_targets:
         snapshot = props.snapshot(View.OWNER)

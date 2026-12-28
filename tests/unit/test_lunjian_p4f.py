@@ -32,7 +32,7 @@ HOME = 8  # 云梦, scene_info space_type 0, not a diagnostics visit scene.
 C2S = {'lunjian_add_hangup_time': 1, 'lunjian_add_map_bucket': 0, 'lunjian_add_wei_bucket': 0,
        'lunjian_match': 0, 'lunjian_remove_match': 0, 'lunjian_result_world_entities': 2,
        'lunjian_reward': 0, 'arena_get_prepare': 0, 'arena_get_battle_prepare_state': 0,
-       'arena_prepare': 0, 'after_loading_completed_for_test': 1}
+       'arena_prepare': 0, 'arena_leave_battle_space': 0, 'after_loading_completed_for_test': 1}
 S2C = ('lunjian_do_event', 'rpc_lunjian_ask_to_add_map', 'rpc_lunjian_ask_to_add_wei',
        'rpc_lunjian_can_enter_prepare_space')
 
@@ -355,6 +355,7 @@ class Requests(WorldCase):
             self.assertEqual(self.ljroot(a)['day_finish_num'], 1)
             # Back to the original scene, position and a fresh space id.
             for client in (a, b):
+                await client.call(self.server.rpc_catalog.get('arena_leave_battle_space').index)
                 await self.until(client, 'on_teleport_in')
                 self.assertEqual((client.map_no, client.space_id), home[client][:2])
                 self.assertTrue(all(math.isclose(x, y, abs_tol=1e-3)

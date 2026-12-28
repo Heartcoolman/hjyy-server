@@ -47,6 +47,11 @@ async def _reward(world, player, session, args):
     await lunjian_match.reward_locked(world, player)
 
 
+async def _leave(world, player, session, args):
+    # LunjianResultUI._on_click_leave:297 → ArenaService:126.
+    lunjian_battle.request_leave(world, player)
+
+
 async def _hangup(world, player, session, args):
     seconds, = args
     if type(seconds) is not int or seconds < 0:
@@ -71,6 +76,7 @@ _REQUESTS = {
     'lunjian_add_wei_bucket': (0, _wei),
     'lunjian_add_map_bucket': (0, _map),
     'lunjian_reward': (0, _reward),
+    'arena_leave_battle_space': (0, _leave),
     'lunjian_add_hangup_time': (1, _hangup),
     'lunjian_result_world_entities': (2, _entities),
 }
