@@ -962,6 +962,29 @@ def _force_event(tw, name, args, now):
     raise guild.GuildError(NO_REGION if _battle_period(tw, now) else NOT_STARTED)
 
 
+def _event_endings(db, tw, host):
+    """ForcesTaskTip:196 stores one branch per event per avatar.
+
+    forces_mainpage:140–180 and forces_task_tip:60–93 expect server totals,
+    indexed by event and one-based branch. Read committed choices for this
+    host, including offline participants. Never transmit personal maps.
+    """
+    rows = db.execute("""
+        SELECT json_extract(field.value, '$[1]')
+        FROM avatars a JOIN sync_state s ON s.entity=a.id
+        JOIN json_each(s.document, '$.map') field
+        WHERE a.server_id=? AND a.remove_ts=0 AND json_extract(field.value, '$[0]')='forces'
+        """, (host,))
+    totals = {}
+    events = tw.rows['forces_all_events']
+    for (encoded,) in rows:
+        choices = _unpack(json.loads(encoded)).get('forces_event_diff_end', {})
+        for event, branch in choices.items():
+            if positive(branch) and branch <= events.get(event, {}).get('branch_num', 0):
+                totals.setdefault(event, Counter())[branch] += 1
+    return {event: dict(counts) for event, counts in totals.items()}
+
+
 def _reply(name, code, data):
     # imp_forces:14-120, imp_guild:396/767, guild_battle_service:86,
     # guild_battle_shop:606/643, imp_guild_practice:62.
@@ -981,7 +1004,7 @@ def _reply(name, code, data):
         return 'rpc_guild_send_email_back', {'errcode': code}
     if name == 'forces_get_forces_all_score':
         return 'rpc_get_forces_all_score', data
-    if name in ('get_all_cur_event', 'get_force_member_info'):
+    if name in ('get_all_cur_event', 'get_force_member_info', 'get_forces_event_diff_end'):
         return name, data
     if name == 'rpc_guild_get_force_battle_history_seasons':
         return name + '_back', data
@@ -1152,6 +1175,9 @@ async def _inspect(world, player, name, op, args, now):
         return relations(tw, args[0])
     if name == 'get_force_member_info':
         return await db.chat(_public_members, tw, world.app.codec, world.app.config.server_id, args[0])
+    if name == 'get_forces_event_diff_end':
+        # forces_service:507–512 -> imp_forces:38, same-name Dict reply.
+        return await db.chat(_event_endings, tw, world.app.config.server_id)
     if name == 'get_all_cur_event':
         # forces_service:503 caches live event instances. Static templates are not live instances.
         return {}

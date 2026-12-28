@@ -15,7 +15,7 @@ from hjyy.sync.p11_team import PVP, SAFE
 from hjyy.sync.schema import View
 
 SERVER_DRAFT_POLICY = {
-    'area': 'XZ polygons include edges. Circular safe zones and type 2 regions are both protected. '
+    'area': 'XZ polygons include edges. Only consensual duels inside a leitai may cross safe zones. '
             'A type 5 perimeter is a warning area. Unknown private areas cannot be duel venues.',
     'spar': 'Only two consenting nearby solo players may spar in public. No arena points or loot. '
             'Use an HP overlay, as in lunjian_battle. Void on loss of visibility, team or map change.',
@@ -220,12 +220,16 @@ class Sparring:
         if any(not ordinary(self.world, p) or p.combat.dead or _root(p, 'attr')['HP'] <= 0
                or (start and p.combat.in_battle) for p in (first, second)):
             return 9
+        ring = self._ring(first)
         if (first.actor.body.spaceno != second.actor.body.spaceno
                 or getattr(first.view.members.get(second.actor.guid), 'actor', None) is not second.actor
                 or getattr(second.view.members.get(first.actor.guid), 'actor', None) is not first.actor
-                or self._ring(first) != self._ring(second)):
+                or ring != self._ring(second)):
             return 11
-        if self.protected(first) or self.protected(second):
+        # ArenaService:539 and ArenaProp:28 use leitai[scene].area_list.
+        # The entire Jinling ring is inside spaces.s7.region[18]. Keep the
+        # normal safe-area state intact, including for everyone watching.
+        if not ring and (self.protected(first) or self.protected(second)):
             return 11
         gid = _root(first, 'guild').get('gid')
         if (gid and gid == _root(second, 'guild').get('gid')
@@ -369,13 +373,18 @@ class Sparring:
         active = bool(battle)
         if zone is None and current['is_in_qiecuo'] == active:
             return
+        pid = _pid(player)
 
         def update(data):
             if zone is not None:
                 data['safe_area'] = zone
-            data['qiecuo'].update(is_in_qiecuo=active,
-                                  battle_ids={uid: i for i, uid in enumerate(battle.players, 1)}
-                                  if battle else {})
+            # PlayerFactionHandler:260–268,769–776 requires both flags.
+            # Membership in qiecuo.battle_ids means FRIEND (own side).
+            # Never change another arena's state on an ordinary zone tick.
+            if current['is_in_qiecuo'] != active:
+                data['qiecuo'].update(is_in_qiecuo=active, battle_ids={pid: 1} if active else {})
+                if 'is_in_battle' in data.get('arena', {}):
+                    data['arena']['is_in_battle'] = active
 
         try:
             await self.manager.commit(player, update)

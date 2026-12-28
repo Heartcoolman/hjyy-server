@@ -33,28 +33,60 @@ def _peer_panel(world, viewer, record):
     """TW 63.1.1.79 server-only draft. Local profile callback only.
 
     team_main.py:922 → float_menu.py:139,190 → peer_new_main.py:103.
-    peer_equip_info.py:547 iterates equip_views and calls .get on appearance
-    without a default. That map must exist even for an offline target. The
-    owner's appearance.makeup_plan, face_info and wardrobe are private.
+    peer_equip_info.py:547–608 builds the showroom from the worn views,
+    appearance.{hair,face,cloth} and base.face_info/version. In
+    local_entity_view_handler.py:61,101 the version selects the skeleton
+    and only a nonempty face_info creates a head. Never send saved plans.
     """
-    record['appearance'] = {}
+    from . import b3_collect_look as looks, p11_team
+
     pid = record['id']
-    team = world.teams.by_member.get(viewer)
-    if (not team or world.teams.by_member.get(pid) is not team
-            or world.teams.blocked(viewer, pid)):
+    source, player = world.teams.active(viewer), world.teams.active(pid)
+    if not source or not player or world.teams.blocked(viewer, pid):
         return
-    player = world.teams.active(pid)
-    if player is None:
+    # ArenaService._qiecuo_invite_back:180–184 checks online and space.space_no.
+    # A lookup by id alone grants no access to a player's location.
+    if (source.actor.body.spaceno == player.actor.body.spaceno
+            and getattr(source.view.members.get(player.actor.guid), 'actor', None) is player.actor
+            and getattr(player.view.members.get(source.actor.guid), 'actor', None) is source.actor
+            and p11_team.ordinary(world, player)):
+        record['space'] = dict(space_no=player.actor.body.spaceno)
+    team = world.teams.by_member.get(viewer)
+    if not team or world.teams.by_member.get(pid) is not team:
         return
     props = player.actor.properties
+    base = props.snapshot_root('base', View.OWNER)
+    # PeerPropertyBase:413–454 delegates to character_property_info.py:1246–1288.
+    # The client subtracts player_exp_level[level-1].total_need_exp itself.
+    level = base['level']
+    record['base'].update(level=level, exp=max(world.tw.level_start(level), base['exp']))
+    for key in ('school', 'body_type', 'old_school', 'rebirth_level'):
+        if key in base:
+            record['base'][key] = base[key]
+    preview = player.session.char.appearance
+    record['appearance'] = {k: preview[k] for k in ('hair', 'face', 'cloth')
+                            if type(preview.get(k)) is int and preview[k] > 0}
+    if base.get('face_info'):
+        try:
+            face = looks.face_preview(base, record['base']['body_type'])
+        except (looks.Refused, ValueError):
+            pass  # Opaque or malformed creation data must stay private.
+        else:
+            for key in ('face_info', 'face_info_version'):
+                record['base'][key] = face[key]
+            record['appearance'].update(hair=face['hair'], face=face['face'])
     worn = props.snapshot_root('equip_views', View.OBSERVER)
-    views = list(worn.get('dress_views', {}))
-    record.update(equip_views=views, if_hide_weapon=worn.get('hide_weapon', False),
+    views = worn.get('dress_views', {})
+    # equip_service.py:1397–1412 and view.py:1595–1631. Only the active
+    # public transform and hair scheme, never the inventory or colour slots.
+    record.update(equip_views=list(views), if_hide_weapon=worn.get('hide_weapon', False),
+                  dyeing_info={no: item['dyeing_param']['meshes'] + item['dyeing_param']['transform']
+                               for no, item in views.items() if 'dyeing_param' in item},
+                  hair_dyeing={no: item['hair_cur_plan'] for no, item in views.items()
+                               if 'hair_cur_plan' in item},
                   dress_pos={str(no): pos for no, pos in worn.get('dress_pos', {}).items() if no in views})
-    # PeerPropertyBase:418, PeerEuipinfo:625. Only current teammates
-    # already receive XIUWEI in team.players_base. Never forward owner attr.
-    public = props.snapshot_root('attr', View.OBSERVER)
-    record['attr'] = {key: public[key] for key in ('HP', 'HP_MAX') if key in public}
+    attr = props.snapshot_root('attr', View.OWNER)
+    record['attr'] = {key: attr[key] for key in ('HP', 'HP_MAX', 'MP', 'MP_MAX', 'GP', 'GP_MAX')}
     record['attr']['XIUWEI'] = team.profiles[pid]['XIUWEI']
 
 
@@ -78,7 +110,10 @@ async def _profiles(session, peers, name, args):
         rows = await app.db.chat(store.profiles, app.config.server_id, ids)
         for pid, base in rows.items():
             record = info(pid, base, peers, app.codec)
-            _peer_panel(app.world, session.entity.wire_id, record)
+            # peer_equip_info:587 has no default, even for an offline target.
+            record['appearance'] = {}
+            if name == 'query_player_info':
+                _peer_panel(app.world, session.entity.wire_id, record)
             records[record['id']] = record
     await session.reply('rpc_helper_from_server', callback, records)
 

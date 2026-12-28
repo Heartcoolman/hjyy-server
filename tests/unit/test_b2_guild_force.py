@@ -264,7 +264,7 @@ class GuildForce(fixture.GuildCase):
         stamp = int(datetime(2026, 12, 26, tzinfo=day_play.TZ).timestamp())
         times = svc._window(self.tw, stamp)
         self.assertEqual(datetime.fromtimestamp(times['start_time'], day_play.TZ).weekday(), 0)
-        self.assertEqual(len(ROUTES), 77)
+        self.assertEqual(len(ROUTES), 78)
         self.assertEqual((await self.send(self.leader, 'get_all_cur_event'))[0][1], [{}])
         self.assertEqual((await self.send(self.leader, 'force_set_manifesto', '宣言'))[0][1][0], 116292)
         self.assertEqual((await self.send(self.member, 'navigate_guild_force_battle_to_pos'))[0][1],

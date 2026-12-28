@@ -127,7 +127,8 @@ class Social(Loopback):
             callback, result = await client.wait_rpc(reply)
             self.assertEqual(callback, 1)
             panel = result[pid.decode()]
-            self.assertEqual(panel['appearance'], {})
+            self.assertEqual(panel['appearance'], {k: other.props['appearance'][k]
+                                                   for k in ('hair', 'face', 'cloth')})
             self.assertIsInstance(panel['equip_views'], list)
             self.assertEqual(panel['base']['nickname'], info['nickname'])
             self.assertEqual(panel['attr']['XIUWEI'], info['XIUWEI'])

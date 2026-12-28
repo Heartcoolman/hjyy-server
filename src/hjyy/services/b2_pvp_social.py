@@ -1347,6 +1347,12 @@ async def handle(session, name, args):
     player = world.players.get(session.entity.guid)
     if not battle._live(world, player) or player.session is not session or player.pending:
         return
+    if name == 'chaqi_invite':
+        # player_popup[21] -> chaqi_service:100,129–143. This activity
+        # has no local instance. chaqi_consts:9,22,44 supplies only the
+        # generic failure here, so explain it via text_msg[152216] = {0}.
+        await session.reply('chaqi_do_event', dict(event=1, errcode=5, data={}))
+        return await session.reply('rpc_notice_pop', 152216, ['本機尚未開放插旗切磋，可前往金陵擂台比武。'])
     if name in ('chat_group_enter_anonymouse', 'chat_del_history') and await anonymous(
             session, name, args):
         return
