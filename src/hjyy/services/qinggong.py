@@ -121,6 +121,30 @@ def _reject(player, name, reason):
     session.app.gaps.record('action', name, reason, session=session)
 
 
+async def tutorial_drop(session, name, args):
+    """XinshouManager:36–52,63–69 -> StateXinshouDropDie:133–144.
+
+    The local area check starts an animation. Its completion is a notice
+    without a callback, position or damage. The server's last checked pose
+    can still be inside the polygon (pure P1317–1323). Never infer a death.
+    """
+    from .chapter import FINISHED
+
+    world, guid = session.app.world, session.entity.guid
+    player = world.players.get(guid)
+    if player is None or player.session is not session:
+        return
+    async with player.lock:
+        if world.players.get(guid) is not player or player.pending or session.state != 'IN_GAME':
+            return
+        body = player.actor.body
+        entry = world.tw.rows['xinshou_info'].get(body.school)
+        if (entry and body.spaceno in entry['space_no'] and entry.get('drop_cutscene')
+                and not player.actor.properties.snapshot_root(FINISHED, View.OWNER).get(entry['abandon_task'])):
+            session.log('protocol', event='action_notice', rpc_name=name,
+                        scene=body.spaceno, epoch=player.view.epoch)
+
+
 async def _publish(world, player, jump, *, event=None, force_fall=False, refresh=True,
                    after_commit=None, dismount=False, combat_rate=False):
     replies = []
@@ -221,9 +245,9 @@ async def _change(world, player, code, *, force_fall=False):
             wudang = school == 4 and player.actor.body.body_type == 1
             air.set_fast_jump(tick, second=wudang and code == (FAST | JUMP | START | 2),
                               active=wudang and code == (FAST | JUMP | START | 3))
-        # StateJump._change_state:149 plays fly_stand_1003. Its final descent
+        # StateJump._change_state:170–175 plays fly_move/stand_1003. Its descent
         # can precede both FALL and LAND cues (:504,520). Arm only after payment.
-        if code == (STAND | JUMP | START | 3):
+        if code & START and code & (STAND | SLOW) and code & STAGE == 3:
             air.start_standing_return(tick)
         air.jump_state = 0 if end else code
         air.speed_limit = speed_limit
