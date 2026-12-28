@@ -21,7 +21,7 @@ from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
 from . import adventure, entrance_npcs, friends, kill_rewards, task_collection
-from . import gifts, item_routing, secret_book, silver_bank, trade, welfare
+from . import dyeing, gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
@@ -675,7 +675,7 @@ class World:
                     repaired |= repair_unsafe_outfits(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
-                    refresh_chamber(data, tw, int(time.time()))
+                    repaired |= refresh_chamber(data, tw, int(time.time()))
                     tasks.initialize(data)
                     Combat.resolve_killer(tw, base)
                     if 'exp' not in base:
@@ -745,6 +745,7 @@ class World:
                     qinggong.initialize(data, tw, now)
                     repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
                     repaired |= replace_effects.initialize(data, tw, int(now))
+                    repaired |= p8_achieve_book.repair_expired_chat_custom(data, tw, int(now))
                     repaired |= p8_achieve_book.restore_yayun(data, tw)
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
@@ -1197,6 +1198,7 @@ class World:
 
         def checked(state):
             old_school = state['base'].get('school')
+            old_body_type = state['base'].get('body_type')
             old_level = state['base']['level']
             result = mutate(state)
             if self.app.config.catalog_items:
@@ -1205,6 +1207,9 @@ class World:
                     raise FieldError(('base', 'level'), 'level_cap')
                 if old_school != base['school']:
                     story_tasks.change_school(state, self.tw, old_school, int(time.time()))
+                if base.get('body_type') != old_body_type:
+                    repair_unsafe_outfits(state, self.tw)
+                    dyeing.refresh(self.tw, state)
                 p9_equip_deep.refresh_view(state, self.tw)
                 xingshang_yabiao.project_goods(state)
                 growth.recalculate(state, self.tw, config=self.app.config)

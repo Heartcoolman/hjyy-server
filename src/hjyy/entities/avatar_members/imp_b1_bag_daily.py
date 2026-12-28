@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from generated import common_pb2 as pb
 from hjyy.protocol.prop_codec import decode, encode, encode_args
-from hjyy.services import auction, b1_bag_daily as svc, p9_zongpai, shop, trade
+from hjyy.services import auction, b1_bag_daily as svc, p9_guanshan, p9_zongpai, shop, trade
 from hjyy.services.tables import TableError
 from hjyy.sync import b1_bag_daily as fields
 from hjyy.sync.live import FieldError
@@ -220,6 +220,8 @@ async def _settle(session, player, name, args, now):
         if tx:
             tx.commit(db, entity, saved)
         elif preview is not None:
+            # Login checks the selection row against the saved body before restoring dyes.
+            p9_guanshan.commit_school(db, entity, saved)
             p9_zongpai.commit_appearance(db, entity, saved, preview)
 
     receipt = await world.change_locked(player, op, mutate, extra_commit=commit if tx or name == _BODY else None)

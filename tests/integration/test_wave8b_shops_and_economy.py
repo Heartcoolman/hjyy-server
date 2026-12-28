@@ -12,6 +12,8 @@ from hjyy.services import replace_effects, shop
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.storage import guild as store
 from hjyy.sync.b2_guild_force import LOCAL
+from hjyy.sync.schema import View
+from hjyy.sync.store import Checkpoints
 from tests.integration import test_wave_p9_p10_p11 as prior
 from tests.integration.lv129_support import Loopback
 from tests.integration.test_dungeon_coop import IDX_MAP
@@ -183,20 +185,18 @@ class Economy(Loopback):
         await self.read_event(peer, 'chat_do_event')
         event, = await self.rpc(peer, 'chat_use_custom_show', 'touxiang', frame, back='chat_do_event')
         self.assertEqual(event['errcode'], 0)
-        await self.edit(role, lambda s: s['chat']['custom_show_expire_ts']['touxiang'].update(
-            {frame: int(time.time()) - 1}))
+        expired = int(time.time()) - 1
+        await self.edit(role, lambda s: s['chat']['custom_show_expire_ts']['touxiang'].update({frame: expired}))
         self.assertEqual(self.snapshot(role)['chat']['custom_show']['touxiang'], frame)
         await self.restart()
-        # The primary branch owns runtime.py. Exercise the repair at its
-        # post_restore boundary here, then verify another unpatched cold login.
-        restore = book.restore_yayun
-
-        def on_login(state, tw):
-            return book.repair_expired_chat_custom(state, tw, int(time.time())) | restore(state, tw)
-
-        with patch.object(book, 'restore_yayun', on_login):
-            peer, role = await self.resume(0)
+        peer, role = await self.resume(0)
         self.assertNotIn('touxiang', peer.props['chat']['custom_show'])
+        # Read the checkpoint before logout or another login can repair it again.
+        props = role.actor.properties
+        with Checkpoints(self.config.database) as db:
+            saved = db.load(props.entity_id, props.guid, props.schema, props.version, {}).snapshot(View.STORE)
+        self.assertNotIn('touxiang', saved['chat']['custom_show'])
+        self.assertEqual(saved['chat']['custom_show_expire_ts']['touxiang'][frame], expired)
         await self.restart()
         peer, role = await self.resume(0)
         self.assertNotIn('touxiang', self.snapshot(role)['chat']['custom_show'])

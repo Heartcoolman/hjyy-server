@@ -90,6 +90,49 @@ class Recovery(Loopback):
         self.assertEqual(self.snapshot(role)['equip_views'], saved['equip_views'])
         self.assertEqual(peer.props['equip_views']['1657']['dyeing_color'], [0, 0, 0])
 
+    async def test_body_change_replaces_unsafe_white_before_projection_and_relogin(self):
+        peer, role = await self.new_peer(0, school=3, level=129)
+        self.assertEqual(self.base(role)['body_type'], 0)
+
+        def setup(state):
+            state['equip_views']['has_views'][1657] = -1
+            state['base']['gold'] = self.tw.get('cloth_color_plan_cost', 2)['price']
+            self.world.normal_items.grant(state, 366003, 320)
+            self.world.normal_items.grant(state, 376001, 1)
+
+        await self.edit(role, setup)
+        await self.rpc(peer, 'rpc_dress_equip_view', [1657], 0, back='equips_do_event')
+        await self.rpc(peer, 'rpc_unlock_dyeing_plan', 1657, 1, back='equips_do_event')
+        colors = [[.5, 0., 0.], [.5, 0., 1.]]
+        for i, params in enumerate(colors):
+            await self.rpc(peer, 'rpc_equip_view_dyeing', 1657, i, params, back='equips_do_event')
+        props = role.actor.properties
+        self.assertEqual(props.snapshot_root('equip_views', View.OBSERVER)['dress_views'][1657]['dyeing_color'], [255]*3)
+        name = 'rpc_change_body_type_by_stuff'
+        self.assertEqual(await self.rpc(peer, name, *transfer_args(3, 2)[1:], 376001, back=name + '_back'), [0, {}])
+        equip = self.snapshot(role)['equip_views']
+        self.assertEqual(equip['dyeing'][1657]['used_dyeing_plan'], 0)
+        self.assertEqual(equip['dyeing'][1657]['dyeing_plans'], colors)
+        self.assertEqual(props.snapshot_root('equip_views', View.OBSERVER)['dress_views'][1657]['dyeing_color'], [0]*3)
+        self.assertEqual(self.item_count(role, 376001), 0)
+        await self.restart()
+        peer, role = await self.resume(0)
+        self.assertEqual(role.session.char.body_type, 2)
+        self.assertEqual(peer.props['equip_views']['1657']['dyeing_color'], [0]*3)
+
+    async def test_chamber_rollback_alone_is_checkpointed_without_refunding_quota(self):
+        _, role = await self.new_peer(0, school=3)
+        now = int(time.time())
+
+        def legacy(state):
+            state[chamber.BOOK] = {'ts_refresh': now + 86400, '315000': dict(No=315000, buy_count_day=1)}
+            return b'clock'
+
+        _, _, saved = await self.legacy_login(role, legacy)
+        book = saved[chamber.BOOK]
+        self.assertTrue(now <= book['ts_refresh'] <= int(time.time()))
+        self.assertEqual(book['315000']['buy_count_day'], 1)
+
     async def test_old_checkpoint_repairs_before_first_snapshot_and_survives_second_login(self):
         _, role = await self.new_peer(0, school=6, level=129)
         now = int(time.time())
