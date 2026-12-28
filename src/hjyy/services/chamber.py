@@ -48,11 +48,10 @@ def refresh_chamber(state, tw, now):
     # the empty typed bag at login, without manufacturing any purchases.
     book = state.setdefault(BOOK, {})
     if not book:
-        return
+        return False
     ts = book.get('ts_refresh')
-    if type(ts) is not int or not 0 < ts <= now:
+    if type(ts) is not int or ts <= 0:
         raise FieldError((BOOK,), 'invalid_refresh')
-    rollover = _day(tw, ts) < _day(tw, now)
     for key, entry in book.items():
         if key == 'ts_refresh':
             continue
@@ -60,10 +59,19 @@ def refresh_chamber(state, tw, now):
         if (not positive(no) or key != str(no) or no not in tw.rows['chamber_items']
                 or not _valid_count(tw, no, count)):
             raise FieldError((BOOK,), 'invalid_count')
-    if rollover:
+    # SERVER_DRAFT_POLICY: tolerate short clock skew. A larger rollback
+    # rebases the timestamp only, never the quota, even across a TW day.
+    if ts > now:
+        if ts <= now + 120:
+            return False
+        state[BOOK] = dict(book, ts_refresh=int(now))
+        return True
+    if _day(tw, ts) < _day(tw, now):
         state[BOOK] = {k: dict(No=v['No'], buy_count_day=0)
                        for k, v in book.items() if k != 'ts_refresh'}
         state[BOOK]['ts_refresh'] = now
+        return True
+    return False
 
 
 def _quote(row):

@@ -61,8 +61,9 @@ def view_safe(tw, view_id):
 
 def repair_unsafe_outfits(data, tw):
     """Detach only known hazardous selections before restore and the first snapshot."""
+    from . import dyeing
     equip = data.get('equip_views', {})
-    changed = False
+    changed = dyeing.repair_selection(tw, data)
     # Checkpoints key both maps by view number. Only snapshot.outfit_fields
     # converts dress_views to the public slot -> view mapping.
     for field in ('dress_views', 'dress_pos'):
@@ -294,6 +295,11 @@ class Outfits:
         _require(view_safe(self.tw, view_no), 'unsafe_resource')
         return self._sources(base, style)
 
+    def owned_sources(self, base, view_no, owned):
+        """Verify existing rights, including cloth_upgrade parents, without authorizing wear."""
+        _require(view_no in owned, 'locked')
+        return self._sources(base, self.info(view_no), owned)
+
     def _selected(self, base, owned, numbers):
         styles = []
         for number in numbers:
@@ -356,10 +362,9 @@ class Outfits:
         owned = equip['has_views']
         for no, end in owned.items():
             _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
-            style = self.info(no)
             # Old grants must remain valid even when unsafe to render.
-            sources = self._sources(state['base'], style, owned)
-            if style.view_type in _EFFECTS:
+            sources = self.owned_sources(state['base'], no, owned)
+            if self.tw.get('equip_views', no)['view_type'] in _EFFECTS:
                 # A timed-only effect (e.g. 10014) cannot turn permanent on restore.
                 mode = 2 if end == -1 else 1
                 _require(any(self.tw.rows['stuff_items'][item].get('unlock_mode') == mode

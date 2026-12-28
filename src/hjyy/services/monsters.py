@@ -78,6 +78,20 @@ def _attack(tw, proto, template=None):
                 return row, point, radius, delay
 
 
+def model_available(tw, model):
+    # TW 63.1.1.79 monsters_show.model_id references model, including
+    # model[0] (空). A positive ID alone is not a resource check.
+    return type(model) is int and model >= 0 and tw.rows['model'].get(model, {}).get('model_id') == model
+
+
+def check_template(tw, number, template):
+    display = tw.get('monsters_show', number)
+    if template.get('No') != number or display.get('No') != number:
+        raise TableError('monsters', number, reason='invalid_template')
+    if not model_available(tw, display.get('model_id')):
+        raise TableError('monsters_show', number, 'model_id', 'missing_model')
+
+
 @dataclass(frozen=True, slots=True)
 class MonsterPoint:
     scene: int
@@ -126,10 +140,7 @@ class MonsterPoint:
     def template_at(cls, tw, scene, serial, number, xyz, yaw, *, refresh=None, task_id=None,
                     world_space=None):
         template = tw.get('monsters', number)
-        display = tw.get('monsters_show', number)
-        if (template.get('No') != number or display.get('No') != number
-                or not positive(display.get('model_id'))):
-            raise TableError('monsters', number, reason='invalid_template')
+        check_template(tw, number, template)
         proto = tw.get('proto_monsters', template['prototype_id'])
         innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
         if refresh is not None:
@@ -197,7 +208,12 @@ def world_points(tw, scene, space):
         for row in rows:
             if region and not row.get('refresh_time'):  # e.g. s5[10010]
                 continue
-            point = MonsterPoint.load(tw, scene, row['serial_id'], region, world_space=space)
+            try:
+                point = MonsterPoint.load(tw, scene, row['serial_id'], region, world_space=space)
+            except TableError as exc:
+                if exc.reason != 'missing_model':
+                    raise
+                continue  # Keep the rest of the map available.
             if not point.attackable:
                 continue  # s35[5..8] sand tornadoes 20007 have no direct attack
             points.append(point)

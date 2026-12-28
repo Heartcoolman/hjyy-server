@@ -1,4 +1,4 @@
-"""TW ordinary bag food and medicine. All durable edits use the character lock."""
+"""TW 63.1.1.79 food and medicine. Identity food is a server-only draft."""
 from collections.abc import Mapping
 import time
 from uuid import uuid4
@@ -6,7 +6,7 @@ from uuid import uuid4
 from hjyy.sync.live import FieldError
 from hjyy.sync.recovery import COOLDOWNS, DATA, TIMERS
 from hjyy.sync.schema import View
-from . import battle_effects, item_settings
+from . import battle_effects, item_routing, item_settings
 from .combat_effect import combat_effect
 from .movement import movement_delivery
 from .stacks import BAD_COUNT, BAD_ID, BAD_ITEM, OK, USE
@@ -19,6 +19,7 @@ FORBIDDEN, LOW_LEVEL, IN_BATTLE = 6, 109053, 109013
 FULL = {'HP': 105102, 'MP': 105103}
 COOLING = {'HP': 105105, 'MP': 105104}
 REGEN_INTERVAL_MS = 2000
+IDENTITY_BAG = 'identity_stuffs_data'
 
 
 def wall_ms():
@@ -59,11 +60,14 @@ def _supported(tw, row):
 
 
 def _is_buff_food(tw, row):
-    if not isinstance(row, Mapping):
+    if (not isinstance(row, Mapping) or row.get('type') != 3 or row.get('subtype') != 26
+            or not positive(row.get('buff_no')) or f"{row['buff_no']}_1" not in tw.rows['buffs']):
         return False
-    return (row.get('type') == 3 and row.get('subtype') == 26
-            and positive(row.get('buff_no'))
-            and f"{row['buff_no']}_1" in tw.rows['buffs'])
+    # 341905 shares 341026's buff_no but its button 38 is synthesis, not use (32).
+    if item_routing.destination(tw, row['no']) == IDENTITY_BAG:
+        button = tw.rows['stuff_button_config'].get(row.get('click_button_config'), {})
+        return button.get('button1_function') == 13
+    return True
 
 
 def supports(tw, row):
@@ -355,11 +359,11 @@ async def tick(world, player):
     await _auto_use(world, player)
 
 
-async def _use_buff_food_locked(world, player, key, count, item, row):
+async def _use_buff_food_locked(world, player, key, count, item, row, root):
     props, session = player.actor.properties, player.session
     item_no = item.get('No')
     draft = props.snapshot(View.STORE)
-    bag = draft.get(NORMAL_BAG)
+    bag = draft.get(root)
     entry = bag.get(key) if isinstance(bag, dict) and type(key) is str else None
     if (not isinstance(entry, Mapping) or key == 'capacity' or key in draft.get(BAG, {})
             or entry.get('No') != item_no):
@@ -385,12 +389,12 @@ async def _use_buff_food_locked(world, player, key, count, item, row):
                          battle=bool(getattr(player.combat, 'in_battle', False)))
 
     def deduct(state):
-        stack = state[NORMAL_BAG].get(key)
+        stack = state[root].get(key)
         if (not isinstance(stack, Mapping) or stack.get('No') != item_no
                 or stack.get('wrap_count', 0) < 1):
-            raise FieldError((NORMAL_BAG,), 'invalid_item')
+            raise FieldError((root,), 'invalid_item')
         if stack['wrap_count'] == 1:
-            del state[NORMAL_BAG][key]
+            del state[root][key]
         else:
             stack['wrap_count'] -= 1
         return b'use_buff_food'
@@ -406,16 +410,24 @@ async def _use_buff_food_locked(world, player, key, count, item, row):
 async def use_locked(world, player, key, count, *, multi=False):
     """Return False when another verified single-item handler should receive this item."""
     props, session = player.actor.properties, player.session
+    root = NORMAL_BAG
     owner_bag = props.snapshot_root(NORMAL_BAG, View.OWNER)
     item = owner_bag.get(key) if type(key) is str else None
+    if item is None and type(key) is str and not multi:
+        # stuff_consts.get_bag_name_by_type:785–860, stuff_item_no_to_type
+        # [341026].stuff_type=341. Keep old ordinary stacks usable too.
+        root = IDENTITY_BAG
+        item = _root(props, root, View.OWNER, {}).get(key)
     row = (world.tw.rows['stuff_items'].get(item.get('No'))
            if isinstance(item, Mapping) else None)
     buff_food = _is_buff_food(world.tw, row) if row is not None else False
+    if root != NORMAL_BAG and (not buff_food or item_routing.destination(world.tw, item['No']) != root):
+        return False
     if not multi and not buff_food and (row is None or not _supported(world.tw, row)):
         return False
     await _settle_timers(world, player)
     if buff_food:
-        return await _use_buff_food_locked(world, player, key, count, item, row)
+        return await _use_buff_food_locked(world, player, key, count, item, row, root)
     draft = props.snapshot(View.STORE)
     draft[DATA] = _root(props, DATA, View.OWNER, dict.fromkeys(COOLDOWNS.values(), 0))
     draft.setdefault(TIMERS, {})

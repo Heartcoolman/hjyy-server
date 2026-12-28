@@ -230,10 +230,19 @@ def validate(state, tw):
 
 def initialize(state, tw, scene, now):
     """Repair before either creation snapshot. Return whether the checkpoint needs rewriting."""
-    mount = state.setdefault('mount', dict(is_riding=False, used_mount='', riding_mode=0))
+    mount = state.setdefault('mount', {})
+    data = state.setdefault('mounts_data', {})
+    repaired = False
+    # A legacy root may contain only saddles or only a slot. Never infer
+    # ownership from a selection, and never replace a surviving inventory.
+    for target, defaults in ((mount, dict(is_riding=False, used_mount='', riding_mode=0)),
+                             (data, dict(has_mounts={}, dress_mount=-1, dress_mounts={}))):
+        for field, default in defaults.items():
+            if field not in target:
+                target[field] = default
+                repaired = True
     mount['is_flying'] = False
-    data = state.setdefault('mounts_data', dict(has_mounts={}, dress_mount=-1, dress_mounts={}))
-    repaired = _purge(mount, data, now)
+    repaired |= _purge(mount, data, now)
     slots = data['dress_mounts']
     for pos, no in list(slots.items()):
         if (no not in data['has_mounts'] or not ride_available(tw, no)
@@ -241,10 +250,18 @@ def initialize(state, tw, scene, now):
             del slots[pos]
             repaired = True
     worn = data.get('dressed_mount_saddles', {})
-    for no, saddle in list(worn.items()):
-        if not saddle_available(tw, saddle) or not ride_available(tw, no):
+    # MountService and ride_data.saddle_id allow one saddle per ride and
+    # one ride per saddle. Prefer the current mount among valid duplicates.
+    seen = set()
+    for no in sorted(worn, key=lambda n: (n != data['dress_mount'], n)):
+        saddle = worn[no]
+        if (saddle in seen or saddle not in data.get('has_saddles', {})
+                or no not in data['has_mounts'] or not saddle_available(tw, saddle)
+                or not ride_available(tw, no) or saddle not in tw.get('ride_data', no).get('saddle_id', ())):
             del worn[no]
             repaired = True
+        else:
+            seen.add(saddle)
     no = data['dress_mount']
     if no != -1 and no not in slots.values():
         data['dress_mount'] = no = -1

@@ -1,9 +1,9 @@
-"""Wardrobe dye transforms and material costs from TW 63.1.1.79. See docs/tw_dyes.md."""
+"""TW 63.1.1.79 dye transforms and material safety. server-only draft. See docs/tw_dyes.md."""
 from collections import Counter
 from functools import lru_cache
 import math
 
-from .outfits import OutfitError, _require
+from .outfits import _require, view_safe
 from .tables import positive
 from .task_items import NORMAL_BAG, item_entries
 
@@ -79,7 +79,8 @@ def _color(palette, body, params, matrix):
                 if band is not None:
                     counts[band] += 1
     if counts:
-        return max(counts, key=counts.get)
+        # common_color:205–210,242–246 sorts RGB keys before taking the first maximum.
+        return max(sorted(counts), key=counts.get)
     return tuple(int(255 * v) for v in _preview(rgb, matrix))
 
 
@@ -125,6 +126,55 @@ def render(tw, base, no, values):
     return meshes, tuple(v for mat in transforms for line in mat for v in line), color
 
 
+# TW 63.1.1.79 part_info[1657].special_color_2[0][0] points to the absent
+# C/F/kurong_L/PBR_kr_gsh_L_tops_white_mat. view_part_material_handler:191–203
+# applies column 0 only for BEST_WHITE (common_color:152–214, rgb_w[0]).
+# The four missing black materials for 1954 are covered by the whole-view veto.
+MISSING_SPECIAL = frozenset({(1657, 2, 0)})
+
+
+def special_color_safe(row, body, color):
+    for column, field in enumerate(('rgb_w', 'rgb_b')):
+        if row.get(field) and color == row[field][0]:
+            return (row['id'], body, column) not in MISSING_SPECIAL
+    return True
+
+
+def repair_selection(tw, state):
+    """Deactivate a legacy BEST_WHITE selection. Never close a paid slot."""
+    equip = state.get('equip_views', {})
+    base = state.get('base', {})
+    changed = False
+    for no, body, _ in MISSING_SPECIAL:
+        plan = equip.get('dyeing', {}).get(no)
+        if not plan or base.get('body_type') != body:
+            continue
+        slots, idx = plan['dyeing_plans'], plan['used_dyeing_plan']
+        _require(0 <= idx < len(slots), 'invalid_plan')
+        row = _source(tw, no)
+
+        def safe(values):
+            return not values or special_color_safe(row, body, render(tw, base, no, values)[2])
+
+        if safe(slots[idx]):
+            continue
+        # Keep the original saved color if another safe slot can be selected.
+        # The client indexes the list directly, so there is no "off" sentinel.
+        other = next((i for i, values in enumerate(slots) if safe(values)), None)
+        if other is None:
+            slots[idx] = []
+            plan['dyeing_plan_cost'][idx] = 0
+        else:
+            plan['used_dyeing_plan'] = other
+        worn = equip.get('dress_views', {}).get(no)
+        if worn is not None:
+            worn.pop('dyeing_param', None)
+            worn.pop('dyeing_color', None)
+            worn.update(projection(tw, base, no, plan))
+        changed = True
+    return changed
+
+
 def projection(tw, base, no, plan):
     if not plan:
         return {}
@@ -132,6 +182,7 @@ def projection(tw, base, no, plan):
     if not values:
         return {}
     meshes, transform, color = render(tw, base, no, values)
+    _require(special_color_safe(tw.get('cloth_color', no), base['body_type'], color), 'unsafe_resource')
     return dict(dyeing_param=dict(meshes=list(meshes), transform=list(transform)),
                 dyeing_color=list(color))
 
@@ -141,18 +192,20 @@ def validate(tw, state):
     plans = equip.get('dyeing', {})
     for no, plan in plans.items():
         _require(no in equip['has_views'], 'locked')
-        _source(tw, no)
+        row = _source(tw, no)
+        body = state['base']['body_type']
         slots = plan['dyeing_plans']
         _require(1 <= len(slots) <= 3 and 0 <= plan['used_dyeing_plan'] < len(slots)
                  and len(plan['dyeing_plan_cost']) == len(slots)
                  and plan['adjust_end_time'] == [0]*len(slots), 'invalid_plan')
-        for values, amount in zip(slots, plan['dyeing_plan_cost'], strict=True):
+        for idx, (values, amount) in enumerate(zip(slots, plan['dyeing_plan_cost'], strict=True)):
             if not values:
                 _require(amount == 0, 'invalid_plan_cost')
                 continue
             color = render(tw, state['base'], no, values)[2]
-            _require(cost(tw.get('cloth_color', no), state['base']['body_type'], color)[1]
-                     == amount, 'invalid_plan_cost')
+            if idx == plan['used_dyeing_plan']:
+                _require(special_color_safe(row, body, color), 'unsafe_resource')
+            _require(cost(row, body, color)[1] == amount, 'invalid_plan_cost')
 
 
 def refresh(tw, state):
@@ -185,6 +238,7 @@ def apply(tw, state, name, args):
     equip, base = state['equip_views'], state['base']
     no, idx = args[:2]
     _require(positive(no) and no in equip['has_views'], 'locked')
+    _require(view_safe(tw, no), 'unsafe_resource')
     _require(type(idx) is int and idx >= 0, 'invalid_plan')
     row = _source(tw, no)
     plan = equip.get('dyeing', {}).get(no, dict(dyeing_plans=[[]], used_dyeing_plan=0,
@@ -203,6 +257,9 @@ def apply(tw, state, name, args):
         event = 7
     elif name == 'rpc_use_dyeing_plan':
         _require(idx < len(slots), 'invalid_plan')
+        if slots[idx]:
+            rgb = render(tw, base, no, slots[idx])[2]
+            _require(special_color_safe(row, base['body_type'], rgb), 'unsafe_resource')
         plan['used_dyeing_plan'] = idx
         event = 8
     else:
@@ -210,6 +267,7 @@ def apply(tw, state, name, args):
         params = list(_params(args[2]))
         _require(slots[idx] != params, 'unchanged')
         rgb = render(tw, base, no, params)[2]
+        _require(special_color_safe(row, base['body_type'], rgb), 'unsafe_resource')
         number, amount = cost(row, base['body_type'], rgb)
         _consume(state[NORMAL_BAG], number, amount)
         slots[idx] = params

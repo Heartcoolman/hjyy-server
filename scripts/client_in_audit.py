@@ -1,8 +1,8 @@
 """Read-only Client-in preflight for the local TW 63.1.1.79 export (server-only draft).
 
 Run python3 -B scripts/client_in_audit.py [--json]. No client execution, network,
-save, generated report or new archive cache. Exit 1 if a hazardous view can
-still be equipped. Missing local backups are reported as skipped.
+save, generated report or new archive cache. Exit 1 on an unguarded hazardous
+view, special dye or effect. Missing local backups are reported as skipped.
 """
 import argparse
 import ast
@@ -29,7 +29,8 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import FROZEN_OWNER
 from hjyy.entities.avatar_members.imp_outfits import permanent_mount
 from hjyy.entities.avatar_members.registry import Registry
-from hjyy.services import b1_bag_daily, consumables, growth, item_routing, mounts, outfits, recovery, title
+from hjyy.services import (b1_bag_daily, consumables, dyeing, growth, item_routing,
+                           mounts, outfits, recovery, replace_effects, title)
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync.live import CATALOG
@@ -209,9 +210,10 @@ def values(value):
 
 
 def _view_tables(tables):
-    # 63.1.1.79 HD/bin_table index125#88, 7#0, 94#124, 155#138.
+    # 63.1.1.79 HD/bin_table index125#88, 7#0, 94#124, 155#138, 203#18, 100#96.
     # Read full tables in memory only. Never supplement the runtime lock.
-    names = ('model_effect', 'effects', 'part_info_white', 'part_info_earrings')
+    names = ('model_effect', 'effects', 'part_info_white', 'part_info_earrings',
+             'replace_model_effects', 'magic_model')
     result = {k: tables[k] for k in names if k in tables}
     if len(result) < len(names):
         with client.reader() as archive:
@@ -298,6 +300,69 @@ def _wearable(catalog, no, bases):
             continue
         return True
     return False
+
+
+def _special_materials(tw, assets):
+    """part_info index54#0, view_part_material_handler:191–203, white/black columns."""
+    rows = tw.rows['part_info']
+    missing = []
+    checked = 0
+    for no, row in sorted(rows.items()):
+        for body in range(4):
+            for mesh, pair in enumerate(row.get(f'special_color_{body}', ())):
+                for column, path in enumerate(pair):
+                    if not path:
+                        continue
+                    checked += 1
+                    if assets.assets.get(path, (None,))[0] != 'Material':
+                        palette = tw.rows['cloth_color'].get(no, {})
+                        colors = palette.get(('rgb_w', 'rgb_b')[column])
+                        blocked = (not outfits.view_safe(tw, no) or bool(colors)
+                                   and not dyeing.special_color_safe(palette, body, colors[0]))
+                        missing.append(dict(no=no, body=body, mesh=mesh, column=column,
+                                            path=path, blocked=blocked))
+    return dict(total=len(rows), findings=missing, counts=dict(
+        checked=checked, missing_materials=len(missing),
+        unblocked=sum(not r['blocked'] for r in missing)))
+
+
+def _replacement_resources(tw, aux, assets):
+    """TW 63.1.1.79 index96#8 -> index7#0 and index203#18 -> model/magic_model."""
+    rows = tw.rows['replace_effects']
+    # E/C school folders in effects.effect_path, in school_show.id order.
+    # The virtual ParticleSystem path has no .eff suffix in resource.repository.
+    folders = ('HS', 'SL', 'YM', 'WD', 'AX', 'CH', 'TY', 'QL', 'LY', 'GY')
+    groups = {(folders[r['school'] - 1], r['name']): sid for sid, r in rows.items()
+              if r.get('display') and r.get('name') and r['category_sub'] == 3}
+    paths, models = defaultdict(set), defaultdict(set)
+    checked = set()
+    for effect in aux['effects'].values():
+        path = effect['effect_path'].split(':', 1)[0]
+        parts = path.split('/')
+        if len(parts) < 5 or parts[:2] != ['E', 'C']:
+            continue
+        if sid := groups.get((parts[2], parts[3])):
+            checked.add(path)
+            if assets.assets.get(path, (None,))[0] != 'ParticleSystem':
+                paths[sid].add(path)
+    # model[7152/7153] are the two Guanshan ultimate models. A magic_model
+    # entry does not provide a matching model row for the replacement.
+    for row in aux['replace_model_effects'].values():
+        target = row.get('change_model_id')
+        if (row['original_model_id'] in (7152, 7153) and target is not None
+                and target not in tw.rows['model']):
+            models[f"10_{row['id']}"].add(target)
+    findings = []
+    for sid in sorted(paths.keys() | models.keys()):
+        school, no = rows[sid]['school'], rows[sid]['id']
+        findings.append(dict(sid=sid, school=school, no=no, missing_paths=sorted(paths[sid]),
+                             missing_models=sorted(models[sid]),
+                             magic_only=sorted(models[sid] & aux['magic_model'].keys()),
+                             blocked=replace_effects._slot(tw, school, no) is None))
+    return dict(total=len(rows), findings=findings, counts=dict(
+        checked=len(checked), missing_paths=sum(len(r['missing_paths']) for r in findings),
+        missing_model_pairs=sum(bool(r['missing_models']) for r in findings),
+        unblocked=sum(not r['blocked'] for r in findings)))
 
 
 def scan_resources(tw, files, *, assets=None):
@@ -388,6 +453,8 @@ def scan_resources(tw, files, *, assets=None):
         report[table] = dict(total=len(tables[table]), counts=counts, findings=findings,
                              no_direct_model_reference=unresolved)
     if assets is not None:
+        report['part_info'] = _special_materials(tw, assets)
+        report['replace_effects'] = _replacement_resources(tw, aux, assets)
         report['equip_views']['native'] = dict(
             repository=len(assets.assets), shader_cache_bytes=len(assets.cache),
             white_meshes=len(white), white_missing_shaders=_shader_issues(assets, white))
@@ -907,7 +974,13 @@ def summary(report):
         print(f"资源拦截共 {counts['resource_blocked']} 件，含缺悠游特效 {counts['blocked_model_effect']} 件，"
               f"缺踏云特效 {counts['missing_effects']} 件，缺主题场景 {counts['missing_theme']} 个。"
               f"高危可穿戴外观={counts['high_risk_wearable']}")
-    for table, result in report['resources'].items():
+        colors = report['resources']['part_info']['counts']
+        effects = report['resources']['replace_effects']['counts']
+        print(f"特殊染色材质缺 {colors['missing_materials']} 个，未拦截 {colors['unblocked']} 个。"
+              f"技能特效缺 {effects['missing_paths']} 条路径，缺模型涉及 {effects['missing_model_pairs']} 个组合，"
+              f"仍可装备 {effects['unblocked']} 个组合。")
+    for table in ('ride_data', 'equip_views'):
+        result = report['resources'][table]
         counts = result['counts']
         if 'skipped' in native:
             print(f"{table} 共 {result['total']} 行，模型表缺行 {counts['missing_model']}")
@@ -948,5 +1021,6 @@ if __name__ == '__main__':
         print(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':')))
     else:
         summary(result)
-    if result['resources']['equip_views']['counts']['high_risk_wearable']:
+    if (result['resources']['equip_views']['counts']['high_risk_wearable']
+            or any(r['counts'].get('unblocked') for r in result['resources'].values())):
         raise SystemExit(1)

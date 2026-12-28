@@ -22,7 +22,7 @@ from hjyy.protocol.prop_codec import decode, encode
 from hjyy.sync.b3_collect_look import LOCAL
 from hjyy.sync.live import FieldError
 from . import character, consumables, day_play, dyeing, item_routing, p9_zongpai, trade
-from .outfits import Outfits
+from .outfits import Outfits, view_safe
 from .tables import TableError, positive
 
 Refused = trade.Refused
@@ -429,6 +429,7 @@ def wardrobe(state, tw, name, args, now):
         if name in ('rpc_hair_dyeing_unlock', 'rpc_hair_dyeing_use'):
             # cloth_color:1752-1776, equip_service:2329-33. Zero restores
             # the original. Unlock requires an exact server-side price vector.
+            require(view_safe(tw, no))
             scheme = args[1]
             require(view['view_type'] in (1, 6) and (no in _DYES_7 or no in _DYES_10)
                     and type(scheme) is int and 0 <= scheme <= (7 if no in _DYES_7 else 10))

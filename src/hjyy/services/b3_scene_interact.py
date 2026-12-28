@@ -817,9 +817,18 @@ def _object(world, player, wire):
     return obj, row
 
 
+def _placement_row(tw, key):
+    # TW 63.1.1.79 components[21218_1,21516_1] -> model.take_graph.
+    # resources.list lacks Char/graph/toy_shoujuan_{f,m,g,b}.graph and
+    # Char/graph/interact/xiqiuxing.graph even though the base meshes exist.
+    row = tw.rows['components'].get(key, {})
+    require(row.get('model') not in (121657, 121824), 'missing_toy_graph')
+    return row
+
+
 def _place(world, player, key, point, yaw, now, paid=None):
     body = player.actor.body
-    row = world.tw.rows['components'].get(key, {})
+    row = _placement_row(world.tw, key)
     require(scene.idle(player) and world.tw.get('scene_info', body.spaceno)['space_type'] == 0
             and not protected(world.tw, body.spaceno, body.position)
             and close_to(point, body.position, row.get('interact_distance', 0))
@@ -861,11 +870,12 @@ async def _create(world, player, name, args):
         require(source.get('button1_function') == 59 and len(pair) == 2 and item.get('type') == 9
                 and not item.get('home_component_id') and not item.get('random_interact_stuff_no'),
                 'unsupported_placement')
+        component = '%s_%s' % pair
         if name == 'rpc_use_toy_stuff':
             # The subsequent point-bearing call rechecks the instance and CD.
+            _placement_row(world.tw, component)
             return
         require(not active, 'already_placed')
-        component = '%s_%s' % pair
         # SERVER_DRAFT_POLICY: do not charge reusable timed toys. Each consumed
         # stack can fund at most one matching put_back_stuff_id. A temporary
         # actor can never be recycled into another, more valuable template.
