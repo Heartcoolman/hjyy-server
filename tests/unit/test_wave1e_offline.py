@@ -21,7 +21,7 @@ class OfflineReads(unittest.TestCase):
         helper = ModuleType('hexm.client.util.uwsgi_http_helper')
         helper.UwsgiHttpHelper = Helper
         [item] = entries(SimpleNamespace(catalog_items=True))
-        self.assertEqual(item['version'], 4)
+        self.assertEqual(item['version'], 5)
         handle = Helper()
         callback = Mock(side_effect=AssertionError('no synthetic callback'))
         with patch.dict(sys.modules, {'config': config, helper.__name__: helper}):
@@ -139,7 +139,7 @@ class LoginV3(unittest.TestCase):
         self.handle.post_to_uwsgi('get_unread_count')
         self.forward.assert_called_once_with(self.handle, 'get_unread_count', None, None, False, True, False)
 
-    def test_team_lookup_only_for_valid_team_requests(self):
+    def test_valid_player_lookups_are_independent_of_system(self):
         self.apply_patch()
         callback, fields = Mock(), ['appearance']
         for system, host in (('float_menu', None), ('team_action_list', 12)):
@@ -148,14 +148,16 @@ class LoginV3(unittest.TestCase):
                                                     hostnum=self.merged.hefu_dest.return_value)
         self.assertEqual(self.merged.hefu_dest.call_args_list, [call(0), call(12)])
         self.original.assert_not_called()
-        for pid, system in ((None, 'float_menu'), (b'invalid', 'team_action_list'), (b'valid', 'chat')):
+        for pid, system in ((None, 'float_menu'), (b'invalid', 'team_action_list')):
             result = self.service.query_player_info(pid, callback, 12, system, fields)
             self.assertEqual(result, 'original')
             self.original.assert_called_with(self.service, pid, callback, 12, system, fields)
-        self.assertEqual(self.service.query_player_info(b'valid', callback), 'original')
-        self.original.assert_called_with(self.service, b'valid', callback, 0, '', None)
         self.assertEqual(self.ids.is_valid_id.call_args_list, [call(b'valid'), call(b'valid'), call(b'invalid')])
-        self.assertEqual(self.net.call_server.call_count, 2)
+        for system in ('chat', ''):
+            self.assertIsNone(self.service.query_player_info(b'valid', callback, system=system))
+        self.assertEqual(self.net.call_server.call_count, 4)
+        self.assertEqual(self.service.query_player_info(b'valid', None), 'original')
+        self.original.assert_called_with(self.service, b'valid', None, 0, '', None)
 
     def test_close_only_for_successful_self_kick_or_leave(self):
         self.apply_patch()

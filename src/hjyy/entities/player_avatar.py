@@ -134,6 +134,9 @@ async def move(session, msg):
                                           speed_limit=player.air.speed_limit,
                                           vertical_return=vertical_return, player=player)
         except MoveError as exc:
+            if (str(exc) == 'distance_limit' and player and player.travel
+                    and player.travel.discard_movie_tail(player, info, now)):
+                return
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None
                 player.air.scripted = None

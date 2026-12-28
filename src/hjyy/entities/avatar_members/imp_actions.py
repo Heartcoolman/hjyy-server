@@ -7,6 +7,7 @@ ROUTES = {
     'action_state_reply_agree': Method(b3_scene_interact.request, (2,), 'catalog'),
     'action_state_reply_disagree': Method(b3_scene_interact.request, (2,), 'catalog'),
     qinggong.WATER: Method(actions.notice, (2,), 'catalog'),
+    'rpc_xinshou_drop_die': Method(qinggong.tutorial_drop, (0,), 'catalog'),
     actions.JUMP: Method(actions.notice, (3,), 'travel'),
     actions.GROUND: Method(actions.notice, (1,), 'travel'),
     actions.ROLL_COST: Method(actions.notice, (0,), 'travel'),

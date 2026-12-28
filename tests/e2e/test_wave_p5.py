@@ -101,7 +101,7 @@ class RankSwitch(WorldCase):
         self.config = replace(self.config, catalog_items=True)
         [item] = await self.hotfixes()
         content = item['content'].decode() if isinstance(item['content'], bytes) else item['content']
-        self.assertEqual(item['version'], 4)
+        self.assertEqual(item['version'], 5)
         # Run the pushed text against a stand-in of config/client.py.
         import sys, types
         config, client = types.ModuleType('config'), types.ModuleType('config.client')

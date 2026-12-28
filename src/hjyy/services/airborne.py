@@ -8,7 +8,7 @@ import math
 
 from hjyy.storage.models import Character
 from . import xianyu_roof
-from .movement import ARRIVAL_RADIUS, Motion, MoveError, Playback, movement_delivery, slope_step
+from .movement import ARRIVAL_RADIUS, MOVIE_TIMEOUT, Motion, MoveError, Playback, movement_delivery, slope_step
 
 
 FLIGHT_TIMEOUT = 4.0
@@ -65,7 +65,7 @@ class _FastThird:
 
 @dataclass(slots=True)
 class _StandingArc:
-    """Local transport allowance for a previously observed vertical return."""
+    """Observed descent after a paid third jump, including steering."""
     start: tuple
     peak: float
     height: float
@@ -153,10 +153,9 @@ class Airborne:
         return Motion.GROUND
 
     def play(self, player, number, callback, now, *, flow=None):
-        # Local safety limit, not a movie duration. Q5740–6181 spans 22.98 s.
-        from .visits import ARRIVAL_TIMEOUT
-        self.playback = Playback(number, callback, player.view.epoch, now + ARRIVAL_TIMEOUT, flow)
+        self.playback = Playback(number, callback, player.view.epoch, now + MOVIE_TIMEOUT, flow)
         self._leave_navigation(player)
+        player.travel.movie_stop = None
         player.travel.roll = player.travel.banquet_dash = player.travel.deck_end = None
         player.actor.stop_run(now, landing=True)
 
@@ -244,6 +243,7 @@ class Airborne:
             self._flight = replace(self._ground)
             player.actor.body = self._flight
         self._leave_navigation(player)
+        player.travel.movie_stop = None
         self._routes = xianyu_roof.routes(player)
         self._crossed = None
         self._touched_down = self._contact_step = self._confirmed = False
@@ -275,9 +275,21 @@ class Airborne:
         if self.descent and not self.active and not self.on_land:
             return self.descent.covers(player, xyz, now)
         if (not self.active or not self._lifted or player.pending or now >= self.deadline
-                or player.actor.body is not self._flight or self._flight.school != 4):
+                or player.actor.body is not self._flight):
             return False
         old, ground = self._flight.position, self._ground.position
+        # StateJump._set_speed:274–288 separates animation Y from XZ. A
+        # standing jump can become a moving fall before the cue (P8661).
+        # Spend regular credit on XZ first. The projected descent can only
+        # cover the remaining Y back towards takeoff, never an ascent.
+        arc = self._standing_arc
+        if arc and self._off_ground and self._takeoff[1] - STABLE_HEIGHT <= xyz[1] < old[1]:
+            extra = arc.allowance(player.travel, now)
+            horizontal = math.dist(old[::2], xyz[::2])
+            if extra > 0 and math.hypot(horizontal, max(0., old[1] - xyz[1] - extra)) <= available:
+                return True
+        if self._flight.school != 4:
+            return False
         if self._second and not self._ended and not self.on_land:
             # Model 1003 jumpcrash02: max +Y change 2.25m / 33ms.
             start, y = self._second
@@ -435,10 +447,7 @@ class Airborne:
                 self._contact_pos = None
             self._mark_contact()
         if self._standing_arc:
-            if pos[::2] == self._standing_arc.start[::2]:
-                self._standing_arc.record(pos[1], now)
-            else:
-                self._standing_arc = None
+            self._standing_arc.record(pos[1], now)
         self._stable = prev is not None and abs(pos[1] - prev[1]) <= STABLE_HEIGHT
         # Q2959–2969, Q3006–3013: RUN contact may arrive after two
         # consecutive downhill steps. Require horizontal support for both.

@@ -10,6 +10,13 @@ import struct
 ARRIVAL_RADIUS = 0.5
 ARRIVAL_TURN = 0.05  # Radians, measured modulo one full turn.
 DELIVERY_TIMEOUT = 5.0
+# CutsceneManager.init_events:322–332 reads data/cutscene/scene*.events.
+# The locked runtime tables carry anim_id, not the timelines. Measured upper
+# bound of End for all issued dungeon and chapter films, checked against TW
+# in test_ew2b_hotfix_mobility. P16956–17426 took 26.916 s for a 22.1 s
+# timeline. Reserve one delivery window each for loading and callback delay.
+MAX_MOVIE_END = 82.1
+MOVIE_TIMEOUT = MAX_MOVIE_END + 2 * DELIVERY_TIMEOUT
 
 
 class Motion(Enum):
@@ -41,11 +48,13 @@ class Playback:
         return (inst is not None and inst.flow is self.flow and pid in inst.members_in_space
                 and self.flow.playing.get(pid) == self.callback)
 
-    def close(self, player):
+    def close(self, player, *, stopped=None):
         # Consume the issued callback even on timeout. A repeated START cannot
         # create another window or postpone the original deadline.
         if self.flow is not None:
             self.flow.movie_notice(player, self.number, self.callback, start=False)
+        if stopped is not None and stopped < self.deadline:
+            player.travel.movie_stop = self.epoch, stopped
         player.air.playback = None
 
 
@@ -202,6 +211,20 @@ class Travel:
     roll: _Roll | None = None
     banquet_dash: tuple | None = None
     deck_end: tuple | None = None
+    movie_stop: tuple[int, float] | None = None
+
+    def discard_movie_tail(self, player, info, now):
+        # clean_up:620 sends STOP before the queued UI callback (:629).
+        # P17428 is a full, speedless Android pose 32 ms later. Discard at
+        # most one such distance failure within one observed sync interval.
+        # No pose, movement credit or correction cooldown is changed.
+        stop, self.movie_stop = self.movie_stop, None
+        return bool(stop and stop[0] == player.view.epoch and not player.pending
+                    and not player.air.active and not player.air.scripted
+                    and 0 <= now - stop[1] <= 0.12
+                    and info.pos.HasField('y') and info.HasField('dir') and info.HasField('stamp')
+                    and info.HasField('sextra') and not info.HasField('speed')
+                    and not info.HasField('guid') and not info.HasField('eid'))
 
     def begin_roll(self, tw, player, now):
         self.roll = None
@@ -241,6 +264,7 @@ class Travel:
         self.correct_after = 0.0
         self.roll = None
         self.banquet_dash = self.deck_end = None
+        self.movie_stop = None
 
     def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None,
               vertical_return=0.0, player=None):
@@ -293,6 +317,7 @@ class Travel:
             if roll.heading is None:
                 roll.heading = yaw
             roll.used += math.dist(old[::2], xyz[::2])
+        self.movie_stop = None
         self.updated, self.remaining = max(now, self.updated), max(0.0, available - distance)
         return xyz
 

@@ -65,7 +65,7 @@ async def prologue(session, name, args):
             elif (active and air.playback.flow is instance.flow
                   and air.playback.number == number and air.playback.callback == client_id
                   and all(type(v) in (int, bool) and v in (0, 1) for v in rest)):
-                air.playback.close(player)
+                air.playback.close(player, stopped=now)
         return
     if number not in (chapter.GLIDER_SCENE, rules.END):
         return
@@ -98,7 +98,7 @@ async def prologue(session, name, args):
         if not skip:
             player.watched_movies.add(number)
         if player.air.playback:
-            player.air.playback.close(player)
+            player.air.playback.close(player, stopped=time.monotonic())
         player.story_movie = None
         if movie.number == rules.END:
             await world.visits.leave_ship(player)

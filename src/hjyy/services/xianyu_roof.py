@@ -172,14 +172,15 @@ class ScriptedJump:
         if (player.air.active or player.actor.body.position != path.origin
                 or not path.valid(player)):
             return False
-        # A long qfly can outlast the ordinary jump timeout. R6's wall
-        # crossing took 5.608 s. Bound observation by walking the
-        # same distance at the archived run speed, with one burst of jitter.
+        # StateNavigating._fly_end:1452 can trail the last pose. Allow the
+        # descent time separately for downhill edges (P9808–9850, 5.511 s).
+        # This only extends observation, never the endpoint or speed limits.
         timeout = FLIGHT_TIMEOUT
         if self.armed:
             run = player.session.app.world.tw.get('move_speed', 1)['run']
             limits = player.travel.limits
-            timeout = max(timeout, math.dist(path.origin, path.dest) / run
+            drop = max(0., path.origin[1] - path.dest[1])
+            timeout = max(timeout, math.dist(path.origin, path.dest) / run + math.sqrt(2 * drop / GRAVITY)
                           + limits.burst / limits.max_speed)
         return 0 <= now - self.start < timeout
 
