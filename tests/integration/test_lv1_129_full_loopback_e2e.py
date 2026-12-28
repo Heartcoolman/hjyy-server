@@ -283,6 +283,11 @@ class Frozen(Loopback):
                     await self.keyword_call(peer, name, *args, **dict.fromkeys(keys, -1))
                 else:
                     await peer.call(name, *args)
+                # zhenfa_data_handle:937 sends an integer. imp_formation:28–50
+                # handles the activation failure without a second level notice.
+                if name == 'rpc_formation_activate':
+                    expected.append('rpc_formation_operation_back')
+                    continue
                 if frozen.DECLARATIONS[name][0] == frozen.CAP_CATEGORY:
                     level_tips.add(len(expected))
                 if name in frozen._PARTY:
@@ -303,6 +308,9 @@ class Frozen(Loopback):
                     expected.append('rpc_notice_pop')
             for i, reply in enumerate(expected):
                 values = await self.read_event(peer, reply)
+                if reply == 'rpc_formation_operation_back':
+                    self.assertEqual(values, [5, 121706, {}])
+                    continue
                 if i in level_tips:
                     self.assertEqual((reply, values), ('rpc_notice_pop', [112006, []]))
                     continue
@@ -323,6 +331,7 @@ class Frozen(Loopback):
         self.assertEqual(len({r['category_name'] for r in rows}), 7)
         self.assertEqual(await self.rpc(peer, 'rpc_life_equips_open_suit_fangan',
                                         back='rpc_life_equips_open_suit_fangan_back'), [0])
+        self.assertFalse(peer.has_rpc('rpc_notice_pop'))
         self.assertEqual(self.snapshot(role)['life_equips_data']['life_equip_suit_open'], 1)
 
 
