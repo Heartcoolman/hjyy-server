@@ -8,7 +8,7 @@ from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
 from . import growth, p8_achieve_book
 from .formula import evaluate
-from .movement import movement_delivery
+from .movement import Motion, movement_delivery
 from .task_items import NORMAL_BAG
 from .stacks import BAD_ITEM, USE
 from .tw_contracts import sync_event
@@ -302,16 +302,39 @@ def _snapshot(player):
     return props.snapshot_root('mount', View.OWNER), props.snapshot_root('mounts_data', View.OWNER)
 
 
+def _refresh_mount(tw, draft, *, keep_speed=False):
+    mount, data = draft['mount'], draft['mounts_data']
+    speeds = _speeds(tw, mount, data, draft.get('character'))
+    if keep_speed and mount['is_riding']:
+        speeds['SPD_RIDE_FAST'] = draft['attr']['SPD_RIDE_FAST']
+    draft['attr'].update(speeds)
+    return p8_achieve_book.recalculate_yayun(draft, tw)
+
+
+def apply_dismount(tw, draft):
+    """MountService.down:110 and SyncRide:47, also used by paid takeoff."""
+    _clear(draft['mount'], draft['mounts_data'])
+    return _refresh_mount(tw, draft)
+
+
+def publish_event(world, player, event, *, flying=False):
+    # Mode changes and dismounts revoke temporary movement permissions. Keep
+    # the cooldown, so riding again cannot reset acc_cd.
+    from . import p10_scene as scene
+    scene.local(world, player).navigating = 0
+    local = getattr(player, 'b3_scene_runtime', {})
+    local.pop('boost_mount', None)
+    if not flying:
+        local.pop('flight_mount', None)
+    player.actor.sync(sync_event(event[0]), event[1])
+
+
 async def _publish(world, player, mount, data, event=None, *, key=None):
     yayun_replies = []
 
     def save(draft):
-        speeds = _speeds(world.tw, mount, data, draft.get('character'))
-        if event is None and mount['is_riding']:
-            speeds['SPD_RIDE_FAST'] = draft['attr']['SPD_RIDE_FAST']
         draft['mount'], draft['mounts_data'] = mount, data
-        yayun_replies[:] = p8_achieve_book.recalculate_yayun(draft, world.tw)
-        draft['attr'].update(speeds)
+        yayun_replies[:] = _refresh_mount(world.tw, draft, keep_speed=event is None)
         if key is not None:
             item = draft[NORMAL_BAG][key]
             item['wrap_count'] -= 1
@@ -320,16 +343,8 @@ async def _publish(world, player, mount, data, event=None, *, key=None):
         return b'mount'
 
     receipt = await world.change_locked(player, uuid4().hex, save)
-    # Mode changes and dismounts revoke temporary movement permissions. Keep
-    # the cooldown, so riding again cannot reset acc_cd.
     if event is not None:
-        from . import p10_scene as scene
-        scene.local(world, player).navigating = 0
-        local = getattr(player, 'b3_scene_runtime', {})
-        local.pop('boost_mount', None)
-        if not mount['is_flying']:
-            local.pop('flight_mount', None)
-        player.actor.sync(sync_event(event[0]), event[1])
+        publish_event(world, player, event, flying=mount['is_flying'])
     await world.flush_owner(player)
     for reply in yayun_replies:
         await player.session.reply(*reply)
@@ -452,6 +467,14 @@ def blocked(player):
             or getattr(player.combat, 'dead', False) or getattr(player.combat, 'forbid_move', False))
 
 
+def solo_rider(mount):
+    # mount_consts.DRAG_RIDE_MODE:30, riding_mode_data.run=tow_walk_horse.
+    # Leading a horse on foot is not a mounted takeoff.
+    return (mount['is_riding'] and mount['riding_mode'] != 2
+            and not mount['is_flying'] and not _has_passengers(mount)
+            and not mount.get('couple_riding_master') and not mount.get('multi_mount_id'))
+
+
 async def _ride_failure(world, player, code, reason, message):
     # common/sync_ride.py:23 only logs e_c before on_complete. The visible
     # notice uses imp_notice.py:15 and text_msg[152216].content = '{0}'.
@@ -523,7 +546,8 @@ async def request(session, name, args):
                 return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'combat_or_control',
                                            '目前狀態無法騎乘，請在脫離戰鬥並恢復行動後再試。')
             jump = player.actor.properties.snapshot_root('jump', View.OWNER)
-            if player.air.active or not player.air.on_land and not jump['InDeepWater']:
+            if (player.air.mode(player, time.monotonic()) is not Motion.GROUND
+                    or not player.air.on_land and not jump['InDeepWater']):
                 return await _ride_failure(world, player, ERR_STATE_FORBIDDEN, 'airborne',
                                            '請在落地後再上馬。')
             # RideMainPlayer:95–107,153: navigation can request a ride with an

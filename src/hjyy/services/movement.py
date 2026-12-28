@@ -2,12 +2,51 @@
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import Enum, auto
 import math
+import struct
 
 
 ARRIVAL_RADIUS = 0.5
 ARRIVAL_TURN = 0.05  # Radians, measured modulo one full turn.
 DELIVERY_TIMEOUT = 5.0
+
+
+class Motion(Enum):
+    """One owner of position input at a time. Riding uses the ground budget."""
+    GROUND = auto()
+    FREE_JUMP = auto()
+    NAVIGATION = auto()
+    CUTSCENE = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class Playback:
+    """CutsceneManager.start:158, clean_up:620. Never trust an animation pose."""
+    number: int
+    callback: bytes
+    epoch: int
+    deadline: float
+    flow: object | None = None
+
+    def live(self, player, now):
+        if player.pending or player.view.epoch != self.epoch or now >= self.deadline:
+            return False
+        if self.flow is None:
+            movie = player.story_movie
+            return (movie is not None and movie.number == self.number
+                    and movie.client_id == self.callback)
+        inst = player.session.app.world.dungeons.instance_for_player(player)
+        pid = player.session.entity.wire_id
+        return (inst is not None and inst.flow is self.flow and pid in inst.members_in_space
+                and self.flow.playing.get(pid) == self.callback)
+
+    def close(self, player):
+        # Consume the issued callback even on timeout. A repeated START cannot
+        # create another window or postpone the original deadline.
+        if self.flow is not None:
+            self.flow.movie_notice(player, self.number, self.callback, start=False)
+        player.air.playback = None
 
 
 @asynccontextmanager
@@ -39,6 +78,62 @@ def slope_step(old, new, limit):
     The normal 3-D speed budget applies to the whole step.
     """
     return abs(new[1] - old[1]) <= min(limit, math.dist(old[::2], new[::2]))
+
+
+def crosses_wall(wall, old, new):
+    """WorldManager:1774–1807, Airwall:21–50. Test the finite wall plane.
+
+    Upright ordinary barriers use local X for width and extend up from
+    barrier_position. Special collision masks and pitched walls need their
+    own client physics. This is not a general scene collision mesh.
+    """
+    if wall.get('type') or wall.get('pitch') or wall.get('collision_type') is not None:
+        return False
+    x, y, z = wall['barrier_position']
+    angle = wall.get('orientation', 0.)
+    sx, sz = math.sin(angle), math.cos(angle)
+    before = (old[0] - x) * sx + (old[2] - z) * sz
+    after = (new[0] - x) * sx + (new[2] - z) * sz
+    if not before or before * after > 0:
+        return False
+    t = before / (before - after)
+    px, py, pz = (a + t * (b - a) for a, b in zip(old, new))
+    return (y <= py <= y + wall['height']
+            and abs((px - x) * sz - (pz - z) * sx) <= wall['width'] / 2)
+
+
+def _active_walls(player):
+    """DungeonFlow tracks event gates and boss walls for this exact copy."""
+    if not getattr(player, 'space_id', None):
+        return ()
+    manager = getattr(player.session.app.world, 'dungeons', None)
+    inst = manager.instance_for_player(player) if manager else None
+    flow = inst.flow if inst else None
+    if not flow or getattr(flow, 'scene', None) != player.actor.body.spaceno:
+        return ()
+    return (flow.dynamic_airwalls[n] for n in flow.active_walls | flow.boss_walls
+            if n in flow.dynamic_airwalls)
+
+
+def blocked_segment(player, old, new):
+    return any(crosses_wall(wall, old, new) for wall in _active_walls(player))
+
+
+def _wall_contact(player, old, xyz):
+    # An interactive trap can be exactly at barrier_position. PositionInfo
+    # rounds its coordinates to float32, sometimes just beyond the plane.
+    # Keep the server pose strictly on the approach side so a second step
+    # cannot use that rounding to walk through a still-closed barrier.
+    for wall in _active_walls(player):
+        if not crosses_wall(wall, old, xyz):
+            continue
+        x, _, z = wall['barrier_position']
+        if xyz[::2] != struct.unpack('ff', struct.pack('ff', x, z)):
+            raise MoveError('active_airwall')
+        xyz = (math.nextafter(x, old[0]), xyz[1], math.nextafter(z, old[2]))
+        if crosses_wall(wall, old, xyz):
+            raise MoveError('active_airwall')
+    return xyz
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +245,8 @@ class Travel:
     def check(self, old, xyz, yaw, speed, now, *, arrival_yaw=None, speed_limit=None,
               vertical_return=0.0, player=None):
         self.limits.destination(xyz, yaw)
+        if player and arrival_yaw is None and old[::2] != xyz[::2]:
+            xyz = _wall_contact(player, old, xyz)
         maximum = max(self.limits.max_speed, speed_limit or 0)
         if player is not None and arrival_yaw is None and not player.air.active:
             from .mounts import motion_limit
@@ -197,6 +294,7 @@ class Travel:
                 roll.heading = yaw
             roll.used += math.dist(old[::2], xyz[::2])
         self.updated, self.remaining = max(now, self.updated), max(0.0, available - distance)
+        return xyz
 
     def should_correct(self, now):
         if now < self.correct_after:

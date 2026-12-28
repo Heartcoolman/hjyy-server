@@ -6,7 +6,7 @@ from generated import common_pb2 as pb
 from hjyy.diagnostics import replay
 from hjyy.services import actions, chapter, story_navigation, trades, world_traps
 from hjyy.services import p9_jianghu_adventure, p10_scene, p11_battlefield as pvp
-from hjyy.services.movement import MoveError, movement_delivery
+from hjyy.services.movement import Motion, MoveError, movement_delivery
 from hjyy.services.world import read_move
 from hjyy.sync.snapshot import login_properties, owner_login_props
 
@@ -98,6 +98,11 @@ async def move(session, msg):
             if player:
                 char = player.actor.body
             xyz, yaw = read_move(session.entity, char, msg)
+            if player and player.travel and player.air.mode(player, now) is Motion.CUTSCENE:
+                # Q5759–6172: the animation moves the local model. It cannot
+                # spend or earn travel credit, trigger a trap or move the actor.
+                player.travel.limits.destination(xyz, yaw)
+                return
             if player and not player.pending and (
                     player.combat.forbid_move or session.app.config.catalog_items and (
                         p10_scene.anchored(player) or pvp.forbid_move(world, player))):
@@ -124,10 +129,10 @@ async def move(session, msg):
                     return
                 if player.roof and player.roof.anchor is not None and xyz != char.position:
                     player.roof = None
-                player.travel.check(char.position, xyz, yaw, info.speed, now,
-                                    arrival_yaw=char.yaw if player.pending else None,
-                                    speed_limit=player.air.speed_limit, vertical_return=vertical_return,
-                                    player=player)
+                xyz = player.travel.check(char.position, xyz, yaw, info.speed, now,
+                                          arrival_yaw=char.yaw if player.pending else None,
+                                          speed_limit=player.air.speed_limit,
+                                          vertical_return=vertical_return, player=player)
         except MoveError as exc:
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None

@@ -8,7 +8,7 @@ import math
 
 from hjyy.storage.models import Character
 from . import xianyu_roof
-from .movement import ARRIVAL_RADIUS, MoveError, movement_delivery, slope_step
+from .movement import ARRIVAL_RADIUS, Motion, MoveError, Playback, movement_delivery, slope_step
 
 
 FLIGHT_TIMEOUT = 4.0
@@ -16,11 +16,11 @@ RECOVERY_GRACE = 1.0
 STABLE_HEIGHT = 0.08
 
 
-def _near_ground(origin, pos, cap=1.0):
-    # Local test terrain only. Allow a little slope, but never infer a new
-    # platform from a jump callback or accept two samples near the apex.
+def _same_floor(origin, pos):
+    # Legacy standing returns without a contact signal and stale packet
+    # filtering only. A confirmed terrain change is evaluated separately.
     horizontal = math.hypot(pos[0] - origin[0], pos[2] - origin[2])
-    return abs(pos[1] - origin[1]) <= min(cap, 0.15 + 0.25 * horizontal)
+    return abs(pos[1] - origin[1]) <= min(ARRIVAL_RADIUS, 0.15 + 0.25 * horizontal)
 
 
 @dataclass(slots=True)
@@ -104,7 +104,10 @@ class Airborne:
     _flight: Character | None = None
     _ended: bool = False
     _lifted: bool = False
-    _last_y: float | None = None
+    _previous: tuple | None = None
+    _downhill_steps: int = 0
+    _takeoff: tuple | None = None
+    _flight_rate: float = 0.
     _stable: bool = False
     _guard_until: float = 0.0
     _standing_arc: _StandingArc | None = None
@@ -118,11 +121,49 @@ class Airborne:
     _crossed: xianyu_roof.Route | None = None
     _touched_down: bool = False
     _contact_pos: tuple | None = None
+    _contact_step: bool = False
     _confirmed: bool = False
     _run_start: float | None = None
     _run_fall: bool = False
     scripted: xianyu_roof.ScriptedJump | None = None
     descent: xianyu_roof.LandingDescent | None = None
+    playback: Playback | None = None
+    _level_since: tuple | None = None
+
+    def mode(self, player, now):
+        """Resolve mutually exclusive motion ownership before actions and poses.
+
+        SyncMainPlayer.start_local_move is also sent before a manual jump.
+        A nearby waypoint alone must not reserve the next START or mount.
+        """
+        if self.playback:
+            if self.playback.live(player, now):
+                return Motion.CUTSCENE
+            self.playback.close(player)
+        if self.active:
+            return Motion.FREE_JUMP
+        if self.scripted and not self.scripted.valid(player, now):
+            self.scripted = None
+        task = getattr(player, 'roof', None)
+        if task and (task.epoch != player.view.epoch or now > task.deadline):
+            player.roof = task = None
+        if ((self.scripted and self.scripted.armed)
+                or task and (task.announced or task.anchor is not None)):
+            return Motion.NAVIGATION
+        return Motion.GROUND
+
+    def play(self, player, number, callback, now, *, flow=None):
+        # Local safety limit, not a movie duration. Q5740–6181 spans 22.98 s.
+        from .visits import ARRIVAL_TIMEOUT
+        self.playback = Playback(number, callback, player.view.epoch, now + ARRIVAL_TIMEOUT, flow)
+        self._leave_navigation(player)
+        player.travel.roll = player.travel.banquet_dash = player.travel.deck_end = None
+        player.actor.stop_run(now, landing=True)
+
+    def _leave_navigation(self, player):
+        self.scripted = self.descent = self._level_since = None
+        if getattr(player, 'roof', None) or getattr(player, 'roof_retry', None):
+            player.roof = player.roof_retry = None
 
     @property
     def active(self):
@@ -134,7 +175,11 @@ class Airborne:
         if not (self.active and self._land_cue and self._off_ground and self.on_land
                 and self._lifted and now < self.deadline and player.actor.body is self._flight):
             return False
-        if self._last_y is not None and _near_ground(self._ground.position, self._flight.position):
+        if self._previous is not None and _same_floor(self._ground.position, self._flight.position):
+            return True
+        if not self._routes and self._contact_step and self._at_ground(player, now):
+            # P21471–21484: a paid jump interrupts the walk up the next
+            # platform. The previous anchor remains authoritative until LAND.
             return True
         # R5: a paid continuation can start while traversing a sloped
         # platform. Require a crossing and an onward edge at that platform.
@@ -154,11 +199,12 @@ class Airborne:
     def run_phase(self, now, *, falling):
         # TW StateJump.enter:96, __cue_jump_fall:504, __cue_jump_land:520.
         # Android 2040 P3997–4096 crosses several eaves in one descent.
-        # A fresh RUN keeps the same rollback pose and timeout.
+        # An uninterrupted fall keeps its rollback pose and timeout.
         if self._run_start is None:
             self._run_start = now
         if not falling:
             self._ended = self._land_cue = self._stable = False
+            self._downhill_steps = 0
         self._run_fall = falling
 
     def _covers_run(self, player, xyz, now, available):
@@ -197,18 +243,21 @@ class Airborne:
             self._ground = player.actor.body
             self._flight = replace(self._ground)
             player.actor.body = self._flight
-        self.scripted = self.descent = None
+        self._leave_navigation(player)
         self._routes = xianyu_roof.routes(player)
         self._crossed = None
-        self._touched_down = self._confirmed = False
+        self._touched_down = self._contact_step = self._confirmed = False
         self._contact_pos = None
         self._fast_third = self._standing_arc = None
         self._drop_return = self._land_cue = self._off_ground = False
         self._run_start, self._run_fall = None, False
         self._peak = self._flight.position[1]
+        self._takeoff = now, self._peak
+        self._flight_rate = player.travel.limits.max_speed
         self.deadline = now + FLIGHT_TIMEOUT
         self._ended = self._lifted = self._stable = False
-        self._last_y = None
+        self._previous = None
+        self._downhill_steps = 0
         return True
 
     def start_standing_return(self, now):
@@ -248,7 +297,7 @@ class Airborne:
         if xyz[1] >= old[1] or math.dist(old[::2], xyz[::2]) > min(available, ARRIVAL_RADIUS):
             return False
         if self._drop_return and self.on_land:
-            return _near_ground(ground, xyz) or self._lower_step(xyz)
+            return _same_floor(ground, xyz) or self._lower_step(xyz)
         return bool(plunging and xyz[1] >= ground[1])
 
     def confirm_drop(self):
@@ -262,9 +311,11 @@ class Airborne:
             # After an observed LAND the next step may already be uphill.
             # Keep the strict stale-height guard for rollback and vertical
             # jumps. A slope still spends its full 3-D Travel distance.
-            step = (self._confirmed and self.on_land
+            # Q2963–2969: contact toggles during continuous downhill steps.
+            # A late airborne packet cannot gain any height in that interval.
+            step = (self._confirmed and (self.on_land or xyz[1] < old[1])
                     and slope_step(old, xyz, xianyu_roof.START_NAV_DIST))
-            if not step and not _near_ground(old, xyz):
+            if not step and not _same_floor(old, xyz):
                 raise MoveError('stale_airborne_position')
         if (self._drop_return and self.on_land and not player.pending and now < self.deadline
                 and player.actor.body is self._flight and xyz[::2] == self._flight.position[::2]
@@ -292,18 +343,46 @@ class Airborne:
             third.last_update, third.credit = player.travel.updated, player.travel.remaining
         self._ended = True
         self._land_cue |= land_cue
+        self._mark_contact()
         return self._settle(player, now)
 
     def contact(self, player, on_land, now):
         # SyncMainPlayer.change_on_land is independent of _report_state.
         # Re-evaluate existing height evidence if contact arrived last.
         self.on_land = on_land
+        self._level_since = None
         if self.descent and not self.descent.contact(player, on_land, now):
             self.descent = None
         if not on_land:
             self._contact_pos = None
-            self._touched_down = False
+            self._touched_down = self._contact_step = False
+        elif self.active:
+            self._mark_contact()
         return self.active and on_land and self._settle(player, now)
+
+    def _mark_contact(self):
+        # P21276–21299: contact follows a short descent. The next accepted
+        # samples walk uphill past the jump peak before the platform levels.
+        if (self.on_land and self._off_ground and self._land_cue
+                and self._peak - self._flight.position[1] > STABLE_HEIGHT):
+            self._touched_down = True
+
+    def _observe_ground(self, player, now):
+        # P20587–20700: change_on_land(0) can outlive ordinary running for
+        # 21 s. Only recover the ride gate after sustained, checked ground
+        # motion. Never promote a flight or an animation this way.
+        if (self.on_land or player.pending or self.jump_state or self.descent
+                or self.mode(player, now) is not Motion.GROUND):
+            self._level_since = None
+            return
+        pos = player.actor.body.position
+        if not self._level_since or abs(pos[1] - self._level_since[1][1]) > STABLE_HEIGHT:
+            self._level_since = now, pos
+            return
+        since, start = self._level_since
+        if now - since >= RECOVERY_GRACE and math.dist(start[::2], pos[::2]) > ARRIVAL_RADIUS:
+            self.on_land = True
+            self._level_since = None
 
     def _lower_step(self, pos):
         # The confirmed Wudang drop can end on a short downward step
@@ -313,73 +392,81 @@ class Airborne:
                 and self._flight.school == 4
                 and pos[1] < ground[1] and math.dist(ground, pos) <= ARRIVAL_RADIUS)
 
-    def _at_ground(self, player):
+    def _at_ground(self, player, now):
         ground, pos = self._ground.position, self._flight.position
-        if _near_ground(ground, pos) or self._lower_step(pos):
+        if _same_floor(ground, pos) or self._lower_step(pos):
             return True
-        if not (self._land_cue and self._off_ground and self.on_land):
+        if not (self._land_cue and self._off_ground and self.on_land and self._touched_down):
             return False
-        if self._run_fall and pos[1] < ground[1] - STABLE_HEIGHT:
-            # RUN can descend without an upward jump. _settle still requires
-            # two accepted stable heights and an unexpired landing signal.
-            return True
-        # A sloping roof can rise again above the contact height before
-        # two stationary samples arrive (R6 protocol:16726–16736).
-        if ((self._touched_down or self._peak - pos[1] > STABLE_HEIGHT)
-                and any(path.near(pos) and path.valid(player) for path in self._routes)):
-            return True
-        # Away from a known landing, bound terrain changes by both the
-        # horizontal slope and the actual descent. No scene whitelist.
-        step = abs(pos[1] - ground[1])
-        return (step <= self._peak - pos[1]
-                and _near_ground(ground, pos, player.travel.limits.burst))
+        # Server-only envelope in addition to Travel's per-packet debit.
+        # Gravity can only increase the downward allowance, never XZ or rise.
+        start, height = self._takeoff
+        age = now - start
+        limits = player.travel.limits
+        reach = self._flight_rate * (age + limits.burst / limits.max_speed)
+        return (age >= 0 and -reach - xianyu_roof.GRAVITY * age**2 / 2
+                <= pos[1] - height <= reach)
 
     def observe(self, player, now):
         """Count only accepted movement packets with an explicit height."""
-        if not self.active or player.actor.body is not self._flight:
+        if not self.active:
+            self._observe_ground(player, now)
+            return False
+        if player.actor.body is not self._flight:
             return False
         pos = self._flight.position
+        prev, self._previous = self._previous, pos
+        self._flight_rate = max(self._flight_rate, self.speed_limit or 0.)
         if self._ended and self._fast_third and pos[1] < self._peak:
             self._fast_third.descending = True
         self._peak = max(self._peak, pos[1])
         self._off_ground |= not self.on_land
-        if self._run_start is not None and pos[1] < self._ground.position[1] - STABLE_HEIGHT:
-            self._lifted = True
+        self._lifted |= abs(pos[1] - self._takeoff[1]) > STABLE_HEIGHT
         if not self.on_land:
             for path in self._routes:
-                if (math.dist(pos[::2], path.dest[::2])
-                        <= xianyu_roof.START_NAV_DIST + xianyu_roof.END_NAV_DIST):
+                if path.over_endpoint(pos):
                     self._crossed = path
                     break
-        elif self._land_cue and self._off_ground and self._peak - pos[1] > STABLE_HEIGHT:
-            self._touched_down = True
+        elif self._land_cue:
+            if (prev and pos[1] > prev[1] + STABLE_HEIGHT
+                    and not slope_step(prev, pos, xianyu_roof.START_NAV_DIST)):
+                self._touched_down = False
+                self._contact_step = False
+                self._contact_pos = None
+            self._mark_contact()
         if self._standing_arc:
             if pos[::2] == self._standing_arc.start[::2]:
                 self._standing_arc.record(pos[1], now)
             else:
                 self._standing_arc = None
-        self._stable = self._last_y is not None and abs(pos[1] - self._last_y) <= STABLE_HEIGHT
-        self._last_y = pos[1]
+        self._stable = prev is not None and abs(pos[1] - prev[1]) <= STABLE_HEIGHT
+        # Q2959–2969, Q3006–3013: RUN contact may arrive after two
+        # consecutive downhill steps. Require horizontal support for both.
+        if (self._run_fall and self._land_cue and prev and pos[1] < prev[1]
+                and slope_step(prev, pos, xianyu_roof.END_NAV_DIST)):
+            self._downhill_steps += 1
+        else:
+            self._downhill_steps = 0
         if self._touched_down and self.on_land:
             # R6: 44.991 and 45.277 are consecutive accepted ground poses
             # climbing the same roof. Waiting for stationary heights delays
             # the interaction until 45.980, past the start of the cast.
             prev, self._contact_pos = self._contact_pos, pos
-            if (prev and pos[1] > prev[1] and slope_step(prev, pos, xianyu_roof.END_NAV_DIST)
+            self._contact_step = prev is not None and slope_step(prev, pos, xianyu_roof.END_NAV_DIST)
+            if (self._contact_step and pos[1] > prev[1]
                     and any(path.near(prev) and path.near(pos) and path.valid(player)
                             and math.dist(pos, path.dest) < math.dist(prev, path.dest)
                             for path in self._routes)):
                 self._stable = True
-        if not self._at_ground(player):
-            self._lifted = self._lifted or pos[1] > self._ground.position[1]
-            return False
-        self._drop_return = self._lower_step(pos)
+        if self._drop_return and self._at_ground(player, now):
+            self._drop_return = self._lower_step(pos)
         return self._settle(player, now)
 
     def _settle(self, player, now):
-        if not (self._ended and self._lifted and self._stable and now < self.deadline
+        supported = self._downhill_steps >= 2 and self._touched_down and self.on_land
+        if not (self._ended and self._lifted and (self._stable or supported) and now < self.deadline
                 and player.actor.body is self._flight
-                and self._at_ground(player)):
+                and self._at_ground(player, now)):
             return False
         # Never copy the land_pos supplied by the action event. This pose
         # passed the ordinary ownership, scene, speed and distance checks.
@@ -406,7 +493,9 @@ class Airborne:
 
     def cancel(self, player, now):
         """Restore the original body before applying a successful teleport."""
-        self.scripted = self.descent = None
+        if self.playback:
+            self.playback.close(player)
+        self._leave_navigation(player)
         if not self.active or player.actor.body is not self._flight:
             return False
         self._restore(player, now)
@@ -426,6 +515,8 @@ class Airborne:
         return True
 
     async def tick(self, player, now):
+        if self.playback and not self.playback.live(player, now):
+            self.playback.close(player)
         if self.descent and now > self.descent.ready + RECOVERY_GRACE + FLIGHT_TIMEOUT:
             self.descent = None
         if self.active and now >= self.deadline:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import math
 import time
 
-from .movement import ARRIVAL_RADIUS, MoveError
+from .movement import ARRIVAL_RADIUS, MoveError, blocked_segment
 from .tables import position
 from .tw_data import generation_index
 
@@ -28,6 +28,16 @@ def _projection(a, b, point):
     t = min(1., max(0., along / length))
     nearest = tuple(x + t * (y - x) for x, y in zip(a, b))
     return along, length, math.dist(point, nearest)
+
+
+def corridor(origin, dest, xyz, radius):
+    """One directed corridor for task and free navigation, including vertical edges."""
+    a, b, p = origin[::2], dest[::2], xyz[::2]
+    if math.dist(a, b) <= ARRIVAL_RADIUS:
+        a, b, p = origin, dest, xyz
+    along, length, lateral = _projection(a, b, p)
+    margin = min(END_NAV_DIST, length / 4)
+    return lateral <= radius, margin < along < length - margin
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +66,7 @@ def edges(tw, scene):
     return generation_index(tw, 'navigation_flights', scene, build)
 
 
-def _scope(player):
+def scope(player):
     """Bind local movement to the live map, including uninstanced world maps."""
     world = getattr(getattr(player.session, 'app', None), 'world', None)
     if (not getattr(world, 'tw', None) or not player.travel or player.pending
@@ -92,25 +102,30 @@ class Route:
         return self.edge.dest
 
     def valid(self, player):
-        return _scope(player) == self.scope
+        return scope(player) == self.scope
 
     def near(self, pos, extra=0.):
         return (abs(pos[1] - self.dest[1]) <= START_NAV_DIST + ARRIVAL_RADIUS
-                and math.dist(pos[::2], self.dest[::2]) <= START_NAV_DIST + END_NAV_DIST + extra)
+                and self.over_endpoint(pos, extra))
+
+    def over_endpoint(self, pos, extra=0.):
+        # Paid motion already passed Travel.check. Include the same position
+        # jitter used at takeoff. This cannot authorize a scripted teleport.
+        return math.dist(pos[::2], self.dest[::2]) <= START_NAV_DIST + END_NAV_DIST + ARRIVAL_RADIUS + extra
 
 
 def routes(player, *, scripted=False):
     """Collect *all* nearby edges. A shared takeoff can have several exits."""
-    scope = _scope(player)
-    if not scope:
+    current = scope(player)
+    if not current:
         return ()
     origin = player.actor.body.position
     # The last verified samples before start_local_move were 2.148 m and
     # 2.057 m from the R6 takeoffs. A paid jump may start farther down a
     # slope, but only uses this lookup to verify terrain after normal motion.
     radius = START_NAV_DIST + (ARRIVAL_RADIUS if scripted else player.travel.limits.burst)
-    return tuple(Route(scope, origin, edge)
-                 for edge in edges(player.session.app.world.tw, scope[0])
+    return tuple(Route(current, origin, edge)
+                 for edge in edges(player.session.app.world.tw, current[0])
                  if math.dist(origin, edge.start) <= radius and origin != edge.dest)
 
 
@@ -193,19 +208,14 @@ class ScriptedJump:
         if not 0 <= speed <= limits.max_speed:
             raise MoveError('speed_range')
         origin, dest = self.path.origin, self.path.dest
-        a, b, p = origin[::2], dest[::2], xyz[::2]
-        # For a vertical step the horizontal projection is degenerate.
-        if math.dist(a, b) <= ARRIVAL_RADIUS:
-            a, b, p = origin, dest, xyz
-        along, length, lateral = _projection(a, b, p)
-        if (lateral > START_NAV_DIST + ARRIVAL_RADIUS
+        inside, interior = corridor(origin, dest, xyz, START_NAV_DIST + ARRIVAL_RADIUS)
+        if (not inside
                 or xyz[1] < min(origin[1], dest[1]) - END_NAV_DIST
                 or math.dist(xyz, origin) > limits.burst + limits.max_speed * (now - self.start)):
             raise MoveError('invalid_navigation_route')
         # A downhill edge can descend immediately. Require genuine interior
         # motion, including on short edges whose endpoint radii overlap.
-        margin = min(END_NAV_DIST, length / 4)
-        self.passed |= margin < along < length - margin
+        self.passed |= interior
         self.last = xyz
         return True
 
@@ -217,6 +227,7 @@ class ScriptedJump:
                 and type(pos) is list and position(tuple(pos))
                 and math.dist(pos, path.dest) <= END_NAV_DIST + ARRIVAL_RADIUS
                 and math.dist(self.last, path.dest) <= limits.burst
+                and not blocked_segment(player, path.origin, path.dest)
                 and math.dist(path.origin, path.dest) <= limits.max_speed * (now - self.start))
 
 
@@ -295,6 +306,7 @@ async def local_locked(world, player, start, args, now):
     elif jump and jump.arrived(player, args, now):
         await world.transform_locked(player, jump.path.dest, player.actor.body.yaw,
                                      source='navigation_flight')
+        air.on_land = True
         air.descent = LandingDescent.at_landing(player, jump.path, now)
         # This transform is itself the accepted landing. Do not depend on
         # an extra ground packet before the next leg starts.
