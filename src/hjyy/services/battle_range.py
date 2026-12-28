@@ -46,6 +46,18 @@ def incidental_target(skill):
                  or skill.get('decontrol') == 1 and bool(skill.get('skill_begin_buff'))))
 
 
+def self_buff_point(skill, point):
+    """SkillHelper.do_hit:547 and Target.check_hit_target:697 retain the
+    selection on a point hit. Only a zero-damage, caster-only effect can
+    discard it. A sphere, fan or box still has to pass its own geometry.
+    """
+    if (not incidental_target(skill) or skill.get('attack_type') != 0
+            or point.get('area_type') != 1 or point.get('damage_pct') != 0):
+        return False
+    recipients = {buff.get('target') for buff in point.get('buffs') or () if buff}
+    return recipients == {1}
+
+
 def can_begin(tw, source, target, skill):
     """Acquisition only. Hit points and field anchors still require in_reach."""
     if source is target:
@@ -97,7 +109,8 @@ def in_area(tw, origin, yaw, point, target):
     x += offset * forward_x
     z += offset * forward_z
     radius = collision_radius(tw, target)
-    area = point.get('area_type')
+    # Target.find_hit_entities:806 uses type for field rows without area_type.
+    area = point.get('area_type', point.get('type'))
     if area in (None, 1):
         # Single-target hits are already gated by locked target and in_reach.
         return True

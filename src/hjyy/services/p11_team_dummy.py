@@ -159,8 +159,15 @@ class Dummies:
             room.spawn(self.world)
             self.rooms[pid] = room
             try:
-                await self.world.visits.dungeon_transfer(player, scene, room.space_id,
-                                                         tuple(info['entrance']), info['orientation'],
+                # WorldManager.__change_to_plane:754 retains orientation for
+                # no_move_transfer. DummyStatService:40–50 builds four walls
+                # around the current pose (±15) before the landing correction.
+                # The generic scene entrance can be outside that enclosure.
+                if info.get('no_move_transfer'):
+                    xyz, yaw = room.home[1:]
+                else:
+                    xyz, yaw = tuple(info['entrance']), info['orientation']
+                await self.world.visits.dungeon_transfer(player, scene, room.space_id, xyz, yaw,
                                                          'p11_dummy')
             except BaseException:
                 self.rooms.pop(pid, None)

@@ -8,7 +8,7 @@ from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_rewards, boss_ai, chapter, kill_rewards, story_monsters
 from . import equip_repair, equipment
 from .battle_math import Hit, battle_config, calculate, player_attrs
-from .battle_range import in_area, in_reach
+from .battle_range import can_begin, in_area, in_reach, self_buff_point
 from .combat import (Cast, monster_manager, avatar_death, finish, valid_party, visible,
                      visible_dead_ally)
 from .combat_effect import combat_effect
@@ -429,7 +429,8 @@ def _targets(world, player, cast, point, rows, selected):
     if type(rows) is not list or type(selected) is not bytes:
         return 'invalid_hit_target'
     bound = getattr(cast, 'combo_target', b'')
-    single = point.get('attack_range') == 1 or bool(bound and point.get('area_type') == 1)
+    caster_only = self_buff_point(cast.row, point)
+    single = caster_only or point.get('attack_range') == 1 or bool(bound and point.get('area_type') == 1)
     if len(rows) > len(player.view.members) + 1 or single and len(rows) > 1:
         return 'hit_target_count'
     # skill_helper.py:547,656 sends the locked ID even when an area misses it.
@@ -460,6 +461,12 @@ def _targets(world, player, cast, point, rows, selected):
             dead_target = actor is not None
         if actor is None:
             return 'hit_target_not_visible'
+        if caster_only:
+            # SkillHelper._sync_hit:656 carries the UI target even though
+            # Combat.begin cleared the lock. Never credit it as a victim.
+            if not can_begin(world.tw, player.actor, actor, cast.row):
+                return 'hit_out_of_reach'
+            continue
         if not valid_party(player, actor, cast.row):
             return 'hit_target_party'
         if actor.entity.kind == 'Monster' and actor.body.resolving:
@@ -477,6 +484,14 @@ def _targets(world, player, cast, point, rows, selected):
             elif not in_reach(world.tw, player.actor, actor, cast.row):
                 return 'hit_out_of_reach'
         found.append(actor)
+    if caster_only:
+        if selected and selected not in seen:
+            if rows:
+                return 'hit_target_mismatch'
+            actor = visible(world, player, selected)
+            if actor is None or not can_begin(world.tw, player.actor, actor, cast.row):
+                return 'hit_target_unavailable'
+        return []
     # 6209 heals the selected teammate (620901) and the caster (620903).
     # The UI can retain the teammate in the selection slot for both.
     self_hit = (bound and point.get('type_floor') == 4 and found == [player.actor]
