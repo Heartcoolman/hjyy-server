@@ -8,7 +8,7 @@ Client call sites (TW 63.1.1.79):
 The server notifications lunjian_do_event and rpc_lunjian_ask_to_* are sent,
 never routed. rpc_lunjian_can_enter_prepare_space belongs to the post season.
 """
-from hjyy.services import lunjian_match
+from hjyy.services import lunjian_battle, lunjian_match
 from .registry import Method
 
 
@@ -76,6 +76,24 @@ _REQUESTS = {
 }
 
 
+# ArenaService.prepare:132, get_prepare:138, get_battle_prepare_state:161.
+_PREPARE = ('arena_prepare', 'arena_get_prepare', 'arena_get_battle_prepare_state')
+
+
+async def arena_request(session, name, args):
+    world, player = _player(session)
+    if player is None or session.state != 'IN_GAME':
+        return
+    if name == 'after_loading_completed_for_test':
+        # worldm.py:1392 reports space.entities.keys() for diagnostics only.
+        # Never trust this list as proof of arrival, membership or readiness.
+        if len(args) != 1 or type(args[0]) is not list:
+            session.app.gaps.record('lunjian', name, 'invalid_request', session=session)
+        return
+    if not args:
+        await lunjian_battle.prepare_request(world, player, name)
+
+
 async def request(session, name, args):
     world, player = _player(session)
     if player is None:
@@ -91,3 +109,5 @@ async def request(session, name, args):
 
 
 ROUTES = {name: Method(request, (arity,), 'catalog') for name, (arity, _) in _REQUESTS.items()}
+ROUTES.update({name: Method(arena_request, (0,), 'catalog') for name in _PREPARE})
+ROUTES['after_loading_completed_for_test'] = Method(arena_request, (1,), 'catalog')

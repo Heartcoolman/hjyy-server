@@ -75,6 +75,8 @@ async def _flags_locked(world, player, queued, now):
         root = data[ROOT]
         root['is_in_map'] = 1 if queued else 0
         root['match_time'] = int(now) if queued else 0
+        if not queued and root['is_in_lunjian']:
+            arena.clear_arena(data)
         return b'lunjian_queue' if queued else b'lunjian_unqueue'
     return await world.change_locked(player, uuid4().hex, mutate)
 

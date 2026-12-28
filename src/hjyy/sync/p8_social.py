@@ -56,7 +56,8 @@ _MAP_INT_INT = Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN))
 
 _MENTOR = Rule(dict, _OWN | Flag.SOUL_NEED, children={
     'my_students': _MAP_PID_INT,              # pid -> 0 apprentice / 1 graduated
-    'my_poster': Rule(dict, _OWN, keys=(int,), item=Rule(dict, _OWN, children={
+    # MentorApplyEditPopup.on_loaded:64 reads my_poster.get('msg'). Keep prior typed posts.
+    'my_poster': Rule(dict, _OWN, children={'msg': Rule(str, _OWN)}, keys=(int,), item=Rule(dict, _OWN, children={
         'content': Rule(str, _OWN), 'ts': Rule(int, _OWN)})),
     'recruit_request': _MAP_PID_INT,          # pid -> start timestamp
     'apply_request': _MAP_PID_INT,

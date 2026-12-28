@@ -34,9 +34,11 @@ from . import draft_policy, lunjian as rules
 from .movement import MoveError, movement_delivery
 from .visibility import frame
 
-ENTERING, FIGHTING, ENDED, SETTLED, ABANDONED, CLOSED = (
-    'entering', 'fighting', 'ended', 'settled', 'abandoned', 'closed')
-# Server scheduling only, not a game rule. Table timings are read from lunjian[1].
+ENTERING, PREPARING, FIGHTING, ENDED, SETTLED, ABANDONED, CLOSED = (
+    'entering', 'preparing', 'fighting', 'ended', 'settled', 'abandoned', 'closed')
+# arena_consts.py, ArenaService.arena_do_event:212 and arena_top.py:595–708.
+BEGIN, REMOVE_BARRIER, PREPARE, BATTLE_END, GET_PREPARE, PLAYER_INFO, BATTLE_STATE = 1, 2, 3, 4, 5, 7, 11
+# Server scheduling only, not a game rule.
 POLL_SECONDS = 0.2
 _STATES = WeakKeyDictionary()
 
@@ -54,6 +56,8 @@ class Side:
     hp: int = 0
     hp_max: int = 0
     entered: bool = False
+    prepared: bool = False
+    profiles_sent: bool = False
     epoch: int | None = None
     returned: bool = False
     gone: bool = False  # forfeit policy only: disconnected, not required in the arena
@@ -70,6 +74,9 @@ class Battle:
     state: str = ENTERING
     winner: int | None = None
     started: float = 0.0
+    prepare_until: float = 0.0
+    prepare_end_time: int = 0
+    battle_time: int = 0
     return_at: float = 0.0
     reason: str = ''
     record: dict | None = None
@@ -322,7 +329,7 @@ def disconnected(world, battle, side):
             battle.state = ENDED
             battle.winner = battle.other(side.guid).guid
             battle.reason = 'forfeit'
-    elif battle.state in (ENTERING, FIGHTING):
+    elif battle.state in (ENTERING, PREPARING, FIGHTING):
         abandon(world, battle, 'offline')
 
 
@@ -361,6 +368,12 @@ def open_battle(world, first, second):
                     yaw=float(entry['yaw'] or 0.0), created=time.monotonic(),
                     sides={e.guid: Side(e.guid, e.pid, e.player, points[i], e.epoch, e.xiuwei, tier=e.tier)
                            for i, e in enumerate((first, second))})
+    # ArenaTopUI:547 compares prepare_end_time with DateTimeManager.now.
+    # Local policy uses arena[1].prepare_during. arena_related_space.py:84–85
+    # uses lunjian.prepare_check_time only to check the preparation polygon.
+    duration = tw.get('arena', 1)['prepare_during']
+    battle.prepare_until = battle.created + duration
+    battle.prepare_end_time = int(time.time() + duration)
     current.battles[battle.id] = battle
     for guid in battle.sides:
         current.by_guid[guid] = battle
@@ -383,11 +396,23 @@ async def enter_locked(world, battle, side):
     side.origin = (body.spaceno, tuple(map(float, body.position)), float(body.yaw))
     attr = player.actor.properties.snapshot_root('attr', View.OWNER)
     side.hp, side.hp_max = attr['HP'], attr['HP_MAX']
+    # ArenaTopUI.init:255, _refresh_prepare_time:547 and ArenaService:600,693.
+    # arena_type must survive through arena_handler.py:161's result selection.
+    hosts = {s.pid: s.player.actor.properties.snapshot_root('base', View.OWNER)['server_hostnum']
+             for s in battle.sides.values()}
 
     def mutate(data):
         root = data[ROOT]
         root['is_in_map'] = 0
         root['match_time'] = 0
+        # player_faction_handler.py:221 returns neutral during preparation,
+        # enemy after is_in_prepare clears. Both flags must precede the UI.
+        root['is_in_lunjian'] = True
+        data[ARENA].update(arena_type=ROOT, is_in_prepare=True, is_in_battle=False,
+                           prepare_end_time=battle.prepare_end_time,
+                           pos_idx=list(battle.sides).index(side.guid) + 1,
+                           battle_ids=dict.fromkeys(hosts, 'person'), battle_hostnums=hosts,
+                           team_pids=[side.pid])
         return b'lunjian_enter'
 
     receipt = await world.change_locked(player, f'lunjian:enter:{battle.id}', mutate)
@@ -401,11 +426,105 @@ async def enter_locked(world, battle, side):
     side.entered = True
 
 
+def _arena_event(event, **data):
+    return 'arena_do_event', rules.event(event, data=data)
+
+
+def _barriers(tw, scene):
+    # ArenaService.get_arena_battle_data:594 selects by battle_space_no.
+    # worldm.py:1768,2582 keys its airwall map by serial_id (despite the
+    # variable name airwall_name). lunjian.airwall_id is the outer boundary.
+    row, = (v for v in tw.rows['arena_battle'].values() if v['battle_space_no'] == scene)
+    return [tw.get(f'spaces.s{scene}.dynamic_airwall', i)['serial_id'] for i in row['barrier']]
+
+
+async def _begin_locked(world, battle, now):
+    """Both player locks are held in GUID order for this single transition."""
+    sides = battle.sides.values()
+    if battle.state not in (ENTERING, PREPARING) or not all(
+            _in_arena(world, battle, s) and not s.player.pending
+            and s.pid not in world.teams.by_member for s in sides):
+        return
+    battle.state = PREPARING
+    if now < battle.prepare_until and not all(s.prepared for s in sides):
+        return
+
+    def begin(data):
+        data[ARENA].update(is_in_prepare=False, is_in_battle=True, prepare_end_time=0)
+        return b'lunjian_begin'
+
+    # ArenaTopUI.battle_begin_handler:635 adds arena[1].battle_time itself.
+    battle.battle_time = int(time.time())
+    remove = _arena_event(REMOVE_BARRIER, barrier=_barriers(world.tw, battle.arena))
+    start = _arena_event(BEGIN, pids=[s.pid for s in sides], battle_time=battle.battle_time)
+    try:
+        for s in sides:
+            receipt = await world.change_locked(s.player, f'lunjian:begin:{battle.id}', begin)
+            await _deliver(world, s.player, receipt, remove, start)
+    except Exception:
+        abandon(world, battle, 'begin_failed')
+        raise
+    if battle.state == PREPARING:
+        battle.state, battle.started = FIGHTING, now
+
+
+async def prepare_request(world, player, name):
+    battle = battle_for(world, player)
+    if battle is None:
+        return
+    first, second = sorted(battle.sides.values(), key=lambda s: s.guid)
+    async with first.player.lock, second.player.lock:
+        side = battle.sides[player.actor.guid]
+        if (battle.state not in (ENTERING, PREPARING, FIGHTING)
+                or not _in_arena(world, battle, side)):
+            return
+        # arena_consts PREPARE_NOT_IN / NOT_PREPARE / PREPARE. The first
+        # client can query while its opponent is still loading.
+        if name == 'arena_get_prepare':
+            flags = {s.pid: 2 if s.prepared else int(_in_arena(world, battle, s) and not s.player.pending)
+                     for s in battle.sides.values()}
+            await player.session.reply(*_arena_event(GET_PREPARE, prepare_list=flags))
+            # ArenaTopUI.get_player_handler:607 reads id and public base.
+            # The HTTP profile cache is unavailable offline. Send the pair
+            # once only: ArenaTopUI.set_data:372 requests prepare again.
+            if not side.profiles_sent and battle.state != FIGHTING:
+                side.profiles_sent = True
+                for peer in battle.sides.values():
+                    public = peer.player.actor.properties.snapshot_root('base', View.OBSERVER)
+                    base = {k: public[k] for k in ('nickname', 'school', 'body_type')}
+                    await player.session.reply(*_arena_event(PLAYER_INFO, id=peer.pid, base=base))
+        elif name == 'arena_get_battle_prepare_state' or battle.state == FIGHTING:
+            state_name = 'battle' if battle.state == FIGHTING else 'prepare'
+            await player.session.reply(*_arena_event(BATTLE_STATE, state=state_name,
+                                                     battle_time=battle.battle_time))
+        elif name == 'arena_prepare' and not side.prepared:
+            side.prepared = True
+            for peer in battle.sides.values():
+                if _in_arena(world, battle, peer):
+                    await peer.player.session.reply(*_arena_event(PREPARE, pid=side.pid))
+        await _begin_locked(world, battle, time.monotonic())
+
+
+def clear_arena(data):
+    data[ROOT]['is_in_lunjian'] = False
+    data[ARENA].update(arena_type='', is_in_prepare=False, is_in_battle=False,
+                       pos_idx=0, prepare_end_time=0, battle_ids={}, battle_hostnums={}, team_pids=[])
+    return b'lunjian_clear'
+
+
+async def _clear_locked(world, battle, side):
+    player = side.player
+    if _live(world, side) and player.actor.properties.snapshot_root(ROOT, View.OWNER)['is_in_lunjian']:
+        receipt = await world.change_locked(player, f'lunjian:clear:{battle.id}', clear_arena)
+        await _deliver(world, player, receipt)
+
+
 def _outcome(world, data, won, opponent, now):
     """One side's whole result on its detached document. `opponent` is pre-match."""
     from . import lunjian_match
     tw = world.tw
     root, arena = data[ROOT], data[ARENA]
+    arena['is_in_battle'] = False
     rules.refresh_day(root, tw, now)
     rules.settle_root(root, won, now)
     report = dict(won=won, begin_score=root['score'], begin_arena_score=arena['arena_score'])
@@ -493,6 +612,11 @@ async def settle(world, battle):
             # A bad completion or stale checkpoint must not strand either
             # duelist in ENDED or repeatedly attempt a failed transaction.
             world.app.gaps.error(exc, writers[0].player.session)
+            for side in (first, second):
+                try:
+                    await _clear_locked(world, battle, side)
+                except (OSError, ValueError) as error:
+                    world.app.gaps.error(error, side.player.session)
             abandon(world, battle, 'settle_failed')
             if cancelled:
                 raise asyncio.CancelledError
@@ -532,6 +656,11 @@ async def settle(world, battle):
                                rules.event(rules.E_GET_FIRST_SCORE_LEVEL_REWARD,
                                            data={'reward_no': number}))
                               for number in reports[side.guid]['first_rewards']]
+                    # arena_handler.py:161 → lunjian_result.py:102 reads win/lose
+                    # dictionaries directly for ordinary (non-fair) 1v1.
+                    results = battle.record['sides']
+                    params = rules.result_params(results[winner.pid], results[loser.pid])
+                    events.append(_arena_event(BATTLE_END, **params))
                     try:
                         await _deliver(world, side.player, receipts[side.guid], *events)
                     except (OSError, ValueError) as exc:
@@ -551,6 +680,7 @@ async def return_side(world, battle, side):
         if side.returned or not _live(world, side):
             side.returned = True
             return
+        await _clear_locked(world, battle, side)
         side.returned = True
         if not _in_arena(world, battle, side):
             return
@@ -574,7 +704,7 @@ async def tick_battles(world, now):
     current = state(world)
     for battle in list(current.battles.values()):
         sides = list(battle.sides.values())
-        if battle.state in (ENTERING, FIGHTING):
+        if battle.state in (ENTERING, PREPARING, FIGHTING):
             gone = [s for s in sides if not _live(world, s)]
             if len(gone) == 1:
                 disconnected(world, battle, gone[0])
@@ -585,10 +715,12 @@ async def tick_battles(world, now):
             elif now - battle.created >= world.tw.get('scene_info', battle.arena)['duration']:
                 # scene_info duration bounds this instance, not a forfeit rule.
                 abandon(world, battle, 'scene_expired')
-        if battle.state == ENTERING:
+        if battle.state in (ENTERING, PREPARING):
             if all(_in_arena(world, battle, s) and not s.player.pending for s in sides):
-                battle.state = FIGHTING
-                battle.started = now
+                if battle.state == ENTERING or now >= battle.prepare_until or all(s.prepared for s in sides):
+                    first, second = sorted(sides, key=lambda s: s.guid)
+                    async with first.player.lock, second.player.lock:
+                        await _begin_locked(world, battle, now)
             elif any(s.entered and not _in_arena(world, battle, s) for s in sides):
                 abandon(world, battle, 'left')
         elif battle.state == FIGHTING:
