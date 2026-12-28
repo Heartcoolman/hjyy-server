@@ -5,7 +5,19 @@ only newer versions run, with the client's own setattr in the exec scope.
 config/client.py's two rank switches select rank_service.py:29 and imp_rank.py:17
 local RPC routes. Version 3 retains both switches and the v2 read filters.
 
-delivery_stall_main:129,154 and delivery_shop_main:341,362 import the common
+9A: float_menu.py:139 and team_action_list use misc_service.py:72. Use its
+:92 server branch for those two lookups only. A global HTTP_REDIS change
+would lose callbacks at :162,170. IdManager.py:46 checks the PID and
+hefu_map_consts.py:12 maps merged hosts. TeamService.on_server_event:58
+dispatches action/errcode. float_menu.py:286,328 and team_main.py:1153
+distinguish local kick/leave (11/10) from teammate notices (2011/2010).
+
+9B: cloth_new/cloth_main.py:338,607 forces an equip_view_plan write at
+initialization. uwsgi_http_helper.py:120,175 reports an offline error to
+:615, which triggers a second lookup and error at :187,196. Skip only that
+initial write without claiming a successful save.
+
+9C: delivery_stall_main:129,154 and delivery_shop_main:341,362 import the common
 UwsgiHelper directly (tavern_consts.FOOD_STALL). On a cache hit both call
 their own callback with ERR_OK and {}. Use that path locally: the shop RPC
 already carries the seller's public base and prices. No ratings are generated.
@@ -21,7 +33,7 @@ these offline reads only. No invented result, completion, or reward:
 - jianghu_push_service.py:104–117,141–150 retries an empty response up to
   three times. Its by-id lookup (:152) is a separate operation.
 
-Other R6 paths stay unchanged: storage_service.py:28,37 (update_one, find_one),
+Other R6 paths stay unchanged: storage_service.py:28,37 (manual saves, find_one),
 community_service.py:458 (filter_by_range), email_service.py:87,101 (favorites
 bypass check_enable_uwsgi), redis_http_helper.py:94,121 (get_players_info).
 No local data/callback contract for these, nor for the common helper used by
@@ -34,9 +46,13 @@ from config import client as _hjyy_cfg
 _hjyy_cfg.ENABLE_RANK_UWSGI_WHOLE = False
 _hjyy_cfg.ENABLE_RANK_UWSGI = False
 
-def _hjyy_offline_reads(post):
+def _hjyy_offline_reads(post, add_reads, add_cloth):
     def local_post(self, path, data=None, callback=None, force=False, need_dump=True, gzip=False):
-        if not force and (self.path, path) in (
+        if (add_cloth and self.path == '/storage/' and path == 'update_one' and force
+                and isinstance(data, dict) and data.get('ns') == 'equip_view_plan'
+                and getattr(callback, '__name__', '') == '_on_init_save_player_data_back'):
+            return None
+        if add_reads and not force and (self.path, path) in (
             ('/cloakroom/', 'cloakroom_get_tasks'),
             ('/cloakroom/', 'get_cloakroom'),
             ('/cloakroom/', 'get_unread_count'),
@@ -52,9 +68,15 @@ try:
 except ImportError:
     pass
 else:
-    if not getattr(_hjyy_http, '_hjyy_offline_v2', False):
-        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_offline_reads(_hjyy_http.post_to_uwsgi))
+    _hjyy_add_reads = not getattr(_hjyy_http, '_hjyy_offline_v2', False)
+    _hjyy_add_cloth = not getattr(_hjyy_http, '_hjyy_cloth_v3', False)
+    if _hjyy_add_reads or _hjyy_add_cloth:
+        setattr(_hjyy_http, 'post_to_uwsgi', _hjyy_offline_reads(
+            _hjyy_http.post_to_uwsgi, _hjyy_add_reads, _hjyy_add_cloth))
+    if _hjyy_add_reads:
         setattr(_hjyy_http, '_hjyy_offline_v2', True)
+    if _hjyy_add_cloth:
+        setattr(_hjyy_http, '_hjyy_cloth_v3', True)
 
 def _hjyy_stall_reads(post):
     def local_post(self, path, data, callback):
@@ -73,6 +95,43 @@ else:
     if not getattr(_hjyy_common, '_hjyy_stall_v3', False):
         setattr(_hjyy_common, 'post_to_uwsgi', _hjyy_stall_reads(_hjyy_common.post_to_uwsgi))
         setattr(_hjyy_common, '_hjyy_stall_v3', True)
+
+def _hjyy_team_lookup(original, ids, merged):
+    def query_player_info(self, pid, callback, hostnum=0, system='', fields=None):
+        if (system in ('float_menu', 'team_action_list')
+                and pid is not None and ids.is_valid_id(pid)):
+            host = merged.hefu_dest(0 if hostnum is None else hostnum)
+            self.get_net_helper().call_server('query_player_info', pid=pid, callback=callback, hostnum=host)
+            return None
+        return original(self, pid, callback, hostnum, system, fields)
+    return query_player_info
+
+try:
+    from hexm.client.service.misc import misc_service as _hjyy_misc
+except ImportError:
+    pass
+else:
+    _hjyy_service = _hjyy_misc.MiscService
+    if not getattr(_hjyy_service, '_hjyy_team_lookup_v3', False):
+        setattr(_hjyy_service, 'query_player_info', _hjyy_team_lookup(
+            _hjyy_service.query_player_info, _hjyy_misc.IdManager, _hjyy_misc.hefu_map_consts))
+        setattr(_hjyy_service, '_hjyy_team_lookup_v3', True)
+
+def _hjyy_close_menu(original):
+    def do_event(self, event, data):
+        if isinstance(data, dict) and data.get('errcode') == 1 and data.get('action') in ('kick', 'leave'):
+            return self.close()
+        return original(self, event, data)
+    return do_event
+
+try:
+    from hexm.client.gui.controller.team.float_menu import FloatMenu as _hjyy_menu
+except ImportError:
+    pass
+else:
+    if not getattr(_hjyy_menu, '_hjyy_close_menu_v3', False):
+        setattr(_hjyy_menu, 'do_event', _hjyy_close_menu(_hjyy_menu.do_event))
+        setattr(_hjyy_menu, '_hjyy_close_menu_v3', True)
 """)
 
 

@@ -22961,6 +22961,18 @@
         "sha256": "a7bf51a27a75bf39d6ab8c7856e1a97ad5c10291a0ed21206d000898c51b9772",
         "file_sha256": "0d0db4fb3a0d51c02aa9c5697f7deb83742393697a1ec34618572a17d96cc92e"
       }
+    },
+    "tw-typed-wave9c-fishpoint": {
+      "spaces.s5.fishPoint": {
+        "source_ref": "hexm/client/data/spaces/s5/fishPoint.py (e3/e39e64ff937a8deed022e08bbe7c987d)",
+        "key_type": "int",
+        "row_count": 80,
+        "col_count": 6,
+        "bytes": 16281,
+        "sha256": "92c4204d684f4fc7b3f05aa8ca0a6aa590dbbae0256e86c328a8ec53bd2712f2",
+        "file_sha256": "c6634e10f0e95f5e80bbda07478dfc9ae16dd735ae74c28292b8319ae8106184",
+        "source": "pyc_static:tagged"
+      }
     }
   }
 }

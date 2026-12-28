@@ -1,8 +1,6 @@
 """TW 63.1.1.79, server-only draft. Only local tables and our own login patch."""
-from collections import ChainMap
 from copy import deepcopy
 from dataclasses import replace
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -11,7 +9,6 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from hjyy.config import ROOT
 from hjyy.entities.avatar_members import imp_auction
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.gm import GmService
@@ -20,23 +17,10 @@ from hjyy.services import b1_skills_wuxue as skills, client_hotfix, item_routing
 from hjyy.services import life_skills as life, xingdang_growth as growth, xingdang_specials as chef
 from hjyy.services import xiuwei_rank as rank
 from hjyy.services.task_items import item_entries
-from hjyy.services.tw_data import TwData
-from hjyy.services.tw_table_loader import load_table
 from hjyy.sync import p7_life_craft
 from scripts.emulator_report import world_report
 from tests.unit.test_p7b_xingdang_growth import NOW, RPCS, TW, character
 from tests.unit.test_rank_p4e import CODEC, HOST, pid, row
-
-
-def with_fish_points(tw):
-    # Pending coordinated supplement registration. Never override a loaded table.
-    name = 'spaces.s5.fishPoint'
-    if name in tw.rows:
-        return tw
-    path = ROOT / 'runtime/HJYY-Dev/tw-typed-wave9c-fishpoint/tables' / (name + '.json')
-    if sha256(path.read_bytes()).hexdigest() != 'c6634e10f0e95f5e80bbda07478dfc9ae16dd735ae74c28292b8319ae8106184':
-        raise ValueError('Unexpected TW fishPoint export')
-    return TwData(ChainMap({name: load_table(path)}, tw.rows))
 
 
 class Contracts(unittest.TestCase):
@@ -125,9 +109,15 @@ class Contracts(unittest.TestCase):
             once = Helper.post_to_uwsgi
             exec(content, {})
         self.assertIs(once, Helper.post_to_uwsgi)
-        self.assertIs(Old.post_to_uwsgi, old)
+        # The HTTP class also gains the independent wardrobe guard on v2.
+        self.assertTrue(Old._hjyy_cloth_v3)
+        old_http = Old()
+        old_http.path = '/storage/'
+        old_http.post_to_uwsgi('find_one')
+        old.assert_called_once_with(old_http, 'find_one', None, None, False, True, False)
         helper, callback = Helper(), Mock()
         self.assertIsNone(helper.post_to_uwsgi('get_stall_info', {'fields': -1}, callback))
+        self.assertIsNone(helper.post_to_uwsgi('get_stall_info', {}, None))
         self.assertEqual(helper.post_to_uwsgi('get_history_by_pid', {}, callback), 'forwarded')
         helper.path = '/community/'
         self.assertEqual(helper.post_to_uwsgi('get_stall_info', {}, callback), 'forwarded')
@@ -161,7 +151,7 @@ class ReadOnly(unittest.IsolatedAsyncioTestCase):
     async def test_gm_preserves_omitted_speed_and_rounds_real_values(self):
         props = Mock(entity_id=new_id(), revision=1)
         props.snapshot.return_value = {}
-        point = with_fish_points(TW).get('spaces.s5.fishPoint', 46)
+        point = TW.get('spaces.s5.fishPoint', 46)
         actor = SimpleNamespace(properties=props, body=SimpleNamespace(spaceno=5),
                                 pose=(*point['fish_interact_position'], 0))
         player = SimpleNamespace(actor=actor, session=SimpleNamespace(char=None), pending=False,
@@ -178,7 +168,7 @@ class ReadOnly(unittest.IsolatedAsyncioTestCase):
 
 class Jiangnan(unittest.TestCase):
     def setUp(self):
-        self.tw = with_fish_points(TW)
+        self.tw = TW
         self.assertEqual(len(self.tw.rows['spaces.s5.fishPoint']), 80)
         self.water = self.tw.get('spaces.s5.fishPoint', 46)
         self.view = life.HarvestView(5, 1, {}, self.water['fish_interact_position'])

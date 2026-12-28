@@ -17,7 +17,6 @@ from tests.integration.lv129_support import Loopback
 from tests.integration.test_dungeon_coop import IDX_MAP
 from tests.integration.test_gm_http import raw_http
 from tests.unit.test_wave3d1_tables import process
-from tests.unit.test_wave9c_contracts import with_fish_points
 
 
 class Wave9C(Loopback):
@@ -107,7 +106,7 @@ class Wave9C(Loopback):
 
     async def test_jiangnan_rod_cast_reel_and_tool_wear(self):
         peer, player = await self.new_peer(0)
-        tw = with_fish_points(self.tw)
+        tw = self.world.tw
         water = tw.get('spaces.s5.fishPoint', 46)
         comp = tw.get('components', '16000_1')
         rod = 348003
@@ -125,8 +124,7 @@ class Wave9C(Loopback):
         await peer.wait_for(lambda: peer.props['anqi_data'].get('life_equip_no') == rod, desc='rod equipped')
         self.assertEqual(peer.props['anqi_data']['slot_1']['ID'], iid.encode())
         before = self.base(player)['vitality']
-        IDX_MAP[calculate_rpc_index('rpc_hide_collect_bar')] = 'rpc_hide_collect_bar'
-        with patch.object(self.world, 'tw', tw):
+        with patch.dict(IDX_MAP, {calculate_rpc_index('rpc_hide_collect_bar'): 'rpc_hide_collect_bar'}):
             cast = ('rpc_interactcom_fish_pool_collect', water['id'], iid)
             no, wire = await self.rpc(peer, *cast, back='rpc_start_show_collect_bar')
             self.assertEqual(no, str(water['fish_interact_no']).encode())

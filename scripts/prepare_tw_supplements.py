@@ -12,7 +12,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.services.tables import BUILD, TableError, unique
-from hjyy.services.tw_export import EXPORT, M2DE, SUPPLEMENTS, _checked, files, supplement_lock
+from hjyy.services.tw_export import (EXPORT, M2DE, SUPPLEMENTS, WAVE9C_FISHPOINT,
+                                    _checked, files, supplement_lock)
 
 TOOLS = EXPORT.parent / 'tools'
 BACKUP = ROOT / 'runtime/backups/com.hjyy.clx-20261221-2345'
@@ -36,12 +37,24 @@ def _sources():
     index = json.loads((EXPORT / 'tables_index.json').read_bytes(), object_pairs_hook=unique)
     if index.get('build') != BUILD or type(index.get('tables')) is not dict:
         raise TableError('tables_index', reason='build')
-    for tables in groups.values():
+    for group, tables in groups.items():
         for name, entry in tables.items():
             if name in primary:
                 raise TableError(name, reason='duplicate_table_source')
             source = index['tables'].get(name)
             script = entry.get('source', '').startswith('pyc_static:')
+            # build_tables_index lists the binary copy first. The reviewed TW
+            # scene export uses the tagged module, so check both indices.
+            if group == WAVE9C_FISHPOINT.name and name == 'spaces.s5.fishPoint' and script:
+                modules = json.loads((EXPORT / 'tw_module_index.json').read_bytes(), object_pairs_hook=unique)
+                path = 'hexm/client/data/spaces/s5/fishPoint.py'
+                key = modules['path_to_key'].get(path)
+                if (modules.get('build') != BUILD or not key or modules['key_to_meta'][key][0] != path
+                        or type(source) is not dict or source.get('source') != 'bin_table'
+                        or source.get('has_pyc') is not True or entry['source_ref'] != f'{path} ({key})'
+                        or any(source.get(k) != entry[k] for k in ('row_count', 'col_count', 'key_type'))):
+                    raise TableError(name, reason='source_mismatch')
+                continue
             fields = ('source_ref',) if script else ('source_ref', 'row_count', 'col_count', 'key_type')
             if (type(source) is not dict
                     or source.get('source') != ('pyc_only' if script else 'bin_table')
