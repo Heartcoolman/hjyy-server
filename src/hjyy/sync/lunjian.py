@@ -38,7 +38,7 @@ FIELDS = (
     ('lock', bool, False), ('fail_protect_times', int, 0),
 )
 # From the base class other_avatar/lunjian.py LunjianProp.
-INHERITED = (('score_level', int, 1),)
+INHERITED = (('score_level', int, 1), ('is_in_lunjian', bool, False))
 ARENA_FIELDS = ('arena_score', 'week_arena_score', 'lunjian_week_arena_score',
                 'fair_lunjian_week_arena_score', 'buy_week_arena_score', 'arena_score_refresh_time')
 _WIN = Rule(dict, _OWNER, children={key: Rule(int, _OWNER) for key in ('total', 'win')})
@@ -57,6 +57,9 @@ LUNJIAN = Rule(dict, _OWNER, children={
     for name, kind, _ in (*FIELDS, *INHERITED)})
 ARENA_RULE = Rule(dict, _OWNER, children={
     **{name: Rule(int, _OWNER) for name in ARENA_FIELDS},
+    # avatar/arena.py:34-35, arena_top.py:255, arena_service.py:140.
+    'battle_ids': Rule(dict, _OWNER, keys=(bytes,), item=Rule(str, _OWNER)),
+    'battle_hostnums': Rule(dict, _OWNER, keys=(bytes,), item=Rule(int, _OWNER)),
     'season_score': Rule(int, _OWNER),
     'last_finish_time': Rule(int, SERVER | KEEP),
 })
@@ -81,6 +84,8 @@ def initialize(data, tw):
     for name, value in blank().items():
         root.setdefault(name, value)
     arena = data.setdefault(ARENA, {})
+    arena.setdefault('battle_ids', {})
+    arena.setdefault('battle_hostnums', {})
     arena.setdefault('season_score', tw.get('arena', 1)['season_score'])
     arena.setdefault('last_finish_time', 0)
     for name in ARENA_FIELDS:
@@ -93,6 +98,8 @@ def clear_stale_match(data):
     root = data[ROOT]
     root['is_in_map'] = 0
     root['match_time'] = 0
+    root['is_in_lunjian'] = False
+    data[ARENA].update(battle_ids={}, battle_hostnums={})
     return data
 
 

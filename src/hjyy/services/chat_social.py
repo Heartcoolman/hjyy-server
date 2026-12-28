@@ -29,6 +29,35 @@ def info(pid, base, peers, codec):
                 online=int(pid in peers), chat=dict(custom_show={}))
 
 
+def _peer_panel(world, viewer, record):
+    """TW 63.1.1.79 server-only draft. Local profile callback only.
+
+    team_main.py:922 → float_menu.py:139,190 → peer_new_main.py:103.
+    peer_equip_info.py:547 iterates equip_views and calls .get on appearance
+    without a default. That map must exist even for an offline target. The
+    owner's appearance.makeup_plan, face_info and wardrobe are private.
+    """
+    record['appearance'] = {}
+    pid = record['id']
+    team = world.teams.by_member.get(viewer)
+    if (not team or world.teams.by_member.get(pid) is not team
+            or world.teams.blocked(viewer, pid)):
+        return
+    player = world.teams.active(pid)
+    if player is None:
+        return
+    props = player.actor.properties
+    worn = props.snapshot_root('equip_views', View.OBSERVER)
+    views = list(worn.get('dress_views', {}))
+    record.update(equip_views=views, if_hide_weapon=worn.get('hide_weapon', False),
+                  dress_pos={str(no): pos for no, pos in worn.get('dress_pos', {}).items() if no in views})
+    # PeerPropertyBase:418, PeerEuipinfo:625. Only current teammates
+    # already receive XIUWEI in team.players_base. Never forward owner attr.
+    public = props.snapshot_root('attr', View.OBSERVER)
+    record['attr'] = {key: public[key] for key in ('HP', 'HP_MAX') if key in public}
+    record['attr']['XIUWEI'] = team.profiles[pid]['XIUWEI']
+
+
 async def _profiles(session, peers, name, args):
     # imp_rpc_helper:72 consumes (callback_id, dict), CommonPopPlayerInfo:1046
     # looks up doc[pid]. Never project arbitrary fields requested by the caller.
@@ -48,7 +77,9 @@ async def _profiles(session, peers, name, args):
     if type(host) is int and host in (0, app.config.server_id):
         rows = await app.db.chat(store.profiles, app.config.server_id, ids)
         for pid, base in rows.items():
-            records[app.codec.wire(pid)] = info(pid, base, peers, app.codec)
+            record = info(pid, base, peers, app.codec)
+            _peer_panel(app.world, session.entity.wire_id, record)
+            records[record['id']] = record
     await session.reply('rpc_helper_from_server', callback, records)
 
 

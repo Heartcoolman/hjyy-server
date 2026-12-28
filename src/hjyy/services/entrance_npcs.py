@@ -7,6 +7,9 @@ Client evidence:
   spaces.s8.npc[2]).
 - npcs[406006/406007].button_1_function 6 with button_1_params (2040,)/(2050,) sends
   apply_enter_space for the dungeon; spaces.s5.npc[24/25] are 羡鱼港入口/万劫山庄入口.
+- spaces.s21.npc[646] → 417001 has the same function for 2085/2086/2087.
+  [904] → 417003 function 1121 invokes npc_func.open_single_dmj:924 (solo,
+  DMJ_SINGLE_ENTRANCE). The coach arrival alone does not enter either instance.
 - BattleNpc dialogs list only positive chat.avail_chat_options (npc_talk.py:1147).
 - npcs.button_1_function 51 opens the divination choice (每日一卦 tellers);
   resident_icon_function 6 with values 4271..4274 opens 行当 selection in 百川客栈.
@@ -37,6 +40,8 @@ POINTS = (
     (30, 113, 19193, LESSON, (7,)), (37, 7, 42074, LESSON, (8,)), (43, 5, 446064, LESSON, (9,)),
     (46, 33, 452002, LESSON, (10,)),
     (5, 24, 406006, DUNGEON, (2040,)), (5, 25, 406007, DUNGEON, (2050,)),
+    (21, 646, 417001, DUNGEON, (2085,)),
+    (21, 904, 417003, ('button_1_function', 1121, 'button_1_params'), None),
     # fuyuan_draw_param[1] tellers in its own order.
     (7, 198, 408031, DIVINE, None), (7, 126, 303210, DIVINE, None), (11, 189, 18008, DIVINE, None),
     (8, 226, 18009, DIVINE, None), (5, 753, 18010, DIVINE, None), (12, 165, 18011, DIVINE, None),
@@ -46,6 +51,28 @@ POINTS = (
     (230018, 26, 98023, RECRUIT, 4271), (230018, 27, 98024, RECRUIT, 4272),
     (230018, 28, 98025, RECRUIT, 4273), (230018, 29, 98026, RECRUIT, 4274),
 )
+
+# tasks.finish_npc_no/task_npc_world + finish_task_dialogs.type=2. The
+# task dialog is independent of any resident shop or school buttons.
+# 87424/87426's 102034 and 31458/31459's 528971/528972 are create_local_npc
+# only. 87009 (2166) and 31456 (408031) already appear in POINTS above.
+TASK_POINTS = (
+    (87423, 46, 32, 452001), (87427, 46, 73, 452038),
+    (87013, 10, 24, 401), (87017, 8, 1, 2033), (87021, 17, 1, 14101),
+    (87025, 12, 1, 14001), (87029, 23, 1, 15200), (87033, 30, 20, 19185),
+    (87037, 37, 1, 42068), (87041, 43, 8, 446067),
+    (50400, 7, 167, 501), (50405, 7, 1394, 15857),
+)
+
+
+def _task_points(tw):
+    for task, scene, serial, number in TASK_POINTS:
+        row = tw.get('tasks', task)
+        if (row.get('finish_npc_no') != number or row.get('task_npc_world') != scene
+                or number in row.get('create_local_npc', ())
+                or tw.get('finish_task_dialogs', task).get('type') != 2):
+            raise TableError('tasks', task, reason='unverified_entrance_npc')
+        yield scene, serial, number, ('npc_id', number, 'event_npc_created'), None
 
 
 def verify(scenes, scene, serial, number, kind, param):
@@ -65,13 +92,15 @@ def actors(app, scenes):
     """{scene: {guid: Actor}} for one table generation."""
     from . import p11_team_dummy, p11_guild_bandit_pve
     result = {}
-    for scene, serial, number, kind, param in (*POINTS, *p11_team_dummy.entrances(scenes.tw)):
+    for scene, serial, number, kind, param in (*POINTS, *_task_points(scenes.tw),
+                                              *p11_team_dummy.entrances(scenes.tw)):
         point, npc = verify(scenes, scene, serial, number, kind, param)
         battle = npc.get('is_battle_type') == 1
         entity = app.entity('BattleNpc' if battle else 'Npc', new_id())
         data = {'No': number, 'serial_id': serial}
         if battle:
-            data['chat'] = {'avail_chat_options': {1: 1}}
+            options = {1: 1} if npc.get('button_1_function') else {}
+            data['chat'] = {'avail_chat_options': options}
         else:
             data['base'] = {'GraphParameters': {}}
         actor = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),

@@ -366,6 +366,11 @@ def award(state, world, row):
             if len(nos) != len(amts):
                 continue
             for no, qty in zip(nos, amts):
+                # tasks[50403] awards an ordinary school-specific starter
+                # box (stuff_items), unlike the prologue equipment rows.
+                if row['no'] == 50403 and positive(qty) and no in tw.rows['stuff_items']:
+                    _world_normal_items(world, tw).grant(state, no, qty)
+                    continue
                 if not positive(qty) or no not in tw.rows.get('equips', {}):
                     continue
                 template = tw.rows['equips'][no]

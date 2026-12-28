@@ -22941,6 +22941,26 @@
         "sha256": "3cabd20301e5b3fa11c02fc7ff019a1678b567474409d532d0d4ebed7083f3d0",
         "file_sha256": "6413e91ee55d8e155d4fe293fb96e434037ded65c90ce007c1c8511b94981d6a"
       }
+    },
+    "tw-typed-wave9a-sensitive": {
+      "sensitive_intercept": {
+        "source_ref": "HD/bin_table/index171#64",
+        "key_type": "int",
+        "row_count": 100,
+        "col_count": 2,
+        "bytes": 56254,
+        "sha256": "67c95cdae5ca1827c54140d0aff77fb863f43bac139dd8d6a731af52b3a8a646",
+        "file_sha256": "6d540de77ed493a334609c6c2f242deb55067f751ff09e1d860a39425d422971"
+      },
+      "sensitive_shield": {
+        "source_ref": "HD/bin_table/index43#0",
+        "key_type": "int",
+        "row_count": 18783,
+        "col_count": 2,
+        "bytes": 1518593,
+        "sha256": "a7bf51a27a75bf39d6ab8c7856e1a97ad5c10291a0ed21206d000898c51b9772",
+        "file_sha256": "0d0db4fb3a0d51c02aa9c5697f7deb83742393697a1ec34618572a17d96cc92e"
+      }
     }
   }
 }

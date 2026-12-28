@@ -205,6 +205,8 @@ class CombatAndProtocols(Loopback):
                 result, = await self.rpc(client, 'lunjian_match', back='lunjian_do_event')
                 self.assertEqual(result['errcode'], 1)
             await self.acknowledge_transfer([peer, other], [healer, rival])
+            for client in (peer, other):
+                await client.call('arena_prepare')
             await peer.wait_for(lambda: mode.battle_for(self.world, healer).state == mode.FIGHTING)
         battle = mode.battle_for(self.world, healer)
         original = self.snapshot(healer)['attr']['HP']

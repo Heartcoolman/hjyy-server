@@ -32,7 +32,7 @@ CAN_TAKE, INSERT, MODIFY, DELETE = 7970001, 7970002, 7970003, 7970005
 OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
 CANNOT_ABANDON = 21  # task_const.E_TASK_CANNOT_ABANDON
 # beginner_treasury_task[18,19,40]: 浮生星阵(50400..50407), 紫微斗数(31456..31460), 星阵锤炼(84048).
-GUIDED_UNLOCK_TASKS = (*range(50400, 50408), *range(31456, 31461), 84048)
+GUIDED_UNLOCK_TASKS = (*beginner_treasury.CHAINS[18], *beginner_treasury.CHAINS[19], 84048)
 INDEPENDENT = {side.NUMBER, *adventure.CHAIN, *GUIDED_UNLOCK_TASKS}
 
 
@@ -66,7 +66,7 @@ def _missing(tw, row, item):
 
 def _independent(tw, number):
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
-    return (number in INDEPENDENT or number in beginner_treasury.SHENJI
+    return (number in INDEPENDENT or number in beginner_treasury.GUIDES
             or late.is_task(tw, number) or p9_zongpai.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or local.owns(tw, number))
 
@@ -232,7 +232,7 @@ def _stage(tw, number):
     if island.START <= number <= island.END:
         return island.stage(tw, number)
     from . import p9_guanshan, p9_zongpai
-    if (number in beginner_treasury.SHENJI or story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
+    if (number in beginner_treasury.GUIDES or story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or p9_zongpai.is_task(tw, number)):
         return tw.get('tasks', number)
     row = tw.get('tasks', number)
@@ -526,8 +526,8 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
 def _story_group(tw, number):
     """Limit a completion notification to newly relevant task families."""
     from . import p9_guanshan, p9_jianghu_adventure, p9_zongpai
-    if number in beginner_treasury.SHENJI:
-        return 'shenji'
+    if number in beginner_treasury.GUIDES:
+        return ('treasury', beginner_treasury.GUIDES[number])
     if number in adventure.CHAIN:
         return 'adventure'
     if p9_jianghu_adventure.owns(tw, number):
@@ -1482,6 +1482,15 @@ async def resolve_arrival_locked(world, player, now, *, moved=False):
         await request_locked(world, player, 'finish_task', value)
 
 
+async def _finish_mowen_guide(world, player):
+    props = player.actor.properties
+    if not beginner_treasury.mowen_complete(world.tw, props.snapshot_root(p8_renwuzhi.TASK_ROOT, View.OWNER)):
+        return
+    for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
+        if item['No'] == 50402:
+            return await request_locked(world, player, 'finish_task', tid.encode('ascii'))
+
+
 async def request_locked(world, player, name, value, stuffs=None, *extra):
     """Validate ownership, current map, active objective and location before any write."""
     if player.pending:
@@ -1504,9 +1513,17 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
         return 'dedicated_task_only'
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
     if p8_renwuzhi.owns(tw, number):
-        return await p8_renwuzhi.request_locked(world, player, name, tid, item, stuffs, *extra)
+        result = await p8_renwuzhi.request_locked(world, player, name, tid, item, stuffs, *extra)
+        # 50402 has no client objective flag. Recheck the persisted ending
+        # after persona settlement, never a client-reported choice or id.
+        if name == 'finish_task' and number in tw.get('renwuzhi_task_story', 1)['unlock_task']:
+            await _finish_mowen_guide(world, player)
+        return result
     if local.owns(tw, number):
         return await local.request_locked(world, player, name, tid, item, stuffs, *extra)
+    if number == 50402 and name == 'finish_task' and not beginner_treasury.mowen_complete(
+            tw, props.snapshot_root(p8_renwuzhi.TASK_ROOT, View.OWNER)):
+        return await _failure(session, name, tid, number, STATE_ERROR)
     if name in late.EXTRA_REQUESTS:
         return await late.submit_objective_locked(world, player, name, tid, item)
     fetching = name == 'fetch_task'
@@ -1710,7 +1727,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                     tasks[CURRENT] = tracked
             elif number == START:
                 _offer(tasks, NEXT)
-        elif number in beginner_treasury.SHENJI:
+        elif number in beginner_treasury.GUIDES:
             beginner_treasury.after_finish(state, tw, number, tracked == tid)
         elif school_task:
             if p9_zongpai.after_finish(state, tw, number, after_tasks):
@@ -1790,6 +1807,8 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
 
     await notify_locked(world, player, receipt, tid, number, INSERT if fetching else DELETE,
                         client=True)
+    if not fetching and number == 50401:
+        await _finish_mowen_guide(world, player)
     if not fetching and number == rules.END and world.app.config.auto_chapter:
         if session.chapter_recovered:
             await world.visits.leave_ship(player)

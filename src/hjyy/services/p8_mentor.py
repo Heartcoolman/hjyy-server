@@ -58,6 +58,7 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
 import asyncio
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
+import re
 import time
 from uuid import uuid4
 
@@ -67,6 +68,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.store import _dump
 from .task_items import NORMAL_BAG, item_entries
 from .trade import text_id
+from .tw_data import generation_index
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/mentor_consts.py, TW 63.1.1.79)
@@ -78,7 +80,7 @@ POSTER_TYPE_RECRUIT = 2
 POSTER_EXPIRE_GAP = 86400
 MAX_REQUEST_LEN = 10
 REQUEST_EXPIRE_GAP = 3600
-MAX_POSTER_LEN = 200
+MAX_POSTER_LEN = 20  # mentor_apply_edit_popup.py:64,98 slices Unicode, not UTF-8 bytes
 MAX_NICK_LEN = 40
 MAX_ATTENTION_NUM = 4
 CHUANGONG_CD = 30
@@ -729,6 +731,34 @@ async def settle_due(world):
 # ---------------------------------------------------------------------------
 # Posters / recruit board / requests
 # ---------------------------------------------------------------------------
+def _poster_text(tw, content):
+    """TW mentor_apply_edit_popup.py:112–136 → mentor_service.py:273–279.
+
+    The client submits {'msg': text} for both tabs. Preserve direct text for
+    older local clients. Use SensitiveSDKManager.check_content:75's offline
+    literal shield check and SensitiveManager.check_words:74's intercept
+    expressions. No remote SDK service is contacted (server-only draft).
+    """
+    if type(content) is dict:
+        content = content.get('msg') if set(content) == {'msg'} else None
+    if isinstance(content, bytes):
+        try:
+            content = content.decode('utf8')
+        except UnicodeDecodeError:
+            return ''
+    if not isinstance(content, str) or not 0 < len(content) <= MAX_POSTER_LEN:
+        return ''
+    if not content.isprintable() or not (text := content.strip()):
+        return ''
+    patterns = generation_index(tw, 'mentor', 'intercept', lambda: tuple(
+        re.compile(row['word']) for row in tw.rows['sensitive_intercept'].values()))
+    if any(pattern.search(text) for pattern in patterns):
+        return ''
+    if any(row['word'] in text for row in tw.rows['sensitive_shield'].values()):
+        return ''
+    return text
+
+
 async def _post_poster(world, session, content, poster_type):
     state = _state(world)
     async with state.lock:
@@ -737,13 +767,8 @@ async def _post_poster(world, session, content, poster_type):
         if caller is None:
             return
         event = E_UPDATE_APPLICATION if poster_type == POSTER_TYPE_APPLY else E_UPDATE_RECRUITMENT
-        if isinstance(content, bytes):
-            try:
-                content = content.decode('utf8')
-            except UnicodeDecodeError:
-                content = ''
-        text = content.strip() if isinstance(content, str) else ''
-        if not text or len(text) > MAX_POSTER_LEN:
+        text = _poster_text(world.tw, content)
+        if not text:
             await _respond(session, event, ERR_INVALID_MSG, {})
             return
         async with _held(world, caller) as held:
@@ -754,14 +779,13 @@ async def _post_poster(world, session, content, poster_type):
             if int(root.get('next_poster_ts', 0)) > now:
                 await _respond(session, event, ERR_MODIFY_POSTER_TOO_FREQUENT, {})
                 return
-            payload = {}
 
             def mutate(doc):
                 p8_social.restore(doc)
                 mentor = doc['mentor']
+                mentor['my_poster']['msg'] = text
                 mentor['my_poster'][poster_type] = {'content': text, 'ts': now}
                 mentor['next_poster_ts'] = now + POSTER_EXPIRE_GAP
-                payload.update(mentor['my_poster'][poster_type])
                 return b'p8_mentor:post'
 
             await _save(world, caller, 'post', mutate)

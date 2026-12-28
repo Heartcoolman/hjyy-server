@@ -31,7 +31,8 @@ EXTENDED = replace(live.CATALOG, children={**live.CATALOG.children, **ROOTS})
 HOME = 8  # 云梦, scene_info space_type 0, not a diagnostics visit scene.
 C2S = {'lunjian_add_hangup_time': 1, 'lunjian_add_map_bucket': 0, 'lunjian_add_wei_bucket': 0,
        'lunjian_match': 0, 'lunjian_remove_match': 0, 'lunjian_result_world_entities': 2,
-       'lunjian_reward': 0}
+       'lunjian_reward': 0, 'arena_get_prepare': 0, 'arena_get_battle_prepare_state': 0,
+       'arena_prepare': 0, 'after_loading_completed_for_test': 1}
 S2C = ('lunjian_do_event', 'rpc_lunjian_ask_to_add_map', 'rpc_lunjian_ask_to_add_wei',
        'rpc_lunjian_can_enter_prepare_space')
 
@@ -146,7 +147,7 @@ class Rules(unittest.TestCase):
         one.wider_wei = True
         self.assertTrue(queue._compatible(tw, one, far))
 
-    def test_routes_are_the_seven_client_calls(self):
+    def test_routes_are_the_client_calls(self):
         self.assertEqual({k: m.arity for k, m in imp_lunjian.ROUTES.items()},
                          {k: (n,) for k, n in C2S.items()})
         self.assertEqual({m.requires for m in imp_lunjian.ROUTES.values()}, {'catalog'})
@@ -268,6 +269,7 @@ class Requests(WorldCase):
             self.assertTrue(all(math.isclose(x, y, abs_tol=1e-3) for x, y in zip(c.xyz, point)))
         for c in (a, b):
             await self.land(c)
+            await self.request(c, 'arena_prepare')
         await self.wait(lambda: battle.state == arena.FIGHTING)
         self.assertEqual((self.ljroot(a)['is_in_map'], self.ljroot(b)['is_in_map']), (0, 0))
         return battle, home
@@ -491,6 +493,7 @@ class Requests(WorldCase):
                     await self.until(c, 'on_teleport_in')
                     self.assertEqual(c.map_no, 1005)
                     await self.land(c)
+                    await self.request(c, 'arena_prepare')
                 await self.wait(lambda: battle.state == arena.FIGHTING)
             await self.until(a, 'on_teleport_in', seconds=8)
             self.assertEqual(a.map_no, HOME)

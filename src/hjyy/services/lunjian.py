@@ -68,8 +68,8 @@ WIN, LOSE = 'win', 'lose'
 
 # Facts that this branch could not verify. Each is left undone rather than guessed.
 GAPS = {
-    'result_display': 'LunjianResultUI opens from arena_do_event E_BATTLE_END (STATE_LUNJIAN), '
-                      'outside P4-F RPCs; only result_params() is provided',
+    'prepare_deadline': 'Use arena[1].prepare_during for ordinary 1v1 from pair creation. '
+                        'Both peers must land before damage is enabled.',
     'season_settlement': 'season reset, season_reward, reward_mail and max_score/last_score '
                          'are not settled',
     'reward_experience': 'rewards 2021 exp_id 2014 has no archived curve; no duel experience',

@@ -16,7 +16,7 @@ TW evidence:
 - guider_activity_tab, guider_activity_task_data, guider_activity_task_complete:
   level and login gates, task groups, progress and rewards.
 
-SERVER_DRAFT_POLICY: except for the reviewed #27 chain, fetch records intent only. No client
+SERVER_DRAFT_POLICY: except for reviewed chains 18, 19, 27, fetch records intent only. No client
 request can manufacture quest progress. Green hand stages finish after every
 listed task is finished or claimed. Unsupported counters require a saved
 server completion. There is no generic client credit endpoint.
@@ -48,38 +48,53 @@ STAGE_NOT_FINISHED, GREEN_HAND_ALREADY = 3, 4
 _REWARD_COLUMNS = frozenset(('id', 'skip', 'is_random', 'gamescore',
                              'extra_reward_list', 'reward_level_limit'))
 RANDOM = day_play.RANDOM
-# beginner_treasury_task[27] and tasks.pre_task/post_task, type 2 without
-# chapter_no. The first is auto-fetched. Each row has one dialog or event.
+# beginner_treasury_task[18,19,27] and tasks.pre_task/post_task, type 2
+# without chapter_no. Each has its own instance, history and reward.
+# TaskService:1146 / npc_talk:819 → finish_npc_dialog. 31457 is a
+# position + animation. 31460 uses state_open_ui:64 (ZWDS_MAIN).
 SHENJI = range(31336, 31341)
 HANDBOOK = 27
+CHAINS = {18: range(50400, 50408), 19: range(31456, 31461), HANDBOOK: SHENJI}
+GUIDES = {n: key for key, chain in CHAINS.items() for n in chain}
 
 
-def _shenji_row(tw, number):
+def _guide_row(tw, number):
+    key = GUIDES[number]
+    chain = CHAINS[key]
     row = tw.get('tasks', number)
-    entry = tw.get('beginner_treasury_task', HANDBOOK)
-    if (entry['initiating_task'] != SHENJI.start or entry['ending_task'] != SHENJI[-1]
+    entry = tw.get('beginner_treasury_task', key)
+    if (entry['initiating_task'] != chain.start or entry['ending_task'] != chain[-1]
             or row['no'] != number or row['task_type'] != 2
-            or row.get('pre_task', ()) != (() if number == SHENJI.start else (number - 1,))
-            or row.get('post_task', ()) != (() if number == SHENJI[-1] else (number + 1,))):
+            or row.get('pre_task', ()) != (() if number == chain.start else (number - 1,))
+            or row.get('post_task', ()) != (() if number == chain[-1] else (number + 1,))):
         raise TableError('tasks', number, reason='invalid_treasury_chain')
     return row
 
 
 def story_view(data, tw):
-    """Validate the handbook prefix separately from the main chapter history."""
+    """Validate each guide separately, without counting it as a main chapter."""
+    for key, chain in CHAINS.items():
+        data = _without_guide(data, tw, key, chain)
+    return data
+
+
+def _without_guide(data, tw, key, chain):
     from . import chapter, chapter_rules
 
     tasks, history = data[chapter.TASKS], data[chapter.FINISHED]
-    done = set(SHENJI).intersection(history)
-    active = [(tid, item) for tid, item in chapter.instances(tasks) if item.get('No') in SHENJI]
+    done = set(chain).intersection(history)
+    active = [(tid, item) for tid, item in chapter.instances(tasks) if item.get('No') in chain]
     if not active and not done:
         return data
-    if (done != set(SHENJI[:len(done)]) or any(history[n] is not True for n in done)
-            or len(active) != int(len(done) < len(SHENJI))):
+    # Pre-existing unlock checkpoints can contain a guide prefix without
+    # an instance. A live handbook run must always have its exact next step.
+    legacy = key != HANDBOOK and not active and not data.get(TREASURY, {}).get('tasks', {}).get(key)
+    if (done != set(chain[:len(done)]) or any(history[n] is not True for n in done)
+            or not legacy and len(active) != int(len(done) < len(chain))):
         raise FieldError((chapter.FINISHED,), 'invalid_treasury_chain')
     if active:
         tid, item = active[0]
-        row = _shenji_row(tw, SHENJI[len(done)])
+        row = _guide_row(tw, chain[len(done)])
         if (type(tid) is not str or not INSTANCE_ID.fullmatch(tid) or item.get('ID') != tid
                 or item['No'] != row['no'] or item.get('state') != chapter.DOING
                 or data['base']['level'] < row['open_level'] or chapter_rules.AFTER_TASKS in item):
@@ -92,7 +107,7 @@ def story_view(data, tw):
 def _start(data, tw, number, track=False):
     from . import chapter
 
-    _shenji_row(tw, number)
+    _guide_row(tw, number)
     tasks = data[chapter.TASKS]
     tid = chapter._offer(tasks, number)
     tasks[tid]['state'] = chapter.DOING
@@ -102,8 +117,17 @@ def _start(data, tw, number, track=False):
 
 
 def after_finish(data, tw, number, tracked):
-    for successor in _shenji_row(tw, number).get('post_task', ()):
+    for successor in _guide_row(tw, number).get('post_task', ()):
         _start(data, tw, successor, tracked)
+
+
+def mowen_complete(tw, root):
+    # tasks[50402].task_target_str requires any 莫问 ending. As in
+    # renwuzhi_task_service.py:245, test story.finish_task against unlock_task,
+    # including both types 3 and 4 (persona_task_end.py:58,84).
+    story = tw.get('renwuzhi_task_story', 1)
+    completed = root.get('stories', {}).get(story['id'], {}).get('finish_task', ())
+    return any(n in completed for n in story['unlock_task'])
 
 
 def _state(data):
@@ -184,19 +208,20 @@ def fetch_task(data, tw, task_id):
     state = _state(data)
     if state['rewarded'].get(task_id):
         return ERR_HAS_GET, {}
-    if task_id == HANDBOOK:
+    if task_id in CHAINS:
         from . import chapter
+        chain = CHAINS[task_id]
         # A previous draft may have saved ACCEPTED without an instance.
         # Only repair that empty case, never restart an active or paid step.
-        if (any(n in data[chapter.FINISHED] for n in SHENJI)
-                or any(item['No'] in SHENJI for _, item in chapter.instances(data[chapter.TASKS]))):
+        if (any(n in data[chapter.FINISHED] for n in chain)
+                or any(item['No'] in chain for _, item in chapter.instances(data[chapter.TASKS]))):
             return ERR_TASK_HAS_BEEN_FETCH, {}
     elif state['tasks'].get(task_id):
         return ERR_TASK_HAS_BEEN_FETCH, {}
     taken = {**state['rewarded'], **state['tasks']}
     if any(other != task_id and other in taken for other in _group(tw, row)):
         return ERR_HAS_TASK, {}
-    if task_id == HANDBOOK:
+    if task_id in CHAINS:
         _start(data, tw, row['initiating_task'])
     state['tasks'][task_id] = ACCEPTED
     project_treasury(data, tw)

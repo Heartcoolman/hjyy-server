@@ -93,6 +93,8 @@ class Battles(Loopback):
             self.assertEqual(result['errcode'], 1)
         await self.acknowledge_transfer([a, b], [left, right])
         battle = duel.battle_for(self.world, left)
+        for peer in (a, b):
+            await peer.call('arena_prepare')
         await a.wait_for(lambda: battle.state == duel.FIGHTING)
         await self.exchange(a, left, b, right)
         return a, left, b, right, battle
