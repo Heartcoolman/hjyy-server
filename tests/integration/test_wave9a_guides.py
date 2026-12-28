@@ -70,7 +70,7 @@ class Guides(Loopback):
         await self.restart()
         peer, role = await self.resume(0)
         self.assertEqual(self.active(role, 50400), star)
-        self.assertTrue(set(treasury.CHAINS[19]) <= peer.props[chapter.FINISHED].keys())
+        self.assertTrue(set(treasury.chains(self.tw)[19]) <= peer.props[chapter.FINISHED].keys())
         self.assertEqual((await self.guide(peer, 19, 'get_reward'))[1], treasury.ERR_HAS_GET)
 
     async def test_star_guide_uses_actual_mowen_ending_and_pays_once(self):
@@ -114,7 +114,7 @@ class Guides(Loopback):
         self.assertEqual((await self.guide(peer, 18, 'get_reward'))[:2], [1, 0])
         await self.restart()
         peer, role = await self.resume(0)
-        self.assertTrue(set(treasury.CHAINS[18]) <= peer.props[chapter.FINISHED].keys())
+        self.assertTrue(set(treasury.chains(self.tw)[18]) <= peer.props[chapter.FINISHED].keys())
         self.assertEqual((await self.guide(peer, 18))[1], treasury.ERR_HAS_GET)
 
     async def test_guanshan_guard_and_local_dialogues(self):

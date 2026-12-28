@@ -31,9 +31,7 @@ GLIDER, GLIDER_SCENE = 15259, 15242
 CAN_TAKE, INSERT, MODIFY, DELETE = 7970001, 7970002, 7970003, 7970005
 OK, STATE_ERROR, TRAP_REQUIRED = 0, 5, 24
 CANNOT_ABANDON = 21  # task_const.E_TASK_CANNOT_ABANDON
-# beginner_treasury_task[18,19,40]: 浮生星阵(50400..50407), 紫微斗数(31456..31460), 星阵锤炼(84048).
-GUIDED_UNLOCK_TASKS = (*beginner_treasury.CHAINS[18], *beginner_treasury.CHAINS[19], 84048)
-INDEPENDENT = {side.NUMBER, *adventure.CHAIN, *GUIDED_UNLOCK_TASKS}
+INDEPENDENT = {side.NUMBER, *adventure.CHAIN}
 
 
 def _island_segment(number):
@@ -66,7 +64,7 @@ def _missing(tw, row, item):
 
 def _independent(tw, number):
     from . import p9_guanshan, p9_jianghu_adventure as local, p9_zongpai
-    return (number in INDEPENDENT or number in beginner_treasury.GUIDES
+    return (number in INDEPENDENT or number in beginner_treasury.guides(tw)
             or late.is_task(tw, number) or p9_zongpai.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or local.owns(tw, number))
 
@@ -232,7 +230,7 @@ def _stage(tw, number):
     if island.START <= number <= island.END:
         return island.stage(tw, number)
     from . import p9_guanshan, p9_zongpai
-    if (number in beginner_treasury.GUIDES or story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
+    if (number in beginner_treasury.guides(tw) or story_engine.is_generic_main(tw, number) or late.is_task(tw, number)
             or p9_guanshan.is_task(tw, number) or p9_zongpai.is_task(tw, number)):
         return tw.get('tasks', number)
     row = tw.get('tasks', number)
@@ -526,8 +524,8 @@ async def notify_locked(world, player, receipt, tid, number, event, *, client=Fa
 def _story_group(tw, number):
     """Limit a completion notification to newly relevant task families."""
     from . import p9_guanshan, p9_jianghu_adventure, p9_zongpai
-    if number in beginner_treasury.GUIDES:
-        return ('treasury', beginner_treasury.GUIDES[number])
+    if number in beginner_treasury.guides(tw):
+        return ('treasury', beginner_treasury.guides(tw)[number])
     if number in adventure.CHAIN:
         return 'adventure'
     if p9_jianghu_adventure.owns(tw, number):
@@ -1598,7 +1596,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
             # TW npc_talk:822 → TaskService:1154 reports the local dialogue
             # immediately before finish_task (Wave 9 P15072–73). 31457 has
             # no finish_npc_no. This notice grants no objective or reward.
-            if (key == rules.DIALOG and number in beginner_treasury.GUIDES
+            if (key == rules.DIALOG and number in beginner_treasury.guides(tw)
                     and pending == (rules.CUTSCENE,) and item.get(rules.DESTINATION)
                     and not row.get('finish_npc_no')
                     and tw.rows['finish_task_dialogs'].get(number, {}).get('type') == 2):
@@ -1753,7 +1751,7 @@ async def request_locked(world, player, name, value, stuffs=None, *extra):
                     tasks[CURRENT] = tracked
             elif number == START:
                 _offer(tasks, NEXT)
-        elif number in beginner_treasury.GUIDES:
+        elif number in beginner_treasury.guides(tw):
             beginner_treasury.after_finish(state, tw, number, tracked == tid)
         elif school_task:
             if p9_zongpai.after_finish(state, tw, number, after_tasks):

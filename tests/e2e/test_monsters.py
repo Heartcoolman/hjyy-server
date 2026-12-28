@@ -4,7 +4,7 @@ from generated import common_pb2 as pb
 from hjyy.services.combat import _visible_target
 from hjyy.services.tables import TableError
 from tests.simulator.protocol import read_area_fields
-from .world_case import WorldCase
+from .world_case import WorldCase, transfer_for_test
 
 
 class Monsters(WorldCase):
@@ -18,7 +18,7 @@ class Monsters(WorldCase):
             spawn = await self.admin.execute('@monster 2104 1')
             self.assertEqual(await self.admin.execute('@monster 2104 1'), spawn)
             self.assertNotIn(spawn['guid'], self.world.candidates(74))
-            await self.admin.execute('@map 2104')
+            await transfer_for_test(self.world, self.world.players[a.entity.guid], 2104)
             self.assertEqual(await a.transferred(), 2104)
             await a.send(a.movement(*a.xyz, yaw=a.yaw, speed=0))
             await a.time_sync()

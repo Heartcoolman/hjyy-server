@@ -24,7 +24,7 @@ from hjyy.sync import live
 from hjyy.sync.lunjian import FIELDS, LUNJIAN, ROOT, ROOTS, blank, initialize, restore
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
-from tests.e2e.world_case import WorldCase
+from tests.e2e.world_case import WorldCase, transfer_for_test
 from tests.simulator.protocol import apply_area_updates, read_prop
 
 EXTENDED = replace(live.CATALOG, children={**live.CATALOG.children, **ROOTS})
@@ -456,11 +456,11 @@ class Requests(WorldCase):
             self.assertNotIn(b.entity.guid, arena.state(world).queue)
             self.assertIsNone(arena.battle_for(world, self.player(b)))
             # Not a main-world scene: 2104 is space_type 1.
-            await self.admin.execute('@map 2104', guid=b.entity.guid)
+            await transfer_for_test(world, self.player(b), 2104)
             await self.until(b, 'on_teleport_in')
             await self.land(b)
             self.assertEqual(self.events(await self.request(b, 'lunjian_match')), [(2, 10, {})])
-            await self.admin.execute(f'@map {HOME}', guid=b.entity.guid)
+            await transfer_for_test(world, self.player(b), HOME)
             await self.until(b, 'on_teleport_in')
             await self.land(b)
             # Leaving while queued drops the entry; the next login clears the flag.

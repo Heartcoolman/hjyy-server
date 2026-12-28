@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
-from hjyy.services import chapter, item_routing, p11_battlefield
+from hjyy.services import beginner_treasury, item_routing, p11_battlefield
 from hjyy.services.tw_contracts import EXPORT, property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.sync import panel_defaults
@@ -137,7 +137,8 @@ class Creation(unittest.IsolatedAsyncioTestCase):
         owner, other = await snapshots(SAMPLE)
         self.assertEqual(sha256(SAMPLE.read_bytes()).digest(), before)
         self.assertEqual(list(critical(owner, other, TwData.load())), [])
-        self.assertTrue(set(chapter.GUIDED_UNLOCK_TASKS) <= owner['tasks_finish_map'].keys())
+        paths = beginner_treasury.chains(TwData.load())
+        self.assertTrue({n for key in (18, 19, 40) for n in paths[key]} <= owner['tasks_finish_map'].keys())
         logs = SAMPLE.parent.parent / 'logs'
         if logs.is_dir():
             result = history(None, logs, RpcCatalog.load(EXPORT))

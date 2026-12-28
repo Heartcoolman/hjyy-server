@@ -3,13 +3,18 @@ import unittest
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import chapter, equipment, item_routing, jinling_trial
+from hjyy.services import beginner_treasury, chapter, equipment, item_routing, jinling_trial
 from hjyy.sync.schema import View
 from tests.integration import test_dungeon_coop as coop
 from tests.integration.lv129_support import Loopback
 from tests.integration.preflight_realm import SAMPLE, project, realm
 from tests.integration.r6_panels import PanelChecks
 from tests.integration.r6_routing import RoutingChecks
+
+
+def sample_unlocks(tw):
+    paths = beginner_treasury.chains(tw)
+    return tuple(n for key in (18, 19, 40) for n in paths[key])
 
 
 class R6(PanelChecks, RoutingChecks, Loopback):
@@ -25,7 +30,7 @@ class R6(PanelChecks, RoutingChecks, Loopback):
 
         def stage(data):
             jinling_trial.initialize(data, self.tw)
-            data[chapter.FINISHED].update(dict.fromkeys(chapter.GUIDED_UNLOCK_TASKS, True))
+            data[chapter.FINISHED].update(dict.fromkeys(sample_unlocks(self.tw), True))
             item_routing.grant_stacks(data, self.tw, [(n, 1) for n in stacks], bind=0)
             equipment.grant(data, self.tw, 101107)
 
@@ -37,7 +42,7 @@ class R6(PanelChecks, RoutingChecks, Loopback):
                                         back='stock_trade_do_event'), [2, 0, {}])
         owner, observer = peer.props, project(player, True)
         self.assertEqual(owner[chapter.FINISHED], before[chapter.FINISHED])
-        self.assertTrue(set(chapter.GUIDED_UNLOCK_TASKS) <= owner[chapter.FINISHED].keys())
+        self.assertTrue(set(sample_unlocks(self.tw)) <= owner[chapter.FINISHED].keys())
         self.assertEqual(owner[chapter.TASKS]['current_task_id'][1].decode(),
                          before[chapter.TASKS]['current_task_id'])
         self.assertFalse(observer.keys() & (expected.keys() | {'secret_book', 'renwuzhi_draw_card',
@@ -123,7 +128,7 @@ class LegacyRole(unittest.IsolatedAsyncioTestCase):
                        'hongbao_do_event', 'life_attr_fetch_attrs_back'}
             self.enterContext(patch.dict(coop.IDX_MAP, {calculate_rpc_index(n): n for n in replies}))
             try:
-                self.assertTrue(set(chapter.GUIDED_UNLOCK_TASKS) <= peer.props[chapter.FINISHED].keys())
+                self.assertTrue(set(sample_unlocks(server.world.tw)) <= peer.props[chapter.FINISHED].keys())
                 self.assertFalse(set(item_routing.GRANT_BAGS) & project(player, True).keys())
                 for name, args, back in (
                     ('rpc_get_attr', ([b'XIUWEI', b'IS_DMG_DC'],), 'rpc_get_attr_back'),

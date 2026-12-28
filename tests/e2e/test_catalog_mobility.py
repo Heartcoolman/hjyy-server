@@ -13,7 +13,7 @@ from hjyy.sync.store import Checkpoints
 from tests.simulator.client import CHARACTER
 from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, game_frame, read_prop
-from .world_case import WorldCase
+from .world_case import WorldCase, transfer_for_test
 
 JUMP, GROUND, ROLL, WATER = 355002958, 1263982498, 796547199, 347357744
 DRESS, RIDE, DOWN, MODE = 1887312779, 1839813491, 1525686694, 1458985281
@@ -255,7 +255,7 @@ class CatalogMobility(WorldCase):
 
     async def guest(self, a):
         player = await self.enter(a)
-        await self.admin.execute('@map 2104', guid=a.entity.guid)
+        await transfer_for_test(self.world, player, 2104)
         self.assertEqual(await a.transferred(), 2104)
         await self.arrived(a)
         return player
@@ -321,8 +321,8 @@ class CatalogMobility(WorldCase):
         await self.disconnect_riding()
 
     async def join_guest(self, b, a):
-        await self.enter(b, 2)
-        await self.admin.execute('@map 2104', guid=b.entity.guid)
+        player = await self.enter(b, 2)
+        await transfer_for_test(self.world, player, 2104)
         self.assertEqual(await b.transferred(), 2104)
         await b.send(b.movement(*b.xyz, yaw=b.yaw, speed=0))
         await self.appears(a, b)
@@ -600,7 +600,7 @@ class CatalogMobility(WorldCase):
             await a.call(RIDE)
             await self.update(a)
             await self.event(a, a, 41, {'e_c': 0, 'model_id': 10058})
-            await self.admin.execute('@map home', guid=a.entity.guid)
+            await transfer_for_test(self.world, player, self.world.visits.home)
             self.assertFalse((await self.update(a))['mount']['is_riding'])
             await self.event(a, a, 43, {})
             self.assertEqual(await a.transferred(), 74)

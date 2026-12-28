@@ -7,10 +7,50 @@ from hjyy.sync.schema import View
 from . import chapter, chapter_rules, mounts, qinggong
 from .airborne import Airborne
 from .movement import Limits, MoveError, Travel, movement_delivery
-from .tables import _freeze
+from .tables import TableError, _freeze
+from .tw_data import generation_index
 from .visibility import Actor
 
 ARRIVAL_TIMEOUT = 25.0
+
+
+def public_scenes(scenes):
+    """TW 63.1.1.79, server-only draft. space_common.is_main_world:1159.
+
+    map_no_to_world_space selects the original map over story copies. Type
+    zero alone also includes private rooms, housing and tournament stages.
+    SERVER_DRAFT_POLICY: require an outdoor, locatable map with a normal
+    resource, resident table or public transport outside competition rules.
+    identity_new_choose.xhd_scene identifies the public indoor inn.
+    """
+    tw = scenes.tw
+
+    def build():
+        maps = tw.rows['map']
+        worlds = tw.rows['map_no_to_world_space']
+        inns = {r['xhd_scene'] for r in tw.rows.get('identity_new_choose', {}).values()}
+        available = set()
+        for number, row in tw.rows['scene_info'].items():
+            map_no = row.get('map_no')
+            if (row.get('space_type') != 0 or row.get('is_dungeon') or row.get('is_persona')
+                    or row.get('main_scene') or row.get('duration') or row.get('is_team_needed')
+                    or worlds.get(map_no, {}).get('space_no') != number):
+                continue
+            resource = maps.get(map_no, {})
+            if resource.get('map_no') != map_no or not resource.get('resources'):
+                continue
+            if number not in inns and (
+                    resource.get('indoor') != 0 or not row.get('pos_find_tag') or row.get('hide_pos')
+                    or not (resource.get('is_normal') or f'spaces.s{number}.npc' in tw.rows
+                            or row.get('transportable_scene') and not row.get('fight_keep_endurance'))):
+                continue
+            try:
+                scenes.entrance(number)
+            except TableError:
+                continue
+            available.add(number)
+        return frozenset(available)
+    return generation_index(tw, 'public_scenes', None, build)
 
 
 def occupied(world, player, owner=None):
@@ -52,6 +92,12 @@ class Visits:
     def routes(self, tables):
         return {r['id']: (tables.get('scenes', r['id']), tables.get('movement', r['id']))
                 for r in tables.rows.get('visits', {}).values() if r['home'] == self.home}
+
+    def destinations(self):
+        if not self.world.app.config.catalog_items:
+            return self.routes(self.world.tables).keys()
+        return generation_index(self.world.tw, 'visit_destinations', None, lambda: frozenset(
+            n for n in public_scenes(self.world.scenes) if not self.is_dungeon(n)))
 
     def is_solo_or_duel(self, number):
         if not self.world.app.config.catalog_items:
@@ -159,7 +205,7 @@ class Visits:
         limits = Limits.from_row(self.world.tables.get('movement', dest))
         await self._transfer(player, body, limits, 'chapter_exit')
 
-    def _destination(self, player, dest):
+    def _destination(self, player, dest, *, returning=False):
         world, session = self.world, player.session
         if (not player.travel or session.state != 'IN_GAME'
                 or world.players.get(player.actor.guid) is not player):
@@ -167,14 +213,32 @@ class Visits:
         source = player.actor.body.spaceno
         if source == dest:
             raise MoveError('already_here')
+        if world.app.config.catalog_items and not returning:
+            from . import p10_scene
+            if player.pending or player.pending_finish:
+                raise MoveError('awaiting_arrival')
+            if dest in session.missing_maps:
+                raise MoveError('map_unavailable')
+            if (player.combat.in_battle or player.combat.forbid_move or occupied(world, player)
+                    or p10_scene.engaged(player) or player.story_movie):
+                raise MoveError('visits_unavailable')
+            routes = self.destinations()
+            if (source != self.home and source not in routes
+                    or (player.space_id or world.app.space.id) != self.instances.get(source)):
+                raise MoveError('unknown_route')
+            if dest != self.home:
+                if dest not in routes:
+                    raise MoveError('unknown_route')
+                entry = world.scenes.entrance(dest)
+                return (replace(session.char, spaceno=dest, position=entry['entrance'], yaw=entry['yaw'] or 0.0),
+                        self.limits_for(dest))
         if dest == self.home:
             # session.char is reserved throughout. Periodic saves and teardown
             # persist that same object's last safe pose, never guest coordinates.
             return session.char, world.limits
         if player.pending:
             raise MoveError('awaiting_arrival')
-        # A completed character can start the same diagnostic trips from the
-        # school's landing map. Other guest maps still require a return home.
+        # Legacy diagnostic worlds keep their original hub and spoke routes.
         if dest not in self.routes(world.tables):
             raise MoveError('unknown_route')
         if source != self.home and source != (self._completed_landing(player) or {}).get('scene'):
@@ -189,7 +253,9 @@ class Visits:
         """The caller holds the player lock, including through the ordered send."""
         if type(dest) is not int:
             raise MoveError('unknown_route')
-        body, limits = self._destination(player, dest)
+        # Only internal recovery/instance exits may return while pending or
+        # occupied. The console always goes through the public route checks.
+        body, limits = self._destination(player, dest, returning=dest == self.home and reason != 'console')
         return await self._transfer(player, body, limits, reason)
 
     async def _transfer(self, player, body, limits, reason, *, space_id=None):

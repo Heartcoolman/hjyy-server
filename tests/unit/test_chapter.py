@@ -26,7 +26,7 @@ class OpeningStages(unittest.TestCase):
                 validate_offer({'tasks_data': {}, 'tasks_finish_map': history}, self.tw)
 
     def test_unlock_history_matches_tw_chains_without_exempting_other_tasks(self):
-        from hjyy.services import chapter, jinling_trial
+        from hjyy.services import beginner_treasury, jinling_trial
         data = dict(base=dict(school=1, level=129), tasks_data={}, tasks_finish_map={})
         jinling_trial.initialize(data, self.tw)
         unlocked = []
@@ -42,7 +42,8 @@ class OpeningStages(unittest.TestCase):
                 if number == guide['ending_task']:
                     break
                 number, = task['post_task']
-        self.assertEqual(tuple(unlocked), chapter.GUIDED_UNLOCK_TASKS)
+        self.assertEqual(tuple(unlocked), tuple(n for key in (18, 19, 40)
+                                               for n in beginner_treasury.chains(self.tw)[key]))
         for number, flag in ((unlocked[0], False), (jinling_trial.START, True)):
             with self.subTest(number=number), self.assertRaises(FieldError):
                 validate_offer(dict(data, tasks_finish_map=data['tasks_finish_map'] | {number: flag}), self.tw)

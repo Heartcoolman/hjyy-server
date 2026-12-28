@@ -69,7 +69,7 @@ class Stories(Loopback):
         self.assertEqual((await self.guide(peer, 19, 'get_reward'))[:2], [1, 0])
         await self.restart()
         peer, role = await self.resume(0)
-        self.assertTrue(set(treasury.CHAINS[19]) <= peer.props[chapter.FINISHED].keys())
+        self.assertTrue(set(treasury.chains(self.tw)[19]) <= peer.props[chapter.FINISHED].keys())
         self.assertEqual((await self.guide(peer, 19, 'get_reward'))[1], treasury.ERR_HAS_GET)
 
     async def test_mowen_room_exit_resume_and_ending_unlock(self):

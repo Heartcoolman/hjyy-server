@@ -15,19 +15,26 @@ TW evidence:
   sends stage, task, task_reward. Both require the matching green_hand_consts status.
 - guider_activity_tab, guider_activity_task_data, guider_activity_task_complete:
   level and login gates, task groups, progress and rewards.
+- BeginnerTreasuryService.is_beginner_task_on_going:161 follows post_task
+  from initiating_task to ending_task. get_unlock_task_id:91 checks school,
+  open_level and adventure.level_change.
 
-SERVER_DRAFT_POLICY: except for reviewed chains 18, 19, 27, fetch records intent only. No client
-request can manufacture quest progress. Green hand stages finish after every
+SERVER_DRAFT_POLICY: only reciprocal, independent type-2 chains can be started
+here. External prerequisites, private scenarios, instance verdicts, adventures
+and unresolved branches remain intent-only. No client request can manufacture
+quest progress. Green hand stages finish after every
 listed task is finished or claimed. Unsupported counters require a saved
 server completion. There is no generic client credit endpoint.
 """
 from copy import deepcopy
+from types import MappingProxyType
 
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_equip_deep import iter_items
 from hjyy.sync.welfare import GREEN_HAND, LOGIN, TREASURY, project_treasury
 from . import day_play
-from .tables import TableError
+from .tables import TableError, positive
+from .tw_data import generation_index
 
 OK, BAG_FULL, INVALID = day_play.OK, day_play.BAG_FULL, 3
 # hexm/common/guide_treasury_consts.py
@@ -48,38 +55,76 @@ STAGE_NOT_FINISHED, GREEN_HAND_ALREADY = 3, 4
 _REWARD_COLUMNS = frozenset(('id', 'skip', 'is_random', 'gamescore',
                              'extra_reward_list', 'reward_level_limit'))
 RANDOM = day_play.RANDOM
-# beginner_treasury_task[18,19,27] and tasks.pre_task/post_task, type 2
-# without chapter_no. Each has its own instance, history and reward.
-# TaskService:1146 / npc_talk:819 → finish_npc_dialog. 31457 is a
-# position + animation. 31460 uses state_open_ui:64 (ZWDS_MAIN).
-SHENJI = range(31336, 31341)
-HANDBOOK = 27
-CHAINS = {18: range(50400, 50408), 19: range(31456, 31461), HANDBOOK: SHENJI}
-GUIDES = {n: key for key, chain in CHAINS.items() for n in chain}
+
+
+def _trace(tasks, entry):
+    """Stop at the handbook boundary even if the quest has a later sequel."""
+    if entry.get('adventure_trigger'):
+        return ()
+    number, end = entry.get('initiating_task'), entry.get('ending_task')
+    path = []
+    while positive(number) and number not in path:
+        row = tasks.get(number)
+        if (not row or row.get('no') != number or row.get('task_type') != 2
+                or row.get('chapter_no') or row.get('parallel_universes')
+                or row.get('is_instance_over_as_complete') or row.get('pre_finish_task_list')
+                or row.get('pre_task', ()) != tuple(path[-1:])):
+            return ()
+        path.append(number)
+        if number == end:
+            return tuple(path)
+        following = row.get('post_task', ())
+        if type(following) is not tuple or len(following) != 1:
+            return ()
+        number, = following
+    return ()
+
+
+def _index(tw):
+    def build():
+        paths, owners = {}, {}
+        tasks = tw.rows.get('tasks', {})
+        for key, entry in tw.rows.get('beginner_treasury_task', {}).items():
+            path = _trace(tasks, entry)
+            if path and entry.get('id') == key:
+                if owners.keys() & set(path):
+                    raise TableError('beginner_treasury_task', key, reason='ambiguous_guide')
+                paths[key] = path
+                owners.update(dict.fromkeys(path, key))
+        return MappingProxyType(paths), MappingProxyType(owners)
+    return generation_index(tw, 'beginner_treasury', None, build)
+
+
+def chains(tw):
+    return _index(tw)[0]
+
+
+def guides(tw):
+    return _index(tw)[1]
 
 
 def _guide_row(tw, number):
-    key = GUIDES[number]
-    chain = CHAINS[key]
-    row = tw.get('tasks', number)
-    entry = tw.get('beginner_treasury_task', key)
-    if (entry['initiating_task'] != chain.start or entry['ending_task'] != chain[-1]
-            or row['no'] != number or row['task_type'] != 2
-            or row.get('pre_task', ()) != (() if number == chain.start else (number - 1,))
-            or row.get('post_task', ()) != (() if number == chain[-1] else (number + 1,))):
+    if number not in guides(tw):
         raise TableError('tasks', number, reason='invalid_treasury_chain')
-    return row
+    return tw.get('tasks', number)
 
 
 def story_view(data, tw):
-    """Validate each guide separately, without counting it as a main chapter."""
-    for key, chain in CHAINS.items():
-        data = _without_guide(data, tw, key, chain)
+    """Validate only represented guide families, then hide them from main history."""
+    from . import chapter
+
+    owners = guides(tw)
+    keys = {owners[n] for n in owners.keys() & data[chapter.FINISHED].keys()}
+    for _, item in chapter.instances(data[chapter.TASKS]):
+        if item.get('No') in owners:
+            keys.add(owners[item['No']])
+    for key in keys:
+        data = _without_guide(data, tw, key, chains(tw)[key])
     return data
 
 
 def _without_guide(data, tw, key, chain):
-    from . import chapter, chapter_rules
+    from . import chapter, chapter_rules, story_engine
 
     tasks, history = data[chapter.TASKS], data[chapter.FINISHED]
     done = set(chain).intersection(history)
@@ -88,7 +133,7 @@ def _without_guide(data, tw, key, chain):
         return data
     # Pre-existing unlock checkpoints can contain a guide prefix without
     # an instance. A live handbook run must always have its exact next step.
-    legacy = key != HANDBOOK and not active and not data.get(TREASURY, {}).get('tasks', {}).get(key)
+    legacy = not active and not data.get(TREASURY, {}).get('tasks', {}).get(key)
     if (done != set(chain[:len(done)]) or any(history[n] is not True for n in done)
             or not legacy and len(active) != int(len(done) < len(chain))):
         raise FieldError((chapter.FINISHED,), 'invalid_treasury_chain')
@@ -97,9 +142,16 @@ def _without_guide(data, tw, key, chain):
         row = _guide_row(tw, chain[len(done)])
         if (type(tid) is not str or not INSTANCE_ID.fullmatch(tid) or item.get('ID') != tid
                 or item['No'] != row['no'] or item.get('state') != chapter.DOING
-                or data['base']['level'] < row['open_level'] or chapter_rules.AFTER_TASKS in item):
+                or data['base']['level'] < (row.get('open_level') or 1)
+                or row.get('school_no') and data['base']['school'] not in row['school_no']):
             raise FieldError((chapter.TASKS,), 'invalid_treasury_instance')
         chapter_rules.validate(tw, item, row)
+        # DebatePanel type 0/-1 records an empty branch before hand-in.
+        # Only that terminal can resume the linear post_task path.
+        if chapter_rules.DEBATE in item or chapter_rules.AFTER_TASKS in item:
+            if (item.get(chapter_rules.DEBATE) is not True or item.get(chapter_rules.AFTER_TASKS) != []
+                    or () not in story_engine.valid_debate_branches(tw, row.get('ques_argue_no'))):
+                raise FieldError((chapter.TASKS,), 'invalid_treasury_debate')
         tasks = {k: v for k, v in tasks.items() if k != tid and not (k == chapter.CURRENT and v == tid)}
     return {**data, chapter.TASKS: tasks, chapter.FINISHED: {k: v for k, v in history.items() if k not in done}}
 
@@ -117,8 +169,10 @@ def _start(data, tw, number, track=False):
 
 
 def after_finish(data, tw, number, tracked):
-    for successor in _guide_row(tw, number).get('post_task', ()):
-        _start(data, tw, successor, tracked)
+    chain = chains(tw)[guides(tw)[number]]
+    index = chain.index(number) + 1
+    if index < len(chain):
+        _start(data, tw, chain[index], tracked)
 
 
 def mowen_complete(tw, root):
@@ -208,9 +262,11 @@ def fetch_task(data, tw, task_id):
     state = _state(data)
     if state['rewarded'].get(task_id):
         return ERR_HAS_GET, {}
-    if task_id in CHAINS:
+    # A welfare-only projection has no task container. Preserve its intent
+    # until the complete character is loaded, without a phantom INSERT.
+    chain = chains(tw).get(task_id) if 'tasks_data' in data and 'tasks_finish_map' in data else None
+    if chain:
         from . import chapter
-        chain = CHAINS[task_id]
         # A previous draft may have saved ACCEPTED without an instance.
         # Only repair that empty case, never restart an active or paid step.
         if (any(n in data[chapter.FINISHED] for n in chain)
@@ -221,7 +277,7 @@ def fetch_task(data, tw, task_id):
     taken = {**state['rewarded'], **state['tasks']}
     if any(other != task_id and other in taken for other in _group(tw, row)):
         return ERR_HAS_TASK, {}
-    if task_id in CHAINS:
+    if chain:
         _start(data, tw, row['initiating_task'])
     state['tasks'][task_id] = ACCEPTED
     project_treasury(data, tw)

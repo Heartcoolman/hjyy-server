@@ -35,12 +35,12 @@ class Contracts(unittest.TestCase):
 
     def test_guardians_match_each_school_branch_and_exclude_local_actors(self):
         scenes = SceneCatalog(self.tw)
-        points = (*entrance_npcs.POINTS, *entrance_npcs._task_points(self.tw))
+        from hjyy.services.visits import public_scenes
         by_template = {}
-        for entry in points:
-            point, npc = entrance_npcs.verify(scenes, *entry)
-            self.assertEqual(point['is_loaded'], 1)
-            by_template[npc['npc_id']] = point
+        for scene in public_scenes(scenes):
+            for serial, row, npc in entrance_npcs.placements(scenes, scene):
+                self.assertEqual(row['is_loaded'], 1)
+                by_template[npc['npc_id']] = dict(serial=serial, scene=scene)
         self.assertEqual(by_template[452001]['serial'], 32)
         self.assertEqual(by_template[452038]['serial'], 73)
         self.assertTrue({102034, 528971, 528972}.isdisjoint(by_template))
@@ -53,7 +53,8 @@ class Contracts(unittest.TestCase):
         for serial, npc in ((646, 417001), (904, 417003)):
             point = self.tw.get('spaces.s21.npc', serial)
             self.assertEqual(point['npc_no'], npc)
-            self.assertIn((21, serial, npc), [p[:3] for p in entrance_npcs.POINTS])
+            self.assertIn((serial, npc), [(k, n['npc_id']) for k, _, n in
+                                         entrance_npcs.placements(SceneCatalog(self.tw), 21)])
         self.assertEqual(self.tw.get('npcs', 417003)['button_1_function'], 1121)
         row = self.tw.get('npcs', 417001)
         for button, level in enumerate((129, 132, 148), 1):
@@ -65,7 +66,7 @@ class Contracts(unittest.TestCase):
         state = dict(base=dict(school=1, level=40), tasks_finish_map={}, tasks_data={},
                      beginner_treasury={'tasks': {18: 1, 19: 1}})
         for idx in (18, 19):
-            for no in treasury.CHAINS[idx]:
+            for no in treasury.chains(self.tw)[idx]:
                 row = treasury._guide_row(self.tw, no)
                 self.assertEqual(row['open_level'], 40)
                 self.assertEqual(row.get('auto_fetch_task'), 1)

@@ -10,7 +10,7 @@ from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from tests.simulator.client import CHARACTER
 from tests.simulator.protocol import apply_area_updates, read_area_fields, read_prop
-from .world_case import WorldCase
+from .world_case import WorldCase, transfer_for_test
 
 
 class Battle(WorldCase):
@@ -40,7 +40,10 @@ class Battle(WorldCase):
 
     async def visit(self, client, command, scene, serial):
         await self.admin.execute(f'@{command} {scene} {serial}')
-        await self.admin.execute(f'@map {scene}', guid=client.entity.guid)
+        if self.world.tw.get('scene_info', scene)['space_type'] == 1:
+            await transfer_for_test(self.world, self.world.players[client.entity.guid], scene)
+        else:
+            await self.admin.execute(f'@map {scene}', guid=client.entity.guid)
         self.assertEqual(await client.transferred(), scene)
         await self.arrived(client)
         await self.admin.execute(f'@tp {command}:{serial}', guid=client.entity.guid)
@@ -223,7 +226,10 @@ class Battle(WorldCase):
             self.assertEqual(set(player.combat.effects), {31188})
             self.assertNotIn('buffs_data', a.properties)
             for dest, expected in ((2104, {30321}), (74, {31188}), (5, set())):
-                await self.admin.execute(f'@map {dest}', guid=a.entity.guid)
+                if dest == 2104 or player.actor.body.spaceno == 2104:
+                    await transfer_for_test(self.world, player, dest)
+                else:
+                    await self.admin.execute(f'@map {dest}', guid=a.entity.guid)
                 self.assertEqual(await a.transferred(), dest)
                 self.assertEqual(set(player.combat.effects), expected)
                 await self.arrived(a)
@@ -502,7 +508,7 @@ class Battle(WorldCase):
             player = await self.enter(a)
             created = await self.visit(a, 'monster', 2104, 1)
             observer = await self.enter(b, 2)
-            await self.admin.execute('@map 2104', guid=observer.actor.guid)
+            await transfer_for_test(self.world, observer, 2104)
             self.assertEqual(await b.transferred(), 2104)
             await self.arrived(b)
             await self.admin.execute('@tp monster:1', guid=observer.actor.guid)
