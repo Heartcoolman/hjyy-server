@@ -45,9 +45,12 @@ class EngineE3(Loopback):
         tid = self.active(role, 42185)
         await peer.wait_rpc('task_event_from_server', lambda a: a[0] == tid.encode() and a[2] == chapter.INSERT)
         self.assertEqual(peer.props[persona.TASK_ROOT]['stories'][1]['continue_task_no'], 42185)
-        self.assertFalse(peer.seen('on_teleport_out'))
-        change = role.view.persona_change
-        self.assertFalse(change.exited.is_set())
+        # INSERT is sent before the receipt is acknowledged and the pending
+        # transfer is registered. Inspect both only after the handler finishes.
+        async with role.lock:
+            self.assertFalse(peer.seen('on_teleport_out'))
+            change = role.view.persona_change
+            self.assertFalse(change.exited.is_set())
         return peer, role, no, old, tid, change
 
     async def test_mowen_cutscene_exit_then_private_transfer_and_cold_continue(self):

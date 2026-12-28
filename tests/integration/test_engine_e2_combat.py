@@ -66,6 +66,7 @@ class Realtime(Loopback):
         props = p.actor.properties
         revision = props.revision
         initial = await self.stored(p)
+        initial_hp = mob.body.attrs['HP']
         with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')) as write:
             for _ in range(4):
                 if 401 in p.combat.deadlines:
@@ -78,6 +79,11 @@ class Realtime(Loopback):
             await self.cast(peer, p, 405, mob.entity.wire_id)
             await self.end(peer, p, 405)
             write.assert_not_awaited()
+        # Standalone status packets and mixed owner updates share one baseline.
+        stats = peer.props['damage_stat_data']
+        self.assertEqual(stats['xps']['sum_damage'], initial_hp - mob.body.attrs['HP'])
+        for skill in (401, 402, 403):
+            self.assertEqual(stats['initiate_skill_data'][f'0_{skill}']['h_times'], 4)
         protocol = self.records('protocol')
         rows = [row for row in protocol if row['event'] == 'combat_timing']
         self.assertEqual(sum(r['rpc_name'] == 'combat_hit' for r in rows), 12)

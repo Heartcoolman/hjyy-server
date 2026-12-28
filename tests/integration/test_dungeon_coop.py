@@ -40,7 +40,9 @@ class Peer:
 
     def __init__(self, raw, properties):
         self.raw = raw
-        self.props = dict(properties)
+        # SimulatedClient applies status-only packets to the login snapshot.
+        # Mixed packets can update children of those same rows and vice versa.
+        self.props = properties
         self.nearby = {}
         self.inbox = []
         self.teleports = []
