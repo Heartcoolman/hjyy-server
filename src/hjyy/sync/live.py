@@ -682,7 +682,7 @@ def _outfit_updates(before, after):
 def replacements(state, batch):
     """Compare projected containers. Runtime storage keys and wire keys can differ."""
     state.check_pending(batch)
-    if batch.snapshot is not None or batch.revision != state.revision or not batch.delta:
+    if batch.snapshot is not None or batch.revision != state.delivery_revision or not batch.delta:
         raise ValueError('Expected a current, nonempty incremental batch')
     role = batch.audience.view
     project = owner_fields if role is View.OWNER else outfit_fields

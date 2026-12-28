@@ -37,6 +37,39 @@ def in_reach(tw, source, target, skill):
         source.body.position, target.body.position, horizontal + collision_radius(tw, target), vertical))
 
 
+def incidental_target(skill):
+    # SkillChase._get_chase_type:261, skill_helper:418. An unturned,
+    # non-chasing self buff can carry the UI's selection through SkillBegin.
+    return (skill.get('target_type') == 0 and skill.get('type') == 4
+            and skill.get('chase') == 0 and skill.get('face') == 0
+            and (skill.get('target_party') == (4,)
+                 or skill.get('decontrol') == 1 and bool(skill.get('skill_begin_buff'))))
+
+
+def can_begin(tw, source, target, skill):
+    """Acquisition only. Hit points and field anchors still require in_reach."""
+    if source is target:
+        return True
+    if incidental_target(skill):
+        # Target._get_skill_targets:331–341 uses the acquisition cylinder.
+        horizontal = skill.get('find_distance_horizontal')
+        vertical = skill.get('find_distance_vertical')
+        if horizontal and vertical:
+            return within(source.body.position, target.body.position, horizontal, vertical)
+    if in_reach(tw, source, target, skill):
+        return True
+    # skill_chase:14–20,187–198,277–279. Only CHASE_FLASH_LIST can close
+    # distance in the activation itself. CHASE_WALK must arrive first. Never
+    # install the client's destination or extend a hit from the starting pose.
+    if skill.get('chase') in (4, 5, 6):
+        horizontal = skill.get('chase_distance_horizontal')
+        vertical = skill.get('chase_distance_vertical')
+        if horizontal and vertical:
+            return within(source.body.position, target.body.position,
+                          horizontal + collision_radius(tw, target), vertical)
+    return False
+
+
 def facing(source, target, skill):
     # SkillChase.do_chase:60 and formula.vector_to_yaw:96 use +Z as forward.
     if target is not None and target is not source and skill.get('face') == 1:

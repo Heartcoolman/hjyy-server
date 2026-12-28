@@ -877,7 +877,7 @@ async def _expire_buffs(world, player, ids, now):
     if not set(ids) <= gone:
         return False
     effects = {k: v for k, v in state.effects.items() if k not in gone}
-    receipt = await state.commit(world, player, effects=effects)
+    receipt = await state.commit(world, player, effects=effects, realtime=True)
     await combat.finish(world, player, receipt)
     return True
 

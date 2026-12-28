@@ -188,7 +188,11 @@ class Statistics:
             if cleared is not None:
                 stats['clear_self_stat_ts'] = cleared[0]
 
-        await self.manager.commit(player, update)
+        from .combat import live_edit
+        if live_edit(self.manager.world, player, ('team_nostub_data', 'damage_stat_data'), update):
+            await self.manager.world.flush_owner(player)
+        else:
+            await self.manager.commit(player, update)
         self.stamps[pid] = version
         if cleared is not None and self.cleared.get(pid) is cleared:
             self.cleared.pop(pid, None)

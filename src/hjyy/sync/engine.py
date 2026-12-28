@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+import time
 
 from .delta import Audience, Delivery, changes
 from .schema import Rule, View
@@ -30,6 +31,10 @@ class Properties:
         self.schema = schema
         self.version = version
         self.revision = revision
+        # SQLite compares revision against sync_state. A viewer can receive
+        # many live deltas between two durable revisions.
+        self.delivery_revision = revision
+        self.dirty_since = None
         self._state = deepcopy(state)
         self._cursors = {}
         self._generation = 0
@@ -57,19 +62,62 @@ class Properties:
 
     def fork(self):
         """An isolated transaction copy. Never let a storage worker edit live cursors."""
-        return Properties(self.guid, self.schema, self.version, self._state,
-                          revision=self.revision, entity_id=self.entity_id)
+        draft = Properties(self.guid, self.schema, self.version, self._state,
+                           revision=self.revision, entity_id=self.entity_id)
+        draft.delivery_revision = self.delivery_revision
+        return draft
 
     def publish(self, committed):
         """Install one durable revision. Existing subscribers keep their last sent views."""
         if (self._editing or self.entity_id is None or committed.entity_id != self.entity_id
                 or committed.guid != self.guid or committed.schema is not self.schema
-                or committed.version != self.version or committed.revision != self.revision + 1):
+                or committed.version != self.version or committed.revision != self.revision + 1
+                or committed.delivery_revision != self.delivery_revision + 1):
             raise ValueError('Different or stale committed document')
         self._state = deepcopy(committed._state)
         self._last_changes = committed._last_changes
         self._views.clear()
         self.revision = committed.revision
+        self.delivery_revision = committed.delivery_revision
+        self.dirty_since = None
+
+    def edit_live(self, roots, mutate):
+        """Publish a synchronous, owner-locked edit. The next fork includes it.
+
+        Only copy declared roots. Keep pending deliveries and each viewer's
+        baseline intact, including an observer currently awaiting its writer.
+        """
+        if self._editing:
+            raise RuntimeError('Nested edit')
+        self._editing = True
+        try:
+            roots = frozenset(roots)
+            before = {k: self._state[k] for k in roots if k in self._state}
+            draft = deepcopy(before)
+            mutate(draft)
+            if not before.keys() <= draft.keys() <= roots:
+                raise ValueError('Removed or undeclared live root')
+            for k, value in draft.items():
+                self.schema.child(k).validate(value, 1)
+            changed = {k: value for k, value in draft.items() if k not in before or value != before[k]}
+            if not changed:
+                return False
+            updated = deepcopy(changed)
+            delta = tuple(changes(before, draft))
+            # Already cached projections may include large, unrelated bags.
+            # Re-project just the changed roots with the same visibility rules.
+            projections = {view: self.schema._visible(updated, view)
+                           for view in self._views if self.schema.allows(view)}
+            self._state.update(updated)
+            for view, patch in projections.items():
+                self._views[view].update(patch)
+            self._last_changes = delta
+            self.delivery_revision += 1
+            if self.dirty_since is None and any(self.schema.child(k).allows(View.STORE) for k in changed):
+                self.dirty_since = time.monotonic()
+            return True
+        finally:
+            self._editing = False
 
     @property
     def dirty_paths(self):
@@ -97,6 +145,8 @@ class Properties:
                 self._state = updated
                 self._views.clear()
                 self.revision += 1
+                self.delivery_revision += 1
+                self.dirty_since = None
             self._last_changes = delta
         finally:
             self._editing = False
@@ -124,20 +174,21 @@ class Properties:
         cursor = self._cursor(who)
         if cursor.pending is not None:
             raise RuntimeError('Finish or invalidate the pending delivery first')
-        if cursor.inspected == self.revision:
+        revision = self.delivery_revision
+        if cursor.inspected == revision:
             return None
         projected = self._project(who.view)
         self._serial += 1
         if cursor.visible is None:
-            delivery = Delivery(who, self.version, None, self.revision,
+            delivery = Delivery(who, self.version, None, revision,
                                 self._serial, deepcopy(projected))
         else:
             delta = tuple(changes(cursor.visible, projected))
             if not delta:
                 # Avoid rescanning an invisible edit without changing the sent revision.
-                cursor.inspected = self.revision
+                cursor.inspected = revision
                 return None
-            delivery = Delivery(who, self.version, cursor.revision, self.revision,
+            delivery = Delivery(who, self.version, cursor.revision, revision,
                                 self._serial, None, delta)
         cursor.pending = deepcopy(delivery)
         return delivery

@@ -637,7 +637,7 @@ async def report(world, player, args, now):
                     buffs.apply(outgoing, world.tw, no, now, scene, duration=duration, battle=True)
                 for owner, effects, change in ((opponent, incoming, suit), (player, outgoing, spent)):
                     if effects != owner.combat.effects:
-                        receipt = await owner.combat.commit(world, owner, effects=effects, now=now)
+                        receipt = await owner.combat.commit(world, owner, realtime=True, effects=effects, now=now)
                         publish_suits(world, owner, change, now)
                         await finish(world, owner, receipt)
             attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
@@ -669,7 +669,7 @@ async def _guild_hits(world, player, targets, cast, point, now):
         peer = world.players.get(actor.guid)
         if (peer is None or peer.actor is not actor or not peer.lock.locked()
                 or not wars.war_pair(world, player, peer)
-                or not await wars.opposed(world, player, peer)):
+                or len(targets) > 1 and not await wars.opposed(world, player, peer)):
             return 'invalid_war_target'
         peers.append(peer)
     base = source.properties.snapshot_root('base', View.OWNER)
@@ -678,7 +678,10 @@ async def _guild_hits(world, player, targets, cast, point, now):
     attacker = _combat_attrs(source, tw, pvp=True, config=config)
     for peer in peers:
         state, actor = peer.combat, peer.actor
-        if not wars.war_pair(world, player, peer):
+        # Multi-target delivery can yield between victims. Check the current
+        # declaration before each live debit. Only a death needs the score
+        # transaction, which rechecks eligibility on its own connection.
+        if not await wars.opposed(world, player, peer) or not wars.war_pair(world, player, peer):
             return 'invalid_war_target'
         effects = buffs.active(state.effects, now, actor.body.spaceno, battle=True)
         if _invincible(effects):
@@ -702,11 +705,11 @@ async def _guild_hits(world, player, targets, cast, point, now):
                     is_monster=0, killer_id=source.entity.wire_id, player_name=base['nickname'],
                     killer_name=base['nickname'], hostnum=base['server_hostnum'])
 
-        key = 'guild_hit:' + uuid4().hex
+        key = 'guild_hit:' + uuid4().hex if fatal else None
         try:
             receipt = await commit_damage(
                 world, peer, now, effects, hurt, fatal=fatal, pools=pools, operation=key,
-                extra_commit=wars.hit_guard(world, player, peer, key, fatal))
+                extra_commit=wars.hit_guard(world, player, peer, key, fatal) if fatal else None)
         except wars.WarEnded:
             return 'invalid_war_target'
         publish_suits(world, peer, suit, now)
@@ -760,10 +763,10 @@ async def _functional_hit(world, player, targets, cast, point, now):
                     friend_index += 1
                 if applied != owner.combat.effects:
                     ally_updates.append((owner, applied))
-    receipt = await state.commit(world, player, effects=effects)
+    receipt = await state.commit(world, player, realtime=True, effects=effects)
     ally_receipts = []
     for owner, applied in ally_updates:
-        ally_receipt = await owner.combat.commit(world, owner, effects=applied)
+        ally_receipt = await owner.combat.commit(world, owner, realtime=True, effects=applied)
         ally_receipts.append((owner, ally_receipt))
     for target, applied in monster_updates:
         body = target.body
@@ -874,7 +877,8 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
             attr = state['attr']
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + amount)
 
-        receipt = await ally.combat.commit(world, ally, effects=applied, edit=heal)
+        receipt = await ally.combat.commit(world, ally, effects=applied, edit=heal,
+                                            realtime=True, roots=('attr',))
         if ally.actor.guid in procs:
             publish_suits(world, ally, procs[ally.actor.guid], now)
         _healing_hate(world, player, ally, hate_skill, player_attrs(ally.actor)['HP'] - before,
@@ -889,7 +893,8 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
             attr['HP'] = min(attr['HP_MAX'], attr['HP'] + self_hit.amount)
 
     caster = await player.combat.commit(
-        world, player, effects=effects, edit=heal_self if self_hit is not None and not duel else None)
+        world, player, effects=effects, realtime=True, roots=('attr',),
+        edit=heal_self if self_hit is not None and not duel else None)
     if src.guid in procs:
         publish_suits(world, player, procs[src.guid], now)
     if self_hit is not None and duel:
@@ -914,12 +919,16 @@ class Strike:
     packet: list | None
 
 
-def _wearable(player):
-    """Whether combat wear has anything to act on, so bare hits add no write."""
+def _wear(player, tw, *, died=False):
+    """Roll once on a detached bag. Only durability crosses into the live edit."""
     props = player.actor.properties
-    return (props.has_root(equipment.WORN)
-            and any(item.get('durability', 0) > 0
-                    for _, item in equipment.iter_items(props.snapshot_root(equipment.WORN, View.OWNER))))
+    if not props.has_root(equipment.WORN):
+        return {}
+    worn = props.snapshot_root(equipment.WORN, View.OWNER)
+    if not any(item.get('durability', 0) > 0 for _, item in equipment.iter_items(worn)):
+        return {}
+    changed = equip_repair.apply_combat_wear({equipment.WORN: worn}, tw, died=died)
+    return {key: worn[key]['durability'] for key in changed}
 
 
 async def _strike(world, player, targets, cast, point, now):
@@ -985,12 +994,20 @@ async def _settle_strikes(world, player, strikes, effects, now, suit, *, skill, 
         target = b''
     candidates = [(m.template, m.body.point.task_id, m.body.point.scene)
                   for m in defeated if story_monsters.can_credit(player, m, now)]
+    # A private wave can die on every pulse. Check the actual task quotas
+    # on a detached root before opening a kill transaction. Special spawns
+    # can grant inventory too, so always run them on the full transaction.
+    if (candidates and all(tid is None for _, tid, _ in candidates)
+            and source.properties.has_root(chapter.TASKS)):
+        probe = {chapter.TASKS: source.properties.snapshot_root(chapter.TASKS, View.STORE)}
+        if not any(chapter.on_kill(probe, tw, number, task_id=None, scene=scene)
+                   for number, _, scene in candidates):
+            candidates = []
+    settlement = bool(candidates or reward or drops is not None)
     credited = []
-    wear = bool(attack and strikes) and _wearable(player)
+    wear = _wear(player, tw) if attack and strikes else None
 
     def award(data):
-        if wear:
-            equip_repair.apply_combat_wear(data, tw)
         if drain:
             data['attr']['HP'] += drain
         # Record only actual progress. Chapter rewards come at hand-in.
@@ -1002,9 +1019,10 @@ async def _settle_strikes(world, player, strikes, effects, now, suit, *, skill, 
         if drops is not None:
             drops.apply(data)
 
-    operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if defeated else None
+    operation = 'kill:' + ':'.join(sorted(m.entity.wire_id.hex() for m in defeated)) if settlement else None
     receipt = await state.commit(world, player, effects=effects, battle=battle, target=target,
-                                 edit=award if drain or defeated or wear else None,
+                                 realtime=not settlement, roots=('attr',) if drain else (), wear=wear,
+                                 edit=award if drain or settlement else None,
                                  operation=operation, extra_commit=drops.commit if drops else None)
     publish_suits(world, player, suit, now)
     if reward:
@@ -1169,11 +1187,9 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
             suit = hurt_suits(tw, player, effects, attrs, hp, hit, now, gp=gp_after, incoming=incoming)
         if remaining > 0:
             p11_dmj.on_monster_hit(world, player, mob, effects, now)
-    wear = damaging and not invincible and _wearable(player)
+    wear = _wear(player, tw, died=not hp) if damaging and not invincible else None
 
     def hurt(data):
-        if wear:
-            equip_repair.apply_combat_wear(data, tw, died=not hp)
         data['attr']['HP'] = hp
         if gp_after is not None:
             data['attr']['GP'] = gp_after
@@ -1182,7 +1198,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
                                                     killer_id=mob.entity.wire_id)
             state.resolve_killer(tw, data['base'])
 
-    receipt = await commit_damage(world, player, now, effects, hurt, fatal=not hp,
+    receipt = await commit_damage(world, player, now, effects, hurt, fatal=not hp, wear=wear,
                                   pools=(shields, gp_shields, spent))
     publish_suits(world, player, suit, now)
     if suit.counter:

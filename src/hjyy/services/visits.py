@@ -205,6 +205,7 @@ class Visits:
                  session.entity.rpc('on_teleport_in', dest, space_id,
                                     list(map(float, body.position)), float(body.yaw))]
         if world.app.config.catalog_items:
+            await player.combat.save_dirty(world, player)
             await qinggong.tick_locked(world, player, time.monotonic(), interrupted=True, reset_water=True)
             if world.tw.get('scene_info', dest).get('fb_riding'):
                 await mounts.dismount_locked(world, player)

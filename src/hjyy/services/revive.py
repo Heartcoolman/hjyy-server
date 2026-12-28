@@ -9,7 +9,7 @@ from .tw_contracts import sync_event
 
 
 async def commit_damage(world, player, now, effects, hurt, *, fatal, pools=None,
-                        operation=None, extra_commit=None):
+                        operation=None, extra_commit=None, wear=None):
     """One owner revision for damage, death, wear, mount, jump and consumables.
 
     Server-only draft. Delay all movement events and combat cancellation until
@@ -41,6 +41,7 @@ async def commit_damage(world, player, now, effects, hurt, *, fatal, pools=None,
                         JP_resume_speed=qinggong.resume_speed(tw, data['base']['school'], attrs, 0, False))
 
     receipt = await state.commit(world, player, now=now, effects=effects, death=fatal, pools=pools,
+                                 realtime=not fatal, roots=('attr',), wear=wear,
                                  battle=not fatal, target=b'' if fatal else None, edit=edit,
                                  manual=False if fatal else None, operation=operation, extra_commit=extra_commit)
     if not fatal:
