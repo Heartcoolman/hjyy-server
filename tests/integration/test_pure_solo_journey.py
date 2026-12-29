@@ -235,7 +235,8 @@ class PureSolo(ShaolinJourney):
 
     async def school_ring(self, tid):
         steps = []
-        while tid in self.tasks:
+        ring = self.tasks[tid]['cycle_number']
+        while self.tasks.get(tid, {}).get('cycle_number') == ring:
             no = self.tasks[tid]['No']
             row = self.tw.get('tasks', no)
             self.assertNotIn(no, steps)
@@ -284,8 +285,7 @@ class PureSolo(ShaolinJourney):
         self.assertEqual(self.peer.raw.map_no, config['npc_space'])
         rings = []
         for index in range(1, config['loop_num_in_each_round'] + 1):
-            if rings:
-                self.assertEqual(await self.rpc('fetch_task', tid, back='fetch_task_back'), [True, 0])
+            self.assertEqual(self.tasks[tid]['cycle_number'], index)
             pool = 'random_task_base2' if index == config['task_school_sure'] else 'random_task_base'
             self.assertIn(self.tasks[tid]['No'], sequence[pool])
             rings.append(await self.school_ring(tid))

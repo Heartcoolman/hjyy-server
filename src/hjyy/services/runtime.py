@@ -337,6 +337,7 @@ class World:
         self._wild_instances = {}
         self.reward_encounters = {}
         self.reward_tasks = set()
+        self.kill_writes = {}
         self._automatic = set()
         self.epochs = count(1)
         self.visits = Visits(self)
@@ -625,6 +626,10 @@ class World:
         return self.monsters[key]
 
     async def prepare(self, session, char, avatar):
+        # Normal logout drains this before releasing the character. Never
+        # load a stale document if the previous session's write failed.
+        if pending := getattr(self, 'kill_writes', {}).get(char.id):
+            await asyncio.shield(pending.task)
         if self.limits:
             if char.spaceno != self.scene['id']:
                 raise MoveError('wrong_scene')
@@ -1135,6 +1140,9 @@ class World:
                 await friends.offline(self, player)
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
+            if session.char.id in getattr(self, 'kill_writes', ()):
+                await p10_scene.finish_locked(kill_rewards.flush_checkpoints(self, player),
+                                              'logout-kill-checkpoint')
             if self.app.config.catalog_items and not getattr(session, 'checkpoint_invalid', False):
                 with attempt():
                     await self._logout_locked(player, ended)
@@ -1192,17 +1200,20 @@ class World:
         async with player.lock:
             return await self.change_locked(player, operation, mutate)
 
-    async def change_locked(self, player, operation, mutate, *, extra_commit=None):
+    async def change_locked(self, player, operation, mutate, *, extra_commit=None, defer_kill=False):
         """Keep validation, debit and publication under the caller's character lock."""
         if not player.lock.locked():
             raise RuntimeError('Character lock required')
         guid = player.actor.guid
         if self.players.get(guid) is not player or player.session.state != 'IN_GAME':
             raise ValueError('Expired character session')
+        if defer_kill and not operation.startswith('kill:'):
+            raise ValueError('Expected a monster kill operation')
 
-        return await self._commit_locked(player, operation, mutate, extra_commit=extra_commit)
+        return await self._commit_locked(player, operation, mutate, extra_commit=extra_commit,
+                                         defer_kill=defer_kill)
 
-    async def _commit_locked(self, player, operation, mutate, *, extra_commit=None):
+    async def _commit_locked(self, player, operation, mutate, *, extra_commit=None, defer_kill=False):
         # Also used by leave() after the session is unpublished but before the
         # character reservation is released. No RPC can enter through this path.
         if not player.lock.locked():
@@ -1251,8 +1262,13 @@ class World:
         async def commit():
             previous = player.actor.body.level
             try:
-                receipt = await self.app.db.commit_properties(state, operation, checked,
-                                                              extra_commit=extra_commit)
+                if defer_kill:
+                    receipt = kill_rewards.enqueue(self, player, operation, checked, extra_commit)
+                else:
+                    if getattr(self, 'kill_writes', None):
+                        await kill_rewards.flush_checkpoints(self, player, peers=extra_commit is not None)
+                    receipt = await self.app.db.commit_properties(state, operation, checked,
+                                                                  extra_commit=extra_commit)
             except (TariffRejected, OutfitError, SettlementInterrupted, zongmen.Refused,
                     guild.GuildError, p12_festival.rules.Refused, p12_festival.InvalidPlan):
                 raise
@@ -1284,6 +1300,11 @@ class World:
                     fast_use_events(self.tw, prev_normal or {}, curr_normal,
                                     prev_equip or {}, curr_equip, prev_worn or {}))
             return receipt
+
+        if defer_kill:
+            # This branch has no suspension point. Publish the owner fields
+            # before the hit packet, leaving disk I/O to the ordered worker.
+            return await commit()
 
         # SQLite may already have committed when the caller is cancelled.
         # Finish publishing under the same character lock before allowing a

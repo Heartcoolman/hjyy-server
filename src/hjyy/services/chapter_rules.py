@@ -218,6 +218,13 @@ def validate(tw, item, row):
     if AFTER_TASKS in item and (type(item[AFTER_TASKS]) is not list
                                 or any(type(n) is not int for n in item[AFTER_TASKS])):
         raise FieldError(('tasks_data',), 'invalid_objective')
+    # TaskService.finish_task_debate:1545. The private checkpoint must
+    # name a terminal branch of this question, even after a cold restore.
+    if (row.get('task_type') == 1 and (AFTER_TASKS in item or DEBATE in item)
+            and (item.get(DEBATE) is not True or AFTER_TASKS not in item
+                 or tuple(item[AFTER_TASKS]) not in story_engine.valid_debate_branches(
+                     tw, row.get('ques_argue_no')))):
+        raise FieldError(('tasks_data',), 'invalid_debate_branch')
     try:
         objectives = tuple(requirements(tw, row))
     except TableError as exc:
@@ -262,7 +269,7 @@ def destination(tw, row, key):
             if no == row.get('need_event_no') and tw.get('npcs', no)['npc_id'] == no:
                 return row['event_npc_pos'], row['event_npc_world']
         if key == DIALOG and row.get('finish_npc_no'):
-            scene = row['task_npc_world']
+            scene = story_engine.dialog_scene(tw, row)
             table = f'spaces.s{scene}.npc'
             hits = [v['position'] for v in tw.rows.get(table, {}).values()
                     if v.get('npc_no') == row['finish_npc_no']]

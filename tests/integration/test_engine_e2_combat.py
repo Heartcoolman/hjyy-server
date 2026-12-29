@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (battle_effects, battle_fields, battle_hits, battle_math, combat,
-                           dungeon, equipment, qinggong)
+                           dungeon, equipment, kill_rewards, qinggong)
 from hjyy.sync.store import _unpack
 from tests.integration import test_dungeon_coop as coop, test_wave2a_combat as wire
 from tests.integration.lv129_support import Loopback
@@ -204,16 +204,18 @@ class Realtime(Loopback):
         self.assertIsNotNone(mob.body.died)
         key = 'kill:' + mob.entity.wire_id.hex()
         count = 'SELECT count(*) FROM sync_results WHERE entity=? AND operation=?'
-        # The hit packet precedes db.delivered and the timing log. Both
-        # finish before the RPC handler releases the character lock.
+        # Owner delivery now precedes an ordered, independent checkpoint.
         async with p.lock:
+            await kill_rewards.flush_checkpoints(self.world, p)
             self.assertEqual(await self.scalar(count, p.session.char.id, key), 1)
             self.assertEqual(await self.scalar(count + ' AND delivered=1', p.session.char.id, key), 1)
         after = await self.stored(p)
         self.assertLess(after['attr']['MP'], before['attr']['MP'])
         self.assertGreater(after['base']['gold'], before['base'].get('gold', 0))
-        self.assertTrue(any(r['event'] == 'combat_timing' and r['rpc_name'] == 'combat_hit'
-                            and r['commit_ms'] > 0 for r in self.records('protocol')))
+        records = self.records('protocol')
+        self.assertEqual([r['commit_ms'] for r in records if r['event'] == 'combat_timing'
+                          and r['rpc_name'] == 'combat_hit'], [0])
+        self.assertTrue(any(r['event'] == 'kill_checkpoint' and r['persist_ms'] > 0 for r in records))
         await self.restart()
         _, loaded = await self.resume(0)
         self.assertEqual(self.snapshot(loaded)['base']['gold'], after['base']['gold'])

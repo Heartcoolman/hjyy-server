@@ -221,9 +221,16 @@ def _build_main_graph(tw):
     pre_map = {n: {p for p in (rows[n].get('pre_task') or ()) if p in main_nos} for n in main_nos}
     post_map = {n: {p for p in (rows[n].get('post_task') or ()) if p in main_nos} for n in main_nos}
     children = {n: set(post_map[n]) for n in main_nos}
+    insertions = {}
     for n, pres in pre_map.items():
         for p in pres:
             children[p].add(n)
+            # Keep old saves reachable through pre_task, but prefer the
+            # explicit intermediate step on resume (42377 -> 42466 -> 42378).
+            if len(post_map[p]) == 1 and n not in post_map[p]:
+                via, = post_map[p]
+                if post_map[via] == {n} and pre_map[via] == {p}:
+                    insertions[via] = n
 
     # Forward reachability for branch-descendant sets uses both post_task and
     # pre_task links (some branch roots such as 2460 have no post_task and link
@@ -312,7 +319,7 @@ def _build_main_graph(tw):
     forks = {q: None for q in fork_index}
     return dict(main_nos=main_nos, pre_map=pre_map, post_map=post_map, children=children,
                 forks=forks, fork_index=fork_index, member_owners=member_owners, branch_desc=branch_desc,
-                detours=detours)
+                detours=detours, insertions=insertions)
 
 
 def _excluded_branches(tw, done_set, graph=None):
@@ -392,6 +399,12 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
     graph = _main_graph(tw)
     children = graph['children']
     excl = _excluded_branches(tw, done_set, graph)
+    for via, end in graph['insertions'].items():
+        if end in done_set:
+            excl.add(via)
+        elif (graph['pre_map'][via] <= done_set and via not in excl
+              and _eligible_node(tw, school, done_set, via, level, level_cap)):
+            excl.add(end)
     pool = []
     for n in (_task(tw, PROLOGUE_END) or {}).get('post_task') or ():
         if n in graph['main_nos'] and n not in pool:
@@ -460,6 +473,32 @@ def near_npc(tw, body, scene, npc_no):
         math.dist(body.position, point) <= NPC_RADIUS for point in npc_points(tw, scene, npc_no))
 
 
+def dialog_scene(tw, row):
+    """Consecutive conversations may omit task_npc_world on the second row.
+
+    Inherit only a unanimous placement of the same NPC on reciprocal edges.
+    Don't infer a world from an NPC number shared by several instances.
+    """
+    if scene := row.get('task_npc_world') or row.get('parallel_universes'):
+        return scene
+    npc = row.get('finish_npc_no')
+    parents = row.get('pre_task', ())
+    if not npc or not parents:
+        return None
+    scenes = set()
+    for number in parents:
+        parent = _task(tw, number)
+        if (not parent or parent.get('finish_npc_no') != npc
+                or row['no'] not in parent.get('post_task', ())):
+            return None
+        scenes.add(parent.get('finish_space_no') or parent.get('parallel_universes')
+                   or parent.get('task_npc_world'))
+    if len(scenes) == 1:
+        scene, = scenes
+        if npc_points(tw, scene, npc):
+            return scene
+
+
 def _find_radius(tw):
     try:
         value = tw.get('npc_navigate', 1).get('find_npc_radius')
@@ -514,7 +553,7 @@ def in_range_generic(tw, row, key, scene, xyz) -> bool:
         return (scene in allowed and position(row.get('event_npc_pos'))
                 and math.dist(xyz, row['event_npc_pos']) <= NPC_RADIUS)
     if key == 'finish_dialog':
-        allowed = _allowed_scenes(row, row.get('task_npc_world')) or {scene}
+        allowed = _allowed_scenes(row, dialog_scene(tw, row)) or {scene}
         if scene not in allowed:
             return False
         no = row.get('finish_npc_no')
@@ -559,7 +598,7 @@ def transfer_target(tw, row, target_space=None):
     if not info:
         return None
     xyz = None
-    if position(row.get('fetch_space_position')) and (row.get('fetch_space_no') == space or not row.get('parallel_universes')):
+    if position(row.get('fetch_space_position')) and row.get('fetch_space_no') == space:
         xyz = row['fetch_space_position']
     if xyz is None and position(info.get('entrance')):
         xyz = info['entrance']

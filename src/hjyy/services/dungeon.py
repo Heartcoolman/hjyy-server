@@ -491,6 +491,12 @@ class DungeonInstance:
     b1_encounters: dict = field(default_factory=dict)
     objects: SceneActors = field(default_factory=SceneActors)
 
+    @property
+    def can_return(self):
+        """The reward countdown is already a clear, even before delayed OVER."""
+        return (not self.destroyed and self.finish_at is None and self.flow is not None
+                and not self.flow.ended and self.expires_at > time.time())
+
 
 class DungeonManager:
     def __init__(self, world):
@@ -576,7 +582,8 @@ class DungeonManager:
             if self._in_copy(inst, player):
                 if pid in inst.members_in_space and pid not in inst.departed:
                     return inst
-            elif not self.world.visits.is_dungeon(player.actor.body.spaceno) and pid not in inst.members_in_space:
+            elif (inst.can_return and not self.world.visits.is_dungeon(player.actor.body.spaceno)
+                  and pid not in inst.members_in_space):
                 return inst
         return None
 
@@ -607,7 +614,7 @@ class DungeonManager:
                         continue
                     try:
                         if self._in_copy(inst, p):
-                            await self._leave_instance_locked(p, inst)
+                            await self._leave_instance_locked(p, inst, reason='dungeon_team_exit')
                         elif inst.flow:
                             await inst.flow.withdraw_return_info_locked(self.world, inst, p)
                     except (ConnectionError, OSError, TimeoutError, MoveError):
@@ -872,7 +879,7 @@ class DungeonManager:
         team = self._team_of_pid(pid)
         owner_key = self._owner_key_for_player(players[0])
         for inst in self.instances.values():
-            if inst.spaceno != spaceno or inst.destroyed or inst.expires_at < time.time():
+            if inst.spaceno != spaceno or not inst.can_return:
                 continue
             if team is not None and inst.team_id == team.tid:
                 return inst
@@ -1120,7 +1127,7 @@ class DungeonManager:
         """Caller holds player.lock."""
         pid = player.session.entity.wire_id
         team = self._team_of_pid(pid)
-        if (inst.destroyed or not inst.flow or inst.flow.ended or player.pending or player.session.state != 'IN_GAME'
+        if (not inst.can_return or player.pending or player.session.state != 'IN_GAME'
                 or self.world.players.get(player.actor.guid) is not player
                 or pid not in inst.members or team is None or team.tid != inst.team_id
                 or len(team.slots) != self.world.tw.get('instance_guide', inst.spaceno)['member_limit']):
@@ -1154,7 +1161,7 @@ class DungeonManager:
             state['votes'] = {}
             return b'dungeon_enter'
         await self._mutate_locked(player, f'dungeon:enter:{inst.space_id.hex()}:{uuid4().hex}', prep)
-        if inst.destroyed or inst.flow.ended or self._team_of_pid(pid) is not team:
+        if not inst.can_return or self._team_of_pid(pid) is not team:
             return
         await self.world.visits.dungeon_transfer(
             player, dest, inst.space_id, pos, yaw, 'dungeon_enter')
@@ -1180,7 +1187,7 @@ class DungeonManager:
             inst = self.instance_for_player(player)
             if inst is None:
                 return
-            await self._leave_instance_locked(player, inst, reason=reason)
+            await self._leave_instance_locked(player, inst, reason='dungeon_team_exit' if leave_team else reason)
             pid = session.entity.wire_id
             if leave_team:
                 team = self._team_of_pid(pid)
@@ -1188,7 +1195,7 @@ class DungeonManager:
                     world.teams.leave(team, pid, Event.LEAVE)
                 inst.members.pop(pid, None)
                 self._sync_roster(inst)
-            elif inst.flow and not inst.flow.ended and not inst.destroyed:
+            elif reason == 'dungeon_exit' and inst.can_return:
                 await inst.flow.send_return_info_locked(world, inst, player)
         self._schedule_maintenance(inst)
 
@@ -1282,7 +1289,8 @@ class DungeonManager:
             if flow is not None:
                 from . import dungeon_interactions
                 dungeon_interactions.leave(flow, pid)
-                await flow.clear_for_player_locked(self.world, inst, player)
+                temporary = reason == 'dungeon_exit' and inst.can_return
+                await flow.clear_for_player_locked(self.world, inst, player, close_panel=not temporary)
             try:
                 from hjyy.entities.avatar_members import imp_bot_leader
                 await imp_bot_leader.stop_for_player_locked(self.world, player)
@@ -1308,7 +1316,7 @@ class DungeonManager:
             return
         async with player.lock:
             inst = self._resolve_back_target_locked(player, space_id)
-            if inst is None or inst.destroyed or inst.expires_at < time.time():
+            if inst is None or not inst.can_return:
                 return
             pid = session.entity.wire_id
             if pid not in inst.members or player.pending:
@@ -1346,7 +1354,7 @@ class DungeonManager:
             inst = self.instance_for_pid(pid)
         if inst is None:
             inst = next((i for i in reversed(self.instances.values()) if pid in i.departed and pid in i.members
-                         and not i.destroyed and i.flow and not i.flow.ended and i.expires_at > time.time()), None)
+                         and i.can_return), None)
         if inst is None or inst.destroyed:
             if getattr(player, 'lock', None) is not None:
                 async with player.lock:
@@ -1369,7 +1377,7 @@ class DungeonManager:
                 if in_instance:
                     await flow.send_snapshot_locked(self.world, inst, player)
                     await self._restore_rolls_locked(inst, player)
-                else:
+                elif inst.can_return:
                     await flow.send_return_info_locked(self.world, inst, player)
 
         lock = getattr(player, 'lock', None)
@@ -2001,6 +2009,15 @@ class DungeonManager:
             # Eligibility is frozen at the actual clear, including reconnects
             # during distribution. Late arrivals never receive a free clear.
             inst.clear_pending = self._present_members(inst)
+            # A teammate may be outside with a temporary return ticket.
+            for pid in tuple(inst.departed):
+                player = self._online_player(inst, pid)
+                if player is not None:
+                    try:
+                        async with player.lock:
+                            await inst.flow.withdraw_return_info_locked(self.world, inst, player)
+                    except (ConnectionError, OSError, TimeoutError, MoveError):
+                        continue  # A broken outside link cannot block clear payments.
         for pid in sorted(inst.clear_pending):
             player = self._online_player(inst, pid)
             if player is not None:
@@ -2389,12 +2406,7 @@ class DungeonManager:
                     if self._in_copy(inst, p):
                         await self._leave_instance_locked(p, inst, reason='dungeon_destroy')
                     elif inst.flow:
-                        await inst.flow.withdraw_return_info_locked(self.world, inst, p)
-                    # imp_instance:103 unconditionally hides the current
-                    # panel. An older copy may expire during a newer run.
-                    if notify and getattr(p, 'dungeon_panel', None) is None:
-                        async with movement_delivery(p.session):
-                            await p.session.reply('rpc_one_team_dungeon_destroy')
+                        await inst.flow.withdraw_return_info_locked(self.world, inst, p, notify=notify)
             except (ConnectionError, OSError, TimeoutError, MoveError, ValueError):
                 continue
         try:

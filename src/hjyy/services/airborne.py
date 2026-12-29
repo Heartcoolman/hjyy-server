@@ -211,6 +211,7 @@ class Airborne:
     _run_fall: bool = False
     scripted: xianyu_roof.ScriptedJump | None = None
     descent: xianyu_roof.LandingDescent | None = None
+    qfly_landing: xianyu_roof.QflyLanding | None = None
     playback: Playback | None = None
     _level_since: tuple | None = None
 
@@ -247,7 +248,9 @@ class Airborne:
         player.actor.stop_run(now, landing=True)
 
     def _leave_navigation(self, player):
-        self.scripted = self.descent = self._level_since = None
+        if self.scripted:
+            self.scripted.cancel(player)
+        self.qfly_landing = self.descent = self._level_since = None
         if getattr(player, 'roof', None) or getattr(player, 'roof_retry', None):
             player.roof = player.roof_retry = None
 
@@ -514,6 +517,10 @@ class Airborne:
     def contact(self, player, on_land, now):
         # SyncMainPlayer.change_on_land is independent of _report_state.
         # Re-evaluate existing height evidence if contact arrived last.
+        if self.scripted and self.scripted.motion and self.scripted.anchor is not None:
+            # Only the checked STOP commits a qfly. Contact alone cannot
+            # release its movement ownership or feed a pending skill.
+            return False
         self.on_land = on_land
         if player.travel and player.travel.queued:
             player.travel.queued.contact(player.combat.cast, on_land)
@@ -691,6 +698,8 @@ class Airborne:
         return True
 
     async def tick(self, player, now):
+        if self.scripted and not self.scripted.valid(player, max(now, self.scripted.started)):
+            self.scripted.cancel(player)
         if player.travel and player.travel.relocation:
             await player.travel.remind_relocation(player, now)
         if self.playback and not self.playback.live(player, now):

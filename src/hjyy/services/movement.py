@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from functools import cache
 from hashlib import sha256
+from itertools import pairwise
 import json
 import math
 import struct
@@ -118,16 +119,21 @@ def _active_walls(player):
                 if n in flow.dynamic_airwalls)
     walls = airwalls.initial(scene)
     battle = lunjian_battle.battle_for(world, player) if walls else None
-    if (battle and battle.arena == scene and battle.started and getattr(player, 'space_id', None)
+    if (battle and battle.arena == scene and getattr(player, 'space_id', None)
             and battle.space_id == world.app.codec.wire(player.space_id)):
+        if not battle.started:
+            # Pre-match gates belong to the live arena too. An exact map
+            # navigation edge must never treat these as default boundaries.
+            return iter(walls)
         removed = lunjian_battle._barriers(world.tw, scene)
         return (wall for wall in walls if wall['serial_id'] not in removed)
     return walls
 
 
-def blocked_segment(player, old, new):
+def blocked_segment(player, old, new, *, flight=None):
     walls = _active_walls(player)
-    if not any(crosses_wall(wall, old, new) for wall in walls):
+    hits = [wall for wall in walls if crosses_wall(wall, old, new)]
+    if not hits:
         return False
     # NavigationFlight.can_stop already checked graph, route, samples and
     # elapsed time. Some official edges cross default scene boundaries.
@@ -135,6 +141,17 @@ def blocked_segment(player, old, new):
     from .xianyu_roof import edges
     scene = player.actor.body.spaceno
     if walls is airwalls.initial(scene):
+        if flight is not None:
+            # Some exact directed pairs fly over a boundary whose base is
+            # above the straight chord. Check the actual authored curve,
+            # never a boundary touched only by the client's lateral jitter.
+            old, new = flight.path.origin, flight.path.dest
+            for wall in hits:
+                if crosses_wall(wall, old, new):
+                    continue
+                if not flight.motion or not any(crosses_wall(wall, a, b)
+                        for (_, a), (_, b) in pairwise(flight.motion.keys)):
+                    return True
         for edge in edges(player.session.app.world.tw, scene):
             if new == edge.dest and old in (edge.start, struct.unpack('3f', struct.pack('3f', *edge.start))):
                 return False
