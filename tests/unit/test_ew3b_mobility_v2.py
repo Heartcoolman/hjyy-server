@@ -10,6 +10,7 @@ from hjyy.services.combat import Cast
 from hjyy.services.movement import MoveError
 from hjyy.services.tw_contracts import sync_event
 from hjyy.services.tw_data import TwData
+from hjyy.services.world import Space
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import CATALOG, LIVE_VERSION
 from tests.unit import requires_archive, test_jinling_air as jinling
@@ -143,7 +144,7 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         p = self.p
         s = p.session
         s.entity = p.actor.entity
-        p.space_id = p.roof = p.roof_retry = None
+        p.roof = p.roof_retry = None
         self.home.school = 6
         entry = self.tw.get('xinshou_info', 6)
         route = chapter_rules.route(self.tw, 6)
@@ -151,6 +152,8 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
         tid = chapter._start(tasks, 15240)
         p.state[chapter.FINISHED] = dict.fromkeys(route[:route.index(15240)], True)
         self.home.spaceno = entry['space_no'][0]
+        s.app.space = Space(self.home.spaceno)
+        p.space_id = s.app.space.id
         self.home.position = (393.501923, 62.348354, 381.179047)
         return entry, tasks[tid]
 
@@ -178,6 +181,8 @@ class Mobility(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(p.synced)
 
         with patch.object(self.home, 'spaceno', 7):
+            await rejected()
+        with patch.object(p, 'space_id', Space(self.home.spaceno).id):
             await rejected()
         with patch.object(self.home, 'position', self.tw.get('scene_info', 7)['entrance']):
             await rejected()

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import (battle_fields, battle_hits, battle_math, boss_ai,
-                           combat, dungeon, dungeon_interactions, dungeon_mechanics,
+                           combat, dungeon, dungeon_cues, dungeon_interactions, dungeon_mechanics,
                            p11_battlefield as pvp, p11_fair_lunjian as fair, p11_spar,
                            p12_pvp_guild_gaps as gaps, recovery)
 from hjyy.sync.recovery import TIMERS
@@ -55,7 +55,7 @@ class Realtime(Loopback):
         delivered.assert_not_awaited()
         rows = self.timings(name)[before:]
         self.assertEqual([r['commit_ms'] for r in rows], [0])
-        if name in ('dungeon.ice', 'dungeon.poison', 'battlefield.poll',
+        if name in ('dungeon.ice', 'dungeon.web', 'dungeon.poison', 'battlefield.poll',
                     'recovery.course', 'recovery.natural'):
             self.assertGreater(rows[0]['push_ms'], 0)
 
@@ -103,28 +103,57 @@ class Realtime(Loopback):
             self.assertEqual(self.snapshot(role)['attr']['HP'], saved['attr']['HP'])
             self.assertEqual(self.snapshot(role)[TIMERS], saved[TIMERS])
 
-    async def test_ice_warning_freeze_pulses_and_release(self):
-        peer = await self.group(2, 10)
-        inst = await self.enter(2126)
+    async def airborne_target(self, scene, capacity, number, skill_key):
+        peer = await self.group(2, capacity)
+        inst = await self.enter(scene)
         player = self.players[0]
         for p in self.players:
             await self.pause_ticks(p)
-        # Use the archived boss placement and actual warning generator. The
-        # encounter stage is isolated from the other four boss fights.
-        number = 22125
+        # Use the archived boss placement and cue, isolated from other fights.
         serial = next(r['serial_id'] for r in inst.flow.monsters.values() if r['monster_no'] == number)
         mob = dungeon.dungeon_point(self.tw, inst.spaceno, serial, number,
                                     inst.flow.monster_level).create(self.world.app)
         mob.body.boss_state = state = boss_ai.BossState()
         player.actor.body.position = mob.body.position
-        start = time.time()
-        dungeon_mechanics.spawn(self.tw, state, self.tw.get('skill', '190407_1'), mob, start,
-                                player, [player], self.tw.get('magic_fields', '10164_1'))
+        await self.rpc(peer, 'rpc_jump_state_change', 401, list(mob.body.position), mob.body.position[1],
+                       back='rpc_client_jump_on_syn_info')
+        self.assertTrue(player.air.active)
+        self.assertEqual(player.air.jump_state, 401)
+        skill = self.tw.get('skill', skill_key)
+        (_, _, field), = dungeon_cues.monster_clip(self.tw, number, skill['id'])['events']
+        boss_ai._spawn_fields(self.tw, state, skill, mob, time.time(), player, [player], trigger=int(field))
+        return peer, inst, player, mob, state
+
+    async def test_web_knocks_down_airborne_target_without_commit(self):
+        _, inst, player, mob, state = await self.airborne_target(2090, 5, 19337, '307302_1')
+        zone, = state.active_fields
+        now = zone.start + 1.
+        boss_ai._advance_launcher(self.tw, state, mob, zone, player, now)
+        hit, = state.pending_hits
+        saved = await self.stored(player)
+        async with player.lock:
+            with self.hot(player, 'dungeon.web'):
+                skill = self.tw.get('skill', f'{hit.skill_id}_1')
+                await battle_hits.monster_hit(self.world, player, mob, skill, hit.point, now)
+                dungeon_mechanics.linked_effect(state, mob, player, hit.point, now)
+                item, = state.mechanics.values()
+                self.assertTrue(player.air.active)
+                await dungeon_mechanics._advance_locked(self.world, inst, mob, state, player, item, now)
+                self.assertTrue(item.frozen)
+                self.assertFalse(player.air.active)
+                self.assertEqual(player.air.jump_state, 0)
+        self.assertEqual(await self.stored(player), saved)
+
+    async def test_ice_warning_freeze_pulses_and_release(self):
+        peer, inst, player, mob, state = await self.airborne_target(2126, 10, 22125, '190407_1')
         item, = state.mechanics.values()
         saved = await self.stored(player)
         async with player.lock:
             with self.hot(player, 'dungeon.ice'):
-                for at in (item.start, item.start + .21, item.freeze, item.freeze + 1, item.freeze + 2):
+                await dungeon_mechanics._advance_locked(self.world, inst, mob, state, player, item, item.start)
+                self.assertFalse(player.air.active)
+                self.assertEqual(player.air.jump_state, 0)
+                for at in (item.start + .21, item.freeze, item.freeze + 1, item.freeze + 2):
                     await dungeon_mechanics._advance_locked(self.world, inst, mob, state, player, item, at)
                 self.assertTrue(player.combat.forbid_move)
                 self.assertEqual(item.hp_steps, 2)

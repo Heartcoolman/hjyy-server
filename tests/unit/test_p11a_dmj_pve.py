@@ -6,6 +6,7 @@ real monster HP through trusted server hooks, never a client post of a result.
 import asyncio
 from dataclasses import replace
 from datetime import datetime
+from functools import cached_property
 import json
 import random
 import sqlite3
@@ -17,6 +18,11 @@ from hjyy.entities.avatar_members import imp_p11_dmj_pve as routes
 from hjyy.protocol import prop_codec
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import battle_hits, combat, day_play, p11_dmj as dmj, p11_guild_bandit_pve as pve
+from hjyy.services.airborne import Airborne
+from hjyy.services.catalog_world import catalog_world
+from hjyy.services.chapter_rules import SHIP
+from hjyy.services.movement import Limits, Travel
+from hjyy.services.scene_catalog import SceneCatalog
 from hjyy.services.teams import Group
 from hjyy.storage import guild as store
 from hjyy.sync import daily, guild, p7_pve, p11_dmj_pve as sync, tw_permissions
@@ -91,6 +97,11 @@ class Contract(unittest.TestCase):
 
 
 class Case(harness.Case):
+    @cached_property
+    def limits(self):
+        tables = catalog_world(SceneCatalog(self.world.tw), SHIP)
+        return Limits.from_row(tables.get('movement', SHIP))
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         await self.db.chat(lambda db: db.executescript(pve.SCHEMA))
@@ -130,8 +141,8 @@ class Case(harness.Case):
         player.combat = combat.Combat()
         player.view = SimpleNamespace(members={}, private_monsters={}, epoch=1)
         player.session.missing_maps = set()
-        # Combat.begin clears the previous 605 dash on every accepted cast.
-        player.travel = SimpleNamespace(banquet_dash=None)
+        player.air = Airborne()
+        player.travel = Travel.start(self.limits, self.world.now)
         player.mail_login_task = None
         return player
 

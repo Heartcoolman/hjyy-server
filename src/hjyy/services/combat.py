@@ -955,8 +955,8 @@ class Combat:
                     if row and not p11_battlefield.battle_for(world, player):
                         self.flight_ended = cast.epoch, now, row
         self.last_ended = cast.epoch, cast.main, cast.row['id'], cast.tid
-        if cast.row['id'] == 400 and getattr(player, 'travel', None):
-            player.travel.roll = None
+        if getattr(player, 'travel', None):
+            player.travel.end_skill(cast)
         if cast.epoch == player.view.epoch:
             player.actor.sync(sync_event('SkillEnd'), {})
         self.cast = None
@@ -1318,14 +1318,7 @@ class Combat:
                          yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues,
                          combo_target=combo_target)
         if getattr(player, 'travel', None):
-            # TW skill[605_1], SkillHelper.check_dest_pos:421. The 50607
-            # boss can already be dead at cast start (pure P6231–6249).
-            # Remember only the authoritative origin of the untargeted dash.
-            player.travel.banquet_dash = (
-                (player.view.epoch, tid, actor.body.position, self.cast.yaw)
-                if no == 605 and not target and actor.body.spaceno == 74 else None)
-        if roll and getattr(player, 'travel', None):
-            player.travel.begin_roll(tw, player, time.monotonic())
+            player.travel.begin_skill(tw, player, time.monotonic(), target=locked)
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])

@@ -303,7 +303,7 @@ async def local_move(session, name, args):
             number = key[1]
             if not scope or (space_id != session.app.codec.wire(scope[1])
                              and not (type(space_id) is int and space_id == 0
-                                      and not player.space_id)):
+                                      and session.app.space.matches(player))):
                 _trace(player, number, 'wrong_space')
                 return
             row = world.tw.get('tasks', number)

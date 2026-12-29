@@ -142,7 +142,8 @@ async def tutorial_drop(session, name, args):
         entry = world.tw.rows['xinshou_info'].get(body.school)
         props, travel, air = player.actor.properties, player.travel, player.air
         if (args or not entry or body.spaceno not in entry['space_no'] or not entry.get('drop_cutscene')
-                or not travel or player.space_id or mounts.blocked(player) or player.combat.in_battle
+                or not travel or not session.app.space.matches(player)
+                or mounts.blocked(player) or player.combat.in_battle
                 or player.combat.cast or props.snapshot_root('mount', View.OWNER)['is_riding']):
             return
         done = props.snapshot_root(chapter.FINISHED, View.OWNER)

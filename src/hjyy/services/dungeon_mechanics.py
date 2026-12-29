@@ -172,7 +172,7 @@ async def _advance_locked(world, inst, mob, state, player, item, now):
             return await _release_locked(world, inst, mob, state, player, item)
         if not item.frozen:
             if control.get('hit_ground_flag'):
-                await qinggong.cancel_flight_locked(world, player)
+                await qinggong.cancel_flight_locked(world, player, realtime=True)
             player.actor.stop_run(time.monotonic())
             item.frozen = True
         _spawn_linked(world, inst, mob, player, item, now)
@@ -202,7 +202,7 @@ async def _advance_locked(world, inst, mob, state, player, item, now):
     drain_jp = jp > item.jp_steps and player.actor.properties.has_root('jump')
     lost_steps = hp - item.hp_steps
     if not item.marked and warning.get('hit_ground_flag'):
-        await qinggong.cancel_flight_locked(world, player)
+        await qinggong.cancel_flight_locked(world, player, realtime=True)
 
     def apply(data):
         attrs = data['attr']
