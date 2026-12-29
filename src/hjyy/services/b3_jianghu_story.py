@@ -29,9 +29,6 @@ TOKENS = {'rpc_unlock_npc_token': 1, 'rpc_upgrade_npc_token': 2, 'rpc_upstar_npc
 TYPES = {'plot': 'story', 'expression': 'expression', 'sound': 'voice', 'picture': 'picture',
          'chat': 'chat', 'social': 'zone', 'mail': 'mail'}
 DB_TYPES = ('mail', 'picture', 'sound')
-# npc_alarm_clock_service:371–376 → character_npc[pattern].npc_id, HD/bin_table/index14#60.
-# This projection differs from npc_emails.sender_npc for pattern 1233.
-CLOCK_NPCS = {38: 15002, 67: 28012, 271: 28013, 752: 13156, 1229: 60137, 1233: 90016, 1263: 61464}
 ALARM = 'npc_alarm_clock'
 ALARM_ADD = 'rpc_add_custom_alarm_clock'
 ALARM_UPDATE = 'rpc_update_custom_alarm_clock'
@@ -319,8 +316,11 @@ def _level(plan, tw, seen, npc):
     _milestones(plan, tw, seen, npc, tw.get('npcs_template', npc), 'qingyi_level', level+1)
     _topic(plan, tw, npc, f'{npc}_{level+1}', seen.now, token=False)
     if level + 1 == tw.get('npc_alarm_clock', 1)['unlock_qingyi_level']:
-        number = CLOCK_NPCS[npc]
-        require(tw.get('npcs', number)['pattern_id'] == npc)
+        # npc_alarm_clock_service:371–376 uses the character, not the mail sender.
+        character = tw.rows['character_npc'].get(npc, {})
+        number = character.get('npc_id')
+        require(character.get('id') == npc and positive(number)
+                and tw.rows['npcs'].get(number, {}).get('pattern_id') == npc)
         unlocked = state.setdefault(ALARM, {}).setdefault('unlock_npcs', [])
         if number not in unlocked:
             unlocked.append(number)

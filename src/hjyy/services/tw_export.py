@@ -142,6 +142,8 @@ WAVE9A_SENSITIVE = ROOT / 'runtime/HJYY-Dev/tw-typed-wave9a-sensitive'
 WAVE9C_FISHPOINT = ROOT / 'runtime/HJYY-Dev/tw-typed-wave9c-fishpoint'
 EW3D_SMALLGIFT = ROOT / 'runtime/HJYY-Dev/tw-typed-ew3d-smallgift'
 EW4A_LOOK_PLAN = ROOT / 'runtime/HJYY-Dev/tw-typed-ew4a-look-plan'
+EW5D_P2TABLES = ROOT / 'runtime/HJYY-Dev/tw-typed-ew5d-p2tables'
+EW5D_P2TABLES_PYC = ROOT / 'runtime/HJYY-Dev/tw-typed-ew5d-p2tables-pyc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -195,7 +197,8 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                WAVE3E: 11, WAVE3A1_PIAOMIAOLU: 42, WAVE3B_BATTLEFIELDS: 9, WAVE3D1_LIFE_XINGDANG: 7,
                WAVE3D2_JAIL: 4, WAVE2D2_RENWUZHI: 17, WAVE5C_MINGGE_BRIDGE: 6,
                WAVE6B_BIND_MALL: 2, WAVE7D_SHOPS_EFFECTS: 8, WAVE9A_SENSITIVE: 2,
-               WAVE9C_FISHPOINT: 1, EW3D_SMALLGIFT: 1, EW4A_LOOK_PLAN: 4}
+               WAVE9C_FISHPOINT: 1, EW3D_SMALLGIFT: 1, EW4A_LOOK_PLAN: 4,
+               EW5D_P2TABLES: 17, EW5D_P2TABLES_PYC: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -207,14 +210,15 @@ INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQ
                   FLIGHT, DUNGEON_DIALOG, WILD_MOUNTS,
                   WAVE3E, WAVE3A1_PIAOMIAOLU, WAVE3B_BATTLEFIELDS, WAVE3D1_LIFE_XINGDANG,
                   WAVE3D2_JAIL, WAVE2D2_RENWUZHI, WAVE6B_BIND_MALL, WAVE9A_SENSITIVE, EW3D_SMALLGIFT,
-                  EW4A_LOOK_PLAN}
+                  EW4A_LOOK_PLAN, EW5D_P2TABLES}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
                P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple'),
                P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple'),
                B2_PYC: ('tuple',),
-               B3_PYC: ('int', 'str', 'tuple'), WAVE9C_FISHPOINT: ('int',)}
+               B3_PYC: ('int', 'str', 'tuple'), WAVE9C_FISHPOINT: ('int',),
+               EW5D_P2TABLES_PYC: ('tuple',)}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in

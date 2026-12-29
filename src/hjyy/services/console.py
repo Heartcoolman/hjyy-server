@@ -202,10 +202,12 @@ class Console:
                 and self.test_settlement and world.app.config.auto_chapter):
             async with player.lock:
                 return chapter.arm_interrupt(player, args[1])
-        if name == 'chapter' and args == ['offer', '19080'] and world.normal_items:
-            async with player.lock:
-                await chapter.offer_side_locked(world, player)
-            return dict(task=19080)
+        if name == 'chapter' and world.normal_items and len(args) == 2 and args[0] == 'offer':
+            from hjyy.gm.debug_presets import CHAPTER_OFFER
+            if args[1] == str(CHAPTER_OFFER):
+                async with player.lock:
+                    await chapter.offer_side_locked(world, player)
+                return dict(task=CHAPTER_OFFER)
         if name == 'chapter' and args in ([], ['replay']) and world.normal_items:
             async with player.lock:
                 if args:

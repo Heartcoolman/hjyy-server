@@ -68,23 +68,11 @@ from .day_play import game_day, week_of
 
 from .level_cap import cap_level
 from .tables import TableError, positive
+from .tw_data import generation_index
 
-RANK_NO = 7
-CAREER_NO = 207
-OPEN_RULE = 32
 PAGE_SIZE = 20
 FIRST_PAGE = 1
 NOT_LISTED = -1
-
-# rank_data.real_sub_tag + rank_name_to_config (real_tag, hostnum_type,
-# data_type). These families have no local score source. RankService:156,214
-# accepts a successful empty page and then asks for the unlisted owner's data.
-EMPTY_FAMILIES = {
-    14: ('chip', 0, 0),
-    23: ('forces', 3, 2),
-    191: ('arena_new', 1, 0),
-    231: ('rank_shenchu', 1, 0),
-}
 
 RANKLIST = 'rank_rpc_get_ranklist'
 MY_DATA = 'rank_rpc_get_my_data'
@@ -109,29 +97,86 @@ class Board:
     params: tuple = ()
 
 
+def _school(tw, group, offset):
+    """The school label is a prefix for power, career and dummy boards.
+    Other labels (total, level range) deliberately have no school.
+    """
+    label = group['sub_name'][offset]
+    matches = [k for k, row in tw.rows['school_show'].items()
+               if row.get('name') and label.startswith(row['name'])]
+    if len(matches) > 1:
+        raise TableError('rank_data', group['no'], reason='ambiguous_school')
+    return matches[0] if matches else None
+
+
+def _metadata(group, conf, name):
+    """Validate both directions, including PE_limit_num against sub_num.
+    The arena table has one more limit than tags. Only named slots exist.
+    """
+    tags = group.get('real_sub_tag', (group['real_tag'],))
+    offset = conf.get('offset', 0)
+    limit = conf.get('PE_limit_num')
+    sizes = group.get('sub_num')
+    host = (2 if group.get('is_allserver') else 3 if group.get('crossserver_type')
+            else 1 if group.get('is_crossserver') else 0)
+    if (group['no'] != conf.get('rank_no') or conf.get('rank_name') != name
+            or any(conf.get(k) != group.get(k) for k in (
+                'real_tag', 'real_sub_tag', 'sub_name', 'school', 'num', 'sub_num',
+                'data_type', 'is_allserver', 'is_crossserver', 'crossserver_type', 'bucket'))
+            or conf.get('hostnum_type') != host or conf.get('no_my_data')
+            or type(offset) is not int or not 0 <= offset < len(tags) or tags[offset] != name
+            or 'real_sub_tag' in group and len(group.get('sub_name', ())) != len(tags)
+            or not positive(limit) or limit > group['num']
+            or (sizes and (offset >= len(sizes) or limit != sizes[offset]))
+            or (not sizes and limit != group['num'])):
+        raise TableError('rank_name_to_config', reason='local_board_contract')
+    return offset, limit
+
+
 def boards(tw):
-    """Return the 11 boards from rank_data[7], checked row by row."""
-    group = tw.get('rank_data', RANK_NO)
-    names = group.get('real_sub_tag')
-    if (group.get('real_tag') != 'xiuwei' or not positive(group.get('num'))
-            or type(names) is not tuple or len(names) != 11):
-        raise TableError('rank_data', RANK_NO, reason='xiuwei_contract')
+    """Read all power boards, requiring one total and one per declared school."""
+    groups = [r for r in tw.rows['rank_data'].values() if r.get('real_tag') == 'xiuwei']
+    if len(groups) != 1:
+        raise TableError('rank_data', reason='xiuwei_contract')
+    group, = groups
     result = {}
-    for offset, name in enumerate(names):
+    for name in group.get('real_sub_tag', ()):
         row = tw.get('rank_name_to_config', name)
-        if (row.get('rank_name') != name or row.get('real_tag') != 'xiuwei'
-                or row.get('offset') != offset or row.get('hostnum_type') != 0
-                or row.get('num') != group['num'] or row.get('data_type') or row.get('no_my_data')):
+        offset, limit = _metadata(group, row, name)
+        school = _school(tw, group, offset)
+        if (row['hostnum_type'] or row.get('data_type') or
+                name != (f'wei_school{school}' if school else 'wei_total')):
             raise TableError('rank_name_to_config', reason='xiuwei_contract')
-        school = None
-        if offset:
-            if name != f'wei_school{offset}' or offset not in tw.rows['school_show']:
-                raise TableError('rank_name_to_config', reason='xiuwei_school')
-            school = offset
-        elif name != 'wei_total':
-            raise TableError('rank_name_to_config', reason='xiuwei_total')
-        result[name] = Board(name, school, row['num'])
+        result[name] = Board(name, school, limit)
+    if {board.school for board in result.values()} != {None, *tw.rows['school_show']}:
+        raise TableError('rank_data', group['no'], reason='xiuwei_school')
     return result
+
+
+def _empty_group(tw, group):
+    """SERVER_DRAFT_POLICY: RankHandler._get_rank_list_back:78–86 accepts
+    an empty page. rank_data has no local-score flag. Preserve the reviewed
+    read-only contracts below without treating every retired board as active.
+    """
+    tags = group.get('real_sub_tag', ())
+    if (not tags or not group.get('sub_num') or group.get('is_hide')
+            or group.get('is_allserver') or group.get('school')):
+        return False
+    if not group.get('is_crossserver'):
+        # Local scalar counters published as matching weekly/lifetime pairs.
+        weekly = {name.removesuffix('_week') for name in tags if name.endswith('_week')}
+        return bool(group.get('permanent_rank') and not group.get('data_type') and weekly
+                    and weekly == {name for name in tags if not name.endswith('_week')})
+    if group.get('crossserver_rule') and group.get('crossserver_type'):
+        return True
+    if group.get('data_type'):
+        return False
+    # Cross-server scalar scores with a family-level player title layout
+    # or a directly indexed activity entry (chef_reborn_base_data.rank_key).
+    tag = group['real_tag']
+    return (tw.rows['rank_right_title_name'].get(tag, {}).get('tag_id') == tag
+            or any(row.get('rank_no') == group['no'] and row.get('rank_key') in tags
+                   for row in tw.rows['chef_reborn_base_data'].values()))
 
 
 def known_board(tw, name):
@@ -144,10 +189,13 @@ def known_board(tw, name):
 
 
 def open_level(tw):
-    row = tw.get('gameplay_opening_rule', OPEN_RULE)
-    if row.get('button_id') != 'rank' or not positive(row.get('level')):
-        raise TableError('gameplay_opening_rule', OPEN_RULE, reason='rank_contract')
-    return row['level']
+    def build():
+        levels = [row.get('level') for row in tw.rows['gameplay_opening_rule'].values()
+                  if row.get('button_id') == 'rank']
+        if len(levels) != 1 or not positive(levels[0]):
+            raise TableError('gameplay_opening_rule', reason='rank_contract')
+        return levels[0]
+    return generation_index(tw, 'rank.open', None, build)
 
 
 def _eligible(row, gate, level_cap):
@@ -158,68 +206,62 @@ def _board(tw, name):
     if not known_board(tw, name):
         raise Rejected('unknown_board')
     conf = tw.get('rank_name_to_config', name)
-    number = conf.get('rank_no')
-    if number == RANK_NO:
+    group = tw.get('rank_data', conf.get('rank_no'))
+    tag = group['real_tag']
+    if tag == 'xiuwei':
         return boards(tw)[name]
-    construction = conf.get('real_tag', '').startswith('feats_')
-    if number in EMPTY_FAMILIES:
-        if (conf.get('real_tag'), conf.get('hostnum_type'), conf.get('data_type', 0)) != EMPTY_FAMILIES[number]:
-            raise TableError('rank_name_to_config', reason='empty_board_contract')
-    elif (not construction and number not in (6, 8, 9, 10, 15, 22, 35, 51, CAREER_NO)
-            or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
-            or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
+    empty = _empty_group(tw, group)
+    construction = tag.startswith('feats_')
+    if not empty and not construction and tag not in (
+            'exp', 'fujiatianxia', 'lunjian', 'arena', 'character', 'gongpinglunjian',
+            'achievement_point', 'wood_pile', 'shengya'):
         raise Rejected('unavailable_board')
-    group = tw.get('rank_data', number)
-    tags = group.get('real_sub_tag', (group['real_tag'],))
-    offset = conf.get('offset', 0)
-    limit = conf.get('PE_limit_num')
-    if (not positive(limit) or limit > group['num'] or offset not in range(len(tags))
-            or tags[offset] != name or conf['real_tag'] != group['real_tag']):
-        raise TableError('rank_name_to_config', reason='local_board_contract')
-    if number in EMPTY_FAMILIES:
+    offset, limit = _metadata(group, conf, name)
+    if empty:
         return Board(name, None, limit, 'empty')
+    if (conf['hostnum_type'] != (2 if tag == 'shengya' else 0)
+            or conf.get('data_type', 0) != (14 if tag == 'gongpinglunjian' else 0)):
+        raise Rejected('unavailable_board')
     if construction:
         school, = group['school']
-        if (school not in tw.rows['school_show'] or len(tags) != 6
-                or name != f'feats_{school}_{offset + 1}'):
+        if school not in tw.rows['school_show'] or name != f'feats_{school}_{offset + 1}':
             raise TableError('rank_name_to_config', reason='construction_contract')
         return Board(name, school, limit, 'construction', params=(offset + 1,))
-    if number == 10 and name == 'arena':
+    if tag == 'arena' and name == tag:
         return Board(name, None, limit, 'arena')
-    if number == 15:
+    if tag == 'character':
         if name != f'CHARACTER{offset + 1}':
             raise TableError('rank_name_to_config', reason='character_contract')
         params = tuple(map(int, tw.get('sub_rank_config', offset + 1)['real_sub_param']))
         if params[0] not in tw.rows['character_attr'] or params[1:] not in ((), (0,), (1,)):
             raise TableError('sub_rank_config', offset + 1, reason='character_contract')
         return Board(name, None, limit, 'character', params=params)
-    if number == 51:
-        match = re.fullmatch(r'wood_pile_(\d+)_([1-4])_([12])', name)
+    if tag == 'wood_pile':
+        match = re.fullmatch(r'wood_pile_(\d+)_(\d+)_(\d+)', name)
         if not match:
             raise TableError('rank_name_to_config', reason='dummy_contract')
         school, mode, kind = map(int, match.groups())
-        if school not in tw.rows['school_show'] or kind == 2 and school != 3:
+        if (school != _school(tw, group, offset) or mode not in DUMMY_MODES.values()
+                or kind not in (1, 2)):
             raise TableError('rank_name_to_config', reason='dummy_school')
         return Board(name, school, limit, 'wood_pile', params=(mode, kind))
-    if number == CAREER_NO:
-        school = offset + 1
-        bucket = group.get('bucket')
-        if (group['real_tag'] != 'shengya' or conf.get('is_allserver') != 1
-                or len(tags) != 10 or name != f'shengya_{school}' or school not in tw.rows['school_show']
-                or bucket != (1000, 200000) or conf.get('bucket') != bucket):
+    if tag == 'shengya':
+        school = _school(tw, group, offset)
+        bucket = group.get('bucket', ())
+        if (school != offset + 1 or name != f'shengya_{school}'
+                or len(group['real_sub_tag']) != len(tw.rows['school_show'])
+                or len(bucket) != 2 or not all(map(positive, bucket)) or bucket[0] > bucket[1]):
             raise TableError('rank_name_to_config', reason='career_contract')
         return Board(name, school, limit, 'shengya', bucket=bucket)
-    if number == 9:
-        if name.startswith('lunjian_school_'):
-            school = int(name.removeprefix('lunjian_school_'))
-            if school in tw.rows['school_show']:
-                return Board(name, school, limit, 'lunjian')
-        else:
-            match = re.fullmatch(r'(\d+)-(\d+)级', group['sub_name'][offset])
-            if match:
-                levels = tuple(map(int, match.groups()))
-                if levels[1] <= 129:
-                    return Board(name, None, limit, 'lunjian', levels)
+    if tag == 'lunjian':
+        school = _school(tw, group, offset)
+        if school and name == f'lunjian_school_{school}':
+            return Board(name, school, limit, 'lunjian')
+        match = re.fullmatch(r'(\d+)-(\d+)级', group['sub_name'][offset])
+        if match:
+            levels = tuple(map(int, match.groups()))
+            if levels[1] <= 129:
+                return Board(name, None, limit, 'lunjian', levels)
     elif name in ('exp', 'gold', 'silver', 'black_coin', 'achievement_point',
                   'fair_lunjian1v1', 'fair_lunjian3v3'):
         return Board(name, None, limit, 'level' if name == 'exp' else name)

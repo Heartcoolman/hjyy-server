@@ -262,33 +262,52 @@ class Purchase:
                 require(update.rowcount == len(self.fills), NO_FILL)
 
 
-# npc_func.start_to_transacting:642–657,2165 sends the actual NPC No.
-# npcs[21026] button_1/2: 八破心得录 / 青铁积分. NPCShopService:69
-# distinguishes 128, homeland_armory_qingtie:38 opens shop_type=1.
-# common_exchange_stuff_shop:44,698 and money_consts:46,227 identify
-# the XinDe bag and token 33. Confirm the exact goods in both shop indices.
-SMITH, NOTES, IRON_SHOP, IRON = 21026, 159, 162, 33
+def _shop_parents(npc):
+    # npc_func.start_to_transacting:642–657. Function 13 opens a shop parent.
+    for key, function in npc.items():
+        if function == 13 and key.startswith('button_') and key.endswith('_function'):
+            params = npc.get(key.removesuffix('function') + 'params', ())
+            if len(params) == 1:
+                yield params[0]
 
-# npcshop_items.currency_type -> stuff_item_no_to_type.stuff_type, verified
-# against both shop indices below. The vouchers and their outputs can live
-# on different tabs. Do not authorize unrelated specialized item types.
-_VOUCHER_ROUTES = {
-    **dict.fromkeys(range(301664, 301668), (392,)),  # 玉露令 -> 心诀
-    **dict.fromkeys((301192, 301193), (3, 3103)),   # 经脉
-    391013: (32,),                                 # 秘籍
-    **dict.fromkeys(range(3130124, 3130128), (3130,)),  # 妙物
-}
+
+def _smith(tw):
+    """homeland_armory_qingtie:38 uses exchange way 1. The refund currency
+    selects a unique token parent and NPC. Only that NPC's own child shops
+    may issue XinDe stacks. Never let a shop number impersonate the NPC.
+    """
+    def build():
+        coins = {v['coin_id'] for v in tw.rows['stuff_exchange_money'].values()
+                 if v['data_group'] == 1}
+        require(len(coins) == 1, shop.FORBIDDEN)
+        coin, = coins
+        parents = tw.rows['npcshop_parent_types']
+        sources = {k for k, v in parents.items() if v.get('show_token_id') == (coin,)}
+        vendors = [(n, npc) for n, npc in tw.rows['npcs'].items()
+                   if not sources.isdisjoint(_shop_parents(npc))]
+        require(len(vendors) == 1 and coin in tw.rows['wealth_token_definition'], shop.FORBIDDEN)
+        vendor, npc = vendors[0]
+        shops = {}
+        for parent in _shop_parents(npc):
+            for child in parents[parent]['child_types']:
+                number = child['type_id']
+                spec = tw.get('npcshop_sub_types', number)
+                require(spec['npcshop_type'] == parent and spec['npcshop_no'] == number,
+                        shop.FORBIDDEN)
+                paid = parent in sources
+                require(paid not in shops and paid == (spec.get('show_token_id') == (coin,)),
+                        shop.FORBIDDEN)
+                shops[paid] = number
+        require(len(shops) == 2, shop.FORBIDDEN)
+        return vendor, coin, shops[True], shops[False]
+    return generation_index(tw, 'exchange.smith', None, build)
 
 
 def _vendor(tw, vendor, target, count, material, cost):
-    if vendor == SMITH:
-        npc = tw.get('npcs', vendor)
-        if material == IRON:
-            require(npc.get('button_2_params') == (128,), shop.FORBIDDEN)
-            return IRON_SHOP
-        require(npc.get('button_1_params') == (126,), shop.FORBIDDEN)
-        return NOTES
-    require(vendor not in (NOTES, IRON_SHOP) and material != IRON, shop.FORBIDDEN)
+    smith, coin, iron_shop, notes = _smith(tw)
+    if vendor == smith:
+        return iron_shop if material == coin else notes
+    require(vendor not in (notes, iron_shop) and material != coin, shop.FORBIDDEN)
     # SERVER_DRAFT_POLICY: for plain local exchange counters with no NPC
     # record, accept only the native shop number and its indexed recipe.
     # An actual NPC must authorize all four transaction parameters.
@@ -322,6 +341,48 @@ def _npc_goods(tw, shop_no, target, material):
     return row
 
 
+def _voucher(tw, material, row, item, bind):
+    """SERVER_DRAFT_POLICY: the shop indices authorize the exact cost and
+    product. A preview alone never grants anything. Fixed previews may also
+    contain normal boxes. Random previews require a bound stack.
+    """
+    source = tw.rows['stuff_items'].get(material, {})
+    preview = tw.rows['rewards'].get(source.get('item_box'), {})
+    button = tw.rows['stuff_button_config'].get(source.get('click_button_config'), {})
+    if (preview.get('source_no')
+            or button.get('button1_function') != 60 or not source.get('link_item')):
+        return False
+    target = row['prop_equip_no']
+    if target in preview.get('fixed_rewards_display', ()):
+        # Fixed previews include unbound normal boxes as well as bound
+        # meridian items. Match the exact raw (including binding) number.
+        source_bag = item_routing.destination(tw, material)
+        target_bag = item_routing.destination(tw, item['no'])
+        return source_bag != NORMAL_BAG and (target_bag == NORMAL_BAG or bind and source_bag == target_bag)
+    if not bind:
+        return False
+    if target in preview.get('random_rewards_display', ()):
+        if item_routing.is_secret(item):
+            # Only a pure fragment voucher leading to an actual NPC counter.
+            # A book, mixed box or scripted selector has a separate contract.
+            params = button.get('button1_param', ())
+            if len(params) != 1:
+                return False
+            npc = tw.rows['goto_btn_config'].get(params[0], {}).get('npc_id')
+            parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
+            if parent not in _shop_parents(tw.rows['npcs'].get(npc, {})) or item['subtype'] != 21:
+                return False
+        for raw in preview['random_rewards_display']:
+            number, bound = day_play.split_bound(raw, tw)
+            other = tw.rows['stuff_items'].get(number, {})
+            if not bound or (other.get('type'), other.get('subtype')) != (item['type'], item['subtype']):
+                return False
+        return True
+    return (item_routing.destination(tw, material) == item_routing.destination(tw, item['no'])
+            and any(raw == target and amount == 1 and weight > 0
+                    for pool in preview.get('random_stuff_list', ()) for raw, amount, weight in pool))
+
+
 def refresh_shop(state, tw, now):
     shop.refresh_shop(state, tw, now)
     if 'yayun_shop_data' in state:
@@ -333,6 +394,7 @@ def _grant_notes(state, tw, row, amount, real, bind):
     """Keep paid and gifted stacks separate. The refund cannot exceed the
     paid quantity in this exact stack, even if another grant shares its No.
     """
+    smith, coin, _, _ = _smith(tw)
     bag = state[props.XINDE]
     item = tw.get('stuff_items', real)
     limits = tw.get('stuff_config', 17)
@@ -345,8 +407,8 @@ def _grant_notes(state, tw, row, amount, real, bind):
             continue
         count = min(amount, size)
         entry = dict(No=real, wrap_count=count, index=idx, bind=bind)
-        if row['currency_type'] == IRON:
-            entry.update(_paid_npc=SMITH, _goods=row['goods_no'], _price=row['price'], _paid_count=count)
+        if row['currency_type'] == coin:
+            entry.update(_paid_npc=smith, _goods=row['goods_no'], _price=row['price'], _paid_count=count)
         bag[uuid4().hex[:24]] = entry
         amount -= count
         if not amount:
@@ -370,8 +432,11 @@ def npc_exchange(state, tw, args, now, bound):
     item = tw.rows['stuff_items'].get(real)
     require(item and not item.get('cycle_max_num') and real != material, shop.FORBIDDEN)
     route = tw.get('stuff_item_no_to_type', real)['stuff_type']
-    routes = (3113,) if vendor == SMITH else _VOUCHER_ROUTES.get(material, (3,))
-    require(route in routes, shop.FORBIDDEN)
+    smith, coin, _, _ = _smith(tw)
+    notes = item_routing.destination(tw, real) == props.XINDE
+    require(notes == (vendor == smith), shop.FORBIDDEN)
+    voucher = not notes and _voucher(tw, material, row, item, bind)
+    require(notes or route == 3 or voucher, shop.FORBIDDEN)
     base = state['base']
     require(min(129, base['level']) >= max(row.get('level_limit', 0), item.get('level_require', 0)),
             shop.LEVEL)
@@ -379,10 +444,10 @@ def npc_exchange(state, tw, args, now, bound):
     key = row['goods_no']
     bought = state[shop.SHOP].get(key, {}).get('count', 0)
     require(bought + count <= row['limit_max'], shop.LIMIT)
-    if material == IRON:
-        require(vendor == SMITH and base.get('weapon_coins', 0) >= cost, EXCHANGE_LACK)
+    if material == coin:
+        require(vendor == smith and base.get('weapon_coins', 0) >= cost, EXCHANGE_LACK)
         base['weapon_coins'] -= cost
-    elif material in _VOUCHER_ROUTES:
+    elif voucher:
         source = item_routing.destination(tw, material)
         for root in {source, NORMAL_BAG}:
             for instance, stack in item_entries(state.get(root, {})):
@@ -392,7 +457,7 @@ def npc_exchange(state, tw, args, now, bound):
     else:
         require(material in tw.rows['stuff_items'], shop.FORBIDDEN)
         artifact._consume(state, tw, material, cost, EXCHANGE_LACK)
-    if route == 3113:
+    if notes:
         _grant_notes(state, tw, row, count, real, bind)
     else:
         trade.grant_items(state, tw, {target: count}, bound)
@@ -442,6 +507,7 @@ def recycle(state, tw, args, multi):
     selected = args[1] if multi else {_id(args[1], shop.BAD_ID): args[2]}
     require(type(selected) is dict and selected, shop.BAD_COUNT)
     normalized, total = {}, 0
+    smith, coin, iron_shop, _ = _smith(tw)
     bag = state[props.XINDE]
     for raw, n in selected.items():
         key = _id(raw, shop.BAD_ID)
@@ -450,9 +516,9 @@ def recycle(state, tw, args, multi):
         require(stack, shop.BAD_ID)
         require(stack['wrap_count'] >= n, shop.BAD_COUNT)
         if any(k in stack for k in ('_paid_npc', '_goods', '_paid_count', '_price')):
-            require(stack.get('_paid_npc') == SMITH and stack.get('_goods')
+            require(stack.get('_paid_npc') == smith and stack.get('_goods')
                     and stack.get('_paid_count') == stack['wrap_count'], shop.CANNOT_SELL)
-            row = _npc_goods(tw, IRON_SHOP, stack['No'], IRON)
+            row = _npc_goods(tw, iron_shop, stack['No'], coin)
             require(row['goods_no'] == stack['_goods'] and row['price'] == stack.get('_price'),
                     shop.CANNOT_SELL)
             total += n * row['price']
@@ -460,7 +526,7 @@ def recycle(state, tw, args, multi):
             recipe = (stack['No'], way, stack.get('bind', 0))
             row = tw.rows['stuff_exchange_money'].get(recipe)
             require(row and row['id'] == recipe and row['data_group'] == way
-                    and row['is_bounded'] == recipe[2] and row['coin_id'] == IRON
+                    and row['is_bounded'] == recipe[2] and row['coin_id'] == coin
                     and positive(row['single_num']) and positive(row['coin_num'])
                     and n % row['single_num'] == 0, shop.CANNOT_SELL)
             total += n // row['single_num'] * row['coin_num']
@@ -1062,12 +1128,14 @@ def scene_event(tw, scene, serial):
     """space_common.py:1095,1102,1116. Use the appropriate scene subtable,
     not a shared quest number. An is_loaded=0 monster is not a free spawn.
     """
-    if scene == 19286:
-        row = tw.get('spaces.s19286.monster', serial)
+    require(positive(scene) and positive(serial) and scene in tw.rows['scene_info'], INVALID)
+    prefix = f'spaces.s{scene}.'
+    events, quests = prefix + 'event', prefix + 'quest'
+    if events not in tw.rows:
+        require(prefix + 'monster' in tw.rows, INVALID)
+        row = tw.get(prefix + 'monster', serial)
         return dict(monster=row, loaded=bool(row['is_loaded']))
-    require(scene in (4902, 4903), INVALID)
-    events, quests = (('spaces.s4902.event', 'spaces.s4902.quest') if scene == 4902
-                      else ('spaces.s4903.event', 'spaces.s4903.quest'))
+    require(quests in tw.rows, INVALID)
     row = tw.get(events, serial)
     quest = row.get('is_quest_updated')
     return dict(event=row, quest=tw.get(quests, quest) if quest else None,
@@ -1098,11 +1166,13 @@ def task_destination(state, tw, scene, raw, *, failed):
         return scene, tuple(row['task_fail_trans_position']), None
     require(task['state'] == chapter.DOING and row.get('task_type') == 1, INVALID)
     if scene == row.get('fetch_space_no'):
-        if scene in (4902, 4903):
-            # The two jail tasks are indexed in all ten main_task_chains.
-            # Neither the scene ID nor a task_no from the wire grants them.
-            require(main_chain(tw, base['school'], task['No']) and
-                    scene_event(tw, scene, 1)['quest'], INVALID)
+        if row.get('is_instance_over_as_complete') and scene != row.get('task_npc_world'):
+            # Entry and first quest must belong to the active school's chain.
+            from .dungeon_flow import START
+            starts = [n for n, event in tw.rows.get(f'spaces.s{scene}.event', {}).items()
+                      if event.get('No') == START and event.get('serial_id') == n]
+            require(len(starts) == 1 and main_chain(tw, base['school'], task['No'])
+                    and scene_event(tw, scene, starts[0]).get('quest'), INVALID)
         target = story_engine.transfer_target(tw, row, scene)
     elif scene == row.get('finish_space_no') and not chapter._missing(tw, row, task):
         target = story_engine.finish_transfer_target(tw, row)

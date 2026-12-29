@@ -26,18 +26,12 @@ from hjyy.sync.schema import View
 from hjyy.sync.store import _dump
 from . import day_play, item_routing, trade, xingdang_growth, xingshang_yabiao
 from .tables import positive
+from .tw_data import generation_index
 
 RNG = SystemRandom()
 DAY = int(timedelta(days=1).total_seconds())
-# offline_work_stories[1..5].reward_id_display is identical for all five
-# locations. The display references rewards[43047], including the 384 tab.
-# SERVER_DRAFT_POLICY: use only the displayed pack for one completed day.
-# Never convert every missed activity into additional reward_back credit.
-WORK_REWARD = 43047
-# 301741 is the only stuff_items entry with click_button_config=240.
-BOWL = 301741
-WORK_MODES = {1: 1001, 2: 1002, 3: 1003, 4: 1004, 5: 1005}
-# Life node names match identity_choose.job_id.
+# identity_main_new:34–38 and identity_produce_new:230 select these modules
+# in job_id order. The life node rows have no job_id or reverse table key.
 LIFE = ('assassin', 'police', 'business', 'craftsman', 'painter')
 ATTR = ('atk', 'cri', 'cri_re', 'hit', 'hit_re', 'hp_max', 'm_def', 'p_def')
 Refused = trade.Refused
@@ -234,6 +228,51 @@ def prison(state, tw, now, action, *, roll=RNG.random):
     return 0
 
 
+def _work_story(tw, mode):
+    """The wire mode is offline_work_stories.id. Places use a different key
+    (sence_id), with space_name as the prefix of the recruitment ui_title.
+    """
+    row = tw.rows['offline_work_stories'].get(mode) if positive(mode) else None
+    require(row and row.get('id') == mode and sum(
+        row.get('ui_title', '').startswith(place['space_name'])
+        for no, place in tw.rows['offline_work_place_data'].items()
+        if place.get('sence_id') == no and place.get('space_name')) == 1, 120080)
+    return row
+
+
+def _work_level(tw):
+    def build():
+        buttons = tw.rows['goto_btn_config']
+        levels = [v['open_level'] for v in tw.rows['play_index'].values()
+                  if any(buttons.get(k, {}).get('page_name') == 'OFFLINE_WORK_PUBLISH'
+                         for k in v.get('goto_button_no', ()))]
+        require(len(levels) == 1, 120080)
+        return levels[0]
+    return generation_index(tw, 'work.open', None, build)
+
+
+def _bowl_no(tw):
+    # stuff_func:2268–2282. The begging action is button1_function 117.
+    def build():
+        buttons = tw.rows['stuff_button_config']
+        matches = [n for n, row in tw.rows['stuff_items'].items()
+                   if buttons.get(row.get('click_button_config'), {}).get('button1_function') == 117]
+        require(len(matches) == 1, 122250)
+        return matches[0]
+    return generation_index(tw, 'work.bowl', None, build)
+
+
+def __getattr__(name):
+    # Older callers without a world use the same locked defaults.
+    from .story_engine import locked_catalog
+    if name == 'BOWL':
+        return _bowl_no(locked_catalog())
+    if name == 'WORK_REWARD':
+        reward, = {r['reward_id_display'] for r in locked_catalog().rows['offline_work_stories'].values()}
+        return reward
+    raise AttributeError(name)
+
+
 # offline_work_day_choose:58-93 sends 1 or 7, not a reward selector.
 # text_msg[120105] uses a 05:00 rollover and requires a real logout.
 def _slot(work, mode):
@@ -271,9 +310,11 @@ def refresh(state, tw, now):
         # each reservation needs a recorded logout, never merely a relog.
         if start < today:
             owed = work['reward_to_be_received_map']
-            require(WORK_REWARD in tw.rows['rewards'], 120080)
+            # SERVER_DRAFT_POLICY: only the displayed pack, no reward-back credit.
+            reward = _work_story(tw, mode).get('reward_id_display')
+            require(positive(reward) and reward in tw.rows['rewards'], 120080)
             if mode not in owed:
-                owed[mode] = WORK_REWARD
+                owed[mode] = reward
                 history = work.setdefault('work_history_queue', [])
                 history.append(dict(work_mode_no=mode, create_ts=work['batch_work_begin_time']))
                 # offline_work_consts.MAX_DAIRY_ITEM_COUNT
@@ -334,7 +375,7 @@ def logout_change(player, ended):
 
 
 def work_request(state, tw, now, action, args):
-    require(state['base']['level'] >= tw.get('play_index', 82)['open_level'], 120080)
+    require(state['base']['level'] >= _work_level(tw), 120080)
     refresh(state, tw, now)
     work, book = state['offline_work'], state[LOCAL]
     if action == 'offline_work_refresh':
@@ -344,13 +385,13 @@ def work_request(state, tw, now, action, args):
         return [dict(x, event=[]) for x in work.get('work_history_queue', ())
                 if not args[0] or day(tw, x['create_ts']) == day(tw, now) - 1]
     mode, value = args
-    require(positive(mode) and WORK_MODES.get(mode) in tw.rows['offline_work_place_data'], 120080)
+    story = _work_story(tw, mode)
     slot = _slot(work, mode)
     if action == 'rpc_set_offline_work_config':
         # offline_work_hand_in_new_page:155-162,196-204 selects reusable
         # item numbers, never grants or charges for a client supplied list.
         require(type(value) is list and all(positive(n) for n in value), 120080)
-        require(not value or mode != 5, 120080)
+        require(not value or story.get('if_stuff') == 1, 120080)
         owned = Counter()
         for root in (BAG, 'normal_stuffs_data'):
             for item in state.get(root, {}).values():
@@ -498,7 +539,8 @@ def cultivation_inputs(state, tw):
 
 
 def profession_nodes(tw, job, level):
-    require(positive(job) and job in tw.rows['identity_choose'] and positive(level), 7)
+    require(positive(job) and job <= len(LIFE) and positive(level)
+            and tw.rows['identity_choose'].get(job, {}).get('job_id') == job, 7)
     table = tw.rows[LIFE[job - 1] + '_life_cultivate_level']
     return tuple(n for n, row in table.items() if row['level'] == level)
 
@@ -522,9 +564,16 @@ def _prices(tw, npc):
             if k.startswith(prefix)}
 
 
+def _price_skill(tw):
+    # Only the price lookup skill defines most_view_goods_count at each level.
+    rows = [v for v in tw.rows['identity_craft_skill_data'].values() if v.get('most_view_goods_count')]
+    require(len({(v['skill_no'], v['job_id']) for v in rows}) == 1, 39)
+    return rows
+
+
 def _trader(state, tw):
     require(state.get('guild', {}).get('gid'), 7)
-    require(state['identity'].get('identity') == tw.get('identity_craft_skill_data', 30101)['job_id'], 23)
+    require(state['identity'].get('identity') == _price_skill(tw)[0]['job_id'], 23)
 
 
 def _task(state, cfg):
@@ -610,10 +659,12 @@ def market(state, tw, now, action, args, scene, *, position=None, config=None):
     if action == 'paoshang_qianliyan_by_goods_id':
         no, special = args
         require(positive(no) and xingdang_growth.flag(special), 10)
-        skill = state['identity'].get('craft_skill_level', {}).get(301)
+        levels = _price_skill(tw)
+        skill = state['identity'].get('craft_skill_level', {}).get(levels[0]['skill_no'])
         require(skill, 38)
-        row = tw.rows['identity_craft_skill_data'].get(30100 + skill)
-        require(row, 39)
+        matches = [v for v in levels if v['skill_level'] == skill]
+        require(len(matches) == 1, 39)
+        row = matches[0]
         table = 'xingshang_price_base' if special else 'paoshang_price_base'
         rows = [(int(k.split('_')[0]), r) for k, r in tw.rows[table].items() if k.endswith('_' + str(no))]
         require(rows, 37)
@@ -717,9 +768,10 @@ def _leave_beg(state):
 
 
 def _bowl(state, tw, key, now):
-    item = state.get(item_routing.destination(tw, BOWL), {}).get(trade.text_id(key), {})
-    row = tw.get('stuff_items', BOWL)
-    require(item.get('No') == BOWL and item.get('wrap_count') and not item.get('locked')
+    number = _bowl_no(tw)
+    item = state.get(item_routing.destination(tw, number), {}).get(trade.text_id(key), {})
+    row = tw.get('stuff_items', number)
+    require(item.get('No') == number and item.get('wrap_count') and not item.get('locked')
             and state['base']['level'] >= row['level_require'], 122250)
     start = item.get('stuff_add_ts', item.get('ts_got', 0))
     require(start and start <= now < start + DAY * row['temporary_time'] and row['time_unit'] == 2, 122225)
@@ -860,7 +912,7 @@ def answer_offer(state, tw, now, action, choice, source):
             state['online_work']['no_guilt_jail_time_on_worker'] = row['jail_time']
         else:
             # A work location is not proof that a job was completed.
-            require(row['suc_mail_work'] in WORK_MODES, 120080)
+            _work_story(tw, row['suc_mail_work'])
     return result
 
 
@@ -1007,7 +1059,8 @@ def _party(world, leader):
 
 
 def _prepare(world, party, prisoner, now):
-    """s4900.event 5,7,10 list every required enemy. Trap numbers are not entity ids."""
+    """WAIT_KILL events list required enemies. Trap numbers are not entity ids."""
+    from .dungeon_flow import RELEASE, WAIT_KILL
     from .monsters import MonsterPoint
     from .visibility import Actor, Stationary
     from hjyy.sync.adventure import COLLECTED
@@ -1017,10 +1070,17 @@ def _prepare(world, party, prisoner, now):
     prefix = f'spaces.s{scene}.'
     traps = tw.rows.get(prefix + 'trap', {})
     events = tw.rows.get(prefix + 'event', {})
+    waits = sorted(k for k, row in events.items() if row.get('No') == WAIT_KILL)
+    releases = {}
+    for row in events.values():
+        if row.get('No') == RELEASE:
+            for gate in row.get('next_event', ()):
+                releases.setdefault(gate, set()).update(row.get('monster_id_released', ()))
     require(all(k in traps for k in (*cfg['key_random'], *cfg['road_point_no']))
-            and tw.rows.get(prefix + 'monster') and all(i in events for i in (5, 7, 10)), 29)
+            and tw.rows.get(prefix + 'monster') and waits and releases.keys() == set(waits), 29)
     space, waves = new_id(), []
-    for n in (5, 7, 10):
+    for n in waits:
+        require(releases[n] and releases[n] == set(events[n].get('monsters_id_detected', ())), 29)
         wave = {}
         for serial in events[n]['monsters_id_detected']:
             actor = MonsterPoint.load(tw, scene, serial).create(world.app)

@@ -20,6 +20,7 @@ from hjyy.services.movement import MoveError
 from hjyy.services.tables import TableError
 from hjyy.services.task_items import BAG, NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
+from . import debug_presets
 from .audit import AUDIT_WARNING, AuditLog
 from .catalog import GmCatalog, to_jsonable
 from . import db_view
@@ -340,7 +341,7 @@ class GmService:
     def default_scene_id(self) -> int:
         if self.live:
             return int(self.app.world.scene['id'])
-        return 74
+        return debug_presets.OFFLINE_HOME
 
     async def _require_live(self):
         if not self.live:
@@ -353,11 +354,11 @@ class GmService:
         catalog = self._catalog
         if not self.live:
             scenes = []
-            for sid in (74, 2104, 5, 7, 11, 2001):
+            for sid in debug_presets.OFFLINE_SCENES:
                 scenes.append({
                     'id': sid,
                     'name': catalog.scene_name(sid) if catalog else None,
-                    'is_home': sid == 74,
+                    'is_home': sid == debug_presets.OFFLINE_HOME,
                 })
             return scenes
         world = self.app.world
@@ -901,13 +902,7 @@ class GmService:
                 raise ValueError('preset_growth_lab 需要开启 test_balances 调试余额覆写')
             if not self.app.config.catalog_items:
                 raise ValueError('preset_growth_lab 需要开启 catalog_items 模式')
-            plan = (
-                ('@lv 68', '68 级测试环境：设置等级 → 68'),
-                ('@fixture gold 100000', '68 级测试环境：调试余额覆写 gold → 100000'),
-                ('@add 306001 5', '68 级测试环境：发放玉珀 306001 × 5'),
-                ('@add 324001 10', '68 级测试环境：发放绝学心得丹 324001 × 10'),
-            )
-            return await self._run_batch(action, _batch_id(payload), guid, plan,
+            return await self._run_batch(action, _batch_id(payload), guid, debug_presets.GROWTH_LAB,
                                          char_id_hex=payload.get('char_id_hex'))
         if action == 'grant_money_cap':
             currency = _safe_str(payload, 'currency', max_len=16)
@@ -981,13 +976,14 @@ class GmService:
             target = _safe_str(payload, 'target', max_len=64)
             return await self._exec_audited(action='reload', line=f'@reload {target}', guid=None,
                                             summary=f'热重载模块 → {target}')
-        if action in ('chapter_status', 'chapter_replay', 'chapter_side_19080'):
+        if action in ('chapter_status', 'chapter_replay', debug_presets.CHAPTER_ACTION):
             if action == 'chapter_status':
                 line, summary = '@chapter', '查看章节与任务状态'
             elif action == 'chapter_replay':
                 line, summary = '@chapter replay', '回放当前任务通知 (@chapter replay)'
             else:
-                line, summary = '@chapter offer 19080', '提供支线任务 19080'
+                task = debug_presets.CHAPTER_OFFER
+                line, summary = f'@chapter offer {task}', f'提供支线任务 {task}'
             return await self._exec_audited(action=action, line=line, guid=guid, summary=summary)
         if action == 'outfit_inspect':
             suit_id = _int_arg(payload, 'suit_id', minimum=1)
