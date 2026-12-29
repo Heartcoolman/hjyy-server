@@ -1,13 +1,74 @@
 """TW 63.1.1.79 server-only draft. Real loopback TCP and temporary SQLite."""
+import json
 import math
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from hjyy.entities import player_avatar
 from hjyy.protocol.entity_id import new_id
-from hjyy.services import coach, story_navigation
+from hjyy.services import coach, qinggong, runtime, story_navigation, xianyu_roof
 from tests.e2e.world_case import WorldCase
 from tests.integration.lv129_support import Loopback
+
+
+# Offline Android jl, protocol.jsonl:1059–1124. Seconds from the last accepted
+# ground pose, horizontal distance and signed Y delta. Rejected packets lost
+# their XZ, so reconstruct them along the takeoff → destination ray.
+JL = (
+    (0.239326, 4.554335, 12.6734),
+    (0.476740, 7.918971, 20.7744),
+    (0.715789, 11.931536, 29.9743),
+    (0.915967, 16.190825, 43.5331),
+    (1.155398, 19.744640, 52.6020),
+    (1.391745, 23.280027, 59.4935),
+    (1.629138, 27.029833, 72.0934),
+    (1.867454, 30.916209, 83.2749),
+    (2.112053, 34.843987, 92.6664),
+    (2.346351, 37.820158, 99.3257),
+    (2.581823, 40.280947, 104.2613),
+    (2.819273, 42.713102, 107.8893),
+    (3.057375, 45.372589, 109.4968),
+    (3.295432, 47.672285, 109.3264),
+    (3.536201, 48.046851, 109.2800),
+    (3.575561, 48.046851, 109.2800),
+    (5.622909, 48.046851, 109.2637),
+)
+# jl2:1402–1439. Actual ground samples after the coach STOP, in milliseconds.
+JL2 = (
+    (18, -1196.679688, -3.632200, -221.149292),
+    (41, -1196.679688, -3.632200, -221.149292),
+    (409, -1196.679688, -3.815333, -221.149292),
+    (436, -1196.679688, -3.815333, -221.149292),
+    (477, -1196.580322, -3.815334, -220.866211),
+    (711, -1195.984131, -3.815333, -219.167725),
+    (949, -1195.387939, -3.815334, -217.469238),
+    (1187, -1194.791748, -3.707490, -215.770752),
+    (1426, -1194.195557, -3.815335, -214.072266),
+    (1665, -1193.599365, -3.815335, -212.373779),
+    (1903, -1193.003174, -3.815334, -210.675293),
+    (2142, -1192.406982, -3.815334, -208.976807),
+    (2378, -1191.810791, -3.815334, -207.278320),
+    (2617, -1191.214600, -3.815333, -205.579834),
+    (2856, -1190.618408, -3.815332, -203.881180),
+    (3095, -1190.022827, -3.815332, -202.182510),
+    (3352, -1189.427368, -3.815332, -200.483841),
+    (3571, -1189.052124, -3.815332, -198.793808),
+    (3811, -1189.777954, -3.815332, -197.146957),
+    (4049, -1190.503784, -3.815332, -195.500107),
+    (4287, -1191.229614, -3.815331, -193.853256),
+    (4526, -1191.955444, -3.815331, -192.206406),
+    (4764, -1192.682007, -3.815331, -190.559738),
+    (5004, -1193.408813, -3.815331, -188.913071),
+    (5242, -1194.135620, -3.815331, -187.266403),
+    (5481, -1194.862427, -3.707491, -185.619736),
+    (5722, -1195.589233, -3.815332, -183.973068),
+    (5960, -1196.469727, -3.815331, -182.560379),
+    (6197, -1197.937866, -3.815332, -181.311829),
+    (6435, -1198.158203, -3.815332, -181.128021),
+    (6636, -1198.233765, -3.815332, -181.065002),
+    (6675, -1198.233765, -3.815332, -181.065002),
+)
 
 
 class OwnerProjection(WorldCase):
@@ -33,6 +94,141 @@ class Navigation(Loopback):
     async def stop_move(self, pos, change=True):
         await self.keyword_call(self.peer, 'stop_local_move', pos=list(pos), b=change)
         await self.barrier()
+
+    def gameplay_clock(self):
+        self.elapsed = 0.
+        base = time.monotonic() + 1.
+        clock = SimpleNamespace(monotonic=lambda: base + self.elapsed, time=time.time)
+        for module in (player_avatar, qinggong, runtime, story_navigation, xianyu_roof):
+            self.enterContext(patch.object(module, 'time', clock))
+
+    async def pose(self, point):
+        await self.peer.raw.send(self.peer.raw.movement(*point, yaw=2.6331317, speed=0))
+        await self.barrier()
+
+    async def takeoff(self):
+        self.peer, role = await self.new_peer(0, school=4)
+        origin = (-1140.3843994140625, -1.5867595672607422, -196.8513641357422)
+        await self.arrive(self.peer, role, 7, origin)
+        await self.stop_loop()
+        self.gameplay_clock()
+        await self.pose(origin)
+        self.assertTrue(role.air.on_land)
+        point = self.tw.get('spaces.s7.navipoint', 630)
+        end = point['qinggong_coordinate']
+        self.elapsed = .001577
+        await self.start_move()
+        await self.barrier()
+        self.assertFalse(role.air.scripted.armed)
+        self.elapsed = .002509
+        data = dict(graph=self.tw.get('model', 1003)['navigation_fly_graph'], anim_name='qfly',
+                    flag=point['qinggong_choice'], dest=list(end))
+        await self.keyword_call(self.peer, 'call_other_clients', rpc_name='client_sync',
+                                args=[], kwargs=dict(event=20, data=[data]))
+        await self.barrier()
+        self.assertTrue(role.air.scripted.announced)
+        self.assertTrue(role.air.on_land)
+        return role, origin, end
+
+    async def test_jl_recorded_qfly_and_late_terrain_frame_only_commit_one_roof(self):
+        role, origin, end = await self.takeoff()
+        transforms = len(self.peer.transforms)
+        saved = role.session.char.position  # Temporary visits keep the original home map.
+        budget = role.travel.updated, role.travel.remaining
+        dx, dz = (b-a for a, b in zip(origin[::2], end[::2]))
+        span = math.hypot(dx, dz)
+        self.assertEqual(len(JL), 17)
+        with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
+            for index, (dt, horizontal, rise) in enumerate(JL):
+                if index == 16:  # P1118 STOP precedes the 17th terrain sample.
+                    self.elapsed = 5.543808
+                    await self.stop_move(end)
+                    self.assertEqual(role.actor.body.position, end)
+                    self.assertIsNone(role.air.scripted)
+                    self.elapsed = 5.583508
+                    await self.peer.call('jump_change_land_state', 1)
+                    await self.barrier()
+                self.elapsed = dt
+                await self.pose((origin[0]+dx*horizontal/span, origin[1]+rise,
+                                 origin[2]+dz*horizontal/span))
+                if index < 16:
+                    self.assertFalse(role.air.on_land)
+                    self.assertEqual(role.actor.body.position, origin)
+                    self.assertEqual(role.session.char.position, saved)
+                    self.assertEqual((role.travel.updated, role.travel.remaining), budget)
+                    self.assertEqual(len(self.peer.transforms), transforms)
+        for self.elapsed, pos in ((5.662653, end), (24.222, end), (33.243078, origin)):
+            await self.stop_move(pos)
+            self.assertEqual(role.actor.body.position, end)
+            self.assertEqual(len(self.peer.transforms), transforms+1)
+        self.assertTrue(role.air.on_land)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
+        self.assertNotIn('observer_sync_rejected', (self.root/'logs/protocol.jsonl').read_text())
+
+    async def test_invalid_qfly_pose_logs_all_coordinates_and_selected_route(self):
+        role, origin, end = await self.takeoff()
+        self.elapsed = JL[0][0]
+        await self.pose(end)
+        self.assertIsNone(role.air.scripted)
+        self.assertEqual(role.actor.body.position, origin)
+        rows = [json.loads(r) for r in (self.root/'logs/protocol.jsonl').read_text().splitlines()]
+        error, = (r for r in rows if r['event'] == 'rejected_move')
+        self.assertLess(math.dist(error['position'], end), .001)
+        self.assertTrue(error['on_land'])
+        self.assertIn(630, error['candidates'])
+        self.assertEqual((error['stage'], error['jump_state'], error['nav'], error['choice']),
+                         ('curve', 0, 630, 3))
+
+    async def test_disconnect_revokes_private_motion_and_relogin_has_no_stop_authority(self):
+        role, origin, end = await self.takeoff()
+        flight = role.air.scripted
+        dt, xyz = flight.motion.keys[6]
+        self.elapsed += dt
+        await self.pose(xyz)
+        self.assertIs(flight, role.air.scripted)
+        self.assertEqual(role.actor.body.position, origin)
+        await self.restart()
+        self.assertFalse(flight.valid(role, flight.started + dt))
+        self.peer, current = await self.resume(0)
+        home = current.actor.body.position
+        self.assertIsNone(current.air.scripted)
+        await self.stop_move(end)
+        self.assertEqual(current.actor.body.position, home)
+        self.assertNotEqual(home, end)
+        self.assertFalse(self.peer.transforms)
+
+    async def test_jl_ground_adjustment_then_jl2_coach_and_ordinary_run(self):
+        self.peer, role = await self.new_peer(0, school=4)
+        # P947–948 request payload omitted. Use P953 as the 0.30 m correction.
+        await self.arrive(self.peer, role, 7, (-980.7642822, -3.7262223, 311.2268372))
+        await self.stop_loop()
+        self.gameplay_clock()
+        origin = role.actor.body.position
+        correction = (-981.0483398, -3.7262225, 311.1304321)
+        await self.start_move()
+        await self.barrier()
+        self.elapsed = .000409
+        await self.stop_move(correction)
+        self.assertEqual(role.actor.body.position, origin)
+        self.assertIsNone(role.air.scripted)
+        self.assertFalse(self.peer.transforms)
+        self.elapsed = .091635
+        await self.pose(correction)
+        self.assertLess(math.dist(role.actor.body.position, correction), .001)
+        self.elapsed = 1.
+        await self.move_to(role, (-970.3110962, -3.6836224, 271.422699))
+        await self.start_move()
+        await self.barrier()
+        self.elapsed += .00114
+        await self.stop_move(JL2[0][1:])
+        self.assertLess(math.dist(role.actor.body.position, JL2[0][1:]), .001)
+        for ms, *point in JL2:
+            self.elapsed = 1.00114 + ms / 1000
+            await self.pose(point)
+            self.assertLess(math.dist(role.actor.body.position, point), .001)
+        self.assertEqual(self.server.counters['rejected_moves'], 0)
+        self.assertEqual(self.server.counters['position_corrections'], 0)
 
     async def test_jinling_and_jiangnan_local_pose_visibility_and_continued_walk(self):
         self.peer, role = await self.new_peer(0)

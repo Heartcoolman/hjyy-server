@@ -1,4 +1,5 @@
 """TW qfly edge coverage, paid landing and R5 regression with missing frames rebuilt."""
+from bisect import bisect_right
 import math
 import struct
 from types import SimpleNamespace
@@ -6,7 +7,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from hjyy.protocol.entity_id import IdCodec, new_id
-from hjyy.services import actions, mounts, qinggong, world_traps, xianyu_roof
+from hjyy.services import actions, mounts, navigation_data, qinggong, world_traps, xianyu_roof
 from hjyy.services.airborne import Airborne
 from hjyy.services.catalog_world import catalog_world
 from hjyy.services.movement import Limits, MoveError, Travel
@@ -193,7 +194,7 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(jump.arrived(self.p, [list(b), 1], jump.start + elapsed))
         self.assertEqual(directions, 36)
 
-    def test_every_exported_flight_has_the_exact_endpoints_or_is_a_stationary_marker(self):
+    def test_every_exported_marker_requires_a_directed_graph_witness(self):
         graph = self.tw.get('model', 1003)['navigation_fly_graph'].encode()
         # Some open-world endpoints are outside the small unit arena. Use
         # the catalog transport limits, including its actual maximum speed.
@@ -202,12 +203,11 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
         self.p.travel = Travel.start(limits, 0.)
         self.world.dungeons = None
         self.p.air.on_land = False
-        speed = self.tw.get('move_speed', 1)['riding_run']
 
         def pose(xyz):
             return struct.unpack('3f', struct.pack('3f', *xyz))
 
-        scenes = moving = stationary = 0
+        scenes = moving = stationary = authorized = 0
         for name in self.tw.rows:
             if not name.startswith('spaces.s') or not name.endswith('.navipoint'):
                 continue
@@ -219,6 +219,14 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
             scene = int(name.split('.')[1][1:])
             self.home.spaceno = scene
             edges = xianyu_roof.edges(self.tw, scene)
+            # No=2 alone is insufficient. Preserve both graph node IDs:
+            # coincident nodes can have different outgoing directions.
+            raw = navigation_data.load()['edges'].get(str(scene), ())
+            arcs = {(r['nodes'], r['choice']) for r in raw}
+            forbidden = {(pose(r['dest']), pose(r['start']), r['choice']) for r in raw
+                         if (r['nodes'][::-1], r['choice']) not in arcs}
+            verified = {(serial, pose(r['start']), pose(r['dest']), r['choice'])
+                        for r in raw for serial in r['nav']}
             expected = set()
             for i, row in placements.items():
                 a, b = row['position'], row['qinggong_coordinate']
@@ -231,7 +239,12 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                 for start, end in ((a, b), (b, a)):
                     choice = row.get('qinggong_choice')
                     edge = xianyu_roof.Edge(i, start, end, choice)
+                    wire = pose(start), pose(end), choice or 0
+                    if (i, *wire) not in verified or wire in forbidden:
+                        self.assertNotIn(edge, edges)
+                        continue
                     expected.add(edge)
+                    authorized += 1
                     self.home.position = pose(start)
                     paths = xianyu_roof.routes(self.p, scripted=True)
                     data = dict(graph=graph, anim_name=b'qfly', dest=list(pose(end)), flag=choice or 0)
@@ -239,14 +252,27 @@ class XianyuRoof(unittest.IsolatedAsyncioTestCase):
                     payload = flight.arm(self.p, data)
                     self.assertIsNotNone(payload, (scene, i, start))
                     self.assertEqual(payload['dest'], list(end))
-                    mid = pose(tuple((a + b) / 2 for a, b in zip(start, end)))
-                    duration = math.dist(start, end) / speed
-                    self.assertTrue(flight.sample(self.p, mid, 0., 0., flight.start + duration / 2))
-                    landed = flight.start + duration
-                    self.assertTrue(flight.sample(self.p, pose(end), 0., 0., landed))
-                    self.assertTrue(flight.arrived(self.p, [list(pose(end)), True], landed), (scene, i))
+                    self.assertEqual(flight.motion.keys[0][1], pose(start))
+                    self.assertLess(math.dist(flight.motion.keys[-1][1], end), .001)
+                    self.assertFalse(flight.arrived(self.p, [list(pose(end)), True],
+                                                    flight.start + flight.motion.end))
+                    # Exercise every remaining direction through STOP. Sample
+                    # the graph in server time instead of riding-speed chords.
+                    motion = flight.motion
+                    steps = max(3, math.ceil(motion.reach / .55))
+                    for step in range(1, steps+1):
+                        dt = motion.reach * step / steps
+                        j = bisect_right(motion.keys, (dt, (math.inf,)))
+                        t, x = motion.keys[j-1]
+                        u, y = motion.keys[j]
+                        xyz = pose(tuple(a + (b-a)*(dt-t)/(u-t) for a, b in zip(x, y)))
+                        self.assertTrue(flight.sample(self.p, xyz, 0., 0., flight.start + dt))
+                    landed = flight.start + motion.end + .01
+                    self.assertTrue(flight.arrived(self.p, [list(pose(end)), True], landed),
+                                    (scene, i, start))
             self.assertSetEqual(set(edges), expected, name)
         self.assertEqual((scenes, moving, stationary), (357, 4310, 16))
+        self.assertEqual(authorized, 7979)
 
     def test_world_without_quest_and_without_choice_resolves_missing_flag(self):
         # s101.nav_data maps the missing choice of point 1280 to 0 in both directions.

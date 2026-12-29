@@ -267,11 +267,17 @@ async def _publish(session, event, payload):
         if event == sync_event('ChangePos'):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         if event == sync_event('JumpDes'):
+            from hjyy.services.tables import position
             jump = player.air.scripted or player.roof
+            dest, flag = payload.get('dest'), payload.get('flag')
             payload = jump.arm(player, payload) if jump else None
             if payload is None:
                 session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
-                            sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None)
+                            sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None,
+                            stage='jump_des', choice=flag if type(flag) is int else None,
+                            candidates=[r.edge.nav for r in jump.candidates] if jump else [],
+                            position=dest if type(dest) is list and position(tuple(dest)) else None,
+                            on_land=player.air.on_land, jump_state=player.air.jump_state)
                 return
         actor.sync(event, payload, owner=False)
 
