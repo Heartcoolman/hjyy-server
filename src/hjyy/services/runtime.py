@@ -782,10 +782,12 @@ class World:
                   if self.app.config.catalog_items else None)
         props = creation_props(state, delivery, position=actor.transform(),
                                appearance=char.appearance, social=social)
+        # WorldManager.get_nearest_transport:2517–2520 discards even active
+        # rows without space_data. SpaceData:449 defaults activate_sres to an
+        # empty map. Initialize on the owner at creation, before scene listeners.
         if self.app.config.catalog_items:
-            # Session projections start on the owner only. Replacing space_data
-            # later would call the two-argument scene listener with just old.
-            props.props.extend(assignments({'reverse_aggro_table': {}, 'space_data': {}}))
+            props.props.extend(assignments({'reverse_aggro_table': {}}))
+        props.props.extend(assignments({'space_data': {}}))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
         # Match the instance sent by PlayerAvatar.enter, including when a visitor returns home.
         player = Player(session, view, travel, combat=combat, space_id=self.app.space.id)

@@ -13,6 +13,7 @@ Client evidence:
 """
 from hjyy.services import coach, p8_renwuzhi, p11_treasure_guild_war as wars, visits
 from hjyy.services.dungeon import ERR_ENTER_SPACE_OF_INVALID_SPACENO
+from hjyy.services.tables import positive
 
 from .registry import Method
 
@@ -20,6 +21,13 @@ from .registry import Method
 def _manager(session):
     world = getattr(session.app, 'world', None)
     return getattr(world, 'dungeons', None) if world is not None else None
+
+
+# space_common.create_space_ctrl:1860–1901 and main_player.py:923–927,979–983.
+# Keep line/follow preferences inert. No server instance, team or override data.
+_FLAGS = frozenset(('call_from_client', 'not_has_map_change', 'from_follow',
+                    'allow_follow_enter', 'follow_leader_change_space',
+                    'random_enter_sepline', 'force_enter_sepline'))
 
 
 def normalize_control(control, *, coach_trip=False):
@@ -32,10 +40,21 @@ def normalize_control(control, *, coach_trip=False):
         return None
     route = {}
     for key, value in control.items():
-        if key in ('call_from_client', 'not_has_map_change'):
+        if key in _FLAGS:
             if type(value) not in (bool, int) or value not in (0, 1):
                 return None
+        elif key == 'require_max_sepline_no':
+            if not positive(value):
+                return None
+        elif key == 'direction':
+            # xiangshan_fishing_service:285 supplies yaw. navigate_manager:292
+            # may pass the player's direction vector instead. Never use either.
+            if not (type(value) in (float, int) and -3.4e38 <= value <= 3.4e38
+                    or coach.valid_position(value)):
+                return None
         elif coach_trip and key == 'position':
+            if value is not None and not coach.valid_position(value):
+                return None
             route[key] = value
         else:
             return None

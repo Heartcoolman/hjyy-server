@@ -31,7 +31,7 @@ class Catalog(unittest.TestCase):
                 expected = edge if x == stand[0] else stand
                 self.assertEqual(coach.landing(self.tw, 5, edge)[0], expected)
                 self.assertEqual(coach.same_map_landing(self.tw, 5, origin, edge)[0], expected)
-                self.assertEqual(coach.landing(self.tw, 5, bad), (origin, info['orientation']))
+                self.assertEqual(coach.landing(self.tw, 5, bad), coach.coach_stand_point(row))
                 self.assertIsNone(coach.same_map_landing(self.tw, 5, origin, bad))
 
     def test_gm_preserves_all_nullable_orientations_and_coordinates(self):
