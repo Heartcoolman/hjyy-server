@@ -75,7 +75,7 @@ def _check_equipment(item):
         raise _Refused(105082, number, 'equipment_refund_unverified')
 
 
-def _source(tw, state, raw_id, count, idx):
+def _source(tw, state, raw_id, count, idx=None):
     key = instance_key(raw_id)
     if key is None:
         raise _Refused(BAD_ID)
