@@ -111,7 +111,7 @@ class ArchiveSafety(unittest.TestCase):
                               [(269, 'LOAD_CONST', 2), (269, 'CALL_FUNCTION', 2)]])
 
     def test_all_ride_resources_match_server_policy(self):
-        backup = Path.home() / 'Projects/hjyy-server/runtime/backups/com.hjyy.clx-20261221-2345'
+        backup = Path(__file__).resolve().parents[2] / 'runtime' / 'backups/com.hjyy.clx-20261221-2345'
         if not (backup / 'resources.tar').is_file():
             self.skipTest('read-only TW backup unavailable')
         tw = TwData.load()

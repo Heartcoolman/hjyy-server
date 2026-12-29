@@ -235,6 +235,10 @@ async def local_move(session, name, args):
         body = player.actor.body
         if player.air.mode(player, now) in (Motion.CUTSCENE, Motion.FREE_JUMP):
             return
+        # StateSkill.leave and navigation share SyncMainPlayer's transition.
+        # Record evidence only. The existing route/coach handler owns any warp.
+        if player.travel:
+            player.travel.local_move(player, name == START, args, now)
         if name == START:
             if player.air.scripted:
                 player.air.scripted.cancel(player)

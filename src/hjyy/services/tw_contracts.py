@@ -6,7 +6,7 @@ import json
 from hjyy.config import ROOT
 from .tables import BUILD, TableError, _freeze, unique
 
-EXPORT = ROOT.parent / 'hjyy-server-research' / 'exported_tw_data'
+EXPORT = ROOT / 'data/tw'
 M2DE = EXPORT / 'm2de_supplement'
 
 

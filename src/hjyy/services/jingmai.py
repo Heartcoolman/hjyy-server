@@ -35,7 +35,7 @@ ERR_JM_POINT_UPGRADE_PARENT_LIMIT = 118479
 ERR_JM_LINE_EXP_ALREADY_MAX = 118483
 ERR_JM_BAD_CONDITION = 260378
 
-# The exact 20 AP_* leaves in runtime/HJYY-Dev/tw-formulas.json.
+# The exact 20 AP_* leaves in data/tw/tw-formulas.json.
 AP_ATTRS = frozenset((
     'CON', 'CRI', 'CRI_RE', 'END', 'GUA', 'HIT', 'HIT_RE',
     'HP_MAX', 'MP_MAX', 'M_ATK_MAX', 'M_ATK_MIN', 'M_DEF',

@@ -15,8 +15,8 @@
 
 另用内存副本核对 10462 的数量为负数、零或空值时均不生成子法阵，并确认会话已关闭时成员筛选会排除该玩家。
 
-[单元测试](../runtime/HJYY-Dev/checks/wave-p3-review/unit.log) 运行 `PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -p 'test_*.py'`，718 项通过。
+单元测试 运行 `PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -p 'test_*.py'`，718 项通过。
 
-[完整套件](../runtime/HJYY-Dev/checks/wave-p3-review/all.log) 运行 `PYTHONPATH=src python3 -B scripts/run_e2e.py --all`，1028 项全部通过，含单元 718、集成 90、端到端及模拟客户端自检 220。看板导入副本仅移除穿插在测试输出中的 11 条 `buff row unavailable` 告警，保留原始日志。
+完整套件 运行 `PYTHONPATH=src python3 -B scripts/run_e2e.py --all`，1028 项全部通过，含单元 718、集成 90、端到端及模拟客户端自检 220。看板导入副本仅移除穿插在测试输出中的 11 条 `buff row unavailable` 告警，保留原始日志。
 
 两项验证通过后已删除四个 P3 工作区及对应本地分支。本轮仅在本机使用 Python 验证，尚未用离线台服客户端实测。

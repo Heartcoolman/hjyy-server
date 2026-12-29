@@ -10,8 +10,8 @@
 * `common/property_define/avatar/stuffs.py` 第 180 行的 `NormalStuff` 继承 `StuffBase`，`avatar/stuff_base.py` 第 14 行让它继承 `Item`。`stuffs.py` 第 409 行的 `TaskStuff` 直接继承 `Item`。`common/container/item.py` 第 60 至 63 行给 `wrap_count` 定义了只读访问器，取映射键 **`wc`**，缺省值为 1。第 31、40、45、50 行分别读 `No`、`ID`，给出每叠占 1 格，从模板的 `wraplimit` 读取上限。`last_wrap_count` 是另一个访问器。
 * `client/gui/controller/bag_new/bag_main.py` 的 `_get_data_and_rule` 第 1434 至 1442 行按当前类型找包名，通过属性服务取包。`common/consts/stuff_consts.py` 第 636、638 行分别指向 `normal_stuffs_data` 和 `task_stuffs_data`。`_fetch_data` 第 1446 至 1454 行将 **`data.count` 与 `data.capacity`** 写进背包底栏，之后才按分类或普通模式取格子。
 * `common/container/bag.py` 的 `Bag` 第 23、24 行声明 `capacity` 和 `count`，均为本人可见、持久化。`count` 默认 0。第 211 行剩余格数为容量减已用格数。`add` 第 316、340 行在新增实例时增加占用，`rm_item_by_No` 第 382、411 行和 `rm_item_by_ID` 第 456 行在整叠移除时减一。`get_item_count_by_No` 第 142 至 148 行另按模板合计件数。合叠后格数不随件数增加。
-* `common/property_define/avatar/__init__.py` 第 397 至 398、468、477 行把上述两种包声明为仅本人可见、持久化。`stuffs.py` 第 490 至 492、684 至 689、835 至 839 行给出包继承关系和动态值类型。任务包的 `total_count` 是单独的映射，不是底栏读取的字段。`stuff_config` 第 2、3 行初始容量为 40 和 25。`NormalStuffs.get_sys_d_initial_cap` 第 713 行明确取第 2 行。任务包容量另有 [安卓截图](../runtime/HJYY-Dev/checks/tw-live/shots/76-task-capacity.png)。
-* `bag_main.py` 第 1461 至 1497 行取实例、按 `index` 排序，从 0 开始补空格，跳过 −1，卡片用 `ID` 和 `No`。已实测[普通包第一格](../runtime/HJYY-Dev/checks/tw-live/shots/93-slot0.png)和[任务包第一格](../runtime/HJYY-Dev/checks/tw-live/shots/97-task-slot0.png)。
+* `common/property_define/avatar/__init__.py` 第 397 至 398、468、477 行把上述两种包声明为仅本人可见、持久化。`stuffs.py` 第 490 至 492、684 至 689、835 至 839 行给出包继承关系和动态值类型。任务包的 `total_count` 是单独的映射，不是底栏读取的字段。`stuff_config` 第 2、3 行初始容量为 40 和 25。`NormalStuffs.get_sys_d_initial_cap` 第 713 行明确取第 2 行。任务包容量另有 安卓截图。
+* `bag_main.py` 第 1461 至 1497 行取实例、按 `index` 排序，从 0 开始补空格，跳过 −1，卡片用 `ID` 和 `No`。已实测普通包第一格和任务包第一格。
 
 ## 对本机服务端的约束
 

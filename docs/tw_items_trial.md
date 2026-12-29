@@ -2,26 +2,26 @@
 
 **台服 63.1.1.79，2026 年 12 月 22 日，server-only draft。** 离线安卓模拟器里，两名角色都打开过衣服和头饰预览。五个指定操作时段内各有一条使用请求的采样记录，均匹配当前角色已有的物品。重启前后保存的背包摘要一致。没有证据表明实际使用成功、解锁外观或完成穿戴。数量显示也仍有差异。
 
-[复验脚本](../scripts/verify_tw_items_trial.py)默认只向终端输出一行脱敏 JSON。[本轮结果](../runtime/HJYY-Dev/checks/tw-live/item-trial.json)中的 `verified` 只表示现有资料相互吻合。脚本不接触设备、存档或网络，不输出会话号、角色标识、物品实例键、坐标、原始请求和账号资料。
+[复验脚本](../scripts/verify_tw_items_trial.py)默认只向终端输出一行脱敏 JSON。本轮结果中的 `verified` 只表示现有资料相互吻合。脚本不接触设备、存档或网络，不输出会话号、角色标识、物品实例键、坐标、原始请求和账号资料。
 
 在服务端根目录执行以下命令即可复验。需要另存时，第二条命令要求目标文件尚不存在。
 
 ```sh
 python3 -B scripts/verify_tw_items_trial.py
-python3 -B scripts/verify_tw_items_trial.py --out runtime/HJYY-Dev/checks/tw-live/item-trial-rerun.json
+python3 -B scripts/verify_tw_items_trial.py --out item-trial-rerun.json
 ```
 
 ## 五个操作时段
 
-脚本读取 `runtime/HJYY-Dev/checks/tw-live` 下同名的 `.start` 和 `.stop`，在 `catalog-server/logs/unknown_rpc.jsonl` 中同时按时间、会话和方法查找。每条样本均来自游戏内的 PlayerAvatar，使用 `rpc_use_stuff`，带一个字节串位置参数，没有关键字参数。方法编号、方向和一参调用来自明文 `rpc_catalog_full.json`。日志行号从 1 开始。
+脚本读取 `checks/tw-live` 下同名的 `.start` 和 `.stop`，在 `catalog-server/logs/unknown_rpc.jsonl` 中同时按时间、会话和方法查找。每条样本均来自游戏内的 PlayerAvatar，使用 `rpc_use_stuff`，带一个字节串位置参数，没有关键字参数。方法编号、方向和一参调用来自明文 `rpc_catalog_full.json`。日志行号从 1 开始。
 
 | 操作截图 | 角色组 | 日志行 | 会话内第几次 | 匹配模板 | 候选外观 |
 | --- | --- | --- | --- | --- | --- |
-| [94](../runtime/HJYY-Dev/checks/tw-live/shots/94-use-202043.png) | 甲 | 580 | 1 | 202043 | 176 |
-| [96](../runtime/HJYY-Dev/checks/tw-live/shots/96-use-201043.png) | 甲 | 582 | 2 | 201043 | 175 |
-| [98](../runtime/HJYY-Dev/checks/tw-live/shots/98-use-task.png) | 甲 | 585 | 4 | 700203 | 任务物品，无外观 |
-| [111](../runtime/HJYY-Dev/checks/tw-live/shots/111-use-202045.png) | 乙 | 666 | 1 | 202045 | 182 |
-| [113](../runtime/HJYY-Dev/checks/tw-live/shots/113-use-201045.png) | 乙 | 668 | 2 | 201045 | 181 |
+| 94 | 甲 | 580 | 1 | 202043 | 176 |
+| 96 | 甲 | 582 | 2 | 201043 | 175 |
+| 98 | 甲 | 585 | 4 | 700203 | 任务物品，无外观 |
+| 111 | 乙 | 666 | 1 | 202045 | 182 |
+| 113 | 乙 | 668 | 2 | 201045 | 181 |
 
 [服务端采样逻辑](../src/hjyy/gateway/session.py)只为同一方法的第 1、2、4、8 等次调用记录详情。甲组第 3 次没有独立样本，不能推断它的参数。五个时段各有一条记录，不能据此断言总共只点了五次。81、82、85 的时间窗内没有匹配的使用样本，不能据此排除其他上行。其余没有独立起止文件的截图只参与图像核对。
 
@@ -45,6 +45,6 @@ python3 -B scripts/verify_tw_items_trial.py --out runtime/HJYY-Dev/checks/tw-liv
 
 本轮人工查看了 13 张截图的物品和人物区域。脚本仅比对已审阅原图的 SHA-256 摘要，不能自动识别服饰、图标和数量。更换图片后需要重新审阅，不能直接把新摘要当作通过依据。
 
-- [81 衣服详情](../runtime/HJYY-Dev/checks/tw-live/shots/81-clothing.png)能看到使用入口和预览入口。[82 衣服预览](../runtime/HJYY-Dev/checks/tw-live/shots/82-outfit-preview.png)显示青白长衫，[85 头饰预览](../runtime/HJYY-Dev/checks/tw-live/shots/85-hair-preview.png)显示头饰和不同发型。
-- [93 普通包](../runtime/HJYY-Dev/checks/tw-live/shots/93-slot0.png)的六个图标从首格开始，前四格角标均显示 1。94 和 96 仍能看到这些图标。[97 任务包](../runtime/HJYY-Dev/checks/tw-live/shots/97-task-slot0.png)与 98 都能看到两个任务物品图标和 0/25。不能由图标推断真实总件数。
-- [109 乙组普通包](../runtime/HJYY-Dev/checks/tw-live/shots/109-female-bag.png)能看到两件物品。[110 衣服预览](../runtime/HJYY-Dev/checks/tw-live/shots/110-female-clothing.png)和[112 头饰预览](../runtime/HJYY-Dev/checks/tw-live/shots/112-female-hair.png)分别显示衣服、发型和头饰变化。111、113 回到物品界面后仍显示两件物品。预览画面不能证明其他玩家看到变化。
+- 81 衣服详情能看到使用入口和预览入口。82 衣服预览显示青白长衫，85 头饰预览显示头饰和不同发型。
+- 93 普通包的六个图标从首格开始，前四格角标均显示 1。94 和 96 仍能看到这些图标。97 任务包与 98 都能看到两个任务物品图标和 0/25。不能由图标推断真实总件数。
+- 109 乙组普通包能看到两件物品。110 衣服预览和112 头饰预览分别显示衣服、发型和头饰变化。111、113 回到物品界面后仍显示两件物品。预览画面不能证明其他玩家看到变化。

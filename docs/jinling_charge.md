@@ -7,7 +7,7 @@
 
 ## 离线安卓独立副本 verified
 
-元宝直购和重登已实测。证据均在 [本地复测目录](../runtime/HJYY-Dev/checks/phone-play/repair/)。本轮没有在实体手机下单。
+元宝直购和重登已实测。证据均在 本地复测目录。本轮没有在实体手机下单。
 - charge-before.png 余额为 0。charge-60.png、charge-300.png、charge-900.png、charge-1780.png、charge-2980.png、charge-5980.png 分别对应六档点击。shop-tested/protocol.jsonl 的六次 trial_yuanbao 为 64、326、980、1948、3268、6568。
 - charge-paid.png 显示「儲值成功」和余额 13,154。重登副本后 relogged-shop.png 同为 13,154。pay-before.log、pay-after.log 核对入账、重复请求、重登、非试玩入口和错误商品。
 - 仅计元宝，页面另列的活动红包、累计返利和首充礼包不在本地直购内。账号余额不从模拟器副本复制回手机。

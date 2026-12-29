@@ -46,7 +46,7 @@ class LabDatabase(unittest.TestCase):
         self.assertFalse((self.root/'new.sqlite3').exists())
 
     def lab(self):
-        lab = self.root.resolve() / 'runtime/HJYY-Dev'
+        lab = self.root.resolve() / 'runtime' / 'HJYY-Dev'
         keys = lab / 'server/keys'
         keys.mkdir(parents=True)
         for file in ('private.pem', 'public.pem'):

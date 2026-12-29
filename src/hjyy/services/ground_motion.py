@@ -355,6 +355,70 @@ def trace(faces, p, q, step, delta):
     return Support('supported', y, tuple(path))
 
 
+def _riser(faces, upper, top, lower_y, delta):
+    """The crossed edge must join a face reaching the current floor."""
+    vertices = set(upper.triangle)
+    for face in faces:
+        if (face is upper or face.body != upper.body
+                or min(v[1] for v in face.triangle) > lower_y + delta):
+            continue
+        edge = vertices.intersection(face.triangle)
+        if len(edge) == 2:
+            a, b = edge
+            if math.dist(a, top) + math.dist(top, b) <= math.dist(a, b) + EPS:
+                return True
+    return False
+
+
+def _step_across(faces, p, q, step, delta):
+    """A low curb may overlap a lower sheet that continues under it.
+
+    Trace from the old floor up to an exposed leading edge, then forward
+    on that edge. Never select the highest surface at the requested XZ.
+    """
+    edges = []
+    for face in faces:
+        a, b, c = face.triangle
+        ny = (b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2])
+        # A curb's vertical riser can intersect the chord just below its
+        # support (float32 rounding). A wall extends above both foot poses.
+        if face.body.layer == WALL or (abs(ny) <= EPS and
+                max(a[1], b[1], c[1]) > max(p[1], q[1]) + delta):
+            chord = Span(0., 1., p[1], q[1]-p[1], face)
+            if _blocked(face, p, q, ((0., 1., chord),)):
+                return Support('blocked')
+            continue
+        if ny <= EPS or q[1] <= p[1]:
+            continue
+        span = _clip(face, p, q)
+        if span and EPS < span.start < 1-EPS:
+            edges.append(span)
+    # Bound work in dense stacked scenery. Only cross a single step.
+    for span in sorted(edges, key=lambda s: s.start)[:TILE]:
+        t = span.start
+        x, z = (a + (b-a)*t for a, b in zip(p[::2], q[::2]))
+        top = (x, span.height(t), z)
+        before = trace(faces, p, top, step, step)
+        if not before.path or not delta < top[1]-before.height <= step:
+            continue
+        # The wider tolerance applies only to the vertical step itself.
+        if (abs(before.path[0][2].height(0)-p[1]) > delta
+                or not _riser(faces, span.face, top, before.height, delta)):
+            continue
+        after = trace(faces, top, q, step, delta)
+        if not after.path:
+            continue
+        path = []
+        for part, base, scale in ((before, 0., t), (after, t, 1-t)):
+            for lo, hi, seg in part.path:
+                start, end = base+scale*lo, base+scale*hi
+                full = Span(start, end, seg.y-base*seg.dy/scale, seg.dy/scale, seg.face)
+                path.append((start, end, full))
+        if not any(_blocked(f, p, q, path) for f in faces if f.body.layer == WALL):
+            return Support('supported', after.height, tuple(path))
+    return UNSUPPORTED
+
+
 def _checked(path, digest):
     if path.resolve() != path:
         raise ValueError('redirected motion index')
@@ -527,7 +591,7 @@ class GroundMotion:
             with self._lock:
                 self._pending.discard(request)
 
-    def query(self, scene, p, q):
+    def query(self, scene, p, q, *, steps=False):
         try:
             if _disabled() or not (tiles := _tiles(p, q)):
                 return UNAVAILABLE
@@ -552,6 +616,13 @@ class GroundMotion:
                     for z in _cells(*sorted((p[2], q[2]))):
                         for face in grid.get((x, z), ()):
                             faces[id(face)] = face
-            return trace(faces.values(), p, q, step, delta)
+            result = trace(faces.values(), p, q, step, delta)
+            if steps and faces and not result.path:
+                # A vertical wall can be the only loaded geometry on this
+                # line. Keep the original miss status if no wall or step fits.
+                crossing = _step_across(faces.values(), p, q, step, delta)
+                if crossing != UNSUPPORTED:
+                    return crossing
+            return result
         except (ValueError, TypeError, OverflowError, RuntimeError):
             return UNAVAILABLE

@@ -9,7 +9,7 @@ import sys
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / 'runtime/HJYY-Dev'
+LAB = ROOT / 'runtime' / 'HJYY-Dev'
 sys.path[:0] = [str(ROOT), str(ROOT / 'src')]
 from hjyy.services.tables import Tables
 from tests.simulator.client import SimulatedClient

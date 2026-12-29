@@ -156,6 +156,7 @@ from hjyy.protocol.methods import verify_schema
 from hjyy.services import (chapter, chapter_rules as rules, island_story, level_cap as lcap,
                            story_monsters, task_materials)
 from hjyy.services.console import Console
+from hjyy.services.tw_contracts import EXPORT
 from hjyy.services.task_items import BAG, NORMAL_BAG, NormalItems, TaskItems, item_entries
 from hjyy.sync.live import LIVE, CATALOG
 from hjyy.sync.schema import View
@@ -163,7 +164,7 @@ from tests.e2e.world_case import WorldCase
 from tests.simulator.client import CHARACTER
 from tests.simulator.protocol import INDEX, apply_area_updates, read_prop, rpc_frame
 
-RPC_CATALOG_FULL = (ROOT.parent / 'hjyy-server-research/exported_tw_data/rpc_catalog_full.json')
+RPC_CATALOG_FULL = EXPORT / 'rpc_catalog_full.json'
 CLIENT_CONTRACTS = {
     # Verified in TW 63.1.1.79 rpc_catalog_full.json by_name[*].s2c_decls / task_service.py callers.
     'finish_task_debate': (4, (list, list)),

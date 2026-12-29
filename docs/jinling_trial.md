@@ -11,7 +11,7 @@
 
 ## 安卓实测范围
 
-- [本机证据目录](../runtime/HJYY-Dev/checks/phone-play/)内有两份离线安卓空库和独立手机服务记录。手机服只在无连接时切换，原档版本 465 与备份逐条相同，寿宴档停在版本 589。见 world-isolation.log。
+- 本机证据目录内有两份离线安卓空库和独立手机服务记录。手机服只在无连接时切换，原档版本 465 与备份逐条相同，寿宴档停在版本 589。见 world-isolation.log。
 - verified 限离线安卓武当新号。world-v2-first.png 显示 11 级、金陵及「打探消息」。world-map-all.png 展示世界地图，world-v2jiangnan.png 记录金陵到江南，world-v2main.png 为车夫返程读条。
 - 首轮回金陵进入任务范围时交付被拒。见 arrival-before.log 的错误 26。修复版同样先收到两条请求，约 0.21 秒后出现到点更新并交付一次。见 world-task-after.jsonl、world-task-after-gaps.jsonl、world-task-after.png 和 arrival-after.log。
 - 重登保留 11 级和二章「初至南都」，见 world-select.png、world-relogin-ok.png、world-resume.jsonl。换图是临时访问，重登回金陵。新手与门派主线跳过，坐骑、武学等独立功能引导仍可出现。

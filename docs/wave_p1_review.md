@@ -13,7 +13,7 @@
 回归测试新增 10 项，并修正原充能用例的时间与冷却断言；P1 定向测试 60 项通过。
 全量命令：`PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -p 'test_*.py'`。
 完整套件：`PYTHONPATH=src python3 -B scripts/run_e2e.py --all`（包含单元、集成、端到端，单元不重复计数）。
-日志：[单元](../runtime/HJYY-Dev/checks/wave-p1-review/unit.log)、[完整套件](../runtime/HJYY-Dev/checks/wave-p1-review/all.log)。
+日志：单元、完整套件。
 
 全量结果：单元 611 项；完整套件 921 项（单元 611、集成 90、端到端及自检 220），全部通过。未使用 pytest。
 看板导入使用 all-board.log，仅移除穿插于测试结果行的 buff row unavailable 诊断；完整原始输出保留于 all.log。

@@ -110,7 +110,7 @@
 | 未锁表名 | `41292dfc08b8fe485b25d67e8132bfe640698311a3b2f60fc536f8be8e6db1a8` |
 | 未注册请求名 | `b88a79dbfc826fa9b026cd931ab945f9b337e91af4873b61018b14355322ce59` |
 
-集合指纹按原始名称排序，每行一项，保留末尾换行，以 UTF-8 计算。全量扫描证据保存在本机 `runtime/HJYY-Dev/checks/wave-p9-p11/` 下的 `audit-scan.log`、`audit_meta.json`、`audit_refs.json`、`audit_pyc.json`、`audit_patterns.json`、`audit_calls.json`、`audit_literal_servers.json`、`audit_derived_methods.json`、`routes.json`。这批中间数据没有提交或发布。
+集合指纹按原始名称排序，每行一项，保留末尾换行，以 UTF-8 计算。全量扫描证据保存在本机 `checks/wave-p9-p11/` 下的 `audit-scan.log`、`audit_meta.json`、`audit_refs.json`、`audit_pyc.json`、`audit_patterns.json`、`audit_calls.json`、`audit_literal_servers.json`、`audit_derived_methods.json`、`routes.json`。这批中间数据没有提交或发布。
 
 ## 三、未锁表逐表清单
 
@@ -638,7 +638,7 @@
 | B | `tlshop_reward_stage` | `bin_table` | `int` | 5 | 直接 | `hexm/client/service/sale/time_limit_shop_service.pyc:180,188`<br>`hexm/client/gui/controller/shop/time_limit_shop_new/time_limit_shop_rebate.pyc:100,156` |
 | B | `tlshop_settings` | `bin_table` | `int` | 1 | 直接 | `hexm/client/service/sale/time_limit_shop_service.pyc:164`<br>`hexm/client/gui/controller/shop/time_limit_shop_new/time_limit_shop_exchange.pyc:335`<br>`hexm/client/gui/controller/shop/time_limit_shop_new/time_limit_shop_main_page.pyc:222,288,321` |
 | B | `top_limit` | `bin_table` | `int` | 53 | 直接 | `hexm/common/consts/money_consts.pyc:303,322`<br>`hexm/common/property_define/avatar/money_limit.pyc:53`<br>`hexm/client/gui/controller/back_new/activity_list.pyc:508`<br>`hexm/client/gui/controller/back_new/back_new_shop.pyc:754,759`<br>`hexm/client/gui/controller/back_new/back_tasks.pyc:893`<br>`hexm/client/gui/controller/bag/daibi_exchange_float.pyc:534,535,616,617`<br>`hexm/client/gui/controller/identity/identity_property_new.pyc:305,306`<br>`hexm/client/gui/controller/identity_new_life/identity_new_peiyuan.pyc:117,118` |
-| B | `view_exchange_data` | `bin_table` | `int` | 121 | 直接 | `hexm/client/manager/children_entrance_manager.pyc:68`<br>`hexm/client/service/token_progress/token_progress_service.pyc:102,108,114`<br>`hexm/client/gui/controller/token/token_progress_float.pyc:330`<br>`hexm/client/gui/controller/token/token_progress_main.pyc:537` |
+| B | `view_exchange_data` | `bin_table` | `int` | 121 | 直接 | `hexm/client/manager/children_entrance_manager.pyc:68`<br>`hexm.client.service.token_progress.token_progress_service.pyc:102,108,114`<br>`hexm/client/gui/controller/token/token_progress_float.pyc:330`<br>`hexm/client/gui/controller/token/token_progress_main.pyc:537` |
 
 </details>
 

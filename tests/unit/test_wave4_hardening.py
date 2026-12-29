@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from hjyy.app import Server
-from hjyy.config import Config, ROOT
+from hjyy.config import Config
 from hjyy.gm import GmService
 from hjyy.services import tw_contracts, tw_export
 from scripts.serve_lab import lab_config
@@ -32,10 +32,10 @@ class FailingSession:
 class Hardening(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.config = replace(Config.load(ROOT / 'config/local.toml', self.root), port=0)
+        self.config = Config.for_test(self.root)
         self.export = self.root / 'hjyy-server-research/exported_tw_data'
         self.m2 = self.export / 'm2de_supplement'
-        self.lab = self.root / 'runtime/HJYY-Dev'
+        self.lab = self.root / 'runtime' / 'HJYY-Dev'
         self.group = self.lab / tw_export.SUPPLEMENTS[-1].name
         for module in (tw_contracts, tw_export):
             self.enterContext(patch.multiple(module, EXPORT=self.export, M2DE=self.m2))
@@ -55,7 +55,7 @@ class Hardening(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.args[0] for e in server._errors], list(range(44, 300)))
         self.assertEqual(caught.exception.exceptions, tuple(server._errors))
 
-    async def test_local_toml_starts_without_research_or_supplements(self):
+    async def test_minimal_config_starts_without_research_or_supplements(self):
         self.assertFalse(self.config.exported_world)
         async with Server(self.config) as server:
             self.assertTrue(server.listener.is_serving())

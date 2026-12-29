@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT.parent / 'hjyy-server-research'
 INDEX = RESEARCH / 'exported_tw_data/tw_module_index.json'
 STANDARD = RESEARCH / 'decoded/std27_pyc'
-REPORT = ROOT / 'runtime/HJYY-Dev/checks/tw-live/property-inventory.json'
+REPORT = ROOT / 'runtime' / 'HJYY-Dev/checks/tw-live/property-inventory.json'
 PROPERTIES = 'hexm/common/property_define/'
 BUILD = '63.1.1.79'
 

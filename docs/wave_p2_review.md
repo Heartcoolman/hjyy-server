@@ -11,7 +11,7 @@
 5. `buffs` 表 1018、540022 的护盾为气血上限的 20%，7865 的气盾为 100。同编号效果起始时间改变时重建护盾。气盾耗尽删键且本次效果不再补盾，死亡时清除失效护盾。
 
 新增 8 项回归，另更新阵法注册、战复时长和气盾耗尽的断言。首轮混合阵营测试有 3 个子用例失败，改用非致死伤害隔离死亡清除效果的影响，保留增益次数断言。
-[单元测试](../runtime/HJYY-Dev/checks/wave-p2-review/unit.log) 使用 `PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -p 'test_*.py'`，646 项通过。
-[完整套件](../runtime/HJYY-Dev/checks/wave-p2-review/all.log) 使用 `PYTHONPATH=src python3 -B scripts/run_e2e.py --all`，包含单元测试。
+单元测试 使用 `PYTHONPATH=src python3 -B -m unittest discover -s tests/unit -p 'test_*.py'`，646 项通过。
+完整套件 使用 `PYTHONPATH=src python3 -B scripts/run_e2e.py --all`，包含单元测试。
 完整套件 956 项全部通过，含单元 646、集成 90、端到端及模拟客户端自检 220。看板导入副本仅移除穿插在结果行中的 `buff row unavailable` 诊断，原始日志保留。
 两处临时工作区和对应本地分支已在验证通过后删除。

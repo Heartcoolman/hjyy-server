@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-LOGS = Path(__file__).resolve().parents[1] / 'runtime/HJYY-Dev/server/logs'
+LOGS = Path(__file__).resolve().parents[1] / 'runtime' / 'HJYY-Dev/server/logs'
 WORLD_LOGS = LOGS.parents[1] / 'm1-server/logs'
 PAIR_LOGS = LOGS.parents[1] / 'm1c-server/logs'
 TRAVEL_LOGS = LOGS.parents[1] / 'm1d-server/logs'

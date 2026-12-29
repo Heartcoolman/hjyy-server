@@ -1,7 +1,7 @@
 # Wave P6 审阅（2026-12-25）
 
 **server-only draft**。仅用 Python、临时 SQLite 库和本机环回验证。未运行安卓原配置、独立客户端副本或实体手机，未修改原存档。
-依据为[研发规范](../../hjyy-server-research/M3_WAVE_P6_SPEC.md)及台服 `63.1.1.79` 归档。P6 原锁 4 组 83 张，另补福利与弟子 8 张。补充表合计 63 组 560 张。
+依据为研发规范及台服 `63.1.1.79` 归档。P6 原锁 4 组 83 张，另补福利与弟子 8 张。补充表合计 63 组 560 张。
 
 ## 实表、调用点与修复
 
@@ -20,8 +20,8 @@
 
 ## 本机证据
 
-[日志目录](../runtime/HJYY-Dev/checks/wave-p6-review/) 中的 `supplements.log` 记录实表复核。分支日志为 `a-final.log`、`b.log`、`trade.log`、`c-final.log`、`d-recheck.log`，合并后定向验证见 `wiring-final.log`（141 项通过）。
+日志目录 中的 `supplements.log` 记录实表复核。分支日志为 `a-final.log`、`b.log`、`trade.log`、`c-final.log`、`d-recheck.log`，合并后定向验证见 `wiring-final.log`（141 项通过）。
 
 首轮单测 `unit-first.log` 仅经脉测试的模拟数据库缺少摊位查询。`4a38196` 补齐该测试接口后，`jingmai-recheck.log` 单项通过，`unit.log` 全量单测 1053 项通过。
 
-`run_e2e.py --all` 原始日志 `all.log` 共 1398 项通过，含单元 1053、集成 93、端到端及模拟客户端自检 252。看板副本 `all-board.log` 只去掉穿插的 `buff row unavailable` 告警。上一轮商城与福利核对资料保存在[原审计目录](../runtime/HJYY-Dev/checks/wave-p6-audit/)。
+`run_e2e.py --all` 原始日志 `all.log` 共 1398 项通过，含单元 1053、集成 93、端到端及模拟客户端自检 252。看板副本 `all-board.log` 只去掉穿插的 `buff row unavailable` 告警。上一轮商城与福利核对资料保存在原审计目录。

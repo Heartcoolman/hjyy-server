@@ -8,9 +8,9 @@ from scripts.phone_wifi import bridge, endpoints
 
 class PhoneWifi(unittest.IsolatedAsyncioTestCase):
     def test_restrict_to_a_single_private_subnet(self):
-        self.assertEqual(endpoints('192.168.31.2', '192.168.31.3'), ('192.168.31.2', '192.168.31.3'))
+        self.assertEqual(endpoints('10.42.31.2', '10.42.31.3'), ('10.42.31.2', '10.42.31.3'))
         for pair in [('0.0.0.0', '0.0.0.1'), ('127.0.0.1', '127.0.0.2'),
-                     ('192.168.1.1', '192.168.2.2'), ('10.0.0.1', '10.0.0.1'),
+                     ('10.42.1.1', '10.42.2.2'), ('10.0.0.1', '10.0.0.1'),
                      ('10.0.0.1', '10.0.0.255'), ('192.0.2.1', '192.0.2.2')]:
             with self.assertRaises(ValueError):
                 endpoints(*pair)

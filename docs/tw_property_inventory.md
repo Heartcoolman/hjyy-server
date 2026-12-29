@@ -53,6 +53,6 @@ python3 -B scripts/inspect_tw_properties.py --report
 PYTHONPATH=src:. python3 -B -W error::ResourceWarning -m unittest -v tests.unit.test_property_inventory
 ```
 
-结果位于 `runtime/HJYY-Dev/checks/tw-live/property-inventory.json`。`property_modules` 列出 642 个路径的读取状态，`modules` 保留实际匹配文件中的代码对象、调用和引用位置，`consumers` 仅列直接请求属性组的调用点。`topics` 把待查路径、同名声明和同名引用分列。引用中的 `offset` 是所在代码对象的字节偏移。未命中表示在本次输入和识别范围内没有直接证据。
+结果位于 `checks/tw-live/property-inventory.json`。`property_modules` 列出 642 个路径的读取状态，`modules` 保留实际匹配文件中的代码对象、调用和引用位置，`consumers` 仅列直接请求属性组的调用点。`topics` 把待查路径、同名声明和同名引用分列。引用中的 `offset` 是所在代码对象的字节偏移。未命中表示在本次输入和识别范围内没有直接证据。
 
 本轮 32 份完整匹配文件中有 58 个类体、763 个类内方法、155 个其他具名函数、48 个 `<lambda>` 和 15 个表达式代码对象。表达式包含 8 个 `<genexpr>` 和 7 个 `<dictcomp>`。另有 171 处名称匹配，其中 143 处是属性读取，28 处是字符串载入。这些数字没有计入任何游戏业务的完成度。

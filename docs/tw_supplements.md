@@ -1,5 +1,7 @@
 # 台服补充表的来源和复建
 
+> 本页保留各阶段的技术记录和当时的验证范围。当前启动方式见[首页](../README.md)，随仓库发布的表见[数据说明](../data/README.md)。
+
 台服 `63.1.1.79` 的主包有 73 张表，另有 39 组、192 张补充表。合入 [M2 扩展表](tw_m2_contracts.md) 的 23 张表并去除重复的 `move_speed` 后，共 287 张。用 `python3 -B scripts/verify_tw_tables.py --extra --m2` 校验完整目录。复建只核对离线数据，不能证明安卓客户端已经跑通相关玩法。
 
 ## 装备成长、邮件与副本
@@ -30,7 +32,7 @@
 
 ## 明文依据
 
-逐项核对用户提供的 `exported_tw_data/tables_index.json` 中的 `tables[表名]`、各补充目录的 `exported_tables_manifest.json` 和对应 `tables/表名.json`。下表位置都相对 `LocalData/Patch/HD/bin_table/`。序号后的数字是索引内块号。分组对应 `runtime/HJYY-Dev/tw-typed-extra`、`tw-typed-opening` 和 `tw-typed-stuffs`。
+逐项核对用户提供的 `exported_tw_data/tables_index.json` 中的 `tables[表名]`、各补充目录的 `exported_tables_manifest.json` 和对应 `tables/表名.json`。下表位置都相对 `LocalData/Patch/HD/bin_table/`。序号后的数字是索引内块号。分组对应 `data/tw/supplements/tw-typed-extra`、`tw-typed-opening` 和 `tw-typed-stuffs`。
 
 | 分组 | 表名 | 原始位置 | 键类型 | 行数 | 列数 |
 |---|---|---|---|---:|---:|

@@ -22,7 +22,7 @@ class Battles(Loopback):
         # A local export is needed only until the reviewed supplement is merged.
         if 'spaces.s10005.npc' in self.tw.rows and 'spaces.s24001.patrol' in self.tw.rows:
             return
-        root = ROOT / 'runtime/HJYY-Dev/tw-typed-wave3b-battlefields'
+        root = ROOT / 'data/tw/supplements/tw-typed-wave3b-battlefields'
         if not root.is_dir():
             self.skipTest('Requires the TW 10005 and 24001 patrol export')
         extra = TwData.load(root=root)
