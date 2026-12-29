@@ -150,31 +150,47 @@ def _trace(player, number, action, **fields):
 
 
 def deck_catchup(player, xyz, elapsed):
-    """One delayed ground sample, never a flight or a new speed budget.
+    """First post-story pose after an untargeted destination skill.
 
-    TW 63.1.1.79 server-only draft. Pure P6238–6251: the accepted part
-    of 605 stops at z=73.861. P6362: after 50607/15258 the first ground
-    report continues on that heading to z=79.032, still within 605's
-    reach from z=68.256. Rejecting it strands the player before nav 31.
+    Pure P6238–6251, P6362: a story pause can exceed the entire clip.
+    Only the next unsampled segment of its original translation may finish.
     """
+    from .dungeon_cues import timeline
+    from .movement import _model, _translation
+
     world = player.session.app.world
-    epoch, tid, origin, yaw = player.travel.banquet_dash
-    if (player.view.epoch != epoch or player.combat.last_ended != (epoch, 605, 605, tid)
-            or player.roof or not player.air.on_land):
+    epoch, tid, origin, yaw, *issued = player.travel.banquet_dash
+    ended = player.combat.last_ended
+    if (player.view.epoch != epoch or not ended or (ended[0], ended[3]) != (epoch, tid)
+            or player.combat.cast or player.roof or player.air.active or not player.air.on_land):
         return False
+    player.travel.banquet_dash = None
     key = _current(world, player)
     if not key or not any(e.dest[1] > world.tw.get('tasks', key[1])['target_position'][1]
                           for e in task_edges(world.tw, key[1])[0]):
         return False
-    player.travel.banquet_dash = None
-    row = world.tw.get('skill', '605_1')
-    old = player.actor.body.position
+    body = player.actor.body
+    row = world.tw.rows['skill'].get(f'{ended[2]}_1')
+    if not row or row.get('school') != body.school or row.get('attack_move_control') != 1:
+        return False
+    model = _model(world.tw, body)
+    if issued and issued != [model]:
+        return False
+    # Old four-field receipts did not record a model. Use only a distance
+    # common to every school model when that historical body is unavailable.
+    models = (model,) if model else world.tw.get('school_show', body.school)['model_id_2']
+    reach = row.get('attack_distance_horizontal', 0.)
+    for model in models:
+        clip = timeline(row.get('skill_id') or row['id'], model, motion=True)
+        if not clip:
+            return False
+        reach = min(reach, _translation(clip)[2])
+    old = body.position
     dx, dy, dz = (b - a for a, b in zip(origin, xyz))
     sx, sz = math.sin(yaw), math.cos(yaw)
     ox, oz = old[0] - origin[0], old[2] - origin[2]
     prior = ox * sx + oz * sz
-    return (player.actor.body.school == row['school'] and row.get('attack_move_control') == 1
-            and 0 < prior < dx * sx + dz * sz <= row['attack_distance_horizontal']
+    return (0 < prior < dx * sx + dz * sz <= reach
             and abs(ox * sz - oz * sx) <= ARRIVAL_RADIUS
             and math.hypot(dx * sz - dz * sx, dy) <= ARRIVAL_RADIUS
             and abs(old[1] - xyz[1]) <= ARRIVAL_RADIUS
@@ -319,7 +335,14 @@ async def local_move(session, name, args):
             return
         flight = player.roof
         if not flight:
-            return await xianyu_roof.local_locked(world, player, False, args, now)
+            jump = player.air.scripted
+            await xianyu_roof.local_locked(world, player, False, args, now)
+            # A verified stop_local_move already confirms the qfly endpoint.
+            # A subsequent trap warp to a different anchor still needs a pose.
+            if (jump and jump.path and player.travel.relocation
+                    and player.travel.relocation.anchor == jump.path.dest):
+                player.travel.relocation = None
+            return
         pos, change = args
         valid_pos = type(pos) is list and position(tuple(pos))
         if (type(change) not in (int, bool) or change != 1 or not valid_pos
@@ -332,6 +355,7 @@ async def local_move(session, name, args):
             return
         player.roof = None
         await world.transform_locked(player, flight.ground, body.yaw, source='chapter_navigation')
+        player.travel.relocation = None
         player.air.on_land = True
         if flight.ground != flight.air_end:
             player.travel.deck_end = flight, now
