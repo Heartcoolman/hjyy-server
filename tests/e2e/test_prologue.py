@@ -665,6 +665,10 @@ class Prologue(ChapterCase):
             await b.time_sync()
             with self.assertRaisesRegex(MoveError, 'unknown_route'):
                 await self.admin.execute('@map 19286', guid=peer.actor.guid)
+            # Queue the school's residents before transfer, even when the
+            # next visibility tick would otherwise happen after departure.
+            async with player.lock:
+                await self.world.flush_owner(player)
             await self.admin.execute('@map 5', guid=player.actor.guid)
             self.assertEqual(await a.transferred(), 5)
             await self.arrived(a)

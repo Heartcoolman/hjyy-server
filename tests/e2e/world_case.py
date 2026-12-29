@@ -64,14 +64,18 @@ class WorldCase(OfflineTest):
                     self.assertEqual(msg.guid, player.actor.guid)
                     self.assertTrue(msg.init or msg.enter or msg.leave or msg.remove)
                     body = player.actor.body
-                    actors = self.world.entrance_npcs.get(body.spaceno, {})
+                    # An old map's last visibility batch can still be queued
+                    # after the server has switched the avatar to its next map.
+                    scene = client.map_no
+                    position = body.position if body.spaceno == scene else client.xyz
+                    actors = self.world.entrance_npcs.get(scene, {})
                     for field in (msg.init, msg.enter):
                         for guid in list(field):
                             if guid in actors:
                                 actor = actors[guid]
                                 self.assertNotIn(guid, visible | expected.keys())
-                                self.assertLessEqual(distance(body.position, actor.body.position),
-                                                     self.world.visits.scene(body.spaceno)['enter'])
+                                self.assertLessEqual(distance(position, actor.body.position),
+                                                     self.world.visits.scene(scene)['enter'])
                                 expected[guid] = actor
                                 field.remove(guid)
                     for field in (msg.leave, msg.remove):
