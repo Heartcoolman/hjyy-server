@@ -6,7 +6,7 @@ from uuid import uuid4
 from hjyy.sync.live import FieldError
 from hjyy.sync.recovery import COOLDOWNS, DATA, TIMERS
 from hjyy.sync.schema import View
-from . import battle_effects, item_routing, item_settings
+from . import battle_effects, combat, item_routing, item_settings
 from .combat_effect import combat_effect
 from .movement import movement_delivery
 from .stacks import BAD_COUNT, BAD_ID, BAD_ITEM, OK, USE
@@ -196,10 +196,16 @@ async def _settle_timers(world, player):
         advance(state, tw, now)
         return b'recovery'
 
-    receipt = await world.change_locked(player, uuid4().hex, apply)
+    receipt = await _publish_locked(world, player, ('base', 'attr', TIMERS, DATA), apply)
     _effects(player.actor, before)
-    await world.flush_owner(player)
-    await world.app.db.delivered(receipt)
+    await combat.finish(world, player, receipt)
+
+
+async def _publish_locked(world, player, roots, edit):
+    """The dose was debited with the original schedule. Publish only elapsed ticks."""
+    if not combat.live_edit(world, player, roots, edit):
+        with combat.measure_phase('commit_ms'):
+            return await world.change_locked(player, uuid4().hex, edit)
 
 
 def _regen_ms(player):
@@ -218,10 +224,10 @@ def _set_regen_ms(player, now):
 
 async def _regen(world, player):
     now = wall_ms()
-    combat = getattr(player, 'combat', None)
-    if combat is None:
+    state = getattr(player, 'combat', None)
+    if state is None:
         return
-    if getattr(combat, 'dead', False) or getattr(combat, 'in_battle', False):
+    if getattr(state, 'dead', False) or getattr(state, 'in_battle', False):
         _set_regen_ms(player, now)
         return
     node = getattr(getattr(player, 'view', None), 'collection', None)
@@ -258,14 +264,13 @@ async def _regen(world, player):
             target['MP'] = min(mp_max, target['MP'] + mp_gain)
         return b'regen'
 
-    receipt = await world.change_locked(player, uuid4().hex, apply)
+    receipt = await _publish_locked(world, player, ('attr',), apply)
     _set_regen_ms(player, now)
     if hp_gain:
         combat_effect(player.actor, 'hp', hp_gain)
     if mp_gain:
         combat_effect(player.actor, 'mp', mp_gain)
-    await world.flush_owner(player)
-    await world.app.db.delivered(receipt)
+    await combat.finish(world, player, receipt)
 
 
 async def _auto_use_one(world, player, prefix, resource, subtype, in_battle):

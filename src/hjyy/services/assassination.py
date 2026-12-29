@@ -37,7 +37,6 @@ SERVER_DRAFT_POLICY
 import json
 import time
 from dataclasses import dataclass
-from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.schema import View
@@ -725,6 +724,7 @@ async def _resolve_hit(world, player, targets, cast, point, now):
     if not peer or not peer.lock.locked() or not can_damage(world, player, peer):
         return 'invalid_hunt_target'
     state = peer.combat
+    await state.restore_life(world, peer, now)
     effects = hits.buffs.active(state.effects, now, actor.body.spaceno, battle=True)
     if hits._invincible(effects):
         return
@@ -736,6 +736,8 @@ async def _resolve_hit(world, player, targets, cast, point, now):
     damage = min(hit.amount, defender['HP'])
     if damage <= 0:
         return
+    if damage == defender['HP']:
+        damage -= state.protect_lethal(world.tw, effects, now, actor.body.spaceno)
     fatal = damage == defender['HP']
     issuer = order.issuer
     if fatal and issuer.lock.locked():
@@ -744,7 +746,7 @@ async def _resolve_hit(world, player, targets, cast, point, now):
     if fatal:
         await issuer.lock.acquire()
     try:
-        operation = 'bounty:' + order.tid if fatal else uuid4().hex
+        operation = 'bounty:' + order.tid if fatal else None
         base = source.properties.snapshot_root('base', View.OWNER)
         won = order.hunter is player
 
@@ -777,27 +779,15 @@ async def _resolve_hit(world, player, targets, cast, point, now):
 
         if fatal:
             others = jobs.Companions(world, operation, [(player, pay), (issuer, settle)])
-        if fatal:
-            effects = hits.buffs.active(effects, now, actor.body.spaceno, battle=False, death=True)
         suit = hits.hurt_suits(world.tw, peer, effects, defender, defender['HP'] - damage, hit, now)
-        if fatal:
-            from . import combat, qinggong
-            await qinggong.cancel_flight_locked(world, peer)
-            await combat.dismount(world, peer)
         if not order.valid(world, trade.clock()):
             return 'hunt_expired'
-        receipt = await state.commit(world, peer, effects=effects, battle=not fatal, target=b'' if fatal else None,
-                                     manual=False if fatal else None, edit=hurt, operation=operation,
-                                     extra_commit=others.save if fatal else None)
+        receipt = await hits.commit_damage(world, peer, now, effects, hurt, fatal=fatal,
+                                           operation=operation, extra_commit=others.save if fatal else None)
         hits.publish_suits(world, peer, suit, now)
         if fatal:
             others.publish()
             del world.bounties[order.tid]
-            state.dead = True
-            state.fields.clear()
-            state.stop(peer, now)
-            actor.activity.finish(cancelled=True)
-            actor.stop_run(time.monotonic(), landing=True)
     except trade.Refused:
         return 'hunt_settlement_refused'
     finally:

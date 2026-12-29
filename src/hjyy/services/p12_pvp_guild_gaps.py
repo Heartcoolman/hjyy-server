@@ -771,6 +771,7 @@ async def declaration(session, name, args):
                     ally, foe = (guild.parse_id(world, value) for value in args)
                     _check(ally and foe)
                     await db.chat(store.atomic, enter_alliance, tw, pid, ally, foe, now)
+                    await wars.refresh_opponents(world, now)
                     notify.update((ally, foe, gid))
                     info = await guild.viewer_data(world, pid)
                 elif action == 'invite_alliance_to_war':
@@ -788,6 +789,8 @@ async def declaration(session, name, args):
                                             accept=args[1] if len(args) > 1 else None)
 
                         await db.chat(store.atomic, change)
+                        if action in ('reply_alliance_application', 'cancel_alliance'):
+                            await wars.refresh_opponents(world, now)
                         notify.update((target, gid))
                     info = await db.chat(_relation_reply, tw, codec, gid, now)
             except guild.GuildError as exc:

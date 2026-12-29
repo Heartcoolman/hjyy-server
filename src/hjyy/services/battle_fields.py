@@ -11,13 +11,19 @@ from .combat import Cast, _matches_living_target, _visible_target, finish, visib
 from .tables import positive
 
 
-# zongpai_skills_dec[324201,323201,323101].mf_replace. An ordinary cast
-# gets only the placeholder. The client cannot choose a specialization.
-_PLACEHOLDERS = {324001: 324, 323004: 323}
-_REPLACEMENTS = {324002, 323005, 323006}
 _FOLLOW_OWNER = (3, 4)
 _FOLLOW_TARGET = (2, 6, 14, 16)
 _BUFF_TARGETS = (1, 2, 3, 8, 9, 12, 13)
+
+
+@dataclass(slots=True)
+class PendingAlly:
+    ally: object
+    epoch: int
+    pulse: int
+    heal: tuple | None = None
+    buff: object = None
+    index: int = 0
 
 
 @dataclass(slots=True)
@@ -38,6 +44,7 @@ class Field:
     last_targets: frozenset | None = None
     receipts: dict[int, tuple[int, frozenset]] = field(default_factory=dict)
     changed_row: object = None
+    pending: list[PendingAlly] = field(default_factory=list)
 
     def pulse_row(self):
         if self.changed_row and self.timers[self.index] >= self.row['self_change_no'][0]:
@@ -50,7 +57,27 @@ def _number(value):
 
 
 def _positive_number(value):
-    return _number(value) and value > 0
+    return _number(value) and 0 < value < math.inf
+
+
+def _specializations(tw):
+    """common/combat/skill_misc.dm_load_magic_field_sys_d:60 uses (cue, branch).
+
+    An empty base field still belongs to the skill named by its alternatives.
+    Only a reported base cue may resolve to an alternative.
+    """
+    from .tw_data import generation_index
+
+    def build():
+        owners, variants = {}, set()
+        for (number, _), link in tw.rows.get('zongpai_replace_mf', {}).items():
+            replacement = link['replace']
+            variants.add(replacement)
+            alt = tw.rows['magic_fields'].get(f'{replacement}_1', {})
+            owners.setdefault(number, set()).add(alt.get('use_skill_num'))
+        return owners, variants
+
+    return generation_index(tw, 'battle.field_specializations', None, build)
 
 
 def create(world, player, data, now):
@@ -61,11 +88,20 @@ def create(world, player, data, now):
         number = int(number[:-2])
     if not positive(number):
         return 'invalid_magic_number'
-    branch = getattr(getattr(player.combat, 'cast', None), 'zongpai_no', -1)
+    owners, variants = _specializations(world.tw)
+    cast = player.combat.cast
+    if number in variants:
+        return 'unavailable_magic_replacement'
+    if cast and number in owners and cast.row['id'] not in owners[number]:
+        return 'unmatched_magic_field'
+    branch = getattr(cast, 'zongpai_no', -1)
     if branch > 0:
         from .p9_zongpai import effect_row
         row = effect_row(world.tw, 'magic_fields', number, branch)
-        if row:
+        if row and row['no'] != number:
+            link = world.tw.rows['zongpai_replace_mf'].get((number, branch))
+            if not link or link['replace'] != row['no'] or row.get('use_skill_num') != cast.row['id']:
+                return 'unavailable_magic_replacement'
             number = row['no']
     else:
         row = world.tw.rows['magic_fields'].get(f'{number}_1')
@@ -286,8 +322,6 @@ def _register(world, player, row, data, now):
     if ((row.get('fromer_skill_trigger') or row.get('trigger_mf_id'))
             and hasattr(manager, 'register_manual_field')):
         return manager.register_manual_field(player, row, data, now)
-    if number in _REPLACEMENTS:
-        return 'unavailable_magic_replacement'
     if row['id'] in cast.points and not cast.field_cues:
         return 'duplicate_magic_field'
     if data[8] and cast.target and cast.target != data[8]:
@@ -300,13 +334,6 @@ def _register(world, player, row, data, now):
         if not chain or row['magic_type'] != 3:
             return 'missing_magic_parent'
         return registry.launch(player, row, data, now)
-    if number in _PLACEHOLDERS:
-        if (cast.row['id'] != _PLACEHOLDERS[number] or row.get('use_skill_num')
-                or row.get('buffs') or row.get('damage_calc_type')):
-            return 'unmatched_magic_field'
-        # E.g. 324 heals only at hit point 32401. Never schedule a second heal.
-        _consume(cast, row)
-        return
     school = row.get('school')
     professional = type(school) is int and 1 <= school <= 10
     if professional and school != player.actor.body.school:
@@ -393,7 +420,7 @@ def _resolve_cast(tw, player, cast, row, field=None):
     point_buffs = row.get('buffs') or ()
     if positive(usn) and _positive_number(per):
         point = dict(skill_id=usn, field=row, sid=row['id'],
-                     damage_pct=min(1.0, float(per)), buffs=point_buffs)
+                     damage_pct=float(per), buffs=point_buffs)
         if usn == cast.row.get('id') and cast.growth is not None:
             return cast, point
         level = _skill_level(player, usn, cast.main)
@@ -526,26 +553,42 @@ def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=(), *, 
                              duration=duration, battle=battle, innate=innate, source_guid=source_guid)
 
 
-async def _apply_ally_buff(world, player, ally, buff, index, now):
+async def _ally_pulse(world, player, field, task, now):
+    """Like boss_ai.resolve, defer only the busy target, never repeat the area."""
+    from .battle_hits import _heal_many
+    ally = task.ally
+
+    async def apply():
+        actor = ally.actor
+        if (ally.combat.dead or actor.body.spaceno != player.actor.body.spaceno
+                or world.players.get(actor.guid) is not ally or ally.view.epoch != task.epoch
+                or ally.pending or ally.session.state != 'IN_GAME'
+                or ally is not player and visible(world, player, actor.entity.wire_id) is not actor):
+            return False
+        if task.heal:
+            result = await _heal_many(world, player, [ally], *task.heal, now, hate_skill=field.cast.row)
+            return not result
+        effects = ally.combat.effects.copy()
+        _apply_one_buff(world.tw, effects, task.buff, task.index, now,
+                        actor.body.spaceno, ally.combat.in_battle)
+        if effects != ally.combat.effects:
+            receipt = await ally.combat.commit(world, ally, effects=effects, realtime=True, now=now)
+            await finish(world, ally, receipt)
+        return True
+
     if ally is player:
-        effects = ally.combat.effects.copy()
-        _apply_one_buff(world.tw, effects, buff, index, now,
-                        ally.actor.body.spaceno, ally.combat.in_battle)
-        if effects != ally.combat.effects:
-            receipt = await ally.combat.commit(world, ally, effects=effects, realtime=True)
-            await finish(world, ally, receipt)
-        return
+        return await apply()
     if ally.lock.locked():
-        return
+        if field is not None:
+            field.pending.append(task)
+        return False
     async with ally.lock:
-        if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
-            return
-        effects = ally.combat.effects.copy()
-        _apply_one_buff(world.tw, effects, buff, index, now,
-                        ally.actor.body.spaceno, ally.combat.in_battle)
-        if effects != ally.combat.effects:
-            receipt = await ally.combat.commit(world, ally, effects=effects, realtime=True)
-            await finish(world, ally, receipt)
+        return await apply()
+
+
+async def _apply_ally_buff(world, player, ally, buff, index, now, field=None):
+    task = PendingAlly(ally, ally.view.epoch, field.index if field else 0, buff=buff, index=index)
+    return await _ally_pulse(world, player, field, task, now)
 
 
 async def _apply_mob_buff(world, player, field, mob, buff, index, now):
@@ -591,47 +634,18 @@ async def _dispatch_buffs(world, player, field, now, codes=None, *, after_strike
             if kind == 'mob':
                 await _apply_mob_buff(world, player, field, target, buff, index, now)
             else:
-                await _apply_ally_buff(world, player, target, buff, index, now)
+                await _apply_ally_buff(world, player, target, buff, index, now, field)
 
 
 async def _heal_field(world, player, field, sub_cast, point, row, now):
-    from .battle_hits import _heal_many
     party = tuple(row.get('target_party') or ())
-    friends = []
-    if any(code in party for code in (1, 3, 4)) and not player.combat.dead:
-        if _inside(world, field, player.actor):
-            friends.append(player)
-    if 1 in party or 3 in party:
-        players = getattr(world, 'players', {})
-        seen = set()
-        others = []
-        for member in player.view.members.values():
-            actor = getattr(member, 'actor', member)
-            if actor is player.actor or actor.entity.kind != 'Avatar':
-                continue
-            if visible(world, player, actor.entity.wire_id) is not actor:
-                continue
-            if not _inside(world, field, actor):
-                continue
-            ally = players.get(actor.guid) if hasattr(players, 'get') else None
-            if ally is None or ally is player or actor.guid in seen:
-                continue
-            seen.add(actor.guid)
-            others.append(ally)
-        others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
-        friends.extend(others)
+    friends = _friendly_targets(world, player, field,
+                                include_self=any(code in party for code in (1, 3, 4)),
+                                include_others=1 in party or 3 in party)
     healed = set()
     for ally in friends:
-        if ally is player:
-            await _heal_many(world, player, [player], sub_cast, point, now, hate_skill=field.cast.row)
-            healed.add(player.actor.entity.wire_id)
-            continue
-        if ally.lock.locked():
-            continue
-        async with ally.lock:
-            if ally.combat.dead or ally.actor.body.spaceno != player.actor.body.spaceno:
-                continue
-            await _heal_many(world, player, [ally], sub_cast, point, now, hate_skill=field.cast.row)
+        task = PendingAlly(ally, ally.view.epoch, field.index, heal=(sub_cast, point))
+        if await _ally_pulse(world, player, field, task, now):
             healed.add(ally.actor.entity.wire_id)
     field.last_targets = frozenset(healed)
 
@@ -714,7 +728,7 @@ async def fire_due(world, player, field, now):
     field.last_targets = pulse.last_targets
     if field.last_targets is not None:
         field.receipts[field.index] = row['no'], field.last_targets
-    if field.index == len(field.timers):
+    if field.index == len(field.timers) and not field.pending:
         player.combat.fields.remove(field)
 
 
@@ -724,11 +738,28 @@ async def tick(world, player, now):
         row, cast = field.row, field.cast
         elapsed = now - field.start
         lifetime = float(row.get('lifetime') or 0)
-        if (combat.dead or cast.epoch != player.view.epoch or elapsed >= lifetime
-                or field.index >= len(field.timers)):
+        if combat.dead or cast.epoch != player.view.epoch or elapsed >= lifetime:
+            field.pending.clear()
             combat.fields.remove(field)
             continue
         _update_movement(world, player, field)
+        if field.pending:
+            pending, field.pending = field.pending, []
+            for task in pending:
+                if not _inside(world, field, task.ally.actor):
+                    continue
+                if not await _ally_pulse(world, player, field, task, now) or not task.heal:
+                    continue
+                if task.pulse in field.receipts:
+                    number, targets = field.receipts[task.pulse]
+                    targets = targets | {task.ally.actor.entity.wire_id}
+                    field.receipts[task.pulse] = number, targets
+                    if task.pulse == field.index:
+                        field.last_targets = targets
+        if field.index >= len(field.timers):
+            if not field.pending:
+                combat.fields.remove(field)
+            continue
         timers = field.timers
         while (field.index < len(timers)
                and elapsed + 1e-9 >= timers[field.index]):
