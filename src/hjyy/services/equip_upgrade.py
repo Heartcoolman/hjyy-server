@@ -2,10 +2,11 @@
 from bisect import bisect_right
 from itertools import accumulate
 
-from hjyy.sync.equipment import BAG, WORN
+from hjyy.sync.equipment import BAG
 from hjyy.sync.live import FieldError
+from . import economy_core as economy
 from .tables import positive
-from .task_items import NORMAL_BAG, item_entries
+from .task_items import NORMAL_BAG
 
 # hexm/common/consts/equip_attr_consts.py:50–75 and common/errcode.py.
 SUCCEED, FAILED = 112026, 112027
@@ -18,8 +19,7 @@ def find_item(state, raw_id):
     # Chapter rule validation also imports the equipment schema at startup.
     from .chapter import instance_key
 
-    key = instance_key(raw_id)
-    return state[WORN].get(key) or state[BAG].get(key)
+    return economy.equipment_item(state, instance_key(raw_id))
 
 
 def unlocked(state, tw, rule_id):
@@ -28,26 +28,17 @@ def unlocked(state, tw, rule_id):
             and not rule.get('hide') and 'need_task' not in rule)
 
 
-def pay(state, cost, materials):
-    """Plan every debit before touching a stack. Bound aliases are distinct templates."""
-    if state['base'].get('gold', 0) < cost:
+def pay(state, cost, materials, *, tw=None, inherit=None):
+    """Preserve the TW gold-first error order and bind only after payment."""
+    gold = economy.Debit(state['base'], 'gold', cost)
+    if gold.available() < cost:
         return LACK_GOLD
-    bag = state[NORMAL_BAG]
-    remaining, spends = materials.copy(), {}
-    for key, stack in sorted(item_entries(bag), key=lambda entry: entry[1]['index']):
-        no = stack['No']
-        if remaining.get(no):
-            taken = min(remaining[no], stack['wrap_count'])
-            remaining[no] -= taken
-            spends[key] = taken
-    if any(remaining.values()):
+    bag = state.get(NORMAL_BAG, {})
+    plan = economy.materials(bag, materials, tw=tw)
+    if plan is None or not plan.consume(bag, gold):
         return NO_MATERIAL
-    for key, taken in spends.items():
-        bag[key]['wrap_count'] -= taken
-        if not bag[key]['wrap_count']:
-            del bag[key]
-    if cost:
-        state['base']['gold'] -= cost
+    if inherit is not None and plan.bound:
+        inherit['bind'] = 1
     return OK
 
 

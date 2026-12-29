@@ -5,11 +5,10 @@ currency_type and limit_max. npcshop_consts.level_limit_headers names
 school_limit, level_limit and mentorship_level_limit. money_consts and
 the earning services keep counters on the respective player roots.
 """
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime
 
 from hjyy.sync.live import FieldError
-from . import day_play, level_cap, mall
+from . import day_play, economy_core as economy, level_cap, mall
 from .chapter import DOING, instance_key
 from .tables import positive, TableError
 from .task_items import NORMAL_BAG
@@ -24,26 +23,33 @@ SCHOOL, MENTOR_LEVEL = 112187, 120001  # errcode.ERR_NPCSHOP_{SCHOOL,MENTOR_LEVE
 COLUMNS = frozenset(('goods_no', 'prop_equip_no', 'price', 'currency_type', 'npcshop_np',
                      'limit_time', 'limit_max', 'sort_id', 'skip', 'level_limit'))
 SHOP = 'npcshop_data'
-TW = ZoneInfo('Asia/Taipei')
+TW = economy.TZ
+_day = economy.game_day  # Shared by equip_refine and b1_equip_combat.
+# NpcshopItem.get_refresh_type:49–72. 3 defaults to daily, 9999 never.
+_LIMIT_TIMES = {1: economy.DAY, 3: economy.DAY, 7: economy.WEEK, 30: economy.MONTH}
 # common/errcode.py; common/consts/stuff_consts.py for the sell operation.
 OK, INVALID, FORBIDDEN, FULL = 0, 3, 6, 30
 LIMIT, LEVEL, LACK, CLOSED = 112055, 112188, 112056, 104252
 BAD_COUNT, BAD_ID, CANNOT_SELL = 105077, 105096, 105107
 
 
-def _day(tw, now):
-    # datetime_manager.is_h42_today:515 uses refresh_config[1] before comparing dates.
-    h, m, s = tw.get('refresh_config', 1)['default_refresh_time']
-    return (datetime.fromtimestamp(now, TW) - timedelta(hours=h, minutes=m, seconds=s)).date()
-
-
 def _expired(tw, period, stamp, now):
-    # NpcshopItem.get_refresh_type:49–72: 7 is weekly, 9999 never.
-    # 3 is neither monthly pass (100) nor AFK (1001), so defaults to day.
-    if period not in (1, 3, 7):
-        return False
-    old, today = _day(tw, stamp), _day(tw, now)
-    return old < today and (period != 7 or old.isocalendar()[:2] != today.isocalendar()[:2])
+    unit = _LIMIT_TIMES.get(period, economy.PERMANENT)
+    return economy.expired(tw, stamp, now, unit)
+
+
+def _purchased(state, tw, row, now):
+    entry = state.get(SHOP, {}).get(row['goods_no'])
+    if not entry or _expired(tw, row.get('limit_time'), entry['ts_refresh'], now):
+        return 0
+    return entry['count']
+
+
+def record_purchase(state, no, total, now):
+    """A purchase during a rollback must not shorten the original window."""
+    entries = state.setdefault(SHOP, {})
+    stamp = max(int(now), entries.get(no, {}).get('ts_refresh', 0))
+    entries[no] = dict(ID=no, count=total, ts_refresh=stamp)
 
 
 def refresh_shop(state, tw, now):
@@ -53,9 +59,9 @@ def refresh_shop(state, tw, now):
         row = tw.get('npcshop_items', no)
         if (entry.get('ID') != no or not positive(entry.get('count'))
                 or entry['count'] > row.get('limit_max', 0)
-                or type(entry.get('ts_refresh')) is not int or not 0 < entry['ts_refresh'] <= now):
+                or type(entry.get('ts_refresh')) is not int or entry['ts_refresh'] <= 0):
             raise FieldError((SHOP,), 'invalid_count')
-        if _expired(tw, row['limit_time'], entry['ts_refresh'], now):
+        if _expired(tw, row.get('limit_time'), entry['ts_refresh'], now):
             del entries[no]
 
 
@@ -129,7 +135,7 @@ def _buy_guide_face(state, bag, row, count, body, now):
                 return FULL
             raise
         state[NORMAL_BAG] = draft[NORMAL_BAG]
-        state.setdefault(SHOP, {})[no] = dict(ID=no, count=count, ts_refresh=now)
+        record_purchase(state, no, count, now)
         return OK
     return FORBIDDEN
 
@@ -172,10 +178,7 @@ def _buy_token(state, bag, row, count, now, body):
         return LEVEL
     if state.get('mentor', {}).get('mentor_level', 0) < row.get('mentorship_level_limit', 0):
         return MENTOR_LEVEL
-    previous = state.get(SHOP, {}).get(no)
-    bought = 0
-    if previous and not _expired(tw, row['limit_time'], previous['ts_refresh'], now):
-        bought = previous['count']
+    bought = _purchased(state, tw, row, now)
     if bought + count > row['limit_max']:
         return LIMIT
     template = row['prop_equip_no']
@@ -206,7 +209,7 @@ def _buy_token(state, bag, row, count, now, body):
     except TableError:
         return FORBIDDEN
     wallet[field] -= cost
-    state.setdefault(SHOP, {})[no] = dict(ID=no, count=bought + count, ts_refresh=now)
+    record_purchase(state, no, bought + count, now)
     return OK
 
 
@@ -247,10 +250,7 @@ def buy(state, bag, no, count, now, *, body=None):
     base = state['base']
     if base['level'] < row.get('level_limit', 0):
         return LEVEL
-    prev = state.get(SHOP, {}).get(no)
-    bought = 0
-    if prev and (row['limit_time'] == 9999 or _day(tw, prev['ts_refresh']) >= _day(tw, now)):
-        bought = prev['count']
+    bought = _purchased(state, tw, row, now)
     if bought + count > row['limit_max']:
         return LIMIT
     if not task_good:
@@ -269,7 +269,7 @@ def buy(state, bag, no, count, now, *, body=None):
             return FULL
         raise
     base[currency] -= cost
-    state.setdefault(SHOP, {})[no] = dict(ID=no, count=bought + count, ts_refresh=now)
+    record_purchase(state, no, bought + count, now)
     return OK
 
 

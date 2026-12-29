@@ -189,11 +189,11 @@ class Safety(unittest.TestCase):
         entry = dict(No=315000, buy_count_day=1)
         for skew in (120, 121, 86400):
             state = {chamber.BOOK: {'ts_refresh': NOW + skew, '315000': entry.copy()}}
-            self.assertIs(chamber.refresh_chamber(state, self.tw, NOW), skew > 120)
-            self.assertEqual(state[chamber.BOOK]['ts_refresh'], NOW if skew > 120 else NOW + skew)
-            self.assertEqual(state[chamber.BOOK]['315000'], entry)
-            self.assertFalse(chamber.refresh_chamber(state, self.tw, NOW))
-            self.assertTrue(chamber.refresh_chamber(state, self.tw, NOW + 86400))
+            for stamp in (NOW, NOW + skew):
+                self.assertFalse(chamber.refresh_chamber(state, self.tw, stamp))
+                self.assertEqual(state[chamber.BOOK]['ts_refresh'], NOW + skew)
+                self.assertEqual(state[chamber.BOOK]['315000'], entry)
+            self.assertTrue(chamber.refresh_chamber(state, self.tw, NOW + skew + 86400))
             self.assertEqual(state[chamber.BOOK]['315000']['buy_count_day'], 0)
         with self.assertRaises(FieldError):
             chamber.refresh_chamber({chamber.BOOK: {'ts_refresh': NOW + 121, '315000': {}}}, self.tw, NOW)

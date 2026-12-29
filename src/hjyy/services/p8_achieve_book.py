@@ -42,21 +42,30 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
   count). new_yayun_shop_service:321,392 reads class_id, price and currency.
   avatar/yayun_shop:22–53 reads limit, count and limit_period. Shop 100
   shares class 1. Both paths consume exactly the quoted currency and share
-  counters. Reback rewards are a separate four-row archival extract.
+  counters. YayunService.yayun_reback_theme_lock:487 checks
+  earlier themes in sorted order. yayun_reback_theme_get:506 counts each
+  complete stuff_ids group once. ShopCommonHandler.check_is_own_equipview:82
+  checks EquipService.equip_to_view:1060 against permanent has_views (-1).
+  yayun_reback_tab._onclick_get:279 and text_msg[122957..122962] distinguish
+  prior locks, incomplete current collections and missing configuration.
 """
 from bisect import bisect_right
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
+from hashlib import sha256
+import json
 import random
 import time
 
+from hjyy.config import ROOT
 from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync import mall as mall_sync, p8_social
 from hjyy.sync.p8_achieve_book import CUSTOM_KEYS, ensure_yayun
-from . import day_play, level_cap
-from .tables import TableError
+from . import day_play, economy_core as economy, level_cap
+from .tables import BUILD, TableError, _freeze, unique
 from .tw_data import generation_index
 
 RANDOM = random.SystemRandom()
@@ -598,19 +607,8 @@ def refresh_yayun_shop(state, tw, now):
     bag = state.get(SHOP)
     if not bag:
         return
-    rows = tw.rows['yayun_shop_item']
-    for period in (1, 2):
-        stamp = mall_sync.BIND_STAMPS[period]
-        if bag.get(stamp, 0) > now:
-            continue
-        limited = [key for key in bag if type(key) is int
-                   and rows.get(key, {}).get('limit_period') == period]
-        if not limited and stamp not in bag:
-            continue
-        if bag.get(stamp):
-            for key in limited:
-                del bag[key]
-        bag[stamp] = mall_sync._boundaries(tw, now)[mall_sync.STAMPS[period]]
+    keys = {period: mall_sync.BIND_STAMPS[period] for period in (economy.WEEK, economy.MONTH)}
+    economy.refresh_limits(tw, now, bag, keys, [(bag, tw.rows['yayun_shop_item'])], sparse=True)
 
 
 def _shop_row(tw, number):
@@ -650,7 +648,8 @@ def _record_sale(state, tw, row, count, now):
     entry['count'] += count
     period = row.get('limit_period')
     if period in (1, 2):
-        bag[mall_sync.BIND_STAMPS[period]] = mall_sync._boundaries(tw, now)[mall_sync.STAMPS[period]]
+        key = mall_sync.BIND_STAMPS[period]
+        bag[key] = max(bag.get(key, 0), economy.next_reset(tw, now, period))
 
 
 def buy_yayun(state, tw, item_id, count, now, *, bound):
@@ -904,13 +903,48 @@ REBACK_TABLE_ERR = 122961
 REBACK_UNLOCK_ERR = 122957
 REBACK_REWARD_ERR = 122958
 REBACK_REWARDED_ERR = 122962
-# client/data/yayun_reback_theme_collect.py reward_stuff, theme_id -> items.
-REBACK_REWARDS = {
-    1: ((13105246, 1),),
-    2: ((10205900, 1),),
-    3: ((10366003, 20),),
-    4: ((508264, 1), (3391229, 1)),
-}
+REBACK_PATH = ROOT / 'data/tw_yayun_reback.json'
+REBACK_SHA256 = '6826fb440b3f9259972788d7aa3f73af5aa60252521448e3625721ca5c988af2'
+
+
+@cache
+def _reback_tables():
+    """Pinned full extract from scripts/prepare_tw_yayun_reback.py."""
+    if REBACK_PATH.resolve() != REBACK_PATH:
+        raise TableError('yayun_reback', reason='redirected_file')
+    raw = REBACK_PATH.read_bytes()
+    if sha256(raw).hexdigest() != REBACK_SHA256:
+        raise TableError('yayun_reback', reason='file_checksum')
+    doc = json.loads(raw, object_pairs_hook=unique)
+    if doc['build'] != BUILD:
+        raise TableError('yayun_reback', reason='build')
+    tables = doc['tables']
+    themes = tables['yayun_reback_theme_collect']['rows']
+    groups = tables['yayun_reback_view_collect']['rows']
+    return _freeze({r['theme_id']: r for r in themes}), _freeze({r['view_id']: r for r in groups})
+
+
+def _collected(state, tw, groups, row):
+    from .outfits import item_view
+
+    base = state['base']
+    owned = state.get('equip_views', {}).get('has_views', {})
+    count = 0
+    for group_id in set(row['view']):
+        group = groups[group_id]
+        if not group['stuff_ids']:
+            raise TableError('yayun_reback_view_collect', group_id, reason='empty_group')
+        complete = True
+        for number in group['stuff_ids']:
+            item = tw.get('stuff_items', number)
+            view = item_view(item, base.get('school'), base.get('body_type'))
+            if not view or view not in tw.rows['equip_views']:
+                raise TableError('yayun_reback_view_collect', group_id, reason='missing_view')
+            if owned.get(view) != -1:
+                complete = False
+        if complete:
+            count += 1
+    return count
 
 
 @dataclass(frozen=True)
@@ -971,18 +1005,29 @@ def plan_reback(state, tw, payload, now):
         if theme in claimed:
             return Reback(REBACK_REWARDED_ERR, theme, data_index,
                           gaps=('reback_already_claimed',))
-    items = REBACK_REWARDS.get(theme)
-    if not items:
-        return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_reward_missing',))
-    # Theme requirements and view-to-item groups are not in the runtime
-    # catalog. A charm level cannot stand in for that separate entitlement.
-    return Reback(REBACK_ERR_OK, theme, data_index, tuple(items),
-                  ('yayun_reback_unlock_unverified',))
+    try:
+        themes, groups = _reback_tables()
+        for current in sorted(theme_list):
+            row = themes[current]
+            if row['data_index'] != data_index:
+                return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_data_index_mismatch',))
+            if not row['reward_stuff'] or not 0 < row['collect_num'] <= len(set(row['view'])):
+                return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_table_missing',))
+            if _collected(state, tw, groups, row) < row['collect_num']:
+                if current != theme:
+                    return Reback(REBACK_UNLOCK_ERR, theme, data_index, gaps=('reback_previous_locked',))
+                return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_incomplete',))
+            if current == theme:
+                return Reback(REBACK_ERR_OK, theme, data_index, row['reward_stuff'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_table_missing',))
+    return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_unknown_theme',))
 
 
 def apply_reback(state, tw, plan, *, bound):
-    if plan.items:
-        day_play.grant(state, tw, dict(plan.items), bound=bound)
+    if plan.code != REBACK_ERR_OK or not plan.items:
+        raise day_play.Unsupported('reback_not_eligible')
+    day_play.grant(state, tw, dict(plan.items), bound=bound)
     activity = state.setdefault('activity_info', {})
     info = activity.get('yayun_reback_info')
     if not isinstance(info, dict):

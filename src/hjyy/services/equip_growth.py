@@ -118,25 +118,11 @@ def _row(tw, item):
 
 
 def _uses_bound_material(state, tw, goods):
-    """Preview the exact stacks ``pay`` consumes. Preview-only stacks with
-    ``bind == 1`` or TW ``bind_on_gift == 1`` templates propagate binding."""
-    remaining = dict(goods)
-    bag = state.get(NORMAL_BAG, {})
-    if type(bag) is not dict:
-        return False
-    bound = False
-    for _key, stack in sorted(item_entries(bag), key=lambda entry: entry[1].get('index', 0)):
-        if type(stack) is not dict:
-            continue
-        no = stack.get('No')
-        need = remaining.get(no, 0)
-        have = stack.get('wrap_count', 0)
-        if need and type(have) is int and have > 0:
-            template = tw.rows.get('stuff_items', {}).get(no) or {}
-            if stack.get('bind') == 1 or template.get('bind_on_gift') == 1:
-                bound = True
-            remaining[no] -= min(need, have)
-    return bound
+    """Preview the same eligible stacks and order as equip_upgrade.pay."""
+    from .economy_core import materials
+
+    plan = materials(state.get(NORMAL_BAG, {}), goods, tw=tw)
+    return plan is not None and plan.bound
 
 
 def _pair_goods(pairs):

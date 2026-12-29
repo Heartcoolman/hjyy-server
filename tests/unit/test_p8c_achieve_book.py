@@ -572,15 +572,39 @@ class Yayun(Harness):
         self.assertEqual(len(world.receipts), 1)
 
     async def test_reback_window_rewards_duplicate_and_mirror(self):
-        state = self.make_state(50)
-        world, player, props, session = self.make_player(state)
+        from hjyy.services.outfits import item_view
+
+        def qualified(theme):
+            data = self.make_state(50)
+            base = data['base']
+            base['body_type'] = self.tw.get('school_show', base['school'])['bodytype'][0]
+            views = data.setdefault('equip_views', {}).setdefault('has_views', {})
+            themes, groups = rules._reback_tables()
+            for no, row in themes.items():
+                if no <= theme:
+                    for key in row['view'][:row['collect_num']]:
+                        for number in groups[key]['stuff_ids']:
+                            item = self.tw.get('stuff_items', number)
+                            views[item_view(item, base['school'], base['body_type'])] = -1
+            rules.recalculate_yayun(data, self.tw)
+            return data
+
         payload = {'event': '_yayun_reback_get_reward', 'theme_id': 1}
+        world, player, props, session = self.make_player(self.make_state(50))
+        await self.call('rpc_yayun_reback_event', session, payload, now=REBACK_NOW)
+        self.assertEqual(self.replies(session), [
+            ('rpc_yayun_reback_event', 122958, dict(payload, err=122958))])
+        self.assertEqual(world.gaps.records, [
+            ('p8c', 'rpc_yayun_reback_event', 'reback_incomplete')])
+        self.assertEqual(self.count(props, 3105246), 0)
+        self.assertFalse(world.receipts)
+
+        world, player, props, session = self.make_player(qualified(1))
         await self.call('rpc_yayun_reback_event', session, payload, now=REBACK_NOW)
         self.assertEqual(self.replies(session), [
             ('rpc_yayun_reback_event', 0,
              {'err': 0, 'event': '_yayun_reback_get_reward', 'theme_id': 1})])
-        self.assertEqual(world.gaps.records, [
-            ('p8c', 'rpc_yayun_reback_event', 'yayun_reback_unlock_unverified')])
+        self.assertEqual(world.gaps.records, [])
         saved = props.snapshot(View.STORE)
         self.assertEqual(saved['activity_info']['yayun_reback_info'],
                          {'data_index': 1, 'reward_theme': [1]})
@@ -614,8 +638,7 @@ class Yayun(Harness):
         self.assertEqual(session.reply.await_args_list[-1].args[1], 122961)
         self.assertEqual(len(world.receipts), 1)
 
-        state = self.make_state(50)
-        world, player, props, session = self.make_player(state)
+        world, player, props, session = self.make_player(qualified(4))
         await self.call('rpc_yayun_reback_event', session,
                         {'event': '_yayun_reback_get_reward', 'theme_id': 4},
                         now=REBACK_NOW)

@@ -44,6 +44,7 @@ from hjyy.sync.schema import View
 from hjyy.sync.trade import SALE_ID
 from . import day_play, mail, money_exchange, silver_bank
 from .chat import TariffRejected
+from .economy_core import Debit, pay
 from .movement import movement_delivery
 from .tables import TableError
 from .task_items import BAG as TASK_BAG
@@ -231,9 +232,13 @@ def credit(state, money_type, amount):
 
 
 def debit(state, money_type, amount, code=None):
-    if money(state, money_type) < amount:
-        raise Refused(code or LACK[money_type])
-    credit(state, money_type, -amount)
+    # Sale and auction quotes have always excluded gifted yuanbao.
+    if money_type == TYPE_BANK_SILVER:
+        cost = Debit(state.get(BANK, {}), 'principal', amount)
+    else:
+        cost = money_exchange.debit(state['base'], money_type, amount, paid_only=True)
+    if not pay(cost):
+        raise Refused(code or LACK.get(money_type, ERR_NO_EARNING))
 
 
 def grant_items(state, tw, items, bound):

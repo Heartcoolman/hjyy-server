@@ -50,7 +50,7 @@ Gaps (recorded, nothing sent)
 from random import SystemRandom
 import time
 
-from hjyy.services import day_play, draft_rewards, kill_rewards
+from hjyy.services import day_play, draft_rewards, economy_core as economy, kill_rewards
 from hjyy.services.new_identity import LEVEL_FIELDS
 from hjyy.sync import equipment
 from hjyy.sync.daily import supports_bound_items
@@ -218,12 +218,7 @@ def pay(data, kind, amount):
     """Take `amount` of a money_consts type. False when there is too little."""
     if not amount:
         return True
-    field = _wallet(data, kind)
-    have = data['base'].get(field, 0)
-    if have < amount:
-        return False
-    data['base'][field] = have - amount
-    return True
+    return economy.pay(economy.Debit(data['base'], _wallet(data, kind), amount))
 
 
 def earn(data, kind, amount):
@@ -238,10 +233,7 @@ def pay_yueli(data, amount):
         return True
     if 'yueli' not in data['base']:
         raise day_play.Unsupported('yueli_wallet_unavailable')
-    if data['base']['yueli'] < amount:
-        return False
-    data['base']['yueli'] -= amount
-    return True
+    return economy.pay(economy.Debit(data['base'], 'yueli', amount))
 
 
 # identity_grow_main:62 and haoxia_main_item:65 use dedicated progress
@@ -346,17 +338,17 @@ def upgrade_level(data, tw):
         raise day_play.Unsupported('identity_level_cost_missing')
     state = data[IDENTITY]
     fee_type = tw.rows['new_identity_select'][identity]['business_fee_type']
-    wallet = state.get('business_fee_value', {})
+    wallet = dict(state.get('business_fee_value', {}))
     cost = row[column]
     progress = _PROGRESS.get(identity)
-    available = wallet.get(fee_type, state.get(progress, 0))
-    if available < cost:
+    wallet.setdefault(fee_type, state.get(progress, 0))
+    if not economy.pay(economy.Debit(wallet, fee_type, cost)):
         return ERR_NOT_ENOUGH_BUNISS_TOKEN, {}
     point = tw.rows['new_identity_attr_point'].get(identity, {}).get('point', 0)
-    state['business_fee_value'] = {**wallet, fee_type: available - cost}
+    state['business_fee_value'] = wallet
     state[LEVEL_FIELDS[identity]] = level + 1
     if progress:
-        state[progress] = available - cost
+        state[progress] = wallet[fee_type]
     state['rest_attr_point'] = state.get('rest_attr_point', 0) + point
     return OK, {'level': level + 1}
 
@@ -384,9 +376,8 @@ def upgrade_skill(data, tw, skill_id):
         if fee_type is None:
             raise day_play.Unsupported('identity_skill_fee_type_missing')
         wallet = state.get('skill_fee_value', {})
-        if wallet.get(fee_type, 0) < cost:
+        if not economy.pay(economy.Debit(wallet, fee_type, cost)):
             return ERR_NOT_ENOUGH_TOKEN, {}
-        state['skill_fee_value'] = {**wallet, fee_type: wallet[fee_type] - cost}
     state['new_skill_cultivate'] = {**state.get('new_skill_cultivate', {}), skill_id: rank + 1}
     return OK, {'skill_id': skill_id, 'skill_rank': rank + 1}
 
@@ -496,12 +487,10 @@ def upgrade_craft_skill(data, tw, skill_no):
     # new_identity_select is not evidence the player owns the old profession.
     if skill_no != 304:  # SKILL_DABAOFU is consumed by xingshang_service.get_bag_info.
         raise day_play.Unsupported('identity_skill_effect_unknown')
-    if data['base'].get('yueli', 0) < row.get('yueli_quest', 0):
-        return OLD_ERR_YUELI_LIMIT, {}
-    if not pay(data, 3, row.get('gold_quest', 0)):
-        return OLD_ERR_GOLD_LIMIT, {}
-    if not pay_yueli(data, row.get('yueli_quest', 0)):
-        return OLD_ERR_YUELI_LIMIT, {}
+    yueli = economy.Debit(data['base'], 'yueli', row.get('yueli_quest', 0))
+    gold = economy.Debit(data['base'], 'gold', row.get('gold_quest', 0))
+    if not economy.pay(yueli, gold):
+        return (OLD_ERR_YUELI_LIMIT if yueli.available() < yueli.amount else OLD_ERR_GOLD_LIMIT), {}
     state['craft_skill_level'] = {**held, skill_no: level + 1}
     return OLD_OK, {'skill_no': skill_no, 'level': level + 1}
 

@@ -5,11 +5,12 @@ types follow consumables, mail and mall. SERVER_DRAFT_POLICY: the GM calendar
 replaces the expired sale dates for active shops only. Exchange grace is
 limited to explicit exchange components, never a second purchase window.
 """
+from collections import Counter
 from dataclasses import dataclass
 from random import Random, SystemRandom
 
 from hjyy.sync.gifts import RED
-from . import chapter, consumables, day_play, mail, mall, stacks
+from . import chapter, consumables, day_play, economy_core as economy, mail, mall, money_exchange, stacks
 from .tables import positive
 from .task_items import NORMAL_BAG, item_entries
 from .tw_data import generation_index
@@ -223,30 +224,26 @@ def resolve(catalog, window, name, args, now):
     return Request(name, args, matches[0], ref or matches[0], key)
 
 
-def _consume(state, number, count, err=LACK_STUFF):
-    """Only unreserved stacks, bound first. Preserve all other instance fields."""
+def _consume(state, goods, err=LACK_STUFF):
+    """Reserve the whole recipe before taking any unreserved, bound-first stacks."""
     bag = state.get(NORMAL_BAG, {})
-    available = sorted(((k, x) for k, x in item_entries(bag)
-                        if x.get('No') == number and not x.get('lock') and not x.get('is_lock')),
-                       key=lambda pair: (-pair[1].get('bind', 0), pair[1]['index']))
-    require(positive(count) and sum(x['wrap_count'] for _, x in available) >= count,
+    plan = economy.materials(bag, goods, bound_first=True)
+    require(plan is not None and all(map(positive, goods.values())) and plan.consume(bag),
             err, 'insufficient_materials')
-    for key, stack in available:
-        use = min(stack['wrap_count'], count)
-        consumables._deduct(state, key, number, use)
-        count -= use
-        if not count:
-            break
+
+
+def _debit(tw, base, currency, amount):
+    # money_consts:38,224 TYPE_TOKEN_HONGFu is a dedicated base field.
+    if currency == 25:
+        return economy.Debit(base, 'token_hongfu', amount)
+    if currency in mall.CURRENCIES:
+        return money_exchange.debit(base, currency, amount)
+    require(currency in tw.rows['wealth_token_definition'], mall.FORBIDDEN, 'unknown_token')
+    return economy.Debit(base.get('festival_coins', {}), currency, amount)
 
 
 def balance(tw, base, currency):
-    # money_consts:38,224 TYPE_TOKEN_HONGFu is a dedicated base field.
-    if currency == 25:
-        return base.get('token_hongfu', 0)
-    if currency in mall.CURRENCIES:
-        return mall._available(base, currency)
-    require(currency in tw.rows['wealth_token_definition'], mall.FORBIDDEN, 'unknown_token')
-    return base.get('festival_coins', {}).get(currency, 0)
+    return _debit(tw, base, currency, 0).available()
 
 
 def _spend(state, tw, currency, price):
@@ -254,17 +251,10 @@ def _spend(state, tw, currency, price):
     require(type(currency) is int and positive(price) and price < 2**63)
     if currency != 25 and currency not in mall.CURRENCIES and currency not in tw.rows['wealth_token_definition']:
         require(currency in tw.rows['stuff_items'], mall.FORBIDDEN, 'unknown_currency')
-        _consume(state, currency, price)
-    else:
-        base = state['base']
-        require(balance(tw, base, currency) >= price, mall.LACK.get(currency, mall.LACK_MONEY),
-                'insufficient_currency')
-        if currency in mall.CURRENCIES:
-            mall._charge(base, currency, price)
-        elif currency == 25:
-            base['token_hongfu'] -= price
-        else:
-            base['festival_coins'][currency] -= price
+        _consume(state, {currency: price})
+        return
+    require(economy.pay(_debit(tw, state['base'], currency, price)),
+            mall.LACK.get(currency, mall.LACK_MONEY), 'insufficient_currency')
 
 
 def _reward(tw, number, level, count=1, *, task_time=None):
@@ -519,8 +509,7 @@ class Transaction:
         cap = row.get('max_num', row.get('limit'))
         require(positive(cap) and self.ledger.get('exchange', self.ref, period) + count <= cap,
                 EXCHANGE_MAX, 'exchange_limit')
-        for number in row['need_item_list']:
-            _consume(self.state, number, count)
+        _consume(self.state, {no: n * count for no, n in Counter(row['need_item_list']).items()})
         self.stuff(row['reward_item_id'], count)
         self.ledger.add('exchange', self.ref, count, period)
         self.ledger.put('exchange_ts', self.ref, self.now)
@@ -542,8 +531,10 @@ class Transaction:
         entry = self.tw.get('festival_commit_mode', recipe)
         require(entry.get('switch') and self.ledger.get('commit', mode, self.today)
                 + count <= entry['limit_num'], COMMIT_LIMIT, 'daily_commit_limit')
+        goods = Counter()
         for number, amount in entry['need_item_list']:
-            _consume(self.state, number, amount * count, COMMIT_MISSING)
+            goods[number] += amount * count
+        _consume(self.state, goods, COMMIT_MISSING)
         self.stuff(*entry['reward_item_id'])
         self.ledger.add('commit', mode, count, self.today)
         self.ledger.put('commit_ts', mode, self.now)
@@ -562,8 +553,7 @@ class Transaction:
         recipe = recipes.get(tuple(sorted(materials.items())))
         require(recipe and recipe['all_stuff_total_min'] == len(materials)
                 and len(recipe['final_suc_stuff']) == 1, mall.FORBIDDEN, 'missing_recipe')
-        for number, amount in materials.items():
-            _consume(self.state, number, amount)
+        _consume(self.state, materials)
         # SERVER_DRAFT_POLICY: a failed craft has no cost and no consolation
         # grant. Raising here rolls back the detached materials and quota.
         require(self.rng.random() < recipe['rate'], mall.FORBIDDEN, 'compose_failed')

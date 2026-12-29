@@ -420,8 +420,10 @@ async def rpc_yayun_reback_event(session, name, args):
         tw = world.tw
         props = player.actor.properties
         state = props.snapshot(View.STORE)
-        await _refresh_yayun(session, player, state)
         now = int(time.time())
+        # School and body are transient and absent from the store projection.
+        base = props.snapshot_root('base', View.OWNER)
+        state['base'].update({k: base[k] for k in ('school', 'body_type') if k in base})
         plan = rules.plan_reback(state, tw, payload, now)
         for reason in plan.gaps:
             _gap(session, name, reason)
@@ -429,6 +431,7 @@ async def rpc_yayun_reback_event(session, name, args):
             await _send(session, 'rpc_yayun_reback_event', plan.code,
                         rules.reback_data(plan.code, plan.theme))
             return
+        await _refresh_yayun(session, player, state)
         bound = _bound(props)
         try:
             rules.apply_reback(state, tw, plan, bound=bound)
