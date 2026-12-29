@@ -31,16 +31,29 @@ def _ints(fields):
     return dict.fromkeys(fields.split(), _INT)
 
 
-# timelimit_shop.ShopItem.get_sid (:27) converts its numeric string ID to int.
+class _LimitedShop(Rule):
+    def _visible(self, value, view):
+        result = super()._visible(value, view)
+        if view is View.OWNER:
+            # container/item:38–40 reads the item's own ID. Without it,
+            # timelimit_shop:27–40 falls back to the absent tlshop_no2items
+            # before time_limit_shop_new:305–307 can fill the card list.
+            for key, offer in result.items():
+                if key not in self.children:
+                    offer['ID'] = key
+        return result
+
+
 _OFFER = Rule(dict, OWN, children=_ints('No currency_type price original_price count count_limit'))
 ROOTS = {
     # avatar/__init__:1039, friend_favor.py:29,74. SQL owns durability.
     FAVOR: Rule(dict, PRIVATE, children={
         'favors': Rule(dict, PRIVATE, keys=(bytes,), item=Rule(int, PRIVATE))}),
-    LIMITED: Rule(dict, OWN, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'), item=_OFFER,
-                  children={**_ints('ts_start ts_end'),
-                            'item_sort_list': Rule(list, OWN, item=Rule(str, OWN)),
-                            'reward_stages': Rule(list, OWN, item=_INT)}),
+    LIMITED: _LimitedShop(dict, OWN, keys=(str,), string_key=re.compile(r'[1-9][0-9]*'),
+                          item=_OFFER, children={
+                              **_ints('ts_start ts_end'),
+                              'item_sort_list': Rule(list, OWN, item=Rule(str, OWN)),
+                              'reward_stages': Rule(list, OWN, item=_INT)}),
     RETURN: Rule(dict, OWN, children={
         **_ints('afk_days points afk_time each_day_time total_days'),
         'is_afk': Rule(bool, OWN), 'rewards': _MAP, 'day_reward': _MAP}),
@@ -90,6 +103,9 @@ class _OwnerCatalog(Rule):
 
 def extend(schema):
     children = {**schema.children, **ROOTS}
+    # avatar/player_base:206,696–702. Missing balances default to zero.
+    base = children['base']
+    children['base'] = replace(base, children={**base.children, 'caipinjifen': _INT})
     if 'pvp_level' in children:
         pvp = children['pvp_level']
         children['pvp_level'] = replace(pvp, children={

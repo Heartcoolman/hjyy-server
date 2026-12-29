@@ -26,6 +26,9 @@ from .tw_data import generation_index
 Refused = trade.Refused
 require = p10_inventory.require
 LOCAL = fields.LOCAL
+# money_consts:73,236 TOKEN_TAG_ATTR_NAME_DICT and avatar/player_base:206.
+# The reward decoder and the owner's delta notification share this binding.
+DISH_SCORE = ('caipinjifen', 65)
 
 
 def _text(raw, *, limit=None):

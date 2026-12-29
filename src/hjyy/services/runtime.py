@@ -74,6 +74,7 @@ BASE_CURRENCY_TOKENS = (
     ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
     ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
     ('token_hongfu', 25),         # money_consts:38/224 TYPE_TOKEN_HONGFu 鸿福点数
+    b1_bag_daily.DISH_SCORE,      # TYPE_TOKEN_CAIPINJIFEN 菜品积分
     ('com_token', 101),           # TYPE_TOKEN_COMMON 赤金
     ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
     ('festival_coins', 2000),     # TYPE_BIND_DIMOND 绑定元宝
