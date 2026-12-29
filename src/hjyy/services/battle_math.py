@@ -126,6 +126,15 @@ def attack_kind(tw, school, old_school=0):
 
 
 def _authored_ratio(tw, point):
+    if 'field' in point:
+        # Only the exact archived row selected by battle_fields._resolve_cast.
+        # Neither the cue ID nor a client-supplied copy authorizes extra power.
+        sid, field = point.get('sid'), point['field']
+        ratio = point.get('damage_pct')
+        return (type(sid) is str and field is not None and field is tw.rows['magic_fields'].get(sid)
+                and field.get('id') == sid and field.get('use_skill_num') == point.get('skill_id')
+                and type(ratio) in (int, float) and ratio == field.get('use_skill_num_per')
+                and 1 < ratio < math.inf)
     # hit_points[606_1_60603] is a double hit. A different cue, a magic field
     # or an amended row must never inherit this exception.
     return (point.get('sid') == '606_1_60603' and point.get('damage_pct') == 2.0

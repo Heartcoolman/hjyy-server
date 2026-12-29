@@ -152,7 +152,7 @@ async def _release_locked(world, inst, mob, state, player, item):
             if _ours(effects, row, mob, start):
                 del effects[row['No']]
     if effects != player.combat.effects:
-        receipt = await player.combat.commit(world, player, effects=effects)
+        receipt = await player.combat.commit(world, player, effects=effects, realtime=True)
         _forget(inst, mob, state, item)
         await finish(world, player, receipt)
     else:
@@ -219,7 +219,9 @@ async def _advance_locked(world, inst, mob, state, player, item, now):
             # ordinary attacks and field damage retain normal death handling.
             attrs['HP'] = max(1, attrs['HP'] - loss)
 
-    receipt = await combat.commit(world, player, effects=effects, battle=True,
+    changed = effects != combat.effects or not combat.in_battle or drain_jp or lost_steps > 0
+    receipt = await combat.commit(world, player, effects=effects, battle=True, realtime=True, now=now,
+                                  roots=('attr', 'jump') if drain_jp else ('attr',),
                                   edit=apply if drain_jp or lost_steps > 0 else None)
     item.marked = True
     item.jp_steps, item.hp_steps = jp, hp
@@ -234,7 +236,7 @@ async def _advance_locked(world, inst, mob, state, player, item, now):
                                    item.pid, center=tuple(player.actor.body.position))
     if freeze:
         _spawn_linked(world, inst, mob, player, item, now)
-    if receipt or drain_jp:
+    if receipt or changed:
         await finish(world, player, receipt)
     if drain_jp:
         # imp_jump.py:17–20 refreshes client stamina from the updated root.

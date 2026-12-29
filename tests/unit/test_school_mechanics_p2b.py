@@ -615,10 +615,11 @@ class ReviveTests(_Base):
                             for event, _ in ally.synced))
         self.assertFalse(any(method == 'revive_error' for method, _ in p.replies))
 
-    async def test_80001_lethal_save_keeps_20_percent_and_invincible(self):
+    async def test_80001_lethal_save_restores_recorded_hp_after_delay(self):
         p = self.world.add(_character(self.tw, school=8, level=40, guid=1))[0]
         fx = {}
         buffs.apply(fx, self.tw, 80001, 100.0, 5, battle=True)
+        recorded = p.state['attr']['HP']
         await p.combat.commit(self.world, p, effects=fx, battle=True)
         hp_max = p.state['attr']['HP_MAX']
         mob = _attack_mob(self.tw, guid=221)
@@ -626,7 +627,7 @@ class ReviveTests(_Base):
                    return_value=Hit(hp_max + 500, False, False, False)):
             await _monster_strike(self.world, p, mob, 100.0)
         self.assertFalse(p.combat.dead)
-        self.assertEqual(p.state['attr']['HP'], max(1, hp_max // 5))
+        self.assertEqual(p.state['attr']['HP'], 1)
         self.assertNotIn(80001, p.combat.effects)
         self.assertIn(11, p.combat.effects)
         self.assertEqual(p.combat.effects[11].duration, 1.5)
@@ -640,10 +641,13 @@ class ReviveTests(_Base):
             await _monster_strike(self.world, p, mob, 101.0)
         self.assertEqual(p.state['attr']['HP'], hp_after)
         self.assertFalse(p.combat.dead)
+        await p.combat.restore_life(self.world, p, 101.5)
+        self.assertEqual(p.state['attr']['HP'], recorded)
+        self.assertIn(80016, p.combat.effects)
         p.air = SimpleNamespace(cancel=lambda *a: False, jump_state=None)
         with patch('hjyy.services.battle_hits.calculate',
                    return_value=Hit(hp_max, False, False, False)):
-            await _monster_strike(self.world, p, mob, 102.0)
+            await _monster_strike(self.world, p, mob, 105.5)
         self.assertTrue(p.combat.dead)
 
 

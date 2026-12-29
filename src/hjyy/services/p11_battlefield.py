@@ -35,7 +35,7 @@ from hjyy.sync.adventure import COLLECTED
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
-from . import battle_effects, battle_math, day_play, equipment, kill_rewards, lunjian
+from . import battle_effects, battle_math, combat, day_play, equipment, kill_rewards, lunjian
 from . import lunjian_battle, mail, piaomiaolu
 from . import p12_pvp_guild_gaps as gaps
 from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
@@ -437,7 +437,7 @@ async def flush_visible(world, player):
         cached = viewer.shown.get(actor.guid)
         if cached and cached[0] is not subscription:
             cached = None
-        token = (getattr(actor.properties, 'revision', None), target.hp, id(target.attrs),
+        token = (getattr(actor.properties, 'delivery_revision', None), target.hp, id(target.attrs),
                  target.attrs.get('MP'), target.attrs.get('SCHOOL_RES'),
                  tuple((n, fx.start, fx.stacks) for n, fx in target.effects.items()),
                  viewer.restoring, target.restoring)
@@ -533,16 +533,18 @@ def client_tip(code):
 
 async def _push(world, player, *frames):
     if _live(world, player):
-        async with movement_delivery(player.session):
-            await world.flush_owner(player)
-            for frame in frames:
-                await player.session.reply(*frame)
+        with combat.measure_phase('push_ms'):
+            async with movement_delivery(player.session):
+                await world.flush_owner(player)
+                for frame in frames:
+                    await player.session.reply(*frame)
 
 
 async def _write(world, player, callback, *, operation=None, extra=None):
-    receipt = await world.change_locked(player, operation or uuid4().hex, callback,
-                                        extra_commit=extra)
-    await world.app.db.delivered(receipt)
+    with combat.measure_phase('commit_ms'):
+        receipt = await world.change_locked(player, operation or uuid4().hex, callback,
+                                            extra_commit=extra)
+        await world.app.db.delivered(receipt)
 
 
 def _party(world, player):
@@ -908,7 +910,8 @@ def _projection(tw, room, member):
     return {key: common}
 
 
-async def _sync_locked(world, room, member):
+async def _sync_locked(world, room, member, *, opening=False):
+    """Keep room-only vitals in Member. Only mirror the mode's declared roots."""
     patch = _projection(world.tw, room, member)
     gaps.project_battle(world.tw, room, member, patch)
     revision = room.revision
@@ -918,7 +921,8 @@ async def _sync_locked(world, room, member):
             data[name].update(changes)
         return b'p11-battle'
 
-    await _write(world, member.player, mutate)
+    if opening or not combat.live_edit(world, member.player, patch, mutate):
+        await _write(world, member.player, mutate)
     member.revision = revision
 
 
@@ -927,7 +931,7 @@ async def _transfer_locked(world, room, member, *, reconnect=False):
     xyz, yaw = _spawn(world.tw, room, member)
     if reconnect and member.last_position:
         xyz = member.last_position
-    await _sync_locked(world, room, member)
+    await _sync_locked(world, room, member, opening=True)
     member.shown.clear()
     await _push(world, player, _match_event(world.tw, room.key, 3, idx=member.camp,
                                              space_no=room.scene))
@@ -1629,6 +1633,24 @@ def resolve_hit(world, player, targets, cast, point, now):
                                source.suit_cooldowns, wall, room.scene, dealt=True)
     _decide(world, room, wall)
     battle_hits._packed(player.actor, attack, packets)
+    if packets:
+        room.touch()
+
+
+async def push_hit_locked(world, player, targets):
+    """imp_combat owns these locks already. Other viewers catch up in _broadcast."""
+    room = battle_for(world, player)
+    if not room:
+        return
+    victims = [a for a in targets if a is not player.actor and a.entity.kind == 'Avatar']
+    for actor in (*victims, player.actor):
+        peer = world.players.get(actor.guid)
+        if not peer or peer.actor is not actor or not peer.lock.locked():
+            continue
+        member = room.members.get(peer.session.char.id)
+        if member and member.player is peer and _present(world, room, member):
+            await _sync_locked(world, room, member)
+            await combat.finish(world, peer)
 
 
 
@@ -3168,7 +3190,8 @@ async def _in_room(world, player, room, name, args, now):
             frame = ('chiji_stuff_operation_back', STUFF[name], 0, detail)
         elif name.endswith('_collect_buff'):
             _take_buff(world, room, member, *args, now)
-            return
+            await _sync_locked(world, room, member)
+            return await _push(world, player)
         else:
             event = 14 if name == 'battlefield_fire_fire' else 15 if name == 'battlefield_collect_lose_fire' else 5
             _start_collect(world, room, member, event, args[0], now)
@@ -3194,13 +3217,14 @@ async def intercept(session, name, args):
         return False
     async with state(world).lock, player.lock:
         if battle_for(world, player) is not room:
-            return True
+            return False
         member = room.members[player.session.char.id]
         now = time.time()
+        if name in ('rpc_abandon_collect', 'rpc_ahead_finish_collect') and not member.channel:
+            return False
         if name == 'rpc_abandon_collect':
-            if member.channel:
-                member.channel = None
-                room.touch()
+            member.channel = None
+            room.touch()
             return True
         response = ('rpc_interactcom_collect_back' if name == 'rpc_interactcom_collect'
                     else 'rpc_interactcom_finish_collect_back')

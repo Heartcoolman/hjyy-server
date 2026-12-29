@@ -403,6 +403,14 @@ def avatar_death(hit=None):
 
 
 @dataclass
+class RecordedLife:
+    effect: buffs.Effect
+    hp: int
+    due: float
+    triggered: bool = False
+
+
+@dataclass
 class Combat:
     last_tid: int = 0
     pending_cd: int | None = None
@@ -421,6 +429,9 @@ class Combat:
     started_skill: int | None = None
     fields: list = field(default_factory=list)
     effects: dict = field(default_factory=dict)
+    # TW record_hp effects and their delayed successors are change_space_delete.
+    # Never carry a queued restore into a new instance or a fresh character.
+    recorded_life: dict[int, RecordedLife] = field(default_factory=dict)
     suit_cooldowns: dict = field(default_factory=dict)
     suit_pending: dict = field(default_factory=dict)
     flight_ended: tuple | None = None
@@ -603,6 +614,7 @@ class Combat:
             info['killer_name'] = info['player_name']
 
     def enter_scene(self, tw, scene):
+        self.recorded_life.clear()
         self.effects = buffs.enter_scene(self.effects, tw, scene, time.time(), dead=self.dead)
 
     @staticmethod
@@ -735,6 +747,8 @@ class Combat:
                     and (not previous or not current or previous.stacks != current.stacks)):
                 player.session.log('protocol', event='buff_stack', buff=no,
                                    stacks=current.stacks if current else 0)
+        if effects != self.effects:
+            self._record_life(player, effects)
         self.effects, self.in_battle, self.target = effects, battle, target
         self.suit_cooldowns = staged.suit_cooldowns
         self.shields, self.gp_shields, self.spent_gp = staged.shields, staged.gp_shields, staged.spent_gp
@@ -742,6 +756,88 @@ class Combat:
         self.manual_epoch = epoch
         self._sync_effects(player)
         return receipt
+
+    def _record_life(self, player, effects):
+        """Publish the snapshot/transition only after the owner's edit succeeded."""
+        for no, record in tuple(self.recorded_life.items()):
+            if effects.get(no) is record.effect:
+                continue
+            del self.recorded_life[no]
+            row = record.effect.row
+            child = row.get('dead_buff')
+            follow = effects.get(child)
+            if (not record.triggered and follow and follow is not self.effects.get(child)
+                    and follow.start < record.due and _amount(row.get('revive_delay'))):
+                self.recorded_life[child] = RecordedLife(
+                    follow, record.hp, follow.start + row['revive_delay'], True)
+        for no, fx in effects.items():
+            if fx.row.get('record_hp') and fx.duration and self.effects.get(no) is not fx:
+                hp = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
+                self.recorded_life[no] = RecordedLife(fx, hp, fx.start + fx.duration)
+
+    def protect_lethal(self, tw, effects, now, scene):
+        """skill[804_1].des_show, hit_points[804_1_80401], buffs.record_hp.
+
+        SERVER_DRAFT_POLICY: use one live HP and the ordinary revival shield
+        while waiting, so death rewards and the manual revive UI cannot fire.
+        """
+        for no, record in self.recorded_life.items():
+            fx = record.effect
+            if (record.triggered or effects.get(no) is not fx or fx.scene != scene
+                    or not fx.start <= now < record.due):
+                continue
+            delay, child = fx.row.get('revive_delay'), fx.row.get('dead_buff')
+            if not (_amount(delay) and math.isfinite(delay) and positive(child)):
+                continue
+            proposed = effects.copy()
+            del proposed[no]
+            buffs.apply(proposed, tw, child, now, scene, battle=True)
+            if proposed.get(child) is effects.get(child):
+                continue
+            buffs.apply(proposed, tw, 11, now, scene, duration=delay, battle=True)
+            effects.clear()
+            effects.update(proposed)
+            return 1
+        return 0
+
+    async def restore_life(self, world, player, now):
+        """Ordinary expiry only tops up. A lethal trigger uses its own clock."""
+        if not self.recorded_life or self.dead:
+            return
+        scene = player.actor.body.spaceno
+        ready = [r for no, r in self.recorded_life.items()
+                 if now >= r.due and r.effect.scene == scene and self.effects.get(no) is r.effect]
+        if not ready:
+            return
+        effects = buffs.active(self.effects, now, scene, battle=self.in_battle)
+        for record in ready:
+            if not record.triggered:
+                continue
+            # buffs.dead_buff -> add_new_buff parallel arrays, timed from
+            # the lethal hit. A late tick must not extend the protection.
+            row = record.effect.row
+            for child, offset, duration in zip(row.get('add_new_buff', ()),
+                                               row.get('add_new_buff_start_time', ()),
+                                               row.get('add_new_buff_time', ())):
+                start = record.effect.start + offset
+                if start <= now < start + duration:
+                    buffs.apply(effects, world.tw, child, start, scene,
+                                duration=duration, battle=self.in_battle)
+        before = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
+        saved = max(r.hp for r in ready)
+
+        def heal(data):
+            attr = data['attr']
+            attr['HP'] = min(attr['HP_MAX'], max(attr['HP'], saved))
+
+        receipt = await self.commit(world, player, effects=effects, edit=heal, now=now,
+                                    roots=('attr',), realtime=True)
+        for record in ready:
+            self.recorded_life.pop(record.effect.row['No'], None)
+        from .combat_effect import combat_effect
+        after = player.actor.properties.snapshot_root('attr', View.OWNER)['HP']
+        combat_effect(player.actor, 'hp', after - before)
+        await finish(world, player, receipt)
 
     def _sync_effects(self, player):
         alive = {(no, fx.start) for no, fx in self.effects.items()}
@@ -891,6 +987,10 @@ class Combat:
         ctx = pvp.cast_context(world, player, now)
         if self.dead or ctx and not ctx.enabled:
             return 'disabled_cast'
+        if self.recorded_life:
+            await self.restore_life(world, player, now)
+            if any(r.triggered for r in self.recorded_life.values()):
+                return 'disabled_cast'
         tw, actor = world.tw, player.actor
         effects = ctx.effects if ctx else self.effects
         school = actor.body.school
@@ -1030,8 +1130,7 @@ class Combat:
                         if (not lunjian_battle.battle_for(world, player)
                                 and not p11_spar.battle_for(world, player)
                                 and not assassination.can_damage(world, player, victim)
-                                and not (wars.war_pair(world, player, victim)
-                                         and await wars.opposed(world, player, victim))):
+                                and not wars.war_pair(world, player, victim)):
                             return 'cast_target_party'
             if row.get('skill_class') == 4 and row.get('magic_ids'):
                 from .battle_fields import channel_cues
@@ -1244,6 +1343,7 @@ class Combat:
             await battle_rewards.arrive(world, player)
             now = time.time()
         self._expire_cast(player, now)
+        await self.restore_life(world, player, now)
         refresh(world, now)
         story_monsters.tick(world, player, now)
         if self.fields:

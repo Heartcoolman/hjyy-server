@@ -360,6 +360,7 @@ async def _areas(world, flow, player, now):
     previous = flow.point_pulses.get(pid, {})
     if not active and not previous:
         return
+    await state.restore_life(world, player, stamp)
     effects = state.effects.copy()
     pulses = {}
     for no, (point, _) in previous.items():
@@ -389,28 +390,34 @@ async def _areas(world, flow, player, now):
     if damage:
         await _hazard(world, player, effects, hazard, damage, stamp)
     elif effects != state.effects:
-        receipt = await state.commit(world, player, effects=effects)
+        receipt = await state.commit(world, player, effects=effects, realtime=True, now=stamp)
         await combat.finish(world, player, receipt)
-    flow.point_pulses[pid] = pulses
+    if state.dead:
+        if pid in flow.point_holds:
+            flow.entities_dirty = True
+        leave(flow, pid)
+    else:
+        flow.point_pulses[pid] = pulses
 
 
 async def _hazard(world, player, effects, point, damage, stamp):
     """Use the authored object identity for non-monster damage and no kill credit."""
-    from .qinggong import cancel_flight_locked
+    from .revive import commit_damage
     from .tw_contracts import sync_event
 
     actor, state, number = player.actor, player.combat, player.actor.body.spaceno
+    pools = state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy()
     remaining, _ = battle_effects.absorb_damage(
-        effects, state.shields, damage, world.tw, stamp, number, battle=state.in_battle)
+        effects, pools[0], damage, world.tw, stamp, number, battle=state.in_battle)
     hp = max(0, int(root(player, 'attr')['HP'] - remaining))
     if not hp:
-        await cancel_flight_locked(world, player)
-        await combat.dismount(world, player)
-        effects = battle_effects.active(effects, stamp, number, battle=False, death=True)
+        hp = state.protect_lethal(world.tw, effects, stamp, number)
 
     def hurt(data):
         data['attr']['HP'] = hp
         if not hp:
+            if data.get('interactcom', {}).get('pick_up_id'):
+                data['interactcom'].update(pick_up_id=b'', pick_up_no='')
             # DeadPage._init_ui:278–297 uses killer as a display name.
             # The stored non-monster branch projects player_name to that field.
             data['base']['dead_client_info'] = dict(
@@ -419,15 +426,12 @@ async def _hazard(world, player, effects, point, damage, stamp):
                 hostnum=world.app.config.server_id)
             state.resolve_killer(world.tw, data['base'])
 
-    receipt = await state.commit(world, player, effects=effects, edit=hurt,
-                                 battle=None if hp else False, manual=None if hp else False,
-                                 target=None if hp else b'')
-    if not hp:
-        state.dead = True
-        state.fields.clear()
-        state.stop(player, stamp)
-        actor.activity.finish(cancelled=True)
-        actor.stop_run(time.monotonic(), landing=True)
+    if hp:
+        # An environmental pulse alone must not start a combat/exit checkpoint cycle.
+        receipt = await state.commit(world, player, effects=effects, edit=hurt, now=stamp,
+                                     realtime=True, roots=('attr',), pools=pools)
+    else:
+        receipt = await commit_damage(world, player, stamp, effects, hurt, fatal=True, pools=pools)
         actor.sync(sync_event('Die'), combat.avatar_death())
     await combat.finish(world, player, receipt)
 

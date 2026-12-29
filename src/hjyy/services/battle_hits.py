@@ -564,7 +564,10 @@ async def report(world, player, args, now):
         return targets
     cast.points.add(point['hit_point'])
     if context:
-        return pvp.resolve_hit(world, player, targets, cast, point, now)
+        reason = pvp.resolve_hit(world, player, targets, cast, point, now)
+        if not reason and targets:
+            await pvp.push_hit_locked(world, player, targets)
+        return reason
     if (cast.row.get('type') == 7 and cast.row.get('target_type') == 3
             and any(target.entity.kind == 'Avatar' for target in targets)):
         from .revive import revive_ally_locked
@@ -683,8 +686,7 @@ async def _guild_hits(world, player, targets, cast, point, now):
     for actor in targets:
         peer = world.players.get(actor.guid)
         if (peer is None or peer.actor is not actor or not peer.lock.locked()
-                or not wars.war_pair(world, player, peer)
-                or len(targets) > 1 and not await wars.opposed(world, player, peer)):
+                or not wars.war_pair(world, player, peer)):
             return 'invalid_war_target'
         peers.append(peer)
     base = source.properties.snapshot_root('base', View.OWNER)
@@ -696,7 +698,8 @@ async def _guild_hits(world, player, targets, cast, point, now):
         # Multi-target delivery can yield between victims. Check the current
         # declaration before each live debit. Only a death needs the score
         # transaction, which rechecks eligibility on its own connection.
-        if not await wars.opposed(world, player, peer) or not wars.war_pair(world, player, peer):
+        await state.restore_life(world, peer, now)
+        if not wars.war_pair(world, player, peer):
             return 'invalid_war_target'
         effects = buffs.active(state.effects, now, actor.body.spaceno, battle=True)
         if _invincible(effects):
@@ -707,10 +710,12 @@ async def _guild_hits(world, player, targets, cast, point, now):
                         pvp=True, config=config)
         pools = (state.shields.copy(), state.gp_shields.copy(), state.spent_gp.copy())
         remaining, _ = buffs.absorb_damage(effects, pools[0], hit.amount, tw, now, actor.body.spaceno)
-        damage = min(math.ceil(remaining), player_attrs(actor)['HP'])
+        damage = min(math.ceil(remaining), defender['HP'])
         if hit.amount <= 0:
             continue
-        fatal = damage == player_attrs(actor)['HP']
+        if damage == defender['HP']:
+            damage -= state.protect_lethal(tw, effects, now, actor.body.spaceno)
+        fatal = damage == defender['HP']
         suit = hurt_suits(tw, peer, effects, defender, defender['HP'] - damage, hit, now)
 
         def hurt(data, amount=damage):
@@ -1135,6 +1140,7 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
     """Resolve one server-owned monster cue on a locked, living player."""
     from . import p11_dmj, p11_guild_bandit_pve
     actor, state, tw, body = player.actor, player.combat, world.tw, mob.body
+    await state.restore_life(world, player, now)
     damaging = bool(point.get('damage_pct'))
     attacker = buffs.adjust(body.attrs, body.effects)
     scene = actor.body.spaceno
@@ -1180,19 +1186,8 @@ async def monster_hit(world, player, mob, skill, point, now, *, index=0, announc
                 if type(before) in (int, float) and not isinstance(before, bool):
                     gp_after = max(0, int(before - gp_damage))
     hp = max(0, int(attrs['HP'] - remaining))
-    if not hp and 80001 in effects:
-        # 伽蓝《无恋无厌》: consume the lethal-save buff and remain at 20% HP.
-        saved_row = effects[80001].row
-        hp = max(1, attrs['HP_MAX'] // 5)
-        effects.pop(80001, None)
-        delay_s = saved_row.get('revive_delay')
-        if (type(delay_s) not in (int, float) or isinstance(delay_s, bool)
-                or delay_s <= 0):
-            delay_s = 1.5
-        buffs.apply(effects, tw, 11, now, scene, duration=float(delay_s), battle=True)
-        dead_buff = saved_row.get('dead_buff')
-        if positive(dead_buff) and f'{dead_buff}_1' in tw.rows.get('buffs', {}):
-            buffs.apply(effects, tw, dead_buff, now, scene, battle=True)
+    if not hp:
+        hp = state.protect_lethal(tw, effects, now, scene)
     suit = SuitChange()
     if hp:
         previous = effects.copy()
