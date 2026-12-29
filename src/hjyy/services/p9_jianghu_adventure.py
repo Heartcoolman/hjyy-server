@@ -50,7 +50,7 @@ from .item_routing import apply_stacks
 HAPPENED, FINAL, CONFIRM = 1, 2, 3
 OK, EXPIRED, UNFINISHED, CANNOT_FETCH = 1, 2, 3, 5
 TASKS, DONE, CURRENT = chapter.TASKS, chapter.FINISHED, chapter.CURRENT
-SELECTION, GUIDE_TASK = 8, 6002
+SELECTION = 8
 _OWNER_FIELDS = ('happened', 'finished', 'waiting_adventure', 'first_trig_time')
 _ADVENTURE_FIELDS = frozenset("""
 id name group try_times trig_count add_task_no percentage cd_time connect_npc_no
@@ -156,7 +156,8 @@ def _checked(tw, idx, target=None):
             or any(idx not in tw.rows['adventure_trigger'].get(key, {}).get('adventure_list', ())
                    for key in (*events, f'group_list_{group}'))):
         return None
-    chain = set(tw.rows['adventure_tasks'].get(idx, {}).get('task_nos', ()))
+    ordered = tw.rows['adventure_tasks'].get(idx, {}).get('task_nos', ())
+    chain = set(ordered)
     if first not in chain:
         return None
     if target:
@@ -221,10 +222,15 @@ def _checked(tw, idx, target=None):
             return None
         if target:
             for child in targets:
-                # 14842.pre_task points to itself. Only the actual 14841
-                # post_task edge, inside adventure 182, can enter that fight.
                 prior = tw.get('tasks', child).get('pre_task', ())
-                if number not in prior and (idx, number, child, prior) != (182, 14841, 14842, (14842,)):
+                if number in prior and child != number:
+                    continue
+                # A self-referential pre_task is not an edge. Both archived
+                # orderings and a unique forward edge must agree on its parent.
+                if (prior != (child,) or child == number or task.get('post_task') != (child,)
+                        or (number, child) not in zip(listed, listed[1:])
+                        or (number, child) not in zip(ordered, ordered[1:])
+                        or any(child in tw.get('tasks', n).get('post_task', ()) for n in chain if n != number)):
                     return None
         graph[number] = targets
     reached, remaining = set(), [first]
@@ -281,7 +287,7 @@ def active_goal(data, tw, number):
     owner = data.get('adventure', {})
     targets = data.get('character', {}).get('targets', ())
     return (len(targets) == 1 and idx is not None and presets(tw).get(targets[0]) == idx
-            and data[DONE].get(GUIDE_TASK) is True and number not in data[DONE]
+            and data[DONE].get(_selection_task(tw)['no']) is True and number not in data[DONE]
             and owner.get('finished', {}).get(idx) == 1
             and owner.get('finally_finished', {}).get(SELECTION) == 1
             and idx not in owner.get('finally_finished', {}))
@@ -309,16 +315,28 @@ def record_equipped(state, tw, face):
 
 
 def owns(tw, number):
-    return tw is not None and (number in guide.CHAIN or number in _catalog(tw)[1])
+    return tw is not None and (number in guide.chain(tw) or number in _catalog(tw)[1])
 
 
 def _invalid():
     raise FieldError(('adventure',), 'invalid_adventure_progress')
 
 
-def _guide_id(data):
+def _selection_task(tw):
+    row = tw.get('adventure', SELECTION)
+    numbers = row.get('has_task_no', ())
+    if len(numbers) != 1:
+        _invalid()
+    task = tw.get('tasks', numbers[0])
+    if task.get('complete_qiyu_group') != (row['group'],) or not story_engine.guide_parent(tw, task):
+        _invalid()
+    return task
+
+
+def _guide_id(data, tw=None):
+    number = _selection_task(tw or story_engine.locked_catalog())['no']
     ids = [key for key, item in chapter.instances(data.get(TASKS, {}))
-           if item.get('No') == GUIDE_TASK and item.get('ID') == key
+           if item.get('No') == number and item.get('ID') == key
            and INSTANCE_ID.fullmatch(key) and item.get('state') == chapter.DOING]
     return ids[0] if len(ids) == 1 else None
 
@@ -330,8 +348,9 @@ def _validate_selection(data, tw, indexes):
     finish = data.get('character', {}).get('target_finish_map', {})
     choices = presets(tw)
     selected = indexes.intersection(choices.values())
+    task = _selection_task(tw)
     if SELECTION not in indexes:
-        if selected or GUIDE_TASK in done:
+        if selected or task['no'] in done:
             _invalid()
         return {}
     indexes.remove(SELECTION)
@@ -341,15 +360,15 @@ def _validate_selection(data, tw, indexes):
             or state.get('happened', {}).get(SELECTION) != 1
             or state.get('finished', {}).get(SELECTION) != 1
             or SELECTION in state.get('waiting_adventure', {})
-            or not all(done.get(n) is True for n in tw.get('tasks', GUIDE_TASK)['pre_task'])):
+            or not all(done.get(n) is True for n in task['pre_task'])):
         _invalid()
     closed = state.get('finally_finished', {})
-    if GUIDE_TASK not in done:
-        if (not _guide_id(data) or selected or SELECTION in closed
+    if task['no'] not in done:
+        if (not _guide_id(data, tw) or selected or SELECTION in closed
                 or targets and (len(targets) != 1 or targets[0] not in choices or targets[0] in finish)):
             _invalid()
     else:
-        if closed.get(SELECTION) != 1 or len(selected) != 1 or _guide_id(data):
+        if closed.get(SELECTION) != 1 or len(selected) != 1 or _guide_id(data, tw):
             _invalid()
         idx, = selected
         first = tw.get('adventure', idx)['add_task_no']
@@ -374,16 +393,15 @@ def _selection_event():
 
 
 def _at_guide(tw, scene, xyz):
-    if scene != 7 or not position(xyz):
+    if not position(xyz):
         return False
     row = tw.get('adventure', SELECTION)
-    task = tw.get('tasks', GUIDE_TASK)
+    task = _selection_task(tw)
     button = tw.get('goto_btn_config', task['go_to_button'])
     if scene != button['space_id']:
         return False
-    trap = tw.get('spaces.s7.trap', 16)
-    return (trap.get('is_loaded') == 1 and trap['news_no'] == row['enter_trap_news_no']
-            and _inside(trap, xyz))
+    traps = [trap for trap in _traps(tw, scene) if trap['news_no'] == row['enter_trap_news_no']]
+    return len(traps) == 1 and _inside(traps[0], xyz)
 
 
 async def resume_selection(player, tw):
@@ -554,17 +572,16 @@ def _triggered(state, tw, event, scene, xyz, now, rng):
     for idx in tw.rows['adventure_trigger'].get(event, {}).get('adventure_list', ()):
         if idx == SELECTION:
             row = tw.get('adventure', idx)
-            task = tw.get('tasks', GUIDE_TASK)
+            task = _selection_task(tw)
             base = state['base']
             if (event not in _source(tw, idx, row) or not _at_guide(tw, scene, xyz)
-                    or row.get('has_task_no') != (GUIDE_TASK,) or not _guide_id(state)
+                    or not _guide_id(state, tw)
                     or not all(state[DONE].get(n) is True for n in task['pre_task'])
-                    or task.get('complete_qiyu_group') != (row['group'],)
                     or idx not in tw.get('adventure_trigger', f"group_list_{row['group']}")['adventure_list']
                     or idx not in tw.get('adventure_trigger', 'xingge_total')['adventure_list']
                     or row.get('force_trigger') != 1 or row.get('percentage') != 1
                     or row.get('over_type') != 3 or not row.get('jiequ_dingzhihua_liucheng')
-                    or base.get('rebirth_level') or base['level'] < tw.get('tasks', 6020)['task_level']
+                    or base.get('rebirth_level') or base['level'] < story_engine.guide_parent(tw, task)['task_level']
                     or row['group'] in tree.get('group_happened', {}) or idx in tree.get('happened', {})):
                 continue
             _force(state.setdefault('adventure', {}), row, now)
@@ -738,7 +755,7 @@ def progress(state, tw, scene, xyz, name, tid, task_nos=None, *extra, cap=None):
             or not owns(tw, entry['No']) or entry['No'] in state[DONE]):
         return None
     number = entry['No']
-    if number in guide.CHAIN:
+    if number in guide.chain(tw):
         return guide.progress(state, tw, scene, xyz, name, tid, cap)
     row = tw.get('tasks', number)
     idx = _catalog(tw)[1][number]
@@ -830,14 +847,13 @@ def progress(state, tw, scene, xyz, name, tid, task_nos=None, *extra, cap=None):
         tasks.pop(CURRENT, None)
     tree.setdefault('finally_finished', {})[idx] = 1
     if mingge:
-        # Both 6002 and 2730 have 6020 as their predecessor. Resume via
-        # that edge only after the actual rewards and the realm gate agree.
+        # Resume via the completed guide's parent after applying the goal rewards.
         base = state['base']
         candidates = story_engine.next_candidates(
-            tw, base['school'], state[DONE], current_row=tw.get('tasks', 6020),
+            tw, base['school'], state[DONE], current_row=_selection_task(tw),
             level=base['level'], level_cap=cap)
-        if 2730 in candidates and not any(item['No'] == 2730 for _, item in chapter.instances(tasks)):
-            chapter._start(tasks, 2730)
+        if candidates and not any(item['No'] in candidates for _, item in chapter.instances(tasks)):
+            chapter._start(tasks, candidates[0])
     return chapter.DELETE, (), _event(FINAL, idx)
 
 
@@ -993,25 +1009,26 @@ def close_selection(state, world, scene, xyz, now):
     """One detached edit for 6002, its payout, adventure 8 and the chosen chain."""
     tw, owner = world.tw, state.get('adventure', {})
     targets = state.get('character', {}).get('targets', ())
-    tid = _guide_id(state)
+    task = _selection_task(tw)
+    tid = _guide_id(state, tw)
     if (not tid or not _at_guide(tw, scene, xyz) or state.get('attr', {}).get('HP', 1) <= 0
             or owner.get('finished', {}).get(SELECTION) != 1
-            or SELECTION in owner.get('finally_finished', {}) or GUIDE_TASK in state[DONE]
+            or SELECTION in owner.get('finally_finished', {}) or task['no'] in state[DONE]
             or len(targets) != 1 or targets[0] not in presets(tw)):
         return None
     story_view(state, tw)
     idx = presets(tw)[targets[0]]
-    row, task = tw.get('adventure', idx), tw.get('tasks', GUIDE_TASK)
+    row = tw.get('adventure', idx)
     base = state['base']
     cap = level_cap.realm_cap(tw, world.app.config)
     required = tw.get('tasks', row['add_task_no'])['open_level']
     if (row['group'] in owner.get('group_happened', {}) or cap < required
-            or base.get('rebirth_level') or base['level'] < tw.get('tasks', 6020)['task_level']
+            or base.get('rebirth_level') or base['level'] < story_engine.guide_parent(tw, task)['task_level']
             or base['exp'] + task['exp'] < tw.level_start(required)):
         return None
     chapter.award_story(state, world, task)
     del state[TASKS][tid]
-    state[DONE][GUIDE_TASK] = True
+    state[DONE][task['no']] = True
     owner.setdefault('finally_finished', {})[SELECTION] = 1
     _force(owner, row, now)
     next_tid = chapter._start(state[TASKS], row['add_task_no'])
@@ -1030,10 +1047,11 @@ async def _finish_selection_locked(world, player, state):
         # emit a completion for an unconfirmed or out-of-range selection.
         return 'unfinished_adventure'
     tid, idx, next_tid = result
+    number = _selection_task(world.tw)['no']
 
     def apply(data):
         del data[TASKS][tid]
-        data[DONE][GUIDE_TASK] = True
+        data[DONE][number] = True
         data[TASKS][next_tid] = state[TASKS][next_tid]
         data[TASKS][CURRENT] = next_tid
         data['adventure'] = state['adventure']
@@ -1042,7 +1060,7 @@ async def _finish_selection_locked(world, player, state):
         return b'finished'
 
     receipt = await world.change_locked(player, 'chapter.finish_task.' + tid, apply)
-    await chapter.notify_locked(world, player, receipt, tid, GUIDE_TASK, chapter.DELETE)
+    await chapter.notify_locked(world, player, receipt, tid, number, chapter.DELETE)
     async with movement_delivery(player.session):
         await player.session.reply(*_event(FINAL, SELECTION))
         await player.session.reply(*_event(HAPPENED, idx))
@@ -1167,5 +1185,6 @@ async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
                 await player.session.reply('rpc_character_event', dict(
                     event=p8_mingge.EVENT_TARGET_FINISH, error_code=0, data=list(finished)))
                 for key in draft[TASKS].keys() - before - {CURRENT}:
-                    if draft[TASKS][key]['No'] == 2730:
-                        await chapter._announce(player, world.tw, key, 2730, chapter.INSERT)
+                    number = draft[TASKS][key]['No']
+                    if story_engine.is_generic_main(world.tw, number):
+                        await chapter._announce(player, world.tw, key, number, chapter.INSERT)
