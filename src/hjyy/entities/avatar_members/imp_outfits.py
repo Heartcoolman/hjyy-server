@@ -137,10 +137,12 @@ async def apply_outfit(session, name, args):
                 await session.reply('rpc_stuff_operation_back', USE, BAD_ID, {})
                 return
             number = state[NORMAL_BAG][key]['No']
+            stuff = world.tw.get('stuff_items', number)
+            if title.is_title_item(stuff):
+                return await title.use_item_locked(world, player, key)
             # TW stuff_func.use_stuff → StuffService:1125; subtype 45 grants
             # stuff_items.face_id. CharacterService:183 reads the ID directly.
             # Only the five audited guide faces are supported (server-only draft).
-            stuff = world.tw.get('stuff_items', number)
             if (stuff.get('type') == 3 and stuff.get('subtype') == 45
                     and stuff.get('face_id') and any(
                         target.get('type') == 1 and target.get('face_character') == stuff['face_id']
@@ -192,12 +194,9 @@ async def apply_outfit(session, name, args):
                 return
             if await replace_effects.use_item_locked(world, player, key):
                 return
-            if await title.use_item_locked(world, player, key):
-                return
             if await consumables.use_box_locked(world, player, key, 1):
                 return
-            row = world.tw.get('stuff_items', number)
-            if row.get('recipe_id'):
+            if stuff.get('recipe_id'):
                 draft = player.actor.properties.snapshot(View.STORE)
                 code = life_skills.learn_formula(draft, world.tw, key)
                 if code != life_skills.OK:
@@ -217,7 +216,7 @@ async def apply_outfit(session, name, args):
                 await session.reply('rpc_stuff_operation_back', USE, 0, {'No': number})
                 await session.app.db.delivered(receipt)
                 return
-            if not is_outfit_item(row):
+            if not is_outfit_item(stuff):
                 session.app.gaps.record('stuff', name, 'unsupported_item', session=session)
                 session.log('protocol', event='unsupported_item', rpc_name=name, No=number)
                 await session.reply('rpc_stuff_operation_back', USE, BAD_ITEM, {'No': number})

@@ -12,7 +12,7 @@ from hjyy.sync.b1_bag_daily import LOCAL
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import STACK_TABS
 from hjyy.sync.schema import View
-from . import day_play, level_cap, title as title_service
+from . import day_play, level_cap
 from .bag_disposal import grant_reward
 from .chapter import instance_key
 from .item_routing import destination
@@ -874,11 +874,10 @@ async def use_choose_locked(world, player, key, count, choose):
 use_choose_reward_locked = use_choose_locked
 
 # R2-C ordinary items that previously fell through to outfits.unlock.
-# stuff_items rows: 3390764 (type 3 subtype 39 tittle_id 32061),
+# stuff_items rows:
 # 371097 (type 3 subtype 71 action_no 748), 3105167 (type 3 subtype 105),
 # 830400 (type 8 subtype 2 book_content 830400 first_rewards 58002).
 ORDINARY_TYPE = 3
-TITLE_SUBTYPE = 39
 EMOTION_SUBTYPE = 71
 CHAT_CUSTOM_SUBTYPE = 105
 BOOK_TYPE = 8
@@ -903,12 +902,10 @@ def _refused(kind, reason, errcode=BAD_ITEM):
 
 
 def playtest_kind(row):
-    """Return 'title'/'emotion'/'chat_custom'/'book' for a locked row, else None."""
+    """Return 'emotion'/'chat_custom'/'book' for a locked row, else None."""
     if not isinstance(row, Mapping):
         return None
     kind, subtype = row.get('type'), row.get('subtype')
-    if kind == ORDINARY_TYPE and subtype == TITLE_SUBTYPE:
-        return 'title'
     if kind == ORDINARY_TYPE and subtype == EMOTION_SUBTYPE:
         return 'emotion'
     if kind == ORDINARY_TYPE and subtype == CHAT_CUSTOM_SUBTYPE:
@@ -923,36 +920,6 @@ def _level_ok(state, row):
     level = base.get('level', 1) if isinstance(base, Mapping) else 1
     required = row.get('level_require') or 0
     return type(level) is int and type(required) is int and level >= required
-
-
-def plan_title_item(state, tw, row, now=None):
-    """Unlock the title referenced by a subtype 39 item on a detached state.
-
-    title._apply_item/use_item_locked: event ADD_TITLE(1), data {'tid': str};
-    item 3390764 names table row 32061 (no time column, so permanent).
-    Refused titles stay in the bag and only get rpc_stuff_operation_back.
-    """
-    if not _level_ok(state, row):
-        return _refused('title', 'level_too_low')
-    number = row.get('tittle_id')
-    if type(number) is not int:
-        return _refused('title', 'missing_tittle_id')
-    tid = str(number)
-    root = state.get(title_service.ROOT)
-    if not isinstance(root, dict):
-        return _refused('title', 'missing_title_root')
-    now = int(time.time()) if now is None else now
-    if not isinstance(root.get('title'), dict):
-        title_service.initialize(state, tw, now)
-    reason = title_service.grant_title(state, tw, tid, now)
-    if reason:
-        return _refused('title', reason)
-    return PlaytestPlan(
-        kind='title', errcode=OK,
-        replies=(('title_do_event',
-                  dict(event=title_service.ADD_TITLE, errcode=title_service.OK,
-                       data={'tid': tid})),),
-    )
 
 
 def plan_emotion_item(state, tw, row):
@@ -1076,10 +1043,8 @@ def plan_book_item(state, tw, row):
 
 
 def plan_playtest_item(state, tw, row, now=None):
-    """Pure planner for the 4 R2-C item kinds. None when the row is not one."""
+    """Plan one emotion, chat decoration or book on the detached state."""
     kind = playtest_kind(row)
-    if kind == 'title':
-        return plan_title_item(state, tw, row, now)
     if kind == 'emotion':
         return plan_emotion_item(state, tw, row)
     if kind == 'chat_custom':
@@ -1089,17 +1054,16 @@ def plan_playtest_item(state, tw, row, now=None):
     return None
 
 
-def _record_playtest_gap(session, kind, reason):
+def _record_playtest_gap(session, reason):
     app = getattr(session, 'app', None)
     gaps = getattr(app, 'gaps', None)
     if gaps is None:
         return
-    category = 'title' if kind == 'title' else 'playtest_r2c'
-    gaps.record(category, 'rpc_use_stuff', reason, session=session)
+    gaps.record('playtest_r2c', 'rpc_use_stuff', reason, session=session)
 
 
 async def use_playtest_item_locked(world, player, key):
-    """rpc_use_stuff for the four R2-C items. Return False for other rows."""
+    """rpc_use_stuff for emotions, chat decorations and books. Return False for other rows."""
     props, session = player.actor.properties, player.session
     key, item = _owner_item(props, key)
     if not isinstance(item, Mapping):
@@ -1116,7 +1080,7 @@ async def use_playtest_item_locked(world, player, key):
     if (not isinstance(entry, Mapping) or key == 'capacity' or key in draft.get(BAG, {})
             or entry.get('No') != number
             or type(entry.get('wrap_count')) is not int or entry['wrap_count'] < 1):
-        _record_playtest_gap(session, kind, 'invalid_stack')
+        _record_playtest_gap(session, 'invalid_stack')
         await _reply_error(session, BAD_ID, number)
         return True
     plan = plan_playtest_item(draft, world.tw, row, int(time.time()))
@@ -1124,13 +1088,12 @@ async def use_playtest_item_locked(world, player, key):
         return False
     if plan.errcode != OK:
         for reason in plan.gaps:
-            _record_playtest_gap(session, plan.kind, reason)
+            _record_playtest_gap(session, reason)
         await _reply_error(session, plan.errcode, number)
         return True
 
     def apply(state):
-        root = {'title': title_service.ROOT, 'emotion': 'emotion',
-                'chat_custom': 'chat', 'book': 'book_stuffs_got'}[plan.kind]
+        root = {'emotion': 'emotion', 'chat_custom': 'chat', 'book': 'book_stuffs_got'}[plan.kind]
         state[root] = draft[root]
         _deduct(state, key, number, 1)
         return f'use_playtest_{plan.kind}'.encode('ascii')
@@ -1143,5 +1106,5 @@ async def use_playtest_item_locked(world, player, key):
         await session.reply('rpc_stuff_operation_back', USE, OK, {'No': number})
     await world.app.db.delivered(receipt)
     for reason in plan.gaps:
-        _record_playtest_gap(session, plan.kind, reason)
+        _record_playtest_gap(session, reason)
     return True

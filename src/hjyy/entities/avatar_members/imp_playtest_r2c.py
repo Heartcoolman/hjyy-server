@@ -7,9 +7,9 @@ Client contract (direct evidence):
   calls it with no args; imp_charge.small_gift_do_event -> charge_service
   on_small_gift_call_back:964 requires errcode 0 and event
   'small_gift_get_free_gift' (anything else dispatches E_MICRO_GIFTBAG_CALLBACK
-  and refreshes the panel). Free reward pool 10086 is `small_gift_conf[1]`
-  from client/data/small_gift_conf.py: free_reward 507093, open_level 40,
-  time_limit ((2020,8,14,5,0,0),(2027,1,1,5,0,0)), click_times 60. Daily reset
+  and refreshes the panel). micro_giftbag_main:107–112,209–221 reads
+  small_gift_conf[1] (HD/bin_table/index87#46), compares lv_server1 with
+  base.server_level and displays free_reward. Daily reset
   uses refresh_config[1].default_refresh_time (5,0,0 Asia/Taipei;
   charge_service.get_small_gift_buy_num:772 passes 18000 to is_same_day).
   errcode.py: ERR_SMALL_GIFT_TODAY_RECEIVED=106039, LEVEL_LIMIT=106049,
@@ -27,13 +27,13 @@ ChargeService.get_small_gift_buy_num reads activity_info.small_gift[10086]
 """
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 import time
 from uuid import uuid4
 
 from hjyy.services import day_play, forces_panel
 from hjyy.services.movement import movement_delivery
-from hjyy.services.tables import TableError
+from hjyy.services.tables import TableError, positive
 from hjyy.sync.daily import supports_bound_items
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
@@ -42,15 +42,6 @@ from .registry import Method
 # charge_activity_consts.SMALL_GIFT_GET_FREE_GIFT and SMALL_GIFTPOLL_INDEX_FIXED.
 SMALL_GIFT_EVENT = 'small_gift_get_free_gift'
 SMALL_GIFT_POOL_ID = 10086
-# client/data/small_gift_conf.py row 1 (TW 63.1.1.79); TwData has no such table.
-SMALL_GIFT_CONF = {
-    'free_reward': 507093,
-    'open_level': 40,
-    'lv_server1': 160,
-    'time_limit': ((2020, 8, 14, 5, 0, 0), (2027, 1, 1, 5, 0, 0)),
-    'click_times': 60,
-}
-SMALL_GIFT_REFRESH_SECONDS = 18000  # charge_service.get_small_gift_buy_num:772
 # common/errcode.py
 ERR_SMALL_GIFT_TODAY_RECEIVED = 106039
 ERR_SMALL_GIFT_SERVER_LEVEL_LIMIT = 106041
@@ -93,15 +84,6 @@ async def _owned_player(session):
             yield player
 
 
-def _small_gift_conf(tw):
-    rows = getattr(tw, 'rows', None)
-    table = rows.get('small_gift_conf') if isinstance(rows, Mapping) else None
-    row = table.get(1) if isinstance(table, Mapping) else None
-    if not isinstance(row, Mapping):
-        return dict(SMALL_GIFT_CONF)
-    return {key: row.get(key, value) for key, value in SMALL_GIFT_CONF.items()}
-
-
 def _parse_timestamp(parts):
     if (not isinstance(parts, (tuple, list)) or len(parts) != 6
             or any(type(part) is not int for part in parts)):
@@ -112,19 +94,10 @@ def _parse_timestamp(parts):
         return None
 
 
-def _game_day(tw, now):
-    try:
-        return day_play.game_day(tw, now)
-    except (TableError, KeyError, TypeError, ValueError):
-        local = datetime.fromtimestamp(now, day_play.TZ)
-        return (local - timedelta(seconds=SMALL_GIFT_REFRESH_SECONDS)).date()
-
-
 def small_gift_status(tw, state, now, claimed_day=None):
     """Validate one free daily gift request; return the client errcode."""
-    conf = _small_gift_conf(tw)
-    reward = conf.get('free_reward')
-    if type(reward) is not int or reward <= 0:
+    conf = tw.rows.get('small_gift_conf', {}).get(1)
+    if not conf or not positive(conf.get('free_reward')):
         return ERR_SMALL_GIFT_NO_FREE_REWARD
     limit = conf.get('time_limit')
     if not isinstance(limit, (tuple, list)) or len(limit) != 2:
@@ -139,17 +112,17 @@ def small_gift_status(tw, state, now, claimed_day=None):
         return ERR_SMALL_GIFT_LEVEL_LIMIT
     server_level = base.get('server_level') if isinstance(base, Mapping) else None
     server_required = conf.get('lv_server1')
-    if (type(server_level) is int and type(server_required) is int
-            and server_level < server_required):
+    if (type(server_level) is not int or type(server_required) is not int
+            or server_level < server_required):
         return ERR_SMALL_GIFT_SERVER_LEVEL_LIMIT
-    if claimed_day is not None and claimed_day == _game_day(tw, now):
+    if claimed_day is not None and claimed_day == day_play.game_day(tw, now):
         return ERR_SMALL_GIFT_TODAY_RECEIVED
     return day_play.OK
 
 
 def small_gift_reward(tw):
-    reward = _small_gift_conf(tw).get('free_reward')
-    return reward if type(reward) is int and reward > 0 else None
+    reward = tw.rows.get('small_gift_conf', {}).get(1, {}).get('free_reward')
+    return reward if positive(reward) else None
 
 
 def _small_gift_payload(code, data=None):
@@ -162,23 +135,8 @@ async def _small_gift_reply(session, code, data=None):
         await session.reply('small_gift_do_event', _small_gift_payload(code, data))
 
 
-def _try_grant_small_gift(state, tw, reward, bound):
-    """Apply the free reward to a detached state. Return (errcode, gap reason)."""
-    try:
-        day_play.grant(state, tw, {reward: 1}, bound=bound)
-    except FieldError as exc:
-        if exc.reason in ('bag_full', 'over_limit'):
-            return day_play.BAG_FULL, None
-        return ERR_SMALL_GIFT_NO_FREE_REWARD, f'small_gift_grant_{exc.reason}'
-    except day_play.Unsupported as exc:
-        return ERR_SMALL_GIFT_NO_FREE_REWARD, f'small_gift_unsupported_{exc}'
-    except TableError:
-        return ERR_SMALL_GIFT_NO_FREE_REWARD, 'small_gift_table_missing'
-    return day_play.OK, None
-
-
 async def rpc_small_gift_get_free_gift(session, name, args):
-    """Claim the 507093 free daily gift once per game day after level 40."""
+    """Claim the configured free gift once per game day after both level gates."""
     if len(args) != 0:
         _gap(session, name, 'invalid_argument')
         await _small_gift_reply(session, ERR_SMALL_GIFT_NO_FREE_REWARD)
@@ -190,22 +148,18 @@ async def rpc_small_gift_get_free_gift(session, name, args):
         tw = world.tw
         props = player.actor.properties
         now = int(time.time())
-        state = props.snapshot(View.STORE)
-        pools = state.get('activity_info', {}).get('small_gift', {})
+        # PlayerBase.server_level is OWN_CLIENT without PERSISTENT.
+        base = props.snapshot_root('base', View.OWNER)
+        activity = props.snapshot_root('activity_info', View.STORE) if props.has_root('activity_info') else {}
+        pools = activity.get('small_gift', {})
         last = pools.get(SMALL_GIFT_POOL_ID, {}).get('free_gift_ts')
-        code = small_gift_status(tw, state, now, _game_day(tw, last) if last else None)
-        reward = small_gift_reward(tw)
-        if code == day_play.OK and reward is None:
-            code = ERR_SMALL_GIFT_NO_FREE_REWARD
-        schema = getattr(props, 'schema', None)
-        bound = supports_bound_items(schema) if schema is not None else False
-        if code == day_play.OK:
-            code, reason = _try_grant_small_gift(state, tw, reward, bound)
-            if reason:
-                _gap(session, name, reason)
+        claimed = day_play.game_day(tw, last) if last else None
+        code = small_gift_status(tw, {'base': base}, now, claimed)
         if code != day_play.OK:
             await _small_gift_reply(session, code)
             return
+        reward = small_gift_reward(tw)
+        bound = supports_bound_items(props.schema)
 
         def apply(live):
             day_play.grant(live, tw, {reward: 1}, bound=bound)

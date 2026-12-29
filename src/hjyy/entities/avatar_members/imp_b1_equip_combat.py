@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from hjyy.services import b1_equip_combat as svc
 from hjyy.services import equip_upgrade as upgrade
+from hjyy.services.chat_social import local_host
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.storage.lunjian import save_opponent
@@ -118,11 +119,11 @@ def _peer(world, pid):
 
 async def _query(world, player, args):
     pid, callback, host = args
-    if type(callback) is not int:
+    if type(callback) is not int or not 0 <= callback < 2**63:
         return
     data = {}
     peer = _peer(world, pid)
-    if (peer and type(host) is int and host == world.app.config.server_id
+    if (peer and local_host(world.app, host)
             and not world.teams.blocked(player.session.entity.wire_id, pid)):
         data = svc.public_equips(peer.actor.properties.snapshot_root(svc.WORN, View.OWNER))
     await player.session.reply('rpc_helper_from_server', callback, data)

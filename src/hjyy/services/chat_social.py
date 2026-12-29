@@ -1,9 +1,17 @@
 """Owner-only TW profile callbacks, contacts and private messages."""
+import json
+import time
+
 from generated import common_pb2 as pb
 from hjyy.protocol.area_props import assignments
 from hjyy.protocol.methods import GATE_CLIENT
-from hjyy.storage import chat as store
+from hjyy.protocol.prop_codec import decode
+from hjyy.storage import chat as store, friends
+from hjyy.storage.models import appearance_fields
+from hjyy.sync.live import CATALOG
 from hjyy.sync.schema import View
+from hjyy.sync.store import _unpack
+from . import b3_collect_look as looks, outfits, p9_equip_deep, p11_team
 from .chat import Profile, wall_ms
 from .chat_contract import CHANGE_UNREAD, FRIEND_OK, GET_HISTORY, SET_HISTORY
 
@@ -29,53 +37,73 @@ def info(pid, base, peers, codec):
                 online=int(pid in peers), chat=dict(custom_show={}))
 
 
-def _peer_panel(world, viewer, record):
-    """TW 63.1.1.79 server-only draft. Local profile callback only.
+def local_host(app, host):
+    """MiscService:72,118–129 uses 0 for an unspecified local host."""
+    return type(host) is int and host in (0, app.config.server_id)
 
-    team_main.py:922 → float_menu.py:139,190 → peer_new_main.py:103.
-    peer_equip_info.py:547–608 builds the showroom from the worn views,
-    appearance.{hair,face,cloth} and base.face_info/version. In
-    local_entity_view_handler.py:61,101 the version selects the skeleton
-    and only a nonempty face_info creates a head. Never send saved plans.
+
+def _offline_panel(db, tw, viewer, pid, summary):
+    """Read only. A cold server need not have loaded the target's blacklist."""
+    if friends._blockers(db, viewer, pid):
+        return None
+    row = db.execute("""SELECT a.creation_data, s.document FROM avatars a
+                        LEFT JOIN sync_state s ON s.entity=a.id
+                        WHERE a.id=? AND a.server_id=? AND a.remove_ts=0""",
+                     (pid, summary['server_hostnum'])).fetchone()
+    if not row:
+        return None
+    preview, _ = appearance_fields(decode(pb.PropItem.FromString(row[0])) if row[0] else {})
+    saved = _unpack(json.loads(row[1])) if row[1] else {}
+    # Face data is transient. Only the active creation record is authoritative.
+    base = saved.setdefault('base', {})
+    for key in ('level', 'school', 'body_type'):
+        base.setdefault(key, summary[key])
+    for key in ('face_info', 'face_info_version'):
+        if key in preview:
+            base[key] = preview[key]
+    # Run the same wardrobe validation and expiry pass as login on this
+    # detached checkpoint. No session, live state or file is modified.
+    worn = {}
+    if saved.get('equip_views'):
+        try:
+            p9_equip_deep.refresh_view(saved, tw)
+            outfits.repair_unsafe_outfits(saved, tw)
+            outfits.Outfits(tw).restore_live(saved, int(time.time()))
+            worn = CATALOG.children['equip_views'].project(saved['equip_views'], View.OBSERVER)
+        except (ValueError, KeyError, IndexError):
+            pass  # Suppress unverified views from an older checkpoint.
+    return base, preview, saved.get('attr', {}), worn
+
+
+def _public_panel(tw, record, base, preview, attr, worn):
+    """TW 63.1.1.79 server-only draft. Single-player display fields only.
+
+    CommonPopPlayerInfo:788,1046,2402 passes the PID-keyed result straight
+    to PeerNewMain:103–125. PeerPropertyBase:413–454 calls CharacterPropertyBase
+    (character_property_info.py:1246–1288), which subtracts the previous
+    level's total_need_exp. peer_equip_info:625–632 reads attr.XIUWEI.
     """
-    from . import b3_collect_look as looks, p11_team
-
-    pid = record['id']
-    source, player = world.teams.active(viewer), world.teams.active(pid)
-    if not source or not player or world.teams.blocked(viewer, pid):
-        return
-    # ArenaService._qiecuo_invite_back:180–184 checks online and space.space_no.
-    # A lookup by id alone grants no access to a player's location.
-    if (source.actor.body.spaceno == player.actor.body.spaceno
-            and getattr(source.view.members.get(player.actor.guid), 'actor', None) is player.actor
-            and getattr(player.view.members.get(source.actor.guid), 'actor', None) is source.actor
-            and p11_team.ordinary(world, player)):
-        record['space'] = dict(space_no=player.actor.body.spaceno)
-    team = world.teams.by_member.get(viewer)
-    if not team or world.teams.by_member.get(pid) is not team:
-        return
-    props = player.actor.properties
-    base = props.snapshot_root('base', View.OWNER)
-    # PeerPropertyBase:413–454 delegates to character_property_info.py:1246–1288.
-    # The client subtracts player_exp_level[level-1].total_need_exp itself.
-    level = base['level']
-    record['base'].update(level=level, exp=max(world.tw.level_start(level), base['exp']))
-    for key in ('school', 'body_type', 'old_school', 'rebirth_level'):
+    public = record['base']
+    for key in ('level', 'school', 'body_type', 'old_school', 'rebirth_level'):
         if key in base:
-            record['base'][key] = base[key]
-    preview = player.session.char.appearance
+            public[key] = base[key]
+    if 'exp' in base:
+        public['exp'] = max(tw.level_start(public['level']), base['exp'])
+    record['attr'] = {k: attr[k] for k in ('HP', 'HP_MAX', 'MP', 'MP_MAX', 'GP', 'GP_MAX', 'XIUWEI')
+                      if k in attr}
+    # peer_equip_info:547–608 -> local_entity_view_handler:61,101.
+    # Only a validated active face may create the head and select the skeleton.
     record['appearance'] = {k: preview[k] for k in ('hair', 'face', 'cloth')
                             if type(preview.get(k)) is int and preview[k] > 0}
     if base.get('face_info'):
         try:
-            face = looks.face_preview(base, record['base']['body_type'])
+            face = looks.face_preview(base, public['body_type'])
         except (looks.Refused, ValueError):
             pass  # Opaque or malformed creation data must stay private.
         else:
             for key in ('face_info', 'face_info_version'):
-                record['base'][key] = face[key]
+                public[key] = face[key]
             record['appearance'].update(hair=face['hair'], face=face['face'])
-    worn = props.snapshot_root('equip_views', View.OBSERVER)
     views = worn.get('dress_views', {})
     # equip_service.py:1397–1412 and view.py:1595–1631. Only the active
     # public transform and hair scheme, never the inventory or colour slots.
@@ -85,9 +113,39 @@ def _peer_panel(world, viewer, record):
                   hair_dyeing={no: item['hair_cur_plan'] for no, item in views.items()
                                if 'hair_cur_plan' in item},
                   dress_pos={str(no): pos for no, pos in worn.get('dress_pos', {}).items() if no in views})
-    attr = props.snapshot_root('attr', View.OWNER)
-    record['attr'] = {key: attr[key] for key in ('HP', 'HP_MAX', 'MP', 'MP_MAX', 'GP', 'GP_MAX')}
-    record['attr']['XIUWEI'] = team.profiles[pid]['XIUWEI']
+    # peer_equip_info:567,606 and attach_view:437–441 use only active offsets.
+    if 'standing_version' in worn:
+        record['standing_version'] = worn['standing_version']
+    record['attach_offset'] = {no: item['attach_offset'] for no, item in views.items()
+                               if 'attach_offset' in item}
+
+
+async def _peer_panel(session, target, record):
+    world, viewer, pid = session.app.world, session.entity.wire_id, record['id']
+    source, player = world.teams.active(viewer), world.teams.active(pid)
+    # CommonPopPlayerInfo:1249–1265,1532–1542 still needs identity for
+    # unblock. Keep only the directory summary for either direction of a block.
+    if not source or world.teams.blocked(viewer, pid):
+        return
+    if not player:
+        if record['online']:
+            return  # Transitioning players are not offline snapshots.
+        saved = await session.app.db.chat(_offline_panel, world.tw, session.char.id, target, record['base'])
+        if not saved or world.teams.blocked(viewer, pid):
+            return
+        _public_panel(world.tw, record, *saved)
+        return
+    props = player.actor.properties
+    _public_panel(world.tw, record, props.snapshot_root('base', View.OWNER),
+                  player.session.char.appearance, props.snapshot_root('attr', View.OWNER),
+                  props.snapshot_root('equip_views', View.OBSERVER))
+    # ArenaService._qiecuo_invite_back:180–184 only needs space_no.
+    # Team positions stay on the team channel, never on a profile lookup.
+    if (source.actor.body.spaceno == player.actor.body.spaceno
+            and getattr(source.view.members.get(player.actor.guid), 'actor', None) is player.actor
+            and getattr(player.view.members.get(source.actor.guid), 'actor', None) is source.actor
+            and p11_team.ordinary(world, player)):
+        record['space'] = dict(space_no=player.actor.body.spaceno)
 
 
 async def _profiles(session, peers, name, args):
@@ -106,14 +164,14 @@ async def _profiles(session, peers, name, args):
     except ValueError:
         return 'invalid_target'
     records = {}
-    if type(host) is int and host in (0, app.config.server_id):
+    if local_host(app, host):
         rows = await app.db.chat(store.profiles, app.config.server_id, ids)
         for pid, base in rows.items():
             record = info(pid, base, peers, app.codec)
             # peer_equip_info:587 has no default, even for an offline target.
             record['appearance'] = {}
             if name == 'query_player_info':
-                _peer_panel(app.world, session.entity.wire_id, record)
+                await _peer_panel(session, pid, record)
             records[record['id']] = record
     await session.reply('rpc_helper_from_server', callback, records)
 

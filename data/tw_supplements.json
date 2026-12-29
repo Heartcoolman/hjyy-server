@@ -22973,6 +22973,17 @@
         "file_sha256": "c6634e10f0e95f5e80bbda07478dfc9ae16dd735ae74c28292b8319ae8106184",
         "source": "pyc_static:tagged"
       }
+    },
+    "tw-typed-ew3d-smallgift": {
+      "small_gift_conf": {
+        "source_ref": "HD/bin_table/index87#46",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 19,
+        "bytes": 1015,
+        "sha256": "4b547e24f38b0f6b171056c755b904e32b003f6fa8bfaa52434dacfd7d6d01bc",
+        "file_sha256": "1f27446bf76082b60ab650a2f853147a0dcada76bdfb2909ffeecf89f57da06a"
+      }
     }
   }
 }

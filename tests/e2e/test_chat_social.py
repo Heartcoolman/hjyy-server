@@ -69,8 +69,20 @@ class Social(WorldCase):
                         self.assertEqual((callback, set(doc)), (1, {aid.decode()}))
                         info = doc[aid.decode()]
                         self.assertEqual((info['id'], info['online']), (aid, 1))
-                        self.assertEqual(set(info['base']),
-                                         {'nickname', 'school', 'body_type', 'server_hostnum', 'level'})
+                        summary = {'nickname', 'school', 'body_type', 'server_hostnum', 'level'}
+                        if name == 'query_player_info':
+                            self.assertTrue(summary <= info['base'].keys())
+                            self.assertEqual(info['base']['exp'], server.world.tw.level_start(info['base']['level']))
+                            self.assertEqual(info['appearance'], {k: a.properties['appearance'][k]
+                                                                  for k in ('hair', 'face', 'cloth')})
+                            self.assertGreater(info['attr']['HP'], 0)
+                            self.assertGreater(info['attr']['XIUWEI'], 0)
+                            self.assertTrue({'gold', 'silver', 'face_info'}.isdisjoint(info['base']))
+                            self.assertTrue({'position', 'team', 'has_views'}.isdisjoint(info))
+                        else:
+                            self.assertEqual(set(info['base']), summary)
+                            self.assertEqual(info['appearance'], {})
+                            self.assertNotIn('attr', info)
                     await b.call(518824059, aid, host)
                     await self.fields(b)
                     await self.callback(b, 'friend_do_event')

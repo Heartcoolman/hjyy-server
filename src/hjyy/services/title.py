@@ -31,6 +31,9 @@ MAX_SLOTS, MAX_NAME = 6, 8
 MIN_SPEED, MAX_SPEED = 4, 20
 # stuff_consts title item subtypes: custom slot, display slot, unlock a title.
 CUSTOM_SLOT_ITEM, EQUIP_SLOT_ITEM, TITLE_ITEM = 37, 38, 39
+# bag_batch_type.py:112,1678–1739 TITLE_USE_BTN. float_ui_manager:989
+# falls back to stuff_func.use_stuff -> StuffService:1125 for this function.
+TITLE_USE_BTN = 55
 
 
 @cache
@@ -265,15 +268,31 @@ def equip_buff_bonuses(state, tw, now=None):
     return totals
 
 
+def is_title_item(row):
+    from .stacks import ORDINARY
+    return (isinstance(row, Mapping) and row.get('type') == ORDINARY
+            and row.get('subtype') in (CUSTOM_SLOT_ITEM, EQUIP_SLOT_ITEM, TITLE_ITEM))
+
+
 def _apply_item(state, tw, row, now):
     """Apply one unlock item to a detached state: (errcode, event, data, gap reason)."""
     from .stacks import BAD_ITEM
+    if not isinstance(state.get(ROOT), dict):
+        return BAD_ITEM, None, None, 'missing_title_root'
     if state['base']['level'] < (row.get('level_require') or 0):
         return BAD_ITEM, None, None, 'level_too_low'
     if row['subtype'] == TITLE_ITEM:
         # The planning column really is spelled `tittle_id`.
         number = row.get('tittle_id')
-        tid = str(number) if type(number) is int else None
+        if type(number) is not int:
+            return BAD_ITEM, None, None, 'missing_tittle_id'
+        # stuff_func:2418,2428–2449,3499–3502 uses separate party actions.
+        button = tw.rows['stuff_button_config'].get(row.get('click_button_config'), {})
+        if button.get('button1_function') != TITLE_USE_BTN:
+            return BAD_ITEM, None, None, 'unsupported_title_action'
+        tid = str(number)
+        if 'title' not in state[ROOT]:
+            initialize(state, tw, now)
         reason = grant_title(state, tw, tid, now)
         if reason:
             return BAD_ITEM, None, None, reason
@@ -291,7 +310,8 @@ def _apply_item(state, tw, row, now):
 async def use_item_locked(world, player, key):
     """rpc_use_stuff for ordinary title items. Return False for every other item."""
     from .movement import movement_delivery
-    from .stacks import ORDINARY, USE
+    from .stacks import BAD_ID, USE
+    from .task_items import BAG
 
     props, session = player.actor.properties, player.session
     item = props.snapshot_root(NORMAL_BAG, View.OWNER).get(key)
@@ -299,10 +319,15 @@ async def use_item_locked(world, player, key):
         return False
     number = item.get('No')
     row = world.tw.rows['stuff_items'].get(number)
-    if (not row or row.get('type') != ORDINARY
-            or row.get('subtype') not in (CUSTOM_SLOT_ITEM, EQUIP_SLOT_ITEM, TITLE_ITEM)):
+    if not is_title_item(row):
         return False
     draft = props.snapshot(View.STORE)
+    stack = draft[NORMAL_BAG].get(key)
+    if (not isinstance(stack, Mapping) or key in draft.get(BAG, {}) or stack.get('No') != number
+            or type(stack.get('wrap_count')) is not int or stack['wrap_count'] < 1):
+        async with movement_delivery(session):
+            await session.reply('rpc_stuff_operation_back', USE, BAD_ID, {'No': number})
+        return True
     error, event, data, gap = _apply_item(draft, world.tw, row, _now(None))
     if error:
         # Refused items stay in the bag.
