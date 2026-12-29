@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from hjyy.services import b1_equip_combat as svc
 from hjyy.services import equip_upgrade as upgrade
-from hjyy.services.chat_social import local_host
+from hjyy.services.chat_social import inspection_viewer, local_host
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.storage.lunjian import save_opponent
@@ -124,7 +124,7 @@ async def _query(world, player, args):
     data = {}
     peer = _peer(world, pid)
     if (peer and local_host(world.app, host)
-            and not world.teams.blocked(player.session.entity.wire_id, pid)):
+            and inspection_viewer(world, player.session.entity.wire_id, pid)):
         data = svc.public_equips(peer.actor.properties.snapshot_root(svc.WORN, View.OWNER))
     await player.session.reply('rpc_helper_from_server', callback, data)
 

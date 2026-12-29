@@ -633,8 +633,13 @@ def gear(state, tw, name, args, now):
 
 
 def public_equips(worn):
-    """peer_equip_info:764–778 only displays the equipped instances, keyed by ID."""
-    fields = ('No', 'stage', 'enhance_level', 'purify_level', 'refine_enhance_level',
+    """PeerEuipinfo:738,1023 passes the selected instance to the comparison.
+
+    stuff_equip_info_float._init_panel:826 calls misc.compute_equip_score:2787
+    with equips[No] and BASE_ATTR. Send the actual roll, never the generation
+    factors, pending rolls, or a synthetic score.
+    """
+    fields = ('No', 'BASE_ATTR', 'stage', 'enhance_level', 'purify_level', 'refine_enhance_level',
               'refine_info', 'diamond_info', 'kezi', 'passive_skill', 'mingzhui_slot')
     return {key: dict(ID=key, **{name: deepcopy(item[name]) for name in fields if name in item})
             for key, item in iter_items(worn) if 'No' in item}

@@ -199,6 +199,7 @@ class _SkillMotion:
     paid: bool
     used: float = 0.
     ended: bool = False
+    adjusted: float | None = None
 
     def covers(self, old, xyz, yaw, now, elapsed, limits, available):
         if self.heading is None or not self.paid:
@@ -215,7 +216,13 @@ class _SkillMotion:
         window = min(self.duration, limits.burst / limits.max_speed)
         rate = self.distance / window
         cap = min(self.distance, limits.burst + rate * (now - self.start))
-        return (0 < along <= limits.burst + rate * elapsed
+        # SkillHelper._check_enable_pose_sender:382 can suppress the middle
+        # of an animation. A small initial sample need not be the start of
+        # translation (P4164–4174). Only a signed clip on a locked walk-chase
+        # cast may spend the unsent part of its existing cumulative budget.
+        coalesced = (not roll and self.adjusted is None and self.used > 0 and self.cast.target
+                     and self.cast.row.get('chase') == 1)
+        return (0 < along and (coalesced or along <= limits.burst + rate * elapsed)
                 and 0 < x * sx + z * sz <= cap + 1e-4
                 and self.used + along <= cap + 1e-4
                 and math.hypot(x * sz - z * sx, y) <= ARRIVAL_RADIUS
@@ -229,6 +236,19 @@ class _SkillMotion:
             self.heading = yaw
         dx, dz = xyz[0] - old[0], xyz[2] - old[2]
         self.used += max(0., dx * math.sin(self.heading) + dz * math.cos(self.heading))
+        if self.adjusted is not None and self.used + 1e-4 >= self.adjusted:
+            # Either endpoint spends the same dash. A second packet cannot
+            # claim the offset again after stopping short of the target.
+            self.used = self.distance
+
+
+@dataclass(frozen=True, slots=True)
+class Landing:
+    """A single checked free-flight landing, scoped to this map incarnation."""
+    epoch: int
+    scene: int
+    height: float
+    at: float
 
 
 @dataclass(slots=True)
@@ -258,6 +278,13 @@ class Travel:
     banquet_dash: tuple | None = None
     deck_end: tuple | None = None
     movie_stop: tuple[int, float] | None = None
+    landing: Landing | None = None
+
+    def record_landing(self, player, height, now):
+        body = player.actor.body
+        if (self._actor is player.actor and self._last_pose == body.position
+                and not self.relocation and not player.combat.cast):
+            self.landing = Landing(player.view.epoch, body.spaceno, height, now)
 
     def discard_movie_tail(self, player, info, now):
         # clean_up:620 sends STOP before the queued UI callback (:629).
@@ -280,6 +307,7 @@ class Travel:
         if not cast or cast is self._seen_cast:
             return
         self._seen_cast = cast
+        self.landing = None
         self.roll = self.skill = self.banquet_dash = None
         row = cast.row
         if (player.pending or player.air.active or player.combat.forbid_move
@@ -298,18 +326,27 @@ class Travel:
         # SkillHelper.check_dest_pos:459–495, combat_consts:97 and
         # skill_consts:129. Target-locked skills can have no root motion.
         # Never turn spell radius or claimed cursor position into a dash.
-        if (not distance and not roll and row.get('attack_move_control') == 1
-                and row.get('skill_dest_pos') == 0 and cast.target and target is not None
-                and target.entity.wire_id == cast.target):
+        adjusted = None
+        if (not roll and row.get('attack_move_control') == 1
+                and row.get('skill_dest_pos') == 0 and cast.target):
+            if target is None or target.entity.wire_id != cast.target:
+                return
             dx, _, dz = (b - a for a, b in zip(body.position, target.body.position))
             reach = math.hypot(dx, dz)
             heading = math.atan2(dx, dz)
-            distance = min(row.get('attack_distance_horizontal', 0),
-                           reach + max(-reach, row.get('skill_dest_pos_fix', 0.)))
+            # check_dest_pos builds G_MOTION_DEST_POS with the signed fix.
+            # P3968,4793,5467 measured the full XZ distance to the locked
+            # monster (within float32 rounding). Bound a merged pose by the
+            # farther endpoint, never by chase range. CHASE_WALK alone only
+            # calls navigate_follow before casting (SkillChase:186,245).
+            limit = row.get('attack_distance_horizontal', 0)
+            adjusted = min(limit, max(0., reach + row.get('skill_dest_pos_fix', 0.)))
+            distance = min(limit, max(reach, adjusted))
         if distance <= 0:
             return
         motion = _SkillMotion(cast, body.spaceno, body.school, body.body_type, now,
-                              body.position, clip['duration'], distance, heading, not roll)
+                              body.position, clip['duration'], distance, heading, not roll,
+                              adjusted=adjusted)
         if roll:
             self.roll = motion
         else:
@@ -372,6 +409,7 @@ class Travel:
             anchor = self._actor.body.position
         self.relocation = None
         self.previous_ground = None
+        self.landing = None
         if source and anchor and math.dist(source, anchor) > 2 * ARRIVAL_RADIUS:
             self.relocation = _Relocation(source, anchor, now + DELIVERY_TIMEOUT)
         self._last_pose = anchor
@@ -450,13 +488,13 @@ class Travel:
                 if player and player.air.active else None)
         # A standing jump may use at most one more burst strictly downwards.
         # Always debit the full distance, leaving no credit for ground motion.
+        deck_return = False
         if distance > available:
             returning = (old[::2] == xyz[::2] and xyz[1] < old[1]
                          and distance <= available + min(vertical_return, self.limits.burst))
             moving = motion and motion.covers(old, xyz, yaw, now, elapsed, self.limits, available)
             airborne = player and (axes and player.air.within_stage(xyz, axes, now, burst)
                                    or player.air.covers_motion(player, xyz, now, available))
-            deck_return = False
             if player and self.banquet_dash and distance <= maximum * elapsed:
                 from .story_navigation import deck_catchup
                 deck_return = deck_catchup(player, xyz, elapsed)
@@ -479,6 +517,8 @@ class Travel:
         if self.banquet_dash and has_position and player and not player.combat.cast:
             self.banquet_dash = None
         if player and has_position:
+            if arrival_yaw is not None or motion or deck_return or self.relocation:
+                self.landing = None
             if old != xyz and not player.air.active and arrival_yaw is None:
                 self.previous_ground = old, player.actor.body.yaw
             self._last_pose, self._actor = xyz, player.actor

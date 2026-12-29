@@ -154,35 +154,33 @@ def match_event(player, data, choices):
 
 
 @dataclass(slots=True)
-class ScriptedJump:
-    """Observe a bounded animation privately, then commit its table endpoint."""
+class NavigationFlight:
+    """One private qfly trajectory, with an optional chapter objective.
+
+    A task can authorize a manual takeoff before JumpDes. A free route
+    needs the matching graph event. Neither publishes intermediate poses.
+    """
     candidates: tuple[Route, ...]
-    start: float
+    started: float
     path: Route | None = None
+    goal: object | None = None
+    anchor: tuple | None = None
+    announced: bool = False
+    guided_jump: bool = False
     passed: bool = False
     last: tuple | None = None
 
     @property
-    def armed(self):
-        return self.path is not None
+    def start(self):
+        return self.started
 
-    def valid(self, player, now):
-        from .airborne import FLIGHT_TIMEOUT
-        path = self.path or self.candidates[0]
-        if (player.air.active or player.actor.body.position != path.origin
-                or not path.valid(player)):
-            return False
-        # StateNavigating._fly_end:1452 can trail the last pose. Allow the
-        # descent time separately for downhill edges (P9808–9850, 5.511 s).
-        # This only extends observation, never the endpoint or speed limits.
-        timeout = FLIGHT_TIMEOUT
-        if self.armed:
-            run = player.session.app.world.tw.get('move_speed', 1)['run']
-            limits = player.travel.limits
-            drop = max(0., path.origin[1] - path.dest[1])
-            timeout = max(timeout, math.dist(path.origin, path.dest) / run + math.sqrt(2 * drop / GRAVITY)
-                          + limits.burst / limits.max_speed)
-        return 0 <= now - self.start < timeout
+    @property
+    def air_end(self):
+        return self.goal.air_end if self.goal else self.path.dest
+
+    @property
+    def armed(self):
+        return self.announced or self.anchor is not None
 
     @property
     def nav(self):
@@ -190,46 +188,132 @@ class ScriptedJump:
             return self.path.edge.nav
         return self.candidates[0].edge.nav if len(self.candidates) == 1 else None
 
-    def arm(self, player, data):
-        if self.armed or not self.valid(player, time.monotonic()):
+    def valid(self, player, now):
+        from .airborne import FLIGHT_TIMEOUT
+        if (player.air.active or player.pending or not player.travel or now < self.started
+                or self.anchor is not None and self.anchor != player.actor.body.position):
+            return False
+        world = player.session.app.world
+        if self.goal:
+            from .visits import ARRIVAL_TIMEOUT
+            # A verified guider pause adds one window, even if the guide
+            # cursor has already advanced when stop_local_move arrives.
+            timeout = ARRIVAL_TIMEOUT * (2 if self.guided_jump else 1)
+            if not self.goal.current(world, player):
+                return False
+        else:
+            path = self.path or self.candidates[0]
+            if player.actor.body.position != path.origin or not path.valid(player):
+                return False
+            timeout = FLIGHT_TIMEOUT
+            if self.armed:
+                # P9808–9850: downhill qfly can outlast the animation.
+                run = world.tw.get('move_speed', 1)['run']
+                limits = player.travel.limits
+                drop = max(0., path.origin[1] - path.dest[1])
+                timeout = max(timeout, math.dist(path.origin, path.dest) / run
+                              + math.sqrt(2 * drop / GRAVITY) + limits.burst / limits.max_speed)
+        return now - self.started < timeout
+
+    def arm(self, player, data, *, now=None):
+        if self.announced or not self.valid(player, time.monotonic() if now is None else now):
+            return None
+        if self.goal and math.dist(player.actor.body.position, self.goal.source) > player.travel.limits.burst:
             return None
         edge, payload = match_event(player, data, (r.edge for r in self.candidates))
         if edge:
             self.path = next(r for r in self.candidates if r.edge is edge)
+            self.announced = True
+            player.travel.landing = None
         return payload
 
-    def sample(self, player, xyz, yaw, speed, now):
-        if not self.armed or not self.valid(player, now):
+    def starts_at(self, actor, xyz, limits):
+        # P6389–6399. A sloped approach may reach the edge while climbing.
+        # Compare progress to the float32 pose supplied to the owner.
+        goal = self.goal
+        origin, wire = actor.body.position, actor.transform().pos
+        start, first, end = (wire.x, wire.z), xyz[::2], goal.air_end[::2]
+        near, _ = corridor(goal.source, goal.air_end, origin, goal.radius)
+        near |= math.dist(first, goal.source[::2]) <= goal.radius
+        if self.announced:
+            near |= math.dist(start, goal.source[::2]) <= START_NAV_DIST + goal.radius
+        return (near and math.dist(origin, goal.source) <= limits.burst
+                and abs(origin[1] - goal.source[1]) <= goal.radius
+                and xyz[1] >= goal.source[1] - goal.radius
+                and math.dist(start, first) <= goal.radius
+                and math.dist(first, end) <= math.dist(start, end))
+
+    def cancel(self, player):
+        if self.goal:
+            player.roof = None
+        else:
             player.air.scripted = None
+
+    def sample(self, player, xyz, yaw, speed, now):
+        if not self.valid(player, now) or not (self.goal or self.announced):
+            self.cancel(player)
             return False
-        if player.air.on_land and not self.passed:
+        if player.air.on_land and (self.anchor is None or not self.goal and not self.passed):
             return False
         limits = player.travel.limits
+        if self.anchor is None:
+            origin = player.actor.body.position
+            if self.goal:
+                if not self.starts_at(player.actor, xyz, limits):
+                    self.goal.trace(player, 'wrong_origin', candidate=xyz)
+                    self.cancel(player)
+                    return False
+                player.travel.check(origin, xyz, yaw, speed, now)
+                player.travel.landing = None
+                self.guided_jump = self.goal.guide_pause(player)
+                self.anchor, self.last, self.started = origin, xyz, now
+                self.goal.trace(player, 'takeoff')
+                return True
+            self.anchor = origin
         limits.destination(xyz, yaw)
         if not 0 <= speed <= limits.max_speed:
             raise MoveError('speed_range')
-        origin, dest = self.path.origin, self.path.dest
-        inside, interior = corridor(origin, dest, xyz, START_NAV_DIST + ARRIVAL_RADIUS)
-        if (not inside
-                or xyz[1] < min(origin[1], dest[1]) - END_NAV_DIST
-                or math.dist(xyz, origin) > limits.burst + limits.max_speed * (now - self.start)):
+        dest = self.air_end
+        radius = self.goal.radius if self.goal else START_NAV_DIST + ARRIVAL_RADIUS
+        inside, interior = corridor(self.anchor, dest, xyz, radius)
+        if (not inside or not self.goal and xyz[1] < min(self.anchor[1], dest[1]) - END_NAV_DIST
+                or math.dist(xyz, self.anchor) > limits.burst + limits.max_speed * (now - self.started)):
+            if self.goal:
+                self.goal.trace(player, 'off_route', candidate=xyz)
+                self.cancel(player)
+                return False
             raise MoveError('invalid_navigation_route')
-        # A downhill edge can descend immediately. Require genuine interior
-        # motion, including on short edges whose endpoint radii overlap.
         self.passed |= interior
         self.last = xyz
         return True
 
-    def arrived(self, player, args, now):
+    @property
+    def ground(self):
+        return self.goal.ground if self.goal else self.path.dest
+
+    def reached(self, tw, pos, limits, now):
+        dest = self.air_end
+        return (self.passed and self.last is not None and self.anchor is not None
+                and math.dist(self.last, dest) <= limits.burst
+                and math.dist(self.anchor, self.ground) <= limits.max_speed * (now - self.started)
+                and (self.goal.reached(tw, pos, self.last) if self.goal else
+                     math.dist(pos, dest) <= END_NAV_DIST + ARRIVAL_RADIUS))
+
+    def can_stop(self, player, args, now):
         pos, change = args
-        path, limits = self.path, player.travel.limits
-        return (self.armed and self.passed and self.valid(player, now)
+        return (self.armed and self.valid(player, now) and self.anchor is not None
                 and type(change) in (int, bool) and change == 1
                 and type(pos) is list and position(tuple(pos))
-                and math.dist(pos, path.dest) <= END_NAV_DIST + ARRIVAL_RADIUS
-                and math.dist(self.last, path.dest) <= limits.burst
-                and not blocked_segment(player, path.origin, path.dest)
-                and math.dist(path.origin, path.dest) <= limits.max_speed * (now - self.start))
+                and self.reached(player.session.app.world.tw, pos, player.travel.limits, now)
+                and not blocked_segment(player, self.anchor, self.ground))
+
+
+class ScriptedJump(NavigationFlight):
+    """A graph-announced route with no additional task requirements."""
+    __slots__ = ()
+
+    def arrived(self, player, args, now):
+        return self.can_stop(player, args, now)
 
 
 @dataclass(slots=True)
@@ -297,20 +381,37 @@ class LandingDescent:
                 and all(_projection(a, b, p)[2] <= END_NAV_DIST for p in (old[::2], xyz[::2])))
 
 
-async def local_locked(world, player, start, args, now):
+async def local_locked(world, player, start, args, now, *, flight=None):
     air = player.air
-    jump, air.scripted = air.scripted, None
+    jump = getattr(player, 'roof', None) or air.scripted
+    if jump:
+        jump.cancel(player)
     if start:
-        candidates = routes(player, scripted=True) if not air.active else ()
-        if candidates and args[0] == world.app.codec.wire(candidates[0].scope[1]):
-            air.scripted = ScriptedJump(candidates, now)
-    elif jump and jump.arrived(player, args, now):
-        await world.transform_locked(player, jump.path.dest, player.actor.body.yaw,
-                                     source='navigation_flight')
-        air.on_land = True
+        if flight:
+            player.roof = flight
+            flight.goal.trace(player, 'start')
+        else:
+            candidates = routes(player, scripted=True) if not air.active else ()
+            if candidates and args[0] == world.app.codec.wire(candidates[0].scope[1]):
+                air.scripted = ScriptedJump(candidates, now)
+        return
+    if not jump or not jump.can_stop(player, args, now):
+        if jump and jump.goal:
+            jump.goal.trace(player, 'invalid_end', elapsed_ms=round((now - jump.start) * 1000),
+                            candidate=args[0] if type(args[0]) is list and position(tuple(args[0])) else None,
+                            last=jump.last)
+        return
+    source = 'chapter_navigation' if jump.goal else 'navigation_flight'
+    await world.transform_locked(player, jump.ground, player.actor.body.yaw, source=source)
+    # The verified stop confirms this transform, never a later trap warp.
+    player.travel.relocation = None
+    air.on_land = True
+    if jump.goal:
+        if jump.ground != jump.goal.air_end:
+            player.travel.deck_end = jump.goal, now
+        await jump.goal.complete(world, player)
+    else:
         air.descent = LandingDescent.at_landing(player, jump.path, now)
-        # This transform is itself the accepted landing. Do not depend on
-        # an extra ground packet before the next leg starts.
         inst = world.dungeons.instance_for_player(player) if world.dungeons else None
         if inst and inst.flow:
             await inst.flow.check_position_locked(world, inst, player, now)

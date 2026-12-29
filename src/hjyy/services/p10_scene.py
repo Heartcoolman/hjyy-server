@@ -17,6 +17,7 @@ from uuid import uuid4
 from hjyy.storage.lunjian import save_opponent
 from hjyy.sync.schema import View
 from hjyy.sync.store import Conflict, _dump
+from .airborne import Airborne
 from .movement import movement_delivery
 
 
@@ -313,16 +314,18 @@ async def deliver(player, *reply):
 
 
 def observe(world, player, now):
-    """Sample only movements already accepted by Travel.check and the world."""
+    """Only stand-alone scene callers supply their own checked pose pair.
+
+    A world with Airborne but travel checks disabled cannot certify any
+    fall. Never fall back to comparing unchecked live coordinates.
+    """
+    if player.travel is not None or isinstance(player.air, Airborne):
+        return
     data = local(world, player)
     height = player.actor.body.position[1]
-    if data.last_y is not None and height < data.last_y:
-        if data.drop_until < now:
-            data.dropped = 0.0
-        data.dropped += data.last_y - height
-        data.drop_until = now + 2.0
-    elif data.last_y is None or height > data.last_y or data.drop_until < now:
-        data.dropped = 0.0
+    if data.last_y is not None and height != data.last_y:
+        data.dropped = max(0., data.last_y - height)
+        data.drop_until = now + 2. if data.dropped else 0.
     data.last_y = height
 
 
@@ -357,7 +360,6 @@ async def tick_locked(world, player, now):
     from . import p10_scene_actions, p10_scene_fall, p10_scene_rides, p10_scene_seats
     if not active(world, player) or not player.actor.properties.has_root('fall'):
         return
-    observe(world, player, now)
     data = local(world, player)
     for kind, entry in list(data.offers.items()):
         if entry[3] < now:

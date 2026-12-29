@@ -1,11 +1,11 @@
 """Owner-local qfly samples never become a saved or published airborne pose."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import time
 
 from hjyy.sync.schema import View
 from . import chapter, chapter_rules as rules, xianyu_roof
-from .movement import ARRIVAL_RADIUS, Motion, MoveError, blocked_segment
+from .movement import ARRIVAL_RADIUS, Motion, blocked_segment
 from .tables import position
 from .tw_data import generation_index
 from .visits import ARRIVAL_TIMEOUT
@@ -38,89 +38,77 @@ def task_edges(tw, number):
     return generation_index(tw, 'task_flights', number, build)
 
 
-@dataclass(slots=True)
-class Flight:
+@dataclass(frozen=True, slots=True)
+class TaskGoal:
+    """TaskNavigate:172–182 adds a required objective to the shared qfly edge."""
     task: str
     number: int
     epoch: int
-    started: float
     source: tuple
     air_end: tuple
     ground: tuple
     radius: float
-    anchor: tuple | None = None
-    last: tuple | None = None
-    passed: bool = False
-    announced: bool = False
-    guided_jump: bool = False
-    edge: xianyu_roof.Edge | None = None
-    scope: tuple | None = None
+    scope: tuple | None
 
-    @property
-    def nav(self):
-        return self.edge.nav if self.edge else None
+    def current(self, world, player):
+        return ((self.scope is None or self.scope == xianyu_roof.scope(player))
+                and _current(world, player) == (self.task, self.number, self.epoch))
 
-    @property
-    def deadline(self):
-        # Wave 9 P2934–2995. guide_finish can clear the cursor before
-        # stop_local_move. A verified pause adds only one timeout.
-        return self.started + ARRIVAL_TIMEOUT * (2 if self.guided_jump else 1)
-
-    def arm(self, player, data):
-        # Chapter flights retain their task-specific ground and rollback rules.
-        # Apply the same immutable animation check to the observer event only.
-        world = player.session.app.world
-        if (self.announced or not self.edge or not _valid(world, player, time.monotonic())
-                or math.dist(player.actor.body.position, self.source) > player.travel.limits.burst):
-            return None
-        _, payload = xianyu_roof.match_event(player, data, (self.edge,))
-        self.announced = payload is not None
-        return payload
-
-    def starts_at(self, actor, xyz, limits):
-        """The first qfly sample may already be climbing from the accepted pose."""
-        origin = actor.body.position
-        # Compare progress to the same float32 position the client received.
-        wire = actor.transform().pos
-        start, first, end = (wire.x, wire.z), xyz[::2], self.air_end[::2]
-        # A sloping takeoff can be partway along the segment. Starting
-        # before the edge (P6389–6399) requires a verified JumpDes.
-        near, _ = xianyu_roof.corridor(self.source, self.air_end, origin, self.radius)
-        near |= math.dist(first, self.source[::2]) <= self.radius
-        if self.announced:
-            near |= math.dist(start, self.source[::2]) <= xianyu_roof.START_NAV_DIST + self.radius
-        return (near and math.dist(origin, self.source) <= limits.burst
-                and abs(origin[1] - self.source[1]) <= self.radius
-                and xyz[1] >= self.source[1] - self.radius
-                and math.dist(start, first) <= self.radius
-                and math.dist(first, end) <= math.dist(start, end))
-
-    def contains(self, xyz):
-        """Horizontal corridor from the observed takeoff to the fixed nav point."""
-        inside, interior = xianyu_roof.corridor(self.anchor, self.air_end, xyz, self.radius)
-        if not inside:
+    def guide_pause(self, player):
+        # Guider.pre_exec_task:727. Only an active, related stop at this endpoint.
+        guide = getattr(player, 'guide_progress', None)
+        if not guide or guide.epoch != self.epoch or not guide.active:
             return False
-        self.passed |= interior
-        return True
+        section, step_id = guide.active
+        step = player.session.app.world.tw.rows['guider_task'].get(step_id, {})
+        return (step.get('period') == section and step.get('special') == 'jump'
+                and step.get('related_task_id') == self.number and step.get('is_stop') == 1
+                and step.get('special_list') == self.air_end)
 
-    def arrived(self, tw, pos, limits, now):
-        # A flight cue may occur before the deck height has settled.
+    def reached(self, tw, pos, last):
         bottom, top = sorted((self.air_end[1], self.ground[1]))
         y = min(top, max(bottom, pos[1]))
         row = tw.get('tasks', self.number)
         trap_pos = pos
-        if 'target_trap' in row and pos[1] < self.ground[1] and self.last is not None:
-            # TW Android may report terrain below trap 19. Both samples must
-            # reach its footprint, and the 3-D navigation tolerance still applies.
+        if 'target_trap' in row and pos[1] < self.ground[1]:
+            # Terrain below the trap still requires two samples in its footprint.
             trap_pos = (pos[0], self.ground[1], pos[2])
-            if not chapter._inside(tw, row, (self.last[0], self.ground[1], self.last[2])):
+            if not chapter._inside(tw, row, (last[0], self.ground[1], last[2])):
                 return False
-        return (self.passed and self.last is not None
-                and row['target_position'] == self.ground
+        return (row['target_position'] == self.ground
                 and ('target_trap' not in row or chapter._inside(tw, row, trap_pos))
-                and math.dist(self.last, self.air_end) <= limits.burst
-                and math.dist(self.anchor, self.ground) <= (now - self.started) * limits.max_speed
                 and math.dist(pos, (self.ground[0], y, self.ground[2])) <= self.radius)
+
+    def trace(self, player, action, **fields):
+        _trace(player, self.number, action, **fields)
+
+    async def complete(self, world, player):
+        await chapter.check_trap_locked(world, player)
+
+
+class Flight(xianyu_roof.NavigationFlight):
+    """The chapter slot has the same trajectory and lifecycle as a free route."""
+    __slots__ = ()
+
+    def __init__(self, task, number, epoch, started, source, air_end, ground, radius,
+                 *, edge=None, scope=None, anchor=None, last=None, passed=False):
+        goal = TaskGoal(task, number, epoch, source, air_end, ground, radius, scope)
+        routes = (xianyu_roof.Route(scope, source, edge),) if edge else ()
+        super().__init__(routes, started, goal=goal, anchor=anchor, last=last, passed=passed)
+
+    @property
+    def epoch(self):
+        return self.goal.epoch
+
+    @epoch.setter
+    def epoch(self, value):
+        self.goal = replace(self.goal, epoch=value)
+
+    def arm(self, player, data):
+        return super().arm(player, data, now=time.monotonic())
+
+    def arrived(self, tw, pos, limits, now):
+        return self.reached(tw, pos, limits, now)
 
 
 def _current(world, player):
@@ -212,71 +200,21 @@ def deck_height(player, xyz, now):
     return xyz
 
 
-def _valid(world, player, now):
-    flight = player.roof
-    return (flight.started <= now <= flight.deadline
-            and (flight.scope is None or flight.scope == xianyu_roof.scope(player))
-            and (flight.anchor is None or flight.anchor == player.actor.body.position)
-            and _current(world, player) == (flight.task, flight.number, flight.epoch))
-
-
 def sample_locked(world, player, xyz, yaw, speed, now):
-    """Suppress only an eligible local animation, never grant movement credit."""
-    flight, travel = player.roof, player.travel
-    if not _valid(world, player, now):
-        player.roof = None
-        return False
-    if flight.anchor is None:
-        if player.air.on_land:
-            return False
-        # StateNavigating.__fly_anim:1389 starts local move before the animation.
-        # Do not use an already airborne sample as ground or grant it for free.
-        if not flight.starts_at(player.actor, xyz, travel.limits):
-            _trace(player, flight.number, 'wrong_origin', candidate=xyz)
-            player.roof = None
-            return False
-        origin = player.actor.body.position
-        travel.check(origin, xyz, yaw, speed, now)
-        flight.anchor, flight.last = origin, xyz
-        flight.started = now
-        # Guider.pre_exec_task:727, guider_section[12], guider_task[19..23]
-        # set is_stop during the manual jump. Step 19 names nav 48's endpoint.
-        guide = getattr(player, 'guide_progress', None)
-        if guide and guide.epoch == flight.epoch and guide.active:
-            section, step_id = guide.active
-            step = world.tw.rows['guider_task'].get(step_id, {})
-            flight.guided_jump = (step.get('period') == section and step.get('special') == 'jump'
-                                  and step.get('related_task_id') == flight.number
-                                  and step.get('is_stop') == 1 and step.get('special_list') == flight.air_end)
-        _trace(player, flight.number, 'takeoff')
-        return True
-    limits = travel.limits
-    limits.destination(xyz, yaw)
-    if not 0 <= speed <= limits.max_speed:
-        raise MoveError('speed_range')
-    # No verified per-frame animation velocity. Only observe, never publish,
-    # and require progression within the ordinary elapsed distance envelope.
-    if (math.dist(flight.anchor, xyz) > limits.burst + limits.max_speed * (now - flight.started)
-            or not flight.contains(xyz)):
-        _trace(player, flight.number, 'off_route', candidate=xyz)
-        player.roof = None
-        return False
-    flight.last = xyz
-    return True
+    return player.roof.sample(player, xyz, yaw, speed, now)
 
 
 async def recover_roof_locked(world, player, xyz, now):
-    """Reject an instantaneous 50606 landing, returning only to the previous roof."""
+    """An interrupted flight can only return to its completed takeoff."""
     retry, player.roof_retry = player.roof_retry, None
-    if (not retry or not 0 <= now - retry.started <= ARRIVAL_TIMEOUT
-            or retry.scope != xianyu_roof.scope(player)
-            or blocked_segment(player, retry.anchor, retry.source)
-            or _current(world, player) != (retry.task, retry.number, retry.epoch)
-            or player.actor.body.position != retry.anchor
-            or math.dist(xyz, retry.ground) > retry.radius
-            or not chapter._inside(world.tw, world.tw.get('tasks', retry.number), xyz)):
+    if not retry or not 0 <= now - retry.start <= ARRIVAL_TIMEOUT or not retry.valid(player, now):
         return False
-    await world.transform_locked(player, retry.source, player.actor.body.yaw,
+    goal = retry.goal
+    if (blocked_segment(player, retry.anchor, goal.source)
+            or math.dist(xyz, goal.ground) > goal.radius
+            or not chapter._inside(world.tw, world.tw.get('tasks', goal.number), xyz)):
+        return False
+    await world.transform_locked(player, goal.source, player.actor.body.yaw,
                                  source='chapter_retry_takeoff')
     return True
 
@@ -330,33 +268,5 @@ async def local_move(session, name, args):
                     _trace(player, number, 'outside_start')
                     return
                 return await xianyu_roof.local_locked(world, player, True, args, now)
-            player.roof = flight
-            _trace(player, number, 'start')
-            return
-        flight = player.roof
-        if not flight:
-            jump = player.air.scripted
-            await xianyu_roof.local_locked(world, player, False, args, now)
-            # A verified stop_local_move already confirms the qfly endpoint.
-            # A subsequent trap warp to a different anchor still needs a pose.
-            if (jump and jump.path and player.travel.relocation
-                    and player.travel.relocation.anchor == jump.path.dest):
-                player.travel.relocation = None
-            return
-        pos, change = args
-        valid_pos = type(pos) is list and position(tuple(pos))
-        if (type(change) not in (int, bool) or change != 1 or not valid_pos
-                or not _valid(world, player, now)
-                or blocked_segment(player, body.position, flight.ground)
-                or not flight.arrived(world.tw, pos, player.travel.limits, now)):
-            _trace(player, flight.number, 'invalid_end', elapsed_ms=round((now - flight.started) * 1000),
-                   candidate=pos if valid_pos else None, last=flight.last)
-            player.roof = None
-            return
-        player.roof = None
-        await world.transform_locked(player, flight.ground, body.yaw, source='chapter_navigation')
-        player.travel.relocation = None
-        player.air.on_land = True
-        if flight.ground != flight.air_end:
-            player.travel.deck_end = flight, now
-        await chapter.check_trap_locked(world, player)
+            return await xianyu_roof.local_locked(world, player, True, args, now, flight=flight)
+        await xianyu_roof.local_locked(world, player, False, args, now)
