@@ -815,6 +815,12 @@ async def _fire(world, player, field, now):
         result = await strike(world, player, targets, sub_cast, point, now)
         if not result:
             field.last_targets = frozenset(actor.entity.wire_id for actor in targets)
+            # MFCoreDamage.deal_targets:228–242 can observe the corpses
+            # after the server's Die push. Preserve evidence only for a
+            # complete kill by this strike, never a death on a later tick.
+            if all(actor.body.died == now and not actor.body.attrs['HP'] for actor in targets):
+                field.miss_candidates[field.index] = (field.last_targets
+                                                       | raw_candidates(world, player, field))
             _reduce_cooldown(player, field, targets)
         await _dispatch_buffs(world, player, field, now, codes=(2, 3, 8, 9, 12, 13),
                               after_strike=True)
