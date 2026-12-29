@@ -379,6 +379,27 @@ def trace(faces, p, q, step, delta, *, steps=False):
     t, y = 0., p[1]
     while t < 1-EPS:
         options = [s for s in spans if s.start <= t+EPS and s.end > t+EPS]
+        if (steps and path and horizontal and not climb
+                and not any(abs(s.height(t)-y) <= delta for s in options)):
+            # Float32 SEBD transforms can separate a bridge tread and its
+            # attached riser by less than one coordinate ULP. A lower mesh
+            # visible through that seam must not steal the current sheet.
+            previous = path[-1][2].face.body
+            seam = max(abs(v) for v in (*p[::2], *q[::2])) * 2**-23
+            for s in spans:
+                a = s.start
+                if (s.face.body != previous or not t+EPS < a < 1-EPS
+                        or (a-t)*horizontal > min(delta, seam) or abs(s.dy) > horizontal
+                        or not delta < s.height(a)-y <= step):
+                    continue
+                top = (p[0]+a*(q[0]-p[0]), s.height(a), p[2]+a*(q[2]-p[2]))
+                if _riser(faces, s.face, top, y, delta):
+                    climb = s
+                    break
+            if climb:
+                path.append((t, climb.start, Span(t, climb.start, y, 0., path[-1][2].face)))
+                t = climb.start
+                continue
         if (steps and path and horizontal and
                 not any(abs(s.height(t)-y) <= step for s in options)):
             # Coplanar strips in adjacent SEBD meshes need not share
@@ -444,6 +465,53 @@ def _riser(faces, upper, top, lower_y, delta):
             if math.dist(a, top) + math.dist(top, b) <= math.dist(a, b) + EPS:
                 return True
     return False
+
+
+def _rim_contact(faces, p, q, step, delta, radius, mounting):
+    """Physics._create_char_ctrl:399–410. Probe the uphill capsule rim.
+
+    Require an unbroken mesh from *both* centre rays to one sloping
+    triangle. Never search for a floor by the requested endpoint height.
+    """
+    for face in faces:
+        if face.body.layer != STATIC:
+            continue
+        a, b, c = face.triangle
+        x, y, z = (j-i for i, j in zip(a, b))
+        u, v, w = (j-i for i, j in zip(a, c))
+        nx, ny, nz = y*w-z*v, z*u-x*w, x*v-y*u
+        length = math.hypot(nx, nz)
+        if not EPS < length <= ny:
+            continue
+        dx, dz = -radius*nx/length, -radius*nz/length
+        start = (p[0]+dx, p[1], p[2]+dz)
+        end = (q[0]+dx, q[1], q[2]+dz)
+        rim = _clip(face, start, end)
+        if (not rim or rim.start or rim.end != 1 or abs(rim.height(1)-q[1]) > delta
+                or not mounting and abs(rim.y-p[1]) > delta):
+            continue
+        # A mount change may settle from the inner part of the same
+        # slope onto its rim once. Subsequent rises must follow its grade.
+        inner = _clip(face, p, start)
+        if (not inner or not inner.start or inner.height(inner.start) > p[1]+delta
+                or not mounting and q[1]-p[1] > rim.dy + abs(q[1])*2**-23):
+            continue
+        for point, edge, height in ((p, start, rim.y), (q, end, rim.height(1))):
+            base = max((s.y for f in faces if f.body == face.body
+                        and (s := _clip(f, point, point)) and s.y <= point[1]+delta),
+                       default=-math.inf)
+            if not delta < point[1]-base <= step:
+                break
+            radial = trace(faces, (point[0], base, point[2]), (edge[0], height, edge[2]),
+                           EPS, EPS)
+            if not radial.path or any(s.face.body != face.body for _, _, s in radial.path):
+                break
+        else:
+            path = ((0., 1., rim),)
+            if any(_blocked(f, p, q, path) for f in faces if f is not face):
+                return Support('blocked')
+            return Support('supported', rim.height(1), path)
+    return UNSUPPORTED
 
 
 def _step_across(faces, p, q, step, delta):
@@ -667,9 +735,15 @@ class GroundMotion:
             with self._lock:
                 self._pending.discard(request)
 
-    def query(self, scene, p, q, *, steps=False):
+    def query(self, scene, p, q, *, steps=False, radius=0., mounting=False):
         try:
-            if _disabled() or not (tiles := _tiles(p, q)):
+            lo, hi = p, q
+            if radius:
+                if not 0 < math.dist(p[::2], q[::2]) <= radius:
+                    return UNSUPPORTED
+                lo = (min(p[0], q[0])-radius, p[1], min(p[2], q[2])-radius)
+                hi = (max(p[0], q[0])+radius, q[1], max(p[2], q[2])+radius)
+            if _disabled() or not (tiles := _tiles(lo, hi)):
                 return UNAVAILABLE
             scene = str(scene)
             with self._lock:
@@ -679,7 +753,7 @@ class GroundMotion:
                     request = scene, tiles
                     if request not in self._pending and len(self._pending) < 4:
                         self._pending.add(request)
-                        self._worker.submit(self._warm, request, tuple(p), tuple(q))
+                        self._worker.submit(self._warm, request, tuple(lo), tuple(hi))
                     return UNAVAILABLE
                 grids = []
                 for tile in tiles:
@@ -688,10 +762,12 @@ class GroundMotion:
                     grids.append(grid)
             faces = {}
             for grid in grids:
-                for x in _cells(*sorted((p[0], q[0]))):
-                    for z in _cells(*sorted((p[2], q[2]))):
+                for x in _cells(*sorted((lo[0], hi[0]))):
+                    for z in _cells(*sorted((lo[2], hi[2]))):
                         for face in grid.get((x, z), ()):
                             faces[id(face)] = face
+            if radius:
+                return _rim_contact(faces.values(), p, q, step, delta, radius, mounting)
             result = trace(faces.values(), p, q, step, delta, steps=steps)
             if steps and faces and not result.path and result.status != 'blocked':
                 # A vertical wall can be the only loaded geometry on this

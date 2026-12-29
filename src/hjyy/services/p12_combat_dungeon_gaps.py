@@ -892,7 +892,11 @@ class Fields:
 
         def matching_receipt():
             for index, (number, targets) in zone.receipts.items():
-                if (not hit and not targets and index in zone.miss_candidates
+                # Nonempty receipts get a miss snapshot only on a complete
+                # kill. Require a recorded victim among the raw candidates.
+                # Either acknowledgement consumes the same receipt once.
+                if (not hit and index in zone.miss_candidates
+                        and (not targets or not targets.isdisjoint(ids))
                         and zone.miss_candidates[index].issuperset(ids)):
                     return index
                 if hit and number == data[1] and targets.issuperset(ids):

@@ -29,6 +29,7 @@ class GuideJump:
     task: str
     number: int
     choice: int
+    section: int | None = None
 
     def current(self, player):
         tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
@@ -97,6 +98,34 @@ def _guide_jump(world, player, current, now):
                                          character=body.id)
                 return xianyu_roof.ScriptedJump((route,), now,
                                                 guide=GuideJump(tid, number, int(spec[3])))
+
+
+def _active_jump(world, player, scope, key, now):
+    """Guider.set_jump_point:894–899, StateGuiderJump:55–75.
+
+    A multi-stage lesson sets the destination on the first active step.
+    It starts from the player's checked pose, before the section finishes.
+    """
+    progress = getattr(player, 'guide_progress', None)
+    tid, number, epoch = key
+    if not progress or progress.epoch != epoch or not progress.active:
+        return
+    section, step = progress.active
+    row = world.tw.rows['guider_task'].get(step, {})
+    spec = row.get('special_list') or ()
+    body, travel = player.actor.body, player.travel
+    if (row.get('period') != section or row.get('special') != 'jump'
+            or row.get('related_task_id') != number or len(spec) != 4
+            or not position(spec[:3]) or not float(spec[3]).is_integer()
+            or not player.air.on_land or travel.relocation or travel._last_pose != body.position
+            or math.dist(body.position[::2], spec[:3:2]) > travel.limits.burst + ARRIVAL_RADIUS
+            or not any(e.dest == spec[:3] and abs(e.start[1]-body.position[1])
+                       <= xianyu_roof.START_NAV_DIST for e in task_edges(world.tw, number)[0])):
+        return
+    edge = xianyu_roof.Edge(step, body.position, spec[:3], 0)
+    route = xianyu_roof.Route(scope, body.position, edge, player.session, character=body.id)
+    guide = GuideJump(tid, number, int(spec[3]), section)
+    return xianyu_roof.ScriptedJump((route,), now, guide=guide)
 
 
 def task_edges(tw, number):
@@ -340,6 +369,10 @@ async def local_move(session, name, args):
                              and not (type(space_id) is int and space_id == 0
                                       and session.app.space.matches(player))):
                 _trace(player, number, 'wrong_space')
+                return
+            if (space_id == session.app.codec.wire(scope[1])
+                    and (guided := _active_jump(world, player, scope, key, now))):
+                player.air.scripted = guided
                 return
             row = world.tw.get('tasks', number)
             ground = row['target_position']

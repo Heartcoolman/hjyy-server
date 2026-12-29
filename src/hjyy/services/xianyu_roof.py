@@ -251,7 +251,21 @@ class Qfly:
         return (self.elapsed <= elapsed < self.end + MAX_GAP
                 and (elapsed - self.elapsed <= MAX_GAP or self.phase >= self.reach))
 
-    def check(self, xyz, elapsed):
+    def interrupted_at(self, point):
+        # StateGuiderJump.leave:151 reports the physics pose, not necessarily
+        # the last sample sent before the guide paused. Check only the next
+        # jitter interval on this clip. The STOP cannot advance the actor.
+        for (t, a), (u, b) in zip(self.keys, self.keys[1:]):
+            if u < self.phase or t > self.phase + JITTER:
+                continue
+            along, length, error = _projection(a, b, point)
+            if length and error <= ARRIVAL_RADIUS:
+                phase = t + (u-t)*max(0., min(1., along/length))
+                if self.phase <= phase <= self.phase + JITTER:
+                    return True
+        return False
+
+    def check(self, xyz, elapsed, *, guide_transition=False):
         # Find one common phase for all three axes on the clipped polyline.
         # Neither an earlier segment nor a plausible XZ at a different height
         # can satisfy the test. Per-step time and total time are both bounded.
@@ -265,6 +279,10 @@ class Qfly:
         dt = elapsed - self.elapsed
         low = max(self.phase, elapsed - JITTER)
         high = min(self.phase + dt + JITTER, elapsed + JITTER)
+        if guide_transition:
+            # P2850–54: the next cue resumes the animation one physics
+            # tick ahead of the pose sender. Never add to elapsed credit.
+            high += POSE_INTERVAL
         if low > high:
             raise MoveError('invalid_navigation_route', stage='step')
         start = max(0, bisect_right(self.keys, low, key=itemgetter(0)) - 1)
@@ -312,6 +330,7 @@ class NavigationFlight:
     motion: Qfly | None = None
     closed: bool = False
     guide: object | None = None
+    guide_transition_used: bool = False
 
     @property
     def start(self):
@@ -437,7 +456,15 @@ class NavigationFlight:
                 player.travel.limits.destination(xyz, yaw)
                 if not 0 <= speed <= player.travel.limits.max_speed:
                     raise MoveError('speed_range')
-                self.passed |= self.motion.check(xyz, now - self.started)
+                transition = False
+                if self.guide and self.guide.section and not self.guide_transition_used:
+                    progress = getattr(player, 'guide_progress', None)
+                    following = self.guide.section, self.path.edge.nav + 1
+                    transition = bool(progress and progress.epoch == player.view.epoch
+                                      and progress.active == following)
+                    self.guide_transition_used = transition
+                self.passed |= self.motion.check(xyz, now - self.started,
+                                                 guide_transition=transition)
             except MoveError:
                 self.cancel(player)
                 raise
@@ -707,12 +734,14 @@ async def local_locked(world, player, start, args, now, *, flight=None):
         jump.cancel(player)
         return await jump.warp.finish(world, player, args, now)
     if jump.guide:
-        # The skill guide can interrupt in midair. STOP never promotes
-        # the requested destination, only a checked pose can start a skill.
-        if (jump.passed and jump.valid(player, now) and jump.guide.skill_ready(player)
+        # StateGuiderJump:59–62 sets _can_use_skill only for choice 4.
+        # STOP never promotes its position, only a checked pose can start a skill.
+        if (jump.passed and jump.valid(player, now) and jump.guide.choice == 4
+                and jump.guide.skill_ready(player)
                 and type(args[1]) in (int, bool) and args[1] == 1
                 and type(args[0]) is list and position(tuple(args[0]))
-                and math.dist(args[0], jump.last) <= ARRIVAL_RADIUS):
+                and (math.dist(args[0], jump.last) <= ARRIVAL_RADIUS
+                     or jump.motion.interrupted_at(args[0]))):
             player.travel.guide_stop = jump.path.scope, now, jump.last
         jump.cancel(player)
         return

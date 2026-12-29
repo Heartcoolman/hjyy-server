@@ -550,7 +550,20 @@ class _Relocation:
     source: tuple
     anchor: tuple
     deadline: float
+    approach: tuple | None = None
     reminded: bool = False
+
+    def in_transit(self, xyz, now):
+        # A trap can fire between two ordinary running samples. Android
+        # continues on the incoming heading until on_transform_updated.
+        # This envelope only discards input. It never credits a position.
+        if not self.approach or math.dist(xyz, self.anchor) <= ARRIVAL_RADIUS:
+            return False
+        ux, uz, rate = self.approach
+        age = min(now, self.deadline) - (self.deadline - DELIVERY_TIMEOUT)
+        dx, dy, dz = (b-a for a, b in zip(self.source, xyz))
+        return (age >= 0 and 0 < dx*ux + dz*uz <= rate*age + ARRIVAL_RADIUS
+                and math.hypot(dx*uz - dz*ux, dy) <= ARRIVAL_RADIUS)
 
 
 @dataclass(slots=True)
@@ -566,6 +579,7 @@ class Travel:
     queued: _QueuedRoot | None = None
     _seen_cast: object | None = None
     _last_pose: tuple | None = None
+    _approach: tuple | None = None
     _actor: object | None = None
     relocation: _Relocation | None = None
     tutorial_recovery: tuple | None = None
@@ -585,6 +599,7 @@ class Travel:
     horizontal_used: float = 0.
     vertical_used: float = 0.
     shore: tuple | None = None
+    mount_origin: tuple | None = None
     unverified_floor: tuple | None = None
     guide_stop: tuple | None = None
     air_skill: _AirSkill | None = None
@@ -610,7 +625,11 @@ class Travel:
         self.clear_tail()
         self.roll = self.skill = self.banquet_dash = self.deck_end = self.landing = None
         self.horizontal_used = self.vertical_used = 0.
-        self.shore = self.unverified_floor = None
+        self.shore = self.unverified_floor = self.mount_origin = None
+        # transform_locked cancels airborne state before relocating. The
+        # last checked heading, like _last_pose, is evidence, never credit.
+        if reason != 'cancelled':
+            self._approach = None
         self.guide_stop = self.air_skill = None
 
     def bind(self, player):
@@ -618,6 +637,7 @@ class Travel:
         if self._scope is not None and (self._scope != scope or self._actor is not player.actor):
             self.interrupt('scene_or_actor')
             self._last_pose = None
+            self.relocation = None
         self._scope, self._actor = scope, player.actor
 
     def warm_ground(self, player):
@@ -928,7 +948,9 @@ class Travel:
         self.previous_ground = None
         self.landing = None
         if source and anchor and math.dist(source, anchor) > 2 * ARRIVAL_RADIUS:
-            self.relocation = _Relocation(source, anchor, now + DELIVERY_TIMEOUT)
+            approach = (self._approach if source == self._last_pose
+                        and 0 <= now-self.updated <= POSE_INTERVAL else None)
+            self.relocation = _Relocation(source, anchor, now + DELIVERY_TIMEOUT, approach)
         self._last_pose = anchor
         # Leave room for Android to settle on terrain. A full burst here
         # would let a delayed pre-transfer sample undo a short relocation.
@@ -937,16 +959,17 @@ class Travel:
         self.interrupt('relocation')
 
     def stale_relocation(self, player, xyz, now):
+        self.bind(player)
         pending = self.relocation
         if not pending:
             return False
         if player.pending or player.actor.body.position != pending.anchor:
             self.relocation = None
             return False
-        # Only an old-side residual is silent. A coordinate near neither
-        # endpoint falls through to the normal wall, speed and distance tests.
+        # Only discard a source residual or its bounded continuation.
+        # Unrelated poses still go through wall, speed and distance checks.
         radius = min(self.limits.burst, math.dist(pending.anchor, pending.source) / 2)
-        return math.dist(xyz, pending.source) < radius
+        return math.dist(xyz, pending.source) < radius or pending.in_transit(xyz, now)
 
     async def remind_relocation(self, player, now):
         pending = self.relocation
@@ -965,10 +988,11 @@ class Travel:
                     scene=body.spaceno)
 
     def mount_changed(self, player, mounted):
-        """Only an accepted shallow-water mount can start a capsule change."""
+        """Bind one rim adjustment to the mount pose. Water also has its own footprint."""
         from .p10_scene import root
         self.bind(player)
         self.shore = None
+        self.mount_origin = player.actor.body.position if mounted else None
         water = root(player, 'jump')
         if mounted and water.get('InWater') and not water.get('InDeepWater'):
             self.shore = self.unverified_floor or player.actor.body.position
@@ -985,8 +1009,18 @@ class Travel:
         # A water flag is not evidence of a floor. A ground trace can
         # already be valid while the independent contact RPC is in flight.
         support = None
+        rim = False
         if not water.get('InDeepWater') and horizontal <= available:
             support = engine.query(scene, old, xyz, steps=True)
+            if (0 < horizontal < ARRIVAL_RADIUS and rise > 0 and support.status == 'unsupported'
+                    and not engine.query(scene, old, old).path):
+                tw = player.session.app.world.tw
+                model = tw.rows['model'].get(_model(tw, player.actor.body), {})
+                radius, *_ = model.get('cap_box') or (0.,)
+                if horizontal <= radius:
+                    support = engine.query(scene, old, xyz, radius=radius,
+                                           mounting=self.mount_origin == old)
+                    rim = True
             if support.status == 'blocked':
                 raise MoveError('active_airwall', riding=True)
         if horizontal and support and support.path:
@@ -1000,7 +1034,7 @@ class Travel:
                     if prev != point and any(crosses_wall(w, prev, point) for w in walls):
                         raise MoveError('active_airwall', support_y=support.height)
                     prev = point
-            return horizontal, support.height
+            return (math.dist(old, xyz) if rim else horizontal), support.height
         step, grade = _ground_limits(scene)
         # Physics:399–410 changes the capsule on water contact. Constrain
         # the entire transition to the original footprint, even if the water
@@ -1133,6 +1167,13 @@ class Travel:
         if self.banquet_dash and has_position and player and not player.combat.cast:
             self.banquet_dash = None
         if player and has_position:
+            self._approach = None
+            if old != xyz:
+                self.mount_origin = None
+            length = math.hypot(dx, dz)
+            if (length > ARRIVAL_RADIUS and arrival_yaw is None and not player.air.active
+                    and not motion and not self.relocation and distance <= available):
+                self._approach = dx/length, dz/length, maximum
             if not riding or support_y is not None or math.hypot(dx, dz) >= ARRIVAL_RADIUS:
                 self.unverified_floor = None
             elif old != xyz and self.unverified_floor is None:
