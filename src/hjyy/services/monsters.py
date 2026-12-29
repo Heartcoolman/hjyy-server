@@ -370,7 +370,16 @@ class Monster:
         # 172 rows, among them weather monsters 72001/72002, have no release_range.
         # Inference: only the reservation leash applies to them.
         release = row.get('release_range')
-        return (distance(self.point.location.position, pos) <= row['reservation_range']
+        if self.point.task_id and 'reservation_range' not in row:
+            # TW tasks.special_monsters_no includes templates with no public
+            # reservation. Use the same authored leash as dungeon_point.
+            # With no range evidence a hit still counts, but cannot start pursuit.
+            leash = release or row.get('sight_range')
+            if leash is None:
+                return False
+        else:
+            leash = row['reservation_range']
+        return (distance(self.point.location.position, pos) <= leash
                 and (release is None or distance(self.position, pos) <= release))
 
     def advance(self, world, viewer, actor, now):

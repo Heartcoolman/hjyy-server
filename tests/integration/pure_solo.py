@@ -53,6 +53,9 @@ class Traveller(FieldPeer):
 
 
 class ShaolinJourney(OfflineTest):
+    school = 2
+    character_name = '少林行者'
+
     async def asyncSetUp(self):
         loop = asyncio.get_running_loop()
         self.addCleanup(loop.set_debug, loop.get_debug())
@@ -87,9 +90,9 @@ class ShaolinJourney(OfflineTest):
             if create:
                 self.assertEqual(roles, [])
                 # Only the outgoing create_player form is changed.
-                body = self.tw.get('school_show', 2)['bodytype'][0]
-                with patch.dict(CHARACTER, school=2, body_type=body):
-                    self.pid = await raw.create('少林行者')
+                body = self.tw.get('school_show', self.school)['bodytype'][0]
+                with patch.dict(CHARACTER, school=self.school, body_type=body):
+                    self.pid = await raw.create(self.character_name)
             else:
                 self.assertEqual([role['id'] for role in roles], [self.pid])
             await raw.enter(self.pid)
@@ -103,9 +106,11 @@ class ShaolinJourney(OfflineTest):
         self.role = self.server.world.players[raw.entity.guid]
         await self.rpc('loading_completed', {})
         await self.arrive()
-        self.basic = self.tw.get('skill_panel', (2, 0))['default_skill']
+        self.basic = self.tw.get('skill_panel', (self.school, 0))['default_skill']
+        swings = {self.basic} | {n for n, row in self.tw.rows['avatar_skill_base'].items()
+                                 if row.get('main_skill') == self.basic}
         self.cues = {n: [r['hit_point'] for r in self.tw.rows['hit_points'].values()
-                         if r.get('skill_id') == n and r.get('damage_pct')] for n in (201, 202, 203)}
+                         if r.get('skill_id') == n and r.get('damage_pct')] for n in swings}
 
     async def stop(self):
         await self.stack.aclose()  # Closes the socket, listener, watch tasks and SQLite handle.
@@ -173,6 +178,11 @@ class ShaolinJourney(OfflineTest):
         # SkillHelper.report_to_server:283 and _sync_hit:687. Shaolin's second
         # swing has two damage cues. The server checks area, damage and credit.
         actor, combat = self.role.actor, self.role.combat
+        # Walking to the next target can outlast a combo. Let the normal
+        # combat tick retire it and wait out the resulting basic attack CD.
+        if combat.combo and self.now >= combat.combo_until:
+            await self.peer.wait_for(lambda: not combat.combo)
+        self.now = max(self.now, combat.deadlines.get(self.basic, 0))
         xyz, yaw = list(actor.body.position), actor.body.yaw
         seq, skill = combat.last_tid + 1, combat.combo or self.basic
         others = [m for k, m in self.role.view.private_monsters.items()
@@ -321,10 +331,13 @@ class ShaolinJourney(OfflineTest):
         self.assertEqual(self.props['tasks_finish_map'][no], 1)
         self.completed.append(no)
         if no == 15250:
-            self.assertEqual(self.peer.raw.map_no, rules.school_landing(self.tw, 2)[0])
+            self.assertEqual(self.peer.raw.map_no, rules.school_landing(self.tw, self.school)[0])
             await self.rpc('loading_completed', {})
-            # Step off the arrival point to trigger the first school quest.
-            await self.walk(position_for_objective(self.tw, self.tw.get('tasks', 4000), rules.DIALOG)[1])
+            await self.step_ashore()
+
+    async def step_ashore(self):
+        # Step off the arrival point to trigger the first school quest.
+        await self.walk(position_for_objective(self.tw, self.tw.get('tasks', 4000), rules.DIALOG)[1])
 
     async def visit(self, scene, pos):
         if self.peer.raw.map_no == scene:

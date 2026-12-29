@@ -225,12 +225,19 @@ def _build_main_graph(tw):
     for n, pres in pre_map.items():
         for p in pres:
             children[p].add(n)
-            # Keep old saves reachable through pre_task, but prefer the
-            # explicit intermediate step on resume (42377 -> 42466 -> 42378).
-            if len(post_map[p]) == 1 and n not in post_map[p]:
-                via, = post_map[p]
-                if post_map[via] == {n} and pre_map[via] == {p}:
-                    insertions[via] = n
+            # pre_task can predate an entire inserted sequence. Keep that
+            # edge for validating old history, but never skip or replay the
+            # reciprocal post_task path (2754 -> 2818 -> 2819 -> 2755).
+            previous, path = p, set()
+            while len(post_map[previous]) == 1:
+                via, = post_map[previous]
+                if via == n:
+                    insertions.update(dict.fromkeys(path, n))
+                    break
+                if via in path or pre_map[via] != {previous}:
+                    break
+                path.add(via)
+                previous = via
 
     # Forward reachability for branch-descendant sets uses both post_task and
     # pre_task links (some branch roots such as 2460 have no post_task and link
@@ -349,6 +356,32 @@ def guide_parent(tw, row):
             return parent
 
 
+def completed_school_hub(tw, history):
+    """Find the shared public destination after the school introductions.
+
+    TW tasks[6020].pre_task omits the newer schools. Follow the completed
+    school's forward edge and require the destination itself to be complete.
+    """
+    scenes = set()
+    for number, finished in history.items():
+        if finished is not True or not is_generic_main(tw, number):
+            continue
+        row = _task(tw, number)
+        if not row.get('school_no'):
+            continue
+        for child in row.get('post_task', ()):
+            if history.get(child) is not True or not is_generic_main(tw, child):
+                continue
+            target = _task(tw, child)
+            scene = target.get('target_space')
+            if (target.get('auto_fetch_task') and not target.get('school_no')
+                    and tw.rows['scene_info'].get(scene, {}).get('space_type') == 0):
+                scenes.add(scene)
+    if len(scenes) == 1:
+        scene, = scenes
+        return transfer_target(tw, {}, scene)
+
+
 def _drop_side_leaves(tw, pool, school, done, level, cap):
     """Prefer a chapter edge. Keep its qiyu guide only while that edge is locked."""
     pool = list(dict.fromkeys(pool))
@@ -370,7 +403,8 @@ def _drop_side_leaves(tw, pool, school, done, level, cap):
     return _sort_main_first(tw, pool)
 
 
-def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None) -> list[int]:
+def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None,
+                    *, choices=None) -> list[int]:
     """按 post_task / 门派入口 / debate 已选分支推导可接的通用主线任务列表。"""
     done_set = {n for n, flag in done.items() if flag is True} if isinstance(done, dict) else set(done or ())
     result = []
@@ -378,6 +412,11 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
     def push(seq):
         for n in _drop_side_leaves(tw, seq or (), school, done_set, level, level_cap):
             if n not in result and _eligible_node(tw, school, done_set, n, level, level_cap):
+                row = _task(tw, n)
+                if row.get('ending_value'):
+                    from . import tasks
+                    if not tasks.available_ending(tw, row, done_set, choices):
+                        continue
                 result.append(n)
 
     if chosen_next:
