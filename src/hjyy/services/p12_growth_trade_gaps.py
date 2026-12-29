@@ -262,15 +262,6 @@ class Purchase:
                 require(update.rowcount == len(self.fills), NO_FILL)
 
 
-def _shop_parents(npc):
-    # npc_func.start_to_transacting:642–657. Function 13 opens a shop parent.
-    for key, function in npc.items():
-        if function == 13 and key.startswith('button_') and key.endswith('_function'):
-            params = npc.get(key.removesuffix('function') + 'params', ())
-            if len(params) == 1:
-                yield params[0]
-
-
 def _smith(tw):
     """homeland_armory_qingtie:38 uses exchange way 1. The refund currency
     selects a unique token parent and NPC. Only that NPC's own child shops
@@ -284,11 +275,11 @@ def _smith(tw):
         parents = tw.rows['npcshop_parent_types']
         sources = {k for k, v in parents.items() if v.get('show_token_id') == (coin,)}
         vendors = [(n, npc) for n, npc in tw.rows['npcs'].items()
-                   if not sources.isdisjoint(_shop_parents(npc))]
+                   if not sources.isdisjoint(shop.shop_parents(npc))]
         require(len(vendors) == 1 and coin in tw.rows['wealth_token_definition'], shop.FORBIDDEN)
         vendor, npc = vendors[0]
         shops = {}
-        for parent in _shop_parents(npc):
+        for parent in shop.shop_parents(npc):
             for child in parents[parent]['child_types']:
                 number = child['type_id']
                 spec = tw.get('npcshop_sub_types', number)
@@ -370,7 +361,7 @@ def _voucher(tw, material, row, item, bind):
                 return False
             npc = tw.rows['goto_btn_config'].get(params[0], {}).get('npc_id')
             parent = tw.get('npcshop_sub_types', row['npcshop_np'])['npcshop_type']
-            if parent not in _shop_parents(tw.rows['npcs'].get(npc, {})) or item['subtype'] != 21:
+            if parent not in shop.shop_parents(tw.rows['npcs'].get(npc, {})) or item['subtype'] != 21:
                 return False
         for raw in preview['random_rewards_display']:
             number, bound = day_play.split_bound(raw, tw)

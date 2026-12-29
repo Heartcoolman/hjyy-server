@@ -157,9 +157,10 @@ def refresh(data, tw, now):
     total = sum(state['play_liveness'].values())
     state['refresh_time'] = int(now)
     new_week = last_day is None or week_of(last_day) != week_of(today)
-    for play_no in state['play_times']:
-        if new_week:
+    if new_week:
+        for play_no in state['play_times_weekly']:
             state['play_times_weekly'][play_no] = 0
+    for play_no in state['play_times']:
         if _resets(tw, play_no, last_day, today):
             state['play_times'][play_no] = 0
     for play_no in state['play_liveness']:
@@ -279,7 +280,7 @@ async def settle_expired_locked(world, player, now):
 
 def receive_reward(data, tw, level_id, *, bound):
     """Claim one reached box. The caller has already run refresh()."""
-    if level_id not in tw.rows['day_play_reward']:
+    if type(level_id) is not int or level_id not in tw.rows['day_play_reward']:
         return NUM_INVALID
     state = data[DAY_PLAY]
     if not state['rewards'].get(level_id):
