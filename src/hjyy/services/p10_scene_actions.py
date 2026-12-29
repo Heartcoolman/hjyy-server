@@ -107,15 +107,12 @@ async def _speed(world, player, data, flag):
         raise Refused('not_mounted')
     if flag and (mounts.blocked(player) or player.combat.in_battle):
         raise Refused('cannot_navigate')
-    local = getattr(player, 'b3_scene_runtime', {})
-    boost = (local.get('scope') == (player.view.epoch, player.actor.body.spaceno, player.space_id)
-             and local.get('boost_mount') == number and time.monotonic() < local['boost_until']
-             and mobile(player))
-    speed, _ = mounts.riding_speed(world.tw, mount, inventory, flag, boost, character=root(player, 'character'))
+    patch = mounts.live_speed(world, player, mount=mount, data=inventory, navigating=flag)
+    speed = patch['move_data']['speed']
     if not math.isfinite(speed) or speed <= 0:
         raise Refused('invalid_speed')
-    if root(player, 'attr').get('SPD_RIDE_FAST') != speed:
-        receipts = await commit(world, [(player, {'attr': {'SPD_RIDE_FAST': speed}})])
+    if mounts.speed_changed(player, patch):
+        receipts = await commit(world, [(player, patch)])
         await finish(world, receipts, player)
     data.navigating = number if flag else 0
 
@@ -391,7 +388,11 @@ async def tick(world, player, data, now):
         if not mount.get('is_riding') or mount.get('used_mount') != str(data.navigating):
             data.navigating = 0
         elif player.combat.in_battle or mounts.blocked(player):
-            await _speed(world, player, data, False)
+            # An immobilizing effect can cancel navigation on the combat tick.
+            # Keep the correction in memory alongside the effect itself.
+            patch = mounts.live_speed(world, player, mount=mount, navigating=False, boost=False)
+            mounts.refresh_live(player, patch)
+            data.navigating = 0
     current = realm(world)
     for guid, entry in list(current.swimming.items()):
         if entry[3] <= now:

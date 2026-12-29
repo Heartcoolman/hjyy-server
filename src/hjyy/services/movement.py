@@ -604,14 +604,17 @@ class Travel:
         if player and arrival_yaw is None and old != xyz:
             xyz = _wall_contact(player, old, xyz)
         maximum = max(self.limits.max_speed, speed_limit or 0)
-        riding = None
+        riding = False
         if player is not None and arrival_yaw is None and not player.air.active:
             from .mounts import motion_limit
-            riding = motion_limit(player, now, xyz)
-            if riding is not None:
-                # Same verified rate as SPD_RIDE_FAST. The generic transport
-                # ceiling also covers boats and swimming and masks slower rides.
-                maximum = riding
+            from .p10_scene import root
+            mount = root(player, 'mount')
+            riding = mount.get('is_riding', False)
+            limit = motion_limit(player, now, xyz, mount=mount)
+            if limit is not None:
+                # The map ceiling covers transitions such as water dashes
+                # and slides. A mount always has its own stricter envelope.
+                maximum = limit if riding else max(maximum, limit)
                 # PositionInfo carries float32. Tolerate only rounding of
                 # the reported rate, never grant extra distance.
                 if speed > maximum and math.isclose(speed, maximum, rel_tol=1e-7):
@@ -643,7 +646,7 @@ class Travel:
             returning = (old[::2] == xyz[::2] and xyz[1] < old[1]
                          and distance <= available + min(vertical_return, self.limits.burst))
             moving = reverse or motion and motion.covers(old, xyz, yaw, now, elapsed, self.limits, available)
-            if (self.queued and player and has_position and riding is None and not self.relocation
+            if (self.queued and player and has_position and not riding and not self.relocation
                     and distance <= maximum * elapsed):
                 moving = self.queued.covers(player, xyz, now, available, burst / maximum)
             airborne = player and (axes and player.air.within_stage(xyz, axes, now, burst)
@@ -653,7 +656,7 @@ class Travel:
                 deck_return = deck_catchup(player, xyz, elapsed)
             if arrival_yaw is not None or not (returning or moving or airborne or deck_return):
                 detail = dict(available=round(available, 4), distance=round(distance, 4))
-                if riding is not None:
+                if riding:
                     detail['riding'] = True
                 if player and player.air.active:
                     detail['vertical_return'] = round(vertical_return, 4)

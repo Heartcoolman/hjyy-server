@@ -100,52 +100,179 @@ def _purge(mount, data, now):
     return bool(expired or stale)
 
 
-def _speeds(tw, mount, data, character=None):
-    # formula_player config(move_speed, ..., spd_mode). The only available
-    # speed profile is move_speed[1]. Server input comes only from server tables.
-    base = generation_index(tw, 'ride_base', 1, lambda: evaluate(
-        tw, 'player', ('BASE_SPD_SLOW', 'BASE_SPD_FAST', 'BASE_SPD_RIDE_FAST'), {'spd_mode': 1}))
-    result = {key.removeprefix('BASE_'): float(v) for key, v in base.items()}
-    if mount['is_riding']:
-        model = tw.get('ride_data', data['dress_mount'])
-        mode = tw.get('riding_mode_data', mount['riding_mode'])
-        result['SPD_RIDE_FAST'] *= 1 + mode.get('speedup', model.get('speedup', 0))
-        if character:
-            result['SPD_RIDE_FAST'] *= growth.ride_talent_multiplier(character, tw)
+# MainPlayerService:487–512, physic_consts.SPEED_RATE, space_common.SpaceTag:1249.
+_SPEED_RATE = 60.0
+_MULTI_ROB = 98
+_STATS = ('SPD_SLOW', 'SPD_FAST', 'SPD_RIDE_FAST')
+_RATE_FIELDS = tuple(key + '_RATE' for key in _STATS)
+
+
+def _rates(rows):
+    """formula_player VARI_SPD_* takes the sum of fractional rates on steady speed."""
+    result = {}
+    for row, stacks in rows:
+        # buffs[112283_1] has different rates for walking, running and riding.
+        # change_move_speed duplicates the slow rate there. Never add it twice.
+        # buffs[400026_1] explicitly describes -0.1 as a 10% slow. The only
+        # untyped value outside [-1,1] (a transformation) has no proven unit.
+        if not any(key in row for key in _RATE_FIELDS):
+            delta = row.get('change_move_speed', 0)
+            if delta and -1 <= delta <= 1:
+                for stat in _STATS:
+                    result[stat] = result.get(stat, 0.) + delta
+            continue
+        columns = row.get('buff_level_coefficient_name', ())
+        for stat, key in zip(_STATS, _RATE_FIELDS):
+            if key in row:
+                value = row[key]
+                if key in columns:
+                    # buffs[3168219_1]: 5% per layer, not 100% per layer.
+                    value *= row['buff_level_coefficient'][stacks - 1][columns.index(key)]
+                result[stat] = result.get(stat, 0.) + value
     return result
 
 
-def riding_speed(tw, mount, data, navigating=False, boost=False, *, character=None):
-    """Return the public speed and the same speed in world units per second.
-
-    Physics.reset_navi_speed:951, Ride:165-173,892, AnimStateBase._run_acc:590.
-    SERVER_DRAFT_POLICY: for the boost window publish the peak attainable
-    speed (acceleration * duration above cruising, capped by speed_node).
-    No client-supplied speed, cooldown or accumulated multipliers are used.
-    """
-    row = tw.get('ride_data', data['dress_mount'])
-    rate = _speeds(tw, {'is_riding': False}, {})['SPD_RIDE_FAST'] / tw.get('move_speed', 1)['riding_run']
-    speed = _speeds(tw, mount, data, character)['SPD_RIDE_FAST'] / rate
-    if navigating:
-        speed *= row.get('navigate_speed_key', 1.) * row.get('navigate_speed_up', 1.)
-    if boost and row.get('acc_cd'):
-        speed += row['accelerate_add'] * row['max_acc_time']
-        if row.get('speed_node'):
-            speed = min(speed, row['speed_node'][-1])
-    return speed * rate, speed
+def speed_rates(effects):
+    # Combat owns expiry, exclusivity and charge_level. Buffs.speed_rate is
+    # SERVER_ONLY (common_prop/buff_base.py:85), never a second wire modifier.
+    return _rates((fx.row, fx.stacks) for fx in effects.values())
 
 
-def motion_limit(player, now, xyz):
+def _restored_rates(tw, state):
+    # Combat.restore_checkpoint has already filtered expired effects before
+    # mounts.initialize. Paid jump dismounts also receive only the draft.
+    fields = state.get('buffs_data', {}).get('oc_buffs', {})
+    return _rates((tw.get('buffs', f"{item['No']}_{item['level']}"), item.get('charge_level', 1))
+                  for item in fields.values())
+
+
+def _speeds(tw, mount, data, character=None, *, deep=False, navigating=False, boost=False,
+            rates=None):
+    # formula_player BASE_SPD_* reads move_speed[1].run/crash/riding_crash
+    # and C_SPEED_RATE. STEADY_SPD_RIDE_FAST includes the mount before
+    # VARI_SPD_RIDE_FAST multiplies it by the combined talent and buff rates.
+    base = generation_index(tw, 'ride_base', 1, lambda: evaluate(
+        tw, 'player', tuple('BASE_' + k for k in _STATS), {'spd_mode': 1}))
+    result = {k: float(base['BASE_' + k]) for k in _STATS}
+    riding = mount.get('is_riding')
+    bonuses = dict(rates or {})
+    if riding:
+        row = tw.get('ride_data', data['dress_mount'])
+        mode = tw.get('riding_mode_data', mount['riding_mode'])
+        terrain = 'water_speedup' if deep else 'land_speedup'
+        result['SPD_RIDE_FAST'] *= 1 + mode.get('speedup', row.get(terrain, row.get('speedup', 0)))
+        if character and character.get('talent'):
+            talent = growth.ride_talent_multiplier(character, tw) - 1.
+            bonuses['SPD_RIDE_FAST'] = bonuses.get('SPD_RIDE_FAST', 0.) + talent
+    for key, delta in bonuses.items():
+        result[key] *= 1 + delta
+    if riding:
+        speed = result['SPD_RIDE_FAST'] / _SPEED_RATE
+        # Physics.reset_navi_speed:951 and Ride.get_navigate_speed:892.
+        if navigating:
+            speed *= row.get('navigate_speed_key', 1.) * row.get('navigate_speed_up', 1.)
+        if boost and row.get('acc_cd'):
+            # SERVER_DRAFT_POLICY: publish the peak during the server-timed
+            # window. Ride:165–173, AnimStateBase._run_acc:590.
+            speed += row['accelerate_add'] * row['max_acc_time']
+            if row.get('speed_node'):
+                speed = min(speed, row['speed_node'][-1])
+        result['SPD_RIDE_FAST'] = speed * _SPEED_RATE
+    # A zero speed makes AnimStatePlayer:380 fall back to the unmodified
+    # default. Keep one stat unit as a floor. fb_move still blocks movement.
+    return {key: max(1., value) for key, value in result.items()}
+
+
+def riding_speed(tw, mount, data, navigating=False, boost=False, *, character=None, deep=False,
+                 rates=None):
+    value = _speeds(tw, mount, data, character, deep=deep, navigating=navigating,
+                    boost=boost, rates=rates)['SPD_RIDE_FAST']
+    return value, value / _SPEED_RATE
+
+
+def speed_patch(tw, state, area=None, *, rates=None, navigating=False, boost=False):
+    """One projection for animation (MoveProp.speed), public stats and Travel."""
+    mount = state.get('mount', {})
+    speeds = _speeds(tw, mount, state.get('mounts_data'), state.get('character'),
+                     deep=state.get('jump', {}).get('InDeepWater', False),
+                     rates=_restored_rates(tw, state) if rates is None else rates,
+                     navigating=navigating, boost=boost)
+    fast = state.get('move_data', {}).get('run_mode') == 1
+    if fast and area is not None:
+        fast = tw.get('scene_info', area).get('space_type') != _MULTI_ROB
+    key = 'SPD_RIDE_FAST' if mount.get('is_riding') else 'SPD_FAST' if fast else 'SPD_SLOW'
+    return {'attr': speeds, 'move_data': {'speed': speeds[key] / _SPEED_RATE}}
+
+
+def apply_speed(state, patch):
+    state['attr'].update(patch['attr'])
+    move = state.setdefault('move_data', {})
+    move.setdefault('run_mode', 0)
+    move.update(patch['move_data'])
+
+
+def riding_flags(world, player, no, now):
+    from . import p10_scene as scene
+    if not scene.mobile(player):
+        return dict(navigating=False, boost=False)
+    local = getattr(player, 'b3_scene_runtime', {})
+    scope = player.view.epoch, player.actor.body.spaceno, player.space_id
+    return dict(navigating=scene.local(world, player).navigating == no,
+                boost=local.get('scope') == scope and local.get('boost_mount') == no
+                and now < local['boost_until'])
+
+
+def live_speed(world, player, *, mount=None, data=None, rates=None, run_mode=None,
+               navigating=None, boost=None, area=None):
+    """Read only the roots needed for the staged speed change, under the owner lock."""
+    from .p10_scene import root
+    if mount is None:
+        mount = root(player, 'mount')
+    state = dict(mount=mount, move_data=root(player, 'move_data'))
+    if run_mode is not None:
+        state['move_data']['run_mode'] = run_mode
+    if mount.get('is_riding'):
+        state.update(mounts_data=data or root(player, 'mounts_data'), jump=root(player, 'jump'),
+                     character=root(player, 'character'))
+        if navigating is None or boost is None:
+            flags = riding_flags(world, player, state['mounts_data']['dress_mount'], time.monotonic())
+            if navigating is None:
+                navigating = flags['navigating']
+            if boost is None:
+                boost = flags['boost']
+    if rates is None:
+        rates = speed_rates(player.combat.effects)
+    return speed_patch(world.tw, state, area if area is not None else player.actor.body.spaceno,
+                       rates=rates, navigating=navigating, boost=boost)
+
+
+def speed_changed(player, patch):
+    from .p10_scene import root
+    for name, fields in patch.items():
+        actual = root(player, name)
+        if any(actual.get(key) != value for key, value in fields.items()):
+            return True
+    return False
+
+
+def refresh_live(player, patch):
+    """Speed-only tick under the player lock. The world flushes this revision."""
+    if speed_changed(player, patch):
+        player.actor.properties.edit_live(patch, lambda state: apply_speed(state, patch))
+
+
+def motion_limit(player, now, xyz, *, mount=None):
     from . import p10_scene as scene
     from .movement import MoveError
 
     props = player.actor.properties
     if not props.has_root('mount'):
         return None
-    mount = props.snapshot_root('mount', View.OWNER)
-    if not mount.get('is_riding'):
-        return None
+    if mount is None:
+        mount = props.snapshot_root('mount', View.OWNER)
     world = player.session.app.world
+    if not mount.get('is_riding'):
+        return live_speed(world, player, mount=mount)['move_data']['speed']
     data = props.snapshot_root('mounts_data', View.OWNER)
     no = data['dress_mount']
     area = player.actor.body.spaceno
@@ -174,10 +301,8 @@ def motion_limit(player, now, xyz):
         old = player.actor.body.position
         if height > old[1] + ARRIVAL_RADIUS and not slope_step(old, xyz, player.travel.limits.burst):
             raise MoveError('ground_mount_lift')
-    mobile = scene.mobile(player)
-    nav = mobile and scene.local(world, player).navigating == no
-    boost = mobile and scoped and local.get('boost_mount') == no and now < local['boost_until']
-    return riding_speed(world.tw, mount, data, nav, boost, character=scene.root(player, 'character'))[1]
+    flags = riding_flags(world, player, no, now)
+    return live_speed(world, player, mount=mount, data=data, **flags)['move_data']['speed']
 
 
 def validate(state, tw):
@@ -263,20 +388,26 @@ def initialize(state, tw, scene, now):
         _clear(mount, data)
         repaired = True
     validate(state, tw)
-    state['attr'].update(_speeds(tw, mount, data, state.get('character')))
+    apply_speed(state, speed_patch(tw, state, scene))
     return repaired
 
 
 def logout_change(player, tw):
-    """Visits keep the saved home scene. Do not leave an active ride there if forbidden."""
+    """Discard navigation and boost. Visits keep the saved home's ride restrictions."""
+    mount = player.actor.properties.snapshot_root('mount', View.OWNER)
+    if not mount['is_riding']:
+        return None
     home = player.session.char.spaceno
-    if (player.actor.body.spaceno == home or not tw.get('scene_info', home).get('fb_riding')
-            or not player.actor.properties.snapshot_root('mount', View.OWNER)['is_riding']):
+    clear = player.actor.body.spaceno != home and tw.get('scene_info', home).get('fb_riding')
+    patch = live_speed(player.session.app.world, player, mount={} if clear else mount, area=home,
+                       navigating=False, boost=False)
+    if not clear and not speed_changed(player, patch):
         return None
 
     def save(state):
-        _clear(state['mount'], state['mounts_data'])
-        state['attr'].update(_speeds(tw, state['mount'], state['mounts_data'], state.get('character')))
+        if clear:
+            _clear(state['mount'], state['mounts_data'])
+        apply_speed(state, patch)
         return b'mount_logout'
 
     return save
@@ -287,12 +418,8 @@ def _snapshot(player):
     return props.snapshot_root('mount', View.OWNER), props.snapshot_root('mounts_data', View.OWNER)
 
 
-def _refresh_mount(tw, draft, *, keep_speed=False):
-    mount, data = draft['mount'], draft['mounts_data']
-    speeds = _speeds(tw, mount, data, draft.get('character'))
-    if keep_speed and mount['is_riding']:
-        speeds['SPD_RIDE_FAST'] = draft['attr']['SPD_RIDE_FAST']
-    draft['attr'].update(speeds)
+def _refresh_mount(tw, draft, area=None, **options):
+    apply_speed(draft, speed_patch(tw, draft, area, **options))
     return p8_achieve_book.recalculate_yayun(draft, tw)
 
 
@@ -316,10 +443,14 @@ def publish_event(world, player, event, *, flying=False):
 
 async def _publish(world, player, mount, data, event=None, *, key=None):
     yayun_replies = []
+    flags = (riding_flags(world, player, data['dress_mount'], time.monotonic())
+             if event is None and mount['is_riding'] else {})
+    rates = speed_rates(player.combat.effects)
+    area = player.actor.body.spaceno
 
     def save(draft):
         draft['mount'], draft['mounts_data'] = mount, data
-        yayun_replies[:] = _refresh_mount(world.tw, draft, keep_speed=event is None)
+        yayun_replies[:] = _refresh_mount(world.tw, draft, area, rates=rates, **flags)
         if key is not None:
             item = draft[NORMAL_BAG][key]
             item['wrap_count'] -= 1
