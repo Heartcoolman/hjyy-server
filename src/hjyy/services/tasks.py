@@ -805,7 +805,7 @@ def change_school(state, tw, previous, now):
                 base.setdefault(PAID_TASKS, {})[old] = True
                 clear_debate(state, tw, old)
             clear_debate(state, tw, n)
-        elif kind == 3 and tid == str(cycled_tasks.SCHOOL_LOOPS[previous]):
+        elif kind == 3 and tid == str(cycled_tasks.school_loops(tw)[previous]):
             if not cycled_tasks.abandon_task(state, tid):
                 raise FieldError((TASKS,), 'cycle_conflict')
         elif kind not in (2, 7):
@@ -823,8 +823,13 @@ def missing_reward(tw, row):
     # TW 63.1.1.79 has 47 references but no entry in HD/bin_table/rewards
     # (index9#0), rewards_switch (index156#96), rewards_old or rewards_switch_index.
     reward = row.get('reward_table_no')
-    if (row.get('chapter_no') == fenxi.FENXI_CHAPTER and reward == 350112
-            and reward not in tw.rows['rewards']):
+    if not positive(reward) or reward in tw.rows['rewards']:
+        return None
+    # Only a known dangling reference may be omitted. A missing loaded row
+    # or a changed reference must fail settlement, not erase an entitlement.
+    locked = story_engine.locked_catalog()
+    if (reward not in locked.rows['rewards']
+            and locked.rows['tasks'].get(row.get('no'), {}).get('reward_table_no') == reward):
         return reward
 
 
@@ -845,18 +850,9 @@ def reward_row(tw, row):
 
 def award(state, world, row):
     """Called inside the same detached edit as retirement and the next offer."""
-    from . import day_play
     if state['base'].get(PAID_TASKS, {}).get(row['no']):
         return
-    tw = world.tw
-    payout = reward_row(tw, row)
-    if payout.get('reward_table_no') == 219222 and row['no'] == 90122:
-        # TW common/misc.py:get_bind_item_No and avatar/stuffs.py:542.
-        # 10371116 is a bound 371116. Generic chapter grants only cover plain IDs.
-        items = day_play.roll(tw, payout['reward_table_no'], state['base']['level'])
-        day_play.grant(state, tw, items, bound=True)
-        payout = {k: v for k, v in payout.items() if k != 'reward_table_no'}
-    rules.award(state, world, payout)
+    rules.award(state, world, reward_row(world.tw, row))
 
 
 def request_error(state, tw, number, *, finish=False):

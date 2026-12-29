@@ -4,15 +4,45 @@ Every rule reads tw.rows directly (tasks, debate, debate_idx, scene_info,
 spaces.s*.npc, spaces.s*.trap, npc_navigate). No synthetic coordinates or IDs.
 """
 from collections import deque
+from functools import cache
 import math
 
-from .tables import position, positive
-from .tw_data import generation_index as _cached
+from .tables import TableError, position, positive
+from .tw_data import TwData, generation_index as _cached
 
 PROLOGUE_SCENE = 74
 PROLOGUE_END = 15250
 NPC_RADIUS = 5
 TASKS_TABLE = 'tasks'
+
+
+@cache
+def locked_catalog():
+    """Unmodified TW reference for strict contracts and callers without a world."""
+    return TwData.load()
+
+
+def linear_route(tw, start, previous=None, *, until=None):
+    """Walk reciprocal single edges. A bounded segment must have a real exit."""
+    route = []
+    number = start
+    while True:
+        row = tw.get('tasks', number)
+        edges = row.get('post_task', ())
+        if (not positive(number) or number in route or row.get('no') != number
+                or row.get('pre_task', ()) != (() if previous is None else (previous,))
+                or type(edges) is not tuple or len(edges) > 1):
+            raise TableError('tasks', number, reason='invalid_story_link')
+        route.append(number)
+        if until is None and not edges:
+            return tuple(route)
+        if not edges or not positive(edges[0]) or edges[0] in route:
+            raise TableError('tasks', number, reason='missing_story_exit')
+        if until is not None and until(row):
+            if tw.get('tasks', edges[0]).get('pre_task') != (number,):
+                raise TableError('tasks', number, reason='invalid_story_exit')
+            return tuple(route)
+        previous, number = number, edges[0]
 
 
 def _task(tw, number):
@@ -302,45 +332,58 @@ def _excluded_branches(tw, done_set, graph=None):
     return excl
 
 
-def _drop_side_leaves(tw, pool, level):
-    """Keep the 6020 → 6002 guide until its chapter sibling opens (server-only draft)."""
+def guide_parent(tw, row):
+    """A qiyu leaf resumes only through its unique reciprocal main parent."""
+    parents = row.get('pre_task', ())
+    if row.get('complete_qiyu_group') and not row.get('post_task') and len(parents) == 1:
+        parent = _task(tw, parents[0])
+        if (parent and is_generic_main(tw, parents[0])
+                and row['no'] in parent.get('post_task', ())):
+            return parent
+
+
+def _drop_side_leaves(tw, pool, school, done, level, cap):
+    """Prefer a chapter edge. Keep its qiyu guide only while that edge is locked."""
     pool = list(dict.fromkeys(pool))
-    leaves = [n for n in pool if _task(tw, n) and _task(tw, n).get('chapter_no') is None
-              and not _task(tw, n).get('post_task')]
-    non_leaves = [n for n in pool if n not in leaves]
-    if non_leaves:
-        pre_of_nonleaf = {p for n in non_leaves for p in (_task(tw, n).get('pre_task') or ())}
-        for n in leaves:
-            if n == 6002 and 2730 in non_leaves and level < _open_level(_task(tw, 2730)):
+    leaves = {n for n in pool if _task(tw, n) and _task(tw, n).get('chapter_no') is None
+              and not _task(tw, n).get('post_task')}
+    parents = {p for n in pool if n not in leaves and _task(tw, n)
+               for p in _task(tw, n).get('pre_task', ())}
+    for n in leaves:
+        row = _task(tw, n)
+        parent = guide_parent(tw, row)
+        if parent:
+            siblings = [m for m in parent['post_task'] if m != n and is_generic_main(tw, m)
+                        and parent['no'] in _task(tw, m).get('pre_task', ())
+                        and _task(tw, m).get('chapter_no') and _school_match(_task(tw, m), school)]
+            if not any(m in done or _eligible_node(tw, school, done, m, level, cap) for m in siblings):
                 continue
-            pre = set(_task(tw, n).get('pre_task') or ())
-            if pre & pre_of_nonleaf:
-                pool.remove(n)
-    ordered = _sort_main_first(tw, pool)
-    ordered.sort(key=lambda n: _task(tw, n).get('chapter_no') is None)
-    return ordered
+        if parents.intersection(row.get('pre_task', ())):
+            pool.remove(n)
+    return _sort_main_first(tw, pool)
 
 
 def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None) -> list[int]:
     """按 post_task / 门派入口 / debate 已选分支推导可接的通用主线任务列表。"""
-    done_set = set(done or ())
+    done_set = {n for n, flag in done.items() if flag is True} if isinstance(done, dict) else set(done or ())
     result = []
 
     def push(seq):
-        for n in seq or ():
+        for n in _drop_side_leaves(tw, seq or (), school, done_set, level, level_cap):
             if n not in result and _eligible_node(tw, school, done_set, n, level, level_cap):
                 result.append(n)
 
     if chosen_next:
         seq = (chosen_next,) if type(chosen_next) is int else tuple(chosen_next)
-        push(_drop_side_leaves(tw, list(seq), level))
+        push(seq)
         return result
 
     if current_row is not None:
-        if current_row.get('no') == 6002 and {6020, 6002} <= done_set:
-            # The guide is a leaf. Resume from its shared 6020 predecessor.
-            current_row = _task(tw, 6020)
-        push(_drop_side_leaves(tw, list(current_row.get('post_task') or ()), level))
+        parent = guide_parent(tw, current_row)
+        if parent and {parent['no'], current_row['no']} <= done_set:
+            push(n for n in parent['post_task'] if parent['no'] in (_task(tw, n) or {}).get('pre_task', ()))
+        else:
+            push(current_row.get('post_task'))
         return result
 
     if PROLOGUE_END not in done_set:
@@ -358,7 +401,7 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
             if n not in pool:
                 pool.append(n)
     pool = [n for n in pool if n not in excl]
-    push(_drop_side_leaves(tw, pool, level))
+    push(pool)
     return result
 
 

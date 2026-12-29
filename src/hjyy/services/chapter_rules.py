@@ -234,8 +234,8 @@ def validate(tw, item, row):
         raise FieldError(('tasks_data',), 'invalid_objective')
     # Legacy island rows and strict prologue keep prefix ordering; generic rows allow
     # independent objectives (e.g. hand-in + trap) in client-reported order.
-    if row.get('parallel_universes') == 23 and 15400 <= row.get('no', 0) <= 15410 and (
-            fields != set(objectives[:len(fields)])):
+    from . import island_story
+    if island_story.contains(tw, row.get('no')) and fields != set(objectives[:len(fields)]):
         raise FieldError(('tasks_data',), 'out_of_order_objective')
     for field in fields & {KILLS, NORMAL}:
         target = quotas(row, field)
@@ -274,8 +274,8 @@ def destination(tw, row, key):
 
 
 def in_range(tw, row, key, scene, xyz):
-    legacy = (row.get('parallel_universes') == SHIP
-              or 15400 <= row.get('no', 0) <= 15410 and row.get('parallel_universes') == 23)
+    from . import island_story
+    legacy = row.get('parallel_universes') == SHIP or island_story.contains(tw, row.get('no'))
     try:
         target, space = destination(tw, row, key)
     except TableError:
@@ -298,124 +298,177 @@ def _world_task_items(world, tw):
     return items if items is not None else TaskItems.load(tw)
 
 
-def _grant_gear(state, tw, number, amount):
-    """Grant real equippable equipment instances; skip non-slot or incomplete templates."""
-    template = tw.rows.get('equips', {}).get(number)
-    if not template or template.get('type') != 1 or template.get('subtype') not in range(1, 13):
-        return
-    if (not positive(template.get('durability')) or template.get('bind_type') not in (1, 2)
-            or template.get('is_wjb')):
-        return
-    try:
-        equipment.initialize(state, tw)
-        for _ in range(amount):
-            equipment.grant(state, tw, number)
-    except FieldError as exc:
-        # Capacity errors must abort the entire reward transaction (task error 119).
-        if exc.reason in ('bag_full', 'over_limit'):
-            raise
-    except (TableError, KeyError, TypeError):
-        return
+class RewardError(FieldError):
+    """A failed payout invalidates the entire detached task edit."""
+
+
+def _grant_gear(state, tw, number, amount, *, bind=0):
+    # equipment.grant checks the slot, durability, attributes and free index.
+    # Propagate every failure, including a missing template or invalid slot.
+    if not positive(number) or not positive(amount):
+        raise RewardError((equipment.BAG,), 'invalid_reward_amount')
+    equipment.initialize(state, tw)
+    bag = state[equipment.BAG]
+    for _ in range(amount):
+        before = len(bag)
+        key = equipment.grant(state, tw, number)
+        if len(bag) != before + 1 or bag.get(key, {}).get('No') != number:
+            raise RewardError((equipment.BAG,), 'missing_equipment_grant')
+        if bind:
+            bag[key]['bind'] = 1
+
+
+def _pairs(numbers, counts):
+    if type(numbers) is not tuple or type(counts) is not tuple or len(numbers) != len(counts):
+        raise RewardError(('tasks_data',), 'invalid_reward_shape')
+    if not all(map(positive, numbers + counts)):
+        raise RewardError(('tasks_data',), 'invalid_reward_amount')
+    return tuple(zip(numbers, counts))
+
+
+def school_items(tw, row, school):
+    """AdventureUtil:115 indexes ordinary boxes by school-1. Sparse gear
+    lists identify the recipient by equips.school_require instead.
+    """
+    groups = row.get('reward_stuff_by_school_no', ())
+    counts = row.get('reward_stuff_by_school_num', ())
+    if not groups and not counts:
+        return ()
+    if (type(groups) is not tuple or type(counts) is not tuple
+            or len(groups) != len(counts) or not positive(school)):
+        raise RewardError(('tasks_data',), 'invalid_school_groups')
+    matches = []
+    for index, (numbers, amounts) in enumerate(zip(groups, counts), 1):
+        items = _pairs(numbers, amounts)
+        required = {tw.rows['equips'].get(no, {}).get('school_require') for no in numbers} - {None, 0}
+        if len(required) > 1 or not items or not all(map(positive, required)):
+            raise RewardError(('tasks_data',), 'invalid_school_group')
+        if (next(iter(required)) if required else index) == school:
+            matches.append(items)
+    if len(matches) > 1 or not matches and school <= len(groups):
+        raise RewardError(('tasks_data',), 'ambiguous_school_group')
+    # No recipient group in the archive (notably the tenth school on
+    # nine-box rows). Never substitute another school's items.
+    return matches[0] if matches else ()
+
+
+def _grant_item(state, world, no, amount):
+    from .day_play import split_bound
+    tw = world.tw
+    real, bind = split_bound(no, tw)
+    if real in tw.rows['stuff_items']:
+        _world_normal_items(world, tw).grant(state, real, amount, bind=bind)
+    elif real in tw.rows['task_stuffs']:
+        _world_task_items(world, tw).grant(state, real, amount, bind=bind)
+    elif real in tw.rows['equips']:
+        _grant_gear(state, tw, real, amount, bind=bind)
+    else:
+        raise TableError('tasks', no, reason='unknown_reward_template')
+
+
+def _table_reward(state, world, key, cap, *, task):
+    from .p12_growth_trade_gaps import reward_row
+    from . import p8_achieve_book, p8_mingge
+    tw, base = world.tw, state['base']
+    reward = reward_row(tw, key)
+    if not positive(key) or reward.get('id') != key:
+        raise TableError('rewards', key, reason='invalid_reward_id')
+    # A task may retire only when all of its configured channels are supported.
+    # Non-task callers also use this helper to project just fixed items/money.
+    attr = 'zhijie_zengjia_guding_xingge'
+    if task and not any(reward.get(k) for k in (
+            'fixed_stuff', 'random_stuff_list', 'sub_reward_list', 'extra_reward_list',
+            'gamescore', 'gold', 'silver', 'exp', attr)):
+        raise TableError('rewards', key, reason='empty_task_reward')
+    if (reward.get('is_random') or reward.get('random_stuff_list') or reward.get('sub_reward_list')
+            or reward.get('extra_reward_list') or reward.get('reward_level_limit')):
+        if not task and reward.get('is_random'):
+            return
+        if reward is not tw.get('rewards', key):
+            raise TableError('rewards', key, reason='unsupported_switched_roll')
+        roll = p8_achieve_book.roll_reward(tw, key, base['level'])
+        if roll.gaps:
+            raise TableError('rewards', key, reason='unsupported_reward_channel')
+        items = roll.items
+        amounts = dict(gold=roll.gold, silver=roll.silver, exp=roll.exp)
+    else:
+        if task and set(reward) - (p8_achieve_book._META_COLUMNS | {
+                'fixed_stuff', 'gold', 'silver', 'exp', attr, 'notice_id',
+                'gamescore', 'reward_change_type', 'extra_reward_list', 'reward_level_limit'}):
+            raise TableError('rewards', key, reason='unsupported_reward_channel')
+
+        def amount(value):
+            if type(value) is int and value >= 0:
+                return value
+            if (type(value) is tuple and len(value) in (1, 2)
+                    and all(type(x) is int and x >= 0 for x in value) and value[0] <= value[-1]):
+                # Preserve the reviewed deterministic lower bound for standalone previews.
+                return p8_achieve_book.RANDOM.randint(*value) if task and len(value) == 2 else value[0]
+            raise TableError('rewards', key, reason='invalid_reward_amount')
+
+        items = [(entry[0], amount(entry[1:])) for entry in reward.get('fixed_stuff', ())]
+        if reward.get('gamescore'):
+            from . import mail
+            scores = [(token, amount((low, high))) for token, low, high in reward['gamescore']]
+            mail.apply_reward(world, state, {'tokens': scores})
+        amounts = {name: amount(reward.get(name, 0)) for name in ('gold', 'silver', 'exp')}
+    for no, count in items:
+        if not positive(no) or not positive(count):
+            raise TableError('rewards', key, reason='invalid_reward_item')
+        _grant_item(state, world, no, count)
+    # SERVER_DRAFT_POLICY: the new-player personality flow starts at the
+    # character_finish_new_progress transition. Preserve its zero initial
+    # axes (character_attr.init_val) before that transition.
+    if reward.get(attr) and state.get('character', {}).get('new_progress_state'):
+        # RewardPack:1030 and CharacterProp.character_values (owner + persistent).
+        root = state['character'] = state.get('character', {}).copy()
+        root['character_values'] = root.get('character_values', {}).copy()
+        values = p8_mingge._ensure_root(state)['character_values']
+        for number, delta in reward[attr]:
+            limits = tw.get('character_attr', number)
+            if not positive(number) or type(delta) is not int:
+                raise TableError('rewards', key, reason='invalid_character_reward')
+            value = values.get(number, 0) + delta
+            values[number] = max(limits['down_limit'], min(value, limits.get('up_limit', value)))
+    _grant_base(base, tw, amounts, cap)
+
+
+def _grant_base(base, tw, row, cap):
+    for key in ('gold', 'silver', 'exp'):
+        value = row.get(key, 0)
+        if type(value) is not int or value < 0:
+            raise RewardError(('base', key), 'invalid_reward_amount')
+        if not value:
+            continue
+        if key == 'exp':
+            level_cap.grant_exp_capped(tw, base, value, cap)
+        else:
+            base[key] = base.get(key, 0) + value
 
 
 def award(state, world, row):
-    """Caller owns a detached transaction. Never mark completion before all grants succeed."""
-    from .day_play import split_bound
-    tw, base = world.tw, state['base']
+    """Stage all payout roots before publication, including multi-item gear rows."""
+    tw = world.tw
     config = getattr(getattr(world, 'app', None), 'config', None)
     cap = level_cap.realm_cap(tw, config)
-    if row.get('gold'):
-        base['gold'] = base.get('gold', 0) + row['gold']
-    if row.get('silver'):
-        base['silver'] = base.get('silver', 0) + row['silver']
-    if row.get('exp'):
-        level_cap.grant_exp_capped(tw, base, row['exp'], cap)
-    numbers, counts = row.get('reward_stuffs_no', ()), row.get('reward_stuffs_num', ())
-    if len(numbers) == len(counts):
-        normal_items = _world_normal_items(world, tw)
-        task_items = _world_task_items(world, tw)
-        for no, amount in zip(numbers, counts, strict=True):
-            if not positive(no) or not positive(amount):
-                continue
-            # TW tasks[31340] gives 13168001, absent from bind_items. Resolve
-            # the offset before membership checks and use the real 3168 tab.
-            real, bind = split_bound(no, tw)
-            if real in tw.rows.get('stuff_items', {}):
-                normal_items.grant(state, real, amount, bind=bind)
-            elif no in tw.rows.get('task_stuffs', {}):
-                task_items.grant(state, no, amount)
-            elif no in tw.rows.get('equips', {}):
-                _grant_gear(state, tw, no, amount)
-            # Unknown templates (not in the 262 TW tables) are never fabricated.
-    sb, sbn = row.get('reward_stuff_by_school_no'), row.get('reward_stuff_by_school_num')
-    if sb and sbn:
-        # Nine-group prologue rows (15237, 15240) use the school - 1 index.
-        legacy_schools = len(sb) == 9
-        groups = []
-        if legacy_schools and base['school'] <= len(sb):
-            groups.append((sb[base['school'] - 1], sbn[base['school'] - 1]))
-        elif not legacy_schools:
-            # A group count does not constrain the school IDs on the equipment.
-            matches = [i for i, grp in enumerate(sb)
-                       if grp and any(tw.rows.get('equips', {}).get(no, {}).get('school_require') == base['school']
-                                      for no in grp)]
-            if matches:
-                i = matches[0]
-                groups.append((sb[i], sbn[i] if i < len(sbn) else tuple(1 for _ in sb[i])))
-        for nos, amts in groups:
-            if len(nos) != len(amts):
-                continue
-            for no, qty in zip(nos, amts):
-                # tasks[50403] awards an ordinary school-specific starter
-                # box (stuff_items), unlike the prologue equipment rows.
-                if row.get('no') == 50403 and positive(qty) and no in tw.rows['stuff_items']:
-                    _world_normal_items(world, tw).grant(state, no, qty)
-                    continue
-                if not positive(qty) or no not in tw.rows.get('equips', {}):
-                    continue
-                template = tw.rows['equips'][no]
-                if template.get('school_require') in (None, 0, base['school']):
-                    _grant_gear(state, tw, no, qty)
-    t_nos, t_nums = row.get('reward_task_stuffs_no'), row.get('reward_task_stuffs_num')
-    if t_nos and t_nums and len(t_nos) == len(t_nums):
-        task_items = _world_task_items(world, tw)
-        for no, qty in zip(t_nos, t_nums, strict=True):
-            if positive(no) and positive(qty) and no in tw.rows.get('task_stuffs', {}):
-                task_items.grant(state, no, qty)
-    if row.get('reward_table_no'):
-        from .p12_growth_trade_gaps import reward_row
-        key = row['reward_table_no']
-        reward = reward_row(tw, key)
-        if reward['id'] != key:
-            raise TableError('rewards', key, reason='unsupported_reward')
-        if key == 112094:
-            if (reward['is_random'] or reward['extra_reward_list']
-                    or reward['reward_level_limit'] or reward['fixed_stuff'] != ((3391049, 1, 1),)):
-                raise TableError('rewards', key, reason='unsupported_reward')
-            _world_normal_items(world, tw).grant(state, 3391049, 1)
-        elif not reward.get('is_random'):
-            normal_items = _world_normal_items(world, tw)
-            for entry in reward.get('fixed_stuff') or ():
-                if not entry:
-                    continue
-                no, amount = entry[0], entry[1] if len(entry) > 1 else 1
-                if not positive(no) or not positive(amount):
-                    continue
-                if no in tw.rows.get('stuff_items', {}) or no in tw.rows.get('bind_items', {}):
-                    normal_items.grant(state, no, amount)
-                elif no in tw.rows.get('task_stuffs', {}):
-                    _world_task_items(world, tw).grant(state, no, amount)
-                elif no in tw.rows.get('equips', {}):
-                    _grant_gear(state, tw, no, amount)
-            g = reward.get('gold')
-            if isinstance(g, (tuple, list)) and g and positive(g[0]):
-                base['gold'] = base.get('gold', 0) + g[0]
-            elif type(g) is int and g > 0:
-                base['gold'] = base.get('gold', 0) + g
-            sil = reward.get('silver')
-            if isinstance(sil, (tuple, list)) and sil and positive(sil[0]):
-                base['silver'] = base.get('silver', 0) + sil[0]
-            elif type(sil) is int and sil > 0:
-                base['silver'] = base.get('silver', 0) + sil
-            if positive(reward.get('exp')):
-                level_cap.grant_exp_capped(tw, base, reward['exp'], cap)
+    # Item writers replace their roots. Equipment inserts into its existing bag.
+    trial = state.copy()
+    trial['base'] = state['base'].copy()
+    if equipment.BAG in state:
+        trial[equipment.BAG] = state[equipment.BAG].copy()
+    try:
+        _grant_base(trial['base'], tw, row, cap)
+        for no, amount in _pairs(row.get('reward_stuffs_no', ()), row.get('reward_stuffs_num', ())):
+            _grant_item(trial, world, no, amount)
+        for no, amount in school_items(tw, row, trial['base'].get('school')):
+            _grant_item(trial, world, no, amount)
+        for no, amount in _pairs(row.get('reward_task_stuffs_no', ()), row.get('reward_task_stuffs_num', ())):
+            _world_task_items(world, tw).grant(trial, no, amount)
+        if 'reward_table_no' in row:
+            _table_reward(trial, world, row['reward_table_no'], cap, task='task_type' in row)
+    except RewardError:
+        raise
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise RewardError(('tasks_data',), getattr(exc, 'reason', 'invalid_reward')) from exc
+    state['base'].update(trial.pop('base'))
+    state.update(trial)
