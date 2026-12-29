@@ -267,6 +267,8 @@ def start_cycle(state, tid, number):
     if tid in state[TASKS] or entry['ring_task_no'] != number:
         raise FieldError((TASKS,), 'cycle_conflict')
     state[TASKS][tid] = dict(ID=tid, No=number, state=DOING, cycle_number=entry['total_cnt'] + 1)
+    if cycled_tasks.school_instance(tid, state[TASKS][tid]):
+        state[TASKS].setdefault(CURRENT, tid)
 
 
 def _piaomiaolu_view(data, tw):
@@ -441,15 +443,19 @@ def _inside(tw, row, xyz):
 
 
 def material_updates(props, delivery):
-    """imp_tasks.task_event_from_server:390–391 refreshes the mini task panel
-    after get_normal_stuffs_data (mini_task_util:542) can see updated counts.
-    Insert and hand-in already send their own, more specific notifications.
+    """Owner callbacks after task and inventory writes. master_task:159–161
+    only closes the picker. imp_tasks:73–105,378–391 needs INSERT to index
+    a new ring, and MODIFY when mini_task_util:542 can see updated counts.
     """
     if delivery.audience.view is not View.OWNER or not any(
             change.path[0] == TASKS for change in delivery.delta):
         return
     before = props.previous_root(delivery, TASKS) or {}
     for tid, item in instances(props.snapshot_root(TASKS, View.OWNER)):
+        if (before.get(tid, {}).get('No') != item['No']
+                and cycled_tasks.school_instance(tid, item)):
+            yield tid, {'task_no': item['No']}, INSERT, []
+            continue
         seller = 'seller_stuff_num' in item and 'cycle_number' not in item
         fields = (('normal_stuffs_num', 'seller_stuff_num', 'need_stuffs_num')
                   if seller or 'cycle_number' in item and tid != str(cycled_tasks.GUILD_LOOP)
@@ -460,6 +466,19 @@ def material_updates(props, delivery):
             keys = [key for key in fields if before[tid].get(key) != item.get(key)]
             if keys:
                 yield tid, {'task_no': item['No']}, MODIFY, keys
+
+
+def _replace_cycle(remaining, tid, item):
+    """Rebuild the loop's item on INSERT. A field diff would leave the
+    transient STATE_DONE and the previous task's cached sys_d in place.
+    """
+    for idx in reversed(range(len(remaining.props))):
+        path = remaining.props[idx].path
+        if len(path) >= 2 and path[0].svalue == TASKS.encode() and path[1].svalue == tid.encode():
+            del remaining.props[idx]
+    replacement, = assignments({tid: item})
+    replacement.path.add(svalue=TASKS.encode())
+    remaining.props.append(replacement)
 
 
 def completed_updates(props, delivery, remaining):
@@ -479,20 +498,33 @@ def completed_updates(props, delivery, remaining):
     before = props.previous_root(delivery, TASKS) or {}
     after = props.snapshot_root(TASKS, View.OWNER)
     for tid, item in instances(before):
-        if tid in after or not props.snapshot_root(FINISHED, View.OWNER).get(item['No']):
+        if after.get(tid, {}).get('No') == item['No']:
             continue
+        terminal = 4  # avatar/tasks.STATE_DONE
         message = pb.AoiProp(guid=props.guid)
-        for index, change in enumerate(remaining.props):
-            if (len(change.path) == 1 and change.path[0].svalue == FINISHED.encode()
-                    and change.name.ivalue == item['No'] and change.value.ivalue == 1):
-                message.props.append(change)
-                del remaining.props[index]
-                break
-        state, = assignments({'state': 4})
+        if cycled_tasks.school_instance(tid, item):
+            # Repeatable tasks never enter tasks_finish_map. A replacement
+            # shares the same ID. At the end of a ring total_cnt advances.
+            if tid in after:
+                _replace_cycle(remaining, tid, after[tid])
+            else:
+                cycles = props.snapshot_root(cycled_tasks.CYCLED, View.OWNER)
+                if cycles.get(tid, {}).get('total_cnt', 0) < item['cycle_number']:
+                    terminal = 8  # STATE_REMOVE on abandonment, no ring credit
+        else:
+            if tid in after or not props.snapshot_root(FINISHED, View.OWNER).get(item['No']):
+                continue
+            for index, change in enumerate(remaining.props):
+                if (len(change.path) == 1 and change.path[0].svalue == FINISHED.encode()
+                        and change.name.ivalue == item['No'] and change.value.ivalue == 1):
+                    message.props.append(change)
+                    del remaining.props[index]
+                    break
+        state, = assignments({'state': terminal})
         state.path.add(svalue=TASKS.encode())
         state.path.add(svalue=tid.encode())
         message.props.append(state)
-        if tid == before.get(CURRENT):
+        if tid == before.get(CURRENT) and tid != after.get(CURRENT):
             pair, = assignments({CURRENT: [tid, after.get(CURRENT, '')]})
             pair.path.add(svalue=TASKS.encode())
             message.props.append(pair)

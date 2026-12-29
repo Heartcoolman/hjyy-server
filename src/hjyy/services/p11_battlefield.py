@@ -1366,7 +1366,8 @@ def _set_effects(member, effects):
             del member.suit_shields[no]
     battle_hits.record_life(member.recorded_life, member.effects, effects, member.hp)
     member.effects = effects
-    battle_effects.init_shields(effects, {'HP_MAX': member.maximum}, member.suit_shields, {})
+    battle_effects.init_shields(effects, {'HP': member.hp, 'HP_MAX': member.maximum},
+                                member.suit_shields, {})
 
 
 def _restore_member(world, room, member, now):

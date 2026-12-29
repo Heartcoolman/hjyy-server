@@ -152,6 +152,16 @@ def school_ids(tw):
     return _schools(tw).ids
 
 
+def school_instance(tid, item):
+    """master_task:95–128 uses the loop ID and the task's cycle_number.
+
+    Owner projection hooks have no World. Use the same locked school index
+    as instance_key. Force loops can also have random_list and random_result.
+    """
+    from .story_engine import locked_catalog
+    return 'cycle_number' in item and tid in school_ids(locked_catalog())
+
+
 def __getattr__(name):
     # Compatibility for shop, task_materials and older callers without a catalog.
     from .story_engine import locked_catalog

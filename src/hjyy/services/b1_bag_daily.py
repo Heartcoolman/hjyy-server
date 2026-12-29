@@ -360,13 +360,13 @@ def plan(state, tw, name, args, now):
                     require(not ref['refine_plan'], 181223)
                     require(worn[iid].get('passive_skill', -1) == ref['teji_no'], 181227)
             if 'potential_no' in config:
-                require(not potential.use_plan(state, tw, config['potential_no']), 181219)
+                require(potential.use_plan(state, tw, config['potential_no']) == potential.ERR_OK, 181219)
             if 'secret_plan_no' in config:
                 plans_book = state.get(secret_book.BOOK_ROOT, {}).get('secret_book_plan', {})
                 target, active = config['secret_plan_no'], plans_book.get('current_plan', 1)
                 if target != active:
                     require(target == 1 or target in plans_book, 181221)
-                    require(not secret_book.plan_switch(state, tw, target, now), 181221)
+                    require(secret_book.plan_switch(state, tw, target, now) == secret_book.E_SECRET_BOOK_OK, 181221)
             plans['current_plan_no'] = number
     return {}
 

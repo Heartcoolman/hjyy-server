@@ -18,8 +18,9 @@ Evidence, TW archive only:
 - tasks 9008/9006/9001/9002 carry instance_abandon_as_failed=1 (leaving fails the task)
   and is_instance_over_as_complete=1 (the over event completes it).
 
-Gaps: the server does not wait for cutscenes; event 10 of 7103 is missing from the
-table and the unreferenced events (7103 #3/#8, 7002 #5) are never fired;
+Gaps: the server does not wait for cutscenes; 7103 #5 points to serial 10 absent
+from both bin_table and pyc, not a type-10 dialog. Keep the gap diagnostic.
+The unreferenced events (7103 #3/#8, 7002 #5) are never fired;
 trap_no_created is ignored; monsters only fight back, as in team dungeons; a restart
 loses the run, not the accepted task.
 """
@@ -151,6 +152,13 @@ class SoloEvents(EventEngine):
         if (subject, reason) not in self.gaps:
             self.gaps.append((subject, reason))
             world.app.gaps.record('piaomiaolu', subject, reason)
+
+    def _validate(self, world, number, row, kind):
+        # SpaceEventHandlerManager:117–123,264–270 indexes dialog_id on
+        # the real scene row, never on a successor serial or its payload.
+        if kind == DIALOG:
+            return bool(row.get('dialog_id'))
+        return super()._validate(world, number, row, kind)
 
     def _station(self, world, run, serial):
         if serial not in self.released:
@@ -391,12 +399,12 @@ class Instances:
         return True
 
     async def _leave(self, run, player, reason):
-        run.owner = None
-        if run.settled:
-            self._discard(run)
         if self._current(player, run.scene):
             scene, xyz, yaw = self.world.visits.return_point(player, run.home)
             await self.world.visits.story_transfer(player, scene, xyz, yaw, reason)
+        run.owner = None
+        if run.settled:
+            self._discard(run)
 
     def _discard(self, run):
         if self.runs.get((run.char_id, run.number)) is run:
@@ -495,6 +503,16 @@ class Instances:
             await self._fail(run, player)
             await self._leave(run, player, 'piaomiaolu_timeout')
             return
+        # FBFINISHEVENT dispatches E_DUNGEON_OVER. piaomiaolu_service:86–94
+        # queues the results but issues no exit RPC. SERVER_DRAFT_POLICY:
+        # return on the tick after settlement, behind all reward/result frames.
+        # A rejected settlement, a pending transfer or a new epoch cannot exit.
+        if run.settled:
+            if not inside:
+                self._discard(run)
+            elif not player.pending:
+                await self._leave(run, player, 'piaomiaolu_complete')
+            return
         if inside and not player.pending:
             for actor in run.monsters.values():
                 body = actor.body
@@ -503,11 +521,8 @@ class Instances:
             await self._play(run, player, now)
         if run.finished and not run.settled and not player.pending and now >= run.retry_at:
             await self._settle(run, player, now)
-        if run.settled:
-            if run.owner is None:
-                self._discard(run)
-            elif now >= run.expires_at:
-                await self._leave(run, player, 'piaomiaolu_timeout')
+        if run.settled and run.owner is None:
+            self._discard(run)
 
     async def tick(self, now=None):
         now = self.clock() if now is None else now

@@ -386,12 +386,27 @@ async def dismount(world, player):
         await dismount_locked(world, player)
 
 
-def _shield_attrs(player):
+def _shield_attrs(player, effects, shields):
+    from .lunjian_battle import duel_for
     actor = player.actor
     try:
-        return player_attrs(actor)
+        attrs = player_attrs(actor)
     except (AttributeError, KeyError, TypeError):
-        return dict(actor.properties.snapshot_root('attr', View.OWNER))
+        attrs = dict(actor.properties.snapshot_root('attr', View.OWNER))
+    # The saved character can still be at full HP while the duelist is wounded.
+    app = getattr(getattr(player, 'session', None), 'app', None)
+    world = getattr(app, 'world', None)
+    duel = duel_for(world, player) if world else None
+    if duel:
+        attrs['HP'], attrs['HP_MAX'] = duel.vitals(player)
+    # Unmodified detail stats are not in attr. Query them only for newly
+    # activated named-stat shields, using the panel's own unlock checks.
+    names = {key for no, fx in effects.items() if no not in shields
+             and (key := fx.row.get('atk_per_shield_name')) and key not in attrs}
+    if names and world:
+        from . import attribute_panel
+        attrs.update(attribute_panel._values(actor.properties, world.tw, names, config=app.config))
+    return attrs
 
 
 def avatar_death(hit=None):
@@ -669,7 +684,7 @@ class Combat:
                     hp.pop(no, None)
                     gp.pop(no, None)
             if buffs.pending_shields(effects, hp, gp, spent):
-                buffs.init_shields(effects, _shield_attrs(player), hp, gp, spent)
+                buffs.init_shields(effects, _shield_attrs(player, effects, hp), hp, gp, spent)
             # Include the suit's deadline in the same live revision as
             # its first activation, even when the buff itself cannot travel.
             suits = staged.suit_cooldowns.copy()
@@ -811,7 +826,7 @@ class Combat:
         alive = {(no, fx.start) for no, fx in self.effects.items()}
         self.spent_gp.intersection_update(alive)
         if buffs.pending_shields(self.effects, self.shields, self.gp_shields, self.spent_gp):
-            buffs.init_shields(self.effects, _shield_attrs(player),
+            buffs.init_shields(self.effects, _shield_attrs(player, self.effects, self.shields),
                                self.shields, self.gp_shields, self.spent_gp)
         for key in list(self.buff_hit_progress):
             if key not in alive:
