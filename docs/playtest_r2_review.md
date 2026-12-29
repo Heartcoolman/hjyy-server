@@ -6,7 +6,7 @@ R2-A 至 R2-D 已按顺序无冲突合并。
 
 基线 5e77ecc。合并提交 51483db、0674da6、1054ccb、c0c6e4e。台服 RpcCatalog 核对报告的 RPC 名称、索引和参数数量，25/25 匹配。Registry 从 492 增至 517，净增 25，重复 0，报告所列未注册调用剩余 0。A、B、C、D 分别新增 11、3、5、6 条。额外的 equip_rebuild_confirm 函数保留但未注册。
 
-[路由核对日志](../runtime/HJYY-Dev/checks/playtest-r2-5zGgpt/routes.log)
+路由核对日志
 
 ## 审查要点
 
@@ -26,4 +26,4 @@ R2-A 至 R2-D 已按顺序无冲突合并。
 
 run_e2e 全量测试通过 1621 项，其中单元 1276、集成 93、端到端及模拟客户端自检 252，失败 0，错误 0。
 
-[单元测试日志](../runtime/HJYY-Dev/checks/playtest-r2-5zGgpt/unit-final.log) · [全量测试日志](../runtime/HJYY-Dev/checks/playtest-r2-5zGgpt/all-final2.log)
+单元测试日志 · 全量测试日志

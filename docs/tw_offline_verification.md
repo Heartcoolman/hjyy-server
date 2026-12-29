@@ -4,11 +4,10 @@
 
 ## 备份核对
 
-归档目录为 runtime/backups/com.hjyy.clx-20261221-2345。下列命令只读。源码和测试不依赖研究目录，单独复核资料时需要相邻的 hjyy-server-research 及现有备份。
+复核前需将环境变量 `HJYY_BACKUP` 指向本机归档目录。下列命令只读。源码和测试不依赖研究目录，单独复核资料时需要相邻的 hjyy-server-research 及现有备份。
 
 ~~~sh
-cd ./hjyy-server
-backup=runtime/backups/com.hjyy.clx-20261221-2345
+backup="$HJYY_BACKUP"
 (cd "$backup" && shasum -a 256 -c SHA256SUMS)
 python3 -B scripts/verify_tw_sources.py "$backup"
 ~~~
@@ -33,7 +32,7 @@ python3 -B scripts/verify_tw_sources.py "$backup"
 | 角色和场景 ID | IdManager 第 105–119 行的转换函数直接返回输入，engine__common__RpcMethodArgs.dis.txt 第 919–932 行对非空 EntityID 透传 | 连接 ID 与实体编码解耦。暂保留 raw 和 base64 两种实体配置，数据库始终为 12 字节 |
 | 握手 | AsioGateClient 第 788–796、1057–1109 行 | 核对先发送再切换的顺序。存在条件性压缩分支，不据此启用额外格式 |
 | 账号 | hexm__client__net__entities__account.dis.txt 第 429、513、614、1122、1182 行 | 四参数激活，版本应答为单个空列表，账号心跳有回调 |
-| 选角 | hexm__client__net__net.dis.txt 第 1902–1930 行和 [M1 §2.1](../../hjyy-server-research/M1_WORLD_AOI_SPEC.md) | 下行字典为 avatars、history、online_pids。条目补齐顶层 face_info_version、预览 hair 和 face。台服用单参 player_login，已有双参兼容分支仅留给旧测试 |
+| 选角 | hexm__client__net__net.dis.txt 第 1902–1930 行和 M1 §2.1 | 下行字典为 avatars、history、online_pids。条目补齐顶层 face_info_version、预览 hair 和 face。台服用单参 player_login，已有双参兼容分支仅留给旧测试 |
 | 主角 | engine__client__ClientEntity.dis.txt 第 967、999 行，hexm__client__net__entities__player_avatar.dis.txt 第 529–635、1065、1453、1564–1580 行 | 主角激活零参数，保留 base.nickname。场景坐标与创建快照一致。900001 仍仅是模拟对时事件，不能当台服事件号 |
 | 进图 | hexm__client__net__entities__space.dis.txt 第 119、152 行及 engine__client__ClientSpace.dis.txt 第 215 行起 | 只有模拟器完成加载。服务端 IN_GAME 代表消息发出，没有假设额外的客户端 ready 包 |
 

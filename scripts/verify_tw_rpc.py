@@ -12,10 +12,10 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import INDIRECT_CALLS, Registry, reviewed_indirect
 from hjyy.sync.trade import SALE_SIGNATURES
 from hjyy.protocol import rpc_index, rpc_router
+from hjyy.services.tw_contracts import EXPORT
 from scripts.build_rpc_catalog import _indices
 
-EXPORT = ROOT.parent / 'hjyy-server-research/exported_tw_data'
-LAB = ROOT / 'runtime/HJYY-Dev'
+LAB = ROOT / 'runtime' / 'HJYY-Dev'
 
 
 def summarize(catalog, samples, expected, *, wrapped=()):
@@ -44,7 +44,7 @@ def summarize(catalog, samples, expected, *, wrapped=()):
 def coverage(catalog, lab, *, wrapped=()):
     """Never use payload values, session labels or a historical guess for a method name."""
     combined, groups = Counter(), {}
-    for directory in sorted(lab.iterdir()):
+    for directory in sorted(lab.iterdir()) if lab.exists() else ():
         if directory.is_symlink() or not directory.is_dir():
             continue
         path = directory / 'logs' / 'unknown_rpc.jsonl'

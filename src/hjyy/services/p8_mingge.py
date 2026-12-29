@@ -33,7 +33,7 @@ Client evidence (TW 63.1.1.79 archive, exported under tw-typed-p8-mingge):
   reads top-level event/errcode/data and first shows a tip for non-zero
   errcode; event 8 data is the applicant dict read through .values()[0].base,
   event 9 data has nickname / errcode / npc_id.
-- Tables (runtime/HJYY-Dev/tw-typed-p8-mingge/tables/): character_attr,
+- Tables (data/tw/supplements/tw-typed-p8-mingge/tables/): character_attr,
   character_attr2core, character_attr2talent, character_talent,
   character_talent_effect, character_core_attr, npc_follow_lingxi, buffs.
 

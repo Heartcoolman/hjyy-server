@@ -52,8 +52,17 @@ class PartyPlay(OfflineTest):
     async def step(self, seconds=0):
         # Advance a single game clock. Service both clients before another
         # action so that the idle player also receives damage and movies.
-        await solo.Playable.step(self.leader, seconds)
-        await solo.Playable.step(self.member)
+        for role in self.party:
+            await solo.Playable.step(role, seconds if role is self.leader else 0)
+            # PlayerAvatar.on_transform_updated(pos, yaw): a shared event
+            # relocates even the idle member. Confirm the received pose
+            # before the next clock advance, without waiting for a walk.
+            phone = role.peer
+            if len(phone.transforms) > getattr(role, 'confirmed_transforms', 0):
+                pos, yaw = phone.transforms[-1]
+                await phone.pose(pos, yaw, moving=False)
+                await phone.barrier()
+                role.confirmed_transforms = len(phone.transforms)
 
     async def prepare_member(self):
         client = await self.client().__aenter__()

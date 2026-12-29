@@ -1496,7 +1496,7 @@ def resolve_field(world, player, field, now):
             continue
         if fields._inside(world, field, actor):
             selected.append(actor)
-    limit = row.get('max_num')
+    limit = fields.target_limit(world.tw, row, pvp=True)
     for actors in (friends, enemies):
         actors.sort(key=lambda actor: actor.entity.wire_id != cast.target)
         if type(limit) is int and limit > 0:
@@ -1506,18 +1506,23 @@ def resolve_field(world, player, field, now):
               or actor is player.actor and 4 in party]
     opponents = enemies if 0 in party else []
     resolved = fields._resolve_cast(world.tw, player, cast, row, field)
+    affected = opponents + allies
     if resolved:
         skill, point = resolved
         healing = row['damage_calc_type'] == 6
         targets = allies if healing else opponents
+        affected = targets
         if targets:
             # The TW field, not the source skill's ordinary target mode,
             # determines who takes this pulse. Buffs are processed once below.
             skill = replace(skill, row=dict(skill.row, target_party=party,
                                              type=row['damage_calc_type']))
             result = resolve_hit(world, player, targets, skill, dict(point, buffs=()), now)
-            if result or room.phase != FIGHT:
+            if result:
                 return True
+    field.last_targets = frozenset(actor.entity.wire_id for actor in affected)
+    if room.phase != FIGHT:
+        return True
     # battle_fields._buff_targets and _apply_one_buff implement the TW
     # target categories, chance and duration. Never call _apply_ally_buff
     # here, since that would commit a battle effect to the actual character.
@@ -1623,6 +1628,7 @@ def resolve_hit(world, player, targets, cast, point, now):
     packets = []
     attack = battle_hits._attack(player.actor, point, cast.yaw)
     landed = []
+    damage = 0
     for actor, dest, hit in hits:
         amount = max(0, hit.amount)
         if dest is not None:
@@ -1632,7 +1638,8 @@ def resolve_hit(world, player, targets, cast, point, now):
             if actor.guid not in room.bosses:
                 continue
             effects = battle_effects.active(actor.body.effects, wall, room.scene, battle=True)
-            impact = battle_hits.monster_impact(world.tw, actor.body, hit, effects, wall)
+            impact = battle_hits.monster_impact(world.tw, actor.body, hit, effects, wall,
+                                                attacker_effects=source.effects)
             actor.body.effects = effects
             hit, amount = impact.hit, impact.changed
             _boss_damage(world, room, source, actor, amount, wall)
@@ -1670,10 +1677,16 @@ def resolve_hit(world, player, targets, cast, point, now):
         if room.key in fair.MODES and dest is not None and dest.hp and amount:
             fair.proc(world.tw, room, source, dest, hit.heal, wall)
         if amount and not hit.heal:
+            damage += impact.changed
             landed.append(dest)
         packets.append(battle_hits._behit(actor, hit, cast.row))
         if dest and dest.hp == 0:
             dest.death_hit = [attack, packets[-1]]
+    if damage and source.hp and point.get('buffs'):
+        outgoing = source.effects.copy()
+        battle_hits.damage_shields(world.tw, outgoing, point, growth, damage, wall, room.scene)
+        if outgoing != source.effects:
+            _set_effects(source, outgoing)
     if landed and source.hp and source.suit_skills:
         change = battle_hits.next_attack(world.tw, source.effects,
                                          [(m.effects, ()) for m in landed if m and m.hp],

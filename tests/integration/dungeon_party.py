@@ -6,7 +6,9 @@ The skill_panel opener owns the skill_dmg level and cooldown. Only the
 current model's skill_cues generate hit_points and magic_fields packets.
 """
 from collections import Counter
+import json
 import math
+from pathlib import Path
 
 from hjyy.services import dungeon_cues
 from tests.integration.dungeon_character import BASIC, CLEANSE, HEAL, HUASHAN, POTION, RENEW, SCHOOL, WUDANG
@@ -109,6 +111,11 @@ class PartyBattle:
                 return counter, p.raw.entity.id
         if role.controlled():
             return None
+        tracked = self.spread and self.spread.tracking
+        if tracked and school == HUASHAN and self.ready(role, BREAK_CONTROL[school]):
+            # 弹剑啸歌's 13101 gives the caster 1018 for ten seconds.
+            if p.props['attr']['HP'] < .9 * p.props['attr']['HP_MAX']:
+                return BREAK_CONTROL[school], p.raw.entity.id
         if school == SCHOOL:
             low = min(group, key=lambda r: r.peer.props['attr']['HP'] / r.peer.props['attr']['HP_MAX'])
             attrs = low.peer.props['attr']
@@ -122,6 +129,9 @@ class PartyBattle:
             # Before the ice-prison phase, 190403 hits the whole party.
             # Save 325 for the 30063 warning as the boss approaches half HP.
             ice = mob.number == 22125 and mob.hp <= .55 * mob.data['attr']['HP_MAX']
+            if (tracked and low is not role and attrs['HP'] < .8 * attrs['HP_MAX']
+                    and self.ready(role, 327) and reachable(p.raw.xyz, low.peer.raw.xyz, self.skill(327))):
+                return 327, low.peer.raw.entity.id
             if ((wave or self.spread) and not ice and attrs['HP'] < .78 * attrs['HP_MAX']
                     and self.ready(role, CLEANSE)):
                 return CLEANSE, p.raw.entity.id
@@ -135,6 +145,11 @@ class PartyBattle:
                 mode, variant = self.skill(RENEW)['skill_change_on_start']
                 assert mode == 3
                 return variant, p.raw.entity.id
+            if tracked:
+                # A healer already earns threat for each ally restored.
+                # Let the damage dealers hold the boss instead of adding
+                # an offensive rotation and a second area of effect.
+                return None
             if boost and self.ready(role, HEAL):
                 return HEAL, p.raw.entity.id
             if self.ready(role, 314):
@@ -198,7 +213,12 @@ class PartyBattle:
             source = skill.get('skill_id') or sid
             clip = dungeon_cues.timeline(source, role.model_id)
             seq = 0
-            for at, kind, key in clip['events']:
+            # ComboTick schedules 梦动千湖 from the skill table. The
+            # animation alone has no hit cues and no end marker.
+            events = list(clip['events'])
+            for at, number in zip(skill.get('magic_start_times', ()), skill.get('magic_ids', ())):
+                events.append((at, dungeon_cues.MAGIC, str(number)))
+            for at, kind, key in sorted(events):
                 if (yield start + at):
                     break
                 if role.controlled() or attack and (not mob.hp or mob.guid not in p.entries):
@@ -233,7 +253,8 @@ class PartyBattle:
             else:
                 # Respect the animation's minimum, or its combo transition
                 # window for 133/134. Other skills finish their full clip.
-                duration = clip.get('min_duration') or (skill['common_cd'] if skill.get('combo') else clip['end'])
+                duration = (skill.get('skill_time') if skill.get('magic_start_times') else
+                            clip.get('min_duration') or (skill['common_cd'] if skill.get('combo') else clip['end']))
                 if (yield start + duration):
                     break
                 follow = skill.get('combo')
@@ -379,7 +400,7 @@ class PartyBattle:
             choice = self.choose(role, target, group, len(enemies) > 1, boss)
             if choice:
                 action = self.cast(role, target, group, *choice)
-                pending.append((await anext(action), action))
+                pending.append((await anext(action), action, role))
         if not pending:
             await lead.step(.25)
             return
@@ -387,20 +408,25 @@ class PartyBattle:
         # TCP cue before any other client can select a now-dead target.
         while pending:
             pending.sort(key=lambda action: action[0])
-            at, action = pending[0]
+            at, action, role = pending[0]
             if at > self.clock.elapsed:
                 await lead.step(min(.3, at - self.clock.elapsed))
                 dest = None
+                jump = None
                 if (boss and mob.hp and mob.guid in p.entries and not lead.controlled()
                         and not any(r.prohibited('fb_move') for r in group)):
                     dest = self.spread.destinations(urgent=True) if self.spread else self.safe_position(lead, mob)
-                if dest:
-                    for _, active in pending:
+                    if self.spread:
+                        jump = self.spread.ground_impact()
+                if dest or jump:
+                    for _, active, _ in pending:
                         try:
                             await active.asend(True)
                         except StopAsyncIteration:
                             pass
-                    if self.spread:
+                    if jump:
+                        await self.spread.jump(jump)
+                    elif self.spread:
                         await self.spread.move(dest)
                     else:
                         await self.escape(lead, mob)
@@ -410,7 +436,17 @@ class PartyBattle:
             pending.pop(0)
             due = await anext(action, None)
             if due is not None:
-                pending.append((due, action))
+                pending.append((due, action, role))
+            elif (self.spread and self.spread.tracking and role is not lead
+                  and any(owner is lead for _, _, owner in pending)):
+                # The healer can channel for several seconds. Other clients
+                # keep attacking on their own animation/cooldown clocks.
+                target = role.peer.entries.get(mob.guid)
+                if target and target.hp and mob.hp and not role.controlled():
+                    choice = self.choose(role, target, group, False, boss)
+                    if choice:
+                        follow = self.cast(role, target, group, *choice)
+                        pending.append((await anext(follow), follow, role))
         await lead.step(.1)
         await self.rescue(group)
         if self.spread and (not self.spread.mob.hp or self.spread.mob.guid not in p.entries):
@@ -444,6 +480,51 @@ class RaidFormation:
         self.angle = None
         self.beam = None
         self.web_cast = None
+        self.tracking = False
+
+    def ground_impact(self):
+        """Use only the announced cast, TW jump hint and real animation cue."""
+        if not self.tracking:
+            return
+        for when, who, args in reversed(self.lead.peer.hostile_casts[-8:]):
+            if who != self.mob.wire:
+                continue
+            sid, variant = args[1], args[5]
+            tip = self.lead.tw.rows['boss_skill_tips_info'].get(sid, {})
+            if '跳起躲避' not in tip.get('solution_hint', ''):
+                return
+            clip = dungeon_cues.monster_clip(self.lead.tw, self.mob.number, sid, variant=variant)
+            for at, kind, key in clip['events'] if clip else ():
+                if kind != dungeon_cues.HIT:
+                    continue
+                point = self.lead.tw.get('hit_points', f'{sid}_1_{key}')
+                left = when + at - self.lead.clock.elapsed
+                if point.get('type_floor') == 1 and .3 <= left <= .8:
+                    return left
+            return
+
+    async def jump(self, left):
+        # Same recorded arc as DungeonPlayer.jump. Advance one shared
+        # clock for the three independent, stamina-paying clients.
+        trace = json.loads((Path(__file__).parents[1] / 'fixtures/standing_jumps.json').read_text())[0]
+        ground = trace['ground']['position']
+        origins = [(r.peer, r.peer.raw.xyz) for r in self.group]
+        peak = max((f for f in trace['timeline'] if 'position' in f), key=lambda f: f['position'][1])
+        await self.lead.step(left - peak['ms'] / 1000)
+        start = self.lead.clock.elapsed
+        for frame in trace['timeline']:
+            self.lead.clock.elapsed = start + frame['ms'] / 1000
+            for p, origin in origins:
+                if 'position' in frame:
+                    await p.pose([a + b - c for a, b, c in zip(origin, frame['position'], ground)], p.raw.yaw)
+                elif frame['rpc'] == 'rpc_jump_state_change':
+                    await p.call(frame['rpc'], frame['code'], list(origin), origin[1])
+                else:
+                    await p.call(frame['rpc'], frame['code'])
+            for p, _ in origins:
+                await p.barrier()
+            await self.lead.step()
+        self.lead.note('jump over ground hit', self.mob.number)
 
     def web_route(self, origin, safe):
         """Keep 10183 -> 10184 -> 10185 on the perimeter, in one place.
@@ -529,6 +610,9 @@ class RaidFormation:
             if e.kind != 'MagicFieldEntity' or e.data.get('owner_id') != self.mob.wire:
                 continue
             row = self.lead.tw.get('magic_fields', f"{e.number}_{e.data['level']}")
+            if (row.get('movement') == 2 and row.get('radius') and row.get('use_skill_num_per')
+                    and row.get('interval', row['lifetime']) < row['lifetime']):
+                self.tracking = True
             if e.data['create_time'] + row.get('delay_settlement', 0) <= self.lead.clock.time():
                 continue
             if row.get('width') and row.get('length'):

@@ -489,7 +489,7 @@ class Encounters(driver.DungeonPlayer):
     def load_chapters(self):
         # Only until the 42 separately reviewed exports are registered by the main branch.
         if not pm.scene_ready(self.tw, 7112):
-            folder = ROOT / 'runtime/HJYY-Dev/tw-typed-wave3a1-piaomiaolu'
+            folder = ROOT / 'data/tw/supplements/tw-typed-wave3a1-piaomiaolu'
             extra = ExportRows(folder)
             self.assertEqual(len(extra), 42)
             self.assertTrue(extra.keys().isdisjoint(self.tw.rows))

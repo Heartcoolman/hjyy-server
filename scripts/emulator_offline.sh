@@ -3,7 +3,8 @@
 set -euo pipefail
 umask 077
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-lab="$root/runtime/HJYY-Dev"
+state_dir=runtime
+lab="$root/$state_dir/HJYY-Dev"
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_EMULATOR_USE_SYSTEM_LIBS=1
 export ANDROID_AVD_HOME="$lab/avd" ANDROID_EMULATOR_HOME="$lab/emulator-home" ANDROID_USER_HOME="$lab/android-home"
@@ -45,7 +46,19 @@ if [[ $# == 2 ]]; then
 fi
 local_adb() { "$ANDROID_HOME/platform-tools/adb" -s "emulator-$port" "$@"; }
 guest() { local_adb shell -T "$@"; }
-address=192.168.254.1
+# Read the guest address only for operations that validate its local route.
+if [[ $1 == check || $1 == bridge || $1 == play ]]; then
+    address=$(python3 -B - "$lab/client/dev_server.json" <<'PYHOST'
+from ipaddress import IPv4Address, IPv4Network
+import json, sys
+with open(sys.argv[1], encoding='utf8') as stream:
+    host = IPv4Address(json.load(stream)['host'])
+if host not in IPv4Network((0xC0A80000, 16)) or host.packed[-1] in (0, 255):
+    sys.exit('模拟器内部地址不符。')
+print(host)
+PYHOST
+)
+fi
 appdir=/sdcard/Android/data/com.hjyy.clx/files
 identity() {
     [[ $(guest getprop ro.boot.qemu.avd_name) == "$device" ]] || fail "设备不是 ${device}。"
@@ -109,7 +122,7 @@ check_listener() {
     [[ $pid =~ ^[0-9]+$ ]] || fail '无法确认隔离服务端进程。'
     command=$(ps -p "$pid" -o args=) || fail '无法查询服务端进程。'
     if [[ $device == HJYY-Dev ]]; then
-        [[ $command == *" $lab/serve.py" || $command == *" runtime/HJYY-Dev/serve.py" ||
+        [[ $command == *" $lab/serve.py" || $command == *" $state_dir/HJYY-Dev/serve.py" ||
            $command == *" $root/scripts/serve_lab.py" || $command == *" scripts/serve_lab.py" ]] || fail '端口未由指定的实验服进程监听。'
     else
         # Recognize only the isolated launch forms. Keep the resume marker and cwd checks below.

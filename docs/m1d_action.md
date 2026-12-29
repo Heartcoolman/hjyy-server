@@ -6,14 +6,14 @@
 
 ## 实验记录
 
-最早两次点击轻功按钮时，画面提示[气力值不足](<../runtime/HJYY-Dev/checks/m1d-action/shots/02-foot-0-a.png>)。定位实验服按[场景表](../tests/fixtures/world.json)中 `actions` 的测试行给玄沙舵本人补齐 `attr.QINGGONG_VALUE`、`jump.JP` 和恢复字段。上限和初值都设为 1000。本次没有加入持久气力、收费、离线恢复或冷却结算。
+最早两次点击轻功按钮时，画面提示气力值不足。定位实验服按[场景表](../tests/fixtures/world.json)中 `actions` 的测试行给玄沙舵本人补齐 `attr.QINGGONG_VALUE`、`jump.JP` 和恢复字段。上限和初值都设为 1000。本次没有加入持久气力、收费、离线恢复或冷却结算。
 
 | 实测 | 本人 | 旁观者 |
 |---|---|---|
-| 华山起跳 | [气力读数和动作](<../runtime/HJYY-Dev/checks/m1d-action/shots/08-tap-a-0-a.png>) | [云梦视角](<../runtime/HJYY-Dev/checks/m1d-action/shots/08-tap-a-0-b.png>) |
-| 云梦起跳 | [本人画面](<../runtime/HJYY-Dev/checks/m1d-action/shots/07-tap-b-1-b.png>) | [华山视角](<../runtime/HJYY-Dev/checks/m1d-action/shots/07-tap-b-1-a.png>) |
-| 华山落地 | [本人画面](<../runtime/HJYY-Dev/checks/m1d-action/shots/11-signal-a-2-a.png>) | [云梦视角](<../runtime/HJYY-Dev/checks/m1d-action/shots/11-signal-a-2-b.png>) |
-| 云梦落地 | [本人画面](<../runtime/HJYY-Dev/checks/m1d-action/shots/12-signal-b-2-b.png>) | [华山视角](<../runtime/HJYY-Dev/checks/m1d-action/shots/12-signal-b-2-a.png>) |
+| 华山起跳 | 气力读数和动作 | 云梦视角 |
+| 云梦起跳 | 本人画面 | 华山视角 |
+| 华山落地 | 本人画面 | 云梦视角 |
+| 云梦落地 | 本人画面 | 华山视角 |
 
 在本地记录中观察到 `rpc_jump_state_change` 的起跳 305、可选下落 1073、落地 2081 和空闲 0。两段样本不足以解释连跳、翻滚或其他姿态。仅收到 `rpc_server_jump_cost_by_roll` 时记录待核项，不推断翻滚或扣费。`jump_change_land_state` 单独记录，不能直接确定落点。
 
@@ -28,7 +28,7 @@
 
 ## 离线复验
 
-[华山记录](<../runtime/HJYY-Dev/checks/m1d-action/report-a-signal.json>)和[云梦记录](<../runtime/HJYY-Dev/checks/m1d-action/report-b-signal.json>)各提取一次原地跳，转换成[匿名样本](../tests/fixtures/standing_jumps.json)。只保留相对毫秒、四位小数的位置和朝向、动作名与状态值。未记录的回调位置和高度使用零占位。两个样本合计 17 个位置包。一个先报地面位置，另一个先报落地信号。两人均接受所有样本，重登位置和朝向与最后一次上报一致。
+华山记录和云梦记录各提取一次原地跳，转换成[匿名样本](../tests/fixtures/standing_jumps.json)。只保留相对毫秒、四位小数的位置和朝向、动作名与状态值。未记录的回调位置和高度使用零占位。两个样本合计 17 个位置包。一个先报地面位置，另一个先报落地信号。两人均接受所有样本，重登位置和朝向与最后一次上报一致。
 
 [动作事件](../src/hjyy/services/actions.py)只对启用定位检查的 Python 模拟连接发送本地事件 900002。本人和当前视野内的玩家按序接收。中途加入只获取当前阶段。断开、移出视野或换图后不补播旧动作。测试终端必须显式传入 `Console(world, test_actions=True)` 才能运行 `@action roll` 或 `@action cancel`。半秒翻滚仅用来验证开始、结束和取消，安卓终端不开这个选项。
 
@@ -38,4 +38,4 @@ PYTHONPATH=src:. python3 -B -W error::ResourceWarning -m unittest -v \
   tests.e2e.test_airborne tests.e2e.test_visits tests.unit.test_transport
 ~~~
 
-[41 项动作、跨图及传输回归](<../runtime/HJYY-Dev/checks/m1d-action/action-bounds-2.log>)包含暂停本人回包时的旁观状态、跳起后中断、跨图立即上报、超时后重登和迟到坐标。全部使用本机临时库。新增逻辑的安卓验证单列在连续游玩记录中。
+41 项动作、跨图及传输回归包含暂停本人回包时的旁观状态、跳起后中断、跨图立即上报、超时后重登和迟到坐标。全部使用本机临时库。新增逻辑的安卓验证单列在连续游玩记录中。

@@ -1,12 +1,12 @@
 # 台服 63.1.1.79 的场景刷点与任务关联
 
-**状态为 `server-only draft`。** 本页记录 Python 服务端对用户提供的[本机明文包](../../hjyy-server-research/exported_tw_data/README.md)的查询和校验。按[开发规则](../progress/development_rules.md)，放置条件只用于离线调试。角色是否已由客户端创建、原剧情何时刷出对象、是否有交互，仍需单独验证。本页没有把查询结果计作安卓或实体手机验收。
+**状态为 `server-only draft`。** 本页记录 Python 服务端对用户提供的[本机明文包](../data/README.md)的查询和校验。按开发规则，放置条件只用于离线调试。角色是否已由客户端创建、原剧情何时刷出对象、是否有交互，仍需单独验证。本页没有把查询结果计作安卓或实体手机验收。
 
 ## 表中能查到什么
 
 本机调试往返另选 `scene_info[7]` 金陵、`[5]` 江南和 `[11]` 华山。三行的 `space_type` 都是 0，均有入口与朝向。江南的 `map_no` 是 89，华山的是 19，传送参数取场景号。只测进入、返回和菜单提示，不推导场景解锁规则，不为未加载点位的地图补造 NPC。
 
-[导出清单](../../hjyy-server-research/exported_tw_data/exported_tables_manifest.json)列出了当前版本的 73 张表。[查询模块](../src/hjyy/services/scene_catalog.py)从 `TwData` 读取冻结记录。场景用 `scene_info[space_no]` 的 `entrance`、`orientation` 和 `map_no`。刷点用 `spaces.s<场景号>.npc[serial_id]` 的 `npc_no`、`position`、`orientation` 和 `is_loaded`。再用同一个 `npc_no` 分别查 `npcs[npc_id]` 与 `npcs_show[npc_id].model_id`。例如 315038 的 `npc_show` 为 1，显示记录仍按 315038 查询。
+[导出清单](../data/tw/exported_tables_manifest.json)列出了当前版本的 73 张表。[查询模块](../src/hjyy/services/scene_catalog.py)从 `TwData` 读取冻结记录。场景用 `scene_info[space_no]` 的 `entrance`、`orientation` 和 `map_no`。刷点用 `spaces.s<场景号>.npc[serial_id]` 的 `npc_no`、`position`、`orientation` 和 `is_loaded`。再用同一个 `npc_no` 分别查 `npcs[npc_id]` 与 `npcs_show[npc_id].model_id`。例如 315038 的 `npc_show` 为 1，显示记录仍按 315038 查询。
 
 图 74 有 88 个刷点、33 个模板号。序号从 1 到 89，中间缺 54。72 行的 `is_loaded` 为 1，16 行为 0。9 行查不到模板，另有 1 行能查到模板却缺少显示记录。
 
@@ -32,6 +32,6 @@
 
 `SceneCatalog(world.tw)` 的 `scene(74)` 返回入口与计数，`points(74, npc=15147)` 按真实序号筛选，`point(74, 63)` 给出阻止调试放置的原因，`task(15240)` 返回任务与同号模板的关联。
 
-`placement(74, 64)` 只返回一条未激活记录，保留原序号、模板、位置和朝向。`source='server'` 表示调试时由服务端手动发出，原始表未声明创建方。筛选要求 `is_loaded=0`、模板和模型可查，排除战斗、任务创建、条件显示、定时生成、数据缺失或调试表覆写等情况。所依据的字段包括 `npcs.is_battle_type`、`local_npc_force_displayed`、`event_npc_created`、`chang_task_*` 及上面的任务引用。筛选通过不能排除客户端另有创建路径。[本地创建路径说明](../../hjyy-server-research/M1_WORLD_AOI_SPEC.md)记录了两种并存的可见性管理方式。
+`placement(74, 64)` 只返回一条未激活记录，保留原序号、模板、位置和朝向。`source='server'` 表示调试时由服务端手动发出，原始表未声明创建方。筛选要求 `is_loaded=0`、模板和模型可查，排除战斗、任务创建、条件显示、定时生成、数据缺失或调试表覆写等情况。所依据的字段包括 `npcs.is_battle_type`、`local_npc_force_displayed`、`event_npc_created`、`chang_task_*` 及上面的任务引用。筛选通过不能排除客户端另有创建路径。本地创建路径说明记录了两种并存的可见性管理方式。
 
 64 号刷点距入口水平约 10.05，表中 `patrol_type=1`，模板 `forbid_to_click=1`。建议先在空场景靠近观察，再手动创建这一条，记录新增、离开、重入和删除时的对象数与画面。当前仅能测试静态显示，巡逻与点击行为未实现。[单测](../tests/unit/test_scene_catalog.py)只验证真表查询、引用和调试筛选。

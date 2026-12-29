@@ -66,4 +66,4 @@ assert data['equip_views'] == {'hide_weapon': False}
 PYTHONPATH=src:. python3 -B -m unittest -v tests.unit.test_wardrobe tests.integration.test_wardrobe tests.e2e.test_wardrobe_flow
 ```
 
-[20 项本机测试](../runtime/HJYY-Dev/checks/m1f-wardrobe/wardrobe-flow.log)包括 12 项单元、5 项存档集成和 3 项[双人端到端测试](../tests/e2e/test_wardrobe_flow.py)。[连续游玩](../tests/e2e/test_tour.py)另测了加载中换装、换角和重登。尚需核对安卓实际物品模板、预览、穿脱、颜色格式和最后一件脱下时的表现。
+20 项本机测试包括 12 项单元、5 项存档集成和 3 项[双人端到端测试](../tests/e2e/test_wardrobe_flow.py)。[连续游玩](../tests/e2e/test_tour.py)另测了加载中换装、换角和重登。尚需核对安卓实际物品模板、预览、穿脱、颜色格式和最后一件脱下时的表现。

@@ -7,5 +7,6 @@ sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.gateway.handshake import local_pair
 
 if __name__ == '__main__':
-    local_pair(ROOT / 'runtime/keys')
-    print('Local simulator public key: runtime/keys/public.pem')
+    directory = ROOT / 'runtime' / 'keys'
+    local_pair(directory)
+    print('Local simulator public key:', (directory / 'public.pem').relative_to(ROOT))

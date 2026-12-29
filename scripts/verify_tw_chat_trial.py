@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.services.tables import BUILD, unique
 from hjyy.services.tw_data import TwData
 
-LAB = ROOT / 'runtime/HJYY-Dev'
+LAB = ROOT / 'runtime' / 'HJYY-Dev'
 CHECKS = LAB / 'checks/tw-live'
 LOGS = LAB / 'catalog-server/logs'
 MARKS = {

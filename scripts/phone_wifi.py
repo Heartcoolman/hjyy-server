@@ -16,7 +16,8 @@ from scripts.serve_lab import (Console, GmServer, GmService, LAB, ROOT, Server, 
                                lab_config, local_pair, trial_options, trial_settings)
 
 PORT = 19001
-PRIVATE = tuple(map(IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
+# RFC 1918 private networks, excluding other non-routable ranges.
+PRIVATE = (IPv4Network('10.0.0.0/8'), IPv4Network('172.16.0.0/12'), IPv4Network((0xC0A80000, 16)))
 
 
 def endpoints(host, phone=None):

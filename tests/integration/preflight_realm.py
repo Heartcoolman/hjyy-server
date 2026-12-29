@@ -15,7 +15,7 @@ from tests.simulator.protocol import read_area_fields
 
 # Allow an isolated previous-build fixture without probing the original realm.
 SAMPLE = Path(os.environ.get('HJYY_R6_TEST_SAMPLE',
-                             ROOT / 'runtime/HJYY-Dev/catalog-fresh-sample/data/hjyy.sqlite3'))
+                             ROOT / 'runtime' / 'HJYY-Dev/catalog-fresh-sample/data/hjyy.sqlite3'))
 
 
 def sample_account(source, config):

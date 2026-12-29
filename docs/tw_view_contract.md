@@ -4,7 +4,7 @@
 
 ## 证据范围
 
-研究目录为相邻的 hjyy-server-research。主表位于 exported_tw_data/tables，补充表位于服务端的 runtime/HJYY-Dev/tw-typed-extra/tables。下文引用补充表时同时给出 tables_index.json 中的位置。编号和字段来自明文表。
+研究目录为相邻的 hjyy-server-research。主表位于 exported_tw_data/tables，补充表位于服务端的 data/tw/supplements/tw-typed-extra/tables。下文引用补充表时同时给出 tables_index.json 中的位置。编号和字段来自明文表。
 
 调用名、方向、参数数量和下行声明均来自 exported_tw_data/rpc_catalog_full.json 的 by_name。已与 rpc_names_compat.json 的 names 核对，6,787 个名称完全一致。上行位置参数的数量来自 c2s_sample_callers，目录没有给出这些参数的运行时值。研究文档仅用于解释既有观察和属性声明。
 
@@ -51,16 +51,16 @@ bag_rule[2] 的 initial_num 为 15、num_cap 为 1,000。普通包有明确的 s
 
 **普通物品的数量显示尚未通过。** 2026 年 12 月 22 日，台服 63.1.1.79 客户端在离线安卓模拟器中能显示物品图标和容量，但同一食品不同数量的角标都显示 1。普通包与任务包的底部数字仍为 0/40 和 0/25。以下按同日 M1f.01 记录区分各次观察。
 
-1. 19 时 32 分，普通物品 `313001` 从 2 件增至 6 件，再加 9,999 件后，服务端保存两叠，分别为 9,999 和 6 件。[食品面板角标从 1 变为 2](../runtime/HJYY-Dev/checks/tw-live/shots/37-second-stack.png)。19 时 39 分的记录也显示自动恢复面板把两叠饭团标为 2。这个 2 无法区分直接统计两叠与两项各按 1 累加，不能据此推断面板的统计公式。
-2. 金陵物品页最初没有物品图标，[任务包显示 0/0](../runtime/HJYY-Dev/checks/tw-live/shots/62-jinling-tasks.png)。只补容量后，[普通包显示 0/40](../runtime/HJYY-Dev/checks/tw-live/shots/75-capacity-0-a.png)，[任务包显示 0/25](../runtime/HJYY-Dev/checks/tw-live/shots/76-task-capacity.png)，图标仍为空。
-3. 同一实例的映射键与条目内 `ID` 同时发送后，[普通包出现六个图标](../runtime/HJYY-Dev/checks/tw-live/shots/79-id-bag.png)，存档第 1 格落在屏幕第 2 格。保留原存档，只将发给本人的 `index` 减 1 后，[普通包六个图标](../runtime/HJYY-Dev/checks/tw-live/shots/93-slot0.png)和[任务包两个图标](../runtime/HJYY-Dev/checks/tw-live/shots/97-task-slot0.png)都从第一格开始。底部斜线前的数字仍是 0。
+1. 19 时 32 分，普通物品 `313001` 从 2 件增至 6 件，再加 9,999 件后，服务端保存两叠，分别为 9,999 和 6 件。食品面板角标从 1 变为 2。19 时 39 分的记录也显示自动恢复面板把两叠饭团标为 2。这个 2 无法区分直接统计两叠与两项各按 1 累加，不能据此推断面板的统计公式。
+2. 金陵物品页最初没有物品图标，任务包显示 0/0。只补容量后，普通包显示 0/40，任务包显示 0/25，图标仍为空。
+3. 同一实例的映射键与条目内 `ID` 同时发送后，普通包出现六个图标，存档第 1 格落在屏幕第 2 格。保留原存档，只将发给本人的 `index` 减 1 后，普通包六个图标和任务包两个图标都从第一格开始。底部斜线前的数字仍是 0。
 4. [同轮服务端数量记录](tw_contracts.md)中的四叠食品分别为 3、9,999、4、7 件，物品页四个角标各显示 1。可以确认图标、格位和容量的变化没有解决数量显示。该观察无法确定客户端接收后的实例值，也不能证明 1 是属性声明的默认值。
 
 ### 客户端读取数量的依据
 
 - M2 第 268、276 行记载，`hexm/client/gui/controller/bag_new/stuff_decompose_float.py` 第 269 至 281 行在整叠出售分支读取 `stuff.wrap_count`。明文 `rpc_catalog_full.json` 中 `rpc_sell_stuff` 的三个上行调用点分别是这个模块第 279 行、`bag_batch_type.py` 第 977 行和 `stuff_service.py` 第 1396 行，三处均传两个位置参数。调用点目录没有给出实参表达式。可见已有材料支持客户端在该操作中读取这个属性，仍缺少它在 `NormalStuff` 中的定义、接收赋值过程和物品格角标的读取代码。M1 第 157 行的数量从 3 改为 2 是同步方案示例。
-- `stuff_items[313001]` 来自 `HD/bin_table/index135#0`，其中 `wraplimit=9999` 是模板的堆叠上限。`food_display=1` 也是模板值，没有证据将它与角标的 1 对应起来。补充表 `runtime/HJYY-Dev/tw-typed-stuffs/tables/stuff_mp_hp_food.json` 的第 1 行 `stuff_no_list` 包含 313001。此表确认食品分类，未说明如何读取角色实际持有的件数。已导出的 73 张主表及六张物品补表中，均没有名为 `wrap_count` 的列。
-- `runtime/HJYY-Dev/checks/entry-probe` 中七份脱敏 `.trace` 共 418 行，未记录 `NormalStuff`、`NormalStuffs`、`normal_stuffs_data` 或 `wrap_count`。`shape.trace` 第 3、7 行列出的 `capacity,count` 属于 `Tasks` 和 `JingMaiBag`。其中 `tasks_data` 是任务集合，与任务物品包 `task_stuffs_data` 不同。`total_size` 出现在容器长度方法的引用名里。M2 第 103 行另将 `total_count` 记为任务包的 Map。以上均未证明普通包有可直接写入的数量或已用格字段。
+- `stuff_items[313001]` 来自 `HD/bin_table/index135#0`，其中 `wraplimit=9999` 是模板的堆叠上限。`food_display=1` 也是模板值，没有证据将它与角标的 1 对应起来。补充表 `data/tw/supplements/tw-typed-stuffs/tables/stuff_mp_hp_food.json` 的第 1 行 `stuff_no_list` 包含 313001。此表确认食品分类，未说明如何读取角色实际持有的件数。已导出的 73 张主表及六张物品补表中，均没有名为 `wrap_count` 的列。
+- `checks/entry-probe` 中七份脱敏 `.trace` 共 418 行，未记录 `NormalStuff`、`NormalStuffs`、`normal_stuffs_data` 或 `wrap_count`。`shape.trace` 第 3、7 行列出的 `capacity,count` 属于 `Tasks` 和 `JingMaiBag`。其中 `tasks_data` 是任务集合，与任务物品包 `task_stuffs_data` 不同。`total_size` 出现在容器长度方法的引用名里。M2 第 103 行另将 `total_count` 记为任务包的 Map。以上均未证明普通包有可直接写入的数量或已用格字段。
 
 目前没有直接证据支持替换 `wrap_count`、增加同义字段、改用嵌套结构或写入新的包计数。要判断数量在哪一步发生偏差，仍需同一实例在客户端接收后的实际值及物品格读取该值的记录。底部计数和自动恢复面板各自的取值来源也需要单独核对。
 

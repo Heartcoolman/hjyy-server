@@ -13,7 +13,7 @@
 
 ## 当时仅凭回调筛选的历史候选
 
-本轮只读核对 `runtime/HJYY-Dev/catalog-server/logs/unknown_rpc.jsonl` 中的实体记录。2026 年 12 月 22 日 19 时 36 分的本机样本有 254 条，涉及 59 个不同编号。55 个可直接查到，余下 4 个各出现 5 次。20 条记录的 `positional_count` 都为 3，`keyword_count` 都为 0，`arguments` 的类型标签均为 `int`、`float`、`list`。只核对类型，不提取实参、账号和会话信息。
+本轮只读核对 `catalog-server/logs/unknown_rpc.jsonl` 中的实体记录。2026 年 12 月 22 日 19 时 36 分的本机样本有 254 条，涉及 59 个不同编号。55 个可直接查到，余下 4 个各出现 5 次。20 条记录的 `positional_count` 都为 3，`keyword_count` 都为 0，`arguments` 的类型标签均为 `int`、`float`、`list`。只核对类型，不提取实参、账号和会话信息。
 
 台服 `rpc_catalog_full.json` 的 `by_name` 和 `by_index` 可直接核对下列四个回调。声明均位于 `hexm/client/net/entities/avatar_members/imp_player_setting.py` 的 `PlayerAvatarMember`，类型为 `CLIENT_STUB`。下行只声明 `action` 与 `errcode` 两个 `Int`，不能推断上行的三个参数如何解释。
 
@@ -34,7 +34,7 @@
 
 ## 导出时的复验范围
 
-[核对报告](../runtime/HJYY-Dev/checks/tw-live/rpc-integrity.json)逐项比较了导出包内的名称索引、编号索引、兼容名称清单和项目的 [诊断目录](../data/rpc_names.json)。6,787 个名称与编号一一对应，未发现编号冲突。只读取明文目录及脱敏日志，没有运行导出包里的脚本。
+核对报告逐项比较了导出包内的名称索引、编号索引、兼容名称清单和项目的 [诊断目录](../data/rpc_names.json)。6,787 个名称与编号一一对应，未发现编号冲突。只读取明文目录及脱敏日志，没有运行导出包里的脚本。
 
 | 范围 | 实体日志记录 | 不同编号 | 可查到名称 | 方向不符 |
 |---|---:|---:|---:|---:|
@@ -65,7 +65,7 @@
 from pathlib import Path
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 
-root = Path('../hjyy-server-research/exported_tw_data')
+root = Path('data/tw')
 catalog = RpcCatalog.load(root, compat=Path('data/rpc_names.json'))
 method = catalog.get('chat_send_message')
 assert method is catalog.get(method.index)

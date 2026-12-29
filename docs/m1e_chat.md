@@ -57,7 +57,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:. python3 -B -W error::ResourceWarning 
   -m unittest -v tests.unit.test_chat tests.unit.test_chat_gateway tests.integration.test_chat tests.e2e.test_chat_flow
 ```
 
-这组测试共 [29 项](../runtime/HJYY-Dev/checks/m1e-chat/chat-flow.log)，均已通过。本机终端可输入 `@as 3 @block 5 1` 让角色 3 屏蔽角色 5，`@as 3 @mute 1` 暂停角色 3 发言。末位改成 0 可解除。编号必须取自当前 `@status`。普通聊天框中的文字始终作为消息处理。
+这组测试共 29 项，均已通过。本机终端可输入 `@as 3 @block 5 1` 让角色 3 屏蔽角色 5，`@as 3 @mute 1` 暂停角色 3 发言。末位改成 0 可解除。编号必须取自当前 `@status`。普通聊天框中的文字始终作为消息处理。
 
 - [13 项业务测试](../tests/unit/test_chat.py)使用四名虚构角色核对投递范围、身份、屏蔽、去重和历史。
 - [9 项入口测试](../tests/unit/test_chat_gateway.py)用内存中的模拟连接检查同时互发、拒发、切图等待、断线、超时和专用回执的接收范围。

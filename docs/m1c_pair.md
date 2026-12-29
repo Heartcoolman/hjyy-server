@@ -2,23 +2,23 @@
 
 2026 年 12 月 22 日，在同一台 Mac 的两份离线安卓模拟器里，华山和云梦同时进入玄沙舵。双方能看到对方和红衣 NPC 蘭綺雲，能看见跑动、转身、停下和武器显隐。走远、返回、退出和重登后，场上都只有一名对方角色。未接入实体手机。
 
-[华山视角](../runtime/HJYY-Dev/checks/m1c-pair/shots/42-dual-a.png) · [云梦视角](../runtime/HJYY-Dev/checks/m1c-pair/shots/42-dual-b.png) · [三份会话与截图的核对结果](../runtime/HJYY-Dev/checks/m1c-pair/pair-verification.json) · [本机自动化测试](../runtime/HJYY-Dev/checks/m1c-pair/tests-privacy.log)
+华山视角 · 云梦视角 · 三份会话与截图的核对结果 · 本机自动化测试
 
-![华山、云梦与蘭綺雲同屏](../runtime/HJYY-Dev/checks/m1c-pair/shots/42-dual-a.png)
+华山、云梦与蘭綺雲同屏
 
 ## 九项验收
 
 | 编号 | 验证内容 | 证据 |
 |---|---|---|
 | 01 | 两个 Python 客户端分别解码对方的更新 | [端到端测试](../tests/e2e/test_framework.py) |
-| 02 | 两台安卓均显示另一名玩家和一名 NPC | [华山](../runtime/HJYY-Dev/checks/m1c-pair/shots/42-dual-a.png) · [云梦](../runtime/HJYY-Dev/checks/m1c-pair/shots/42-dual-b.png) |
-| 03 | 昵称、门派、体型、模型和实际人物对应 | [选角模型表](../data/tw_school_models.json) · [存档核对](../runtime/HJYY-Dev/checks/m1c-pair/pair-verification.json) |
-| 04 | 双方分别用摇杆跑动，对方位置连续变化 | [云梦跑动](../runtime/HJYY-Dev/checks/m1c-pair/shots/44-run-lantern-a.png) · [华山跑动](../runtime/HJYY-Dev/checks/m1c-pair/shots/45-huashan-b.png) |
-| 05 | 快速反向、急停、待机位置保持 | [回到视野](../runtime/HJYY-Dev/checks/m1c-pair/shots/47-back-b.png) · [32 秒后](../runtime/HJYY-Dev/checks/m1c-pair/shots/48-stand-b.png) |
-| 06 | 安卓看见武器变化，本机测试核对背包和余额权限 | [藏起灯笼](../runtime/HJYY-Dev/checks/m1c-pair/shots/43-run-hidden-a.png) · [恢复灯笼](../runtime/HJYY-Dev/checks/m1c-pair/shots/44-run-lantern-a.png) · [私有字段测试](../runtime/HJYY-Dev/checks/m1c-pair/e2e-privacy.log) |
-| 07 | 走出视野、重新进入，只生成一次 | [走远](../runtime/HJYY-Dev/checks/m1c-pair/shots/46-out-b.png) · [返回](../runtime/HJYY-Dev/checks/m1c-pair/shots/47-back-b.png) |
-| 08 | 断开清理旧实体，重登恢复位置 | [退出后](../runtime/HJYY-Dev/checks/m1c-pair/shots/49-disconnect.png) · [回来后](../runtime/HJYY-Dev/checks/m1c-pair/shots/50-rejoin-b.png) |
-| 09 | 两端独立操作，合并核对三份实际连接记录 | [甲](../runtime/HJYY-Dev/checks/m1c-pair/report-a.json) · [乙](../runtime/HJYY-Dev/checks/m1c-pair/report-b.json) · [甲重登](../runtime/HJYY-Dev/checks/m1c-pair/report-a-rejoin.json) |
+| 02 | 两台安卓均显示另一名玩家和一名 NPC | 华山 · 云梦 |
+| 03 | 昵称、门派、体型、模型和实际人物对应 | [选角模型表](../data/tw_school_models.json) · 存档核对 |
+| 04 | 双方分别用摇杆跑动，对方位置连续变化 | 云梦跑动 · 华山跑动 |
+| 05 | 快速反向、急停、待机位置保持 | 回到视野 · 32 秒后 |
+| 06 | 安卓看见武器变化，本机测试核对背包和余额权限 | 藏起灯笼 · 恢复灯笼 · 私有字段测试 |
+| 07 | 走出视野、重新进入，只生成一次 | 走远 · 返回 |
+| 08 | 断开清理旧实体，重登恢复位置 | 退出后 · 回来后 |
+| 09 | 两端独立操作，合并核对三份实际连接记录 | 甲 · 乙 · 甲重登 |
 
 甲为司空渙兵，华山，门派 1、体型 1。乙为霜落妙珍，云梦，门派 3、体型 0。两组对应的选角模型为 1500 和 1502。两端的主角视角正好相反，头顶名字、角色和跑动方向与实际操作者一致。选角模型编号来自表格，未读取场景中的模型句柄。捏脸细节、时装、染色不在这次验证范围内。
 
@@ -38,14 +38,14 @@
 
 ### 这次修了什么
 
-- **另一名玩家进场后躺在地上。** [修复前](../runtime/HJYY-Dev/checks/m1c-pair/shots/03-first-peer.png)和[修复后](../runtime/HJYY-Dev/checks/m1c-pair/shots/06-life.png)由安卓观察本机模拟角色。当前场景只支持活人。为避免缺失血量被渲染为倒地，给旁观者的首次创建消息另加恒定的 1/1，真实血量只发本人。固定值不写存档，死亡、复活另行实现。
+- **另一名玩家进场后躺在地上。** 修复前和修复后由安卓观察本机模拟角色。当前场景只支持活人。为避免缺失血量被渲染为倒地，给旁观者的首次创建消息另加恒定的 1/1，真实血量只发本人。固定值不写存档，死亡、复活另行实现。
 - **安卓松开摇杆后仍可能补发坐标。** [移动状态](../src/hjyy/services/visibility.py)区分省略速度、零速和正速度。收到停步后最多 0.6 秒，距停步点不超过 2 个水平单位且朝向变化不超过 0.35 弧度时，继续接收尾部坐标并保持停止。明显转向、超出距离或显式正速度可以立刻恢复移动。缺少结束事件时，静默 0.6 秒后只发一次停步。上述数值是本机实验参数。
 - **武器显隐需要通知具体字段。** [属性投递](../src/hjyy/sync/live.py)按字段发送 `equip_views.hide_weapon`，用相同路线两次跑动确认云梦手里的灯笼确实变化。对方创建时只收到昵称、等级、门派、体型、武器显隐和固定生存标记。三次会话里共 4 次真实血量变动只发给本人。
 - **公开等级与私有余额共用同一个父字段。** 用临时数据库测试同时修改等级、背包和 `base.gold`。本人收到三项，旁观者只收到等级。只改余额后，旁观者下一条变更仍是公开的武器显隐。重登后本人余额为 700、堆叠数为 4，另一端快照没有余额或背包。单客户端另测负数、布尔、超范围整数和小数，失败时等级也不变。安卓未注入测试物品或余额，未验收钱包或背包界面。
 
 ## 在这台 Mac 复测
 
-进入 `./hjyy-server`。原始模拟器保持关闭。现有两份独立副本已建好，可先只读检查。仅在首次准备、原模拟器已关机且副本目录不存在时需要 `python3 -B scripts/prepare_pair.py`。创建程序遇到已有副本会退出。
+进入 `项目根目录`。原始模拟器保持关闭。现有两份独立副本已建好，可先只读检查。仅在首次准备、原模拟器已关机且副本目录不存在时需要 `python3 -B scripts/prepare_pair.py`。创建程序遇到已有副本会退出。
 
 ~~~sh
 python3 -B scripts/prepare_pair.py --check HJYY-A
@@ -83,12 +83,12 @@ bash scripts/emulator_offline.sh unbridge b
 
 ## 隔离与遗留问题
 
-双人实验库位于 `runtime/HJYY-Dev/m1c-server/data`。首次取单人实验库的副本，此后独立保存。两份安卓测试盘在 `runtime/HJYY-Dev/m1c-avds`。最初复制时漏了冷启动标记，安卓重建了空白测试盘。发现后在启动游戏前退出，从原盘重新制作副本并加入启动前检查。缺少标记、指向副本外的底盘或与原盘同一文件都会阻止启动。
+双人实验库位于 `m1c-server/data`。首次取单人实验库的副本，此后独立保存。两份安卓测试盘在 `m1c-avds`。最初复制时漏了冷启动标记，安卓重建了空白测试盘。发现后在启动游戏前退出，从原盘重新制作副本并加入启动前检查。缺少标记、指向副本外的底盘或与原盘同一文件都会阻止启动。
 
 实验结束时已将两个测试角色恢复为 1 级、100 血、显示武器，分别站在出生点和旁边。双人库完整性检查通过。两个应用、模拟器与服务端均已退出，映射已移除。原有 12 份配置、程序或存档文件，6 份原始模拟器磁盘文件和备份清单的 11 项均通过校验。
 
-[双机本地连接](../runtime/HJYY-Dev/checks/m1c-pair/both-local.log) · [甲移除映射](../runtime/HJYY-Dev/checks/m1c-pair/unbridge-a.log) · [乙移除映射](../runtime/HJYY-Dev/checks/m1c-pair/unbridge-b.log) · [原文件](../runtime/HJYY-Dev/checks/m1c-pair/protected-final.log) · [原盘](../runtime/HJYY-Dev/checks/m1c-pair/avd-final.log) · [备份](../runtime/HJYY-Dev/checks/m1c-pair/backup-final.log)
+双机本地连接 · 甲移除映射 · 乙移除映射 · 原文件 · 原盘 · 备份
 
 三份会话去重后仍有 45 种未实现的远程调用，其中 5 种没有确认名称。甲和甲重登均观察到 12 次客户端脚本异常上报，乙运行中最多观察到 13 次，结束时滚动日志还保留 12 次。三份摘要都没有致命信号。补丁版本的两处记录分别为 63.1.1.79 和 0.0.0.1，原样保留。这些仍需单独处理。
 
-[甲客户端摘要](../runtime/HJYY-Dev/checks/m1c-pair/a-health.log) · [乙客户端摘要](../runtime/HJYY-Dev/checks/m1c-pair/b-health.log) · [甲重登摘要](../runtime/HJYY-Dev/checks/m1c-pair/a-rejoin-health.log) · [单人基线](m1_framework.md) · [完整测试报告](test_report.md)
+甲客户端摘要 · 乙客户端摘要 · 甲重登摘要 · [单人基线](m1_framework.md) · [完整测试报告](test_report.md)

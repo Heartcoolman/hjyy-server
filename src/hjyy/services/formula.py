@@ -9,7 +9,7 @@ import random
 from hjyy.config import ROOT
 from .tables import BUILD, TableError, _freeze, unique
 
-FILE = ROOT / 'runtime/HJYY-Dev/tw-formulas.json'
+FILE = ROOT / 'data/tw/tw-formulas.json'
 DIGEST = '954c504970bc6a40d3417ddfac167b5892f751f553fe209cb4f208e1c799cd00'
 COUNTS = {'player': (767, 1126, 3311), 'monster': (425, 202, 1104)}
 _BINARY = {
