@@ -217,9 +217,7 @@ class GuildLife(Loopback):
     async def rings(self):
         self.assertEqual((await self.call('rpc_guild_take_task'))[0], 110058)
         combat_times = count(0, .21)
-        clock = SimpleNamespace(time=lambda: time.time() + next(combat_times))
-        handler = self.routes.by_name['combat_hit'].handler
-        self.enterContext(patch.dict(handler.__globals__, time=clock))
+        self.set_combat_wall_clock(lambda: time.time() + next(combat_times))
         for i in range(5):
             await self.npc(self.map, 10002)
             self.assertEqual(await self.call('start_to_play_cycled_task', 5, -1,

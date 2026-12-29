@@ -184,6 +184,7 @@ class Requests(WorldCase):
 
     async def start(self):
         await super().start()
+        self.use_lunjian_window()
         self.addAsyncCleanup(arena.close, self.world)
         self.balances = Console(self.world, test_balances=True)
         return self.server

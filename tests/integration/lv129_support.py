@@ -1,7 +1,8 @@
 """Real loopback peers. Only the per-test SQLite directory survives a restart."""
 import asyncio
 from contextlib import AsyncExitStack
-
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from generated import common_pb2 as pb
@@ -47,6 +48,13 @@ class Loopback(OfflineTest):
     arena_entry = prior.Live.arena_entry
     war_clock = prior.Live.war_clock
     create_squad = prior.Live.create_squad
+
+    def set_combat_wall_clock(self, now):
+        # Only advance cooldowns in this registry generation. Receipt time
+        # must use the same monotonic clock as Combat.begin and Travel.
+        handler = self.routes.by_name['combat_skill_begin'].handler
+        clock = SimpleNamespace(time=now, monotonic=time.monotonic)
+        self.enterContext(patch.dict(handler.__globals__, time=clock))
 
     async def new_peer(self, index, *, level=50, school=None):
         if school is None:

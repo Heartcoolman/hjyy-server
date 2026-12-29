@@ -176,7 +176,7 @@ class TradeCase(unittest.IsolatedAsyncioTestCase):
         session = Session(self.world.app, char, document.guid)
         player = SimpleNamespace(
             session=session, lock=asyncio.Lock(), pending=False, pending_finish=None,
-            mail_login_task=None,
+            mail_login_task=None, travel=None,
             owner=document.join(f'session-{document.guid}', 1, document.guid),
             actor=SimpleNamespace(guid=document.guid, properties=document,
                                   body=SimpleNamespace(spaceno=10001, level=char.level)))

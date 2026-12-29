@@ -2,7 +2,6 @@
 from collections import ChainMap
 from random import Random
 import time
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.config import ROOT
@@ -29,12 +28,9 @@ class Battles(Loopback):
         self.world.tw = self.tw = TwData(ChainMap(extra.rows, self.tw.rows))
 
     async def swing(self, a, source, target):
-        # Registry loads a private module generation. Advance only its cast
-        # clock, leaving deadlines, skill validation and the room clock intact.
         if not hasattr(self, 'cast_time'):
             self.cast_time = time.time()
-            ns = self.routes.by_name['combat_skill_begin'].handler.__globals__
-            self.enterContext(patch.dict(ns, time=SimpleNamespace(time=lambda: self.cast_time)))
+            self.set_combat_wall_clock(lambda: self.cast_time)
         await a.wait_for(lambda: source.combat.pending_cd is None, desc='previous attack ended')
         actor = getattr(target, 'actor', target)
         await self.approach(a, source, actor)
@@ -66,6 +62,7 @@ class Battles(Loopback):
             self.assertEqual(self.snapshot(role)['attr']['HP'], maximum)
 
     async def test_all_tiers_match_and_recheck(self):
+        self.use_lunjian_window()
         a, role = await self.new_peer(0, level=19)
         await self.arrive(a, role, 5)
         self.enterContext(patch.object(duel.State, 'ensure_loop', autospec=True))
@@ -84,6 +81,7 @@ class Battles(Loopback):
             self.assertFalse(duel.state(self.world).queue)
 
     async def open_duel(self, level):
+        self.use_lunjian_window()
         a, left = await self.new_peer(0, level=level)
         b, right = await self.new_peer(1, level=level)
         for peer, role in ((a, left), (b, right)):
