@@ -60,6 +60,56 @@ class Realtime(Loopback):
         self.assertEqual(mob.body.attrs['HP'], after)
         self.assertEqual(peer.scene_objects[mob.guid][2]['attr']['HP'], after)
 
+    async def test_rwz_graph_requires_a_charged_learned_attack_and_shields_actual_damage(self):
+        # SkillHelper.report_to_server:283 and _sync_hit:687 carry the skill
+        # and cue. Only the server's passive supplies their damage/shield tier.
+        point = self.tw.get('hit_points', '901503_1_90150301')
+        skill = point['skill_id']
+        row = self.tw.get('skill', f'{skill}_1')
+        self.assertEqual(row['graph'], 'rwz_graph')
+        passive = self.tw.get('passive_skills', '90103_11')
+        level = passive['buff_level']
+        charge, cooldown = passive['buff_id']
+        original, replacement = self.tw.get('buffs', f'{charge}_{level}')['other_skill_replace'][0][:2]
+        self.assertEqual(replacement, skill)
+        shield, = (b['no'] for b in point['buffs'] if b.get('damage_all'))
+        rate = self.tw.get('buffs', f'{shield}_{level}')['shield_type_param5']
+        peer, player, mob = await self.encounter(0, row['school'])
+        await self.pause_ticks(player)
+        state, target = player.combat, mob.entity.wire_id
+        before = mob.body.attrs['HP']
+        await self.cast(peer, player, skill, target, error=True)
+        async with player.lock:
+            battle_effects.apply(state.effects, self.tw, charge, time.time(),
+                                 player.actor.body.spaceno, level=level, battle=True)
+        # A saved panel requires all native skills. Remove only the learned
+        # entry in the owner's detached snapshot for this one request.
+        snapshot = player.actor.properties.snapshot_root
+
+        def unlearned(name, view):
+            root = snapshot(name, view)
+            if name == 'skills':
+                del root[original]
+            return root
+
+        with patch.object(player.actor.properties, 'snapshot_root', unlearned):
+            await self.cast(peer, player, skill, target, error=True)
+        self.assertIsNone(state.cast)
+        self.assertIn(charge, state.effects)
+        self.assertNotIn(cooldown, state.effects)
+        self.assertNotIn(shield, state.shields)
+        self.assertEqual(mob.body.attrs['HP'], before)
+        with patch.object(self.server.db, 'commit_properties', side_effect=AssertionError('hot write')):
+            await self.damage(peer, player, mob, skill, point['hit_point'])
+        self.assertEqual(state.cast.growth['level'], level)
+        self.assertNotIn(skill, self.snapshot(player)['skills'])
+        self.assertNotIn(charge, state.effects)
+        self.assertIn(cooldown, state.effects)
+        self.assertEqual(state.shields[shield], (before - mob.body.attrs['HP']) * rate)
+        rows = [r for r in self.records('protocol') if r['event'] == 'combat_timing']
+        self.assertEqual([r['rpc_name'] for r in rows], ['combat_skill_begin'] * 3 + ['combat_hit'])
+        self.assertTrue(all(r['commit_ms'] == 0 for r in rows))
+
     async def test_combo_and_hit_packets_without_any_sqlite_commit(self):
         peer, p, mob = await self.encounter(0, 4)
         await self.pause_ticks(p)

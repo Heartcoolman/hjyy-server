@@ -1060,6 +1060,8 @@ class Combat:
         first = special.first if special else _row(tw, school, main)
         props, branch = actor.properties, -1
         skills = props.snapshot_root('skills', View.OWNER)
+        if not special and row.get('graph') == 'rwz_graph':
+            special, skills = buffs.linked_attack(tw, actor, row, effects, skills, now)
         if not special and not ctx and props.has_root('zongpai'):
             branch = p9_zongpai.active_no(dict(skills=skills, base=props.snapshot_root('base', View.OWNER),
                                                zongpai=props.snapshot_root('zongpai', View.OWNER)), main)
