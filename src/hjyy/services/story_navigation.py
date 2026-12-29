@@ -236,7 +236,9 @@ async def local_move(session, name, args):
         if player.air.mode(player, now) in (Motion.CUTSCENE, Motion.FREE_JUMP):
             return
         if name == START:
-            player.roof = player.roof_retry = player.air.scripted = None
+            if player.air.scripted:
+                player.air.scripted.cancel(player)
+            player.roof = player.roof_retry = None
             key = _current(world, player)
             if not key:
                 return await xianyu_roof.local_locked(world, player, True, args, now)

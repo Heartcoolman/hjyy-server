@@ -87,6 +87,9 @@ async def move(session, msg):
     player = world.players.get(session.entity.guid) if world else None
     async with player.lock if player else nullcontext():
         now = time.monotonic()
+        xyz = None
+        flight = (player.air.scripted or player.roof) if player else None
+        on_land = player.air.on_land if player else None
         try:
             if (session.state != 'IN_GAME' or char is None
                     or session.app.space.occupants.get(char.id) is not char
@@ -114,6 +117,14 @@ async def move(session, msg):
                     raise MoveError('combat_control')
                 return
             if player and player.travel:
+                if flight and flight.motion:
+                    if player.air.scripted is not flight:
+                        raise MoveError('invalid_navigation_route', stage='expired_or_blocked')
+                    if not info.HasField('pos'):
+                        # Facing-only packets cannot publish or progress a private flight.
+                        return
+                    if not info.pos.HasField('y'):
+                        raise MoveError('invalid_navigation_route', stage='missing_height')
                 if player.pending and not info.HasField('pos'):
                     raise MoveError('awaiting_position')
                 if player.pending and not info.dir.HasField('yaw'):
@@ -138,13 +149,15 @@ async def move(session, msg):
                                           speed_limit=player.air.speed_limit,
                                           vertical_return=vertical_return, player=player,
                                           has_position=info.HasField('pos'))
+                if player.air.qfly_landing and info.pos.HasField('y'):
+                    xyz = player.air.qfly_landing.settle(player, xyz, now)
         except MoveError as exc:
             if (str(exc) == 'distance_limit' and player and player.travel
                     and player.travel.discard_movie_tail(player, info, now)):
                 session.log('protocol', event='movie_tail_discarded', scene=char.spaceno,
                             repeated=player.travel.movie_stop is None)
                 return
-            detail = {}
+            detail = dict(exc.detail)
             if str(exc) == 'distance_limit' and player and player.travel:
                 travel = player.travel
                 mode = player.air.mode(player, now).name.lower()
@@ -154,18 +167,26 @@ async def move(session, msg):
                     mode = 'roll' if travel.roll else 'skill'
                 elif exc.detail.get('riding'):
                     mode = 'riding'
-                detail = dict(mode=mode, jump_state=player.air.jump_state,
+                detail.update(mode=mode,
                               horizontal=round(math.dist(char.position[::2], xyz[::2]), 6),
                               vertical=round(xyz[1] - char.position[1], 4),
                               elapsed_ms=round((now - travel.updated) * 1000),
-                              remaining=round(travel.remaining, 4), **exc.detail)
+                              remaining=round(travel.remaining, 4))
                 if player.air.active:
                     detail['height'] = round(xyz[1], 4)
                 if session.app.config.auto_chapter and now >= travel.correct_after:
                     detail.update(chapter.transit_diagnostic(player, xyz, now))
+            if player:
+                detail.update(position=xyz, on_land=on_land, jump_state=player.air.jump_state)
+                detail.setdefault('stage', 'navigation' if flight else 'movement')
+                if flight:
+                    detail.update(nav=flight.nav, candidates=[r.edge.nav for r in flight.candidates],
+                                  choice=(flight.path.edge.choice or 0) if flight.path else None,
+                                  announced=flight.announced)
             if player and str(exc) not in ('wrong_session', 'wrong_entity'):
                 player.roof = None
-                player.air.scripted = None
+                if player.air.scripted:
+                    player.air.scripted.cancel(player)
             session.app.counters['rejected_moves'] += 1
             session.log('protocol', event='rejected_move', reason=str(exc), **detail,
                         entity_match=msg.entityid == session.entity.wire_id,
