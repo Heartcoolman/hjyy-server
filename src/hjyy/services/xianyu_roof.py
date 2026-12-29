@@ -10,7 +10,7 @@ from operator import itemgetter
 import time
 
 from . import navigation_data
-from .movement import ARRIVAL_RADIUS, POSE_INTERVAL, MoveError, _model, blocked_segment
+from .movement import ARRIVAL_RADIUS, ARRIVAL_TURN, POSE_INTERVAL, MoveError, _model, blocked_segment
 from .tables import position
 from .tw_data import generation_index
 
@@ -18,6 +18,7 @@ from .tw_data import generation_index
 # with the existing movement jitter allowance, not as teleport radii.
 START_NAV_DIST = 2.0
 END_NAV_DIST = 1.5
+FLY_DISTANCE = 1.5  # StateNavigating:64,1277–1280
 GRAVITY = 10.0  # Physics.init_gravity:260, downward along Y.
 
 
@@ -91,6 +92,7 @@ class Route:
     owner: object = None
     flow: object = None
     character: bytes | None = None
+    takeoff: tuple | None = None
 
     @property
     def dest(self):
@@ -115,7 +117,37 @@ class Route:
         return math.dist(pos[::2], self.dest[::2]) <= START_NAV_DIST + END_NAV_DIST + ARRIVAL_RADIUS + extra
 
 
-def routes(player, *, scripted=False):
+def _approach(player, edge, now):
+    """Intersect the last checked run with the near side of the takeoff sphere.
+
+    StateNavigating:1418–1422 uses physics.position, not the last transmitted
+    pose. Do not move the server actor or use the first airborne XYZ to aim.
+    """
+    travel, body = player.travel, player.actor.body
+    origin = body.position
+    if (not travel.previous_ground or travel._last_pose != origin or travel.relocation
+            or not 0 <= now - travel.updated <= travel.limits.burst / travel.limits.max_speed):
+        return
+    prior, _ = travel.previous_ground
+    dx, dz = (b-a for a, b in zip(prior[::2], origin[::2]))
+    length = math.hypot(dx, dz)
+    if (length <= ARRIVAL_RADIUS
+            or abs(math.remainder(math.atan2(dx, dz)-body.yaw, math.tau)) > ARRIVAL_TURN):
+        return
+    sx, sz = dx / length, dz / length
+    x, y, z = (b-a for a, b in zip(origin, edge.start))
+    side = x * sz - z * sx
+    if abs(side) > ARRIVAL_RADIUS or abs(y) > ARRIVAL_RADIUS:
+        return
+    run = x * sx + z * sz - math.sqrt(FLY_DISTANCE**2 - y*y - side*side)
+    credit = travel.remaining + (now - travel.updated) * travel.limits.max_speed
+    if 0 < run <= min(length + ARRIVAL_RADIUS, travel.limits.burst, credit):
+        point = origin[0] + run*sx, origin[1], origin[2] + run*sz
+        if not blocked_segment(player, origin, point):
+            return point
+
+
+def routes(player, *, scripted=False, now=None):
     """Collect *all* nearby edges. A shared takeoff can have several exits."""
     current = scope(player)
     if not current:
@@ -127,10 +159,18 @@ def routes(player, *, scripted=False):
     radius = START_NAV_DIST + (ARRIVAL_RADIUS if scripted else player.travel.limits.burst)
     manager = getattr(player.session.app.world, 'dungeons', None)
     inst = manager.instance_for_player(player) if manager else None
-    return tuple(Route(current, origin, edge, player.session, inst.flow if inst else None,
-                       getattr(player.actor.body, 'id', None))
-                 for edge in edges(player.session.app.world.tw, current[0])
-                 if math.dist(origin, edge.start) <= radius and origin != edge.dest)
+    result = []
+    for edge in edges(player.session.app.world.tw, current[0]):
+        distance = math.dist(origin, edge.start)
+        if origin == edge.dest or distance > max(radius, FLY_DISTANCE + START_NAV_DIST):
+            continue
+        launch = None
+        if scripted and now is not None and distance > FLY_DISTANCE:
+            launch = _approach(player, edge, now)
+        if launch or distance <= radius:
+            result.append(Route(current, origin, edge, player.session, inst.flow if inst else None,
+                                getattr(player.actor.body, 'id', None), launch))
+    return tuple(result)
 
 
 def match_event(player, data, choices):
@@ -271,6 +311,7 @@ class NavigationFlight:
     last: tuple | None = None
     motion: Qfly | None = None
     closed: bool = False
+    guide: object | None = None
 
     @property
     def start(self):
@@ -293,7 +334,7 @@ class NavigationFlight:
     def valid(self, player, now):
         from .airborne import FLIGHT_TIMEOUT
         if (self.closed or player.air.active or player.pending or not player.travel or now < self.started
-                or self.anchor is not None and self.anchor != player.actor.body.position):
+                or not self.guide and self.anchor is not None and self.anchor != player.actor.body.position):
             return False
         world = player.session.app.world
         if self.goal:
@@ -305,13 +346,18 @@ class NavigationFlight:
                 return False
         else:
             path = self.path or self.candidates[0]
-            if player.actor.body.position != path.origin or not path.valid(player):
+            expected = self.last if self.guide and self.last else path.origin
+            if player.actor.body.position != expected or not path.valid(player):
+                return False
+            if self.guide and not self.guide.current(player):
                 return False
             if self.announced and blocked_segment(player, path.origin, path.dest):
                 return False
             if self.motion:
-                return (self.motion.live(now - self.started)
-                        and self.motion.model == _model(world.tw, player.actor.body))
+                from .visits import ARRIVAL_TIMEOUT
+                paused = self.guide and self.passed and now - self.started < ARRIVAL_TIMEOUT
+                return (self.motion.model == _model(world.tw, player.actor.body)
+                        and (self.motion.live(now - self.started) or bool(paused)))
             timeout = FLIGHT_TIMEOUT
             if self.armed:
                 # P9808–9850: downhill qfly can outlast the animation.
@@ -333,13 +379,18 @@ class NavigationFlight:
             path = next(r for r in self.candidates if r.edge is edge)
             body = player.actor.body
             model = _model(player.session.app.world.tw, body)
-            clip = navigation_data.curve(body, model, payload['graph'], payload['flag'])
+            choice = self.guide.choice if self.guide else payload['flag']
+            clip = navigation_data.curve(body, model, payload['graph'], choice)
             if not clip or blocked_segment(player, body.position, edge.dest):
                 return None
-            # Chapter objectives and live dungeon flows keep their own
-            # contact, guide-pause and trap rules. No public fallback there.
-            if not self.goal and path.flow is None:
-                self.motion = Qfly.bind(model, clip, body.position, edge.dest)
+            # StateRiding.on_navi_start_fly:149 temporarily hides the mount.
+            # No ground leave RPC is required for that animation (P19114).
+            from .p10_scene import root
+            if not self.goal and (path.flow is None or root(player, 'mount').get('is_riding')):
+                launch = path.takeoff or body.position
+                if launch != body.position and blocked_segment(player, launch, edge.dest):
+                    return None
+                self.motion = Qfly.bind(model, clip, launch, edge.dest)
                 self.started = now
             self.path = path
             self.announced = True
@@ -395,7 +446,7 @@ class NavigationFlight:
                 self.motion.grounded = player.air.on_land
             player.air.on_land = False
             self.last = xyz
-            return True
+            return not self.guide
         if player.air.on_land and (self.anchor is None or not self.goal and not self.passed):
             return False
         limits = player.travel.limits
@@ -639,7 +690,7 @@ async def local_locked(world, player, start, args, now, *, flight=None):
             player.roof = flight
             flight.goal.trace(player, 'start')
         else:
-            candidates = routes(player, scripted=True) if not air.active else ()
+            candidates = routes(player, scripted=True, now=now) if not air.active else ()
             if candidates and args[0] == world.app.codec.wire(candidates[0].scope[1]):
                 air.scripted = ScriptedJump(candidates, now)
             elif not candidates and not air.active:
@@ -655,6 +706,16 @@ async def local_locked(world, player, start, args, now, *, flight=None):
     if isinstance(jump, ScriptedJump) and jump.warp:
         jump.cancel(player)
         return await jump.warp.finish(world, player, args, now)
+    if jump.guide:
+        # The skill guide can interrupt in midair. STOP never promotes
+        # the requested destination, only a checked pose can start a skill.
+        if (jump.passed and jump.valid(player, now) and jump.guide.skill_ready(player)
+                and type(args[1]) in (int, bool) and args[1] == 1
+                and type(args[0]) is list and position(tuple(args[0]))
+                and math.dist(args[0], jump.last) <= ARRIVAL_RADIUS):
+            player.travel.guide_stop = jump.path.scope, now, jump.last
+        jump.cancel(player)
+        return
     accepted = jump.can_stop(player, args, now)
     jump.cancel(player)
     if not accepted:

@@ -133,7 +133,23 @@ def _is_active(row):
     return (positive(usn) and _positive_number(per)) or _positive_number(power)
 
 
-def _attributed(tw, row, cast):
+def _cue_owners(tw, row):
+    from . import dungeon_cues
+    from .tw_data import generation_index
+
+    def owners():
+        index = {}
+        for key, clip in dungeon_cues.records().items():
+            skill = int(key.partition('_')[0])
+            for _, kind, cue in clip['events']:
+                if kind == dungeon_cues.MAGIC and cue.isdecimal():
+                    index.setdefault(int(cue), set()).add(skill)
+        return index
+
+    return generation_index(tw, 'battle.field_owners', None, owners).get(row['no'])
+
+
+def _attributed(tw, row, cast, actor=None):
     """Reject a field that belongs to an unrelated skill on the same school."""
     # A pure status field has no use_skill_num. If a damage row is
     # available it must belong to the corresponding ultimate. Without
@@ -145,19 +161,7 @@ def _attributed(tw, row, cast):
         if cast.growth is not None and row.get('damage_calc_type') == 4:
             # No use_skill_num on purely defensive siblings. A matching
             # school alone cannot authorize another skill's animation cue.
-            from . import dungeon_cues
-            from .tw_data import generation_index
-
-            def owners():
-                index = {}
-                for key, clip in dungeon_cues.records().items():
-                    skill = int(key.partition('_')[0])
-                    for _, kind, cue in clip['events']:
-                        if kind == dungeon_cues.MAGIC and cue.isdecimal():
-                            index.setdefault(int(cue), set()).add(skill)
-                return index
-
-            source = generation_index(tw, 'battle.field_owners', None, owners).get(row['no'])
+            source = _cue_owners(tw, row)
             if source:
                 return cast.row.get('id') in source or cast.row.get('skill_id') in source
         return True
@@ -168,6 +172,22 @@ def _attributed(tw, row, cast):
             cast_ids.add(value)
     if usn in cast_ids:
         return True
+    # SyncServerSkill.do_skill:195–206. use_skill_num selects the damage
+    # formula, not necessarily the emitting animation. Require an actual
+    # MAGIC cue on this cast's model, never another model or combo branch.
+    if actor is not None and cast.row.get('school') == actor.body.school == row.get('school'):
+        from . import dungeon_cues
+        from .movement import _model
+        model = _model(tw, actor.body)
+        skill = cast.row.get('skill_id') or cast.row['id']
+        clip = model and dungeon_cues.timeline(skill, model)
+        if clip and any(kind == dungeon_cues.MAGIC and key == str(row['no'])
+                        for _, kind, key in clip['events']):
+            return True
+        # A known producer takes precedence over name/number similarities
+        # to the damage source (including its ordinary attack combo).
+        if _cue_owners(tw, row):
+            return False
     # Cross-ID references such as 325001 -> 307 and 327001 -> 313 keep the
     # shared skill line name. Fields numbered from their skill (605001 -> 605)
     # also match their leading identifier.
@@ -359,7 +379,7 @@ def _register(world, player, row, data, now):
     professional = type(school) is int and 1 <= school <= 10
     if professional and school != player.actor.body.school:
         return 'unmatched_magic_field'
-    if professional and not _attributed(world.tw, row, cast):
+    if professional and not _attributed(world.tw, row, cast, player.actor):
         return 'unmatched_magic_field'
     if not _is_active(row) and not _has_buffs(row):
         # Visual or empty-trigger fields are legal dedup markers only.

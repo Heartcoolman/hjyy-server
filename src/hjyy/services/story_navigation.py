@@ -18,6 +18,87 @@ from .visits import ARRIVAL_TIMEOUT
 START, STOP = 'start_local_move', 'stop_local_move'
 
 
+@dataclass(frozen=True, slots=True)
+class GuideJump:
+    """Guider.set_jump_point:894–899, StateGuiderJump:55–75.
+
+    The fourth special_list value selects the animation. The observer
+    always receives flag 0. This action can break into an airborne skill,
+    so its checked frames cost normal horizontal credit and never warp.
+    """
+    task: str
+    number: int
+    choice: int
+
+    def current(self, player):
+        tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+        item = tasks.get(self.task, {})
+        return item.get('No') == self.number and item.get('state') == chapter.DOING
+
+    def skill_ready(self, player):
+        from .p10_scene import root
+        tw = player.session.app.world.tw
+        school = player.actor.body.school
+        return any(row.get('related_task_id') == self.number and row.get('is_stop')
+                   and school in row.get('school', ()) and row.get('trigger_event')
+                   and row.get('finish_event')
+                   for row in _completed_steps(tw, root(player, 'guides')))
+
+
+def _completed_steps(tw, bag):
+    for record in bag.values():
+        if isinstance(record, dict) and record.get('is_finished'):
+            section = tw.rows['guider_section'].get(record['No'], {})
+            if period := section.get('period_range'):
+                yield tw.rows['guider_task'].get(period[-1], {})
+
+
+def _platforms(tw, number, scene):
+    """Nearest arrival on each predecessor chain. Never skip a transfer."""
+    def build():
+        pending, seen, starts = [number], set(), []
+        while pending:
+            key = pending.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            row = tw.rows['tasks'].get(key, {})
+            if row.get('finish_space_no'):
+                origin = row.get('finish_space_position')
+                if row['finish_space_no'] == scene and position(origin):
+                    starts.append(origin)
+            elif row.get('parallel_universes') == scene:
+                pending.extend(row.get('pre_task', ()))
+        return tuple(starts)
+    return generation_index(tw, 'guide.platforms', (number, scene), build)
+
+
+def _guide_jump(world, player, current, now):
+    from .p10_scene import root
+    body = player.actor.body
+    tw = world.tw
+    for row in _completed_steps(tw, root(player, 'guides')):
+        spec = row.get('special_list') or ()
+        if (len(spec) != 4 or not row.get('is_stop') or not row.get('end_mark')
+                or not position(spec[:3]) or not float(spec[3]).is_integer()):
+            continue
+        number = row.get('related_task_id')
+        tasks = root(player, chapter.TASKS)
+        tid = next((k for k, item in tasks.items() if isinstance(item, dict)
+                    and item.get('No') == number and item.get('state') == chapter.DOING), None)
+        task = tw.rows['tasks'].get(number, {})
+        if not tid or task.get('parallel_universes') != body.spaceno:
+            continue
+        # The guide starts on the preceding chapter's arrival platform.
+        for origin in _platforms(tw, number, body.spaceno):
+            if math.dist(body.position, origin) <= player.travel.limits.burst:
+                edge = xianyu_roof.Edge(row['id'], origin, spec[:3], 0)
+                route = xianyu_roof.Route(current, body.position, edge, player.session,
+                                         character=body.id)
+                return xianyu_roof.ScriptedJump((route,), now,
+                                                guide=GuideJump(tid, number, int(spec[3])))
+
+
 def task_edges(tw, number):
     """TaskNavigate:172–182. Match No=2 edges to tasks.target_position.
 
@@ -245,6 +326,12 @@ async def local_move(session, name, args):
             player.roof = player.roof_retry = None
             key = _current(world, player)
             if not key:
+                current = xianyu_roof.scope(player)
+                if (world.app.config.auto_chapter and current
+                        and args[0] == world.app.codec.wire(current[1])
+                        and (guided := _guide_jump(world, player, current, now))):
+                    player.air.scripted = guided
+                    return
                 return await xianyu_roof.local_locked(world, player, True, args, now)
             scope = xianyu_roof.scope(player)
             space_id, = args
