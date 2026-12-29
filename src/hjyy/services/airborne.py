@@ -38,9 +38,12 @@ class _JumpStage:
         # queued frames (P8513–15), but shares a single bounded balance.
         dt = max(0., now - travel.updated)
         age = max(0., now - self.start)
-        down = xianyu_roof.GRAVITY * age if self.falling else 0.
+        # Integrate g*t over this interval only. No time before the
+        # charged stage, and no transfer of falling speed to the XZ axis.
+        span = min(dt, age)
+        down = xianyu_roof.GRAVITY * (age - span / 2) if self.falling else 0.
         return (min(burst, self.horizontal + dt * rate),
-                min(2 * burst, self.vertical + min(dt, age) * (self.speed + down)))
+                min(2 * burst, self.vertical + span * (self.speed + down)))
 
     def ceiling(self, now, burst):
         # Server-only bound, not a reconstruction of the model's individual
@@ -193,6 +196,8 @@ class Airborne:
     _drop_return: bool = False
     _fast: _FastJump | None = None
     _land_cue: bool = False
+    _early_land: float | None = None
+    _restarted: bool = False
     _off_ground: bool = False
     _peak: float = 0.0
     _routes: tuple[xianyu_roof.Route, ...] = ()
@@ -237,7 +242,7 @@ class Airborne:
         self._free_fall = False
         player.travel.landing = None
         player.travel.movie_stop = None
-        player.travel.roll = player.travel.skill = None
+        player.travel.roll = player.travel.skill = player.travel.queued = None
         player.travel.banquet_dash = player.travel.deck_end = None
         player.actor.stop_run(now, landing=True)
 
@@ -259,9 +264,17 @@ class Airborne:
     def can_relaunch(self, player, now):
         # The new START can precede the second stable height by one packet.
         # Never promote that single sample; keep the original rollback anchor.
-        if not (self.active and self._land_cue and self._off_ground and self.on_land
+        if not (self.active and self._land_cue and self._off_ground
                 and self._lifted and now < self.deadline and player.actor.body is self._flight):
             return False
+        if not self.on_land:
+            # StateJump:527–534 and jump_consts.next_state:226. P5960–66
+            # and P6818–28 restart after LAND without a contact callback.
+            # One paid restart within a single transport window, never a
+            # succession of airborne LANDs funding another height reset.
+            limits = player.travel.limits
+            return (self._early_land is not None and not self._restarted
+                    and 0 <= now - self._early_land <= limits.burst / limits.max_speed)
         if self._previous is not None and _same_floor(self._ground.position, self._flight.position):
             return True
         if not self._routes and self._contact_step and self._at_ground(player, now):
@@ -326,12 +339,15 @@ class Airborne:
         if self.active:
             if not self.can_relaunch(player, now):
                 return False
+            self._restarted |= not self.on_land
         else:
+            self._restarted = False
             self._ground = player.actor.body
             self._flight = replace(self._ground)
             player.actor.body = self._flight
         self._leave_navigation(player)
         player.travel.landing = None
+        player.travel.queued = None
         player.travel.movie_stop = None
         self._routes = xianyu_roof.routes(player)
         self._crossed = None
@@ -339,6 +355,7 @@ class Airborne:
         self._contact_pos = None
         self._fast = self._standing_arc = None
         self._stage = None
+        self._early_land = None
         self._drop_return = self._land_cue = self._off_ground = False
         self._run_start, self._run_fall = None, False
         self._peak = self._flight.position[1]
@@ -377,10 +394,21 @@ class Airborne:
         if not self._off_ground or dy > 0 and (self._stage.falling or self.glide_until
                                              or xyz[1] > self._stage.ceiling(now, burst)):
             return False
-        if self.on_land and (not self._land_cue or dy >= 0):
+        descending = (self._stage.falling and self._lifted and dy < 0
+                      and self._peak - old[1] > STABLE_HEIGHT)
+        # Contact can precede the last pose and LAND (P6129–39). Neither
+        # signal alone proves a floor; only _settle may publish this pose.
+        if self.on_land and (dy >= 0 or not (self._land_cue or descending)):
             return False
         if dy < 0 and xyz[1] < self._ground.position[1] - STABLE_HEIGHT and not self._land_cue:
-            return False
+            # P6886–6902 crosses the takeoff height before contact. Require
+            # real travel away from the takeoff and an established descent.
+            # Keep a stationary jump tied to its original ground.
+            age = now - self._takeoff[0]
+            fall = self._flight_rate * age + xianyu_roof.GRAVITY * age**2 / 2
+            if (not descending or self._takeoff[1] - xyz[1] > burst + fall
+                    or math.dist(old[::2], self._ground.position[::2]) <= ARRIVAL_RADIUS):
+                return False
         return math.dist(old[::2], xyz[::2]) <= credit[0] and abs(dy) <= credit[1]
 
     def debit_stage(self, credit, horizontal, vertical):
@@ -464,7 +492,7 @@ class Airborne:
             return arc.allowance(player.travel, now)
         return 0.0
 
-    def land(self, player, now, *, stationary=False, land_cue=False):
+    def land(self, player, now, *, stationary=False, land_cue=False, first_stage=False):
         """An end event may precede or follow the final movement samples."""
         if not self.active:
             return False
@@ -478,6 +506,8 @@ class Airborne:
             fast.last_update, fast.credit = player.travel.updated, player.travel.remaining
         self._ended = True
         self._land_cue |= land_cue
+        if first_stage and land_cue and self._stage and not self._stage.falling and not self.on_land:
+            self._early_land = now
         self._mark_contact()
         return self._settle(player, now)
 
@@ -485,6 +515,8 @@ class Airborne:
         # SyncMainPlayer.change_on_land is independent of _report_state.
         # Re-evaluate existing height evidence if contact arrived last.
         self.on_land = on_land
+        if player.travel and player.travel.queued:
+            player.travel.queued.contact(player.combat.cast, on_land)
         self._level_since = None
         if self.descent and not self.descent.contact(player, on_land, now):
             self.descent = None

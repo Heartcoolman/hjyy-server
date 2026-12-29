@@ -141,6 +141,8 @@ async def move(session, msg):
         except MoveError as exc:
             if (str(exc) == 'distance_limit' and player and player.travel
                     and player.travel.discard_movie_tail(player, info, now)):
+                session.log('protocol', event='movie_tail_discarded', scene=char.spaceno,
+                            repeated=player.travel.movie_stop is None)
                 return
             detail = {}
             if str(exc) == 'distance_limit' and player and player.travel:

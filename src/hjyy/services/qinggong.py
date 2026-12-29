@@ -248,7 +248,8 @@ async def _change(world, player, code, *, force_fall=False, realtime=False):
     # TW RUN_JUMP -> RUN_FALL -> RUN_LAND (4352, 5120, 6144).
     # A transient contact can restart RUN before the first stable ground.
     downhill = (not old and code == (RUN | START) and air.running_down(player, tick))
-    relaunch = bool(not old and code & START and air.can_relaunch(player, tick))
+    relaunch = bool(not old and code & START and (air.on_land or code & STAGE == 1)
+                    and air.can_relaunch(player, tick))
     if not old and ((air.active and not (relaunch or downhill)) or not player.travel or player.pending):
         return _reject(player, actions.JUMP, 'unsettled_landing')
     dismount = False
@@ -298,7 +299,8 @@ async def _change(world, player, code, *, force_fall=False, realtime=False):
         air.speed_limit = speed_limit
         air.glide_until = 0.0
         if end:
-            if air.land(player, tick, stationary=True, land_cue=bool(code & LAND)):
+            if air.land(player, tick, stationary=True, land_cue=bool(code & LAND),
+                        first_stage=old & STAGE == 1):
                 actions.settled(player)
             return
         if code == GLIDE and jump['JP_resume_speed'] < 0:
