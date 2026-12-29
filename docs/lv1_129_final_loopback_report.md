@@ -21,8 +21,8 @@
 - 1061 条活跃和 656 条拒绝互斥。1669 条直接注册的角色请求形状均有目录支持，48 条间接请求单独核证。call_other_clients、team_apply、team_invite 仅覆盖部分调用形式。登录层不计入角色集。rpc_names.json 哈希未变。
 
 ## 回归
-- [锁表](../runtime/HJYY-Dev/checks/lv129-final-loopback/lock.log)通过。9 项单测和 36 项集成合计 45 项，三轮均 45/45。[第一轮](../runtime/HJYY-Dev/checks/lv129-final-loopback/run-1.log) 208.410 秒、[第二轮](../runtime/HJYY-Dev/checks/lv129-final-loopback/run-2.log) 213.771 秒、[第三轮](../runtime/HJYY-Dev/checks/lv129-final-loopback/run-3.log) 207.905 秒。未观察到随机失败。
-- [全量原始日志](../runtime/HJYY-Dev/checks/lv129-final-loopback/all.log)共 2424/2424 通过，单测 2000、集成 172、端到端及模拟端自检 252。耗时 850.347 秒，失败 0、错误 0。新增 9 项单测与 36 项集成均在其中，S1–S8 分别通过 4、2、6、7、5、7、4、1 项。
+- 锁表通过。9 项单测和 36 项集成合计 45 项，三轮均 45/45。第一轮 208.410 秒、第二轮 213.771 秒、第三轮 207.905 秒。未观察到随机失败。
+- 全量原始日志共 2424/2424 通过，单测 2000、集成 172、端到端及模拟端自检 252。耗时 850.347 秒，失败 0、错误 0。新增 9 项单测与 36 项集成均在其中，S1–S8 分别通过 4、2、6、7、5、7、4、1 项。
 - 原始日志 SHA-256 为 `640f153296fdc1ae3c1da8fbf6e4f53a9e899a6be83fecd63facd40b0c1c5bd2`。核对 2424 个唯一用例后，看板导入副本合并一条 SQLite 用例说明的换行并去掉一条穿插在结果前的 _ThreadSafeHandle 耗时提示。
 
 ## 安卓待验

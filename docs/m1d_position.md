@@ -4,11 +4,11 @@
 
 2026 年 12 月 22 日，两台隔离安卓模拟器在玄沙舵完成同图定位、越界、返回、重启与重登。使用 `--travel` 模式和独立测试库。这轮没有切换地图。
 
-[华山新位置](../runtime/HJYY-Dev/checks/m1d-position/shots/04-first-position-a.png) · [云梦看华山](../runtime/HJYY-Dev/checks/m1d-position/shots/04-first-position-b.png) · [越界后停下](../runtime/HJYY-Dev/checks/m1d-position/shots/09-boundary.png) · [用摇杆返回](../runtime/HJYY-Dev/checks/m1d-position/shots/10-back-in.png) · [四次连接核对结果](../runtime/HJYY-Dev/checks/m1d-position/travel-verification.json)
+华山新位置 · 云梦看华山 · 越界后停下 · 用摇杆返回 · 四次连接核对结果
 
 ## 怎么复测
 
-沿用[双人实验的两份安卓副本和设备参数](m1c_pair.md)。在服务端根目录执行 `python3 -B scripts/serve_lab.py --travel`。首次会从已存在的双人实验库复制数据，保存到 `runtime/HJYY-Dev/m1d-server/data/hjyy.sqlite3`。日常库、M0、单人 M1 和 M1c 双人库仍在原处。原来的单人和双人命令继续使用各自的数据库和移动规则。
+沿用[双人实验的两份安卓副本和设备参数](m1c_pair.md)。在服务端根目录执行 `python3 -B scripts/serve_lab.py --travel`。首次会从已存在的双人实验库复制数据，保存到 `m1d-server/data/hjyy.sqlite3`。日常库、M0、单人 M1 和 M1c 双人库仍在原处。原来的单人和双人命令继续使用各自的数据库和移动规则。
 
 服务端终端输入 `@status` 查当前编号。以下例子假设华山为 3，云梦为 5。角度使用弧度，省略时保留原朝向。输入顺序为 X、高度 Y、Z，和小地图上的两位显示坐标不同。坐标命令仅在本机定位实验服的终端启用。
 
@@ -37,22 +37,22 @@
 
 | 连接 | 通过的上报 | 成功定位 | 越界拒绝 | 发回纠正 |
 |---|---:|---:|---:|---:|
-| [华山首轮](../runtime/HJYY-Dev/checks/m1d-position/report-a-first.json) | 57 | 4 | 9 | 5 |
-| [云梦首轮](../runtime/HJYY-Dev/checks/m1d-position/report-b-first.json) | 4 | 1 | 0 | 0 |
-| [华山重启后](../runtime/HJYY-Dev/checks/m1d-position/report-a-return.json) | 8 | 3 | 0 | 0 |
-| [云梦重启后](../runtime/HJYY-Dev/checks/m1d-position/report-b-return.json) | 16 | 4 | 0 | 0 |
+| 华山首轮 | 57 | 4 | 9 | 5 |
+| 云梦首轮 | 4 | 1 | 0 | 0 |
+| 华山重启后 | 8 | 3 | 0 | 0 |
+| 云梦重启后 | 16 | 4 | 0 | 0 |
 | 合计 | 85 | 12 | 9 | 5 |
 
-**无效定位。** 在[本地控制台记录](../runtime/HJYY-Dev/checks/m1d-position/commands.jsonl)中，X 超界、高度超界、非数字坐标和无穷朝向共 4 条命令被拒。前后两人的坐标、朝向、可见列表都没变。这 4 条命令与上表的 9 次摇杆越界分别计数。华山传送到远点后从[云梦视野消失](../runtime/HJYY-Dev/checks/m1d-position/shots/06-out-b.png)，回来时[只出现一次](../runtime/HJYY-Dev/checks/m1d-position/shots/12-shot-b.png)。
+**无效定位。** 在本地控制台记录中，X 超界、高度超界、非数字坐标和无穷朝向共 4 条命令被拒。前后两人的坐标、朝向、可见列表都没变。这 4 条命令与上表的 9 次摇杆越界分别计数。华山传送到远点后从云梦视野消失，回来时只出现一次。
 
 **摇杆越界。** 华山在 `far` 点继续往前跑，持续越界产生 9 条被拒绝的上报。5 次纠正都发送最后确认的位置 `428.8373, 59.7750, 340.5043`。松开摇杆后，上报位置与纠正点相距不到 0.05。反向推动摇杆后，角色正常走回测试区内部。没有给安卓伪造超速消息，超速和短时间累计位移由独立 Python 客户端测试。
 
-**重登。** [关服前存档](../runtime/HJYY-Dev/checks/m1d-position/db-a-first.json)和[重启后华山视角](../runtime/HJYY-Dev/checks/m1d-position/shots/17-after-restart-a.png)、[云梦视角](../runtime/HJYY-Dev/checks/m1d-position/shots/17-after-restart-b.png)都能对应到相同两名角色。双方水平坐标与朝向没有变化，高度各差约 0.0000038。首轮云梦落地后出现约 0.021 的水平微调，传给旁观者的速度曾短暂缺省。修复后重放同一落点，记录的落地更新均为零速，随后云梦用摇杆正常走动。[落地后](../runtime/HJYY-Dev/checks/m1d-position/shots/19-ground-only.png) · [复原画面](../runtime/HJYY-Dev/checks/m1d-position/shots/20-finished-a.png) · [最终定位库](../runtime/HJYY-Dev/checks/m1d-position/db-a-return.json)
+**重登。** 关服前存档和重启后华山视角、云梦视角都能对应到相同两名角色。双方水平坐标与朝向没有变化，高度各差约 0.0000038。首轮云梦落地后出现约 0.021 的水平微调，传给旁观者的速度曾短暂缺省。修复后重放同一落点，记录的落地更新均为零速，随后云梦用摇杆正常走动。落地后 · 复原画面 · 最终定位库
 
 四次连接没有服务端异常、重复创建、可见顺序异常或未授权的旁观者字段。每次都观察到 12 次客户端脚本异常上报，未见致命信号。四次合并有 41 种未处理调用，其中 1 种名称待确认。样本与 M1c 不同，不能按总数变化推断修复了多少种调用。
 
-[首轮华山日志摘要](../runtime/HJYY-Dev/checks/m1d-position/a-first-health.log) · [首轮云梦](../runtime/HJYY-Dev/checks/m1d-position/b-first-health.log) · [重启后华山](../runtime/HJYY-Dev/checks/m1d-position/a-return-health.log) · [重启后云梦](../runtime/HJYY-Dev/checks/m1d-position/b-return-health.log)
+首轮华山日志摘要 · 首轮云梦 · 重启后华山 · 重启后云梦
 
 **数据保护。** 双人定位实验结束，华山回到出生点，云梦回到旁边。模拟器映射已移除，两个游戏、模拟器和服务端均已退出。13 份受保护文件、6 个原模拟器磁盘文件、备份清单中 11 项均通过校验。
 
-[本机连接](../runtime/HJYY-Dev/checks/m1d-position/both-local.log) · [甲清理](../runtime/HJYY-Dev/checks/m1d-position/unbridge-a.log) · [乙清理](../runtime/HJYY-Dev/checks/m1d-position/unbridge-b.log) · [原文件和存档](../runtime/HJYY-Dev/checks/m1d-position/protected-final.log) · [原盘](../runtime/HJYY-Dev/checks/m1d-position/avd-final.log) · [备份](../runtime/HJYY-Dev/checks/m1d-position/backup-final.log)
+本机连接 · 甲清理 · 乙清理 · 原文件和存档 · 原盘 · 备份

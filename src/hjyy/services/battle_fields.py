@@ -24,6 +24,7 @@ class PendingAlly:
     heal: tuple | None = None
     buff: object = None
     index: int = 0
+    duel_hit: tuple | None = None
 
 
 @dataclass(slots=True)
@@ -45,6 +46,8 @@ class Field:
     receipts: dict[int, tuple[int, frozenset]] = field(default_factory=dict)
     changed_row: object = None
     pending: list[PendingAlly] = field(default_factory=list)
+    miss_candidates: dict[int, frozenset] = field(default_factory=dict)
+    duel: object = field(default=None, repr=False, compare=False)
 
     def pulse_row(self):
         if self.changed_row and self.timers[self.index] >= self.row['self_change_no'][0]:
@@ -139,6 +142,24 @@ def _attributed(tw, row, cast):
         return row['no'] // 1000 == cast.row.get('id') == cast.growth.get('id')
     usn = row.get('use_skill_num')
     if not positive(usn):
+        if cast.growth is not None and row.get('damage_calc_type') == 4:
+            # No use_skill_num on purely defensive siblings. A matching
+            # school alone cannot authorize another skill's animation cue.
+            from . import dungeon_cues
+            from .tw_data import generation_index
+
+            def owners():
+                index = {}
+                for key, clip in dungeon_cues.records().items():
+                    skill = int(key.partition('_')[0])
+                    for _, kind, cue in clip['events']:
+                        if kind == dungeon_cues.MAGIC and cue.isdecimal():
+                            index.setdefault(int(cue), set()).add(skill)
+                return index
+
+            source = generation_index(tw, 'battle.field_owners', None, owners).get(row['no'])
+            if source:
+                return cast.row.get('id') in source or cast.row.get('skill_id') in source
         return True
     rows = tw.rows.get('skill', {})
     cast_ids = set()
@@ -184,7 +205,7 @@ def _initial_center(world, player, row, cast, data):
     """Resolve the area origin from the server-side caster and target only."""
     anchor = player.actor.body.position
     yaw = player.actor.body.yaw
-    if row.get('center') == 2:
+    if row.get('center') == 2 or row.get('center') == 5 and (data[8] or cast.target):
         target_id = data[8] or cast.target
         if not target_id:
             return 'invalid_magic_target'
@@ -363,10 +384,11 @@ def _register(world, player, row, data, now):
     if isinstance(center, str):
         return center
     target_id = b''
-    if row.get('center') == 2 or row.get('movement') in _FOLLOW_TARGET:
+    if row.get('center') in (2, 5) or row.get('movement') in _FOLLOW_TARGET:
         target_id = data[8] or cast.target or b''
     _consume(cast, row)
-    combat.fields.append(Field(cast, row, center, now, timers,
+    from .lunjian_battle import duel_for
+    combat.fields.append(Field(cast, row, center, now, timers, duel=duel_for(world, player),
                                target_id=target_id, yaw=player.actor.body.yaw, changed_row=changed))
     if hasattr(manager, 'remember_field'):
         manager.remember_field(player, combat.fields[-1], data)
@@ -387,9 +409,14 @@ def _inside(world, field, actor):
     radius = row.get('radius') or 0
     if not _positive_number(radius):
         return False
-    if row.get('type') == 5:
-        # MFCore.get_affected_targets:35 uses the same sphere as ordinary cues.
+    if row.get('type') in (4, 5):
+        # MFCore.get_affected_targets:35 uses the same fan/sphere as hit cues.
         return in_area(world.tw, field.center, field.yaw, row, actor)
+    if row.get('type') == 7 and (inner := row.get('inner_radius')):
+        # Target.find_hit_entities: annulus rejects the inner boundary
+        # by the entity's centre, before applying the outer capsule test.
+        if math.dist(field.center[::2], actor.body.position[::2]) <= inner:
+            return False
     height = row.get('height') or (10.0, -10.0)
     return within(field.center, actor.body.position,
                   radius + collision_radius(world.tw, actor), height)
@@ -422,6 +449,10 @@ def _resolve_cast(tw, player, cast, row, field=None):
         point = dict(skill_id=usn, field=row, sid=row['id'],
                      damage_pct=float(per), buffs=point_buffs)
         if usn == cast.row.get('id') and cast.growth is not None:
+            # 314001 heals, 325002 damages. The borrowed skill can have
+            # the opposite polarity. type on a field is its shape.
+            if (dct == 6) != (cast.row.get('type') == 6):
+                return replace(cast, row=dict(cast.row, type=dct)), point
             return cast, point
         level = _skill_level(player, usn, cast.main)
         skill_rows = tw.rows.get('skill', {})
@@ -431,7 +462,7 @@ def _resolve_cast(tw, player, cast, row, field=None):
         if skill is None or growth is None:
             return None
         # 327001 borrows the type-7 skill 313 for scaling, but is a heal.
-        if dct == 6 and skill.get('type') != dct:
+        if (dct == 6) != (skill.get('type') == 6):
             skill = dict(skill, type=dct)
         sub_cast = Cast(skill, growth, usn, cast.tid, cast.epoch, cast.target,
                         cast.expiry, yaw=yaw)
@@ -440,7 +471,7 @@ def _resolve_cast(tw, player, cast, row, field=None):
         sub_row = dict(row)
         sub_row['id'] = row['no']
         sub_row['atk_type'] = row.get('atk_type') or 1
-        sub_row['type'] = 6 if dct == 6 else row.get('type', 2)
+        sub_row['type'] = dct
         sub_row.pop('main_skill', None)
         sub_cast = Cast(sub_row, sub_row, row['no'], cast.tid, cast.epoch,
                         cast.target, cast.expiry, yaw=yaw)
@@ -448,6 +479,56 @@ def _resolve_cast(tw, player, cast, row, field=None):
                      damage_pct=1.0, buffs=point_buffs)
         return sub_cast, point
     return None
+
+
+def raw_candidates(world, player, field):
+    """MFCoreDamage:228-242 sends find_hit_entities *before* filtering.
+
+    Corpses and non-selectable battle units in this subscription can be
+    diagnostic candidates. Never use them to authorize a hit or a buff.
+    """
+    ids = set()
+    if _inside(world, field, player.actor):
+        ids.add(player.actor.entity.wire_id)
+    for member in player.view.members.values():
+        actor = getattr(member, 'actor', member)
+        if actor.entity.kind not in ('Avatar', 'Monster', 'BattleNpc'):
+            continue
+        if actor.entity.kind == 'Avatar' and actor.body.spaceno != player.actor.body.spaceno:
+            continue
+        if actor.entity.kind == 'Monster' and (actor.body.retired
+                                               or actor.body.point.scene != player.actor.body.spaceno):
+            continue
+        if _inside(world, field, actor):
+            ids.add(actor.entity.wire_id)
+    return frozenset(ids)
+
+
+def target_limit(tw, row, *, pvp):
+    # common/combat/target_checker.filter_targets:27, filter_range_limit:404.
+    # attack_range is a count, distinct from the geometric radius.
+    params = tw.rows.get('hit_params', {}).get(1, {})
+    count = params.get('pvp_hit_num' if pvp else 'pve_hit_num', 50)
+    limit = row.get('attack_range')
+    maximum = row.get('max_num')
+    return min(count, limit if positive(limit) else 50, maximum if positive(maximum) else 50)
+
+
+def duel_target(world, player, field):
+    from . import lunjian_battle, p11_spar
+    if field.duel is None or 0 not in field.row.get('target_party', ()):
+        return
+    if lunjian_battle.duel_for(world, player) is not field.duel:
+        return
+    mode = lunjian_battle if lunjian_battle.battle_for(world, player) else p11_spar
+    for member in player.view.members.values():
+        actor = getattr(member, 'actor', member)
+        if actor.entity.kind == 'Avatar' and actor is not player.actor:
+            other = world.players.get(actor.guid)
+            if (other and other.actor is actor and mode.can_damage(world, player, other)
+                    and visible(world, player, actor.entity.wire_id) is actor
+                    and _inside(world, field, actor)):
+                return other
 
 
 def _field_mobs(world, player, field):
@@ -460,17 +541,14 @@ def _field_mobs(world, player, field):
             targets.append(mob)
     # target_checker.sort_targets:16 puts the locked target first.
     targets.sort(key=lambda mob: mob.entity.wire_id != field.cast.target)
-    max_num = field.row.get('max_num')
-    if type(max_num) is int and max_num > 0:
-        targets = targets[:max_num]
-    return targets
+    return targets[:target_limit(world.tw, field.row, pvp=False)]
 
 
 def _friendly_targets(world, player, field, *, include_self, include_others):
     result = []
     if include_self and not player.combat.dead and _inside(world, field, player.actor):
         result.append(player)
-    if include_others:
+    if include_others and field.duel is None:
         players = getattr(world, 'players', {})
         seen = set()
         others = []
@@ -487,9 +565,9 @@ def _friendly_targets(world, player, field, *, include_self, include_others):
                 continue
             seen.add(actor.guid)
             others.append(ally)
-        others.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
         result.extend(others)
-    return result
+    result.sort(key=lambda ally: ally.actor.entity.wire_id != field.cast.target)
+    return result[:target_limit(world.tw, field.row, pvp=True)]
 
 
 def _buff_targets(world, player, field, code, party):
@@ -555,7 +633,7 @@ def _apply_one_buff(tw, effects, buff, index, now, scene, battle, innate=(), *, 
 
 async def _ally_pulse(world, player, field, task, now):
     """Like boss_ai.resolve, defer only the busy target, never repeat the area."""
-    from .battle_hits import _heal_many
+    from .battle_hits import _heal_many, duel_hit
     ally = task.ally
 
     async def apply():
@@ -565,6 +643,10 @@ async def _ally_pulse(world, player, field, task, now):
                 or ally.pending or ally.session.state != 'IN_GAME'
                 or ally is not player and visible(world, player, actor.entity.wire_id) is not actor):
             return False
+        if task.duel_hit:
+            if duel_target(world, player, field) is not ally:
+                return False
+            return not await duel_hit(world, player, [actor], *task.duel_hit, now)
         if task.heal:
             result = await _heal_many(world, player, [ally], *task.heal, now, hate_skill=field.cast.row)
             return not result
@@ -683,12 +765,28 @@ async def _fire(world, player, field, now):
     row = field.row
     resolved = _resolve_cast(world.tw, player, field.cast, row, field)
     if resolved is None:
+        if row.get('damage_calc_type') == 4:
+            # Target.get_hit_target runs before MFCoreDamage.on_hit.
+            # A target-12 buff applies only to the caster, even if the
+            # client reports multiple eligible friends in target_party.
+            found = _buff_targets(world, player, field, 2, row.get('target_party') or ())
+            field.last_targets = frozenset(
+                (target.actor if kind == 'ally' else target).entity.wire_id
+                for kind, target in found)
         await _dispatch_buffs(world, player, field, now)
         return
     sub_cast, point = resolved
     dct = row.get('damage_calc_type')
     party = tuple(row.get('target_party') or ())
     if dct in (1, 2, 3):
+        if field.duel is not None:
+            foe = duel_target(world, player, field)
+            field.last_targets = frozenset()
+            if foe:
+                task = PendingAlly(foe, foe.view.epoch, field.index, duel_hit=resolved)
+                if await _ally_pulse(world, player, field, task, now):
+                    field.last_targets = frozenset((foe.actor.entity.wire_id,))
+            return
         targets = _field_mobs(world, player, field) if 0 in party else []
         if not targets:
             field.last_targets = frozenset()
@@ -715,7 +813,12 @@ def _update_movement(world, player, field):
     elif movement in _FOLLOW_TARGET and field.target_id:
         actor = visible(world, player, field.target_id)
         if actor is not None:
-            field.center = tuple(actor.body.position)
+            # Movement.get_attach_entity:179-205. MOVE_TARGET rotates
+            # with its host. MOVE_TARGET_NO_ROTATE keeps its initial yaw.
+            if movement == 2:
+                field.yaw = actor.body.yaw
+            field.center = (_offset_center(row, actor.body.position, field.yaw)
+                            if movement in (2, 14) else tuple(actor.body.position))
 
 
 async def fire_due(world, player, field, now):
@@ -728,6 +831,10 @@ async def fire_due(world, player, field, now):
     field.last_targets = pulse.last_targets
     if field.last_targets is not None:
         field.receipts[field.index] = row['no'], field.last_targets
+        if (not field.last_targets
+                and not any(task.pulse == field.index and (task.heal or task.duel_hit)
+                            for task in field.pending)):
+            field.miss_candidates[field.index] = raw_candidates(world, player, pulse)
     if field.index == len(field.timers) and not field.pending:
         player.combat.fields.remove(field)
 
@@ -746,11 +853,14 @@ async def tick(world, player, now):
         if field.pending:
             pending, field.pending = field.pending, []
             for task in pending:
-                if not _inside(world, field, task.ally.actor):
+                row = (task.duel_hit or task.heal or (None, {}))[1].get('field', field.row)
+                phase = field if row is field.row else replace(field, row=row)
+                if not _inside(world, phase, task.ally.actor):
                     continue
-                if not await _ally_pulse(world, player, field, task, now) or not task.heal:
+                if not await _ally_pulse(world, player, phase, task, now) or not (task.heal or task.duel_hit):
                     continue
                 if task.pulse in field.receipts:
+                    field.miss_candidates.pop(task.pulse, None)
                     number, targets = field.receipts[task.pulse]
                     targets = targets | {task.ally.actor.entity.wire_id}
                     field.receipts[task.pulse] = number, targets

@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / 'runtime/HJYY-Dev'
+LAB = ROOT / 'runtime' / 'HJYY-Dev'
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
 from hjyy.app import Server

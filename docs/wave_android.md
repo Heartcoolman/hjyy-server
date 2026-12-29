@@ -1,5 +1,5 @@
 # Wave P1–P4 与 P3.5 离线安卓联调（2026-12-24）
-实测状态以本页为准。下列 verified 只覆盖列出的操作，未跑通的整项仍为 server-only draft。[本机证据目录](../runtime/HJYY-Dev/checks/wave-android-JGUvbf/)内截图均在 shots，文件名省略 .png。
+实测状态以本页为准。下列 verified 只覆盖列出的操作，未跑通的整项仍为 server-only draft。本机证据目录内截图均在 shots，文件名省略 .png。
 台服 63.1.1.79 使用 emulator_offline.sh。A 少林、B 云梦用原配置，C 华山用现有 rpc-a 独立副本。版本取 patchversion，保留 patch_info 的 0.0.0.1。未测实体机。
 新建隔离库后再复制一份做场景实验。控制台提供等级、物资、定位及刷怪，副本内为 B/C 设置序章完成条件以显示入口，未发序章奖。原库日志在 original，第二库在 scenario。临时控制台操作见 fixtures.py 和 scenarios.jsonl。
 ## 4 项兼容修复及回归
@@ -23,5 +23,5 @@
 - 首领时机、损耗及仇恨优先级等沿用原实验规则，未据此推定台服公式。其余限制见各 Wave 审阅记录。
 ## 合并后复验
 30696c7 用 scripts/serve_lab.py 原入口重启，华山在隔离副本从江南活动页自然寻路。clean-scholar-c → clean-panel-c → clean-accept-c → clean-task-guide-c → clean-7103-c，协议记录 409007 对话、apply_enter_space 和 7103 到达。首关入场 verified，未验证通关奖励。
-定向日志 targeted.log（149 项）、guide-fixed.log（20 项）。首轮 all.log 暴露经脉测试实体工厂返回空，173024a 改用 Server，原恢复断言不变。最终 [全量原始日志](../runtime/HJYY-Dev/checks/wave-android-JGUvbf/final-1183.log)通过 1,183 项，含单元 867、集成 93、端到端 223。
+定向日志 targeted.log（149 项）、guide-fixed.log（20 项）。首轮 all.log 暴露经脉测试实体工厂返回空，173024a 改用 Server，原恢复断言不变。最终 全量原始日志通过 1,183 项，含单元 867、集成 93、端到端 223。
 看板副本 all-board.log 仅分离夹在 4 项测试名称和结果之间的缺行警告。原始日志保留 2008_1、9010403_1、9010803_1 及测试故意传入的无效编号。两份实验库 quick_check 均通过，两轮 errors.log 均为空。

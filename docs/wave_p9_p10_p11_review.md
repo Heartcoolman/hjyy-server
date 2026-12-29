@@ -8,7 +8,7 @@
 
 原有 907 张，74 组补充表。按最初清单新增 532 张后为 1,439 张、84 组。开发期间另获授权追加 11 组 115 张，冻结后为 **1,554 张、95 组**。其中基础表 95 张，补充表 1,459 张。以下 21 组共 647 张，与原表及彼此均无重名。前 10 组为原清单，后 11 组为开发期补充。
 
-组目录位于 `runtime/HJYY-Dev/`。按组展开可查所有新增表。完整来源、行列数、键型和内容指纹见[锁文件](../data/tw_supplements.json)，组常量见[导出配置](../src/hjyy/services/tw_export.py)。锁文件 SHA-256 为 `59bff62891453524c245d0ee327d41b70ecea6e136127d3abf4839a48cd71d31`。
+组目录位于 `data/tw/supplements/`。按组展开可查所有新增表。完整来源、行列数、键型和内容指纹见[锁文件](../data/tw_supplements.json)，组常量见[导出配置](../src/hjyy/services/tw_export.py)。锁文件 SHA-256 为 `59bff62891453524c245d0ee327d41b70ecea6e136127d3abf4839a48cd71d31`。
 
 | 组 | 目录 | 类型 | 表数 | 键型及张数 | 行数 |
 |---|---|---|---:|---|---:|
@@ -166,9 +166,9 @@
 |---:|---:|---:|---:|---:|---:|---:|
 | 1,850 | 124 | 252 | 2,226 | 0 | 0 | 574.779 秒 |
 
-- `PYTHONPATH=src python3 -B scripts/prepare_tw_supplements.py --check` 通过。共 331,011 行、109,590,461 字节，无重建、无安装。日志 `runtime/HJYY-Dev/checks/wave-p9-p11/final-lock.log`。21 组新增目录均为 APFS 文件副本，668 个文件逐一匹配基线 SHA-256，无软链接。
-- `PYTHONPATH=src python3 -B scripts/run_e2e.py --all` 通过。完整日志 `runtime/HJYY-Dev/checks/wave-p9-p11/final-e2e-3.log`，SHA-256 为 `009b7f5a56cb8d9839ac232dd359c395bcea3605c371ee0bbf13840ce5108cbe`。
-- 注册表差异与签名见本地 `runtime/HJYY-Dev/checks/wave-p9-p11/routes.json`。以上日志留在本机运行目录。
+- `PYTHONPATH=src python3 -B scripts/prepare_tw_supplements.py --check` 通过。共 331,011 行、109,590,461 字节，无重建、无安装。日志 `checks/wave-p9-p11/final-lock.log`。21 组新增目录均为 APFS 文件副本，668 个文件逐一匹配基线 SHA-256，无软链接。
+- `PYTHONPATH=src python3 -B scripts/run_e2e.py --all` 通过。完整日志 `checks/wave-p9-p11/final-e2e-3.log`，SHA-256 为 `009b7f5a56cb8d9839ac232dd359c395bcea3605c371ee0bbf13840ce5108cbe`。
+- 注册表差异与签名见本地 `checks/wave-p9-p11/routes.json`。以上日志留在本机运行目录。
 
 复测修正了登录后重复提交、空队伍统计写入、仓库误发计数、旧测试模拟器对异步通知及原始角色编号的处理。等级、场景、成就和天气断言使用当前锁表。原有 252 项端到端检查数量未变。新增[跨模块集成测试](../tests/integration/test_wave_p9_p10_p11.py)共 29 项，包含真实环回会话和独立存档。
 

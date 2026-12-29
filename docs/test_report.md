@@ -1,12 +1,14 @@
 # 本机测试报告
 
+> 本页保留各阶段的技术记录和当时的验证范围。当前启动方式见[首页](../README.md)，随仓库发布的表见[数据说明](../data/README.md)。
+
 ## 2026 年 12 月 22 日 M1d.03 和 M1d.04 跨图与失败恢复
 
 完整套件 **160 项全部通过**，含单元测试 61 项、集成测试 41 项、端到端和自检 58 项。单独复跑的 58 项已计入总数。属性演示、Shell 语法检查和 ShellCheck 均通过。
 
 两台安卓的 9 次连接共记录 13 次切图。11 次确认落地，另外 2 次故意忽略落地消息，均自动回到玄沙舵并恢复控制。已复验返程朝向、第二张地图双人同屏、退出重登和超时后再传送。客户端每次切图多一条脚本异常，尚未定位。
 
-[实测和复现方法](m1d_visit.md) · [完整套件](../runtime/HJYY-Dev/checks/m1d-visit/tests-visit-notify.log) · [端到端复跑](../runtime/HJYY-Dev/checks/m1d-visit/e2e-visit-notify.log) · [核对结果](../runtime/HJYY-Dev/checks/m1d-visit/visit-verification.json)
+[实测和复现方法](m1d_visit.md) · 完整套件 · 端到端复跑 · 核对结果
 
 ## 2026 年 12 月 22 日 M1d.02 同图定位
 
@@ -14,13 +16,13 @@
 
 两台安卓模拟器共完成 4 次连接、12 次定位和 85 条有效位置上报。摇杆持续越界时拒绝 9 条并向本人纠正 5 次。重启实验服后两名角色都恢复到保存位置。
 
-[完整测试](../runtime/HJYY-Dev/checks/m1d-position/tests-settled.log) · [端到端复跑](../runtime/HJYY-Dev/checks/m1d-position/e2e-settled.log) · [属性演示](../runtime/HJYY-Dev/checks/m1d-position/sync-demo-settled.txt) · [安卓实测与适用范围](m1d_position.md)
+完整测试 · 端到端复跑 · 属性演示 · [安卓实测与适用范围](m1d_position.md)
 
 ## 2026 年 12 月 22 日 M1c 双人同屏
 
 完整套件 **138 项全部通过**，其中单元测试 55 项、集成测试 40 项、端到端与模拟客户端自检 43 项。单独复跑的 43 项已计入总数。资源警告按错误处理。属性演示、Shell 语法检查与 ShellCheck 均通过。
 
-[完整测试](../runtime/HJYY-Dev/checks/m1c-pair/tests-privacy.log) · [端到端复跑](../runtime/HJYY-Dev/checks/m1c-pair/e2e-privacy.log) · [属性演示](../runtime/HJYY-Dev/checks/m1c-pair/sync-demo-privacy.txt) · [双安卓逐项实测](m1c_pair.md) · [会话与截图核对](../runtime/HJYY-Dev/checks/m1c-pair/pair-verification.json)
+完整测试 · 端到端复跑 · 属性演示 · [双安卓逐项实测](m1c_pair.md) · 会话与截图核对
 
 这轮增加了双人实验环境隔离、停步和反向跑动、重连、跨接收者属性筛选与错误回滚等测试。单独在两台安卓模拟器核对了 3 份会话，81 条位置上报通过，无服务端错误或移动拒绝。客户端仍有脚本异常和未实现的方法。背包与余额权限使用本机 Python 客户端和临时库验证，安卓只验证武器显隐和本人血量等可观察变化。
 
@@ -28,7 +30,7 @@
 
 完整套件 **125 项全部通过**。其中 54 项单元测试、35 项集成测试和 36 项端到端及模拟客户端自检。单独复跑的 36 项已计入总数。运行时把资源泄漏警告视为错误。属性演示、Shell 语法检查与 ShellCheck 也通过了。
 
-[完整日志](../runtime/HJYY-Dev/checks/m1-framework/tests.log) · [端到端复跑](../runtime/HJYY-Dev/checks/m1-framework/e2e.log) · [属性演示](../runtime/HJYY-Dev/checks/m1-framework/sync-demo.txt) · [操作步骤与截图](m1_framework.md)
+完整日志 · 端到端复跑 · 属性演示 · [操作步骤与截图](m1_framework.md)
 
 | 本次增加的测试 | 数量 |
 |---|---:|
@@ -39,7 +41,7 @@
 
 **安卓实际画面单独验收，不计入上述用例。** 两次正式复测均使用恢复后的开发脚本，在玄沙舵显示一位模板为 15147 的 NPC。第一次用摇杆走出再返回，随后在相同视角手动移除和重建。第二次重启实验服后保留等级 2 和生命值 42，最后恢复等级 1 和生命值 100。两次均无服务端错误、无重复创建、无移动拒绝。各有 12 次既有客户端脚本异常上报。两次去重后有 44 种未处理调用，其中 3 种还无法确认名称。
 
-[首次会话](../runtime/HJYY-Dev/checks/m1-framework/report-clean1.json) · [重启后会话](../runtime/HJYY-Dev/checks/m1-framework/report-clean2.json) · [资源逐文件对照](../runtime/HJYY-Dev/checks/m1-framework/resources-final.json) · [原有文件校验](../runtime/HJYY-Dev/checks/m1-framework/protected-final.log) · [备份校验](../runtime/HJYY-Dev/checks/m1-framework/backup-final.log)
+首次会话 · 重启后会话 · 资源逐文件对照 · 原有文件校验 · 备份校验
 
 ## 2026 年 12 月 22 日 M0 基线
 
@@ -57,7 +59,7 @@ python3 -B scripts/demo_sync.py
 | 集成测试 | 32 | 重名回滚、草稿隔离、存档、移动、日志轮转和会话统计 |
 | 端到端及模拟客户端自检 | 27 | 开发包身份格式、创角、外观、角色切换和进场 |
 
-[完整运行日志](../runtime/HJYY-Dev/checks/entry-probe/latest-tests.log) · [单独复跑](../runtime/HJYY-Dev/checks/entry-probe/latest-e2e.log) · [属性演示](../runtime/HJYY-Dev/checks/entry-probe/sync-demo.txt)
+完整运行日志 · 单独复跑 · 属性演示
 
 安卓游戏本体的手动测试另见[模拟器实测](emulator_offline.md)。模拟器的开发包可完成两种门派创角和重登，进场期间有未实现的业务调用及脚本异常。服务端测试通过不代表这些玩法已经完成。
 
@@ -70,7 +72,6 @@ python3 -B scripts/demo_sync.py
 2026 年 12 月 21 日，本机 Python 3.14.3、protoc 34.1、protobuf 7.34.1、cryptography 48.0.0。完整验证 52 项全部通过，用时 4.044 秒。单独复跑端到端套件 14 项全部通过，用时 2.765 秒。后者包含在前者中。
 
 ~~~sh
-cd ./hjyy-server
 python3 -B -W error::ResourceWarning scripts/run_e2e.py --all
 python3 -B scripts/run_e2e.py
 ~~~

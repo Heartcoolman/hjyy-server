@@ -1,7 +1,5 @@
 # hjyy-server · M0 本机原型与 M1 场景实验服
 
-[NAS 进度看板](http://192.0.2.5:18742/) · [完整计划](http://192.0.2.5:18742/#plan) · [项目记忆](PROJECT_MEMORY.md) · [记录与发布方法](progress/README.md)
-
 服务端只监听 Mac 的 IPv4 回环地址。Python 测试客户端验证协议、异常处理和存档，不加载图形资源。另有一套隔离的 HJYY-Dev 安卓模拟器，使用本地开发包和已经备份的台服资源。
 
 安卓模拟器已离线完成登录、华山和云梦创角、双角色切换、进入玄沙舵、移动、保存和重登。M1 另有独立的实验库。进场可见一个人形 NPC，远离后消失，返回后重新出现。等级和生命值能在游戏中更新，重启后可恢复。
@@ -55,9 +53,9 @@ PYTHONPATH=src python3 -B -m tests.simulator
 
 ## 文件与排查
 
-- 数据在 `runtime/data/hjyy.sqlite3`，正常关服、断开及定期保存都会写入坐标。使用同一份存档时应保持场景编号一致。
-- 首次手动启动自动在 `runtime/keys/` 创建测试密钥对。也可以事先运行 `python3 -B scripts/generate_test_keys.py`。模拟客户端仅读取公钥。不要共享运行目录。
-- 先看 `runtime/logs/sessions.jsonl` 中最后一个状态，再用同一个 session_id 查找 protocol.jsonl 和 errors.log。未处理调用记录在 unknown_rpc.jsonl，按类型和数量概述参数。server.log 保存启停和计数。
+- 数据在运行目录的 `data/hjyy.sqlite3`，正常关服、断开及定期保存都会写入坐标。使用同一份存档时应保持场景编号一致。
+- 首次手动启动自动在 `keys` 创建测试密钥对。也可以事先运行 `python3 -B scripts/generate_test_keys.py`。模拟客户端仅读取公钥。不要共享运行目录。
+- 先看 `logs/sessions.jsonl` 中最后一个状态，再用同一个 session_id 查找 protocol.jsonl 和 errors.log。未处理调用记录在 unknown_rpc.jsonl，按类型和数量概述参数。server.log 保存启停和计数。
 - 协议只需在重建时用到本机 protoc 34.1。执行 `python3 -B scripts/build_protos.py` 后重跑完整验证。工程构建和运行均不依赖相邻研究目录。
 
 [架构与数据](docs/architecture.md) · [协议选择](docs/protocol_decisions.md) · [兼容性待验项](docs/compatibility.md) · [测试报告](docs/test_report.md)

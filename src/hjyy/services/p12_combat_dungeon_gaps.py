@@ -687,9 +687,10 @@ class Fields:
             else:
                 await self.manager.commit(player, update)
 
-    def valid_target(self, player, link, eid):
+    def valid_target(self, player, link, eid, *, phase=None):
+        zone = phase or link.zone
         actor = combat.visible(self.world, player, eid)
-        if not actor or not combat.valid_party(player, actor, link.zone.row):
+        if not actor or not combat.valid_party(player, actor, zone.row):
             return
         if actor.entity.kind == 'Monster':
             if (actor.body.attrs['HP'] <= 0 or actor.body.resolving or actor.body.retired
@@ -698,7 +699,7 @@ class Fields:
                 return
         elif not _alive(self.world.players.get(actor.guid)):
             return
-        if battle_fields._inside(self.world, link.zone, actor):
+        if battle_fields._inside(self.world, zone, actor):
             return actor
 
     async def contacts(self, player, link, command, args, group, now):
@@ -888,13 +889,11 @@ class Fields:
             if (type(ids) is not list or not all(type(eid) is bytes for eid in ids)
                     or len(set(ids)) != len(ids)):
                 return 'invalid_candidates'
-            if any(not (actor := combat.visible(self.world, player, eid))
-                   or not battle_fields._inside(self.world, zone, actor) for eid in ids):
-                return 'candidate_outside_area'
 
         def matching_receipt():
             for index, (number, targets) in zone.receipts.items():
-                if not hit and not targets:
+                if (not hit and not targets and index in zone.miss_candidates
+                        and zone.miss_candidates[index].issuperset(ids)):
                     return index
                 if hit and number == data[1] and targets.issuperset(ids):
                     return index
@@ -904,30 +903,39 @@ class Fields:
             due = (zone.index < len(zone.timers) and now >= zone.start + zone.timers[zone.index]
                    and any(f is zone for f in player.combat.fields))
             if not due:
+                if not hit and zone.miss_candidates:
+                    return 'candidate_outside_area'
                 if zone.receipts:
                     return 'pulse_target_mismatch' if hit else 'nonempty_pulse'
                 if zone.index and zone.index == link.acknowledged:
                     return 'duplicate_pulse'
                 return 'pulse_not_due' if zone.index < len(zone.timers) else 'no_pulse'
             row = zone.pulse_row()
+            phase = zone if row is zone.row else replace(zone, row=row)
             if hit:
                 if data[1] != row['no']:
                     return 'wrong_field_phase'
-                targets = [self.valid_target(player, link, eid) for eid in ids]
+                targets = [self.valid_target(player, link, eid, phase=phase) for eid in ids]
                 if not all(targets):
                     return 'invalid_hit_target'
                 mobs = {a.entity.wire_id for a in targets if a.entity.kind == 'Monster'}
                 if mobs and row.get('damage_calc_type') in (1, 2, 3):
-                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, zone)}
+                    chosen = {actor.entity.wire_id for actor in battle_fields._field_mobs(self.world, player, phase)}
                     if not chosen.issuperset(mobs):
                         return 'target_not_selected'
-            elif 0 in (row.get('target_party') or ()) and battle_fields._field_mobs(self.world, player, zone):
-                return 'nonempty_pulse'
+            else:
+                if ids and not battle_fields.raw_candidates(self.world, player, phase).issuperset(ids):
+                    return 'candidate_outside_area'
+                if (0 in (row.get('target_party') or ())
+                        and (battle_fields.duel_target(self.world, player, phase)
+                             or battle_fields._field_mobs(self.world, player, phase))):
+                    return 'nonempty_pulse'
             await battle_fields.fire_due(self.world, player, zone, now)
             index = matching_receipt()
             if index is None:
                 return 'pulse_unconfirmed'
         del zone.receipts[index]
+        zone.miss_candidates.pop(index, None)
         if hit:
             link.sequence[b'hit'] = token
         link.acknowledged += 1

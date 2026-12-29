@@ -1,6 +1,6 @@
 # 台服 63.1.1.79 轻功与坐骑客户端契约
 
-依据本机静态归档与[原始研究](../../hjyy-server-research/M2E_QINGGONG_MOUNT_SPEC.md)，当前为 server-only draft。下列差异以客户端调用点为准。
+依据本机静态归档与原始研究，当前为 server-only draft。下列差异以客户端调用点为准。
 
 - `common/consts/jump_consts.py:3–129,223` 给出起跳、下落、落地、四段滑翔和跑跳位掩码及后继状态。`StateJump._report_state:260` 上报状态、落点、高度。落点仅校验形状，沿用已校验位移、两次稳定高度和超时回地面保护，后者为本地保护措施。
 - `SyncMainPlayer.change_in_water:103–116` 发 `rpc_jump_chg_water(code, space_no)`，0/1 为入水和离水，2/3 为进出深水。地面通知 `jump_change_land_state(0/1)` 与落地动作独立。
@@ -26,7 +26,7 @@
 
 ## 武当翻滚 400（安卓成年男角色 verified）
 
-- 台服手机寿宴试玩副本在 400 施法后紧接着发 `rpc_server_jump_cost_by_roll`，首组移动从 0.146 秒起被拒绝。翻滚期间也会发 `jump_change_land_state(0/1)`。见主仓库 `runtime/HJYY-Dev/checks/phone-play/roll-phone-before.jsonl`，拒绝日志没有原请求的坐标。
+- 台服手机寿宴试玩副本在 400 施法后紧接着发 `rpc_server_jump_cost_by_roll`，首组移动从 0.146 秒起被拒绝。翻滚期间也会发 `jump_change_land_state(0/1)`。见主仓库 `checks/phone-play/roll-phone-before.jsonl`，拒绝日志没有原请求的坐标。
 - `skill[400_1]` 与 `jump_cost[4_roll_1]` 确认门派 4、动作 roll。`school_show[4].bodytype/model_id_2` 将体型 1、3 对应到 1003、1009。HD 第五片 `skill_cues` 按 `yun-cues.json` 结构独立读取全部 8906 行。两条 (400, model) 的 105 结束事件均在 1.467 秒，`trans` 分别沿 +Z 前进 10 米、8.34 米。见 `common/consts/cue_consts.py:43` 和 `roll-cues.json`。
 - 两个模型的 `base_graph` 均有 `@use_skill_400`、`wudang_dodge` 和缩放向量 `1 1 2`。`wudang_dodge.anim` 的 MOTION_DATA 各有九个时间及位移关键帧。前进量在 233、266 毫秒达到终点，之后保持不动。动作平均速度不能代表前段移动。
 - 本地校验只给已成功扣气的当前技能一次前进额度。第一笔正常移动确定朝向，后续按动画最大分段速度、服务器经过时间和原地图突发容量限制累计距离，不能将整段位移一次性用于起步。高度、侧移、速度字段、换图初始位置仍走原校验。此为本地防护，尚未在手机复测。
@@ -35,7 +35,7 @@
 
 ## 金陵连续轻功和千斤坠（离线安卓武当体型 1 部分 verified）
 
-- 见主仓库 `runtime/HJYY-Dev/checks/phone-play/repair/`。实体手机 `before-protocol.jsonl` 共 33 次超距、8 次旧腾空位置、4 次状态拒绝、2 次超时。第 156 行记录 403 在 101 毫秒内水平前进 5.749 米，超过原 25 米/秒累计余额。第 161 行状态 0 早于 4101，4102 后第 188 行落地高度与起点只差 0.093 米。拒绝日志缺方向及部分帧坐标。
+- 见主仓库 `checks/phone-play/repair/`。实体手机 `before-protocol.jsonl` 共 33 次超距、8 次旧腾空位置、4 次状态拒绝、2 次超时。第 156 行记录 403 在 101 毫秒内水平前进 5.749 米，超过原 25 米/秒累计余额。第 161 行状态 0 早于 4101，4102 后第 188 行落地高度与起点只差 0.093 米。拒绝日志缺方向及部分帧坐标。
 - `state_jump.py:149–202,274–288,520–535` 的快速第三跳用 fast_fly_graph 和动作速度，落地另报状态。武当体型 1 对应模型 1003。按 `air-archive.json`，`wudang_jumpcrash03.anim` 的 MOTION_DATA 含 67 个关键帧，图节点缩放 1、1.5、0.8。折算前进峰值 50.545 米/秒、跨度 57.552 米、上升 10.185 米。仅在已扣气的对应动作内按前进方向校验额外位移。
 - `jump_cost[4_drop_1,4_drop_2]` 规定 4101 接 4102。HD `skill_cues[4101_1003]` 动作长约 0.687 秒。千斤坠仅补已升空、退出跳跃后，已核验技能沿原处向起跳地面回落的距离，不能把下降量转成水平移动或向上移动。
 - 第 269–276 行，落地 2113 后下一跳 337 比第二个稳定高度早约 10 毫秒。`jump_consts.py:223,262` 允许落地后按移动输入重新起跳。第 721–744 行，2114 后同一落点连续两帧在起点上方 1.65 米，随后在更高处行走，旧校验按 1 米落差回退。前一跳未确认时保留原地面备份。较高落点须有离地、明确落地和下降轨迹，两次稳定高度仍必需。以上为本地校验，未替代碰撞检测。

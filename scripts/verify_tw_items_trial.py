@@ -15,7 +15,7 @@ from hjyy.services.tables import BUILD, positive
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 
-DEV = ROOT / 'runtime/HJYY-Dev'
+DEV = ROOT / 'runtime' / 'HJYY-Dev'
 WORK = DEV / 'checks/tw-live'
 LOG = DEV / 'catalog-server/logs/unknown_rpc.jsonl'
 

@@ -177,6 +177,8 @@ def hurt_suits(tw, player, effects, attrs, hp, hit, now, *, gp=None, incoming=()
 
 def cast_suits(world, player, ctx, effects, additions, now, skill):
     """Run once on the accepted cast, including skills without hit cues."""
+    if effects:
+        buffs.consume_link(world.tw, effects, additions, skill, now, player.actor.body.spaceno)
     if ctx:
         member = ctx.member
         skills = member.suit_skills
@@ -314,7 +316,7 @@ class Impact:
 
 
 def resolve_health(tw, hit, hp, maximum, effects, now, scene, *, shields=None,
-                   records=None, owner=None, bonus=None):
+                   records=None, owner=None, bonus=None, shield_bonus=0):
     """One synchronous settlement, before any score, death or persistence.
     buffs.pt_*, fb_skill_heal and hp[_per]_shield apply to the active view.
     The caller stages a copy for Combat.commit or owns an in-memory room.
@@ -329,7 +331,8 @@ def resolve_health(tw, hit, hp, maximum, effects, now, scene, *, shields=None,
     else:
         if shields is not None and amount:
             buffs.init_shields(effects, {'HP': hp, 'HP_MAX': maximum}, shields, {})
-            remaining, _ = buffs.absorb_damage(effects, shields, amount, tw, now, scene)
+            remaining, _ = buffs.absorb_damage(effects, shields, amount, tw, now, scene,
+                                               shield_bonus=shield_bonus)
             amount = math.ceil(remaining)
         if amount and bonus:
             amount = bonus(replace(hit, amount=amount))
@@ -341,13 +344,15 @@ def resolve_health(tw, hit, hp, maximum, effects, now, scene, *, shields=None,
     return Impact(replace(hit, amount=amount), after, abs(hp - after))
 
 
-def monster_impact(tw, body, hit, effects, now):
+def monster_impact(tw, body, hit, effects, now, *, attacker_effects=None):
     """Monster has no Combat owner. Stage transient shields on the effects
     themselves, so a rejected award cannot spend the current incarnation's pool.
     """
     shields = {n: fx.shield_remaining for n, fx in effects.items() if fx.shield_remaining is not None}
+    bonus = (buffs.modifier(attacker_effects, 'AGAINST_SHIELD_DAMAGE_CHANGE')
+             if effects and attacker_effects else 0)
     impact = resolve_health(tw, hit, body.attrs['HP'], body.attrs['HP_MAX'], effects, now,
-                            body.point.scene, shields=shields)
+                            body.point.scene, shields=shields, shield_bonus=bonus)
     for no, remaining in shields.items():
         if no in effects:
             effects[no] = effects[no]._replace(shield_remaining=remaining)
@@ -410,6 +415,14 @@ def _apply(tw, effects, point, side, index, now, scene, battle, innate=(), *, so
             continue
         if buff.get('target') != side or buff.get('req'):
             continue
+        if (buff.get('damage_all') and positive(no)
+                and tw.rows['buffs'].get(f'{no}_1', {}).get('shield_type') == 5):
+            continue  # Only damage_shields can supply this cue's aggregate.
+        if (buff.get('level') == 0 and positive(no) and no in effects
+                and effects[no].row.get('add_new_buff_start_time') == (-2.0,)
+                and point.get('skill_id') in buffs._shield_actions(tw)):
+            # The one-shot replacement started its cooldown at cast time.
+            continue
         target_num = buff.get('target_num')
         if target_num is not None and index >= target_num:
             continue
@@ -433,6 +446,33 @@ def _apply(tw, effects, point, side, index, now, scene, battle, innate=(), *, so
             buffs.apply(effects, tw, number, now, scene, level=level,
                         duration=duration, battle=battle, innate=innate, source_guid=source_guid,
                         zongpai_no=point.get('_zongpai_no', -1))
+
+
+def damage_shields(tw, effects, point, growth, damage, now, scene):
+    """Apply once after settling every target, before publishing the attack.
+
+    hit_points[901503_1_90150301] and its siblings use level=0 for
+    damage_all. The server's skill_dmg tier selects the matching passive
+    tier. Count only HP actually removed, excluding immunity and overkill.
+    """
+    if not point.get('buffs') or type(damage) is not int or damage <= 0 or not growth:
+        return
+    for spec in point['buffs']:
+        if (not spec or spec.get('damage_all') != 1 or spec.get('target') != 1
+                or spec.get('level') != 0 or spec.get('percent') != 10000
+                or spec.get('req') or spec.get('req_list')):
+            continue
+        no, level = spec.get('no'), growth.get('level')
+        if (not positive(no) or not positive(level) or growth.get('id') != point.get('skill_id')
+                or tw.rows['hit_points'].get(point.get('sid')) is not point):
+            continue
+        row = tw.rows['buffs'].get(f'{no}_{level}')
+        if not row or row.get('shield_type') != 5 or not row.get('shield_type_param5'):
+            continue
+        previous = effects.get(no)
+        buffs.apply(effects, tw, no, now, scene, level=level, battle=True)
+        if effects.get(no) is not previous:
+            effects[no] = effects[no]._replace(damage_total=damage)
 
 
 def _rate(value):
@@ -757,63 +797,9 @@ async def report(world, player, args, now):
     if assassination.permitted(world, player, targets[0], cast.row):
         return await assassination.resolve_hit(world, player, targets, cast, point, now)
     if any(target.entity.kind != 'Monster' for target in targets):
-        from . import lunjian_battle, p11_spar
-        duel = lunjian_battle if lunjian_battle.battle_for(world, player) else p11_spar
-        if duel.battle_for(world, player) is not None and any(t is not player.actor for t in targets):
-            opponent = world.players.get(targets[0].guid)
-            if (len(targets) != 1 or opponent is None or opponent.actor is not targets[0]
-                    or cast.growth is None or not duel.can_damage(world, player, opponent)):
-                return 'invalid_duel_target'
-            await opponent.combat.restore_life(world, opponent, now)
-            # No await between validating the two arena sessions and recording damage.
-            source, victim = player.actor, opponent.actor
-            config = battle_config(world)
-            attacker = _combat_attrs(source, world.tw, pvp=True, config=config)
-            defender = _combat_attrs(victim, world.tw, pvp=True, config=config)
-            battle = duel.battle_for(world, player)
-            if not battle or not duel.can_damage(world, player, opponent):
-                return 'invalid_duel_target'
-            attacker['HP'], attacker['HP_MAX'] = battle.vitals(player)
-            defender['HP'], defender['HP_MAX'] = battle.vitals(opponent)
-            scene = source.body.spaceno
-            outgoing = buffs.active(state.effects, now, scene, battle=True)
-            incoming = buffs.active(opponent.combat.effects, now, scene, battle=True)
-            hit = calculate(world.tw, 'player', buffs.adjust(attacker, outgoing, player_tw=world.tw),
-                            buffs.adjust(defender, incoming, player_tw=world.tw),
-                            cast.row, cast.growth, point, pvp=True, config=config)
-            receipts = {}
-            if hit.amount:
-                peer = opponent.combat
-                pools = peer.shields.copy(), peer.gp_shields.copy(), peer.spent_gp.copy()
-                result = duel.apply_damage(world, player, opponent, hit.amount, skill_id=cast.row['id'],
-                                           critical=hit.critical, blocked=hit.blocked, now=now,
-                                           effects=incoming, pools=pools)
-                if result is None:
-                    return 'invalid_duel_target'
-                hit = result['hit']
-                suit, spent = SuitChange(), SuitChange()
-                if hit.amount:
-                    previous = incoming.copy()
-                    spent = next_attack(world.tw, outgoing, [] if result['dead'] else [(incoming, ())],
-                                        now, scene)
-                    controls = tuple(k for k, fx in incoming.items() if previous.get(k) != fx)
-                    suit = hurt_suits(world.tw, opponent, incoming, defender, result['hp'], hit, now,
-                                      incoming=controls)
-                    if suit.counter:
-                        no, duration = suit.counter
-                        buffs.apply(outgoing, world.tw, no, now, scene, duration=duration, battle=True)
-                for owner, effects, change, staged in ((opponent, incoming, suit, pools),
-                                                       (player, outgoing, spent, None)):
-                    if effects != owner.combat.effects or staged and staged[0] != peer.shields:
-                        receipt = await owner.combat.commit(world, owner, realtime=True, effects=effects,
-                                                            pools=staged, now=now)
-                        publish_suits(world, owner, change, now)
-                        receipts[owner.actor.guid] = receipt
-            attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
-            _packed(source, attack, [packet])
-            for owner in (opponent, player):
-                await finish(world, owner, receipts.get(owner.actor.guid))
-            return
+        from .lunjian_battle import duel_for
+        if duel_for(world, player) is not None and any(t is not player.actor for t in targets):
+            return await duel_hit(world, player, targets, cast, point, now)
         if (0 in (cast.row.get('target_party') or (0,))
                 and any(t.entity.kind == 'Avatar' and t is not player.actor for t in targets)):
             return await _guild_hits(world, player, targets, cast, point, now)
@@ -821,6 +807,69 @@ async def report(world, player, args, now):
     if cast.growth is None:
         return 'invalid_hit_point'
     return await strike(world, player, targets, cast, point, now)
+
+
+async def duel_hit(world, player, targets, cast, point, now):
+    """One verified hit on the current 1v1 overlay. Both owners are locked."""
+    from . import lunjian_battle, p11_spar
+    duel = lunjian_battle if lunjian_battle.battle_for(world, player) else p11_spar
+    if len(targets) != 1:
+        return 'invalid_duel_target'
+    opponent = world.players.get(targets[0].guid)
+    if (opponent is None or opponent.actor is not targets[0]
+            or cast.growth is None or not duel.can_damage(world, player, opponent)):
+        return 'invalid_duel_target'
+    await opponent.combat.restore_life(world, opponent, now)
+    # No await between validating the two arena sessions and recording damage.
+    source, victim = player.actor, opponent.actor
+    config = battle_config(world)
+    attacker = _combat_attrs(source, world.tw, pvp=True, config=config)
+    defender = _combat_attrs(victim, world.tw, pvp=True, config=config)
+    battle = duel.battle_for(world, player)
+    if not battle or not duel.can_damage(world, player, opponent):
+        return 'invalid_duel_target'
+    attacker['HP'], attacker['HP_MAX'] = battle.vitals(player)
+    defender['HP'], defender['HP_MAX'] = battle.vitals(opponent)
+    scene = source.body.spaceno
+    outgoing = buffs.active(player.combat.effects, now, scene, battle=True)
+    incoming = buffs.active(opponent.combat.effects, now, scene, battle=True)
+    hit = calculate(world.tw, 'player', buffs.adjust(attacker, outgoing, player_tw=world.tw),
+                    buffs.adjust(defender, incoming, player_tw=world.tw),
+                    cast.row, cast.growth, point, pvp=True, config=config)
+    receipts = {}
+    if hit.amount:
+        peer = opponent.combat
+        pools = peer.shields.copy(), peer.gp_shields.copy(), peer.spent_gp.copy()
+        result = duel.apply_damage(world, player, opponent, hit.amount, skill_id=cast.row['id'],
+                                   critical=hit.critical, blocked=hit.blocked, now=now,
+                                   effects=incoming, pools=pools)
+        if result is None:
+            return 'invalid_duel_target'
+        hit = result['hit']
+        suit, spent = SuitChange(), SuitChange()
+        if hit.amount:
+            damage_shields(world.tw, outgoing, point, cast.growth,
+                           defender['HP'] - result['hp'], now, scene)
+            previous = incoming.copy()
+            spent = next_attack(world.tw, outgoing, [] if result['dead'] else [(incoming, ())],
+                                now, scene)
+            controls = tuple(k for k, fx in incoming.items() if previous.get(k) != fx)
+            suit = hurt_suits(world.tw, opponent, incoming, defender, result['hp'], hit, now,
+                              incoming=controls)
+            if suit.counter:
+                no, duration = suit.counter
+                buffs.apply(outgoing, world.tw, no, now, scene, duration=duration, battle=True)
+        for owner, effects, change, staged in ((opponent, incoming, suit, pools),
+                                               (player, outgoing, spent, None)):
+            if effects != owner.combat.effects or staged and staged[0] != peer.shields:
+                receipt = await owner.combat.commit(world, owner, realtime=True, effects=effects,
+                                                    pools=staged, now=now)
+                publish_suits(world, owner, change, now)
+                receipts[owner.actor.guid] = receipt
+    attack, packet = _attack(source, point, cast.yaw), _behit(victim, hit, cast.row)
+    _packed(source, attack, [packet])
+    for owner in (opponent, player):
+        await finish(world, owner, receipts.get(owner.actor.guid))
 
 
 async def _guild_hits(world, player, targets, cast, point, now):
@@ -1009,7 +1058,17 @@ async def _heal_many(world, player, allies, cast, point, now, *, hate_skill=None
     caster_attrs = player_attrs(src)
     if duel:
         caster_attrs['HP'], caster_attrs['HP_MAX'] = duel.vitals(player)
-    attacker = buffs.adjust(caster_attrs, effects, player_tw=tw)
+    # A periodic heal is serviced under its recipient's lock. 32601
+    # grants 3019 to two friends; the HP formula's AA is still the caster.
+    if source_guid is not None and source_guid != src.guid:
+        healer = world.players.get(source_guid)
+        if (not healer or healer.actor.body.spaceno != scene
+                or getattr(healer, 'space_id', None) != getattr(player, 'space_id', None)):
+            return 'missing_healer'
+        current = buffs.active(healer.combat.effects, now, scene, battle=healer.combat.in_battle)
+        attacker = buffs.adjust(player_attrs(healer.actor), current, player_tw=tw)
+    else:
+        attacker = buffs.adjust(caster_attrs, effects, player_tw=tw)
     prepared = []
     for index, ally in enumerate(allies):
         dst = ally.actor
@@ -1118,7 +1177,7 @@ async def _strike(world, player, targets, cast, point, now):
                         boss=buffs.is_boss(body.point.template), config=battle_config(world))
         if body.point.task_id:
             hit = story_monsters.entry_hit(tw, player, target, effects, hit, now)
-        impact = monster_impact(tw, body, hit, applied, now)
+        impact = monster_impact(tw, body, hit, applied, now, attacker_effects=effects)
         hit, health = impact.hit, impact.hp
         health = p11_guild_bandit_pve.limit_health(world, player, target, health)
         health = b2_xingdang_jail.limit_health(world, player, target, health)
@@ -1137,6 +1196,9 @@ async def _strike(world, player, targets, cast, point, now):
         suit_event(tw, suit_skills(source, tw), effects, state.suit_cooldowns,
                    now, scene, dealt=True)
     _apply(tw, effects, point, 1, 0, now, scene, True)
+    if point.get('buffs'):
+        damage = sum(max(0, s.target.body.attrs['HP'] - s.health) for s in strikes)
+        damage_shields(tw, effects, point, cast.growth, damage, now, scene)
     # buffs[3003_1].description grants 20% life steal on basic attacks.
     drain = 0
     if 3003 in effects and cast.row.get('auto_attack'):
@@ -1493,6 +1555,14 @@ async def _buff_hit(world, player, hit_id, hit_lv, now, source_guid=None):
         return
     main = skill.get('main_skill') or skill['id']
     growths = tw.rows.get('skill_dmg', {})
+    if skill.get('type') == 6:
+        # add_hit_ids supplies a hit-point level. As for a direct 32601
+        # report, skill_dmg uses the learned opener level, not the cue key.
+        from .battle_fields import _skill_level
+        source = world.players.get(source_guid) if source_guid is not None else player
+        if not source:
+            return
+        hit_lv = _skill_level(source, main, skill_no)
     growth = growths.get(f'{main}_{hit_lv}') or growths.get(f'{main}_1')
     if growth is None:
         return

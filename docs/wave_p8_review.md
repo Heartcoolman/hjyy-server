@@ -5,7 +5,7 @@
 ## 锁表与路由
 六组 APFS `cp -cR` 克隆逐文件 SHA-256 一致且无软链接：`tw-typed-p8-mingge` 6、`tw-typed-p8-xingzhen` 42、`tw-typed-p8-achieve-book` 22、`tw-typed-p8-social` 37、`tw-typed-dungeon-flow` 16、`tw-typed-r3-misc` 1，共新增 124 张。完整表名与摘要见 [锁表清单](../data/tw_supplements.json)。
 当前 74 组、812 张补充锁表、242653 行，完整加载目录 907 张表；`prepare_tw_supplements.py --check` 通过且无需重建。
-全部 `imp_*.py` 加载为 629 条 live C2S，较基线 517 条净增 112；重复 0、签名不匹配 0、新增索引缺失 0。[路由审计](../runtime/HJYY-Dev/checks/wave-p8-final/routes.json) 保留完整清单。
+全部 `imp_*.py` 加载为 629 条 live C2S，较基线 517 条净增 112；重复 0、签名不匹配 0、新增索引缺失 0。路由审计 保留完整清单。
 **历史例外**：全库有 28 条已审阅间接调用不在 `rpc_names.json`，由 Registry 的客户端动态调用规则核验；并非 P8 新增。遵守禁止修改该文件的要求，不能声称全库索引零缺失。
 - `imp_bot_leader`（2）：`bot_leader_start`, `bot_leader_stop`。
 - `imp_p8_achieve_book`（10）：`achievement_get_reward`, `chat_use_custom_show`, `chat_use_custom_show_extra`, `rpc_finish_read_book`, `rpc_sort_yayun_group`, `rpc_yayun_reback_event`, `rpc_yayun_show_refresh`, `show_achievement`, `tianjige_get_friend_achievement`, `yayun_bitch_buy_jinfangxiu`。
@@ -26,4 +26,4 @@ R3：新属性解锁按 new_attr_unlock[1]/sys_emails[128] 发幂等邮件，邮
 星阵缺少商店、月卡排期和 XY 奖池等锁表；部分 RewardPack 类型尚未实现；人物志 refine_ji 不计入。相关能力不能视为完整发奖或养成闭环。
 副本 gameplay 41/42 检测自动推进、2040 孤立事件桥接、未知事件/空 WAIT_KILL 降级、初始怪物预载、2050 无导航点时回退机关/活怪位置均为明确草稿策略；不能用自动化通关代替真实客户端机制验收。
 ## 全量验证与下一步
-补充锁表检查通过；最终 `run_e2e.py --all` 共 1776 项通过（单元 1429、集成 95、端到端及模拟客户端自检 252），失败 0、错误 0，耗时 685.197 秒。独立单元/集成已执行，空包修复另经 8 项定向测试及最终完整复验。看板工具另有 17 项通过；日志解析支持完整的既有 Buff 提示，并继续拒绝失败或不完整记录。日志位于 [验收目录](../runtime/HJYY-Dev/checks/wave-p8-final/)。下一次真机重点：旧角色与新号面板、头像框/星阵余额、解锁邮件领取与重试、重铸确认、三本自然入场/机关/首领/团灭/掉线返回/结算，以及多角色师徒结义。
+补充锁表检查通过；最终 `run_e2e.py --all` 共 1776 项通过（单元 1429、集成 95、端到端及模拟客户端自检 252），失败 0、错误 0，耗时 685.197 秒。独立单元/集成已执行，空包修复另经 8 项定向测试及最终完整复验。看板工具另有 17 项通过；日志解析支持完整的既有 Buff 提示，并继续拒绝失败或不完整记录。日志位于 验收目录。下一次真机重点：旧角色与新号面板、头像框/星阵余额、解锁邮件领取与重试、重铸确认、三本自然入场/机关/首领/团灭/掉线返回/结算，以及多角色师徒结义。

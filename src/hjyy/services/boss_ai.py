@@ -200,8 +200,12 @@ def _action(tw, boss, row, models, linked, points, buff_hits):
                 tw.get('magic_fields', f'{i}_1').get('cf_create_type') for i in triggers):
             return  # compound positional controller without server geometry
     stage = 0 if not available or 0 in available else min(available)
+    # An unanimated warning has no independent repeat cue. Its parent
+    # phase owns activation; the field owns all subsequent pulses.
+    external = (not available and not points and not triggers and fields
+                and all(tw.get('magic_fields', f'{n}_1').get('delay_settlement') for n in fields))
     return dict(number=number, name=name, fields=fields, chained=chained, transition=transition,
-                stage=stage, points=points, triggers=triggers, tip=tip)
+                stage=stage, points=points, triggers=triggers, tip=tip, external=bool(external))
 
 
 def _variants(tw, actions, monster):
@@ -288,8 +292,11 @@ def _rotation(tw, actions, hints):
         if 'P3' in name:
             stage = 3
         groups[min(stage, count) - 1].append(no)
-    return dict(basic=tuple(basic), thresholds=SERVER_DRAFT_POLICY['bands'][count],
+    plan = dict(basic=tuple(basic), thresholds=SERVER_DRAFT_POLICY['bands'][count],
                 unlock=tuple(map(tuple, groups)), transition=transitions)
+    if external := tuple(a['number'] for a in actions if a['external']):
+        plan['phase_actions'] = external
+    return plan
 
 
 def _cooldown(tw, action):
@@ -421,6 +428,7 @@ class BossState:
     stage: int = 1
     announced: int = 1
     skill_cds: dict = field(default_factory=dict)
+    phase_casts: dict = field(default_factory=dict)
     rotation_idx: int = 0
     basic_idx: int = 0
     queued: list = field(default_factory=list)
@@ -437,6 +445,7 @@ class BossState:
         self.stage = self.announced = 1
         self.rotation_idx = self.basic_idx = 0
         self.skill_cds.clear()
+        self.phase_casts.clear()
         self.queued.clear()
         self.active_fields.clear()
         self.mechanics.clear()
@@ -538,11 +547,22 @@ def choose_skill(tw, mob, now):
         return state.queued.pop(0)
     pool = [no for group in plan['unlock'][:state.stage] for no in group
             if f'{no}_1' in tw.rows['skill']]
+    # instance_guide[2126].all_boss_id -> instance_guide_gonglue[212605]:
+    # three reveals end the hidden phase. Only its unanimated warnings
+    # lack a normal cast clip. SERVER_DRAFT_POLICY: one sequence per
+    # existing phase, pending the server FSM's actual regroup signal.
+    # The entrance trap is not a combat trigger. Keep normal skill CDs,
+    # field lifetime, number of victims and every delayed pulse intact.
+    external = plan.get('phase_actions', ())
     for step in range(len(pool)):
         index = (state.rotation_idx + step) % len(pool)
         skill_id = pool[index]
+        if skill_id in external and state.phase_casts.get(skill_id) == state.stage:
+            continue
         if state.skill_cds.get(skill_id, 0) <= now:
             state.rotation_idx = index + 1
+            if skill_id in external:
+                state.phase_casts[skill_id] = state.stage
             state.skill_cds[skill_id] = now + boss_catalog(tw).cooldowns[skill_id]
             return skill_id
     skill_id = plan['basic'][state.basic_idx % len(plan['basic'])]
@@ -888,8 +908,10 @@ def _advance_animation(world, inst, mob, now):
             summon_boss_wave(world, inst, mob, point, aggro)
         if point.get('buffs'):
             # An end_by_ai loop may grant a zero-duration encounter effect.
-            # TW 10470903 -> buffs[30442_1] needs the unarchived medicine/
-            # break condition. rm_param is not an ordinary duration here.
+            # 10470903 -> 30442, instance_guide_gonglue[211104]: break
+            # interrupts the loop. 10470501 summons 28072, but model 4082
+            # has no skill_cues binding to 10411 -> 30424 (shield bonus).
+            # rm_param=6000 is not an ordinary duration here.
             # Do not create a persistent shield with no supported end.
             own = point
             if skill.get('end_by_ai'):

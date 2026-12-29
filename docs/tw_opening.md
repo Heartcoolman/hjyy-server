@@ -6,7 +6,7 @@
 
 ## 按钮引用了哪条规则
 
-[补充表清单](../runtime/HJYY-Dev/tw-typed-opening/exported_tables_manifest.json) 中的 `gameplay_opening_btn_rule` 以字符串 `button_id` 为键，共 71 行。用其 `id` 查 `gameplay_opening_rule` 的 125 行，71 行逐字段相同。下表中「未列」表示该行没有这个字段。
+[补充表清单](../data/tw/supplements/tw-typed-opening/exported_tables_manifest.json) 中的 `gameplay_opening_btn_rule` 以字符串 `button_id` 为键，共 71 行。用其 `id` 查 `gameplay_opening_rule` 的 125 行，71 行逐字段相同。下表中「未列」表示该行没有这个字段。
 
 | button_id | id | level | need_task | hide | skip | notice_mode | unlock_mode |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -20,7 +20,7 @@
 
 ## 沿任务 15250 向前查
 
-依据[主表清单](../../hjyy-server-research/exported_tw_data/exported_tables_manifest.json)，`chapter_task_end_no` 按 `task_finish` 索引。键 15250 对应序章，`id=1`、`type=1`、`task_start=15229`、`task_finish=15250`、`record_count=10`，此行没有 `task_final`。计数含义待查。`tasks` 中有 571 行写着 `chapter_no=1`，仅按章号筛选会混入其他任务。
+依据[主表清单](../data/tw/exported_tables_manifest.json)，`chapter_task_end_no` 按 `task_finish` 索引。键 15250 对应序章，`id=1`、`type=1`、`task_start=15229`、`task_finish=15250`、`record_count=10`，此行没有 `task_final`。计数含义待查。`tasks` 中有 571 行写着 `chapter_no=1`，仅按章号筛选会混入其他任务。
 
 按 `tasks.no` 查到 15250 行的 `open_level=1`，直接前置是 15248。只沿 `pre_task` 逐级回查，含目标共有 42 个任务、57 条「前置 → 后续」关系，均能由前置行的 `post_task` 反查。唯一没有前置的任务是 15229。42 行均写有 `parallel_universes=74`。
 
@@ -53,7 +53,7 @@
 
 ## 最小任务实例的证据边界
 
-对照[任务契约第 289 至 313 行](../../hjyy-server-research/M2_GAMEPLAY_DATA_SPEC.md#L289-L313)、[主表清单中的 73 张表](../../hjyy-server-research/exported_tw_data/exported_tables_manifest.json)及[完整调用目录](../../hjyy-server-research/exported_tw_data/rpc_catalog_full.json)。目录与[名称清单](../../hjyy-server-research/exported_tw_data/rpc_names_compat.json)同为 6,787 个名字。静态表提供模板和关系，无法给出某个玩家的实例编号和接取状态。
+对照任务契约第 289 至 313 行、[主表清单中的 73 张表](../data/tw/exported_tables_manifest.json)及[完整调用目录](../data/tw/rpc_catalog_full.json)。目录与[名称清单](../data/tw/rpc_names_compat.json)同为 6,787 个名字。静态表提供模板和关系，无法给出某个玩家的实例编号和接取状态。
 
 | 客户端读取项 | 已核实的用途 | 仍需确认 |
 |---|---|---|

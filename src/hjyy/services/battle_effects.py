@@ -24,6 +24,7 @@ class Effect(NamedTuple):
     suit_until: float = 0  # stage alongside the effect, survive its removal in Combat
     entry: bool = False
     shield_remaining: float | None = None  # staged with transient monster effects
+    damage_total: int = 0  # server HP loss, once per damage_all cue
 
 
 def transferable(row):
@@ -158,6 +159,74 @@ def _hp_shield_terms(row):
         return fixed, maximum, lost, stat, scale
 
 
+def _damage_shield(effect):
+    # buff_consts: SHIELD_TYPE_SKILL_RATE=5, COND_TYPE_TIME_OR_SHIELD=9.
+    # passive_skills 90103/90107 describe the damage fraction. No client
+    # reader establishes a cap from shield_up_val or additional stacking.
+    if effect.damage_total > 0 and effect.row.get('shield_type') == 5:
+        return effect.damage_total * _number(effect.row.get('shield_type_param5'))
+    return 0
+
+
+def _shield_actions(tw):
+    from .tw_data import generation_index
+
+    def build():
+        return frozenset(point['skill_id'] for point in tw.rows['hit_points'].values()
+                         for spec in point.get('buffs') or ()
+                         if spec and spec.get('target') == 1 and spec.get('damage_all') == 1
+                         and tw.rows['buffs'].get(f"{spec.get('no')}_1", {}).get('shield_type') == 5)
+
+    return generation_index(tw, 'battle.damage_shield_actions', None, build)
+
+
+def _linked_attack(tw, effects, number, now, scene):
+    """Resolve an existing one-use, server-owned card effect. No client tier."""
+    for effect in effects.values():
+        row = effect.row
+        if (row.get('other_skill_replace_limit') != 1 or effect.scene != scene
+                or now < effect.start or effect.duration and now >= effect.start + effect.duration):
+            continue
+        level = row['level']
+        passive = tw.rows['passive_skills'].get(f"{row.get('add_new_buff_condition')}_{level}")
+        transitions = row.get('skill_replace_trans_addbuff', ())
+        if (not passive or len(transitions) != 1 or passive.get('buff_level') != level
+                or passive.get('buff_id') != (row['No'], *transitions)
+                or transitions[0] in effects or number not in _shield_actions(tw)):
+            continue
+        for pairs in row.get('other_skill_replace', ()):
+            for original, replacement in zip(pairs[::2], pairs[1::2]):
+                if replacement == number:
+                    return original, level, transitions[0]
+
+
+def linked_attack(tw, actor, row, effects, skills, now):
+    """Combat.begin adapter for an already authorized enhanced normal attack.
+
+    renwuzhi_card_manager:208-244 assigns both skill and passive the
+    link's level. Never install a learned slot, or infer a passive from an
+    equipped plan ID. The caller still validates scene, target and costs.
+    """
+    from . import p9_guanshan, skill_panel
+    number = row['id']
+    link = _linked_attack(tw, effects, number, now, actor.body.spaceno)
+    if not link or row.get('graph') != 'rwz_graph' or row.get('school') != actor.body.school:
+        return None, skills
+    original, level, _ = link
+    panel = skill_panel.native(tw, actor.body.school, original)
+    if (not panel or panel.get('skill_slot') != 'attack' or original not in skills.get('slot', ())
+            or not positive(skills.get(original, {}).get('_level'))
+            or f'{number}_{level}' not in tw.rows['skill_dmg']):
+        return None, skills
+    return p9_guanshan.CombatSkill(row, row, panel), {**skills, number: {'_level': level}}
+
+
+def consume_link(tw, effects, additions, number, now, scene):
+    if link := _linked_attack(tw, effects, number, now, scene):
+        _, level, cooldown = link
+        apply(additions, tw, cooldown, now, scene, level=level, battle=True)
+
+
 def init_shields(effects, attrs, shields, gp_shields, spent_gp=()):
     """Create remaining shield pools for newly active buffs and prune stale ones."""
     prune_shields(effects, shields, gp_shields)
@@ -175,6 +244,8 @@ def init_shields(effects, attrs, shields, gp_shields, spent_gp=()):
             # Zero is a snapshot too. Taking a hit later must not turn a
             # full-health cast into a new shield during the same buff.
             shields[no] = total
+        elif no not in shields and (amount := _damage_shield(effect)):
+            shields[no] = amount
         if no not in gp_shields and (no, effect.start) not in spent_gp:
             gp = _number(row.get('GP_shield'))
             if gp > 0:
@@ -189,7 +260,7 @@ def pending_shields(effects, shields, gp_shields, spent_gp=()):
         return True
     for no, effect in effects.items():
         row = effect.row
-        if no not in shields and _hp_shield_terms(row):
+        if no not in shields and (_hp_shield_terms(row) or _damage_shield(effect)):
             return True
         if (no not in gp_shields and (no, effect.start) not in spent_gp
                 and _number(row.get('GP_shield'))):
@@ -197,12 +268,15 @@ def pending_shields(effects, shields, gp_shields, spent_gp=()):
     return False
 
 
-def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True):
+def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True, shield_bonus=0):
     """Absorb damage with HP shields, break depleted buffs, return overflow."""
     remaining = amount if amount and amount > 0 else 0
     broken = []
     if remaining <= 0:
         return remaining, broken
+    # buffs[68026_1].description identifies 0.15 as +15% *against
+    # shields*. Spend the equivalent ordinary damage, never boost HP loss.
+    factor = 1 + _number(shield_bonus)
     for no in list(shields):
         if remaining <= 0:
             break
@@ -212,11 +286,11 @@ def absorb_damage(effects, shields, amount, tw, now, scene, *, battle=True):
         value = shields.get(no, 0)
         if value <= 0:
             continue
-        if remaining < value:
-            shields[no] = value - remaining
+        if remaining * factor < value:
+            shields[no] = value - remaining * factor
             remaining = 0
             break
-        remaining -= value
+        remaining -= value / factor
         del shields[no]
         effect = effects.pop(no, None)
         broken.append(no)

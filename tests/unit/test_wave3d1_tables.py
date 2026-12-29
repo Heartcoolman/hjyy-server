@@ -18,7 +18,7 @@ from hjyy.services.tw_table_loader import load_table
 
 def with_extra(tw):
     extra = {}
-    folder = Path(__file__).resolve().parents[2] / 'runtime/HJYY-Dev/tw-typed-wave3d1-life-xingdang/tables'
+    folder = Path(__file__).resolve().parents[2] / 'data/tw/supplements/tw-typed-wave3d1-life-xingdang/tables'
     for name in ('spaces.s5.interactSpStuff', 'spaces.s5.interactSpStuffDetail',
                  'elite_chef_flow_path', 'elite_chef_menu_normal', 'elite_chef_reborn_menu_unlock_rule',
                  'grave_rob_auto_level', 'grave_rob_auto_grow'):

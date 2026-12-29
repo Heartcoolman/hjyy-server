@@ -16,7 +16,7 @@ from hjyy.services.tw_export import (EXPORT, M2DE, SUPPLEMENTS, WAVE9C_FISHPOINT
                                     _checked, files, supplement_lock)
 
 TOOLS = EXPORT.parent / 'tools'
-BACKUP = ROOT / 'runtime/backups/com.hjyy.clx-20261221-2345'
+BACKUP = ROOT / 'runtime' / 'backups/com.hjyy.clx-20261221-2345'
 SANDBOX = '/usr/bin/sandbox-exec'
 PROFILE = """
 (version 1)
