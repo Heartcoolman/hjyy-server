@@ -241,7 +241,11 @@ class PureGrowth(unittest.TestCase):
         # chapter_rules._grant_gear must also grant upstep gear (not silently skip it).
         state = self.fresh()
         chapter_rules._grant_gear(state, self.tw, 103117, 1)
-        chapter_rules._grant_gear(state, self.tw, wjb, 1)
+        # Reward settlement must see the refusal to roll back the whole task.
+        before = deepcopy(state[BAG])
+        with self.assertRaisesRegex(FieldError, 'unsupported_equipment'):
+            chapter_rules._grant_gear(state, self.tw, wjb, 1)
+        self.assertEqual(state[BAG], before)
         granted = [item['No'] for key, item in state[BAG].items() if key != 'capacity']
         self.assertEqual(granted, [103117])
         equipment.validate(state, self.tw)

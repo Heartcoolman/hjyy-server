@@ -48,7 +48,7 @@ class Gates(unittest.TestCase):
         self.assertEqual(base.keys() & set(names), {'move_speed'})
         self.assertEqual(len(base.keys() - set(names)), 95)
         self.assertEqual(set(actual), base.keys() | set(names))
-        self.assertEqual((len(lock), len(actual)), (128, 2613))
+        self.assertEqual((len(lock), len(actual)), (129, 2617))
         for folder in tw_export.SUPPLEMENTS:
             self.assertFalse(any(p.is_symlink() for p in folder.rglob('*')), folder)
             for name, item in lock[folder.name].items():

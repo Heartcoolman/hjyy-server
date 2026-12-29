@@ -230,30 +230,29 @@ async def request_locked(world, player, name, tid, item):
         return await chapter._failure(player.session, name, tid, number, rules.REQUIRED[rules.DIALOG])
     row = world.tw.get('tasks', number)
     if number == LAST:
-        # reward_pack.py:1201,1241–1246, money_consts.TYPE_TIANJI_POINT
-        # and avatar/player_base.py: token 22 is base.tianji_point.
-        pack = world.tw.get('rewards', row['reward_table_no'])
         level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
-        points = None
-        if (pack['id'] == 58025 and pack.get('token_type') == (22,)
-                and pack.get('token_id') == (58003,) and not pack['is_random']
-                and world.tw.get('wealth_token_definition', 22)['token_id'] == 22):
-            points = draft_rewards.amount(world.app.config, 'token_id', pack['token_id'][0], level)
-        if points is None:
-            await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
-            return 'missing_reward_money'
+
+        def grant_points(base, pairs):
+            # money_consts:220 and avatar/player_base:41 map TYPE_TIANJI_POINT
+            # to the owner. Use the level before the task's direct XP grant.
+            (token, curve), = pairs
+            if token != 22 or world.tw.get('wealth_token_definition', token)['token_id'] != token:
+                raise rules.RewardError(('base',), 'unsupported_reward_channel')
+            points = draft_rewards.amount(world.app.config, 'token_id', curve, level)
+            if points is None:
+                raise rules.RewardError(('base',), 'missing_reward_money')
+            base['tianji_point'] = base.get('tianji_point', 0) + points
     else:
+        grant_points = None
         successor, = row['post_task']
 
     def finish(data):
         tasks = data[chapter.TASKS]
-        rules.award(data, world, row)
+        rules.award(data, world, row, grant_tokens=grant_points)
         data[chapter.FINISHED][number] = True
         del tasks[tid]
         tracked = tasks.get(chapter.CURRENT)
         if number == LAST:
-            base = data['base']
-            base['tianji_point'] = base.get('tianji_point', 0) + points
             data['adventure'].setdefault('finally_finished', {})[IDX] = 1
             if tracked == tid:
                 del tasks[chapter.CURRENT]
@@ -265,6 +264,11 @@ async def request_locked(world, player, name, tid, item):
 
     try:
         receipt = await world.change_locked(player, 'chapter.finish_task.' + tid, finish)
+    except rules.RewardError as exc:
+        if exc.reason == 'missing_reward_money':
+            await chapter._failure(player.session, name, tid, number, chapter.STATE_ERROR)
+            return exc.reason
+        return await chapter._reward_failure(player.session, tid, number, exc)
     except FieldError as exc:
         if exc.reason not in ('bag_full', 'over_limit'):
             raise

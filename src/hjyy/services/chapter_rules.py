@@ -366,7 +366,7 @@ def _grant_item(state, world, no, amount):
         raise TableError('tasks', no, reason='unknown_reward_template')
 
 
-def _table_reward(state, world, key, cap, *, task):
+def _table_reward(state, world, key, cap, *, task, grant_tokens):
     from .p12_growth_trade_gaps import reward_row
     from . import p8_achieve_book, p8_mingge
     tw, base = world.tw, state['base']
@@ -382,6 +382,8 @@ def _table_reward(state, world, key, cap, *, task):
         raise TableError('rewards', key, reason='empty_task_reward')
     if (reward.get('is_random') or reward.get('random_stuff_list') or reward.get('sub_reward_list')
             or reward.get('extra_reward_list') or reward.get('reward_level_limit')):
+        if grant_tokens is not None:
+            raise TableError('rewards', key, reason='unsupported_reward_channel')
         if not task and reward.get('is_random'):
             return
         if reward is not tw.get('rewards', key):
@@ -392,6 +394,12 @@ def _table_reward(state, world, key, cap, *, task):
         items = roll.items
         amounts = dict(gold=roll.gold, silver=roll.silver, exp=roll.exp)
     else:
+        if grant_tokens is not None:
+            # RewardPack._add_level_mode_part_in_sys_d:1241–1246 pairs each
+            # token type with a level curve. Only its owner can settle it.
+            reward = dict(reward)
+            pairs = _pairs(reward.pop('token_type'), reward.pop('token_id'))
+            grant_tokens(base, pairs)
         if task and set(reward) - (p8_achieve_book._META_COLUMNS | {
                 'fixed_stuff', 'gold', 'silver', 'exp', attr, 'notice_id',
                 'gamescore', 'reward_change_type', 'extra_reward_list', 'reward_level_limit'}):
@@ -446,7 +454,7 @@ def _grant_base(base, tw, row, cap):
             base[key] = base.get(key, 0) + value
 
 
-def award(state, world, row):
+def award(state, world, row, *, grant_tokens=None):
     """Stage all payout roots before publication, including multi-item gear rows."""
     tw = world.tw
     config = getattr(getattr(world, 'app', None), 'config', None)
@@ -464,8 +472,9 @@ def award(state, world, row):
             _grant_item(trial, world, no, amount)
         for no, amount in _pairs(row.get('reward_task_stuffs_no', ()), row.get('reward_task_stuffs_num', ())):
             _world_task_items(world, tw).grant(trial, no, amount)
-        if 'reward_table_no' in row:
-            _table_reward(trial, world, row['reward_table_no'], cap, task='task_type' in row)
+        if 'reward_table_no' in row or grant_tokens is not None:
+            _table_reward(trial, world, row['reward_table_no'], cap, task='task_type' in row,
+                          grant_tokens=grant_tokens)
     except RewardError:
         raise
     except (ValueError, KeyError, TypeError, IndexError) as exc:

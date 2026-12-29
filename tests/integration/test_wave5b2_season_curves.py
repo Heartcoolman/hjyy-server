@@ -167,6 +167,17 @@ class DraftRewards(Loopback):
         await self.edit(role, stage)
         await self.objective(peer, tid[0], 'finish_npc_dialog', 'finish_dialog')
         before = self.snapshot(role)
+        if self.config.draft_kill_rewards:
+            # Reject incomplete token pairs and a later failed item grant on
+            # the same connection. Neither may retire the task or pay points.
+            row = self.tw.get('tasks', adventure.LAST)
+            pack = self.tw.get('rewards', row['reward_table_no'])
+            for broken in (dict(pack, token_id=()), dict(pack, fixed_stuff=(pack['fixed_stuff'][0][:1],))):
+                with patch('hjyy.services.p12_growth_trade_gaps.reward_row', return_value=broken):
+                    failed = await self.rpc(peer, 'finish_task', tid[0], back='finish_task_back')
+                self.assertEqual(failed[:2], [False, chapter.STATE_ERROR])
+                for key in ('adventure', chapter.FINISHED, chapter.TASKS, 'normal_stuffs_data', 'base'):
+                    self.assertEqual(self.snapshot(role)[key], before[key])
         reply = await self.rpc(peer, 'finish_task', tid[0], back='finish_task_back')
         if not self.config.draft_kill_rewards:
             self.assertEqual(reply[:2], [False, chapter.STATE_ERROR])
