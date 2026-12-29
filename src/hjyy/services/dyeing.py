@@ -3,6 +3,7 @@ from collections import Counter
 from functools import lru_cache
 import math
 
+from . import asset_safety
 from .outfits import _require, view_safe
 from .tables import positive
 from .task_items import NORMAL_BAG, item_entries
@@ -126,11 +127,9 @@ def render(tw, base, no, values):
     return meshes, tuple(v for mat in transforms for line in mat for v in line), color
 
 
-# TW 63.1.1.79 part_info[1657].special_color_2[0][0] points to the absent
-# C/F/kurong_L/PBR_kr_gsh_L_tops_white_mat. view_part_material_handler:191–203
-# applies column 0 only for BEST_WHITE (common_color:152–214, rgb_w[0]).
-# The four missing black materials for 1954 are covered by the whole-view veto.
-MISSING_SPECIAL = frozenset({(1657, 2, 0)})
+# view_part_material_handler:191–203 applies the two special columns only
+# for BEST_WHITE and BEST_BLACK (common_color:152–214).
+MISSING_SPECIAL = asset_safety.ResourceSet('special')
 
 
 def special_color_safe(row, body, color):

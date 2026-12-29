@@ -6,7 +6,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync import b3_scene_interact as scene_props
 from hjyy.sync.p10_scene import MOUNT_CHILDREN, MOUNTS_DATA_CHILDREN
 from hjyy.sync.schema import View
-from . import growth, p8_achieve_book
+from . import asset_safety, growth, p8_achieve_book
 from .formula import evaluate
 from .movement import Motion, movement_delivery
 from .task_items import NORMAL_BAG
@@ -21,25 +21,10 @@ ERR_NO_MOUNT = 34001
 ERR_STATE_FORBIDDEN = 34010
 ERR_SPACE_FORBIDDEN = 34011
 
-# 63.1.1.79 only. test_wave6a_mounts_safety re-derives this set from all
-# ride_data -> model rows, resource.repository, graphs and ShaderCache/____.binx.
-# Do not infer availability from show or putout_time. SaddleHorse:34-36,62,84,
-# MountService:486-516 and Ride:334-351,395-404,456,642-661 load the actual
-# equipped model even on login (ride_mainplayer:43-46, ride_otherplayer:28-33).
-# In particular 31110 -> PBR_baxia_billboard_mat -> absent PBR_Billboard.
-# Both dumps: ShaderMaterial ctor 0x239701c -> 0x22a6204 -> ldr [x0], x0=0.
-_AUDITED_MODELS = frozenset({
-    10000, 10006, 10007, 10008, 10009, 10010, 10011, 10012, 10013, 10014,
-    10015, 10017, 10018, 10019, 10021, 10027, 10028, 10031, 10035, 10039,
-    10049, 10052, 10053, 10054, 10055, 10058, 10059, 10060, 10061, 10062,
-    10064, 10066, 10067, 10068, 10069, 10070, 10071, 10072, 10073, 10074,
-    10075, 10076, 10077, 10079, 10081, 10082, 10083, 10085, 10086, 10087,
-    10088, 10089, 10091, 10092, 10094, 10097, 10098, 10100, 10104, 10105,
-    10107, 10108, 10111, 10113, 10116, 10117, 10120, 31002, 31003, 31004, 31006,
-})
-# SaddleHorse.reset_saddle_effect:151-173, Ride.get_mount_riding_graph:374-376.
-# Missing E/common/zuoqi/yxm_01 and Char/graph/riding/zhounian.graph respectively.
-UNAVAILABLE_SADDLES = frozenset({14, 17})
+# Ride and SaddleHorse load these assets on login as well as on selection.
+_AUDITED_MODELS = asset_safety.ResourceSet('models')
+UNAVAILABLE_SADDLES = asset_safety.ResourceSet('saddles')
+UNAVAILABLE_ITEMS = asset_safety.ResourceSet('mount_items')
 _UNAVAILABLE = '此版本的坐騎資源不完整，請改選其他坐騎。'
 
 
@@ -412,7 +397,7 @@ async def unlock_mount_locked(world, player, key):
     link = tw.rows['mount_stuffs'].get(no, {})
     now, hours = int(time.time()), item.get('effect_time', 0)
     mount, data = _snapshot(player)
-    if (number == 206116 or button.get('button1_function') != 65
+    if (number in UNAVAILABLE_ITEMS or button.get('button1_function') != 65
             or link.get('mount_no') != no or number not in link.get('stuff_nos', ())
             or not ride_available(tw, no)
             or type(hours) is not int or hours < 0):

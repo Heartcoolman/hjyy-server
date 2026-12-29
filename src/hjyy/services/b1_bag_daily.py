@@ -17,7 +17,7 @@ from hjyy.sync.gifts import ONLINE
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import FORMATION
 from . import bag_disposal, consumables, day_play, gifts, item_routing, item_settings, life_skills, mail, mall
-from . import p9_zongpai, p10_inventory, potential, secret_book, shop, trade
+from . import asset_safety, p9_zongpai, p10_inventory, potential, secret_book, shop, trade
 from .chat_contract import BODY_TYPE_GENDER
 from .tables import TableError, positive
 from .task_items import BAG as TASK_BAG, NORMAL_BAG, NormalItems, item_entries
@@ -276,10 +276,22 @@ def one_key(state, tw, raw_id, now):
     return dict(formula_id=number, interact_id='-1')
 
 
-# stuff_service.can_compound:1316–1327 sends the OUTPUT number. The five
-# reviewed synthesis vectors consume six distinct fragment types. Avoid
-# reversible costumes and unrelated crafting systems.
-_FRAGMENT_OUTPUTS = frozenset((301711, 356008, 367051, 367055, 367057))
+def _fragment_recipe(tw, row):
+    # stuff_service.can_compound:1316–1327 sends the output. Only the
+    # reviewed equipment material, paired meridian seals and dungeon scrolls
+    # have a fragment path here. Costumes and separate crafting systems do not.
+    costs = row.get('synthesis')
+    if row.get('type') != 3 or not costs or row.get('compose'):
+        return False
+    for no, _ in costs:
+        piece = tw.rows['stuff_items'].get(no, {})
+        button = tw.rows['stuff_button_config'].get(piece.get('click_button_config'), {})
+        if piece.get('compose') != row['no'] or button.get('button1_function') != 52:
+            return False
+    subtype = row.get('subtype')
+    return (subtype == 56 or subtype == 103 and len(costs) == 2
+            or subtype == 67 and any(source in asset_safety.load()['lookups']['dungeon_sources']
+                                     for source in row.get('new_access_mode_list', ())))
 
 
 def compound(state, tw, number, count, now):
@@ -287,11 +299,10 @@ def compound(state, tw, number, count, now):
     # stuff_items.compose pointer (often a reversible costume pair) as a price.
     require(positive(count), shop.BAD_COUNT)
     row = _row(tw, 'stuff_items', number)
-    if number in _FRAGMENT_OUTPUTS:
+    if _fragment_recipe(tw, row):
         costs = Counter()
         for piece, units in row['synthesis']:
-            require(positive(units) and _row(tw, 'stuff_items', piece).get('compose') == number,
-                    life_skills.CANNOT_FIND_SYNTHETIC)
+            require(positive(units), life_skills.CANNOT_FIND_SYNTHETIC)
             costs[piece] += units * count
         require(costs, life_skills.CANNOT_FIND_SYNTHETIC)
         # Verify both halves of 太渊心印 in the jingmai tab before debit.
@@ -311,10 +322,10 @@ def compound(state, tw, number, count, now):
     return formula(state, tw, candidates[0], key, '-1', now)
 
 
-def _slot(state, number):
+def _slot(state, number, limit):
     # numerical_plan_switch[1] HD/bin_table/index14#70. PlanSet:1325
-    # requests the first missing of 2,3; plan 1 is unlocked by default.
-    require(type(number) is int and 1 <= number <= 3, 181217)
+    # requests the first missing slot. Plan 1 is unlocked by default.
+    require(type(number) is int and 1 <= number <= limit, 181217)
     plans = state.setdefault('numerical_plan', {})
     plans.setdefault(1, {})
     return plans
@@ -322,17 +333,19 @@ def _slot(state, number):
 
 def plan(state, tw, name, args, now):
     number = args[0]
-    plans = _slot(state, number)
+    rules = tw.get('numerical_plan_switch', 1)
+    limit = rules['plan_maxnum']
+    plans = _slot(state, number, limit)
     if name == 'numerical_plan_unlock_one':
-        require(number == next((n for n in (2, 3) if n not in plans), None), 181217)
-        _pay(state, tw, 3, 200000)  # new_fee=(3,200000)
+        require(number == next((n for n in range(2, limit + 1) if n not in plans), None), 181217)
+        _pay(state, tw, *rules['new_fee'])
         plans[number] = {}
     else:
         require(number in plans, 181217)
         config = plans[number]
         if name == 'rpc_numerical_plan_set_name':
             label = _text(args[1]).strip()
-            require(1 <= len(label) <= 5, 181215)  # planname_max
+            require(1 <= len(label) <= rules['planname_max'], 181215)
             config['name'] = label
         else:
             # Same admissible references as imp_personal_plans._numerical_error.
@@ -361,21 +374,24 @@ def plan(state, tw, name, args, now):
 def change_body(state, tw, args):
     """school_body_change/body_change:79. Preserve school and packed-face consistency.
 
-    SERVER_DRAFT_POLICY: restrict to the same school's documented bodytype
-    list and stuff_items[376001/376002]. Dedicated change_body_type_data
-    is in a separate wave; the first pill cannot change gender.
+    change_body_type_data links unlock_stuff to school and trans_school_shape.
+    spec_tag distinguishes a gender change from a same-gender body change.
     """
     body, face_data, hair, face, cloth, no = args
     base = state['base']
     school, old = base['school'], base['body_type']
     row = _row(tw, 'stuff_items', no)
     require(type(body) is int and body in tw.get('school_show', school)['bodytype']
-            and body != old and no in (376001, 376002) and row.get('click_button_config') == 101
+            and body != old and row.get('click_button_config') == 101
             and school in row.get('school_require', (school,))
             and base['level'] >= row.get('level_require', 1)
             and not state.get('team', {}).get('team_id')
             and not state.get('combat', {}).get('in_battle'), shop.FORBIDDEN)
-    require((BODY_TYPE_GENDER[old] == BODY_TYPE_GENDER[body]) == (no == 376001), shop.FORBIDDEN)
+    different = BODY_TYPE_GENDER[old] != BODY_TYPE_GENDER[body]
+    require(any(r['school'] == school and r['unlock_stuff'] == no
+                and old in r['trans_school_shape'] and body in r['trans_school_shape']
+                and bool(r.get('spec_tag')) == different
+                for r in tw.rows['change_body_type_data'].values()), shop.FORBIDDEN)
     preview = p9_zongpai.school_appearance((school, body, face_data, hair, face, cloth))
     _take(state, no, 1)
     base['body_type'] = body
