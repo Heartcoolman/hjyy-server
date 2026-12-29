@@ -23022,6 +23022,173 @@
         "sha256": "ae49f1d8ca233334829fda49af98d56d47afb1d7d0752c2714a348cbb679dfa4",
         "file_sha256": "53156151c00220c3016b2ae7340ab42c5899268981b7df7319517441d4e16110"
       }
+    },
+    "tw-typed-ew5d-p2tables": {
+      "character_npc": {
+        "source_ref": "HD/bin_table/index14#60",
+        "key_type": "int",
+        "row_count": 167,
+        "col_count": 11,
+        "bytes": 34180,
+        "sha256": "9a5045a5d8960cf1775216b029f56014a4f80ba13d35a70f9f5843e3bf0aab91",
+        "file_sha256": "4d4e3add87b659384397bc76124e516e75e79eacadab36115927bf1118577921"
+      },
+      "offline_work_stories": {
+        "source_ref": "HD/bin_table/index228#84",
+        "key_type": "int",
+        "row_count": 5,
+        "col_count": 59,
+        "bytes": 30519,
+        "sha256": "f1781296ebc29d92f4d4b24b2e740b37442af07b7a304735ee1f3a0a03998070",
+        "file_sha256": "01e017d950f87a9036823e145b53e2e1d72f88c3fb3aca3f838d6bdc7298640a"
+      },
+      "lost_skill_teach_base": {
+        "source_ref": "HD/bin_table/index144#46",
+        "key_type": "int",
+        "row_count": 1,
+        "col_count": 4,
+        "bytes": 451,
+        "sha256": "ecda58601bb708d11e5d4916bc2ec86046682931d4fcbe3426a64414faf0acb9",
+        "file_sha256": "9ff6331ebdfaa19a5900f0daa63298067453cff3e639411262e33592ff6f2b07"
+      },
+      "spaces.s11985.event": {
+        "source_ref": "HD/bin_table/index212#50",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6842,
+        "sha256": "ac419924f8c214de067609993ef6d94489cc6594f63d1837ed16294722e38bd2",
+        "file_sha256": "c08bdff8d77f03edce0b3e2a8bf92eadb217897053f740a9f16a633c9f878a0b"
+      },
+      "spaces.s11986.event": {
+        "source_ref": "HD/bin_table/index64#12",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "ac419924f8c214de067609993ef6d94489cc6594f63d1837ed16294722e38bd2",
+        "file_sha256": "aa9df9c9f817c1aee4df82fd240c6a538ff24d58a2c7426db628520867c48f5f"
+      },
+      "spaces.s11987.event": {
+        "source_ref": "HD/bin_table/index154#48",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6842,
+        "sha256": "014e8c42ba801328aab88c1c73cac2667dae429ba1e433951d4dd113bfba1279",
+        "file_sha256": "7bb213be54e8d0e53df2ff32018cf1b0a360b37973ad9adeac23658d418412d6"
+      },
+      "spaces.s11988.event": {
+        "source_ref": "HD/bin_table/index127#66",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6842,
+        "sha256": "014e8c42ba801328aab88c1c73cac2667dae429ba1e433951d4dd113bfba1279",
+        "file_sha256": "18e83d442b5b18db38d69dce09f51421ab9038da1047b761afb5db5eefa45193"
+      },
+      "spaces.s11989.event": {
+        "source_ref": "HD/bin_table/index150#6",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "ab6ef3773452479bc477ad9bfa8c75b78bfb692cf57f3b557aa7a6dff8d077ba",
+        "file_sha256": "a81fd6addc0aeab51749cdfa553bce414af77a175f52d87226ac9ee748d4cd46"
+      },
+      "spaces.s11990.event": {
+        "source_ref": "HD/bin_table/index15#8",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6840,
+        "sha256": "ab6ef3773452479bc477ad9bfa8c75b78bfb692cf57f3b557aa7a6dff8d077ba",
+        "file_sha256": "cf1ce92ba148eacf159fe3aebab80684479b663db48d2961f9ad8c1c188211d4"
+      },
+      "spaces.s11991.event": {
+        "source_ref": "HD/bin_table/index223#238",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6843,
+        "sha256": "6b82c54f5916181a6883daa3664a4da4ed113accb14e6980360b8bec9c9bd14e",
+        "file_sha256": "ea0d82272a0a0d235bc19c111a70f47e481e1fbdc0bc6b1fa3630fd85b039a86"
+      },
+      "spaces.s11992.event": {
+        "source_ref": "HD/bin_table/index125#80",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6842,
+        "sha256": "6b82c54f5916181a6883daa3664a4da4ed113accb14e6980360b8bec9c9bd14e",
+        "file_sha256": "607d3d0cef00176f2e0b713976b74e35ef0e9c904929e9a777229a800828581b"
+      },
+      "spaces.s11993.event": {
+        "source_ref": "HD/bin_table/index159#82",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "b79da959f9599ffce1920b00f6e41b7020bc0a5f2fc18127ab1b723aca64ee41",
+        "file_sha256": "457f1519f9eca3e8b6b64d540c59e249aa22559004a81962dfde02efdb080b8f"
+      },
+      "spaces.s11994.event": {
+        "source_ref": "HD/bin_table/index57#132",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "b79da959f9599ffce1920b00f6e41b7020bc0a5f2fc18127ab1b723aca64ee41",
+        "file_sha256": "a5cf1655704b887fd04e399f1e6efe2fed6d2365598a2c8d8e69eb6439af6faf"
+      },
+      "spaces.s11995.event": {
+        "source_ref": "HD/bin_table/index213#78",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "212da69d686e48b3c0d60edc863122da2abdefa5c5a3546e4465e7369076847c",
+        "file_sha256": "6be4093d363933747df3bb134b6b4955934c9f20d91162b2bd9487588ff132cb"
+      },
+      "spaces.s11996.event": {
+        "source_ref": "HD/bin_table/index131#56",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "212da69d686e48b3c0d60edc863122da2abdefa5c5a3546e4465e7369076847c",
+        "file_sha256": "437c47d1856aa00d8072c10d05335f2a5c577c2f42a852ffb0b3aa7f34c9cc34"
+      },
+      "spaces.s11997.event": {
+        "source_ref": "HD/bin_table/index156#76",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "212da69d686e48b3c0d60edc863122da2abdefa5c5a3546e4465e7369076847c",
+        "file_sha256": "728ce2e7379cc1bf812c6d38f7b7aa51928220dc3a92717e6dbf43c52ed5c164"
+      },
+      "spaces.s11998.event": {
+        "source_ref": "HD/bin_table/index124#80",
+        "key_type": "int",
+        "row_count": 41,
+        "col_count": 18,
+        "bytes": 6841,
+        "sha256": "212da69d686e48b3c0d60edc863122da2abdefa5c5a3546e4465e7369076847c",
+        "file_sha256": "2e46ff9d06ecee3658d0a99763cc1a2460c7fc198e18d37794c554c55db85f6c"
+      }
+    },
+    "tw-typed-ew5d-p2tables-pyc": {
+      "lost_skill_teach_config": {
+        "source_ref": "hexm/client/data/lost_skill_teach_config.py (50/5018e3414629207af4ca4a900b9f0deb)",
+        "key_type": "tuple",
+        "source": "pyc_static:tagged",
+        "row_count": 30,
+        "col_count": 24,
+        "bytes": 28294,
+        "sha256": "cb292083df99eb066681a5ea0f8f6176dcaece5a5a9c9eab8c8d420bace3f421",
+        "file_sha256": "174e59f2fc3812f7ed8cd25cc562b8db664b37fdbeb0df798536b71f900dc85c"
+      }
     }
   }
 }

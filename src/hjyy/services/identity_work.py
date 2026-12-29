@@ -15,7 +15,7 @@ Client contract (TW 63.1.1.79 archive):
   (30/90/110/140) and the previous stage is fully trained (client check_stage_unlock).
 - upgrade cost: gold row identity_work_upgrade[talent.level_up_token_exp]
   (token_id 3 = 铜币 = base.gold), item row identity_work_upgrade[talent.level_up_exp],
-  both columns keyed 'level_{cur+1}'. Item is talent.level_up_stuff_id (3188044) from
+  both columns keyed 'level_{cur+1}'. Item is talent.level_up_stuff_id from
   normal_stuffs_data. Errors: ERR_MAX_LEVEL 143339, ERR_PRE_TALENT_NOT_LEVEL 143341,
   ERR_NOT_AVATAR_LEVEL 143370, ERR_NOT_ENOUGH_STUFF 143343, ERR_PRE_TALENT_NOT_STAGE 143359.
 - inlay: elite_chef_stuffs_data item ID (24 hex key) moved into identity_work.inlay[talent_id];
@@ -24,14 +24,14 @@ Client contract (TW 63.1.1.79 archive):
   enhance_condition. Errors 143349 NOT_HAS_STUFF, 143351 TALENT_LEVEL_NOT_ENOUGH,
   143352 NOT_INLAY_STUFF, 143354 NOT_HAS_INLAY, 143358 NOT_ENOUGH_BAG_SPACE.
 - inlay_off returns the item to elite_chef_stuffs_data (no `extra` field there).
-- authenticate: rpc_identity_work_talent_authenticate(item ID). Item No must be 3188045;
-  identity_work_authenticate['{3188045}_{new_identity}_{idx}'] final_stuff_id weights
-  pick the new No (hd_id = identity.new_identity 1..4; idx = item.cost_stuff_up clamped
-  to 0..4). The old item is replaced in the elite bag by a fresh item with cost_stuff_up 0.
+- authenticate: rpc_identity_work_talent_authenticate(item ID). The item's No and
+  identity.new_identity must match stuff_id and hd_id in identity_work_authenticate.
+  The composite key's final index caps cost_stuff_up (the final two tf_level
+  ranges overlap). final_stuff_id supplies the output numbers and weights.
   Errors: 143356 NOT_HAS_STUFF_DURING_AUTHENTICATE, 143357 NOT_A_AUTHENTICATE_STUFF.
 - talent_skill: identity_work_talent_skill[skill_id] needs stage_name (stage, total
   talent level) over identity_work_stage_to_talent[stage].id_list and stuff_id
-  (3188044, count) from the routed or legacy bag. Errors HAS_SKILL 143344,
+  (No, count) from the routed or legacy bag. Errors HAS_SKILL 143344,
   ERR_TALENT_LEVEL_NOT_ENOUGH 143351, ERR_NOT_ENOUGH_STUFF 143343.
 - clean_read_point: rpc_identity_work_clean_read_point(talent_id_list); clears
   identity_work.red_point entries; always OK (event 7).
@@ -87,11 +87,6 @@ ERR_NOT_A_AUTHENTICATE_STUFF = 143357
 ERR_NOT_ENOUGH_BAG_SPACE = 143358
 ERR_PRE_TALENT_NOT_STAGE = 143359
 LACK_GOLD = 22
-
-AUTHENTICATE_STUFF = 3188045
-LEVEL_UP_STUFF = 3188044
-AUTHENTICATE_STAGES = 5  # idx 0..4: tf_level (0,1) (1,2) (2,3) (3,99) (3,99)
-IDENTITY_RANGE = (1, 2, 3, 4)  # hd_id / new_identity values
 
 
 def inlay_key(talent_id, stuff_no):
@@ -196,7 +191,9 @@ def upgrade_talent(state, tw, talent_id):
     gold_cost = _int_or(gold_row.get(column)) if isinstance(gold_row, Mapping) else 0
     item_row = upgrades.get(row.get('level_up_exp'))
     item_count = _int_or(item_row.get(column)) if isinstance(item_row, Mapping) else 0
-    stuff_id = _int_or(row.get('level_up_stuff_id'), LEVEL_UP_STUFF)
+    stuff_id = _int_or(row.get('level_up_stuff_id'))
+    if stuff_id <= 0 or item_count <= 0 or gold_cost <= 0:
+        return ERR_NOT_STUFF, 0, {}
     gold = _int_or(_dict(state.get('base')).get('gold'))
     if gold < gold_cost:
         return LACK_GOLD, 0, {}
@@ -312,15 +309,19 @@ def authenticate(state, tw, stuff_id, *, rng=None):
             return ERR_NOT_HAS_STUFF_DURING_AUTHENTICATE, 0, {}
         return ERR_NOT_A_AUTHENTICATE_STUFF, 0, {}
     item = elite[key]
-    if item.get('No') != AUTHENTICATE_STUFF:
-        return ERR_NOT_A_AUTHENTICATE_STUFF, 0, {}
+    number = _int_or(item.get('No'))
     new_identity = _dict(state.get('identity')).get('new_identity')
-    if type(new_identity) is not int or new_identity not in IDENTITY_RANGE:
+    if number <= 0 or type(new_identity) is not int:
         return ERR_NOT_A_AUTHENTICATE_STUFF, 0, {}
-    stage = max(0, min(AUTHENTICATE_STAGES - 1, _int_or(item.get('cost_stuff_up'))))
-    row = _table(tw, 'identity_work_authenticate').get(
-        authenticate_key(AUTHENTICATE_STUFF, new_identity, stage))
-    if not isinstance(row, Mapping):
+    rules = _table(tw, 'identity_work_authenticate')
+    prefix = f'{number}_{new_identity}_'
+    cap = max((int(k[len(prefix):]) for k in rules if k.startswith(prefix)
+               and k[len(prefix):].isdecimal()), default=-1)
+    stage = min(cap, max(0, _int_or(item.get('cost_stuff_up'))))
+    rule_id = authenticate_key(number, new_identity, stage)
+    row = rules.get(rule_id)
+    if (stage < 0 or not isinstance(row, Mapping) or row.get('id') != rule_id
+            or row.get('stuff_id') != number or row.get('hd_id') != new_identity):
         return ERR_NOT_A_AUTHENTICATE_STUFF, 0, {}
     table = row.get('final_stuff_id') or ()
     numbers = [entry[0] for entry in table if isinstance(entry, (tuple, list)) and len(entry) == 2]

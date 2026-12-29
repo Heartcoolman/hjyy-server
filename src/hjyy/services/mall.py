@@ -41,7 +41,7 @@ SERVER_DRAFT_POLICY and gaps
   templates would use equipment.grant; no current mall row resolves to equips.
 - MallService._check_auto_sell:183 and _check_lv_limit:202. Enforce both
   timestamps across tabs, plus stuff_items.level_require and the realm cap.
-  Furniture (3/903), realpet cubs (3/131, pet_function_type=9) and 207001
+  Furniture (3/903), realpet cubs (3/131, pet_function_type=9) and time extensions
   (unlock_mode=3 shared duration) have no usable local redemption path.
 - basic_shop_consts: shop 12 belongs to yayun_service:268. Shop 222 needs
   a partner approval and is closed before any debit.
@@ -56,6 +56,7 @@ from . import day_play, equipment, level_cap, replace_effects
 from .money_exchange import LACK as EXCHANGE_LACK, _available, _charge
 from .outfits import OutfitError, Outfits, is_outfit_item
 from .tables import TableError, positive
+from .tw_data import generation_index
 
 # common/errcode.py
 OK, INVALID, FORBIDDEN, BAG_FULL = 0, 3, 6, 30
@@ -101,10 +102,10 @@ def limit_of(row):
     return cap, row.get('limit_period', 0)
 
 
-def _unusable(item):
-    # 63.1.1.79 stuff_items: home_stuff_id, pet_function_type, flying_horse,
-    # 3169385.click_button_config=1270, and 31922xx..31924xx (铄金) need
-    # handlers/generation unavailable locally. Do not charge for the preview.
+def _unusable(tw, item):
+    # 63.1.1.79 stuff_items and stuff_button_config: refuse previews that
+    # need handlers/generation unavailable locally, including exhibition
+    # action 241 with parameter 1 (the other action variant has parameter 2).
     kind = item.get('type'), item.get('subtype')
     if kind == (3, 903):
         return 'unsupported_furniture'
@@ -112,16 +113,24 @@ def _unusable(item):
         return 'unsupported_realpet'
     if kind == (3, 192):
         return 'unsupported_shuojin'
-    if item.get('click_button_config') == 1270:
+    button = tw.rows['stuff_button_config'].get(item.get('click_button_config'), {})
+    if button.get('button1_function') == 241 and button.get('button1_param') == (1,):
         return 'unsupported_exhibition_room'
     if item.get('flying_horse') or kind == (2, 19):
         return 'unsupported_mount_or_pendant'
-    if item.get('no') == 207001:
+    if item.get('unlock_mode') == 3 and item.get('add_time_num'):
         return 'unsupported_shared_duration'
-    # SERVER_DRAFT_POLICY: yayun_shop_item 24/104/235. No verified
-    # redemption for these three offers. Leave existing ownership untouched.
-    if item.get('saddle') in (7, 8, 10):
-        return 'unsupported_saddle'
+    if saddle := item.get('saddle'):
+        # SERVER_DRAFT_POLICY: no verified redemption for Yayun saddles.
+        # This source veto is independent of mounts.saddle_available's asset
+        # audit. Check all source variants, including offset-bound products.
+        if not tw.rows.get('yayun_shop_item') or not tw.rows.get('saddle_stuffs'):
+            return 'unsupported_saddle'
+        offers = generation_index(tw, 'mall.yayun', None, lambda: frozenset(
+            day_play.split_bound(row['stuff_no'], tw)[0]
+            for row in tw.rows['yayun_shop_item'].values()))
+        if not offers.isdisjoint(tw.rows['saddle_stuffs'].get(saddle, {}).get('stuff_nos', ())):
+            return 'unsupported_saddle'
 
 
 def _box_gap(state, tw, item, count, now, seen):
@@ -171,7 +180,7 @@ def _box_gap(state, tw, item, count, now, seen):
             # by this character. A sealed box cannot bypass duplicate rights.
             if child.get('type') == 2 and check_purchase(state, tw, real, count * amount, now):
                 return 'unusable_box_appearance'
-            gap = _unusable(child) or _box_gap(state, tw, child, count * amount, now, seen)
+            gap = _unusable(tw, child) or _box_gap(state, tw, child, count * amount, now, seen)
             if gap:
                 return gap
 
@@ -187,7 +196,7 @@ def check_purchase(state, tw, real, count, now, *, gaps=None, view=False):
         gaps.append('missing_template')
         return FORBIDDEN
     level = min(base.get('level', 1), level_cap.HARD_CAP)
-    gap = _unusable(item) or _box_gap(state, tw, item, count, now, set())
+    gap = _unusable(tw, item) or _box_gap(state, tw, item, count, now, set())
     if gap:
         gaps.append(gap)
         return FORBIDDEN

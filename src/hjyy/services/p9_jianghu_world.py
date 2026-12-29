@@ -231,33 +231,61 @@ def _eligible(data, tw, seen, number, npc):
     return True
 
 
+def _rescue_complete(tw, scene, flow):
+    """Require the unique escort cutscene, escort, final kill gate and
+    both predecessors of OVER. OVER itself may still be scheduled.
+    """
+    from .dungeon_flow import CUTSCENE, NULLEVENT, OPEN_GAMEPLAY, OVER, WAIT_KILL
+    events = tw.rows.get(f'spaces.s{scene}.event', {})
+
+    def unique(kind, *, leads_to=None, terminal=False):
+        matches = [k for k, v in events.items() if v.get('No') == kind
+                   and v.get('serial_id') == k and (not terminal or not v.get('next_event'))
+                   and (leads_to is None or leads_to in v.get('next_event', ()))]
+        return matches[0] if len(matches) == 1 else None
+
+    escort, end = unique(OPEN_GAMEPLAY), unique(OVER)
+    if not escort or not end:
+        return False
+    unlock = unique(CUTSCENE, leads_to=escort)
+    ending = unique(CUTSCENE, leads_to=end)
+    gate = unique(WAIT_KILL, terminal=True)
+    if not unlock or not ending or not gate:
+        return False
+    finish = unique(NULLEVENT, leads_to=ending)
+    required = set(events[gate].get('monsters_id_detected', ()))
+    return (positive(finish) and {unlock, escort, gate, finish, ending} <= flow.fired
+            and bool(required) and len(required) == events[gate].get('number_killed')
+            and required <= flow.killed and flow.ready_for_clear())
+
+
 async def settle_xiayi_rescue_locked(world, player):
     """Server clear hook only. No collision or RPC may supply a verdict.
 
-    TW spaces.s11985..11998.event: 18 unlocks the captive, 19 starts
-    escort, 29 requires five kills, 30 starts the ending, 37 is OVER.
-    xiayi_service:99 uses identity.craft_cultivate_level for xiayi_value.
-    SERVER_DRAFT_POLICY: once per eligible member of a completed rescue.
-    No entry or instance event tables for these scenes are installed yet.
+    xiayi_service:99 indexes xiayi_value by identity.craft_cultivate_level.
+    SERVER_DRAFT_POLICY: once per eligible member. The event tables provide
+    clear checks only. There is still no installed rescue entrance.
     """
     inst = world.dungeons.instance_for_player(player)
     pid = player.session.entity.wire_id
     if (not inst or inst.destroyed or inst.spaceno not in world.tw.rows['xiayi_rescue']
             or not inst.clear_time or pid not in inst.clear_pending or pid not in inst.members_in_space
             or pid in inst.departed or player.pending or not inst.flow
-            or not {18, 19, 29, 30, 31} <= inst.flow.fired
-            or not {15, 16, 17, 18, 19} <= inst.flow.killed or not inst.flow.ready_for_clear()):
+            or not _rescue_complete(world.tw, inst.spaceno, inst.flow)):
         raise Rejected('xiayi_rescue_requires_instance_completion')
     props = player.actor.properties
     skill = props.snapshot_root('identity', View.STORE).get('craft_cultivate_level')
     rule = world.tw.rows['xiayi_value'].get(skill)
-    if not rule or rule.get('award_no') != 17106:
+    award = rule.get('award_no') if rule else None
+    row = world.tw.rows['rewards'].get(award, {})
+    if not positive(award) or rule.get('level_id') != skill or row.get('id') != award:
         raise Rejected('xiayi_rescue_unknown_award')
-    row = world.tw.get('rewards', rule['award_no'])
     level = props.snapshot_root('base', View.STORE)['level']
     config = world.app.config
-    if (row.get('exp_id') != 14120 or row.get('source_no') != 68 or row.get('exp_mode')
-            or draft_rewards.amount(config, 'exp_id', row['exp_id'], level) is None):
+    # reward_exp is absent from the archive. The existing opt-in curve
+    # service is the only authority for a routine XP payment.
+    if (not positive(row.get('source_no')) or row.get('exp_mode')
+            or draft_rewards.amount(config, 'exp_id', row.get('exp_id'), level) is None):
         raise Rejected('reward_curve_missing.exp_id')
 
     def pay(data):
@@ -563,6 +591,55 @@ def _button(plan, tw, seen, args, rng):
     ledger[number] = max(ledger.get(number, 0), float(seen.now + route[1]))
 
 
+def _expression_actor(tw, seen, expression):
+    # TriggerPlayerExpression sends no NPC. Join each matching process to
+    # its region conditions and the NPC named by its own effects.
+    groups, triggers, _ = _index(tw)
+    candidates = set()
+    for trigger_row in triggers.get('player_expression', ()):
+        if expression not in trigger_row['player_expression']:
+            continue
+        for number in groups.get(trigger_row['id'], ()):
+            process = tw.get(PROCESSES, number)
+            regions = [region for n in process.get('state', ())
+                       if (region := tw.get(STATUS, n).get('scene_range'))]
+            if regions and all(any(s == seen.scene and _inside(tw, seen, area)
+                                   for s, area in group) for group in regions):
+                candidates.update(actor for k in process.get('function', ())
+                                  if (actor := tw.get(EFFECTS, k).get('npc_no')))
+    if len(candidates) != 1:
+        raise Rejected('invalid_expression_region', outcome=TriggerFailure.RANGE)
+    npc, = candidates
+    nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
+    wire = next((w for w, no in nearby.items() if no == npc), None)
+    if not wire:
+        raise Rejected('missing_expression_npc')
+    return wire, npc
+
+
+def _spawn_buffs(tw):
+    """Recheck offline-deleted buffs shared by every region spawn path.
+    A saved actor can outlive the buff that made it visible before logout.
+    """
+    def build():
+        require(tw, (*TABLES, CLIENT, 'buffs'))
+        result = {}
+        for process in tw.rows[PROCESSES].values():
+            if not tw.rows[TRIGGERS].get(process.get('trigger'), {}).get('scene_range_in'):
+                continue
+            for effect in process.get('function', ()):
+                npc = tw.get(EFFECTS, effect).get('npc_local_create')
+                if not npc:
+                    continue
+                groups = {group for n in process.get('state', ())
+                          if (group := tw.get(STATUS, n).get('player_buff'))}
+                result.setdefault(npc, groups).intersection_update(groups)
+        return {npc: tuple(group for group in groups if all(
+            tw.rows['buffs'].get(f'{no}_1', {}).get('offline_delete') for no in group))
+                for npc, groups in result.items() if groups}
+    return story_engine._cached(tw, 'p9_spawn_buffs', None, build)
+
+
 def request(plan, tw, seen, name, args, rng):
     operation = name.removeprefix('rpc_bigjianghu_')
     kind = _NAMES.get(operation)
@@ -574,23 +651,13 @@ def request(plan, tw, seen, name, args, rng):
         arg, = args
         if not positive(arg) or arg != seen.expression:
             raise Rejected('invalid_world_expression')
-        # The client sends only the expression number. Never take a target
-        # supplied in an unrelated dialogue or another scene.
-        npc = tw.get('spaces.s7.npc', 300339)['npc_no']
-        if seen.scene != 7 or not _inside(tw, seen, 1):
-            raise Rejected('invalid_expression_region', outcome=TriggerFailure.RANGE)
-        nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
-        wire = next((w for w, no in nearby.items() if no == npc), None)
-        if not wire:
-            raise Rejected('missing_expression_npc')
+        wire, npc = _expression_actor(tw, seen, arg)
     elif kind == 'npc_range':
         wire, arg = args
         if type(arg) not in (int, float) or not math.isfinite(arg) or arg <= 0:
             raise Rejected('invalid_world_radius')
         npc = seen.target(wire, arg)
-        if npc == 22837 and 112285 not in seen.buffs:
-            # Processes 191..195 all require status 63. A local thief can
-            # outlive the watchman's offline_delete buff on reconnect.
+        if any(seen.buffs.isdisjoint(group) for group in _spawn_buffs(tw).get(npc, ())):
             raise Rejected('watch_shift_ended')
     elif kind == 'npc_chat':
         wire, = args
