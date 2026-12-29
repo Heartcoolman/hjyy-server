@@ -1,5 +1,6 @@
 """Short, reversible trips. The persistent character never leaves its home map."""
 from dataclasses import replace
+from inspect import iscoroutinefunction
 import time
 
 from generated import common_pb2 as pb
@@ -13,6 +14,7 @@ from .tw_data import generation_index
 from .visibility import Actor, frame
 
 ARRIVAL_TIMEOUT = 25.0
+DEFAULT_RETURN_SCENE = 5
 
 
 def public_scenes(scenes):
@@ -154,21 +156,24 @@ class Visits:
     async def dungeon_transfer(self, player, spaceno, space_id, xyz, yaw, reason):
         return await self.story_transfer(player, spaceno, xyz, yaw, reason, space_id=space_id)
 
-    def return_point(self, player, fallback=(5, None, None)):
+    def return_point(self, player, fallback=(DEFAULT_RETURN_SCENE, None, None)):
         """Choose a safe world return outside team dungeons."""
-        scene_no, xyz, yaw = fallback
-        for number in (scene_no, 5, self.home):
+        missing = getattr(getattr(player, 'session', None), 'missing_maps', ())
+        # A saved pose only belongs to its original map. Even a rejected
+        # entrance must not supply the next candidate's position or heading.
+        for number, xyz, yaw in (fallback, (DEFAULT_RETURN_SCENE, None, None), (self.home, None, None)):
             info = self.world.tw.rows.get('scene_info', {}).get(number, {})
-            if not number or self.is_dungeon(number) or info.get('space_type') == 1:
+            if not info or number in missing or self.is_dungeon(number) or info.get('space_type') == 1:
                 continue
-            if xyz is None:
-                entry = self.world.scenes.entrance(number)
-                xyz, yaw = entry['entrance'], entry['yaw'] or 0.0
             try:
-                self.limits_for(number).destination(xyz, float(yaw or 0.0))
-            except Exception:
+                if xyz is None:
+                    entry = self.world.scenes.entrance(number)
+                    xyz, yaw = entry['entrance'], entry['yaw']
+                yaw = float(yaw or 0.0)
+                self.limits_for(number).destination(xyz, yaw)
+            except (TypeError, ValueError, OverflowError):
                 continue
-            return int(number), tuple(float(v) for v in xyz), float(yaw or 0.0)
+            return int(number), tuple(float(v) for v in xyz), yaw
         return self.home, tuple(self.world.scene['spawn']), float(self.world.scene['yaw'])
 
     def _completed_landing(self, player):
@@ -262,8 +267,14 @@ class Visits:
     async def _transfer(self, player, body, limits, reason, *, space_id=None):
         dest = body.spaceno
         limits.destination(body.position, body.yaw)
+        player.arrival_actions.clear()
         actor, session, world = player.actor, player.session, self.world
         source = actor.body.spaceno
+        info = world.tw.get('scene_info', dest) if world.app.config.catalog_items else {}
+        # scene_info.is_persona applies to every entry path, including chapter
+        # transfers. Never publish a personal room in the public instance map.
+        if space_id is None and info.get('is_persona'):
+            space_id = world.app.codec.wire(new_id())
         if space_id is None:
             if dest not in self.instances:
                 self.instances[dest] = new_id()
@@ -282,7 +293,7 @@ class Visits:
         if world.app.config.catalog_items:
             await player.combat.save_dirty(world, player)
             await qinggong.tick_locked(world, player, time.monotonic(), interrupted=True, reset_water=True)
-            if world.tw.get('scene_info', dest).get('fb_riding'):
+            if info.get('fb_riding'):
                 await mounts.dismount_locked(world, player)
             else:
                 await mounts.check_ground_locked(world, player)
@@ -316,6 +327,7 @@ class Visits:
         """At most one automatic return. Never start a second trip in a loop."""
         if not player.travel or not player.arrival_deadline:
             return
+        player.arrival_actions.clear()
         if player.actor.body.spaceno != self.home:
             await self.change(player, self.home, reason=reason)
         else:
@@ -329,7 +341,46 @@ class Visits:
                 await player.session.reply('on_transform_updated', list(body.position), body.yaw)
             player.session.log('protocol', event='map_return_unconfirmed', cause=reason)
 
+    def _arrival_scope(self, player):
+        session = player.session
+        if not player.lock.locked():
+            raise RuntimeError('Character lock required')
+        if (not player.space_id or session.state != 'IN_GAME' or session.char is None
+                or self.world.players.get(player.actor.guid) is not player
+                or session.entity.guid != player.actor.guid
+                or self.world.app.space.occupants.get(session.char.id) is not session.char
+                or player.actor.body.id != session.char.id):
+            return None
+        return session.session_id, player.space_id, player.view.epoch
+
+    def defer_until_landed(self, player, key, callback):
+        """Keep the first validated server action per key for this transfer only."""
+        scope = self._arrival_scope(player)
+        if (scope is None or not player.pending or player.arrival_deadline <= time.monotonic()
+                or not isinstance(key, str) or not key or not iscoroutinefunction(callback)):
+            return False
+        token = (*scope, key)
+        if token in player.arrival_actions:
+            return False
+        player.arrival_actions[token] = callback
+        return True
+
+    async def run_arrival_actions_locked(self, player):
+        """Called only after the movement validator accepts position and yaw."""
+        if player.pending or not player.arrival_actions:
+            return
+        scope = self._arrival_scope(player)
+        actions, player.arrival_actions = player.arrival_actions, {}
+        for token, callback in actions.items():
+            if player.pending or scope is None or self._arrival_scope(player) != scope:
+                break
+            if token[:3] == scope:
+                await callback()
+
     def landed(self, player):
+        # A position can reach the command loop before the next timeout tick.
+        if player.arrival_actions and player.arrival_deadline <= time.monotonic():
+            player.arrival_actions.clear()
         player.arrival_deadline = 0.0
         player.return_unconfirmed = False
         body = player.actor.body

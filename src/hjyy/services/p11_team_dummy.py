@@ -128,11 +128,11 @@ class Dummies:
         if not entering and (name not in ('apply_quit_space', 'apply_exit_space', 'apply_exit_from_team_dungeon')
                              or pid not in self.rooms):
             return False
-        player = self.manager.book.active(pid)
-        if not player or player.session is not session:
+        player = self.manager.request_player(session, pending_dummy=not entering)
+        if player is None:
             return True
         async with player.lock:
-            if self.manager.book.active(pid) is not player:
+            if self.manager.request_player(session, pending_dummy=not entering) is not player:
                 return True
             if not entering:
                 if room := self.instance_for_player(player):
@@ -178,6 +178,8 @@ class Dummies:
         player = room.player
         if self.instance_for_player(player) is not room:
             return
+        if player.pending:
+            player.arrival_actions.clear()
         room.stat = None
         await self.manager.commit(player, lambda data: data.update(dummy_stat_data=training()))
         scene, xyz, yaw = self.world.visits.return_point(player, room.home)
@@ -186,7 +188,7 @@ class Dummies:
 
     def record(self, player, actor, amount, skill, heal, critical=False, blocked=False):
         room = self.instance_for_player(player)
-        if (not room or room.stat is None or type(amount) is not int or amount < 0
+        if (player.pending or not room or room.stat is None or type(amount) is not int or amount < 0
                 or (not amount and not blocked) or (heal and actor is not player.actor)
                 or (not heal and room.monsters.get(actor.guid) is not actor)):
             return
@@ -246,6 +248,28 @@ class Dummies:
         dm, heal = self._ranks(room.player, stat) if not manual else (-1, -1)
         self.manager.send(pid, 'rpc_dummy_stat_end', 0, dict(stat, rank_damage=dm, rank_heal=heal))
 
+    @staticmethod
+    def _can_start(room, args, now):
+        return (room is not None and room.stat is None and not room.player.combat.dead
+                and all(type(v) is int for v in args) and tuple(args) in MODES
+                and now < room.deadline and now + args[0] <= room.deadline)
+
+    def defer_start(self, player, args):
+        # DummyStatService can request the timer before the first movement
+        # on a no_move_transfer map. Never queue combat or a client score.
+        room = self.instance_for_player(player)
+        args = tuple(args)
+        if not self._can_start(room, args, int(self.manager.clock())):
+            return
+
+        async def start():
+            if (self.manager.book.active(_pid(player)) is player
+                    and self.instance_for_player(player) is room):
+                await self.request(player, 'rpc_dummy_stat_start', args)
+                await self.manager.deliver(player)
+
+        self.world.visits.defer_until_landed(player, 'rpc_dummy_stat_start', start)
+
     async def request(self, player, name, args):
         pid, now = _pid(player), int(self.manager.clock())
         room = self.instance_for_player(player)
@@ -257,22 +281,20 @@ class Dummies:
                 if (self._key(player, stat) == key and tuple(args) == (
                         stat['pv_type'], stat['time_limit'], stat['sum_damage'], stat['sum_heal'])):
                     return self.manager.send(pid, name, 0, self._ranks(player, stat))
-        elif room and now < room.deadline and not player.combat.dead:
-            if name == 'rpc_dummy_stat_start' and room.stat is None:
-                if (all(type(v) is int for v in args) and tuple(args) in MODES
-                        and now + args[0] <= room.deadline):
-                    seconds, pv = args
-                    stat = dict(training(), pv_type=pv, time_limit=seconds,
-                                ts_start=now, ts_end=now + seconds if seconds else 1)
-                    await self.manager.commit(player, lambda data: data.update(dummy_stat_data=deepcopy(stat)))
-                    # refresh_rank has no attempt id. Retire the previous
-                    # result as soon as the new start is committed.
-                    self.last.pop(pid, None)
-                    room.stat, room.dirty = stat, False
-                    return self.manager.send(pid, name, 0, seconds)
-            elif name == 'rpc_dummy_stat_stop_manual' and room.stat is not None:
-                await self._finish(room, manual=not room.stat['time_limit'] or now < room.stat['ts_end'])
-                return
+        elif name == 'rpc_dummy_stat_start' and not player.pending and self._can_start(room, args, now):
+            seconds, pv = args
+            stat = dict(training(), pv_type=pv, time_limit=seconds,
+                        ts_start=now, ts_end=now + seconds if seconds else 1)
+            await self.manager.commit(player, lambda data: data.update(dummy_stat_data=deepcopy(stat)))
+            # refresh_rank has no attempt id. Retire the previous
+            # result as soon as the new start is committed.
+            self.last.pop(pid, None)
+            room.stat, room.dirty = stat, False
+            return self.manager.send(pid, name, 0, seconds)
+        elif (name == 'rpc_dummy_stat_stop_manual' and room and room.stat is not None
+              and now < room.deadline and not player.combat.dead):
+            await self._finish(room, manual=not room.stat['time_limit'] or now < room.stat['ts_end'])
+            return
         player.session.log('protocol', event='dummy_request_denied', rpc_name=name)
 
     async def tick_locked(self, player):

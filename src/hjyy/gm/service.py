@@ -25,6 +25,14 @@ from .catalog import GmCatalog, to_jsonable
 from . import db_view
 
 
+def _pose(position, yaw):
+    """Keep missing TW marker components null, including a missing orientation."""
+    return {
+        'position': None if position is None else [None if v is None else round(float(v), 3) for v in position],
+        'yaw': None if yaw is None else round(float(yaw), 4),
+    }
+
+
 def _int_arg(payload: dict, key: str, *, minimum: int | None = None, maximum: int | None = None) -> int:
     val = payload.get(key)
     if type(val) is bool:
@@ -493,8 +501,7 @@ class GmService:
                 'hide_weapon': data.get('equip_views', {}).get('hide_weapon', False),
                 'map': scene_id,
                 'scene_name': cat.scene_name(scene_id),
-                'position': [round(float(v), 3) for v in actor.pose[:3]],
-                'yaw': round(float(actor.pose[3]), 4),
+                **_pose(actor.pose[:3], actor.pose[3]),
                 'speed': None if speed is None else round(float(speed), 3),
                 'pending': bool(player.pending),
                 'missing_maps': sorted(player.session.missing_maps),
@@ -608,8 +615,7 @@ class GmService:
             'template': actor.template,
             'name': cat.npc_name(actor.template),
             'title': cat.npc_title(actor.template),
-            'position': [round(float(v), 3) for v in actor.pose[:3]],
-            'yaw': round(float(actor.pose[3]), 4),
+            **_pose(actor.pose[:3], actor.pose[3]),
         } for placement, actor in sorted(world.npcs.items()) if sid == self.default_scene_id()]
         monsters = [{
             'scene': sc,
@@ -617,15 +623,13 @@ class GmService:
             'guid': actor.guid,
             'template': actor.template,
             'name': cat.monster_name(actor.template),
-            'position': [round(float(v), 3) for v in actor.pose[:3]],
-            'yaw': round(float(actor.pose[3]), 4),
+            **_pose(actor.pose[:3], actor.pose[3]),
         } for (sc, serial), actor in sorted(
             world.monsters.items(), key=lambda item: (item[1].placement or 0, item[1].guid)) if sc == sid]
         markers = [{
             'id': k,
             'name': row['name'],
-            'position': [round(float(v), 3) for v in row['position']],
-            'yaw': round(float(row['yaw']), 4),
+            **_pose(row.get('position'), row.get('yaw')),
         } for k, row in sorted(world.tables.rows.get('markers', {}).items())
             if row.get('scene') == sid]
         return {

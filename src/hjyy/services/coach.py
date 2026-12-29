@@ -17,9 +17,8 @@ Client evidence:
   The other south-of-river coaches are at y ~= -209 as well.
 
 Server policy, not archive rules:
-- Travel between open-world maps that both have coach rows keeps the old rule: a
-  position within radius + SLACK of an active destination coach is used as given
-  (facing the coach), anything else lands on scene_info.entrance.
+- A position within radius + SLACK horizontally and MAX_DY vertically of an
+  active destination coach is used as given (facing the coach).
 - A position within NEAR_ENTRANCE_RADIUS (25 m) horizontally and MAX_DY (6 m) in
   height of an active coach but outside radius + SLACK lands on that coach's
   standable point instead of falling back to the map entrance. This covers the
@@ -95,21 +94,14 @@ def nearest_coach_for_point(tw, spaceno, position, *, max_radius=NEAR_ENTRANCE_R
 
 def _coach_target(tw, spaceno, position):
     """(row, xyz, yaw) named by a client point, or None when no coach is that close."""
-    x, y, z = map(float, position)
-    near = []
-    for row in coaches(tw, spaceno):
-        cx, _, cz = row['position']
-        gap = math.hypot(x - cx, z - cz)
-        if gap <= row.get('radius', RADIUS) + SLACK:
-            near.append((gap, row))
-    if near:
-        row = min(near, key=lambda pair: pair[0])[1]
-        # Keep the client's point (it stands on the terrain); face the coach.
-        cx, _, cz = row['position']
-        return row, (x, y, z), math.atan2(cx - x, cz - z)
     row = nearest_coach_for_point(tw, spaceno, position)
     if row is None:
         return None
+    x, y, z = map(float, position)
+    cx, _, cz = row['position']
+    if math.hypot(x - cx, z - cz) <= row.get('radius', RADIUS) + SLACK:
+        # Keep the client's point (it stands on the terrain); face the coach.
+        return row, (x, y, z), math.atan2(cx - x, cz - z)
     xyz, yaw = coach_stand_point(row)
     return row, xyz, yaw
 

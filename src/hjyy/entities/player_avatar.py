@@ -173,6 +173,9 @@ async def move(session, msg):
             arriving = player.pending
             if arriving:
                 world.visits.landed(player)
+                await world.visits.run_arrival_actions_locked(player)
+                if player.pending or player.actor.body is not char:
+                    return  # An arrival action already started the next transfer.
                 player.actor.stop_run(now, landing=True)
                 if player.pending_finish:
                     receipt, tid, number = player.pending_finish
