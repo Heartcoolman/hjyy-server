@@ -822,6 +822,7 @@ class Battle(unittest.IsolatedAsyncioTestCase):
         await request(self.a, 'rpc_chiji_single_horse_mount_down')
         self.assertFalse(self.props(self.a)['mount']['is_riding'])
         self.assertEqual(self.props(self.a)['mounts_data']['has_mounts'], {horse: -1})
+        self.assertEqual(self.props(self.a)['move_data']['speed'], self.tw.get('move_speed', 1)['run'])
 
     async def test_sword_tomb_only_dead_ally_can_watch_actual_match_gear(self):
         room, me, enemy, buddy = await self.sword_tomb()

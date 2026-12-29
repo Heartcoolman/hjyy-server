@@ -431,6 +431,7 @@ from hjyy.entities.avatar_members import imp_p11_pvp_guild
 from hjyy.entities.avatar_members.registry import PROJECT, Registry
 from hjyy.services import p11_battlefield as pvp, p11_fair_lunjian as fair
 from hjyy.services import battle_hits
+from hjyy.services.combat import Combat
 from hjyy.services.tw_export import EXPORT
 from hjyy.services.visibility import Actor
 from hjyy.sync import lunjian as lj_sync, p11_pvp_guild as pvp_sync, tw_permissions
@@ -538,7 +539,7 @@ class LocalPvP(unittest.IsolatedAsyncioTestCase):
 
         session.reply = reply
         p = NS(actor=actor, session=session, view=NS(epoch=1, members={}), lock=asyncio.Lock(),
-               pending=False, space_id=world.visits.instances[5], combat=NS(dead=False, in_battle=False))
+               pending=False, space_id=world.visits.instances[5], combat=Combat())
         world.players[actor.guid] = world.teams.connections[entity.wire_id] = p
         return p
 
