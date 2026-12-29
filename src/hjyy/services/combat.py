@@ -12,6 +12,7 @@ from hjyy.sync.engine import Properties
 from hjyy.sync.equipment import WORN
 from hjyy.sync.schema import Rule, View
 from . import battle_effects as buffs, skill_panel
+from . import kill_rewards
 from .battle_math import attack_kind, battle_config, elemental_inputs, elements, player_attrs
 from .battle_range import can_begin, facing, in_reach, incidental_target
 from .monsters import refresh
@@ -22,6 +23,7 @@ from .tw_contracts import sync_event
 SCHOOL_RES_MAX = 100
 TIMERS = '_combat_timers'  # Optional SERVER | KEEP bytes in base. Never a wire field.
 _timing = ContextVar('combat_timing', default=None)
+_after_push = ContextVar('combat_checkpoints', default=None)
 
 
 @contextmanager
@@ -30,9 +32,14 @@ def observe(session, name, started):
     locked = perf_counter()
     times = dict(commit_ms=0., push_ms=0.)
     token = _timing.set(times)
+    pending = []
+    pushes = _after_push.set(pending)
     try:
         yield
     finally:
+        _after_push.reset(pushes)
+        for checkpoint in pending:
+            checkpoint.ready.set()
         _timing.reset(token)
         elapsed = (perf_counter() - locked) * 1000
         times['compute_ms'] = max(0., elapsed - sum(times.values()))
@@ -372,9 +379,19 @@ class Cast:
 
 
 async def finish(world, player, receipt=None):
-    with measure_phase('push_ms'):
-        async with movement_delivery(player.session):
-            await world.flush_owner(player)
+    deferred = isinstance(receipt, kill_rewards.Checkpoint)
+    try:
+        with measure_phase('push_ms'):
+            async with movement_delivery(player.session):
+                await world.flush_owner(player)
+        if deferred:
+            receipt.pushed = True
+            return
+    finally:
+        # RPCs release after the task callbacks too. A field tick has no
+        # enclosing RPC, so release here even if the socket was lost.
+        if deferred and _after_push.get() is None:
+            receipt.ready.set()
     if receipt:
         with measure_phase('commit_ms'):
             await world.app.db.delivered(receipt)
@@ -658,7 +675,7 @@ class Combat:
     async def commit(self, world, player, *, effects=None, battle=None, target=None, manual=None,
                      edit=None, operation=None, extra_commit=None, now=None, timers=None, pools=None,
                      death=False, realtime=False, roots=(), checkpoint=False, wear=None):
-        """Opt in only for transient combat edits. All economic edits stay durable."""
+        """Transient edits stay live. Kills additionally reserve an ordered checkpoint."""
         effects = self.effects if effects is None else effects
         battle = self.in_battle if battle is None else battle
         if self.flight_ended is not None:
@@ -768,7 +785,15 @@ class Combat:
                         raise ValueError('Invalid live combat resource')
 
         receipt = None
-        if not (realtime and not durable and live_edit(world, player, live_roots, update_live)):
+        # battle_hits._settle_strikes assigns an incarnation key after checking
+        # capacity/ownership. Only activated players have a logout barrier.
+        if (operation and operation.startswith('kill:') and not death and not self.dead
+                and getattr(player, 'task', None) is not None):
+            receipt = await world.change_locked(player, operation, change, extra_commit=extra_commit,
+                                                defer_kill=True)
+            if (pending := _after_push.get()) is not None:
+                pending.append(receipt)
+        elif not (realtime and not durable and live_edit(world, player, live_roots, update_live)):
             options = dict(extra_commit=extra_commit) if extra_commit else {}
             with measure_phase('commit_ms'):
                 receipt = await world.change_locked(player, operation or uuid4().hex, change, **options)

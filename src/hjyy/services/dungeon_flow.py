@@ -1273,23 +1273,33 @@ class DungeonFlow(EventEngine):
             ops.append(('prop_set', key, 1))
         return ops
 
-    def clear_ops(self, *, drop_prop=True):
+    def clear_ops(self, *, drop_prop=True, close_panel=True):
         ops = []
+        if self.countdown:
+            # space_event_handler_manager:303–307 closes the active countdown.
+            # Only this departing viewer gets OVER now. Do not run the shared
+            # scheduler early or grant a second clear to the rest of the team.
+            key = self.countdown[0]
+            serial = int(key.rsplit('_', 1)[1])
+            ops.extend([('space_del', key), ('space', f'space_events_{serial}', serial)])
         if drop_prop:
             ops.append(('prop_del', 'fuben_info'))
         ops.extend([
-            ('space', 'fuben_info', {}),
+            ('space_del', 'fuben_info'),
             ('space_del', 'quest_no'),
-            ('space', 'monster_target', {}),
-            ('space', 'trap_target', {}),
+            ('space_del', 'monster_target'),
+            ('space_del', 'trap_target'),
         ])
-        if self.countdown:
-            ops.append(('space_del', self.countdown[0]))
         if self.gameplay_open:
             ops.extend(('space_del', k) for _, k, _ in self.room_ops())
         for key in self.boss_battle_keys.values():
             ops.append(('space_del', key))
             ops.append(('prop_del', key))
+        if drop_prop and close_panel:
+            # imp_space_event:185 does not reset avatar.quest_no on deletion.
+            # imp_instance:101–103 -> new_world_task:440,835–836,994–1003,
+            # 1837–1848 rebuilds the list from the now empty owner fuben_info.
+            ops.append(('rpc', 'rpc_one_team_dungeon_destroy'))
         return ops
 
     def _ops_for(self, inst, player, ops):
@@ -1374,7 +1384,7 @@ class DungeonFlow(EventEngine):
         get_last_fuben_info(). Quest/event set_space_data must wait until entry.
         Caller holds player.lock.
         """
-        if self.ended or inst.destroyed or player is None or player.session.state != 'IN_GAME':
+        if not inst.can_return or player is None or player.session.state != 'IN_GAME':
             return
         try:
             await _send_ops(world, player, [
@@ -1384,12 +1394,15 @@ class DungeonFlow(EventEngine):
             return
         player.dungeon_panel = inst.space_id
 
-    async def withdraw_return_info_locked(self, world, inst, player):
+    async def withdraw_return_info_locked(self, world, inst, player, *, notify=True):
         """Retire the owner ticket, never the current world's quest or effects."""
         if getattr(player, 'dungeon_panel', None) != inst.space_id:
             return
         player.dungeon_panel = None
-        await _send_ops(world, player, [('prop_del', 'fuben_info')])
+        ops = [('prop_del', 'fuben_info')]
+        if notify:
+            ops.append(('rpc', 'rpc_one_team_dungeon_destroy'))
+        await _send_ops(world, player, ops)
 
     async def send_snapshot_locked(self, world, inst, player, now_wall=None):
         """Send the full snapshot. Caller holds player.lock."""
@@ -1423,7 +1436,7 @@ class DungeonFlow(EventEngine):
         except _NETWORK:
             pass
 
-    async def clear_for_player_locked(self, world, inst, player):
+    async def clear_for_player_locked(self, world, inst, player, *, close_panel=True):
         """Clear the player's dungeon task/space data. Caller holds lock."""
         if player is None or player.session.state != 'IN_GAME':
             return
@@ -1440,7 +1453,7 @@ class DungeonFlow(EventEngine):
         from .world_traps import memory_for
         memory_for(player.session).reset(None)
         try:
-            await _send_ops(world, player, self.clear_ops(drop_prop=drop_prop))
+            await _send_ops(world, player, self.clear_ops(drop_prop=drop_prop, close_panel=close_panel))
         except _NETWORK:
             pass
 

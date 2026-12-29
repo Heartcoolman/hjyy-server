@@ -31,8 +31,12 @@ class Properties:
         self.schema = schema
         self.version = version
         self.revision = revision
-        # SQLite compares revision against sync_state. A viewer can receive
-        # many live deltas between two durable revisions.
+        self._queued = 0
+        self.pending_mirror = False
+        # revision includes reserved writes. It must not advance on async
+        # acknowledgement: joint transactions compare it before/after their
+        # own publication, including rollback (p10_scene, p8_mentor).
+        # Ordinary live hits only advance delivery_revision.
         self.delivery_revision = revision
         self.dirty_since = None
         self._state = deepcopy(state)
@@ -60,16 +64,68 @@ class Properties:
         """Check a feature switch without copying the document on every world tick."""
         return name in self._state
 
+    @property
+    def confirmed_revision(self):
+        return self.revision - self._queued
+
     def fork(self):
         """An isolated transaction copy. Never let a storage worker edit live cursors."""
+        # A multi-owner transaction can fork its peer before acquiring the
+        # database barrier. Its compare-and-swap follows all reserved writes.
+        if self._queued:
+            self.pending_mirror = True
         draft = Properties(self.guid, self.schema, self.version, self._state,
                            revision=self.revision, entity_id=self.entity_id)
         draft.delivery_revision = self.delivery_revision
         return draft
 
+    def stage_checkpoint(self, change):
+        """Validate once on a detached document, then publish to live cursors.
+
+        The worker gets the exact post-kill document. Newer live changes must
+        never be included in an earlier operation's transaction or lost on ACK.
+        """
+        if self._editing or self.entity_id is None:
+            raise RuntimeError('Expected an idle bound character')
+        self._editing = True
+        try:
+            data = deepcopy(self._state)
+            result = change(data)
+            if type(result) is not bytes:
+                raise ValueError('Expected a binary response')
+            draft = Properties(self.guid, self.schema, self.version, data,
+                               revision=self.revision, entity_id=self.entity_id)
+            draft.delivery_revision = self.delivery_revision
+            self._last_changes = tuple(changes(self._state, draft._state))
+            # Both documents replace edited roots instead of mutating them.
+            # The constructor already detached them from the caller's data.
+            self._state = draft._state.copy()
+            self._views.clear()
+            self.delivery_revision += 1
+            self.revision += 1
+            self._queued += 1
+            if self.dirty_since is None:
+                self.dirty_since = time.monotonic()
+            return draft, result
+        finally:
+            self._editing = False
+
+    def confirm_checkpoint(self, committed):
+        """Acknowledge a detached write without replacing newer live data."""
+        if (not self._queued or self._editing or committed.entity_id != self.entity_id
+                or committed.guid != self.guid or committed.schema is not self.schema
+                or committed.version != self.version or committed.revision != self.confirmed_revision + 1
+                or committed.delivery_revision > self.delivery_revision):
+            raise ValueError('Different or stale checkpoint')
+        self._queued -= 1
+        if not self._queued:
+            self.pending_mirror = False
+        if committed.delivery_revision == self.delivery_revision:
+            self.dirty_since = None
+
     def publish(self, committed):
         """Install one durable revision. Existing subscribers keep their last sent views."""
-        if (self._editing or self.entity_id is None or committed.entity_id != self.entity_id
+        if (self._editing or self._queued or self.entity_id is None or committed.entity_id != self.entity_id
                 or committed.guid != self.guid or committed.schema is not self.schema
                 or committed.version != self.version or committed.revision != self.revision + 1
                 or committed.delivery_revision != self.delivery_revision + 1):

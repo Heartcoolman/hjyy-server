@@ -225,9 +225,17 @@ def _banquet_ally(world, row, duration):
     return Actor(entity, props, Stationary(tuple(xyz), float(yaw)), 0, no)
 
 
-def reconcile(world, player, *, now=None):
+def reconcile(world, player, *, now=None, replaced=None):
     """Synchronous; call under the owner lock or before the player is activated."""
     view, actor = player.view, player.actor
+    if replaced is not None:
+        # School loops reuse the same wire ID, even on consecutive identical
+        # draws. The previous Die has already flushed before hand-in. Its
+        # corpse must not occupy the new task's (tid, template, slot).
+        for key in tuple(view.private_monsters):
+            if key[0] == replaced:
+                del view.private_monsters[key]
+        view.expired_monsters.difference_update({k for k in view.expired_monsters if k[0] == replaced})
     scene = actor.body.spaceno
     if now is None:
         now = time.time()

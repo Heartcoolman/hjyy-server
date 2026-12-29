@@ -15,6 +15,9 @@ Client contract (direct evidence)
 - loop_task rows 1,7,9,...,293: index = sequence rows, task_num1 = 3 candidates,
   relate the ten school play_index rows; their epilogues say the work is daily.
 - loop_task_sequence.random_task_base / appear_ratio: weighted ring tasks.
+- master_task.py:109–113,125–144 gates the picker on tasks_data[tid].state,
+  not random_result. TaskService:1333–1378 reads total_cnt and cycle_number.
+  imp_cycled_task:20 -> TaskService:1187–1188 signals a complete round only.
 
 Inference
 - Candidates are drawn uniformly without replacement; ring tasks absent from the
@@ -22,6 +25,9 @@ Inference
   active ring can be abandoned but cannot count toward a new day.
 - Each finished ring pays the chosen sequence's additional_reward_no once
   (text_msg 113024: every ring gives merit and building experience).
+- EW5 P12297–12498,16614–16902: no fetch after hand-in. Keep the choice
+  and install the next instance in the hand-in transaction. Older saves
+  between rings may resume the same choice through the picker.
 
 Extra ring reward
 - loop_task_sequence.additional_reward_no -> rewards 16001..16018: school_gongxun
@@ -323,9 +329,13 @@ def start(data, tw, cycled_no, sequence_no, now, rng=RANDOM):
         return OPEN_LEVEL, 0
     entry = refresh_day(data, tw, now, rng)
     if (entry['ring_task_no'] or entry['total_cnt'] >= _limit(tw, cycled_no)
-            or entry['game_day'] != _ordinal(tw, now)
-            or entry['random_result'] != -1):
+            or entry['game_day'] != _ordinal(tw, now)):
         return STATE, 0
+    if entry['random_result'] != -1:
+        if not entry['total_cnt'] or sequence_no != entry['random_result']:
+            return STATE, 0
+        task_no = fetch_task(data, tw, str(cycled_no), now, rng)
+        return (OK, task_no) if task_no else (STATE, 0)
     if (sequence_no not in entry['random_list']
             or sequence_no not in _sequences(tw, cycled_no)):
         return NOT_EXIST, 0
