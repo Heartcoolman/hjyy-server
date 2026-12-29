@@ -19,10 +19,9 @@ the first join only; every confirmed choice counts in version_two_switch_times;
 each 行当 starts at level 1 (new_identity_attr["1_1"].exp is 0).
 Gaps: 绝活 production and energy recovery.
 """
-from datetime import datetime, time, timedelta
-
+from . import economy_core as economy
 from .cycled_tasks import _consume
-from .day_play import DAY_PLAY, TZ, credit, game_day
+from .day_play import DAY_PLAY, credit
 
 OPEN_RULE = 152
 IDENTITIES = (1, 2, 3, 4)
@@ -38,13 +37,11 @@ LEVEL_FIELDS = {1: 'new_identity_level', 2: 'grave_robber_level', 3: 'trader_lev
 
 def next_week(tw, now):
     """Timestamp of the next Monday 05:00, using the server game day."""
-    day = game_day(tw, now)
-    monday = day + timedelta(days=7 - day.weekday())
-    return int(datetime.combine(monday, time(5), TZ).timestamp())
+    return economy.next_reset(tw, now, economy.WEEK)
 
 
 def expire(state, now):
-    if state['new_identity_change_cd'] and now >= state['new_identity_change_cd']:
+    if economy.due(state['new_identity_change_cd'], now):
         state['new_identity_change_cd'] = 0
 
 
@@ -82,9 +79,8 @@ def confirm(data, tw, identity, kind, now):
         currency, amount = row['money_change_identity']
         if currency != SILVER:
             return TYPE_INVALID
-        if data['base'].get('silver', 0) < amount:
+        if not economy.pay(economy.Debit(data['base'], 'silver', amount)):
             return LACK_MONEY
-        data['base']['silver'] -= amount
     elif kind == DOCUMENT:
         number, count = row['cost_change_identity']
         if not _consume(data, number, count):

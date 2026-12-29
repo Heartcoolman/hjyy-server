@@ -130,7 +130,7 @@ class Recovery(Loopback):
 
         _, _, saved = await self.legacy_login(role, legacy)
         book = saved[chamber.BOOK]
-        self.assertTrue(now <= book['ts_refresh'] <= int(time.time()))
+        self.assertEqual(book['ts_refresh'], now + 86400)
         self.assertEqual(book['315000']['buy_count_day'], 1)
 
     async def test_old_checkpoint_repairs_before_first_snapshot_and_survives_second_login(self):
@@ -160,7 +160,7 @@ class Recovery(Loopback):
         self.assertEqual(saved['mounts_data']['dress_mounts'], {})
         self.assertEqual(saved[effects.ROOT]['bag'][1], dict(ID=1, ts=now))
         self.assertEqual(saved[effects.ROOT]['equip_no'], 0)
-        self.assertLessEqual(saved[chamber.BOOK]['ts_refresh'], int(time.time()))
+        self.assertEqual(saved[chamber.BOOK]['ts_refresh'], now + 86400)
         self.assertEqual(saved[chamber.BOOK]['315000']['buy_count_day'], 1)
         self.assertNotIn('dyeing_color', peer.props['equip_views']['1657'])
         for no in (1, 14, 18):

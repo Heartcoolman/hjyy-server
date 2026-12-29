@@ -25,7 +25,7 @@ from random import SystemRandom
 
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_fuben_shop import ROOT, WALLETS
-from . import day_play, mall
+from . import day_play, economy_core as economy, mall
 from .tables import TableError
 
 # hexm/common/errcode.py and hexm/common/consts/fuben_shop_consts.py
@@ -36,7 +36,7 @@ SHOP = 16
 BLACK_MARKET = 3
 MARKET_PERIOD = 99
 HIGH_TOKEN = 56
-_PERIODS = {0: 'day', 1: 'week', 2: 'month'}
+_PERIODS = economy.PERIODS
 _RNG = SystemRandom()
 
 
@@ -52,7 +52,6 @@ def _on_sale(row, now):
 def refresh(data, tw, now):
     """Only reset counters belonging to periods which actually changed."""
     bag = data[ROOT]
-    today = day_play.game_day(tw, now)
     rows = tw.rows['fuben_shops_items']
     for period, unit in _PERIODS.items():
         key = 'ts_refresh_' + unit
@@ -61,13 +60,9 @@ def refresh(data, tw, now):
             bag[level_key] = data['base']['level']
         prior = bag[key]
         if prior:
-            old = day_play.game_day(tw, prior)
-            if (today <= old or unit == 'week' and day_play.week_of(old) == day_play.week_of(today)
-                    or unit == 'month' and (old.year, old.month) == (today.year, today.month)):
+            if not economy.expired(tw, prior, now, period):
                 continue
-            for item_id in list(bag):
-                if type(item_id) is int and rows.get(item_id, {}).get('limit_period') == period:
-                    del bag[item_id]
+            economy.clear_period(bag, rows, period)
             if unit == 'week':
                 data['base']['fuben_token_rewards'].clear()
                 data['money_limit_data']['bag'].pop(HIGH_TOKEN, None)
@@ -220,9 +215,7 @@ def refresh_market(data, tw, now, rng=_RNG):
         item = rng.choices(candidates, weights=[rows[i]['weight'] for i in candidates])[0]
         offers.append(item)
         candidates.remove(item)
-    for i in list(data[ROOT]):
-        if type(i) is int and rows.get(i, {}).get('limit_period') == MARKET_PERIOD:
-            del data[ROOT][i]
+    economy.clear_period(data[ROOT], rows, MARKET_PERIOD)
     data['base']['fuben_market'] = offers
     data['base'][field] -= common['bm_cost']
     return OK

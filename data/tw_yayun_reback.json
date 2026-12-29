@@ -1,0 +1,200 @@
+{
+  "build": "63.1.1.79",
+  "tables": {
+    "yayun_reback_theme_collect": {
+      "row_count": 4,
+      "rows": [
+        {
+          "collect_num": 4,
+          "data_index": 1,
+          "reward_stuff": [
+            [
+              13105246,
+              1
+            ]
+          ],
+          "theme_id": 1,
+          "view": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        },
+        {
+          "collect_num": 3,
+          "data_index": 1,
+          "reward_stuff": [
+            [
+              10205900,
+              1
+            ]
+          ],
+          "theme_id": 2,
+          "view": [
+            7,
+            8,
+            9
+          ]
+        },
+        {
+          "collect_num": 3,
+          "data_index": 1,
+          "reward_stuff": [
+            [
+              10366003,
+              20
+            ]
+          ],
+          "theme_id": 3,
+          "view": [
+            10,
+            11,
+            12,
+            13,
+            14
+          ]
+        },
+        {
+          "collect_num": 3,
+          "data_index": 1,
+          "reward_stuff": [
+            [
+              508264,
+              1
+            ],
+            [
+              3391229,
+              1
+            ]
+          ],
+          "theme_id": 4,
+          "view": [
+            15,
+            16,
+            17
+          ]
+        }
+      ],
+      "source_ref": "HD/bin_table/index76#32"
+    },
+    "yayun_reback_view_collect": {
+      "row_count": 17,
+      "rows": [
+        {
+          "stuff_ids": [
+            205257
+          ],
+          "view_id": 1
+        },
+        {
+          "stuff_ids": [
+            205420
+          ],
+          "view_id": 2
+        },
+        {
+          "stuff_ids": [
+            205362
+          ],
+          "view_id": 3
+        },
+        {
+          "stuff_ids": [
+            205291
+          ],
+          "view_id": 4
+        },
+        {
+          "stuff_ids": [
+            205378
+          ],
+          "view_id": 5
+        },
+        {
+          "stuff_ids": [
+            205382
+          ],
+          "view_id": 6
+        },
+        {
+          "stuff_ids": [
+            201450,
+            202450
+          ],
+          "view_id": 7
+        },
+        {
+          "stuff_ids": [
+            201446,
+            202446
+          ],
+          "view_id": 8
+        },
+        {
+          "stuff_ids": [
+            201444,
+            202444
+          ],
+          "view_id": 9
+        },
+        {
+          "stuff_ids": [
+            201447,
+            202447
+          ],
+          "view_id": 10
+        },
+        {
+          "stuff_ids": [
+            201449,
+            202449
+          ],
+          "view_id": 11
+        },
+        {
+          "stuff_ids": [
+            201439,
+            202439
+          ],
+          "view_id": 12
+        },
+        {
+          "stuff_ids": [
+            201455,
+            202455
+          ],
+          "view_id": 13
+        },
+        {
+          "stuff_ids": [
+            201453,
+            202453
+          ],
+          "view_id": 14
+        },
+        {
+          "stuff_ids": [
+            205318
+          ],
+          "view_id": 15
+        },
+        {
+          "stuff_ids": [
+            205343
+          ],
+          "view_id": 16
+        },
+        {
+          "stuff_ids": [
+            205424
+          ],
+          "view_id": 17
+        }
+      ],
+      "source_ref": "HD/bin_table/index100#14"
+    }
+  }
+}

@@ -36,17 +36,15 @@ Design (P6-A A2.1)
   tw-aware call still clears the expired entries.
 """
 from dataclasses import replace
-from datetime import datetime, timedelta
 from functools import cache
-from zoneinfo import ZoneInfo
 
+from hjyy.services import economy_core as economy
 from hjyy.sync.schema import Flag, Rule
 
 MALL = 'mall_data'
 BIND = 'bind_diamond'
 BIND_TABLE = 'bind_diamond_item'
-TZ = ZoneInfo('Asia/Taipei')
-REFRESH_DEFAULT = (5, 0, 0)
+TZ = economy.TZ
 
 SYNC = Flag.OWN_CLIENT | Flag.PERSISTENT  # flag_mask 10
 NUMBER = Rule(int, SYNC)
@@ -76,12 +74,9 @@ COUNTERS_BY_TYPE = {
     13: 'buy_count_super_value',
 }
 STAMPS = ('ts_day_refresh', 'ts_week_refresh', 'ts_month_refresh')
-PERIODS = (
-    (0, 'day', 'ts_day_refresh'),
-    (1, 'week', 'ts_week_refresh'),
-    (2, 'month', 'ts_month_refresh'),
-)
-ALL_TIME = 10
+_MALL_KEYS = dict(enumerate(STAMPS))
+_BIND_KEYS = dict(enumerate(BIND_STAMPS))
+ALL_TIME = economy.PERMANENT
 
 HIDDEN = Flag.SERVER_ONLY | Flag.PERSISTENT
 LOCAL_COUNTERS = Rule(dict, HIDDEN, keys=(int,), item=Rule(int, HIDDEN))
@@ -150,7 +145,8 @@ def _defaults(data):
                 counts = state[counter]
                 counts[no] = counts.get(no, 0) + item['count']
     for name in STAMPS:
-        state.setdefault(name, shops.get(name, 0))
+        # A partially mirrored legacy save may have only one up-to-date stamp.
+        state[name] = max(state.get(name, 0), shops.get(name, 0))
     return state
 
 
@@ -178,77 +174,19 @@ def _rows_for(tw, type_no):
         return None
 
 
-def _clock(tw):
-    if tw is not None:
-        rows = getattr(tw, 'rows', None)
-        cfg = rows.get('refresh_config') if rows is not None else None
-        row = cfg.get(1) if cfg is not None else None
-        value = row.get('default_refresh_time') if row is not None else None
-        if (type(value) is tuple and len(value) == 3
-                and all(type(part) is int for part in value)):
-            return value
-    return REFRESH_DEFAULT
-
-
-def _boundaries(tw, now):
-    hours, minutes, seconds = _clock(tw)
-    offset = timedelta(hours=hours, minutes=minutes, seconds=seconds)
-    day = (datetime.fromtimestamp(now, TZ) - offset).date()
-
-    def stamp(day_value):
-        midnight = datetime(day_value.year, day_value.month, day_value.day, tzinfo=TZ)
-        return int((midnight + offset).timestamp())
-
-    next_month = (day.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return {
-        'ts_day_refresh': stamp(day + timedelta(days=1)),
-        'ts_week_refresh': stamp(day + timedelta(days=8 - day.isoweekday())),
-        'ts_month_refresh': stamp(next_month),
-    }
-
-
 def refresh(data, tw, now):
-    """Clear only rows whose limit_period matches the expired boundary."""
+    """Independent deadlines for the coupon bag and the legacy mall maps."""
     now = int(now)
     state = _defaults(data)
-    bounds = _boundaries(tw, now)
-    # Coupons use the same Taipei boundaries but a separate bag. Never
-    # advance a stamp past an unknown table or reset a lifetime entitlement.
     bag = data.setdefault(BIND, {})
     if any(bag.get(key, 0) <= now for key in BIND_STAMPS):
         tables = _default_rows() if tw is None else getattr(tw, 'rows', None)
         rows = tables.get(BIND_TABLE) if tables is not None else None
-        if rows is not None:
-            for period, stamp in enumerate(BIND_STAMPS):
-                if bag.get(stamp, 0) > now:
-                    continue
-                for no in tuple(bag):
-                    if type(no) is int and no in rows and rows[no].get('limit_period', 0) == period:
-                        del bag[no]
-                bag[stamp] = bounds[STAMPS[period]]
-    for period, name, key in PERIODS:
-        if state[key] > now:
-            continue
-        expired = []
-        for type_no, counter_name in COUNTERS_BY_TYPE.items():
-            counters = state[counter_name]
-            if not counters:
-                continue
-            rows = _rows_for(tw, type_no)
-            if rows is None:
-                break
-            for item_no in list(counters):
-                row = rows.get(item_no)
-                if row is None:
-                    # A delisted item is not evidence of a daily limit.
-                    continue
-                if row.get('limit_period', 0) == period:
-                    expired.append((counters, item_no))
-        else:
-            # Never clear the same counters twice while waiting for a table.
-            for counters, item_no in expired:
-                del counters[item_no]
-            state[key] = bounds[key]
+        economy.refresh_limits(tw, now, bag, _BIND_KEYS, [(bag, rows)], default=economy.DAY)
+    if any(state[key] <= now for key in STAMPS):
+        groups = [(state[counter], _rows_for(tw, type_no))
+                  for type_no, counter in COUNTERS_BY_TYPE.items() if state[counter]]
+        economy.refresh_limits(tw, now, state, _MALL_KEYS, groups, default=economy.DAY)
     update_owner_fields(state)
     return state
 

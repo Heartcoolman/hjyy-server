@@ -30,6 +30,8 @@ SERVER_DRAFT_POLICY:
 from copy import deepcopy
 from fractions import Fraction
 
+from .economy_core import Debit, pay
+
 OK, INVALID = 0, 3
 ERR_MONEY_EXCHANGE_CANNOT = 32001
 ERR_LACK_YUANBAO, ERR_LACK_GOLD, ERR_LACK_SILVER, ERR_LACK_MONEY = 21, 22, 23, 112056
@@ -57,19 +59,23 @@ def set_balance(base, money_type, value):
         base[WALLETS[money_type]] = value
 
 
+def debit(base, money_type, amount, *, paid_only=False):
+    """Resolve the exact source of a quote without creating missing wallets."""
+    if money_type == TYPE_BIND_DIAMOND:
+        return Debit(base.get('festival_coins', {}), money_type, amount)
+    if money_type == TYPE_DIAMOND and not paid_only:
+        return Debit(base, 'free_diamond', amount, fallback='diamond')
+    return Debit(base, WALLETS[money_type], amount)
+
+
 def _available(base, money_type):
-    if money_type == TYPE_DIAMOND:
-        return base.get('diamond', 0) + base.get('free_diamond', 0)
-    return balance(base, money_type)
+    return debit(base, money_type, 0).available()
 
 
 def _charge(base, money_type, amount):
-    if money_type == TYPE_DIAMOND:
-        free = base.get('free_diamond', 0)
-        used = min(free, amount)
-        base['free_diamond'] = free - used
-        amount -= used
-    set_balance(base, money_type, balance(base, money_type) - amount)
+    # Compatibility for callers that preflight before granting on their draft.
+    if not pay(debit(base, money_type, amount)):
+        raise ValueError('insufficient_currency')
 
 
 def _rate(tw, to_type, from_type):
@@ -120,18 +126,13 @@ def exchange(state, tw, to_type, from_type, from_num, *, gaps=None):
         gaps.append('missing_base')
         return ERR_MONEY_EXCHANGE_CANNOT, {}
     bind = (from_type, to_type) == (TYPE_DIAMOND, TYPE_BIND_DIAMOND)
-    available = base.get('diamond', 0) if bind else _available(base, from_type)
-    if available < from_num:
+    trial = deepcopy(base)
+    if not pay(debit(trial, from_type, from_num, paid_only=bind)):
         return LACK[from_type], {}
     total = balance(base, to_type) + to_num
     if total > MAX_BALANCE:
         gaps.append('balance_overflow')
         return ERR_MONEY_EXCHANGE_CANNOT, {}
-    trial = deepcopy(base)
-    if bind:
-        trial['diamond'] -= from_num
-    else:
-        _charge(trial, from_type, from_num)
     set_balance(trial, to_type, total)
     base.clear()
     base.update(trial)
