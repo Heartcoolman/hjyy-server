@@ -61,6 +61,7 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         'today_max_server_exp': Rule(int, PRIVATE | KEEP),
         'yingfu_exp': Rule(int, PRIVATE | KEEP),
         'dead_client_info': battle.DEAD_INFO,
+        '_combat_timers': Rule(bytes, SERVER | KEEP),
         'max_xiuwei': Rule(int, PRIVATE | KEEP),
         'old_school': Rule(int, PRIVATE | KEEP),
         'rebirth_level': Rule(int, PRIVATE | KEEP),
@@ -71,6 +72,8 @@ LIVE = Rule(dict, PUBLIC | KEEP, children={
         # PlayerBase OWN_CLIENT | PERSISTENT: free potential allocation and plans.
         'diamond': Rule(int, PRIVATE | KEEP),
         'free_diamond': Rule(int, PRIVATE | KEEP),
+        # TW avatar/player_base.py:183,719. 赤金 is distinct from the auto-exchange flag.
+        'com_token': Rule(int, PRIVATE | KEEP),
         'total_potential_point': Rule(int, PRIVATE | KEEP),
         'potential_point': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP)),
         'potential_plan': Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(
@@ -249,7 +252,13 @@ _TASK_ITEM = replace(_TASKS.item, children={
 # TW avatar/__init__.py:480-481,659,1009,1176,1311. These collections are
 # private to the owner. Book reward claims are distinct from acquired books.
 _UNLOCKS = Rule(dict, PRIVATE | KEEP, keys=(int,), item=Rule(int, PRIVATE | KEEP))
+# avatar/__init__.py:1358 and avatar/valentine.py:17–24 (mask 10).
+# valentine_service.py:66–68 reads pre_task_finished on world load.
+_VALENTINE = dict(joined=False, send_ts=0, connect_ts=0, connected_ts=0,
+                  send_count=0, receive_count=0, pre_task_finished=False, send_stuff_id='')
 R2_ROOTS = {
+    'valentine': Rule(dict, PRIVATE | KEEP, children={
+        key: Rule(type(value), PRIVATE | KEEP) for key, value in _VALENTINE.items()}),
     'emotion': Rule(dict, PRIVATE | KEEP, children={'unlock_emotions': _UNLOCKS}),
     'chat': Rule(dict, PRIVATE | KEEP, children={
         'custom_show_expire_ts': Rule(dict, PRIVATE | KEEP, children={'touxiang': _UNLOCKS}),
@@ -270,17 +279,48 @@ R2_ROOTS = {
 def restore_r2(data):
     for key in R2_ROOTS:
         data.setdefault(key, {})
+    for key, value in _VALENTINE.items():
+        data['valentine'].setdefault(key, value)
     data['emotion'].setdefault('unlock_emotions', {})
     data['chat'].setdefault('custom_show_expire_ts', {})
     data['activity_info'].setdefault('small_gift', {})
     data['pvp_level'].setdefault('battle_pass_zixuan_reward', [])
 
 
-def restore_p8(data):
+def _restore_wallets(base):
+    """server-only draft. Old checkpoints used free_diamond for token 2000.
+
+    misc.py:332 and mall_page_new.py:1259 read festival_coins[2000]. Move the
+    old credit and clear its source in the same revision-checked store repair.
+    Wave 5B1 introduced com_token in this repair. Its presence (even zero)
+    marks a converted checkpoint, without adding a client property.
+    """
+    if 'com_token' in base:
+        return False
+    legacy = base.get('free_diamond', 0)
+    coins = base.get('festival_coins', {})
+    bound = coins.get(2000, 0)
+    if (type(legacy) is not int or type(bound) is not int or min(legacy, bound) < 0
+            or legacy + bound >= 1 << 63):
+        raise FieldError(('base', 'festival_coins', 2000), 'range')
+    base['com_token'] = 0
+    if legacy:
+        base.setdefault('festival_coins', {})[2000] = bound + legacy
+        base['free_diamond'] = 0
+    return True
+
+
+def restore_p8(data, tw=None):
     """Restore TW defaults after checkpoint loading, preserving earlier unlocks."""
+    repair = not _VALENTINE.keys() <= data.get('valentine', {}).keys()
     restore_r2(data)
     for module in P8_MODULES:
         module.restore(data)
+    if 'base' in data:
+        repair |= _restore_wallets(data['base'])
+    if tw is not None:
+        repair |= p8_xingzhen.restore_draw_pools(data, tw.rows[p8_xingzhen.DRAW_ROOT])
+    return repair
 
 
 def restore_p9p11(data):
@@ -311,7 +351,6 @@ CATALOG = replace(LIVE, children={
     'activity_info': replace(R2_ROOTS['activity_info'], children={
         **R2_ROOTS['activity_info'].children, **p8_achieve_book.ACTIVITY_CHILDREN}),
     'identity': _IDENTITY_ROOT,
-    'base': _BASE_ROOT,
     **gifts.ROOTS,
     'trial_charge_ts': Rule(int, SERVER | KEEP),
     'base': replace(_BASE_ROOT, children={
@@ -547,9 +586,11 @@ def validate_live(data, schema=LIVE):
             raise FieldError(('jump', 'JP'), 'invalid_stamina')
     if not 1 <= data['base']['level'] <= 255:
         raise FieldError(('base', 'level'), 'range')
-    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'black_coin', 'exp'):
+    for currency in ('gold', 'silver', 'diamond', 'free_diamond', 'com_token', 'black_coin', 'exp'):
         if data['base'].get(currency, 0) < 0:
             raise FieldError(('base', currency), 'range')
+    if data['base'].get('festival_coins', {}).get(2000, 0) < 0:
+        raise FieldError(('base', 'festival_coins', 2000), 'range')
     potential_fields = (
         'total_potential_point', 'potential_point',
         'potential_plan', 'open_potential_plan', 'used_potential_plan',
@@ -640,7 +681,7 @@ def _outfit_updates(before, after):
 def replacements(state, batch):
     """Compare projected containers. Runtime storage keys and wire keys can differ."""
     state.check_pending(batch)
-    if batch.snapshot is not None or batch.revision != state.revision or not batch.delta:
+    if batch.snapshot is not None or batch.revision != state.delivery_revision or not batch.delta:
         raise ValueError('Expected a current, nonempty incremental batch')
     role = batch.audience.view
     project = owner_fields if role is View.OWNER else outfit_fields

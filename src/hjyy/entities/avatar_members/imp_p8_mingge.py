@@ -82,6 +82,9 @@ _CHARACTER_ROUTES = {
 _EXTRA_ROOTS = {
     RESET_ABILITY_POINT: ('base',),
     RESET_VALUE: ('normal_stuffs_data',),
+    CONFIRM_YUSHE: ('base', 'tasks_data', 'adventure'),
+    CONFIRM_ZIDINGYI: ('base', 'tasks_data', 'adventure'),
+    FINISH_NEW_PROGRESS: ('base', 'tasks_data', 'adventure'),
 }
 
 
@@ -107,6 +110,11 @@ async def character(session, name, args):
         return
     arity, apply = _CHARACTER_ROUTES[name]
     values = [args[i] if i < len(args) else None for i in range(arity)]
+    if name == CONFIRM_ZIDINGYI and type(values[0]) is bytes:
+        try:
+            values[0] = values[0].decode('utf8')
+        except UnicodeError:
+            values[0] = None
     async with player.lock:
         if _locked_out(world, player, session, session.entity.guid):
             return
@@ -127,9 +135,13 @@ async def character(session, name, args):
                 await session.reply(CHARACTER_S2C, preview)
             return
         payload = {}
+        equipped = []
 
         def mutate(state):
             payload.update(apply(state, tw, *values))
+            if name == EQUIP_FACE and values[1] != -1:
+                from hjyy.services import p9_jianghu_adventure
+                equipped.extend(p9_jianghu_adventure.record_equipped(state, tw, values[1]))
             return name.encode('ascii')
 
         receipt = await world.change_locked(
@@ -138,6 +150,9 @@ async def character(session, name, args):
         async with movement_delivery(session):
             await world.flush_owner(player)
             await session.reply(CHARACTER_S2C, dict(payload))
+            for tid, number in equipped:
+                from hjyy.services import chapter, chapter_rules
+                await chapter._announce(player, tw, tid, number, chapter.MODIFY, (chapter_rules.GAMEPLAY,))
 
 
 def _nickname(player, session):

@@ -51,8 +51,7 @@ SERVER_DRAFT_POLICY (unverified server behavior, never claimed as TW server):
 - reset_value refuses value 0 (E_ERR_RESET_VAL_ERROR), deducts reset_item from
   normal_stuffs_data by index order (same stack rules as the normal bag),
   deletes emptied stacks and sets character_values[attr_id] to 0.
-- confirm_yushe accepts an optional character_yushe_data table when loaded;
-  world.tw does not carry it. Finished targets return E_ERR_YUSHE_NOT_NEW and
+- confirm_yushe checks character_yushe_data. Finished targets return E_ERR_YUSHE_NOT_NEW and
   an already set target returns E_ERR_YUESHE_HAS_ALREADY_SET.
 - confirm_zidingyi caps custom text at TARGET_TEXT_MAX=64 characters and does
   not run a sensitive-word table (none is loaded); invalid text/id uses the
@@ -84,8 +83,8 @@ SERVER_DRAFT_POLICY (unverified server behavior, never claimed as TW server):
               inputs[leaf] = inputs.get(leaf, 0.0) + points / 100.0
   In the current player formulas only BUFF_QP_RECOVERY_RATE and
   BUFF_SPD_RIDE_FAST_RATE are read; other fields are for gameplay systems.
-- face equip only verifies faces membership in character.faces and the optional
-  character_face table if loaded (world.tw does not carry it); duplicates in
+- face equip verifies character.faces, character_face and the tutorial's
+  character_face_resource.position (character_face.py:388-393); duplicates in
   another slot return E_ERR_FACE_HAS_USED.
 - Lingxi contract is an in-process pending table (single-machine / LAN main
   server): npc_follow_lingxi row 1 supplies respond_time/send_request_time/
@@ -101,6 +100,7 @@ from copy import deepcopy
 import math
 import time
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.sync.p8_mingge import ROOT, defaults
 
 # hexm/common/consts/character_const.py EVENT_*
@@ -328,12 +328,11 @@ def _int_or_zero(value):
 # ---------------------------------------------------------------- ability points
 
 def _int_key(key):
+    # character_service.py:102 sends add_data. Only positive attribute
+    # indices are accepted by _parse_add_items.
     if type(key) is int:
         return key
-    if (type(key) is str and key and key.isascii()
-            and (key.isdigit() or (key[0] == '-' and key[1:].isdigit()))):
-        return int(key)
-    return None
+    return decimal_int(key) if type(key) is str and key.isascii() else None
 
 
 def _parse_add_items(raw, depth=0):
@@ -642,6 +641,34 @@ def _in_table(table, key):
     return key in table or (type(key) is int and str(key) in table)
 
 
+def _guide_choice(state, tw, idx, text):
+    """CharacterSelect:181 and CharacterTargetZidingyi:656 both submit the tid.
+
+    SERVER_DRAFT_POLICY: keep the selected route immutable through its final
+    task. Outside the new-player flow retain the independent P8 target editor.
+    """
+    from . import p9_jianghu_adventure as adventure
+    if adventure.TASKS not in state:
+        return True
+    owner = state.get('adventure', {})
+    first = adventure.SELECTION
+    current = _view_root(state)
+    closed = owner.get('finally_finished', {})
+    if first in closed:
+        return any(n in closed for n in adventure.presets(tw).values())
+    if first not in owner.get('finished', {}):
+        return (not adventure._guide_id(state)
+                and state['base']['level'] >= tw.get('tasks', 2730)['open_level'])
+    if not adventure._guide_id(state) or idx not in adventure.presets(tw):
+        return False
+    # A custom caption does not pick a different adventure. Known names
+    # must agree with their character_yushe_str.target_idx.
+    named = tw.rows['character_yushe_str'].get(text)
+    if named and named['target_idx'] != idx:
+        return False
+    return not current.get('targets')
+
+
 def confirm_yushe(state, tw, idx):
     if type(idx) is not int or idx < 1:
         return _payload(EVENT_SET_YUESHE, ERR_CHARACTER_YUSHE_FAIL)
@@ -655,6 +682,8 @@ def confirm_yushe(state, tw, idx):
     targets = root.get('targets')
     if isinstance(targets, list) and targets:
         return _payload(EVENT_SET_YUESHE, E_ERR_YUESHE_HAS_ALREADY_SET)
+    if not _guide_choice(state, tw, idx, ''):
+        return _payload(EVENT_SET_YUESHE, ERR_CHARACTER_YUSHE_FAIL)
     root = _ensure_root(state)
     root['targets'] = [idx]
     root['target_zidingyi'] = ''
@@ -679,6 +708,8 @@ def confirm_zidingyi(state, tw, target_str, target_idx):
     current_text = current_text if isinstance(current_text, str) else ''
     if targets == [target_idx] and current_text == target_str:
         return _payload(EVENT_SET_ZIDINGYI, E_ERR_ZIDINGYI_SAME_TARGET)
+    if not _guide_choice(state, tw, target_idx, target_str):
+        return _payload(EVENT_SET_ZIDINGYI, E_ERR_ZIDINGYI_BEFORE_ERROR)
     root = _ensure_root(state)
     root['targets'] = [target_idx]
     root['target_zidingyi'] = target_str
@@ -692,10 +723,15 @@ def confirm_zidingyi(state, tw, target_str, target_idx):
 
 
 def finish_new_progress(state, tw):
+    from . import p9_jianghu_adventure as adventure
     root = _view_root(state)
     data = {'is_reward': True, 'attr': {}}
     if _int_or_zero(root.get('new_progress_state', 0)) != 0:
         return _payload(EVENT_CHARACTER_CHANGE, 0, data)
+    if (adventure.TASKS in state and adventure.SELECTION not in state.get(
+            'adventure', {}).get('finally_finished', {})
+            and (adventure._guide_id(state) or state['base']['level'] < tw.get('tasks', 2730)['open_level'])):
+        return _payload(EVENT_CHARACTER_CHANGE, ERR_CHARACTER_YUSHE_FAIL, data)
     root = _ensure_root(state)
     root['new_progress_state'] = 1
     return _payload(EVENT_CHARACTER_CHANGE, 0, dict(data))
@@ -930,6 +966,35 @@ def talent_attr_bonus(state, tw):
 
 # ---------------------------------------------------------------- faces
 
+def face_slot(tw, face_id):
+    face = tw.get('character_face', face_id)
+    return tw.get('character_face_resource', face['pic_id'])['position']
+
+
+def grant_goal_rewards(state, tw, task):
+    """rewards[55141..55145] grant signed character_attr values, including hidden axes."""
+    from hjyy.sync.p9_jianghu import FAVOR
+    root = _ensure_root(state)
+    if key := task.get('reward_table_no'):
+        values = root['character_values']
+        for attr, delta in tw.get('rewards', key)['zhijie_zengjia_guding_xingge']:
+            limits = tw.get('character_attr', attr)
+            total = values.get(attr, 0) + delta
+            values[attr] = max(limits['down_limit'], min(total, limits.get('up_limit', total)))
+    for pattern, delta in task.get('like_value', ()):
+        setting = tw.get('npc_favor_setting', 1)
+        favor = state.setdefault(FAVOR, {}).setdefault('favors', {}).setdefault(pattern, {})
+        favor['favor'] = min(setting['ending_of_love'], favor.get('favor', 0) + delta)
+    # CharacterService:490, CharacterTargetZidingyi:523–531 read completed
+    # target IDs mapped to timestamps. CharacterHandler:80 reads data[-1].
+    end = tw.rows['character_yushe_finish'].get(task['no'])
+    if end:
+        tid, = end['yushe_target']
+        root['target_finish_map'][tid] = int(time.time())
+        root['targets'] = []
+        root['target_zidingyi'] = ''
+
+
 def equip_face(state, tw, pos, face_id):
     data = {'pos': pos, 'face_id': face_id}
     if type(pos) is not int or pos not in FACE_POSITIONS:
@@ -957,6 +1022,10 @@ def equip_face(state, tw, pos, face_id):
     for slot, other in equipped.items():
         if slot != pos and other == face_id:
             return _payload(EVENT_FACE_EQUIP, E_ERR_FACE_HAS_USED, dict(data))
+    if (any(row.get('type') == 1 and row.get('face_character') == face_id
+            for row in _rows(tw, 'character_yushe_data').values())
+            and pos != face_slot(tw, face_id)):
+        return _payload(EVENT_FACE_EQUIP, E_ERR_FACE_POS_ERROR, dict(data))
     root = _ensure_root(state)
     mapping = dict(_map(root, 'equip_faces'))
     mapping[pos] = face_id

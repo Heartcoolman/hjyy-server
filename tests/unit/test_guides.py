@@ -148,6 +148,36 @@ class MobileGuides(unittest.TestCase):
         self.assertTrue(self.apply(guides.FINISH, 72))
         self.assertEqual(self.state['guides']['count'], 2)
 
+    def test_r6_switch_world_restart_first_step_and_resume_verified_middle(self):
+        # R6: guide 166 began 1077 before crossing 7 -> 5. It replayed
+        # 1076, interleaved other sections, and then went straight to 1078.
+        self.state['base']['level'] = 129
+        self.scene = 7
+        for step in (1076, 1091):
+            self.state['tasks_finish_map'][self.tw.get('guider_task', step)['related_task_id']] = True
+        self.apply(guides.START, 166)
+        self.apply(guides.STEP, 166, 1076, 1)
+        self.apply(guides.STEP, 166, 1076, 0)
+        self.apply(guides.STEP, 166, 1077, 1)
+        self.scene = 5
+        self.progress = self.progress.for_epoch(1)
+        self.reject('not_started', guides.FINISH, 166)
+        self.apply(guides.START, 166)
+        self.apply(guides.STEP, 166, 1076, 1)
+        self.apply(guides.STEP, 166, 1076, 0)
+        self.reject('invalid_step_end', guides.STEP, 166, 1077, 0)
+        self.apply(guides.START, 167)
+        self.apply(guides.STEP, 167, 1091, 1)
+        self.apply(guides.STEP, 167, 1091, 0)
+        self.reject('invalid_step', guides.STEP, 166, 1079, 1)
+        self.apply(guides.STEP, 166, 1078, 1)
+        self.apply(guides.STEP, 167, 1092, 1)
+        self.apply(guides.STEP, 166, 1078, 0)
+        self.assertEqual(self.progress.active, (167, 1092))
+        self.assertEqual(self.progress.expected[166], 1079)
+        self.reject('premature_finish', guides.FINISH, 166)
+        self.assertFalse(any(v['is_finished'] for v in guides._records(self.state['guides'])))
+
     def test_stale_world_or_aborted_guide_cannot_be_finished(self):
         self.apply(guides.START, 72)
         self.apply(guides.STEP, 72, 154, 1)

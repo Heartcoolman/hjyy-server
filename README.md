@@ -1,6 +1,6 @@
 # hjyy-server · 江湖大梦本地服务端
 
-Python 3.14 编写的本地测试服，默认从玄沙舵开局。台服 `63.1.1.79` 的 **2,210 张表、681,402 行数据**、协议模块、数据库迁移和 Python 测试客户端都在仓库里。拉取后即可运行，无需另找数据包、旧存档、安卓模拟器或数据库服务。
+Python 3.14 编写的本地测试服，默认从玄沙舵开局。台服 `63.1.1.79` 的 **2,635 张表、935,462 行数据**、协议模块、数据库迁移和 Python 测试客户端都在仓库里。拉取后即可运行，无需另找数据包、旧存档、安卓模拟器或数据库服务。
 
 ## 启动
 
@@ -30,7 +30,7 @@ uv run --locked start.py --client
 | 使用第二个本地测试身份 | `uv run --locked start.py --client --uid test_user_002` |
 | 指定游戏端口 | `uv run --locked start.py --port 19002` |
 | 检查全部表的格式和摘要 | `uv run --locked scripts/verify_tw_tables.py --extra --m2` |
-| 运行自动化测试 | `uv run --locked scripts/run_e2e.py --all` |
+| 运行常规自动化测试 | `uv run --locked scripts/run_e2e.py --all -j 6` |
 
 管理页面默认关闭。使用 `--gm` 时，打开终端打印的本机链接，链接含本次管理令牌，请勿分享。改游戏端口后，测试客户端也要加相同的 `--port`。这些端口仅供本机使用，不要转发到公网。
 
@@ -38,7 +38,7 @@ uv run --locked start.py --client
 
 - [config/local.toml](config/local.toml) 配置端口、本地测试身份与功能开关。首次启动自动创建 SQLite 数据库 `runtime/data/hjyy.sqlite3`、本地测试密钥和日志。不要上传或分享 `runtime/`。升级前先停服，再备份整个目录。
 - [表和索引](data/README.md)直接从仓库加载，按需读取内容。客户端方法目录含 6,787 个名称。方法列入目录不代表对应玩法已经实现。
-- [服务端架构](docs/architecture.md)、[协议约定](docs/protocol_decisions.md)和[本机测试范围](docs/lv1_129_final_loopback_report.md)记录实现与限制。`docs/` 也保留以往版本的实验笔记，旧设备配置、截图和原始日志不随项目分发。需要独立字节码归档的 10 项研究测试默认跳过。
+- [服务端架构](docs/architecture.md)、[协议约定](docs/protocol_decisions.md)和[本机测试范围](docs/lv1_129_final_loopback_report.md)记录实现与限制。`docs/` 也保留以往版本的实验笔记，旧设备配置、截图和原始日志不随项目分发。常规测试默认跳过依赖原始归档和旧存档的检查。加上 `--slow` 可包含五个耗时较长的实战模块。
 
 ## 不使用 uv
 
@@ -56,7 +56,9 @@ Windows 下使用 `py -3.14 -m venv .venv`，并把后两行的 `.venv/bin/pytho
 
 使用上面的 `git clone` 命令即可获取开发历史。运行 `git log --all --graph --oneline` 可以查看所有分支的提交和合并关系。ZIP 只包含当前版本文件。
 
-首次发布保留了原有 700 条提交。公开副本移除了内部看板、私人邮箱和本机地址，旧提交编号的对应关系见[提交对照表](docs/commit-map.txt)。旧分支和历史标签保留当时的工程结构，需要直接开服时请使用 `main` 或 `v0.1.0`。
+首次发布保留了原有 700 条提交。本次同步至开发版 `a393fc54`，新增 266 条提交和 [151 条开发与验证记录](docs/progress-2026-12.md)，包含本机 Python 测试、离线安卓联调和实体手机实测结果。
+
+公开副本移除了内部看板、私人邮箱和本机地址，旧提交编号的对应关系见[提交对照表](docs/commit-map.txt)。旧分支和历史标签保留当时的工程结构，需要直接开服时请使用 `main` 或 `v0.1.0`。
 
 ## 范围与许可
 

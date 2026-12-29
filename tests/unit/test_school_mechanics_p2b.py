@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from hjyy.entities.base import Entity
-from hjyy.services import battle_effects as buffs, battle_hits, equipment, growth, skill_panel
+from hjyy.services import battle_effects as buffs, battle_fields, battle_hits, equipment, growth, skill_panel
 from hjyy.services.battle_hits import (
     _functional_hit, _monster_strike, report, strike, tick_buff_hits,
 )
@@ -251,13 +251,14 @@ class ShieldTests(_Base):
         await p.combat.commit(self.world, p, effects=fx, battle=True)
         self.assertIn(7865, p.combat.gp_shields)
 
-        async def check_pools(world, player):
+        def check_pools(player, stamp):
+            self.assertTrue(player.combat.dead)
             self.assertFalse(player.combat.shields)
             self.assertFalse(player.combat.gp_shields)
 
         lethal = Hit(p.state['attr']['HP_MAX'] * 2, False, False, False)
-        with patch.object(battle_hits, 'calculate', return_value=lethal), \
-                patch.object(battle_hits, 'cancel_flight_locked', check_pools):
+        p.air = SimpleNamespace(jump_state=0, cancel=check_pools)
+        with patch.object(battle_hits, 'calculate', return_value=lethal):
             await _monster_strike(self.world, p, _attack_mob(self.tw), self.now)
         self.assertTrue(p.combat.dead)
         self.assertFalse(p.combat.shields or p.combat.gp_shields)
@@ -507,6 +508,9 @@ class AggroTests(_Base):
 
     async def test_periodic_heal_retains_caster_and_respects_immunity(self):
         tank = self.tank
+        team = object()
+        self.world.teams = SimpleNamespace(by_member={p.actor.entity.wire_id: team
+                                                      for p in (self.healer, tank)})
         tank.state['attr']['HP'] = 1
         point = self.tw.get('hit_points', '326_1_32601')
         async with tank.lock:
@@ -611,10 +615,11 @@ class ReviveTests(_Base):
                             for event, _ in ally.synced))
         self.assertFalse(any(method == 'revive_error' for method, _ in p.replies))
 
-    async def test_80001_lethal_save_keeps_20_percent_and_invincible(self):
+    async def test_80001_lethal_save_restores_recorded_hp_after_delay(self):
         p = self.world.add(_character(self.tw, school=8, level=40, guid=1))[0]
         fx = {}
         buffs.apply(fx, self.tw, 80001, 100.0, 5, battle=True)
+        recorded = p.state['attr']['HP']
         await p.combat.commit(self.world, p, effects=fx, battle=True)
         hp_max = p.state['attr']['HP_MAX']
         mob = _attack_mob(self.tw, guid=221)
@@ -622,7 +627,7 @@ class ReviveTests(_Base):
                    return_value=Hit(hp_max + 500, False, False, False)):
             await _monster_strike(self.world, p, mob, 100.0)
         self.assertFalse(p.combat.dead)
-        self.assertEqual(p.state['attr']['HP'], max(1, hp_max // 5))
+        self.assertEqual(p.state['attr']['HP'], 1)
         self.assertNotIn(80001, p.combat.effects)
         self.assertIn(11, p.combat.effects)
         self.assertEqual(p.combat.effects[11].duration, 1.5)
@@ -636,10 +641,13 @@ class ReviveTests(_Base):
             await _monster_strike(self.world, p, mob, 101.0)
         self.assertEqual(p.state['attr']['HP'], hp_after)
         self.assertFalse(p.combat.dead)
+        await p.combat.restore_life(self.world, p, 101.5)
+        self.assertEqual(p.state['attr']['HP'], recorded)
+        self.assertIn(80016, p.combat.effects)
         p.air = SimpleNamespace(cancel=lambda *a: False, jump_state=None)
         with patch('hjyy.services.battle_hits.calculate',
                    return_value=Hit(hp_max, False, False, False)):
-            await _monster_strike(self.world, p, mob, 102.0)
+            await _monster_strike(self.world, p, mob, 105.5)
         self.assertTrue(p.combat.dead)
 
 
@@ -675,44 +683,40 @@ class BuffHitTests(_Base):
         self.assertEqual(p2.combat.buff_hit_progress[(3019, 100.0)], 1)
 
     async def test_540200_and_540213_trigger_derived_attacks(self):
-        for school, buff_no in ((2, 540200), (3, 540213)):
-            with self.subTest(buff=buff_no):
+        for skill, field, no in ((217, 217001, 540200), (314, 314002, 540213)):
+            with self.subTest(skill=skill):
                 world = _World(self.tw)
-                player = world.add(_character(
-                    self.tw, school=school, level=40, guid=1, pos=(0, 0, 0)))[0]
-                mob = _monster(self.tw, guid=5000 + buff_no, no=10114,
-                               scene=5, pos=(0.0, 0.0, 0.0))
-                mob.body.attrs['HP_MAX'] = mob.body.attrs['HP'] = 1_000_000
-                world.add_monster(mob)
-                fx = {}
-                buffs.apply(fx, self.tw, buff_no, 100.0, 5, duration=10.0,
-                            battle=True)
-                await player.combat.commit(world, player, effects=fx, battle=True)
-                before = mob.body.attrs['HP']
-                await tick_buff_hits(world, player, 100.0)
-                self.assertEqual(player.combat.buff_hit_progress[(buff_no, 100.0)], 1)
-                self.assertLess(mob.body.attrs['HP'], before)
+                school = self.tw.get('skill', f'{skill}_1')['school']
+                player, = world.add(_character(self.tw, school=school))
+                player.state['attr']['SCHOOL_RES'] = 100
+                mob = world.add_monster(_real_monster(self.tw, no=81022, hp=None))
+                data = [0, [], b'', 0, b'', b'', 0, 0, skill, 1, [], b'', []]
+                self.assertIsNone(await player.combat.begin(world, player, data, 100.))
+                cue = [b'', field, 1, b'', b'', b'', b'', b'', b'', b'', b'create_1', 0., [], skill, b'']
+                self.assertIsNone(battle_fields.create(world, player, cue, 100.))
+                before = mob.body.attrs['HP_MAX']
+                self.assertEqual(mob.body.attrs['HP'], before)
+                await battle_fields.tick(world, player, 100.)
+                self.assertEqual(mob.body.effects[no].source_guid, player.actor.guid)
+                self.assertNotIn(no, player.combat.effects)
                 hp_after = mob.body.attrs['HP']
+                self.assertLess(hp_after, before)
                 await tick_buff_hits(world, player, 100.1)
                 self.assertEqual(mob.body.attrs['HP'], hp_after)
+                await battle_fields.tick(world, player, 100.7)
+                self.assertLess(mob.body.attrs['HP'], hp_after)
 
     async def test_tick_isolates_table_error_and_prunes_progress(self):
-        p = self.world.add(_character(self.tw, school=2, level=40, guid=1))[0]
+        p, = self.world.add(_character(self.tw, school=3))
         fx = {}
-        buffs.apply(fx, self.tw, 540200, 100.0, 5, duration=10.0, battle=True)
+        buffs.apply(fx, self.tw, 3019, 100., 5, duration=20., battle=True)
         await p.combat.commit(self.world, p, effects=fx, battle=True)
-        real = battle_hits._buff_hit
-
-        async def flaky(world, player, hit_id, hit_lv, now, source_guid):
-            if hit_id == 21702:
-                raise TableError('hit_points', hit_id, reason='missing_formula_field')
-            return await real(world, player, hit_id, hit_lv, now, source_guid)
-
-        with patch('hjyy.services.battle_hits._buff_hit', side_effect=flaky):
-            await tick_buff_hits(self.world, p, 100.0)
-        self.assertEqual(p.combat.buff_hit_progress[(540200, 100.0)], 1)
+        with patch('hjyy.services.battle_hits._buff_hit',
+                   side_effect=TableError('hit_points', 32602, reason='missing_formula_field')):
+            await tick_buff_hits(self.world, p, 100.)
+        self.assertEqual(p.combat.buff_hit_progress[(3019, 100.)], 1)
         p.combat.effects.clear()
-        await tick_buff_hits(self.world, p, 101.0)
+        await tick_buff_hits(self.world, p, 101.)
         self.assertEqual(p.combat.buff_hit_progress, {})
 
 

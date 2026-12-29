@@ -40,32 +40,40 @@ renwuzhi_card_manager.py, renwuzhi_card_consts.py):
 
 Task (renwuzhi_task_story, renwuzhi_task_story_node, client
 renwuzhi_task_service.py): start/continue checkpoints and stage rewards.
+TaskService._finish_cut_scene_cb:1327 sends the objective before E_CUTSCENE_END.
+CutsceneManager.clean_up:619–635 drains the callback before CUTSCENE_EXIT
+and sa_logger_cg_action. TaskManager:335–350,384–396,977–993 handles screen
+effects on task changes. ClientEntity:240–250 destroys the old space on OUT.
 
 Poker (renwuzhi_poker_param[1], renwuzhi_poker_prop): exchange_token buys the
 next buy_chouma row with gold (base.gold), signature checks name_limit and
 mirrors rpc_persona_poker_signature_back's event 5.
 
 SERVER_DRAFT_POLICY (all offline choices, no client verification):
-- Time windows / reward_change_time use local ``datetime(*tuple).timestamp()``.
-- Player bag is normal_stuffs_data through NormalItems (service layer validates
-  grants); conversion between bag and task bags is out of scope.
-- RewardPack fields extra_reward_list, gold, exp and gamescore are ignored
-  (the reward-pack implementation is not in the archived client); stage
-  rewards therefore grant fixed_stuff only. Daily/monthly base-card schedule
-  tables (renwuzhi_base_card_refresh / _reward / _schedule / _details) are not
-  in the locked table set: monthly_rewards.draw_times is incremented on type 1
-  draws, monthly baodi claims report 143027 when an unreceived record exists;
-  buy_stuff / exchange_stuff report ERR_UNKNOWN because shop/price tables are
-  missing; type 5 pools skip the missing xy lottery tables.
-- Daily reset day index is (now - 5*3600)//86400 stored in hidden
+- renwuzhi_draw_card start_time/end_time/reward_change_time use Asia/Taipei.
+- TW stuff_consts:839–840 routes 3154 to renwuzhi_stuffs_data. Some
+  later tickets (e.g. 3169164) retain the ordinary stuff type 3.
+- MonthlyRewards.check_and_update/incr_draw_times/receive_reward:47–212,
+  renwuzhi_task_service.get_cur_base_card_reward_list:435: join refresh.reward_id
+  to reward.class_mainid, then reward_condition. No successor to refresh[64].
+  An off-calendar counter remains diagnostic only, with no claimable group.
+- persona_drawcard_buy:122,306, persona_drawcard_main:2887, and
+  persona_drawcard_exchange_new:61,197 use goods_price.num, base_list,
+  item_limit and exchanged_stuffs. No conversion of a closed event token.
+- story_flow_main:493,549,687 uses the current instance, and sums rarity for
+  unlocked show_task keys. renwuzhi_task_service:134,180–227 checks save_point
+  and uses fetch_task, finish_task and is_new. tasks.persona_id, post_task,
+  debate.award_* and rewards.ending_value determine actual route progression.
+- Type 5 pools skip the missing XY lottery tables.
+- refresh_config[1].default_refresh_time defines the Taipei date stored in hidden
   draw_reset_day / purchase_reset_day / ziwei daily_reset_day.
 - draw state writes are transactional: services run on a copy of the touched
   roots and commit only on a successful, applied operation.
 - refine has no persisted cooldown field in RenWuZhiCardRefine, so 129332 is
   never emitted; type 2/3 exclude/include card lists are checked against the
   card number as 129334.
-- resolve ignores random_card entries of dismantle rewards (all archived
-  dismantle rewards are fixed stuff).
+- All 456 dismantle rewards point to fixed_stuff rows 83202–83205.
+  Refuse empty or unsupported returns before removing namesakes.
 - task_stage_reward's no-arg S2C callback does not exist on the client; the
   handler commits and flushes without replying on success (errors also do not
   reply, matching the client which sends without waiting).
@@ -73,16 +81,24 @@ SERVER_DRAFT_POLICY (all offline choices, no client verification):
   adds festival_coins[1141] only when the merged base schema declares it
   (p8_xingzhen.BASE_FIELDS).
 """
+import asyncio
 import base64
 import copy
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+import math
 import random
 import time
-from datetime import datetime
 
+from hjyy.services import day_play, money_exchange
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
+from hjyy.services.tw_data import generation_index
+from hjyy.sync.live import FieldError, INSTANCE_ID
+from hjyy.sync.schema import View
+from hjyy.sync.p10_inventory import STAR_BAG
 from hjyy.sync.p8_xingzhen import (
-    CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT,
+    CARDS_ROOT, DRAW_ROOT, POKER_ROOT, TASK_ROOT, fill_draw_pool,
 )
 
 DAY_RESET_HOURS = 5
@@ -107,13 +123,18 @@ ERR_INVALID_PARA = 3
 # draw errors (hexm/common/errcode.py)
 ERR_DRAW_NOT_OPEN = 129313
 ERR_DRAW_MONEY_NOT_ENOUGH = 129287
+ERR_DRAW_LEVEL = 129288
 ERR_DRAW_PAYMENT_NOT_ENOUGH = 129289
 ERR_DRAW_REJECT_ONLY_IN_BASE = 129290
 ERR_DRAW_NO_EXTRA_REWARD = 129291
 ERR_DRAW_DRAW_TOO_MANY_TIMES = 102369
 ERR_DRAW_MONTHLY_ONLY_BASE = 143026
 ERR_DRAW_REWARD_ID_NOT_MET = 143027
+ERR_DRAW_SELECT_REQUIRED = 143028
+ERR_DRAW_INVALID_OPTION = 143029
 ERR_DRAW_REWARD_GOTTEN = 143031
+ERR_DRAW_EXCHANGE_LIMIT = 143122
+ERR_DRAW_EXCHANGE_MATERIAL = 143123
 ERR_DRAW_NOT_MEET_REWARD = 143124
 ERR_DRAW_PRE_REWARD = 143332
 
@@ -171,12 +192,28 @@ CARD_CONTAINER_KEYS = frozenset((
 # --------------------------------------------------------------------------
 # Generic helpers
 
-def day_index(now):
-    return (int(now) - DAY_RESET_HOURS * 3600) // 86400
+def day_index(now, tw=None):
+    """Date ordinal, distinct from the legacy Unix day number in the same field."""
+    if tw is not None:
+        return day_play.game_day(tw, now).toordinal()
+    # Table-free callers use TW 63.1.1.79 refresh_config[1] = (5, 0, 0).
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    return (local - timedelta(hours=DAY_RESET_HOURS)).date().toordinal()
+
+
+def advance_day(root, key, now, tw):
+    """Migrate once, keeping counters if the old 13:00 day overlaps today."""
+    day = day_index(now, tw)
+    previous = root.get(key)
+    root[key] = day
+    # A 05:00–13:00 purchase was stamped yesterday in the old format.
+    # Without a per-action timestamp it must survive even a post-13:00 login.
+    unix_day = day - date(1970, 1, 1).toordinal()
+    return previous not in (day, unix_day, unix_day - 1)
 
 
 def _ts(tp):
-    return int(datetime(*tp).timestamp())
+    return int(datetime(*tp, tzinfo=day_play.TZ).timestamp())
 
 
 def _in_window(row, now):
@@ -200,10 +237,16 @@ def _commit(state, work):
         state[root] = value
 
 
+def _materials(state, number):
+    for root in (STAR_BAG, NORMAL_BAG):
+        bag = state.get(root, {})
+        for key, item in item_entries(bag):
+            if item.get('No') == number:
+                yield bag, key, item
+
+
 def _bag_count(state, number):
-    bag = state.get(NORMAL_BAG) or {}
-    return sum(item.get('wrap_count', 0) for _, item in item_entries(bag)
-               if item.get('No') == number)
+    return sum(item['wrap_count'] for _, _, item in _materials(state, number))
 
 
 def _bag_take(state, number, amount):
@@ -211,19 +254,16 @@ def _bag_take(state, number, amount):
         return True
     if _bag_count(state, number) < amount:
         return False
-    bag = state.setdefault(NORMAL_BAG, {})
-    left = amount
-    for key, item in sorted(item_entries(bag), key=lambda pair: pair[1].get('index', 0)):
-        if left <= 0:
-            break
-        if item.get('No') != number:
-            continue
-        take = min(item['wrap_count'], left)
+    stacks = sorted(_materials(state, number), key=lambda entry: entry[2]['index'])
+    for bag, key, item in stacks:
+        take = min(item['wrap_count'], amount)
         item['wrap_count'] -= take
-        left -= take
-        if item['wrap_count'] <= 0:
+        amount -= take
+        if not item['wrap_count']:
             del bag[key]
-    return left == 0
+        if not amount:
+            return True
+    return False
 
 
 def _spend_gold(state, amount):
@@ -344,12 +384,16 @@ def _grant_rolled(state, tw, items, cards, stuffs, rng):
             continue
         if is_auto_open_box(tw, number):
             box_cards, box_stuffs = open_box(tw, number, count, rng)
+            if not box_cards and not box_stuffs:
+                raise ValueError('empty auto-open reward')
             for no, amount in box_cards.items():
                 result[no] = result.get(no, 0) + amount
             for no, amount in box_stuffs.items():
                 pending[no] = pending.get(no, 0) + amount
         else:
             items.grant(state, number, count)
+    if pending:
+        raise ValueError('recursive auto-open reward')
     return result
 
 
@@ -429,33 +473,17 @@ def _merge_cards(*dicts):
 # --------------------------------------------------------------------------
 # Draw pools
 
-def normalize_pool(pool, pool_index, now):
+def normalize_pool(pool, pool_index, now, tw=None):
     work = copy.deepcopy(pool) if isinstance(pool, dict) else {}
-    work.setdefault('pool_index', pool_index)
-    work.setdefault('draw_times_today', 0)
-    work.setdefault('no_rarity_times', 0)
-    work.setdefault('rarity_extra_reward', 0)
-    work.setdefault('rarity_extra_reward_ls', [])
-    monthly = work.setdefault('monthly_rewards', {})
-    monthly.setdefault('pool_index', pool_index)
-    monthly.setdefault('draw_times', 0)
-    work.setdefault('exchanged_stuffs', {})
-    theme = work.setdefault('theme_collection', {})
-    theme.setdefault('cards', {})
-    theme.setdefault('rewards', {})
-    total = work.setdefault('total_draw_times_reward', {})
-    total.setdefault('pool_index', pool_index)
-    work.setdefault('xy_lottery', {'pool_index': pool_index})
-    day = day_index(now)
-    if work.get('draw_reset_day') != day:
-        work['draw_reset_day'] = day
+    fill_draw_pool(work, pool_index)
+    if advance_day(work, 'draw_reset_day', now, tw):
         work['draw_times_today'] = 0
     return work
 
 
-def _pool_for(work, pool_index, now):
+def _pool_for(work, tw, pool_index, now):
     root = work.setdefault(DRAW_ROOT, {})
-    pool = normalize_pool(root.get(pool_index), pool_index, now)
+    pool = normalize_pool(root.get(pool_index), pool_index, now, tw)
     root[pool_index] = pool
     return pool
 
@@ -600,11 +628,13 @@ def _incr_total(row, pool, now, delta):
 
 def _single_draw(work, tw, items, row, pool, now, rng, informs, reward_no,
                  reject_stuff, deal_no_rarity):
-    if reward_no and reward_no in tw.rows['rewards']:
-        cards = grant_reward(work, tw, items, reward_no, rng)
-        obtain_cards(work, tw, cards, rng, informs)
-    else:
-        cards = {}
+    cards, stuffs = roll_reward(tw, reward_no, rng)
+    if not cards and not stuffs:
+        raise ValueError('empty draw reward')
+    cards = _grant_rolled(work, tw, items, cards, stuffs, rng)
+    if any(no not in tw.rows['renwuzhi_card'] for no in cards):
+        raise ValueError('invalid draw card')
+    obtain_cards(work, tw, cards, rng, informs)
     if deal_no_rarity:
         _deal_no_rarity_times(tw, pool, row, cards, reject_stuff)
     trigger = row.get('latest_trigger')
@@ -615,12 +645,15 @@ def _single_draw(work, tw, items, row, pool, now, rng, informs, reward_no,
 
 
 def _draw_common_setup(work, tw, pool_index, now):
+    # gameplay_opening_rule[125].button_id=fushengxingzhen, errcode 129288.
+    if work.get('base', {}).get('level', 0) < tw.get('gameplay_opening_rule', 125)['level']:
+        return ERR_DRAW_LEVEL, None, None
     if type(pool_index) is not int:
         return ERR_INVALID_PARA, None, None
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return ERR_DRAW_NOT_OPEN, None, None
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     return ERR_OK, row, pool
 
 
@@ -660,11 +693,96 @@ def _draw_once(work, tw, items, pool_index, extra_param, now, rng, informs):
     return _ok(event, {'reward_info': [cards]}), informs, True
 
 
+def _monthly_period(tw, now):
+    return next((r for r in tw.rows['renwuzhi_base_card_refresh'].values()
+                 if _ts(r['begin_time']) <= now <= _ts(r['end_time'])), None)
+
+
+def _unclaimed_month(tw, monthly, period):
+    """MonthlyRewards._send_reward_mail:93–126 defaults to option_reward[0]."""
+    attachments = {}
+    for key, entry in monthly.items():
+        if type(key) is not int or entry.get('received'):
+            continue
+        row = tw.rows['renwuzhi_base_card_reward'].get(key)
+        if (not row or row['class_mainid'] != period['reward_id']
+                or monthly['group_id'] != period['reward_id']
+                or monthly['draw_times'] < row['reward_condition']
+                or not _ts(period['begin_time']) <= entry.get('ts', 0) <= _ts(period['end_time'])):
+            continue
+        claimed = entry.get('received_times', 0)
+        limit = row.get('option_reward_number') or 1
+        if not 0 <= claimed < limit:
+            continue
+        if not claimed:
+            for field in ('reward_fixed', 'reward_random'):
+                if field in row:
+                    no, count = row[field]
+                    attachments[no] = attachments.get(no, 0) + count
+        if row.get('option_reward'):
+            no, count = row['option_reward'][0]
+            attachments[no] = attachments.get(no, 0) + count * (limit - claimed)
+    return attachments
+
+
+async def expire_month_locked(world, player, now):
+    """Settle on the next draw-panel RPC. Month reset and mail share one commit."""
+    from . import mail
+    props = player.actor.properties
+    if not props.has_root(DRAW_ROOT):
+        return
+    tw = world.tw
+    monthly = props.snapshot_root(DRAW_ROOT, View.STORE).get(1, {}).get('monthly_rewards', {})
+    period = tw.rows['renwuzhi_base_card_refresh'].get(monthly.get('refresh_id'))
+    if not period or now <= _ts(period['end_time']):
+        return
+    due = _unclaimed_month(tw, monthly, period)
+    pid = player.session.char.id
+    key = f"p8b:monthly:{pid.hex()}:{period['id']}"
+    record = None
+    if due:
+        cfg = tw.get('renwuzhi_base_card_show', 1)
+        template = tw.get('npc_emails', cfg['reward_id'])
+        record = mail.prepare_record(
+            tw, pid, template_no=template['id'], sender_npc=template['sender_npc'],
+            title=template['title'], content=template['content'], expire_days=template['remind_day'],
+            reward={'stuffs': list(due.items())}, now=now, source='renwuzhi_month', idempotency_key=key)
+
+    def reset(state):
+        _advance_monthly(tw, state[DRAW_ROOT][1]['monthly_rewards'], now, 0)
+        return b'monthly'
+
+    def post(db, entity, projection):
+        mail.insert_prepared_in_transaction(db, record)
+
+    receipt = await world.change_locked(player, key, reset, extra_commit=post if record else None)
+    await world.app.db.delivered(receipt)
+    await world.flush_owner(player)
+
+
+def _advance_monthly(tw, monthly, now, delta):
+    period = _monthly_period(tw, now)
+    refresh, group = (period['id'], period['reward_id']) if period else (0, 0)
+    if (monthly.get('refresh_id'), monthly.get('group_id')) != (refresh, group):
+        # Never let old/undated counts purchase an entitlement in a new month.
+        for key in list(monthly):
+            if type(key) is int:
+                del monthly[key]
+        monthly.update(refresh_id=refresh, group_id=group, draw_times=0)
+    before = monthly['draw_times']
+    monthly['draw_times'] += delta
+    if period:
+        for key, cfg in tw.rows['renwuzhi_base_card_reward'].items():
+            if (cfg['class_mainid'] == group
+                    and before < cfg['reward_condition'] <= monthly['draw_times']):
+                monthly.setdefault(key, dict(ts=now, received=0, received_times=0,
+                                             selected_stuffs={}, random_reward={}))
+
+
 def _after_draw_counters(tw, row, pool, now, delta):
     row_type = row.get('type')
     if row_type == 1:
-        monthly = pool.setdefault('monthly_rewards', {})
-        monthly['draw_times'] = monthly.get('draw_times', 0) + delta
+        _advance_monthly(tw, pool['monthly_rewards'], now, delta)
     elif row_type == 2 and row.get('return_reward'):
         _incr_total(row, pool, now, delta)
     elif row_type == 4 and (row.get('condition_times') or row.get('condition_times_more')):
@@ -733,7 +851,7 @@ def _replace_reward_no_by_up(row, reward_no, now):
 
 def draw_once(state, tw, items, pool_index, extra_param=None, now=0, rng=None):
     rng = rng if rng is not None else random.Random()
-    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG))
+    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG, 'base'))
     informs = []
     payload, informs, applied = _draw_once(work, tw, items, pool_index, extra_param,
                                            now, rng, informs)
@@ -744,7 +862,7 @@ def draw_once(state, tw, items, pool_index, extra_param=None, now=0, rng=None):
 
 def draw_ten_times(state, tw, items, pool_index, extra_param=None, now=0, rng=None):
     rng = rng if rng is not None else random.Random()
-    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG))
+    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG, 'base'))
     informs = []
     payload, informs, applied = _draw_multi(work, tw, items, pool_index, extra_param,
                                             now, rng, informs, 10)
@@ -755,7 +873,7 @@ def draw_ten_times(state, tw, items, pool_index, extra_param=None, now=0, rng=No
 
 def draw_100_times(state, tw, items, pool_index, now=0, rng=None):
     rng = rng if rng is not None else random.Random()
-    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG))
+    work = _work(state, (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG, 'base'))
     informs = []
     payload, informs, applied = _draw_multi(work, tw, items, pool_index, None,
                                             now, rng, informs, 100)
@@ -768,9 +886,10 @@ def _receive_rarity_extra_reward(work, tw, items, pool_index, now, rng, informs)
     event = EVENT_RECEIVE_EXTRA_REWARD
     if type(pool_index) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
-    if pool_index not in tw.rows['renwuzhi_draw_card']:
+    row = tw.rows['renwuzhi_draw_card'].get(pool_index)
+    if row is None or not _in_window(row, now):
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     if pool.get('rarity_extra_reward'):
         reward_no = pool['rarity_extra_reward']
     elif pool.get('rarity_extra_reward_ls'):
@@ -799,20 +918,26 @@ def receive_rarity_extra_reward(state, tw, items, pool_index, now=0, rng=None):
     return payload, informs
 
 
+# persona_base_card_float.py:327–338, persona_base_card_main.py:254 and
+# persona_collect_reel.py:501,524 pass integer selection and reward keys.
+# Check before any map lookup or storage in BaodiReward (notably fanli_reward).
 def _receive_total_times_reward(work, tw, items, pool_index, selected_stuff_no,
                                 now, rng, informs):
     event = EVENT_RECEIVE_TOTAL_TIMES_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(selected_stuff_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
-    if total.get('draw_times', 0) < (row.get('condition_times') or 0):
-        return _err(event, ERR_DRAW_NOT_MEET_REWARD), informs, False
+    # A receipt is still authoritative after the event closes (R6 relog).
     if total.get('received'):
         return _err(event, ERR_DRAW_REWARD_GOTTEN), informs, False
+    if not _in_window(row, now):
+        return _err(event, ERR_DRAW_NOT_OPEN), informs, False
+    if total.get('draw_times', 0) < (row.get('condition_times') or 0):
+        return _err(event, ERR_DRAW_NOT_MEET_REWARD), informs, False
     options = row.get('condition_reward') or ()
     if not options:
         return _err(event, ERR_UNKNOWN), informs, False
@@ -852,12 +977,12 @@ def receive_total_times_reward(state, tw, items, pool_index, selected_stuff_no,
 def _receive_total_times_reward_new(work, tw, items, pool_index, draw_count,
                                     selected_stuff_no, now, rng, informs):
     event = EVENT_RECEIVE_TOTAL_TIMES_REWARD_NEW
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(selected_stuff_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
-    if row is None:
+    if row is None or not _in_window(row, now):
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
     condition_more = row.get('condition_times_more') or ()
     if (type(draw_count) is not int or draw_count > total.get('draw_times', 0)
@@ -922,19 +1047,19 @@ def receive_total_times_reward_new(state, tw, items, pool_index, draw_count,
 def _receive_fanli_reward(work, tw, items, pool_index, fanli_id, choose_index,
                           now, rng, informs):
     event = EVENT_RECEIVE_FANLI_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(fanli_id) is not int or type(choose_index) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
-    if row is None:
+    if row is None or not _in_window(row, now):
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
     fanli = tw.rows['renwuzhi_multi_fanli'].get(fanli_id)
     if not fanli or fanli_id not in (row.get('return_reward') or ()):
         return _err(event, ERR_INVALID_PARA), informs, False
     options = fanli.get('reward_stuff') or ()
     if options:
-        if type(choose_index) is not int or not 0 <= choose_index < len(options):
+        if not 0 <= choose_index < len(options):
             return _err(event, ERR_INVALID_PARA), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     total = pool.setdefault('total_draw_times_reward', {})
     if (fanli.get('condition_times') or 0) > total.get('draw_times', 0):
         return _err(event, ERR_DRAW_NOT_MEET_REWARD), informs, False
@@ -978,23 +1103,56 @@ def receive_fanli_reward(state, tw, items, pool_index, fanli_id, choose_index,
 def _receive_monthly_baodi_reward(work, tw, items, pool_index, reward_id,
                                   selected_stuff, now, rng, informs):
     event = EVENT_RECEIVE_MONTHLY_BAODI_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(reward_id) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None:
         return _err(event, ERR_DRAW_NOT_OPEN), informs, False
     if row.get('type') != 1:
         return _err(event, ERR_DRAW_MONTHLY_ONLY_BASE), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     monthly = pool.setdefault('monthly_rewards', {})
     entry = monthly.get(reward_id)
     if not isinstance(entry, dict):
         return _err(event, ERR_DRAW_REWARD_ID_NOT_MET), informs, False
-    if entry.get('received') or entry.get('received_times', 0) >= 1:
+    cfg = tw.rows['renwuzhi_base_card_reward'].get(reward_id)
+    limit = (cfg or {}).get('option_reward_number') or 1
+    claimed = entry.get('received_times', 0)
+    if entry.get('received') or claimed >= limit:
         return _err(event, ERR_DRAW_REWARD_GOTTEN), informs, False
-    # renwuzhi_base_card_reward / _show tables are not locked: an unreceived
-    # record cannot be paid out in this draft (server draft policy).
-    return _err(event, ERR_DRAW_REWARD_ID_NOT_MET), informs, False
+    period = _monthly_period(tw, now)
+    if (not cfg or not period or monthly['refresh_id'] != period['id']
+            or monthly['group_id'] != period['reward_id'] or cfg['class_mainid'] != period['reward_id']
+            or monthly['draw_times'] < cfg['reward_condition']
+            or not _ts(period['begin_time']) <= entry.get('ts', 0) <= now):
+        return _err(event, ERR_DRAW_REWARD_ID_NOT_MET), informs, False
+    options = dict(cfg.get('option_reward', ()))
+    if options:
+        if not selected_stuff:
+            return _err(event, ERR_DRAW_SELECT_REQUIRED), informs, False
+        if type(selected_stuff) is not int or selected_stuff not in options:
+            return _err(event, ERR_DRAW_INVALID_OPTION), informs, False
+    data, cards = {}, {}
+    if not claimed:
+        if fixed := cfg.get('reward_fixed'):
+            items.grant(work, *fixed)
+        if box := cfg.get('reward_random'):
+            cards, granted = _open_or_grant(work, tw, items, *box, rng)
+            if not granted:
+                return _err(event, ERR_DRAW_REWARD_ID_NOT_MET), informs, False
+            entry['random_reward'] = data['random_reward'] = cards
+    if options:
+        count = options[selected_stuff]
+        chosen, granted = _open_or_grant(work, tw, items, selected_stuff, count, rng)
+        if not granted:
+            return _err(event, ERR_DRAW_REWARD_ID_NOT_MET), informs, False
+        selected = entry.setdefault('selected_stuffs', {})
+        selected[selected_stuff] = selected.get(selected_stuff, 0) + count
+        data['selected_stuff'] = {'random_card': chosen} if chosen else {selected_stuff: count}
+        cards = _merge_cards(cards, chosen)
+    obtain_cards(work, tw, cards, rng, informs)
+    entry['received_times'] = claimed + 1
+    return _ok(event, data), informs, True
 
 
 def receive_monthly_baodi_reward(state, tw, items, pool_index, reward_id,
@@ -1012,15 +1170,17 @@ def receive_monthly_baodi_reward(state, tw, items, pool_index, reward_id,
 def _receive_theme_collection_reward(work, tw, items, pool_index, reward_no,
                                      now, rng, informs):
     event = EVENT_RECEIVE_THEME_COLLECTION_REWARD
-    if type(pool_index) is not int:
+    if type(pool_index) is not int or type(reward_no) is not int:
         return _err(event, ERR_INVALID_PARA), informs, False
     row = tw.rows['renwuzhi_draw_card'].get(pool_index)
     if row is None or row.get('type') != 4:
         return _err(event, ERR_INVALID_PARA), informs, False
+    if not _in_window(row, now):
+        return _err(event, ERR_DRAW_NOT_OPEN), informs, False
     reward_row = tw.rows['renwuzhi_draw_card_theme_colletion_reward'].get(reward_no)
     if reward_row is None:
         return _err(event, ERR_INVALID_PARA), informs, False
-    pool = _pool_for(work, pool_index, now)
+    pool = _pool_for(work, tw, pool_index, now)
     theme = pool.setdefault('theme_collection', {})
     cards_map = theme.setdefault('cards', {})
     rewards_map = theme.setdefault('rewards', {})
@@ -1048,14 +1208,72 @@ def receive_theme_collection_reward(state, tw, items, pool_index, reward_no,
     return payload, informs
 
 
+def _shop(state, tw, index, requested, now):
+    if state.get('base', {}).get('level', 0) < tw.get('gameplay_opening_rule', 125)['level']:
+        return ERR_DRAW_LEVEL, None
+    row = tw.rows['renwuzhi_draw_card'].get(index) if type(index) is int else None
+    if not row or not _in_window(row, now):
+        return ERR_DRAW_NOT_OPEN, None
+    prices = tw.rows['renwuzhi_goods_price']
+    allowed = set(row['stuff']) | {r[0] for r in row.get('reject', ())}
+    if (type(requested) is not dict or not requested
+            or any(type(k) is not int or k not in allowed or k not in prices
+                   or type(q) is not int or q <= 0 for k, q in requested.items())):
+        return ERR_INVALID_PARA, None
+    return ERR_OK, prices
+
+
 def buy_stuff(state, tw, items, use_bound, stuff_dict, pool_index, now=0, rng=None):
-    """rpc_renwuzhi_draw_buy_stuff: shop/price tables are not locked."""
-    return _err(EVENT_BUY_STUFF, ERR_UNKNOWN), []
+    event = EVENT_BUY_STUFF
+    code, prices = _shop(state, tw, pool_index, stuff_dict, now)
+    if code or type(use_bound) not in (bool, int) or use_bound not in (0, 1):
+        return _err(event, code or ERR_INVALID_PARA), []
+    cost = 0
+    for no, qty in stuff_dict.items():
+        price = prices[no]
+        if price.get('type') != 0 or not price.get('num') or (
+                use_bound and 2000 not in price.get('type_list', ())):
+            return _err(event, ERR_INVALID_PARA), []
+        cost += price['num'] * qty
+    work = _work(state, ('base', NORMAL_BAG))
+    base = work['base']
+    # renwuzhi_goods_price.type_list=(2000, 0). Opt in to spending token
+    # 2000 first, without adding it to the ordinary type-0 wallet.
+    bound = min(cost, money_exchange.balance(base, 2000)) if use_bound else 0
+    if cost - bound > money_exchange._available(base, 0):
+        return _err(event, ERR_DRAW_MONEY_NOT_ENOUGH), []
+    if bound:
+        money_exchange._charge(base, 2000, bound)
+    if cost > bound:
+        money_exchange._charge(base, 0, cost - bound)
+    for no, qty in stuff_dict.items():
+        items.grant(work, no, qty)
+    _commit(state, work)
+    return _ok(event), []
 
 
 def exchange_stuff(state, tw, items, pool_index, stuff_dict, now=0, rng=None):
-    """rpc_renwuzhi_draw_exchange_stuff: exchange tables are not locked."""
-    return _err(EVENT_EXCHANGE_STUFF, ERR_UNKNOWN), []
+    event = EVENT_EXCHANGE_STUFF
+    code, prices = _shop(state, tw, pool_index, stuff_dict, now)
+    if code:
+        return _err(event, code), []
+    work = _work(state, (DRAW_ROOT, NORMAL_BAG))
+    exchanged = _pool_for(work, tw, pool_index, now)['exchanged_stuffs']
+    for no, qty in stuff_dict.items():
+        price = prices[no]
+        limit = dict(price.get('item_limit', ())).get(pool_index)
+        if not limit or not price.get('base_list'):
+            return _err(event, ERR_INVALID_PARA), []
+        total = exchanged.get(no, 0) + qty
+        if total > limit:
+            return _err(event, ERR_DRAW_EXCHANGE_LIMIT), []
+        for component, count in price['base_list']:
+            if not _bag_take(work, component, count * qty):
+                return _err(event, ERR_DRAW_EXCHANGE_MATERIAL), []
+        items.grant(work, no, qty)
+        exchanged[no] = total
+    _commit(state, work)
+    return _ok(event), []
 
 
 # --------------------------------------------------------------------------
@@ -1128,23 +1346,33 @@ def _card_enhance(work, tw, items, card_id, materials):
     allowed = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get('enhance_stuff') or ()
     if not isinstance(materials, dict) or not materials:
         return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+    # renwuzhi_card_qianghua:404–433,455–461,732–754. The UI
+    # rounds up the final material (text_msg[102373]) and stops there.
+    mode = enh.get('enhance_exp_mode', 1)
+    curve = tw.rows['renwuzhi_card_enhance_exp'].get(mode, {})
+    steps = [curve.get(f'exp_{i}') for i in range(1, limit + 1)]
+    if not all(type(n) is int and n > 0 for n in steps):
+        return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+    remaining = sum(steps) - card.get('power', 0)
+    if remaining <= 0:
+        return ERR_ENHANCE_TO_LIMIT, False
     stuffs = tw.rows['stuff_items']
     totals = {}
     for stuff_no, count in materials.items():
         if (type(stuff_no) is not int or stuff_no not in allowed
                 or stuff_no not in stuffs or type(count) is not int or count <= 0):
             return ERR_ENHANCE_MATERIAL_ILLEGAL, False
-        totals[stuff_no] = totals.get(stuff_no, 0) + count
+        unit = stuffs[stuff_no].get('enhance_card_exp')
+        if type(unit) is not int or unit <= 0 or (count - 1) * unit >= remaining:
+            return ERR_ENHANCE_MATERIAL_ILLEGAL, False
+        remaining -= unit * count
+        totals[stuff_no] = count
     for stuff_no, count in totals.items():
         if _bag_count(work, stuff_no) < count:
             return ERR_MATERIAL_INSUFFICIENT, False
-    total_exp = sum(stuffs[no].get('enhance_card_exp', 0) * count
-                    for no, count in totals.items())
     if not _pay(work, totals):
         return ERR_MATERIAL_INSUFFICIENT, False
-    new_power = card.get('power', 0) + total_exp
-    level, power = enhance_level_and_power(
-        tw, new_power, enh.get('enhance_exp_mode', 1), limit)
+    level, power = enhance_level_and_power(tw, sum(steps) - remaining, mode, limit)
     card['enhance_level'] = level
     card['power'] = power
     return ERR_OK, True
@@ -1218,16 +1446,29 @@ def _card_resolve(work, tw, items, card_id_num, rng):
         card_row = tw.rows['renwuzhi_card'].get(card.get('No'))
         if card_row is None:
             return ERR_NO_CARD, False
-        rewards = list(card_row.get('dismantle_reward') or ()) * piece
+        rewards = card_row.get('dismantle_reward')
+        if not rewards:
+            return ERR_RESOLVE_NOTHING, False
         plans.append((card, piece, rewards))
     if not plans:
         return ERR_OK, False
-    for card, piece, rewards in plans:
+    totals = {}
+    for _, piece, rewards in plans:
         for reward_no in rewards:
-            _cards, stuffs = roll_reward(tw, reward_no, rng)
-            for no, count in stuffs.items():
-                items.grant(work, no, count)
-        card['namesake'] = card.get('namesake', 0) - piece
+            row = tw.rows['rewards'].get(reward_no, {})
+            if (row.get('id') != reward_no or not row.get('fixed_stuff')
+                    or row.get('is_random') or row.get('extra_reward_list')
+                    or set(row) - {'id', 'source_no', 'skip', 'is_random', 'extra_reward_list',
+                                   'reward_level_limit', 'fixed_stuff'}):
+                return ERR_RESOLVE_NOTHING, False
+            for no, low, high in row['fixed_stuff']:
+                if low != high or low <= 0 or no not in tw.rows['stuff_items']:
+                    return ERR_RESOLVE_NOTHING, False
+                totals[no] = totals.get(no, 0) + low * piece
+    for no, count in totals.items():
+        items.grant(work, no, count)
+    for card, piece, _ in plans:
+        card['namesake'] -= piece
     return ERR_OK, True
 
 
@@ -1262,11 +1503,18 @@ def _card_inherit(work, tw, card_id, from_card_id):
     for _, plan in plans.items():
         if isinstance(plan, dict) and from_card_id in plan:
             return ERR_INHERIT_FROM_EQUIPED, False
-    ratio = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get(
-        'enhance_inherit_ratio', 0.8)
-    new_power = target.get('power', 0) + int(ratio * source.get('power', 0))
+    ratio = tw.get('renwuzhi_card_misc', 1)['enhance_inherit_ratio']
+    gain = int(ratio * source['power'])
+    new_power = target.get('power', 0) + gain
     level, power = enhance_level_and_power(
         tw, new_power, enh.get('enhance_exp_mode', 1), limit)
+    # renwuzhi_card_jicheng:355–372 prompts with text_msg[102374] for
+    # general loss. Only the help text [102364] mentions overflow. The
+    # two-ID RPC has no confirmation for discarding excess experience.
+    if not gain:
+        return ERR_INHERIT_FROM_ZERO_POWER, False
+    if power != new_power:
+        return ERR_INHERIT_TO_FULL_ENHANCE, False
     target['enhance_level'] = level
     target['power'] = power
     source['enhance_level'] = 0
@@ -1396,6 +1644,38 @@ def card_refine_confirm(state, tw, card_id, refine_type):
     return code
 
 
+def active_plan(root, tw):
+    """RenWuZhiCards:505–506,587–591. Zero is the unset default, not a slot.
+
+    server-only draft: recover the first populated, valid plan in UI order
+    for old saves. Respect an explicitly selected empty plan (take off all).
+    """
+    current = root.get('current_plan', 0)
+    if current != 0:
+        return current
+    plans = root.get('equip_plans', {})
+    for index in range(1, EQUIP_PLAN_INDEX_NUM + 1):
+        slots = set()
+        for cid, slot in plans.get(index, {}).items():
+            if cid in ('miaowu', 'miaowu_link', 'link_category'):
+                continue
+            card = _find_card(root, cid)
+            if (not card or card.get('ID') != cid or card['No'] not in tw.rows['renwuzhi_card']
+                    or type(slot) is not int or not 1 <= slot <= EQUIP_PLAN_SLOT_NUM or slot in slots):
+                break
+            slots.add(slot)
+        else:
+            if slots:
+                return index
+    return 0
+
+
+def repair_current_plan(state, tw):
+    root = _cards_root(state)
+    if root and not root.get('current_plan') and (index := active_plan(root, tw)):
+        root['current_plan'] = index
+
+
 def _card_plan_save(work, tw, plan_index, plan_dict, miaowu_link):
     if type(plan_index) is not int or not 1 <= plan_index <= EQUIP_PLAN_INDEX_NUM:
         return ERR_INVALID_PLAN_INDEX, False
@@ -1428,6 +1708,7 @@ def _card_plan_save(work, tw, plan_index, plan_dict, miaowu_link):
     if last_switch is not None:
         plans['last_switch_ts'] = last_switch
     root['equip_plans'] = plans
+    repair_current_plan(work, tw)
     return ERR_OK, True
 
 
@@ -1448,7 +1729,9 @@ def _card_plan_switch(work, tw, plan_index, now):
     plans = root.get('equip_plans') or {}
     if not isinstance(plans.get(plan_index), dict):
         return ERR_INVALID_PLAN_INDEX, False
-    if root.get('current_plan', 0) == plan_index:
+    # PersonaChuzhan.save_plan/switch_to_plan:373,378 and _handle_switch_plan:446.
+    # First explicit confirmation after auto-selection starts the normal cooldown.
+    if root.get('current_plan', 0) == plan_index and plans.get('last_switch_ts'):
         return ERR_PLAN_INDEX_NOT_CHANGE, False
     cooldown = (tw.rows['renwuzhi_card_misc'].get(1) or {}).get('plan_switch_cd', 3)
     last = plans.get('last_switch_ts', 0)
@@ -1527,97 +1810,539 @@ def _task_root(work):
     return root
 
 
-def _task_start(work, tw, story_no):
+def _story_id(tw, number):
+    row = tw.rows.get('tasks', {}).get(number, {})
+    if row.get('task_type') != 5:
+        return None
+    # 34257 is the first node of story 6 and has no persona_id.
+    if row.get('persona_id'):
+        return row['persona_id']
+    nodes = generation_index(tw, 'persona', 'owners', lambda: {
+        n: key for key, story in tw.rows.get('renwuzhi_task_story', {}).items()
+        for n in story['show_task']})
+    return nodes.get(number)
+
+
+def owns(tw, number):
+    return _story_id(tw, number) in tw.rows.get('renwuzhi_task_story', {})
+
+
+def _instances(tw, tasks):
+    from . import chapter
+    return [(key, item) for key, item in chapter.instances(tasks) if owns(tw, item['No'])]
+
+
+def active_task(tw, actor, number):
+    if not owns(tw, number) or not actor.properties.has_root(TASK_ROOT):
+        return False
+    root = actor.properties.snapshot_root(TASK_ROOT, View.OWNER)
+    return root['stories'].get(_story_id(tw, number), {}).get('continue_task_no') == number
+
+
+def story_view(data, tw):
+    """Validate this family in isolation before the ordinary main-story validator."""
+    from . import chapter, chapter_rules as rules
+    stories = data.get(TASK_ROOT, {}).get('stories', {})
+    done = data[chapter.FINISHED]
+    if stories:
+        completed = {n for k, story in stories.items() for n in story.get('completed', ())
+                     if _story_id(tw, n) == k and done.get(n) is True}
+        if completed:
+            data = {**data, chapter.FINISHED: {n: v for n, v in done.items() if n not in completed}}
+    active = _instances(tw, data[chapter.TASKS])
+    if not active:
+        return data
+    key, item = active[0]
+    number = item['No']
+    sid = _story_id(tw, number)
+    story = data.get(TASK_ROOT, {}).get('stories', {}).get(sid, {})
+    row = tw.get('tasks', number)
+    if (len(active) != 1 or not INSTANCE_ID.fullmatch(key) or item.get('ID') != key
+            or item.get('state') != chapter.DOING or story.get('ID') != sid
+            or story.get('continue_task_no') != number
+            or data.get('base', {}).get('level', 0) < row['open_level']):
+        raise FieldError((chapter.TASKS,), 'invalid_persona_task')
+    checked = item
+    if item.get(rules.DIALOG) is True and _monologue(tw, row):
+        checked = {k: v for k, v in item.items() if k != rules.DIALOG}
+    rules.validate(tw, checked, row)
+    if rules.DEBATE in item or rules.AFTER_TASKS in item:
+        from . import tasks
+        if (not item.get(rules.DEBATE) or tasks._outcome(tw, number, story.get('answers'))
+                != tuple(item.get(rules.AFTER_TASKS, ()))):
+            raise FieldError((chapter.TASKS,), 'debate_branch')
+    return {**data, chapter.TASKS: {k: v for k, v in data[chapter.TASKS].items()
+                                   if k != key and not (k == chapter.CURRENT and v == key)}}
+
+
+def _period_start(tw, now, weekdays):
+    day = day_play.game_day(tw, now)
+    return day - timedelta(days=min((day.isoweekday() - d) % 7 for d in weekdays))
+
+
+def task_start(state, tw, story_no, now=None):
     if type(story_no) is not int or story_no not in tw.rows['renwuzhi_task_story']:
-        return ERR_TASK_HAS_NOT_OPEN, {}, False
-    root = work.get(TASK_ROOT)
-    stories = root.get('stories') if isinstance(root, dict) else None
-    if isinstance(stories, dict) and story_no in stories:
-        return ERR_TASK_HAS_GET, {}, False
-    root = _task_root(work)
-    story_row = tw.rows['renwuzhi_task_story'][story_no]
-    show = story_row.get('show_task') or ()
-    root['stories'][story_no] = {
-        'ID': story_no, 'finish_task': [], 'stage_reward': {},
-        'continue_task_no': show[0] if show else 0, 'now_route': [],
-    }
-    return ERR_OK, {}, True
+        return ERR_TASK_HAS_NOT_OPEN, {}
+    row = tw.get('renwuzhi_task_story', story_no)
+    first = row['show_task'][0]
+    if state.get('base', {}).get('level', 0) < tw.get('tasks', first)['open_level']:
+        return ERR_TASK_HAS_NOT_OPEN, {}
+    root = state.get(TASK_ROOT, {})
+    if story_no in root.get('stories', {}):
+        return ERR_TASK_HAS_GET, {}
+    now = int(time.time()) if now is None else now
+    cfg = tw.get('renwuzhi_consts', 1)
+    previous = root.get('cycle_start_num_refresh_ts', 0)
+    count = root.get('cycle_start_num', 0)
+    if _period_start(tw, now, cfg['refresh_time']) > _period_start(tw, previous, cfg['refresh_time']):
+        count = 0
+    if count >= cfg['refresh_num']:
+        return ERR_TASK_START_NUM_NO_ENOUGH, {}
+    root = _task_root(state)
+    root.update(cycle_start_num=count + 1, cycle_start_num_refresh_ts=max(previous, now))
+    root['stories'][story_no] = dict(ID=story_no, finish_task=[], stage_reward={},
+                                    continue_task_no=first, now_route=[])
+    return ERR_OK, {}
 
 
-def task_start(state, tw, story_no):
-    work = _work(state, (TASK_ROOT,))
-    code, data, applied = _task_start(work, tw, story_no)
-    if code == ERR_OK and applied:
-        _commit(state, work)
-    return code, data
-
-
-def _task_continue(work, tw, story_no, node_no):
-    if type(story_no) is not int or story_no not in tw.rows['renwuzhi_task_story']:
-        return ERR_TASK_HAS_NOT_OPEN, {}, False
-    root = work.get(TASK_ROOT)
-    story = (root.get('stories') or {}).get(story_no) if isinstance(root, dict) else None
-    if not isinstance(story, dict):
-        return ERR_TASK_HAS_NOT_OPEN, {}, False
-    story_row = tw.rows['renwuzhi_task_story'][story_no]
-    finish = story.get('finish_task') or []
-    if type(node_no) is not int:
-        return ERR_TASK_NO_BACK, {}, False
-    if node_no == 0:
-        node = 0
-        for task_no in story_row.get('show_task') or ():
-            if task_no not in finish:
-                node = task_no
-                break
-        if not node:
-            return ERR_TASK_NO_CONTINUE, {}, False
-    else:
-        if node_no not in finish:
-            return ERR_TASK_NO_BACK, {}, False
-        node_row = tw.rows['renwuzhi_task_story_node'].get(node_no) or {}
-        save_point = node_row.get('save_point')
-        if save_point is None or save_point not in (root.get('back_node_ending_value') or {}):
-            return ERR_TASK_NO_BACK_NODE, {}, False
-        node = node_no
-    root = _task_root(work)
-    story = root['stories'][story_no]
-    applied = story.get('continue_task_no') != node
-    story['continue_task_no'] = node
-    return ERR_OK, {'fetch_task': node}, applied
+def _accept(state, tw, story, number):
+    from . import chapter
+    points = generation_index(tw, 'persona', 'saves', lambda: {
+        r['save_point'] for r in tw.rows['renwuzhi_task_story_node'].values() if r.get('save_point')})
+    if number in points:
+        story.setdefault('checkpoints', {})[number] = dict(
+            route=list(story['now_route']), ending=dict(story.get('ending', {})),
+            variables=dict(story.get('variables', {})))
+    key = chapter._offer(state.setdefault(chapter.TASKS, {}), number)
+    state[chapter.TASKS][key]['state'] = chapter.DOING
+    story['continue_task_no'] = number
+    return key
 
 
 def task_continue(state, tw, story_no, node_no=0):
-    work = _work(state, (TASK_ROOT,))
-    code, data, applied = _task_continue(work, tw, story_no, node_no)
-    if code == ERR_OK and applied:
-        _commit(state, work)
-    return code, data
+    from . import chapter
+    cfg = tw.rows['renwuzhi_task_story'].get(story_no) if type(story_no) is int else None
+    root = state.get(TASK_ROOT, {})
+    story = root.get('stories', {}).get(story_no) if cfg else None
+    if not story:
+        return ERR_TASK_HAS_NOT_OPEN, {}
+    if type(node_no) is not int:
+        return ERR_TASK_NO_BACK, {}
+    tasks = state.get(chapter.TASKS, {})
+    active = _instances(tw, tasks)
+    if active and _story_id(tw, active[0][1]['No']) != story_no:
+        return ERR_TASK_ONLY_CONTINUE, {}
+    number = story.get('continue_task_no')
+    saved = None
+    if node_no and not (node_no == number == cfg['show_task'][0] and not story['finish_task']):
+        if node_no not in cfg['show_task'] or node_no not in story['finish_task']:
+            return ERR_TASK_NO_BACK, {}
+        number = tw.get('renwuzhi_task_story_node', node_no).get('save_point')
+        saved = story.get('checkpoints', {}).get(number)
+        if number not in root.get('back_node_ending_value', {}) or not saved:
+            return ERR_TASK_NO_BACK_NODE, {}
+    if not number or _story_id(tw, number) != story_no:
+        return ERR_TASK_NO_CONTINUE, {}
+    if state['base']['level'] < tw.get('tasks', number)['open_level']:
+        return ERR_TASK_HAS_NOT_OPEN, {}
+    if saved:
+        story.update(now_route=list(saved['route']), ending=dict(saved['ending']),
+                     variables=dict(saved['variables']))
+        story.pop('answers', None)
+        if active:
+            old = active[0][0]
+            del tasks[old]
+            if tasks.get(chapter.CURRENT) == old:
+                tasks.pop(chapter.CURRENT)
+    if saved or not active:
+        _accept(state, tw, story, number)
+    return ERR_OK, {'fetch_task': number}
 
 
-def finish_node(state, tw, story_no, node_no, ending_value=0):
-    """Mark one story node finished and record its save point ending value.
-
-    Runtime/task hook helper (not an RPC): appends node_no to finish_task and
-    now_route, and writes back_node_ending_value[save_point] when the node row
-    declares one. Returns (ok, is_new).
-    """
-    root = state.get(TASK_ROOT)
-    story = (root.get('stories') or {}).get(story_no) if isinstance(root, dict) else None
-    if not isinstance(story, dict):
+def finish_node(state, tw, story_no, node_no):
+    root = state[TASK_ROOT]
+    story = root['stories'][story_no]
+    if node_no not in tw.get('renwuzhi_task_story', story_no)['show_task']:
         return False, False
-    node_row = tw.rows['renwuzhi_task_story_node'].get(node_no)
-    if node_row is None:
-        return False, False
-    finish = story.setdefault('finish_task', [])
-    is_new = node_no not in finish
-    if is_new:
-        finish.append(node_no)
-        story.setdefault('now_route', []).append(node_no)
-    save_point = node_row.get('save_point')
-    if save_point is not None:
-        root.setdefault('back_node_ending_value', {})[save_point] = int(ending_value)
-    state[TASK_ROOT] = root
-    return True, is_new
+    node = tw.get('renwuzhi_task_story_node', node_no)
+    fresh = node_no not in story['finish_task']
+    if fresh:
+        story['finish_task'].append(node_no)
+    if node_no not in story['now_route']:
+        story['now_route'].append(node_no)
+    point = node.get('save_point')
+    saved = story.get('checkpoints', {}).get(point)
+    if saved:
+        # check_save_point reads membership. The complete maps are private.
+        root['back_node_ending_value'][point] = next(iter(saved['ending'].values()), 0)
+        root['back_node_route'][point] = len(saved['route'])
+    return True, fresh
+
+
+def grant_persona_reward(state, tw, items, number, rng, informs):
+    """rewards[83208..83262]: matching level band has one roll per listed entry."""
+    row = tw.get('rewards', number)
+    cards = grant_reward(state, tw, items, number, rng)
+    for token, low, high in row.get('gamescore', ()):
+        tw.get('wealth_token_definition', token)
+        wallet = state['base'].setdefault('festival_coins', {})
+        wallet[token] = wallet.get(token, 0) + rng.randint(low, high)
+    for (lo, hi), extra in zip(row.get('reward_level_limit', ()), row.get('extra_reward_list', ()),
+                               strict=True):
+        if lo <= state['base']['level'] <= hi:
+            for child in extra:
+                cards = _merge_cards(cards, grant_reward(state, tw, items, child, rng))
+    obtain_cards(state, tw, cards, rng, informs)
+
+
+def _monologue(tw, row):
+    from . import chapter_rules as rules
+    return (tw.rows.get('finish_task_dialogs', {}).get(row['no'], {}).get('type') == 2
+            and not any(rules.requirements(tw, row)))
+
+
+def _in_range(value, low, high):
+    return (low == 'M' or value >= int(low)) and (high == 'M' or value <= int(high))
+
+
+def _eligible(story, row):
+    # Same interval notation as tasks._ending. Each outer group is an
+    # alternative (e.g. meter 62 <= -5 or >= 5), inner tests must all pass.
+    ranges = row.get('ending_value')
+    if ranges and not any(all(_in_range(story.get('ending', {}).get(int(m), 0), lo, hi)
+                              for m, lo, hi in group) for group in ranges):
+        return False
+    return all(_in_range(story.get('variables', {}).get(k, 0), lo, hi)
+               for k, lo, hi in row.get('variable_get_need', ()))
+
+
+def _advance_route(story, tw, row, item):
+    from . import chapter_rules as rules
+    changes = []
+    if row.get('reward_table_no'):
+        changes.append(row['reward_table_no'])
+    for key, slot in story.pop('answers', {}).items():
+        changes.extend(tw.get('debate', key).get(f'award_{slot}', ()))
+    for number in changes:
+        reward = tw.get('rewards', number)
+        for field, source in (('ending', 'ending_value'), ('variables', 'task_variable_change')):
+            for key, amount in reward.get(source, ()):
+                values = story.setdefault(field, {})
+                values[key] = values.get(key, 0) + amount
+        for key, value in reward.get('ending_value_set', ()):
+            story.setdefault('ending', {})[key] = value
+    if row['no'] in tw.get('renwuzhi_task_story', story['ID'])['unlock_task']:
+        return 0
+    options = item.get(rules.AFTER_TASKS) or row.get('post_task', ())
+    eligible = [n for n in options if _story_id(tw, n) == story['ID']
+                and _eligible(story, tw.get('tasks', n))]
+    if len(eligible) != 1:
+        raise FieldError((TASK_ROOT,), 'persona_branch')
+    return eligible[0]
+
+
+def _settle(state, tw, items, tid, informs):
+    from . import chapter, task_materials
+    tasks = state[chapter.TASKS]
+    item = tasks[tid]
+    number = item['No']
+    row = tw.get('tasks', number)
+    sid = _story_id(tw, number)
+    story = state[TASK_ROOT]['stories'][sid]
+    if story['continue_task_no'] != number:
+        raise FieldError((TASK_ROOT,), 'persona_owner')
+    if chapter._material_targets(tw, row, state['base']['level']) and task_materials.settle(state, tw, tid):
+        raise FieldError((TASK_ROOT,), 'persona_material')
+    following = _advance_route(story, tw, row, item)
+    done = story.setdefault('completed', [])
+    if number not in done:
+        if row.get('reward_table_no'):
+            grant_reward(state, tw, items, row['reward_table_no'], random.SystemRandom())
+        done.append(number)
+    state[chapter.FINISHED][number] = True
+    _, fresh = finish_node(state, tw, sid, number)
+    if fresh:
+        for reward in tw.get('renwuzhi_task_story_node', number).get('first_reward', ()):
+            grant_persona_reward(state, tw, items, reward, random.SystemRandom(), informs)
+    del tasks[tid]
+    tracked = tasks.get(chapter.CURRENT) == tid
+    if tracked:
+        del tasks[chapter.CURRENT]
+    story['continue_task_no'] = 0
+    if following:
+        key = _accept(state, tw, story, following)
+        if tracked:
+            tasks[chapter.CURRENT] = key
+    return following, fresh
+
+
+async def _enter(world, player, target):
+    if not target or target[0] in player.session.missing_maps:
+        return
+    scene, xyz, yaw = target
+    if scene == player.actor.body.spaceno:
+        await world.transform_locked(player, xyz, yaw, source='chapter')
+        return
+    await world.visits.story_transfer(player, scene, xyz, yaw, 'persona')
+
+
+def _entry_target(tw, row):
+    from . import chapter_rules, story_engine
+    from .tables import position
+    target = story_engine.transfer_target(tw, row)
+    objective = row.get('target_position')
+    if (not target or not position(objective) or target[0] != row.get('target_space')
+            or target[1] != row.get('fetch_space_position') or not row.get('persona_id')
+            or math.dist(target[1], objective) <= chapter_rules.NPC_RADIUS):
+        return target
+    # Wave 9 P13577: a copied fetch point can belong to a different map.
+    # Require evidence for BOTH origins, not a distance-only teleport rule.
+    def origins():
+        result = {}
+        for other in tw.rows['tasks'].values():
+            point = other.get('fetch_space_position')
+            scene = other.get('fetch_space_no')
+            if (other.get('persona_id') and position(point) and position(other.get('target_position'))
+                    and scene == other.get('target_space') and scene in tw.rows['scene_info']
+                    and math.dist(point, other['target_position']) <= chapter_rules.NPC_RADIUS):
+                maps = result.setdefault((other['persona_id'], point), set())
+                maps.add(tw.get('scene_info', scene)['map_no'])
+        return result
+
+    info = tw.get('scene_info', target[0])
+    known = generation_index(tw, 'persona', 'fetch_origins', origins)
+    if (position(info.get('entrance')) and math.dist(info['entrance'], objective) <= chapter_rules.NPC_RADIUS
+            and known.get((row['persona_id'], target[1]), set()) - {info['map_no']}):
+        return story_engine.transfer_target(tw, {}, target[0])
+    return target
+
+
+# data/cutscene/scene42184 and scene42198 both contain BText followed
+# by End. BText.istart:22–33 uses .5 for out_time. ScreenEffectManager:
+# 149–167 resets motion blur with (0, 0, .5, .5) and filters over .1s.
+# SERVER_DRAFT_POLICY: allow a blend interval for rendering after exit, and
+# bound the wait for an optional exit notice to one such interval as well.
+_BLEND_SECONDS = .5
+
+
+@dataclass
+class _SceneChange:
+    epoch: int
+    movies: tuple
+    exited: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task | None = None
+
+
+def movie_exit(session, data):
+    """A post-CUTSCENE_EXIT hint only. It can never create a trip or grant a task."""
+    player = getattr(session.app.world, 'players', {}).get(session.entity.guid)
+    if not player or player.session is not session or type(data) is not dict:
+        return
+    change = getattr(player.view, 'persona_change', None)
+    if (change and change.epoch == player.view.epoch and type(data.get('cg_id')) is int
+            and data['cg_id'] in change.movies):
+        change.exited.set()
+
+
+async def _after_movie(world, player, change, tid, number, dest):
+    from . import chapter, visits
+    view, session = player.view, player.session
+    try:
+        try:
+            async with asyncio.timeout(_BLEND_SECONDS):
+                await change.exited.wait()
+        except TimeoutError:
+            pass
+        await asyncio.sleep(_BLEND_SECONDS)
+        async with player.lock:
+            if (session.state != 'IN_GAME' or world.players.get(player.actor.guid) is not player
+                    or player.session is not session or player.view is not view or change.epoch != view.epoch
+                    or view.persona_change is not change or player.pending or player.combat.dead
+                    or player.air.active or visits.occupied(world, player)
+                    or not active_task(world.tw, player.actor, number)):
+                return
+            tasks = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+            if tasks.get(tid, {}).get('No') != number or tasks[tid].get('state') != chapter.DOING:
+                return
+            session.log('protocol', event='persona_movie_transfer', dest=dest[0],
+                        epoch=view.epoch, exit_seen=change.exited.is_set())
+            await _enter(world, player, dest)
+    except (ConnectionError, TimeoutError):
+        await session.conn.close()
+    except Exception as exc:
+        world.app.gaps.error(exc, session)
+        await session.conn.close()
+    finally:
+        if view.persona_change is change:
+            view.persona_change = None
+
+
+async def enter_story(world, player, number):
+    waiting = getattr(player.view, 'persona_change', None)
+    if waiting and waiting.epoch == player.view.epoch:
+        return
+    row = world.tw.get('tasks', number)
+    current = player.actor.body.spaceno
+    if current in world.tw.get('renwuzhi_consts', 1)['space_list']:
+        return
+    if row.get('parallel_universes') != current:
+        await _enter(world, player, _entry_target(world.tw, row))
+
+
+async def request_locked(world, player, name, tid, item, stuffs=None, *extra):
+    """C2S requests can only mark a real, owned and still pending objective."""
+    from . import chapter, chapter_rules as rules, story_engine, story_monsters, tasks, task_receiver
+    from .movement import movement_delivery
+    tw, body, session = world.tw, player.actor.body, player.session
+    number = item['No']
+    row = tw.get('tasks', number)
+    if (player.combat.dead or item['state'] != chapter.DOING or player.air.active
+            or not active_task(tw, player.actor, number)):
+        return await chapter._failure(session, name, tid, number, chapter.STATE_ERROR)
+    if name == 'try_transfer_to_task_inst':
+        if not world.visits.is_dungeon(body.spaceno):
+            await enter_story(world, player, number)
+        return
+    scene = row.get('parallel_universes') or row.get('target_space')
+    if scene and scene != body.spaceno:
+        return 'wrong_scene'
+    missing = list(rules.missing(tw, row, item))
+    if _monologue(tw, row) and not item.get(rules.DIALOG):
+        missing.append(rules.DIALOG)
+    if name in rules.REQUESTS:
+        key = rules.REQUESTS[name]
+        if key not in missing or not story_engine.in_range_generic(tw, row, key, body.spaceno, body.position):
+            return await chapter._failure(session, name, tid, number, rules.REQUIRED[key])
+        if key == rules.DEBATE:
+            if (len(extra) != 2 or type(stuffs) is not list or extra[1] != []
+                    or not all(type(n) is int for n in stuffs)):
+                return 'debate_branch'
+            clicks = extra[0]
+            ok, branch = story_engine.debate_choice(tw, row['ques_argue_no'], stuffs, extra[1])
+            if not ok or tasks._outcome(tw, number, clicks) != tuple(branch):
+                return 'debate_branch'
+
+            def answer(state):
+                state[TASK_ROOT]['stories'][_story_id(tw, number)]['answers'] = clicks
+                state[chapter.TASKS][tid].update({key: True, rules.AFTER_TASKS: branch})
+                return b'debate'
+
+            receipt = await world.change_locked(player, 'persona.debate.' + tid, answer)
+            await chapter.notify_locked(world, player, receipt, tid, number, chapter.MODIFY, keys=(key,))
+            return
+        if key == rules.NORMAL_Q and not chapter.valid_answer_percent(stuffs):
+            return 'invalid_answer'
+        if key == rules.CUTSCENE and len(missing) != 1:
+            return 'premature_animation'
+        return await chapter._mark(world, player, tid, number, key)
+    if name == task_receiver.HAND_IN and rules.HAND_IN in missing and chapter._near_receiver(tw, row, body):
+        return await chapter._generic_hand_in_locked(world, player, name, tid, number, row, item, stuffs)
+    if name != 'finish_task' or missing:
+        if name == 'finish_task' and missing == [rules.CUTSCENE]:
+            return await chapter.play_finish_animation(player, tid, row)
+        return await chapter._failure(session, name, tid, number,
+                                      rules.REQUIRED[missing[0]] if missing else chapter.STATE_ERROR)
+    outcome, informs = [], []
+
+    def settle(state):
+        outcome.extend(_settle(state, tw, world.normal_items, tid, informs))
+        return b'finished'
+
+    try:
+        receipt = await world.change_locked(player, 'chapter.finish_task.' + tid, settle)
+    except FieldError as exc:
+        code = 119 if exc.reason in ('bag_full', 'over_limit') else chapter.STATE_ERROR
+        return await chapter._failure(session, name, tid, number, code)
+    following, fresh = outcome
+    # The generic chapter notifier groups unknown families with main quests.
+    # Announce this successor alone, leaving the player's main tracker intact.
+    story_monsters.reconcile(world, player)
+    async with movement_delivery(session):
+        await world.flush_owner(player)
+        await chapter._announce(player, tw, tid, number, chapter.DELETE, client=True)
+        for inform in informs:
+            await session.reply('rpc_renwuzhi_card_obtain_inform', *inform)
+        if following:
+            active = player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+            (next_id, _), = _instances(tw, active)
+            await chapter._announce(player, tw, next_id, following, chapter.INSERT)
+        else:
+            await session.reply('renwuzhi_task_finish', ERR_OK, dict(finish_task=number, is_new=fresh))
+    await world.app.db.delivered(receipt)
+    if not following:
+        return
+    next_row = tw.get('tasks', following)
+    dest = story_engine.finish_transfer_target(tw, row)
+    if not dest and (next_row.get('fetch_space_no') or
+                     next_row.get('parallel_universes', body.spaceno) != body.spaceno):
+        dest = _entry_target(tw, next_row)
+    if dest:
+        movies = tuple(no for no, kind in zip(row.get('animation_no', ()), row.get('animation_type', ()))
+                       if kind == 1)
+        if movies and dest[0] != body.spaceno and item.get(rules.CUTSCENE):
+            # Run outside the player lock so the same TCP stream can deliver
+            # the end-of-movie marker. Always use the shared visit/AOI path.
+            change = player.view.persona_change = _SceneChange(player.view.epoch, movies)
+            change.task = asyncio.create_task(_after_movie(world, player, change, next_id, following, dest))
+        else:
+            await _enter(world, player, dest)
+
+
+async def travel(session, name, args):
+    """Intercept only the active story's map or its TW exit, or an owned training exit."""
+    if name not in ('apply_enter_space', 'apply_exit_space', 'apply_quit_space'):
+        return False
+    from hjyy.entities.avatar_members.imp_instance import normalize_control
+    from . import b3_collect_look, chapter, visits
+    world = session.app.world
+    player = getattr(world, 'players', {}).get(session.entity.guid)
+    if not player or player.session is not session:
+        return False
+    tw = world.tw
+    scene = player.actor.body.spaceno
+    if not tw.rows.get('renwuzhi_consts'):
+        return False
+    if name != 'apply_enter_space':
+        if scene not in tw.get('renwuzhi_consts', 1)['space_list']:
+            return False
+    elif (len(args) != 3 or type(args[0]) is not int
+          or not (tw.rows['scene_info'].get(scene, {}).get('is_persona')
+                  or tw.rows['scene_info'].get(args[0], {}).get('is_persona'))):
+        return False
+    async with player.lock:
+        if (player.pending or world.players.get(session.entity.guid) is not player
+                or session.state != 'IN_GAME'):
+            return False
+        scene = player.actor.body.spaceno
+        if name != 'apply_enter_space':
+            if scene in tw.get('renwuzhi_consts', 1)['space_list']:
+                return await b3_collect_look.exit_training(world, player)
+            return False
+        dest, instance, control = args
+        # renwuzhi_task_service:180,203 sends (space, ''). The common flags
+        # grant no authority to supply a pose or a private instance id.
+        if instance not in ('', b'') or normalize_control(control) is None:
+            return False
+        info = tw.rows['scene_info'].get(scene, {})
+        if info.get('is_persona') and dest == (info.get('out_space_no_online') or visits.DEFAULT_RETURN_SCENE):
+            yaw = tw.rows['scene_info'].get(dest, {}).get('orientation')
+            target = world.visits.return_point(player, (dest, info.get('out_point'), yaw))
+            await _enter(world, player, target)
+            return True
+        active = _instances(tw, player.actor.properties.snapshot_root(chapter.TASKS, View.OWNER))
+        if not active:
+            return False
+        number = active[0][1]['No']
+        if tw.get('tasks', number).get('parallel_universes') != dest:
+            return False
+        if not (player.combat.dead or world.visits.is_dungeon(scene) or visits.occupied(world, player)):
+            await enter_story(world, player, number)
+        return True
+
+
+def training_kill(state, tw, number, task_id, scene):
+    from . import b3_collect_look
+    return b3_collect_look.training_kill(state, tw, number, task_id, scene)
 
 
 def _task_stage_reward(work, tw, items, story_no, stage, now, rng):
@@ -1634,21 +2359,21 @@ def _task_stage_reward(work, tw, items, story_no, stage, now, rng):
     if stage in rewards_map:
         return ERR_TASK_HAS_GET, False
     need = story_row.get(f'stage_num_{stage}', 0)
-    if len(story.get('finish_task') or []) < need:
+    progress = sum(tw.get('renwuzhi_task_story_node', n)['rarity']
+                   for n in story_row['show_task'] if n in story['finish_task'])
+    if progress < need:
         return ERR_TASK_START_NUM_NO_ENOUGH, False
     reward_no = story_row.get(f'stage_reward_{stage}')
     if not reward_no or reward_no not in tw.rows['rewards']:
         return ERR_INVALID_PARA, False
-    _cards, stuffs = roll_reward(tw, reward_no, rng)
-    for no, count in stuffs.items():
-        items.grant(work, no, count)
+    grant_persona_reward(work, tw, items, reward_no, rng, [])
     rewards_map[stage] = int(now)
     return ERR_OK, True
 
 
 def task_stage_reward(state, tw, items, story_no, stage, now=0, rng=None):
     rng = rng if rng is not None else random.Random()
-    work = _work(state, (TASK_ROOT, NORMAL_BAG))
+    work = _work(state, (TASK_ROOT, NORMAL_BAG, 'base', CARDS_ROOT))
     code, applied = _task_stage_reward(work, tw, items, story_no, stage, now, rng)
     if code == ERR_OK and applied:
         _commit(state, work)
@@ -1673,12 +2398,9 @@ def _poker_exchange_token(work, tw, now, festival_coins):
     row = tw.rows['renwuzhi_poker_param'].get(1) or {}
     buys = row.get('buy_chouma') or ()
     root = _poker_root(work)
-    day = day_index(now)
-    times = root.get('token_purchase_day_times', 0)
-    if root.get('purchase_reset_day') != day:
-        times = 0
-        root['purchase_reset_day'] = day
+    if advance_day(root, 'purchase_reset_day', now, tw):
         root['token_purchase_day_times'] = 0
+    times = root['token_purchase_day_times']
     if times >= len(buys):
         return {'e_c': ERR_POKER_EXCHANGE_DAY_TIMES_REACH_LIMIT, 'token_num': 0}, False
     gold_cost = buys[times][1]

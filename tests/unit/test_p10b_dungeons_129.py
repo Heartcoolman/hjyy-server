@@ -14,7 +14,8 @@ from hjyy.entities.base import Entity
 from hjyy.entities.avatar_members import imp_p10_fuben_shop as shop_rpc
 from hjyy.protocol.prop_codec import decode
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import boss_ai, day_play, dungeon, p10_fuben_shop as shop
+from hjyy.services import (boss_ai, day_play, dungeon, dungeon_interactions, kill_rewards,
+                           p10_fuben_shop as shop)
 from hjyy.services.dungeon_flow import DungeonFlow
 from hjyy.services.item_routing import destination
 from hjyy.sync.p10_shenbing import entries
@@ -256,6 +257,7 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
         flow.pump(self.world, inst, 5.)
         boss = inst.boss_actors[18027]
         boss.body.died = 5.
+        boss.body.attrs['HP'] = 0
         flow.record_kill(self.world, inst, boss)
         flow.pump(self.world, inst, 6.)
         self.assertTrue(flow.gameplay_checks)
@@ -269,7 +271,12 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
             scene = opts[f'room{index}_no']
             for k, serial in enumerate(sorted(flow.room_targets[index]), 1):
                 actor = inst.by_serial[serial]
-                self.assertEqual(actor.template, self.tw.get(f'spaces.s{scene}.monster', k)['monster_no'])
+                entry = self.tw.get(f'spaces.s{scene}.monster', k)
+                self.assertEqual(actor.template, entry['monster_no'])
+                self.assertEqual((actor.body.point.scene, actor.body.point.serial), (scene, k))
+                self.assertEqual(actor.body.position, entry['position'])
+                self.assertEqual(flow.room_scene(pid), scene)
+                actor.body.attrs['HP'] = 0
                 actor.body.died = 7. + index
                 self.assertTrue(flow.record_kill(self.world, inst, actor))
                 self.assertFalse(flow.record_kill(self.world, inst, actor))
@@ -299,7 +306,8 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(flow.room_status()[1], [2, [b'player']])
                 self.assertEqual(flow.monster_target, {18038: [0, 5]})
             for point in sorted(flow.interactive - flow.used_points):
-                flow.use_points(flow.interact_points[point]['position'], now)
+                if flow.point_event(self.world, point):
+                    self.assertTrue(flow.complete_point(self.world, point, now))
             for serial in flow._active_trap_serials():
                 if flow.traps[serial].get('type') in (0, 1, None):
                     flow.trigger_trap(self.world, inst, serial, now=now)
@@ -399,13 +407,15 @@ class FormalFlows(unittest.IsolatedAsyncioTestCase):
         flow = inst.flow
         flow._fire_event(self.world, inst, 3, 0.)
         self.assertIn((3, 3), flow.emitted_events)
-        pos = flow.interact_points[1]['position']
-        flow.use_points(pos, 1.)
+        self.assertIn(('rpc', 'rpc_instance_create_effect', flow.events[3]['instance_name_anim']),
+                      flow.outbox)
+        self.assertFalse(flow.complete_point(self.world, 1, 1.))
         self.assertFalse(flow.used_points)
         flow._fire_event(self.world, inst, 71, 1.)
-        flow.use_points(inst.entrance, 1.)
+        self.assertFalse(flow.complete_point(self.world, 2, 1.))
         self.assertFalse(flow.used_points)
-        flow.use_points(pos, 1.)
+        self.assertTrue(flow.complete_point(self.world, 1, 1.))
+        self.assertFalse(flow.complete_point(self.world, 1, 1.))
         flow.pump(self.world, inst, 1.)
         self.assertIn(23, flow.triggered_traps)
         inst = self.build(2085)
@@ -506,6 +516,9 @@ class DungeonShop(unittest.TestCase):
 
     def test_recent_completion_adds_quota_and_trial_requires_actual_progress(self):
         row = self.tw.get('fuben_shops_items', 278)
+        self.assertEqual(self.bag['level_refresh_week'], 129)
+        # Legacy 160+ snapshot uses unlock_* (conditions 2 and 8).
+        self.bag['level_refresh_week'] = 160
         finished = self.state['instance_data']['finished_inst_no']
         for stamp in (1, self.now - 7 * 86400, self.now + 1):
             finished[2084] = stamp
@@ -522,11 +535,16 @@ class DungeonShop(unittest.TestCase):
         self.assertEqual(self.purchase(269), shop.LOCKED)
         self.state['trial']['trial_max_level_data'][0] += 1
         self.assertEqual(self.purchase(269), shop.OK)
-        self.bag['level_refresh_week'] = 129
+        shop.refresh(self.state, self.tw, self.now + 7 * 86400)
+        self.assertEqual(self.bag['level_refresh_week'], 129)
+        self.assertEqual(self.purchase(269), shop.LOCKED)
         self.assertEqual(shop.quota(self.state, self.tw, row, self.now), 1)
         self.bag['jf_level_up_time'] = self.now
         self.state['trial_single'] = {'duanwei': 4, 'trial_week_max_level': 70}
         self.assertEqual(shop.quota(self.state, self.tw, row, self.now), 7)
+        self.state['trial_single']['duanwei'] = 9
+        self.base['fuben_low'] = 5000
+        self.assertEqual(self.purchase(269), shop.OK)
 
     def test_focus_black_market_and_self_reliant_rewards(self):
         self.assertEqual(shop.attention(self.state, self.tw, [1, 1, 2], 1), shop.OK)
@@ -628,7 +646,67 @@ class RaidPeer(coop.Peer):
             super()._handle(method, msg)
 
 
-class RaidSockets(OfflineTest):
+class RaidProgress:
+    """Timer and encounter fixtures shared by both socket regression suites."""
+
+    async def step(self, delay=0):
+        self.clock += delay
+        await self.mgr.tick(self.clock, time.time())
+
+    @staticmethod
+    def kill(actor):
+        actor.body.attrs['HP'] = 0
+        actor.body.died = time.time()
+
+    async def light_fire(self, inst, serial):
+        """Use the actual actor and wait for the channel before the graph can change."""
+        player, peer, flow = self.players[0], self.peers[0], inst.flow
+        point = flow.interact_points[serial]
+        await self.step()  # flush warps queued by the previous fixture pump
+        player.actor.body.position = point['position']
+        await self.step()
+        self.assertEqual(tuple(player.actor.body.position), tuple(point['position']))
+        key = f"{point['No']}_{point['state']}"
+        change = self.world.tw.get('com_change', key)
+        wire, data = await self.interact_actor(peer, key, serial)
+        self.assertNotIn(serial, flow.used_points)
+        await peer.call('rpc_interactcom_change_state', wire, change['change_state_id'][0],
+                        {'way_id': change['change_way_1'][0][0], 'stuff_id': 0})
+        self.assertEqual(await peer.wait_rpc('rpc_interactcom_change_state_back'), [0])
+        await self.step(change['change_wait_time_1'][0][0])
+        self.assertIn(serial, flow.used_points)
+        await peer.wait_for(lambda: data['No'] == f"{point['No']}_{change['change_state_id'][0]}".encode())
+
+    async def interact_actor(self, peer, key, serial):
+        def found():
+            return next(((wire, fields) for kind, wire, fields in peer.scene_objects.values()
+                         if kind == b'InteractComEntity' and fields['com_serial_id'] == serial
+                         and fields['No'] == key.encode()), None)
+        await peer.wait_for(found, desc=f'InteractComEntity {key}/{serial}')
+        return found()
+
+    async def reach_boss(self, inst, number):
+        """Walk actual placed triggers and defeat preceding waves, never set a quest."""
+        flow = inst.flow
+        for _ in range(80):
+            self.clock += 15
+            flow.pump(self.world, inst, self.clock)
+            if number in inst.boss_actors:
+                return inst.boss_actors[number]
+            for point in sorted(flow.interactive - flow.used_points):
+                if flow.point_event(self.world, point):
+                    await self.light_fire(inst, point)
+            for serial in flow._active_trap_serials():
+                if flow.traps[serial].get('type') in (0, 1, None):
+                    flow.trigger_trap(self.world, inst, serial, now=self.clock)
+            for serial, actor in list(inst.by_serial.items()):
+                if actor.template not in inst.boss_numbers and serial not in flow.killed:
+                    self.kill(actor)
+                    flow.record_kill(self.world, inst, actor)
+        self.fail((number, flow.quest, flow.gaps))
+
+
+class RaidSockets(RaidProgress, OfflineTest):
     """Real server, auth, RPC routing and receipts; the clock and HP are controlled."""
     open_peers = coop.DungeonCoop.open_peers
     asyncTearDown = coop.DungeonCoop.asyncTearDown
@@ -639,7 +717,12 @@ class RaidSockets(OfflineTest):
 
     async def asyncSetUp(self):
         names = ('rpc_instance_yesu_wanfa_init', 'rpc_space_wanfa_yesu_get_house_status_back',
-                 'rpc_space_wanfa_yesu_enter_house_back', 'rpc_shop_buy')
+                 'rpc_space_wanfa_yesu_enter_house_back', 'rpc_shop_buy',
+                 'rpc_interactcom_collect_back',
+                 'rpc_interactcom_finish_collect_back', 'rpc_interactcom_get_spaceid_pos_multi_back',
+                 'rpc_interactcom_pick_up_back', 'rpc_interactcom_put_down_back',
+                 'rpc_interactcom_initiative_operation_back', 'bot_leader_enter',
+                 'bot_leader_operation')
         self.enterContext(mock.patch.dict(coop.IDX_MAP, {calculate_rpc_index(n): n for n in names}))
         self.config = replace(self.config, framework=True, catalog_items=True, spaceno=74,
                               share_avatars=True, tick_seconds=0.02, level_cap=None,
@@ -695,15 +778,6 @@ class RaidSockets(OfflineTest):
         self.clock = time.monotonic()
         return inst
 
-    async def step(self, delay=0):
-        self.clock += delay
-        await self.mgr.tick(self.clock, time.time())
-
-    @staticmethod
-    def kill(actor):
-        actor.body.attrs['HP'] = 0
-        actor.body.died = time.time()
-
     async def test_2050_query_select_await_each_room_through_real_rpcs(self):
         first = await self.group(2, 5)
         second = self.peers[1]
@@ -723,6 +797,13 @@ class RaidSockets(OfflineTest):
         self.assertTrue(flow.gameplay_checks)
         await self.step(400)
         self.assertNotIn(2, flow.created_traps)
+        chooser = flow.room_chooser()
+        await first.call('space_wanfa_yesu_try_enter_house', 1)
+        self.assertFalse((await first.wait_rpc('rpc_space_wanfa_yesu_enter_house_back'))[0])
+        self.assertFalse(flow.room_members)
+        for p in self.players:
+            p.actor.body.position = chooser['position']
+        await self.step()
         await first.call('space_wanfa_yesu_get_house_status')
         ok, status = await first.wait_rpc('rpc_space_wanfa_yesu_get_house_status_back')
         self.assertTrue(ok)
@@ -737,6 +818,14 @@ class RaidSockets(OfflineTest):
         await choose(first, 6, False)
         await choose(first, [], False)
         self.assertEqual((await choose(first, 1, True))[1], [2, [self.ids[0]]])
+        await self.confirm_room(inst, 0, 1)
+        self.assertIsNone(flow.room_scene(self.ids[1]))
+        self.assertEqual(second.space['quest_no'], flow.room_chooser_quest())
+        self.assertEqual(second.space['monster_target'], {})
+        self.assertNotIn('space_events_18', second.space)
+        self.assertEqual(first.space['monster_target'], {18038: [0, 5]})
+        self.assertEqual(second.space['yesu_select_house_key_ex'][1], [2, [self.ids[0]]])
+        await first.call('subspace_back_parent_space')
         room_one = set(flow.room_targets[1])
         self.assertEqual(len(room_one), 5)
         mobs = [inst.by_serial[n] for n in sorted(room_one)]
@@ -747,6 +836,7 @@ class RaidSockets(OfflineTest):
             self.assertIn(mob.guid, self.world.dungeons.candidates_for(self.players[0]))
             self.assertNotIn(mob.guid, self.world.dungeons.candidates_for(self.players[1]))
         await choose(first, 1, True)
+        self.assertEqual(self.players[0].actor.body.spaceno, flow.room_options['room1_no'])
         self.assertEqual(flow.room_targets[1], room_one)
         await choose(first, 2, False)
         await choose(second, 1, False)
@@ -757,9 +847,17 @@ class RaidSockets(OfflineTest):
         self.assertEqual(flow.room_exits[1][0]['npc_no'], 407018)
         self.assertTrue({20, 25} <= flow.fired)
         self.assertNotIn(26, flow.fired)
+        # A party member uses the NPC locally and can enter their own room,
+        # including when a leader request was declined in the parent scene.
+        await second.call('bot_leader_start')
+        self.assertEqual(await second.wait_rpc('bot_leader_enter'), [b'stop'])
         status = await choose(second, 2, True)
         self.assertEqual(status[1], [4, [self.ids[0]]])
         self.assertEqual(status[2], [2, [self.ids[1]]])
+        await self.confirm_room(inst, 1, 2)
+        await second.call('bot_leader_start')
+        self.assertEqual(await second.wait_rpc('bot_leader_enter'), [b'stop'])
+        self.assertFalse(second.seen('bot_leader_operation'))
         room_two = sorted(flow.room_targets[2])
         for serial in room_two[:-1]:
             self.kill(inst.by_serial[serial])
@@ -776,27 +874,362 @@ class RaidSockets(OfflineTest):
         self.assertIn(2, flow.created_traps)
         for peer in self.peers:
             await peer.wait_for(lambda: peer.space.get('quest_no') == 5, desc='night quest completion')
+        for i, peer in enumerate(self.peers):
+            child = self.players[i].actor.body.spaceno
+            await peer.call('subspace_back_parent_space')
+            await peer.drain(.05)
+            self.assertEqual(self.players[i].actor.body.spaceno, child)  # too far from exit
+            self.players[i].actor.body.position = flow.room_exits[i+1][0]['position']
+            await peer.call('subspace_back_parent_space')
+            dest = await peer.wait_rpc('on_teleport_in')
+            self.assertEqual(dest[:3], [inst.spaceno, inst.space_id, list(chooser['position'])])
+            await peer.confirm_arrival()
+            self.assertIsNone(flow.room_scene(self.ids[i]))
+            self.assertEqual(self.players[i].actor.body.spaceno, inst.spaceno)
 
-    async def reach_boss(self, inst, number):
-        """Walk actual placed triggers and defeat preceding waves, never set a quest."""
+    async def confirm_room(self, inst, player_index, room):
+        peer = self.peers[player_index]
+        scene = inst.flow.room_options[f'room{room}_no']
+        dest = await peer.wait_rpc('on_teleport_in')
+        self.assertEqual(dest[:2], [scene, inst.space_id])
+        self.assertEqual(dest[2], list(self.world.tw.get('scene_info', scene)['entrance']))
+        await peer.confirm_arrival()
+        await self.step()
+        self.assertIs(self.mgr.instance_for_player(self.players[player_index]), inst)
+        self.assertEqual(peer.space['space_events_18']['No'], inst.flow.events[18]['anim_id'])
+        self.assertEqual(peer.space['space_events_101'], 101)
+        expected = self.world.tw.rows[f'spaces.s{scene}.monster']
+        await peer.wait_for(lambda: len([1 for kind, _, _ in peer.scene_objects.values()
+                                        if kind == b'Monster']) == len(expected))
+        self.assertEqual({fields['serial_id']: fields['No']
+                          for kind, _, fields in peer.scene_objects.values() if kind == b'Monster'},
+                         {n: row['monster_no'] for n, row in expected.items()})
+
+    async def test_night_room_reconnect_private_chest_revive_and_explicit_departure(self):
+        first = await self.group(2, 5)
+        second = self.peers[1]
+        inst = await self.enter(2060)
         flow = inst.flow
-        for _ in range(80):
-            self.clock += 15
-            flow.pump(self.world, inst, self.clock)
-            if number in inst.boss_actors:
-                return inst.boss_actors[number]
-            for point in sorted(flow.interactive - flow.used_points):
-                flow.use_points(flow.interact_points[point]['position'], self.clock)
-            for serial in flow._active_trap_serials():
-                if flow.traps[serial].get('type') in (0, 1, None):
-                    flow.trigger_trap(self.world, inst, serial, now=self.clock)
-            for serial, actor in list(inst.by_serial.items()):
-                if actor.template not in inst.boss_numbers and serial not in flow.killed:
-                    self.kill(actor)
-                    flow.record_kill(self.world, inst, actor)
-        self.fail((number, flow.quest, flow.gaps))
+        self.players[0].actor.body.position = flow.traps[1]['position']
+        await self.step()
+        await self.step(5)
+        self.kill(inst.boss_actors[inst.boss_numbers[0]])
+        await self.step()
+        for role in self.players:
+            role.actor.body.position = flow.room_chooser()['position']
+        await self.step()
+        for i, peer in enumerate(self.peers):
+            await peer.call('space_wanfa_yesu_try_enter_house', i + 1)
+            self.assertTrue((await peer.wait_rpc('rpc_space_wanfa_yesu_enter_house_back'))[0])
+            await self.confirm_room(inst, i, i + 1)
+        room = flow.room_scene(self.ids[0])
+        first = await self.rejoin(inst, 0, room=room)
+        self.assertNotIn('space_events_18', first.space)
+        self.assertNotIn('space_events_101', first.space)
+        role = self.players[0]
+        self.assertEqual(role.actor.body.spaceno, room)
+        self.assertEqual(flow.room_members[1], self.ids[0])
+        self.assertFalse(self.mgr._in_copy(inst, SimpleNamespace(
+            space_id=None, session=role.session, actor=role.actor)))
+        self.assertFalse(self.mgr._in_copy(inst, SimpleNamespace(
+            space_id=role.space_id, session=self.players[1].session, actor=role.actor)))
+        self.assertEqual(await self.positions(second, room, '89_1'), {'89_1': {}})
+        wire, _ = await self.interact_actor(first, '89_1', 1)
+        row = self.world.tw.get(f'spaces.s{room}.interactPointStuff', 1)
+        role.actor.body.position = row['position']
+        await self.step(10)
+        await second.call('rpc_interactcom_collect', wire, b'-1')
+        self.assertEqual(await second.wait_rpc('rpc_interactcom_collect_back'), [108146])
+        before = self.item_count(role, 301738)
+        await first.call('rpc_interactcom_collect', wire, b'-1')
+        self.assertEqual(await first.wait_rpc('rpc_interactcom_collect_back'), [0])
+        await self.step(5)
+        self.assertEqual(await first.wait_rpc('rpc_interactcom_finish_collect_back'), [0])
+        self.assertEqual(self.item_count(role, 301738), before + 1)
 
-    async def rejoin(self, inst, index):
+        monster = inst.by_serial[min(flow.room_targets[1])]
+        def die(data):
+            data['attr']['HP'] = 0
+            data['base']['dead_client_info'] = dict(
+                is_monster=1, killer=monster.template, killer_id=monster.entity.wire_id)
+            return b'die'
+        async with role.lock:
+            await self.world.change_locked(role, 'night_room_death', die)
+            role.combat.dead = True
+        await first.call('subspace_back_parent_space')
+        await first.call('revive_nearest_place')
+        await first.wait_for(lambda: not role.combat.dead, desc='child-room revival')
+        self.assertEqual(role.actor.body.spaceno, room)
+        self.assertEqual(tuple(role.actor.body.position),
+                         tuple(self.world.tw.get('scene_info', room)['entrance']))
+        for serial in flow.room_targets[1]:
+            self.kill(inst.by_serial[serial])
+        await self.step()
+        self.assertFalse(flow.gameplay_done)
+        # enter() stopped the real clock. Keep the manual tick below as the only
+        # maintenance pass: cancelling a restarted loop mid-send aborts the first peer.
+        with mock.patch.object(self.mgr, 'ensure_loop'):
+            await second.call('apply_quit_space')
+            await second.wait_rpc('on_teleport_in', lambda a: a[0] == self.config.spaceno)
+            await second.confirm_arrival()
+        await self.step()
+        self.assertEqual(flow.gameplay_done, {1})
+        self.assertTrue(all(inst.by_serial[n].body.retired for n in flow.room_targets[2]))
+        self.assertFalse(flow.room_targets[2] & flow.killed)
+        await second.call('apply_back_to_fuben_space', inst.spaceno)
+        self.assertEqual((await second.wait_rpc('on_teleport_in'))[:2], [inst.spaceno, inst.space_id])
+        await second.confirm_arrival()
+        self.assertIsNone(flow.room_scene(self.ids[1]))
+        role.actor.body.position = flow.room_exits[1][0]['position']
+        await first.call('subspace_back_parent_space')
+        self.assertEqual((await first.wait_rpc('on_teleport_in'))[:2], [inst.spaceno, inst.space_id])
+        await first.confirm_arrival()
+        self.assertEqual(role.actor.body.spaceno, inst.spaceno)
+
+    async def positions(self, peer, scene, *keys):
+        await peer.call('rpc_interactcom_get_spaceid_pos_multi', scene, list(keys))
+        error, info = await peer.wait_rpc('rpc_interactcom_get_spaceid_pos_multi_back')
+        self.assertEqual(error, 0)
+        return info['data']
+
+    async def test_fire_requires_real_button_owner_and_uninterrupted_channel(self):
+        first = await self.group(2, 10)
+        second = self.peers[1]
+        inst = await self.enter(2081)
+        flow = inst.flow
+        # Stage the preceding fight in this fixture. Every interaction below
+        # uses the receipt and entity streamed to that specific TCP peer.
+        boss = await self.reach_boss(inst, inst.boss_numbers[0])
+        self.kill(boss)
+        await self.step()
+        await self.step(3)
+        self.assertIn(17, flow.created_traps)
+        self.players[0].actor.body.position = flow.traps[17]['position']
+        await self.step()
+        row = flow.interact_points[1]
+        key = f"{row['No']}_{row['state']}"
+        actor_id, first_fields = await self.interact_actor(first, key, 1)
+        other_id, second_fields = await self.interact_actor(second, key, 1)
+        self.assertEqual(actor_id, other_id)
+        action = flow.point_event(self.world, 1)
+        self.assertEqual(action, row['ai_para'][0])
+        target, = flow.events[action]['trigger_trap_id']
+        transition = self.world.tw.get('com_change', key)
+        state = transition['change_state_id'][0]
+        way = transition['change_way_1'][0][0]
+        delay = transition['change_wait_time_1'][0][0]
+
+        async def change(peer, code, *, wire=actor_id, stuff=0):
+            await peer.call('rpc_interactcom_change_state', wire, state,
+                            {'way_id': way, 'stuff_id': stuff})
+            self.assertEqual(await peer.wait_rpc('rpc_interactcom_change_state_back'), [code])
+
+        await change(first, 108146)
+        for player in self.players:
+            player.actor.body.position = row['position']
+        await self.step(5)
+        self.assertNotIn(target, flow.triggered_traps)
+        self.assertFalse(flow.used_points)
+        await change(first, 108146, wire=b'wrong')
+        await change(first, 123093, stuff=1)
+        await change(first, 0)
+        await change(second, 123094)
+        await second.call('rpc_ic_abandon_change_ent', other_id)
+        await change(second, 123094)
+        await first.call('rpc_ic_abandon_change_ent', actor_id)
+        await self.positions(first, inst.spaceno, key)
+        await self.step(delay)
+        self.assertFalse(flow.used_points)
+        await change(first, 0)
+        self.players[0].actor.body.position = flow.traps[17]['position']
+        await self.step(delay)
+        self.assertFalse(flow.used_points)
+        self.players[0].actor.body.position = row['position']
+        await change(second, 0)
+        await self.step(delay / 2)
+        self.assertNotIn(action, flow.fired)
+        self.assertNotIn(target, flow.triggered_traps)
+        await self.step(delay / 2)
+        self.assertIn(action, flow.fired)
+        self.assertIn(target, flow.triggered_traps)
+        self.assertEqual(flow.used_points, {1})
+        lit = f"{row['No']}_{state}"
+        for peer, fields in ((first, first_fields), (second, second_fields)):
+            await peer.wait_for(lambda: fields['No'] == lit.encode(), desc='lit fire')
+        await change(first, 108146)
+        await self.step(1)
+        self.assertEqual(flow.fired_order.count(action), 1)
+        self.assertIn(62, flow.fired)
+        self.assertIn(65, flow.trap_checks)
+        buff, = self.world.tw.get('components', lit)['buff']
+        for player in self.players:
+            self.assertIn(buff, player.combat.effects)
+            player.actor.body.position = flow.traps[17]['position']
+        await self.step()
+        self.assertTrue(all(buff not in p.combat.effects for p in self.players))
+
+    async def test_toxic_mist_only_hurts_players_in_the_active_area(self):
+        peer = await self.group(2, 5)
+        inst = await self.enter(2085)
+        flow = inst.flow
+        row = flow.interact_points[3]
+        key = f"{row['No']}_{row['state']}"
+        role, other = self.players
+        role.actor.body.position = row['position']
+        await self.step(5)
+        self.assertEqual(await self.positions(peer, inst.spaceno, key), {key: {}})
+        # Unit fixture for the authored INTER_PUT. Time, movement and damage
+        # follow the same per-player tick used by the full encounter.
+        self.assertTrue(flow._fire_event(self.world, inst, 41, self.clock))
+        await self.step()
+        source, _ = await self.interact_actor(peer, key, 3)
+        await self.step()
+        buff, = self.world.tw.get('components', key)['buff']
+        self.assertIn(buff, role.combat.effects)
+        self.assertNotIn(buff, other.combat.effects)
+        effect = self.world.tw.get('buffs', f'{buff}_1')
+        duration, delta = effect['timer_add_HP']
+
+        def hp():
+            return role.actor.properties.snapshot_root('attr', View.OWNER)['HP']
+
+        before = hp()
+        await self.step(duration / 2)
+        self.assertEqual(hp(), before)
+        await self.step(duration / 2)
+        self.assertEqual(hp(), before + delta)
+        role.actor.body.position = inst.entrance
+        await self.step(duration)
+        self.assertNotIn(buff, role.combat.effects)
+        self.assertEqual(hp(), before + delta)
+        # Keep the lethal pulse isolated from nearby spider attacks.
+        self.assertEqual(effect['can_cause_death'], 1)
+        async with role.lock:
+            def vulnerable(state):
+                state['attr']['HP'] = -delta
+                return b'one_pulse_remaining'
+            receipt = await self.world.change_locked(role, 'mist_fixture', vulnerable)
+            await self.world.app.db.delivered(receipt)
+            role.actor.body.position = row['position']
+            await dungeon_interactions.tick_locked(self.world, inst, role, self.clock)
+            await dungeon_interactions.tick_locked(self.world, inst, role, self.clock + duration)
+        self.assertTrue(role.combat.dead)
+        self.assertEqual(hp(), 0)
+        death = role.actor.properties.snapshot_root('base', View.STORE)['dead_client_info']
+        self.assertEqual(death['killer_id'], source)
+        self.assertEqual(death['player_name'], self.world.tw.get('components', key)['state_name'])
+        self.assertNotIn('killer', death)
+        await peer.call('revive_nearest_place')
+        await peer.wait_for(lambda: not role.combat.dead, desc='revive after toxic mist')
+        self.assertGreater(hp(), 0)
+
+    async def test_chest_has_one_channel_one_winner_and_durable_drop(self):
+        first = await self.group(2, 5)
+        second = self.peers[1]
+        inst = await self.enter(2085)
+        flow = inst.flow
+        row = flow.interact_points[1]
+        key = f"{row['No']}_{row['state']}"
+        number = self.world.tw.get('components', key)['reward_no'][0]
+        group, limit = kill_rewards.daily_group(self.world.tw, number)
+        reward = self.world.tw.get('rewards', number)['random_stuff_list'][0]
+        self.assertEqual(limit, 2)
+        actor_id, _ = await self.interact_actor(first, key, 1)
+        self.assertEqual((await self.interact_actor(second, key, 1))[0], actor_id)
+        positions = await self.positions(first, inst.spaceno, key, '15502_1', '101_1')
+        self.assertEqual(positions['101_1'], {})
+        self.assertEqual(list(positions[key].values()), [[list(row['position'])]])
+        self.assertEqual(await self.positions(first, 2051, key), {key: {}})
+
+        async def collect(peer, code, tool=b'-1'):
+            await peer.call('rpc_interactcom_collect', actor_id, tool)
+            self.assertEqual(await peer.wait_rpc('rpc_interactcom_collect_back'), [code])
+
+        def count(player):
+            saved = player.actor.properties.snapshot_root(kill_rewards.ROOT, View.STORE)
+            return saved['num_map'].get(kill_rewards.COUNTERS + group, 0)
+
+        await collect(first, 108146)  # visible at the entrance, too far away
+        for player in self.players:
+            player.actor.body.position = row['position']
+        await self.step(10)
+        await collect(first, 109306, b'invalid')
+        await collect(first, 0)
+        await first.call('rpc_abandon_collect')
+        await self.positions(first, inst.spaceno, key)  # drain earlier commands
+        await self.step(6)
+        self.assertFalse(flow.point_actions)
+        self.assertEqual(count(self.players[0]), 0)
+        before = {n: self.item_count(self.players[0], n) for n, _, _ in reward}
+        await collect(first, 0)
+        await collect(second, 109304)
+        await first.call('rpc_ahead_finish_collect', actor_id)
+        self.assertEqual(await first.wait_rpc('rpc_interactcom_finish_collect_back'), [109306])
+        await self.step(4)
+        self.assertEqual(count(self.players[0]), 0)
+        await self.step(1)
+        self.assertEqual(await first.wait_rpc('rpc_interactcom_finish_collect_back'), [0])
+        self.assertEqual([count(p) for p in self.players], [1, 0])
+        self.assertEqual(sum(self.item_count(self.players[0], n) - before[n] == amount
+                             for n, amount, _ in reward), 1)
+        await collect(second, 108146)
+        await collect(first, 108146)
+        for peer in self.peers:
+            await peer.wait_for(lambda: all(wire != actor_id for _, wire, _ in peer.scene_objects.values()),
+                                desc='shared chest removed')
+            self.assertEqual(await self.positions(peer, inst.spaceno, key), {key: {}})
+        self.assertEqual([count(p) for p in self.players], [1, 0])
+
+    async def test_toy_pick_up_drop_cancel_and_use_are_owner_scoped(self):
+        first = await self.group(2, 5)
+        second = self.peers[1]
+        inst = await self.enter(2050)
+        row = inst.flow.interact_points[1]
+        key = f"{row['No']}_{row['state']}"
+        way, = self.world.tw.get('components', key)['operation_index']
+        for player in self.players:
+            player.actor.body.position = row['position']
+        await self.step(5)
+        wire, _ = await self.interact_actor(first, key, 1)
+
+        async def pickup(peer, code):
+            await peer.call('rpc_interactcom_pick_up', wire)
+            self.assertEqual(await peer.wait_rpc('rpc_interactcom_pick_up_back'), [code])
+
+        async def use(peer, code):
+            await peer.call('rpc_interactcom_farm_initiative_operation', wire, way, 0)
+            self.assertEqual(await peer.wait_rpc('rpc_interactcom_initiative_operation_back'),
+                             [code, {'way_id': way}])
+
+        await use(first, 123093)
+        await pickup(first, 0)
+        self.assertEqual(first.props['interactcom']['pick_up_id'], wire)
+        await pickup(second, 108148)
+        await use(second, 123093)
+        await first.call('rpc_interactcom_put_down', list(row['position']), 0., 0, 0)
+        self.assertEqual(await first.wait_rpc('rpc_interactcom_put_down_back'), [0])
+        self.assertFalse(first.props['interactcom']['pick_up_id'])
+        await self.step()
+        await self.interact_actor(second, key, 1)
+        await pickup(second, 0)
+        await use(second, 0)
+        await second.call('rpc_interactcom_farm_abandon_initiative_operation', wire)
+        await self.positions(second, inst.spaceno, key)
+        await self.step(9)
+        self.assertFalse(inst.flow.point_actions)
+        self.assertEqual(second.props['interactcom']['pick_up_id'], wire)
+        await use(second, 0)
+        await second.call('rpc_interactcom_add_interact_finish_buff', way)
+        await self.positions(second, inst.spaceno, key)
+        await self.step(7)
+        self.assertTrue(inst.flow.point_actions)
+        await self.step(1)
+        await second.wait_for(lambda: not second.props['interactcom']['pick_up_id'])
+        self.assertFalse(inst.flow.point_holds)
+        self.assertEqual(await self.positions(second, inst.spaceno, key), {key: {}})
+        self.assertFalse(second.has_rpc('rpc_interactcom_initiative_operation_back'))
+
+    async def rejoin(self, inst, index, *, room=None):
         peer, old = self.peers[index], self.players[index]
         await peer.close()
         self.open_peers.remove(peer)
@@ -816,14 +1249,20 @@ class RaidSockets(OfflineTest):
         self.assertEqual(player.actor.body.spaceno, self.config.spaceno)
         self.assertEqual(inst.member_guids[self.ids[index]], player.actor.guid)
         await peer.call('apply_back_to_fuben_space', inst.space_id)
-        await peer.wait_rpc('on_teleport_in')
+        transfer = await peer.wait_rpc('on_teleport_in')
+        self.assertEqual(transfer[:2], [room or inst.spaceno, inst.space_id])
         await peer.confirm_arrival()
         await peer.wait_for(lambda: peer.space.get('quest_no') == inst.flow.quest and not player.pending,
                             desc='quest snapshot upon return')
         self.assertIs(self.mgr.instance_for_player(player), inst)
+        if room:
+            self.assertEqual(transfer[2], list(self.world.tw.get('scene_info', room)['entrance']))
+            self.assertTrue(peer.space['monster_target'])
+            return peer
         self.assertEqual(peer.space['monster_target'], inst.flow.monster_target)
         self.assertEqual(peer.space['trap_target'], inst.flow.trap_target)
-        self.assertEqual(peer.space['space_events_67'], 67)
+        self.assertIn(67, inst.flow.fired)
+        self.assertNotIn('space_events_67', peer.space)  # never replay boss rewards
         self.assertEqual(tuple(inst.flow.checkpoint['pos']), tuple(peer.teleports[-1][2]))
         return peer
 

@@ -1,0 +1,1 @@
+{"build":"63.1.1.79","table":"task_bottom_exp","encoding":"typed","source":"bin_table","source_ref":"HD/bin_table/index216#50","row_count":1,"key_types":["int"],"columns":["bottom_exp","no"],"sha256":"2475072cd7542ff8010e7ffdfb8e5f7ef522d1a7e74670bac7cf34ecd7c2a963","rows":[{"key":1,"key_type":"int","data":{"bottom_exp":3300,"no":1}}]}

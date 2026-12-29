@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T15:31:24+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 66,
+  "total_bytes": 17588,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "spaces.s4900.monster",
+      "file": "tables/spaces.s4900.monster.json",
+      "source": "bin_table",
+      "row_count": 21,
+      "col_count": 18,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 9302,
+      "sha256": "9f79ff671356c01fe82cf13e5d92bacbf957ab5f8204e084a28aa8bc3f17daf7"
+    },
+    {
+      "table": "spaces.s4900.navipoint",
+      "file": "tables/spaces.s4900.navipoint.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2646,
+      "sha256": "db9c022115d24a4f06520ab7a3417778a83cd963ed7bb662756b82dc84526687"
+    },
+    {
+      "table": "spaces.s4900.event",
+      "file": "tables/spaces.s4900.event.json",
+      "source": "bin_table",
+      "row_count": 13,
+      "col_count": 11,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 2560,
+      "sha256": "829988a121831b59905d8fa1d7d66ddc1e38f6b82ce07597c1da3f441b9b0c7d"
+    },
+    {
+      "table": "spaces.s4900.trap",
+      "file": "tables/spaces.s4900.trap.json",
+      "source": "bin_table",
+      "row_count": 16,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 3080,
+      "sha256": "2361e34f6dd3b463f2fef539da868e17a1aea8e27cb7d70398b3411b32b6e709"
+    }
+  ],
+  "failures": []
+}

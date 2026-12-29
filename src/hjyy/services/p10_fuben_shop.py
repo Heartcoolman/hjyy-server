@@ -14,7 +14,7 @@ common/consts/instance_reward_consts.py:51,80 and fuben_reward_mode[1]:
 ordinary self-reliant play uses fuben_rewards.ziqiang_reward -> rewards.gamescore.
 
 SERVER_DRAFT_POLICY: no ladder override or invented trial progress. The shop
-uses each restored level_refresh_* value (TW default zero). Refresh the black
+takes the character level at each period boundary and repairs legacy zeroes. Refresh the black
 market by weighted draws without replacement, resetting only period 99.
 High-token accrual and milestones reset with shop week; no guessed token cap,
 newbie/mentor bonus, auction rate or premium roll. Currency is never inferred
@@ -25,7 +25,7 @@ from random import SystemRandom
 
 from hjyy.sync.live import FieldError
 from hjyy.sync.p10_fuben_shop import ROOT, WALLETS
-from . import day_play
+from . import day_play, economy_core as economy, mall
 from .tables import TableError
 
 # hexm/common/errcode.py and hexm/common/consts/fuben_shop_consts.py
@@ -36,7 +36,7 @@ SHOP = 16
 BLACK_MARKET = 3
 MARKET_PERIOD = 99
 HIGH_TOKEN = 56
-_PERIODS = {0: 'day', 1: 'week', 2: 'month'}
+_PERIODS = economy.PERIODS
 _RNG = SystemRandom()
 
 
@@ -52,19 +52,17 @@ def _on_sale(row, now):
 def refresh(data, tw, now):
     """Only reset counters belonging to periods which actually changed."""
     bag = data[ROOT]
-    today = day_play.game_day(tw, now)
     rows = tw.rows['fuben_shops_items']
     for period, unit in _PERIODS.items():
         key = 'ts_refresh_' + unit
+        level_key = 'level_refresh_' + unit
+        if not bag.get(level_key):
+            bag[level_key] = data['base']['level']
         prior = bag[key]
         if prior:
-            old = day_play.game_day(tw, prior)
-            if (today <= old or unit == 'week' and day_play.week_of(old) == day_play.week_of(today)
-                    or unit == 'month' and (old.year, old.month) == (today.year, today.month)):
+            if not economy.expired(tw, prior, now, period):
                 continue
-            for item_id in list(bag):
-                if type(item_id) is int and rows.get(item_id, {}).get('limit_period') == period:
-                    del bag[item_id]
+            economy.clear_period(bag, rows, period)
             if unit == 'week':
                 data['base']['fuben_token_rewards'].clear()
                 data['money_limit_data']['bag'].pop(HIGH_TOKEN, None)
@@ -76,6 +74,7 @@ def refresh(data, tw, now):
                     if tw.rows['scene_info'].get(scene, {}).get(key_type):
                         del saves[scene]
         bag[key] = int(now)
+        bag[level_key] = data['base']['level']
 
 
 def _condition(data, tw, row, condition, prefix, i, now):
@@ -113,7 +112,7 @@ def _condition(data, tw, row, condition, prefix, i, now):
 def quota(data, tw, row, now):
     """Return the total permitted count, or zero for a locked offer."""
     unit = _PERIODS.get(row['limit_period'])
-    level = data[ROOT]['level_refresh_' + unit] if unit else 0
+    level = (data[ROOT].get('level_refresh_' + unit) or data['base']['level']) if unit else 0
     prefix = 'limit_' if 0 < level < 160 else ''
     total = row['limit']
     for i in range(1, 7):
@@ -168,6 +167,9 @@ def buy(data, tw, item_id, count, now, *, bound=True):
     wallet = WALLETS.get(row['currency_no'])
     if not wallet or row['price'] <= 0:
         return SYS_D
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    if mall.check_purchase(data, tw, real, count, now):
+        return LOCKED
     cost = row['price'] * count
     if data['base'][wallet] < cost:
         return LACK_MONEY
@@ -213,9 +215,7 @@ def refresh_market(data, tw, now, rng=_RNG):
         item = rng.choices(candidates, weights=[rows[i]['weight'] for i in candidates])[0]
         offers.append(item)
         candidates.remove(item)
-    for i in list(data[ROOT]):
-        if type(i) is int and rows.get(i, {}).get('limit_period') == MARKET_PERIOD:
-            del data[ROOT][i]
+    economy.clear_period(data[ROOT], rows, MARKET_PERIOD)
     data['base']['fuben_market'] = offers
     data['base'][field] -= common['bm_cost']
     return OK

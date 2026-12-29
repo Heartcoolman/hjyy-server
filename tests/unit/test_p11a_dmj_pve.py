@@ -3,8 +3,10 @@
 The timer is injected and transport/visibility are local stand-ins. The tests lower
 real monster HP through trusted server hooks, never a client post of a result.
 """
+import asyncio
 from dataclasses import replace
 from datetime import datetime
+from functools import cached_property
 import json
 import random
 import sqlite3
@@ -16,6 +18,11 @@ from hjyy.entities.avatar_members import imp_p11_dmj_pve as routes
 from hjyy.protocol import prop_codec
 from hjyy.protocol.entity_id import new_id
 from hjyy.services import battle_hits, combat, day_play, p11_dmj as dmj, p11_guild_bandit_pve as pve
+from hjyy.services.airborne import Airborne
+from hjyy.services.catalog_world import catalog_world
+from hjyy.services.chapter_rules import SHIP
+from hjyy.services.movement import Limits, Travel
+from hjyy.services.scene_catalog import SceneCatalog
 from hjyy.services.teams import Group
 from hjyy.storage import guild as store
 from hjyy.sync import daily, guild, p7_pve, p11_dmj_pve as sync, tw_permissions
@@ -90,6 +97,11 @@ class Contract(unittest.TestCase):
 
 
 class Case(harness.Case):
+    @cached_property
+    def limits(self):
+        tables = catalog_world(SceneCatalog(self.world.tw), SHIP)
+        return Limits.from_row(tables.get('movement', SHIP))
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         await self.db.chat(lambda db: db.executescript(pve.SCHEMA))
@@ -129,7 +141,8 @@ class Case(harness.Case):
         player.combat = combat.Combat()
         player.view = SimpleNamespace(members={}, private_monsters={}, epoch=1)
         player.session.missing_maps = set()
-        player.travel = True
+        player.air = Airborne()
+        player.travel = Travel.start(self.limits, self.world.now)
         player.mail_login_task = None
         return player
 
@@ -319,6 +332,25 @@ class Solo(Case):
         await self.call(p, 'rpc_trial_single_enter_space', 1)
         self.assertEqual(self.read(p, sync.SOLO)['join_week_cnt'], 1)
         self.assertFalse(await self.rows("SELECT * FROM p11_pve_shared WHERE kind GLOB 'entry:*'"))
+
+    async def test_solo_lost_after_admission_returns_one_entry_only(self):
+        player = await self.solo()
+        markers = "SELECT kind FROM p11_pve_shared WHERE kind GLOB 'solo:*'"
+        self.assertEqual(len(await self.rows(markers)), 1)
+        player, = await self.reopen([player])
+        self.assertEqual(self.read(player, sync.SOLO)['join_week_cnt'], 0)
+        self.assertFalse(await self.rows(markers))
+        await self.manager.on_relogin(player)
+        await self.call(player, 'rpc_trial_single_enter_space', 1)
+        player.pending = False
+        run = self.manager.instance_for_player(player)
+        self.world.now = run.deadline
+        await self.manager.tick()
+        self.assertEqual(run.phase, dmj.FAIL)
+        self.assertFalse(await self.rows(markers))
+        player, = await self.reopen([player])
+        self.assertEqual(self.read(player, sync.SOLO)['join_week_cnt'], 1)
+        self.assertFalse(await self.rows('SELECT * FROM character_emails'))
 
     async def test_refund_marker_and_counter_survive_interrupted_refund_together(self):
         p = await self.character(109)
@@ -658,9 +690,9 @@ class Guild(Case):
         return gid
 
     async def test_fees_leader_guild_level_and_permanent_exclusion(self):
-        leader, member = await self.team(2)
+        leader, member, third = await self.team(3)
         fee = TW.get('guild_fuben_data', 2044)['open_fee']
-        gid = await self.create_guild([leader, member], funds=fee - 1)
+        gid = await self.create_guild([leader, member, third], funds=fee - 1)
 
         async def check(player, no, code):
             (method, (result, origin, info)), = await self.call(player, 'rpc_guild_open_fuben', no)
@@ -680,6 +712,60 @@ class Guild(Case):
         self.assertEqual(len(await self.rows('SELECT * FROM p11_pve_open')), 1)
         await self.call(leader, 'rpc_start_guild_fuben', 2105, b'a')
         self.assertFalse(self.manager.runs)
+
+    async def test_open_requires_enough_eligible_online_guild_members_before_charging(self):
+        leader, member, third, _ = await self.team(4)
+        scenes = (2044, 2071, 2083)
+        funds = sum(TW.get('guild_fuben_data', no)['open_fee'] for no in scenes)
+        gid = await self.create_guild([leader], level=3, funds=funds)
+
+        async def refused(scene):
+            (method, (code, back, info)), = await self.call(leader, 'rpc_guild_open_fuben', scene)
+            self.assertEqual((method, back), ('rpc_guild_open_fuben_back',) * 2)
+            self.assertEqual(code, 10408)
+            self.assertEqual(info['__para__'], {'fuben_no': scene})
+            self.assertFalse(info['__cc_guild__']['guild_fuben']['fuben_info'])
+            self.assertEqual((await self.db.chat(store.assets, gid))[0], funds)
+            self.assertFalse(await self.rows('SELECT * FROM p11_pve_open'))
+
+        for no in scenes:
+            await refused(no)
+        for p in (member, third):
+            await self.db.chat(store.atomic, store.add_member, gid, p.session.char.id, 100, self.world.now)
+        third.session.state = 'OFFLINE'
+        await refused(2044)
+        third.session.state = 'IN_GAME'
+        third.session.missing_maps.add(2071)
+        await refused(2071)
+        third.pending = True
+        await refused(2083)
+
+    async def test_low_level_guild_member_cannot_fill_last_trial_place(self):
+        level = TW.get('scene_info', 2083)['level_min']
+        players = await self.team(2, level=level)
+        players.append(await self.character(level - 1, 3))
+        fee = TW.get('guild_fuben_data', 2083)['open_fee']
+        gid = await self.create_guild(players, level=3, funds=fee)
+        (_, (code, _, _)), = await self.call(players[0], 'rpc_guild_open_fuben', 2083)
+        self.assertEqual(code, 10408)
+        self.assertEqual((await self.db.chat(store.assets, gid))[0], fee)
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_open'))
+
+    async def test_member_disconnect_while_waiting_for_leader_lock_prevents_debit(self):
+        players = await self.team(3)
+        leader = players[0]
+        fee = TW.get('guild_fuben_data', 2044)['open_fee']
+        gid = await self.create_guild(players, funds=fee)
+        async with leader.lock:
+            request = asyncio.create_task(pve.guild_request(
+                self.manager, leader, 'rpc_guild_open_fuben', [2044]))
+            await asyncio.sleep(0)
+            self.assertTrue(pve.guild.guild_lock(self.world).locked())
+            del self.world.players[players[-1].actor.guid]
+        await request
+        self.assertEqual(leader.sent[-1][1][0], 10408)
+        self.assertEqual((await self.db.chat(store.assets, gid))[0], fee)
+        self.assertFalse(await self.rows('SELECT * FROM p11_pve_open'))
 
     async def test_sequential_boss_rewards_and_replay(self):
         players = await self.team(3)

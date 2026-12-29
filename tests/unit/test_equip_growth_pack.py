@@ -241,7 +241,11 @@ class PureGrowth(unittest.TestCase):
         # chapter_rules._grant_gear must also grant upstep gear (not silently skip it).
         state = self.fresh()
         chapter_rules._grant_gear(state, self.tw, 103117, 1)
-        chapter_rules._grant_gear(state, self.tw, wjb, 1)
+        # Reward settlement must see the refusal to roll back the whole task.
+        before = deepcopy(state[BAG])
+        with self.assertRaisesRegex(FieldError, 'unsupported_equipment'):
+            chapter_rules._grant_gear(state, self.tw, wjb, 1)
+        self.assertEqual(state[BAG], before)
         granted = [item['No'] for key, item in state[BAG].items() if key != 'capacity']
         self.assertEqual(granted, [103117])
         equipment.validate(state, self.tw)
@@ -976,7 +980,7 @@ class WireCallbacks(OfflineTest):
                 guid, lambda state: enhance.enhance(state, self.tw, k_src2.encode(), 302001, 1))
             inherit8 = 'b64inherit0008arg'
             replies8 = await self.roundtrip_rpc(c, 'rpc_inherit_equip', [
-                k_src2.encode(), k_dst.encode(), True, False, False, [], [], inherit8,
+                k_src2.encode(), k_src.encode(), True, False, False, [], [], inherit8,
             ])
             self.assertIn(('rpc_inherit_equip_back', [112026, 0, inherit8.encode()]), replies8)
             self.assertFalse(any(n == 'rpc_helper_from_server' for n, _ in replies8), replies8)

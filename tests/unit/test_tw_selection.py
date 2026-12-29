@@ -37,7 +37,11 @@ class TWSelection(unittest.TestCase):
                             build_character(data, self.cfg)
                     else:
                         self.assertEqual(MODELS[school][body], model)
-                        self.assertEqual(build_character(data, self.cfg)[0].body_type, body)
+                        if school == 10:
+                            with self.assertRaisesRegex(ValueError, '关山.*转职'):
+                                build_character(data, self.cfg)
+                        else:
+                            self.assertEqual(build_character(data, self.cfg)[0].body_type, body)
 
     def test_missing_body_uses_first_available_not_male_for_every_school(self):
         for school, expected in [(1, 1), (3, 0), (6, 2)]:

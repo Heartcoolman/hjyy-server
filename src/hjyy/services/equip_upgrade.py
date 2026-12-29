@@ -2,10 +2,11 @@
 from bisect import bisect_right
 from itertools import accumulate
 
-from hjyy.sync.equipment import BAG, WORN
+from hjyy.sync.equipment import BAG
 from hjyy.sync.live import FieldError
+from . import economy_core as economy
 from .tables import positive
-from .task_items import NORMAL_BAG, item_entries
+from .task_items import NORMAL_BAG
 
 # hexm/common/consts/equip_attr_consts.py:50–75 and common/errcode.py.
 SUCCEED, FAILED = 112026, 112027
@@ -18,8 +19,7 @@ def find_item(state, raw_id):
     # Chapter rule validation also imports the equipment schema at startup.
     from .chapter import instance_key
 
-    key = instance_key(raw_id)
-    return state[WORN].get(key) or state[BAG].get(key)
+    return economy.equipment_item(state, instance_key(raw_id))
 
 
 def unlocked(state, tw, rule_id):
@@ -28,26 +28,17 @@ def unlocked(state, tw, rule_id):
             and not rule.get('hide') and 'need_task' not in rule)
 
 
-def pay(state, cost, materials):
-    """Plan every debit before touching a stack. Bound aliases are distinct templates."""
-    if state['base'].get('gold', 0) < cost:
+def pay(state, cost, materials, *, tw=None, inherit=None):
+    """Preserve the TW gold-first error order and bind only after payment."""
+    gold = economy.Debit(state['base'], 'gold', cost)
+    if gold.available() < cost:
         return LACK_GOLD
-    bag = state[NORMAL_BAG]
-    remaining, spends = materials.copy(), {}
-    for key, stack in sorted(item_entries(bag), key=lambda entry: entry[1]['index']):
-        no = stack['No']
-        if remaining.get(no):
-            taken = min(remaining[no], stack['wrap_count'])
-            remaining[no] -= taken
-            spends[key] = taken
-    if any(remaining.values()):
+    bag = state.get(NORMAL_BAG, {})
+    plan = economy.materials(bag, materials, tw=tw)
+    if plan is None or not plan.consume(bag, gold):
         return NO_MATERIAL
-    for key, taken in spends.items():
-        bag[key]['wrap_count'] -= taken
-        if not bag[key]['wrap_count']:
-            del bag[key]
-    if cost:
-        state['base']['gold'] -= cost
+    if inherit is not None and plan.bound:
+        inherit['bind'] = 1
     return OK
 
 
@@ -99,7 +90,7 @@ def enhance(state, tw, raw_id, material, count, *, multi=False):
     else:
         lines = [[material, count]]
     goods = {}
-    cost = added = largest = 0
+    cost = added = 0
     for pair in lines:
         if type(pair) is not list or len(pair) != 2 or not all(map(positive, pair)):
             return INVALID
@@ -115,12 +106,11 @@ def enhance(state, tw, raw_id, material, count, *, multi=False):
         goods[no] = amount
         cost += source['enhance_cost'] * amount
         added += source['enhance_exp'] * amount
-        largest = max(largest, source['enhance_exp'])
-
-    # Client one-click rounds the final stone up. Pair order is not click order.
-    # Never consume a whole extra stone or discard power at a character-level gate.
-    if power + added - largest >= curve[-1] or (cap < len(curve) and power + added > curve[cap - 1]):
-        return MAX_ENHANCE
+        # EquipEnhance:723–746 sends ordered pairs. Only the final unit
+        # may overflow the gear cap. Never discard power at a level gate.
+        if (power + added - source['enhance_exp'] >= curve[-1]
+                or cap < len(curve) and power + added > curve[cap - 1]):
+            return MAX_ENHANCE
     if err := pay(state, cost, goods):
         return err
     power = min(curve[-1], power + added)

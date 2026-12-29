@@ -4,6 +4,7 @@ from functools import cache
 import math
 
 from hjyy.sync.schema import View
+from . import draft_policy
 from .formula import evaluate, graphs
 from .tables import TableError
 
@@ -50,20 +51,52 @@ def _modifiers(kind):
             if node[0] == 'NameExpr' and node[1].startswith(('AA.', 'BB.'))}
 
 
-def elements(tw, attacker, growth):
-    """Return verified inputs, or None when the elemental branch is unavailable."""
+def battle_config(world):
+    return getattr(getattr(world, 'app', None), 'config', None)
+
+
+def is_pvp_space(tw, scene):
+    """TW common/space_common.py:46–53,760–860,1510,1533.
+
+    SpaceTag.is_pvp_space includes arena prepare/battle, battlefield and
+    the three guild/force types. Zhulu (45) and Jianzhong (40) are absent.
+    """
+    return tw.rows.get('scene_info', {}).get(scene, {}).get('space_type') in (5, 6, 17, 7, 30, 77)
+
+
+def elemental_inputs(attacker, growth):
+    return tuple(letter for letter in 'ABCDE'
+                 if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter))
+
+
+def elements(tw, attacker, growth, *, config=None):
+    """Resolve formula_player 2792–2796 without modifying the actor or TW rows."""
     school = attacker.get('m_school', attacker.get('school'))
-    result = {}
-    for letter in 'ABCDE':
-        if attacker.get('PRO_ATK_' + letter) or growth.get('SKILL_ADD_ATK_' + letter):
-            if 'school_c_pro_atk' not in tw.rows:
-                return None
+    if 'school_c_pro_atk' in tw.rows:
+        result = {}
+        for letter in elemental_inputs(attacker, growth):
             field = 'C_PRO_ATK_' + letter
             row = tw.get('school_c_pro_atk', school)
             if field not in row:
                 raise TableError('school_c_pro_atk', school, field, 'missing_formula_field')
             result['AA.' + field] = row[field]
-    return result
+        return result
+
+    # SERVER_DRAFT_POLICY (server-only draft). second_school_consts.py:71
+    # identifies the main element, not its weight. Never guess a missing origin.
+    if getattr(config, 'draft_kill_rewards', False) is not True:
+        return None
+    rule = draft_policy.load()['elemental_damage']
+    if rule['enabled'] is not True or type(school) is not int:
+        return None
+    origin = attacker.get('old_school', 0) if school in tw.rows.get('second_school_base_config', {}) else school
+    if type(origin) is not int:
+        return None
+    primary = tw.rows.get('school_attrs_summary', {}).get(origin, {}).get('pro_atk_type')
+    if primary not in ('PRO_ATK_A', 'PRO_ATK_B', 'PRO_ATK_C', 'PRO_ATK_D', 'PRO_ATK_E'):
+        return None
+    return {'AA.C_PRO_ATK_' + letter: rule['primary_coefficient'] if letter == primary[-1]
+            else rule['secondary_coefficient'] for letter in 'ABCDE'}
 
 
 def _side(tw, side, attrs):
@@ -86,13 +119,36 @@ def _rate(value):
     return value if (type(value) in (int, float) and not isinstance(value, bool)) else 0
 
 
-def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False,
-              random_float=None):
+def attack_kind(tw, school, old_school=0):
+    """second_school_consts:55. Only a formal change moves the source to old_school."""
+    origin = old_school if school in tw.rows.get('second_school_base_config', {}) else school
+    return 2 if tw.rows['school_attrs_summary'].get(origin, {}).get('atk_type') == 2 else 1
+
+
+def _authored_ratio(tw, point):
+    if 'field' in point:
+        # Only the exact archived row selected by battle_fields._resolve_cast.
+        # Neither the cue ID nor a client-supplied copy authorizes extra power.
+        sid, field = point.get('sid'), point['field']
+        ratio = point.get('damage_pct')
+        return (type(sid) is str and field is not None and field is tw.rows['magic_fields'].get(sid)
+                and field.get('id') == sid and field.get('use_skill_num') == point.get('skill_id')
+                and type(ratio) in (int, float) and ratio == field.get('use_skill_num_per')
+                and 1 < ratio < math.inf)
+    # hit_points[606_1_60603] is a double hit. A different cue, a magic field
+    # or an amended row must never inherit this exception.
+    return (point.get('sid') == '606_1_60603' and point.get('damage_pct') == 2.0
+            and point == tw.rows['hit_points'].get(point['sid']))
+
+
+def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, pvp=False, scene=None,
+              random_float=None, config=None):
     """Resolve once on server data. Each random judgement is reused for the amount."""
     from .dungeon import verified_boss_hit
     if (point['skill_id'] not in (skill['id'], skill.get('skill_id'))
             or growth['id'] != skill.get('main_skill', skill['id'])
-            or not (0 < point['damage_pct'] <= 1 or kind == 'monster' and boss
+            or not (0 < point['damage_pct'] <= 1 or kind == 'player' and _authored_ratio(tw, point)
+                    or kind == 'monster' and boss
                     and growth is skill and verified_boss_hit(tw, skill, point))):
         raise TableError('hit_points', point['sid'], reason='mismatched_skill')
     leaves = _modifiers(kind) | _side(tw, 'AA', attacker) | _side(tw, 'BB', victim)
@@ -109,32 +165,34 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
     if kind == 'monster' and _rate(victim.get('GP')) <= 0:
         ratio *= max(0.0, 1.0 - _rate(victim.get('rate_re_final_no_gp')))
     leaves.update(sid=0 if field else skill['id'], mid=field['no'] if field else 0,
-                  level=attacker['level'], IS_PVE=int(not pvp), FENTAN_RATE=1, SKILL_DAMAGE_PCT=1,
+                  # formula_player 2641/2700/2789, formula_monster 1041.
+                  level=attacker['level'], IS_PVE=int(not pvp), IS_PVP=int(pvp), FENTAN_RATE=1,
+                  SKILL_DAMAGE_PCT=skill.get('_xuli_ratio', 1),
                   DAMAGE_FINAL_RATIO=ratio,
                   MF_DAMAGE_PCT=point['damage_pct'], HIT_DAMAGE_PCT=point['damage_pct'])
 
     if kind == 'player':
         school = attacker.get('m_school', attacker.get('school'))
-        variant = 0
-        if school in tw.rows.get('second_school_base_config', {}):
-            variant = tw.rows['school_attrs_summary'].get(
-                attacker.get('old_school', 0), {}).get('atk_type', 1)
-            if variant not in (1, 2):
-                variant = 1
+        formal = school in tw.rows.get('second_school_base_config', {})
+        adaptive = skill.get('atk_type') == 10 or (field and field.get('atk_type') == 10)
+        origin = attack_kind(tw, school, attacker.get('old_school')) if formal or adaptive else 0
+        variant = origin if formal else 0
         leaves.update(school=school, school_level=f"{school}_{attacker['level']}_{variant}")
-        if skill.get('atk_type') == 10 or (field and field.get('atk_type') == 10):
-            if variant == 2:
-                leaves.update(IS_P_SCHOOL=0, IS_M_SCHOOL=1)
-            else:
-                leaves.update(IS_P_SCHOOL=1, IS_M_SCHOOL=0)
+        if adaptive:
+            leaves.update(IS_P_SCHOOL=int(origin == 1), IS_M_SCHOOL=int(origin == 2))
 
     def run(*names):
         return evaluate(tw, kind, names, leaves, random_float=random_float)
 
     if kind == 'monster':
+        if victim.get('MUST_HIT_RE'):
+            leaves['IS_BLOCK'] = 1
         result = run('IS_CRI', 'IS_BLOCK', 'DAMAGE_FINAL')
-        return Hit(int(result['DAMAGE_FINAL']), bool(result['IS_CRI']), bool(result['IS_BLOCK']), False)
+        return Hit(int(result['DAMAGE_FINAL']), bool(result['IS_CRI']),
+                   bool(leaves.get('IS_BLOCK') or result['IS_BLOCK']), False)
     if skill.get('type') == 6:
+        # M_ATK_HEAL[3189] selects a separate roll by map, including self-heals.
+        leaves['IS_PVP_SPACE'] = int(is_pvp_space(tw, scene))
         # HEAL_HP already carries a generic BB.BEHEAL_RATE_UP leaf; apply the
         # victim's assembled rate explicitly without double counting.
         beheal = _rate(victim.get('BEHEAL_RATE_UP'))
@@ -144,7 +202,7 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         raw = run('HEAL_HP')['HEAL_HP']
         amount = max(0, int(raw * max(0.0, 1.0 + beheal)))
         return Hit(amount, bool(crit), False, True)
-    coefficients = elements(tw, attacker, growth)
+    coefficients = elements(tw, attacker, growth, config=config)
     if coefficients is None:
         # formula_player 3270: PRO_DMG + DIR_DMG + SKILL_EXTRA_DMG. Keep the
         # verified summands independent of unavailable school coefficients.
@@ -152,8 +210,9 @@ def calculate(tw, kind, attacker, victim, skill, growth, point, *, boss=False, p
         leaves['ADD_DAMAGE_BASE'] = parts['DIR_DMG'] + parts['SKILL_EXTRA_DMG']
     else:
         leaves.update(coefficients)
+    leaves['MUST_CRI'] = int(bool(attacker.get('MUST_CRI')))
     check = run('OUT_IS_BLOCK', 'OUT_IS_CRI')
-    leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=check['OUT_IS_BLOCK'])
+    leaves.update(IS_CRI=check['OUT_IS_CRI'], IS_BLOCK=1 if victim.get('MUST_HIT_RE') else check['OUT_IS_BLOCK'])
     return Hit(int(run('DAMAGE_FINAL')['DAMAGE_FINAL']),
                bool(leaves['IS_CRI']), bool(leaves['IS_BLOCK']), False)
 

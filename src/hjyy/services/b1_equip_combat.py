@@ -251,7 +251,7 @@ def diamond_plan(state, tw, number, now, *, unlock):
     # SERVER_DRAFT_POLICY: first switch starts from the currently fitted gems.
     current.setdefault(number, deepcopy(current.get(current['current_fangan'], {})))
     wanted = current[number]
-    changes, need, freed = {}, Counter(), Counter()
+    changes, need, freed = {}, Counter(), {}
     for key, item in iter_items(state[WORN]):
         row = tw.get('equips', item['No'])
         if row['subtype'] not in wanted:
@@ -263,19 +263,42 @@ def diamond_plan(state, tw, number, now, *, unlock):
             no = ref['jewel_no']
             require(not gems._slot(tw, state, row, item, hole, no), gems.BAD_SLOT)
             desired[hole] = no
-        need.update(desired.values())
-        freed.update(item.get('diamond_info', {}).values())
-        changes[key] = desired
+        # Keep stationary stones where they are. Pool the actual bindings of
+        # displaced stones only. A saved plan contains no binding information.
+        previous = item.get('diamond_info', {})
+        bound = item.get('_diamond_bind', {})
+        retained = {}
+        for hole, no in previous.items():
+            if desired.get(hole) != no:
+                freed.setdefault(no, []).append(bound.get(hole, 0))
+            elif hole in bound:
+                retained[hole] = 1
+        need.update(no for hole, no in desired.items() if previous.get(hole) != no)
+        changes[key] = desired, retained
     if need or freed:
         bag = diamonds.DiamondItems.load(tw)
         trial = gems._trial(state)
-        code = gems._exchange(trial, bag, need - freed, None)
+        missing = need - Counter({no: len(flags) for no, flags in freed.items()})
+        code = gems._exchange(trial, bag, missing, None, taken=freed)
         require(not code, code)
-        for no, qty in (freed - need).items():
-            bag.grant(trial, no, qty)
+        for key, (slots, retained) in changes.items():
+            previous = state[WORN][key].get('diamond_info', {})
+            for hole, no in slots.items():
+                if previous.get(hole) != no and freed[no].pop():
+                    retained[hole] = 1
+        for no, flags in freed.items():
+            for bind, qty in Counter(flags).items():
+                bag.grant(trial, no, qty, bind=bind)
         state[diamonds.BAG] = trial[diamonds.BAG]
-        for key, slots in changes.items():
-            state[WORN][key]['diamond_info'] = slots
+        for key, (slots, retained) in changes.items():
+            if retained:
+                state[WORN][key]['_diamond_bind'] = retained
+            else:
+                state[WORN][key].pop('_diamond_bind', None)
+            if slots:
+                state[WORN][key]['diamond_info'] = slots
+            else:
+                state[WORN][key].pop('diamond_info', None)
     current.update(current_fangan=number, last_swich_ts=now)
     state[PLANS] = current
 
@@ -288,7 +311,8 @@ _SIMPLE = frozenset(('No', 'index', 'bind', 'durability', 'durability_max',
 
 
 def _plain(item):
-    return (not item.keys() - _SIMPLE and item.get('stage', 1) == 1
+    return (not item.keys() - _SIMPLE - {'diamond_info'} and item.get('diamond_info', {}) == {}
+            and item.get('stage', 1) == 1
             and item['durability'] > 0)
 
 
@@ -312,6 +336,7 @@ def pile(state, tw, raw_ids):
     for key in keys:
         item = bag[key]
         row = tw.get('equips', item['No'])
+        item.pop('diamond_info', None)
         item['BASE_ATTR'], item['BASE_ATTR_RATE'] = _min_attrs(row)
         item.update(durability=1, is_piled=1, pile_up_count=1)
         # Never merge unlike durability ceilings, bind flags or other
@@ -378,8 +403,9 @@ def clear(state, tw, raw_id, *, stages_only):
         require(item.get('diamond_info') or item.get('stage', 1) > 1)
         result = Counter(_return_stages(state, tw, item, 1))
         bag = diamonds.DiamondItems.load(tw)
-        for no in item.pop('diamond_info', {}).values():
-            bag.grant(state, no, 1)
+        bound = item.pop('_diamond_bind', {})
+        for hole, no in item.pop('diamond_info', {}).items():
+            bag.grant(state, no, 1, bind=bound.get(hole, 0))
             result[no] += 1
     return {'stuffs': dict(result)}
 
@@ -461,13 +487,17 @@ def swap(state, tw, raw, target):
 
 
 def gold_recipe(tw, no):
-    """equip_onekey_transform:98,112–118,171. The helper call at :357
-    (rpc_exchange_equip_jinwu) is not one of the B1 wire names. Verify the
-    reverse cast chain from equips.cast_target_equip_no, never assume a fee.
+    """equip_onekey_transform:98,112–118,171 and text_msg[304134–137].
+    Only source templates in the mapping are exchangeable. The cast cost
+    and the separate level cost can include the same material.
     """
     item = tw.get('equips', no)
-    link = tw.get('equip_auto_level_up_data', no)
-    require(link['pve_id'] == no)
+    link = tw.rows['equip_auto_level_up_data'].get(no)
+    require(link and link['pve_id'] == no and item['subtype'] == 2, 304134)
+    target = equipment._template(tw, link['gold_id'])
+    require(target['subtype'] == item['subtype']
+            and target.get('school_require') == item.get('school_require')
+            and target['level_require'] == item['level_require'], 304134)
     token, fee = tw.get('equip_auto_level_up_config', 1)['token']
     require(token == 3 and positive(fee))
     keys, cursor = set(), no
@@ -475,7 +505,7 @@ def gold_recipe(tw, no):
         previous = [k for k, r in tw.rows['equips'].items() if r.get('cast_target_equip_no') == cursor]
         if not previous:
             break
-        require(len(previous) == 1 and cursor not in keys)
+        require(len(previous) == 1 and cursor not in keys, 304135)
         keys.add(cursor)
         cursor = previous[0]
     parts = [tw.get('equip_auto_level_up_upgrade_stuff', item['level_require'])['item']]
@@ -485,13 +515,28 @@ def gold_recipe(tw, no):
 
 
 def auto_upgrade(state, tw, raw):
-    key, item = owned(state, raw, bag_only=True)
+    """TW text_msg[304137–140], equip_onekey_transform:132–171,221–250,360–379.
+    Retire the old ID. The preview is bound, unequipped, fully repaired and
+    stage one. A bag source releases its own slot, a worn source needs one.
+    """
+    trial = growth._trial(state)
+    key, item = owned(trial, raw)
     target, coin, goods = gold_recipe(tw, item['No'])
-    require(item.get('stage', 1) == 1)
-    pay(state, coin, goods)
-    _replace(tw, state, item, target)
-    item['bind'] = 1
-    return dict(r=True, equip_id=key, stuffs={})
+    if key in trial[WORN]:
+        equipment.move(trial, tw, key, remove=True)
+        item = trial[BAG][key]
+    require(trial['base'].get('gold', 0) >= coin, 304136)
+    pay(trial, coin, goods)
+    before = trial['base']['gold']
+    refunds = _return_stages(trial, tw, item, 1)
+    _replace(tw, trial, item, target)
+    durability = tw.get('equips', target)['durability']
+    item.update(bind=1, durability=durability, durability_max=durability)
+    result = new_id().hex()
+    trial[BAG][result] = trial[BAG].pop(key)
+    equipment.validate(trial, tw)
+    growth._commit(state, trial)
+    return dict(r=True, equip_id=result, stuffs=refunds, gold=trial['base']['gold'] - before)
 
 
 def _fate_day(state, tw, now):
@@ -545,6 +590,8 @@ def help_fate(helper, owner, tw, mode, no, now, *, rng=randint):
 
 
 def gear(state, tw, name, args, now):
+    if name == 'rpc_exchange_equip_jinwu':
+        return auto_upgrade(state, tw, args[0])
     if name == 'rpc_select_target_config':
         # select_target_consts:4–25. Only the four declared exclusion flags.
         tag, = args
@@ -574,12 +621,6 @@ def gear(state, tw, name, args, now):
         return engrave(state, tw, *args)
     elif name in ('rpc_deupstage_equip', 'rpc_clear_equip'):
         return clear(state, tw, args[0], stages_only=name == 'rpc_deupstage_equip')
-    elif name in ('rpc_quick_sym_diamond_protected', 'rpc_sym_diamond_protected'):
-        # Same recipe as the ordinary path at levels 1–129. All rows with a
-        # mandatory hammer require 160, checked by _ingredients before debit.
-        code, data = gems.combine(state, tw, *args, quick=len(args) == 4, now=now)
-        require(not code, code)
-        return data
     elif name == 'rpc_equip_add_refine_fate':
         return add_fate(state, tw, args[0])
     elif name == 'equip_refine_fate_help':
@@ -592,8 +633,13 @@ def gear(state, tw, name, args, now):
 
 
 def public_equips(worn):
-    """peer_equip_info:764–778 only displays the equipped instances, keyed by ID."""
-    fields = ('No', 'stage', 'enhance_level', 'purify_level', 'refine_enhance_level',
+    """PeerEuipinfo:738,1023 passes the selected instance to the comparison.
+
+    stuff_equip_info_float._init_panel:826 calls misc.compute_equip_score:2787
+    with equips[No] and BASE_ATTR. Send the actual roll, never the generation
+    factors, pending rolls, or a synthetic score.
+    """
+    fields = ('No', 'BASE_ATTR', 'stage', 'enhance_level', 'purify_level', 'refine_enhance_level',
               'refine_info', 'diamond_info', 'kezi', 'passive_skill', 'mingzhui_slot')
     return {key: dict(ID=key, **{name: deepcopy(item[name]) for name in fields if name in item})
             for key, item in iter_items(worn) if 'No' in item}
@@ -836,7 +882,7 @@ async def _expire_buffs(world, player, ids, now):
     if not set(ids) <= gone:
         return False
     effects = {k: v for k, v in state.effects.items() if k not in gone}
-    receipt = await state.commit(world, player, effects=effects)
+    receipt = await state.commit(world, player, effects=effects, realtime=True)
     await combat.finish(world, player, receipt)
     return True
 
@@ -927,11 +973,7 @@ async def _bot(world, player, name, args, now):
         return False
     if captain:
         from hjyy.entities.avatar_members import imp_bot_leader
-        pos = inst.flow.guidance_target(world, inst, player) if inst.flow else None
-        if pos is None:
-            await imp_bot_leader.stop_for_player_locked(world, player)
-        else:
-            await imp_bot_leader._send_navigate_locked(player.session, pos, enter_state=True)
+        await imp_bot_leader.update_locked(world, inst, player, nav, restart=True)
     else:
         await player.session.reply('bot_fellow_enter', 'follow')
     return True

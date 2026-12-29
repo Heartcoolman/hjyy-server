@@ -16,11 +16,12 @@ from hjyy.sync.live import FieldError, NPC
 from hjyy.sync.p10_scene import INTERACT_ENTITY
 from hjyy.sync.schema import View
 from . import item_routing, mounts, p10_scene as scene, p10_scene_actions, p10_scene_seats as seats
-from . import p11_spar, qinggong, visits
+from . import asset_safety, dungeon_interactions, p11_spar, qinggong, toy_collect, visits
 from .movement import MoveError
 from .p10_scene import Refused, close_to, deliver, eid, root
 from .tables import TableError
 from .task_items import NORMAL_BAG, item_entries
+from .tw_data import generation_index
 from .visibility import Stationary
 
 
@@ -118,6 +119,8 @@ def saddle(tw, mount, data, no, number, equip, now):
     row = tw.rows['ride_data'].get(no, {})
     check(type(number) is int and row.get('if_couple_saddle')
           and number in row.get('saddle_id', ()), 111067)
+    if equip:
+        check(number not in mounts.UNAVAILABLE_SADDLES and mounts.ride_available(tw, no), 111067)
     saddle_row = tw.rows['saddle_items'].get(number, {})
     check(number in data.get('has_saddles', {}) and saddle_row.get('stuff_no')
           in tw.rows['saddle_stuffs'].get(number, {}).get('stuff_nos', ()), 111070)
@@ -239,10 +242,15 @@ async def _mount(world, player, name, args):
     elif name == 'mount_speed_up':
         row = tw.rows['ride_data'].get(current, {})
         local = _local(player)
+        start = time.monotonic()
         require(mount['is_riding'] and mounts._valid(data, current, now) and row.get('acc_cd')
-                and scene.mobile(player) and now >= local.get('next_accel', 0),
+                and scene.mobile(player) and start >= local.get('next_accel', 0),
                 'acceleration_unavailable', 'rpc_mount_speed_up', mounts.ERR_STATE_FORBIDDEN, {})
-        local['next_accel'] = now + row['acc_cd']
+        await _patch(world, player, **mounts.live_speed(world, player, mount=mount, data=data,
+                                                       boost=True))
+        local.update(next_accel=start + row['acc_cd'], boost_mount=current,
+                     boost_until=start + row['max_acc_time'])
+        local.pop('speed_state', None)
         await deliver(player, 'rpc_mount_speed_up', 0, {})
     else:
         # ride_fly_service:27-100. No talent is inferred from if_up_flying.
@@ -258,6 +266,15 @@ async def _mount(world, player, name, args):
                          or data['dress_mounts'].get(mounts.LAND) == current),
                     'flight_forbidden', 'rpc_notice_pop', 111285, [])
         await _patch(world, player, mount={'is_flying': fly})
+        local = _local(player)
+        if fly:
+            local.update(flight_mount=current, takeoff_y=player.actor.body.position[1])
+            # Airborne.check runs before Travel.check. Clear only the short
+            # stale-height guard of a completed jump on an authorized takeoff.
+            if player.travel:
+                player.air._guard_until = 0.
+        else:
+            local.pop('flight_mount', None)
 
 
 def swim_speed(tw, player, jump, speed):
@@ -278,45 +295,31 @@ def swim_speed(tw, player, jump, speed):
     return -float(cfg['swim_idle_cost'] if actual == 0 else cfg['swim_cost'])
 
 
-# Outside the six requested groups, BinTableReader read these exact projections
-# from 63.1.1.79 HD/bin_table/index84#60 (com_wild_animal) and index10#82
-# (wild_animal_map). mount_service:339-364 uses the *stack ID*, not a template.
-# The icon cannot be used to infer teacher_suc_stuff (e.g. 355003).
-@dataclass(frozen=True)
-class Horse:
-    no: int
-    npc: int
-    seconds: int
-    supplies: tuple
-    trained: int
-
-
-_HORSES = {
-    355001: Horse(3, 308002, 5, (301200,), 206001),
-    355002: Horse(4, 308003, 86400, (301201, 301202), 206003),
-    355003: Horse(5, 308004, 64800, (301201, 301202), 206002),
-    355004: Horse(6, 308005, 900, (301200,), 206004),
-    355005: Horse(7, 308006, 900, (301200,), 206005),
-    355006: Horse(8, 308007, 64800, (301201, 301202), 206006),
-    355007: Horse(9, 308008, 86400, (301201, 301202), 206007),
-}
+def _animal(tw, number):
+    # wild_animal_map is keyed by the collected stack template. Its npc_no
+    # is a com_wild_animal key, NOT the battle_npc_no visible in the world.
+    link = tw.rows['wild_animal_map'].get(number, {})
+    row = tw.rows['com_wild_animal'].get(link.get('npc_no'), {})
+    if (row and row.get('collect_stuff') == link.get('collect_stuff') == number
+            and row.get('teach_mode') == 2 and row.get('battle_npc_no') in tw.rows['npcs']
+            and tw.rows['stuff_items'].get(row.get('teacher_suc_stuff'), {}).get('horse_change')):
+        return row
 
 
 def train(state, tw, key, now):
     """avatar/tame_horse:15-33 and interact_ride_training:243-256,301-310."""
     number = _stack(state, key).get('No')
-    horse = _HORSES.get(number)
+    horse = _animal(tw, number)
     queue = state.setdefault('tame_horse', {})
-    require(horse and key not in queue and tw.get('npcs', horse.npc)
-            and tw.get('stuff_items', horse.trained).get('horse_change'), 'unknown_horse')
+    require(horse and key not in queue, 'unknown_horse')
     # SERVER_DRAFT_POLICY: keep the raw stack until completion, since the UI
     # checks its existence. Feed is charged once. Use an isolated trial so a
     # shortage on the second ingredient cannot spend the first.
     trial = {bag: deepcopy(state[bag]) for bag in item_routing.GRANT_BAGS if bag in state}
-    for material in horse.supplies:
+    for material in horse['teacher_stuff']:
         require(item_routing.consume_material(trial, tw, material, 1), 'missing_horse_feed')
     state.update(trial)
-    queue[key] = dict(No=horse.no, status=1, deadline_ts=now + horse.seconds)
+    queue[key] = dict(No=horse['no'], status=1, deadline_ts=now + horse['teacher_time'])
     return b'trained'
 
 
@@ -324,87 +327,150 @@ def settle(state, tw, key, now):
     job = state['tame_horse'].get(key)
     require(job and job['status'] == 1 and job['deadline_ts'] <= now, 'horse_not_ready')
     number = _stack(state, key).get('No')
-    horse = _HORSES.get(number)
-    require(horse and horse.no == job['No'], 'horse_no_longer_owned')
+    horse = _animal(tw, number)
+    require(horse and horse['no'] == job['No'], 'horse_no_longer_owned')
     # SERVER_DRAFT_POLICY: deliver the configured trained item directly instead
     # of guessing a mail body. Leave a full-bag job pending for another attempt.
     trial = {NORMAL_BAG: deepcopy(state[NORMAL_BAG])}
     _consume_one(trial, tw, key, number)
-    item_routing.grant_stacks(trial, tw, [(horse.trained, 1)], bind=1)
+    item_routing.grant_stacks(trial, tw, [(horse['teacher_suc_stuff'], 1)], bind=1)
     state.update(trial)
     del state['tame_horse'][key]
     return b'horse_delivered'
 
 
-# wild_anim_fresh_config[1], index165#234, horse=(4,), min=max=2,
-# horse_time=900, locations 3 and 4. SERVER_DRAFT_POLICY: local scene 10
-# encounter, no inference of a global game clock or random spawn algorithm.
-_WILD = 355002
-_PASTURE = 10
-_LOCATIONS = ((339.028, -179.4084014892578, 230.7429),
-              (279.7055, -153.45989990234375, 98.5269))
-# com_wild_animal[4] and state_training2:47-54,80-91
-_DISTANCE, _RIGHT, _INTERVAL, _JP_RATE = 4.0, 8, .75, .02
+def _grounds(tw):
+    """wild_anim_fresh_config.location contains (space_no,x,y,z) candidates.
+
+    SERVER_DRAFT_POLICY: no synchronized special_time_game clock. Allocate the
+    minimum herd for each distinct animal in table order, once across the realm.
+    Repeated time slots share locations. No overlapping or protected spawns.
+    """
+    def build():
+        result, occupied, scheduled = {}, set(), set()
+        for rule in tw.rows['wild_anim_fresh_config'].values():
+            for no, minimum, maximum in zip(rule['horse'], rule['horse_min_num'],
+                                            rule['horse_max_num'], strict=True):
+                row = tw.get('com_wild_animal', no)
+                if no in scheduled or not (0 < minimum <= maximum and rule['horse_time'] > 0
+                                            and _animal(tw, row.get('collect_stuff')) == row):
+                    continue
+                scheduled.add(no)
+                for serial, point in enumerate(rule['location'], 1):
+                    area, *position = point
+                    if (point in occupied or tw.rows['scene_info'].get(area, {}).get('space_type') != 0
+                            or not _valid_y(tw, area, position[1]) or protected(tw, area, position)):
+                        continue
+                    result.setdefault(area, {})[serial] = row, tuple(position), rule['horse_time']
+                    occupied.add(point)
+                    minimum -= 1
+                    if not minimum:
+                        break
+        return result
+    return generation_index(tw, 'wild_animal_grounds', None, build)
 
 
-def _pasture(world):
+def _pasture(world, area):
     if getattr(world, '_b3_wild', None) is None or world._b3_wild[0] is not world.tw:
         world._b3_wild = world.tw, {}, {}
-    _, animals, cooldowns = world._b3_wild
-    no = _HORSES[_WILD].npc
-    if not world.tw.rows['npcs'].get(no):
-        return {}
-    for serial, pos in enumerate(_LOCATIONS, 1):
-        if (serial not in animals and cooldowns.get(serial, 0) <= time.monotonic()
-                and not protected(world.tw, _PASTURE, pos) and _valid_y(world.tw, _PASTURE, pos[1])):
+    _, scenes, cooldowns = world._b3_wild
+    animals = scenes.setdefault(area, {})
+    for serial, (row, pos, _) in _grounds(world.tw).get(area, {}).items():
+        if serial not in animals and cooldowns.get((area, serial), 0) <= time.monotonic():
+            no = row['battle_npc_no']
             props = dict(No=no, serial_id=serial, base={'GraphParameters': {}})
-            yaw = world.tw.get('scene_info', _PASTURE)['orientation']
+            yaw = world.tw.get('scene_info', area).get('orientation', 0.)
             animals[serial] = seats._spawn(world, 'BattleNpc', no, serial, pos, yaw, NPC, props)
     return animals
 
 
+def objects(world, viewer, area):
+    """Only live, explicitly shared toys cross an owner boundary.
+
+    Visibility probes must never create or invalidate another player's state.
+    Changing scenes, leaving, expiry and picking up all revoke visibility.
+    """
+    now = time.monotonic()
+    for owner in world.players.values():
+        local = getattr(owner, 'b3_scene_runtime', None)
+        if (not local or not local.get('objects') or owner.actor.body.spaceno != area
+                or not scene.active(world, owner)
+                or owner.space_id != viewer.space_id
+                or local.get('scope') != (owner.view.epoch, area, owner.space_id)):
+            continue
+        for obj in local.get('objects', {}).values():
+            if (not obj.held and now < obj.expires and (owner is viewer or obj.shared)):
+                yield obj
+
+
 def candidates(world, viewer, scene_id):
-    """Expose shared wild NPCs only on the public map and owned props locally."""
     if scene_id != viewer.actor.body.spaceno:
         return {}
     result = {}
-    if scene_id == _PASTURE:
-        result.update((a.guid, a) for a in _pasture(world).values())
-    # Visibility probes can represent an actor before the live interaction
-    # session exists. A read must not create state or clear a different epoch.
-    local = getattr(viewer, 'b3_scene_runtime', None)
-    if not local or local.get('scope') != (viewer.view.epoch, scene_id, viewer.space_id):
-        return result
-    for obj in local.get('objects', {}).values():
-        if not obj.held and obj.expires > time.monotonic():
-            result[obj.actor.guid] = obj.actor
+    if 'wild_anim_fresh_config' in world.tw.rows and scene_id in _grounds(world.tw):
+        result.update((a.guid, a) for a in _pasture(world, scene_id).values())
+    result.update((obj.actor.guid, obj.actor) for obj in objects(world, viewer, scene_id))
     return result
+
+
+def map_points(world, player, area, keys):
+    """area_map:530-559 and world_map:523-583 share one component directory.
+
+    Count a placed actor once, at its current pose. Local no_need_create
+    anchors have no server entity. Explicit is_loaded=0 stays disabled.
+    """
+    if world.tw.rows['scene_info'].get(area, {}).get('space_type') != 0:
+        return
+    blocked = world.tw.rows['interact_buff_visible_map']
+    live = {actor.placement: actor for actor in seats.candidates(world, area).values()
+            if actor.entity.kind == 'InteractComEntity'}
+    for serial, point in world.tw.rows.get(f'spaces.s{area}.interactPointStuff', {}).items():
+        no = point.get('No')
+        key = f"{no}_{point.get('state')}"
+        if (key in blocked or key not in world.tw.rows['components'] or not point.get('position')
+                or not point.get('is_loaded', 1) or not (key in keys or no in keys)):
+            continue
+        actor = live.get(serial)
+        yield key, no, actor.body.position if actor else point['position']
+    if area == player.actor.body.spaceno:
+        for obj in objects(world, player, area):
+            if obj.key not in blocked and (obj.key in keys or obj.actor.template in keys):
+                yield obj.key, obj.actor.template, obj.actor.body.position
 
 
 def _query_horses(world, player, name, value):
     # world_map:473-493 and area_map:421-439 read nested data.data.
-    horse = _HORSES[_WILD].no
-    if name == 'interactcom_ride_get_all':
+    data = {}
+    all_areas = name == 'interactcom_ride_get_all'
+    if all_areas:
         _flag(value)
-        count = len(_pasture(world))
-        data = {_PASTURE: {horse: count}} if count else {}
     else:
         require(type(value) is int and value in world.tw.rows['scene_info'])
-        data = {}
-        if value == _PASTURE:
-            space = world.visits.instances.get(value)
-            if space:
-                data[str(horse)] = [[space, list(a.body.position)] for a in _pasture(world).values()]
+    grounds = _grounds(world.tw)
+    for area in grounds if all_areas else (value,):
+        space = getattr(world.visits, 'instances', {}).get(area)
+        if not space or area not in grounds:
+            continue
+        for serial, actor in _pasture(world, area).items():
+            horse = grounds[area][serial][0]['no']
+            if all_areas:
+                counts = data.setdefault(area, {})
+                counts[horse] = counts.get(horse, 0) + 1
+            else:
+                data.setdefault(str(horse), []).append([space, list(actor.body.position)])
     return 'rpc_' + name + '_back', 0, dict(data=data)
 
 
 def _horse(world, player, wire):
-    if player.actor.body.spaceno != _PASTURE or not scene.mobile(player):
-        return None
+    area = player.actor.body.spaceno
     actor = _visible(player, wire)
-    if (actor and _pasture(world).get(actor.placement) is actor
-            and close_to(actor.body.position, player.actor.body.position, _DISTANCE)):
-        return actor
+    if (not actor or not scene.idle(player) or area not in _grounds(world.tw)
+            or _pasture(world, area).get(actor.placement) is not actor):
+        return None
+    row, _, respawn = _grounds(world.tw)[area][actor.placement]
+    if (close_to(actor.body.position, player.actor.body.position, row['interact_distance'])
+            and not protected(world.tw, area, player.actor.body.position)):
+        return actor, row, respawn
 
 
 _CLEAR_HORSE = dict(is_real_catch_wild_anim=0, catch_process=-1, ride_ic_id=b'', ride_ic_npc_id=0)
@@ -426,8 +492,8 @@ async def _capture(world, player, name, args):
         return await deliver(player, 'rpc_tame_horse_tame_back', 0, key)
     if name == 'rpc_interactcom_get_down':
         pos, yaw, kind, create = args
-        require(type(kind) is int and _number(yaw) and close_to(pos, player.actor.body.position,
-                _DISTANCE) and 'catch' in local, 'invalid_wild_dismount',
+        require(type(kind) is int and _number(yaw) and 'catch' in local
+                and close_to(pos, player.actor.body.position, local['catch']['distance']), 'invalid_wild_dismount',
                 'rpc_interactcom_get_down_back', 108161)
         _flag(create)  # never create a second NPC on a client hint
         local.pop('catch')
@@ -439,19 +505,23 @@ async def _capture(world, player, name, args):
         catch = name.endswith('try_catch')
         error = (('rpc_interactcom_try_catch_back', 108888, b'', '') if catch
                  else ('rpc_interactcom_ride_on_back', 108161, {}))
-        require(animal and scene.idle(player) and 'catch' not in local
-                and not protected(world.tw, _PASTURE, player.actor.body.position),
-                'not_a_visible_wild_horse', *error)
+        require(animal and 'catch' not in local, 'not_a_visible_wild_horse', *error)
+        _, row, _ = animal
         for other in world.players.values():
             current = _local(other).get('catch')
             require(not current or current['wire'] != wire or current['deadline'] < now,
                     'horse_reserved', *error)
         jump = root(player, 'jump')
         jp = qinggong.current_jp(jump, root(player, 'attr')['QINGGONG_VALUE'], time.time())
-        require(jp * _JP_RATE >= (_RIGHT - 1) * _INTERVAL, 'no_stamina', *error)
+        # state_training2:45-54,80-91 uses JP as a time budget, with one
+        # timer between successive answers. Never accept a client-supplied score.
+        budget = jp * row['qili_rate']
+        require(budget >= (row['take_times_right'] - 1) * row['question_refresh_times'],
+                'no_stamina', *error)
         await _patch(world, player, interactcom=dict(is_real_catch_wild_anim=1, catch_process=0,
-                     ride_ic_id=wire, ride_ic_npc_id=_HORSES[_WILD].no))
-        local['catch'] = dict(wire=wire, count=0, next=now, deadline=now + jp * _JP_RATE)
+                     ride_ic_id=wire, ride_ic_npc_id=row['no']))
+        local['catch'] = dict(wire=wire, count=0, next=now, deadline=now + budget,
+                              distance=row['interact_distance'])
         if catch:
             return await deliver(player, 'rpc_interactcom_try_catch_back', 0, wire,
                                  root(player, 'base')['nickname'])
@@ -460,29 +530,32 @@ async def _capture(world, player, name, args):
     animal = current and _horse(world, player, current['wire'])
     require(animal and now <= current['deadline'], 'no_live_capture',
             'rpc_interactcom_tame_back', 108723)
+    actor, row, respawn = animal
     if name == 'rpc_interactcom_try_tame':
         # interact_ride2:126-129 sends randint(1, 2), not a score. SERVER_DRAFT_POLICY:
         # require paced selections in range, no client-controlled outcome.
         require(type(args[0]) is int and args[0] in (1, 2) and now >= current['next']
-                and current['count'] < _RIGHT, 'invalid_tame_choice',
+                and current['count'] < row['take_times_right'], 'invalid_tame_choice',
                 'rpc_interactcom_try_tame_back', 108722, current['count'])
         current['count'] += 1
-        current['next'] = now + _INTERVAL
+        current['next'] = now + row['question_refresh_times']
         await deliver(player, 'rpc_interactcom_try_tame_back', 0, current['count'])
-        if current['count'] < _RIGHT:
+        if current['count'] < row['take_times_right']:
             return await _patch(world, player, interactcom={'catch_process': current['count']})
-    require(current['count'] == _RIGHT, 'premature_catch', 'rpc_interactcom_tame_back', 108723)
+    require(current['count'] == row['take_times_right'], 'premature_catch',
+            'rpc_interactcom_tame_back', 108723)
 
     def reward(state):
-        item_routing.grant_stacks(state, world.tw, [(_WILD, 1)], bind=1)
+        item_routing.grant_stacks(state, world.tw, [(row['collect_stuff'], 1)], bind=1)
         state.setdefault('interactcom', {}).update(_CLEAR_HORSE)
         return b'captured'
 
     await _transaction(world, player, reward)
     del local['catch']
     _, actors, deadlines = world._b3_wild
-    actors.pop(animal.placement, None)
-    deadlines[animal.placement] = now + 900
+    area = player.actor.body.spaceno
+    actors[area].pop(actor.placement, None)
+    deadlines[area, actor.placement] = now + respawn
     await deliver(player, 'rpc_interactcom_tame_back', 0)
 
 
@@ -527,7 +600,10 @@ async def _travel(world, player, name, args):
         return await deliver(player, 'rpc_helper_from_server', callback, result)
     if name == 'navigate_reset_pos_cd':
         # util:1951. Only forget a navigation target, never a relocation lockout.
-        scene.local(world, player).navigating = 0
+        nav = scene.local(world, player)
+        if nav.navigating and root(player, 'mount').get('is_riding'):
+            await p10_scene_actions._speed(world, player, nav, False)
+        nav.navigating = 0
         return
     if name.startswith('rpc_apply_enter_'):
         # imp_space:207-227. This local world has no alternate line. A private
@@ -552,22 +628,27 @@ async def _travel(world, player, name, args):
         local['next_teleport'] = now + tw.get('same_space_trans_config', 1)['same_space_transport_to_time']
         return
     if name == 'subspace_back_parent_space':
-        # DungeonFlow.select_room retains the actual parent scene. Only the
-        # assigned player, after server-side room completion, can return.
+        # npc_func.py:980–982 sends no destination. Only the room owner can
+        # use the NPC placed by their own child scene's WAIT_KILL successor.
         inst = world.dungeons.instance_for_player(player)
         flow = inst and inst.flow
-        require(flow and flow.scene == no and eid(player) in inst.members_in_space,
-                'not_in_subspace')
-        room = next((r for r, pid in flow.room_members.items() if pid == eid(player)), None)
-        require(room and room in flow.room_exits and room not in local.get('returned', ()),
-                'unfinished_subspace')
-        quest = flow.quests.get(3, {})
-        npc = flow.npcs.get(quest.get('duiying_npc_id'), {})
-        require(npc.get('position') and flow.room_options.get(f'room{room}_no')
-                == tw.get('subspace_options', 1)[f'room{room}_no'], 'missing_parent_anchor')
-        await world.transform_locked(player, tuple(npc['position']), float(npc.get('orientation', 0)),
-                                     source='subspace_back_parent_space')
-        local.setdefault('returned', set()).add(room)
+        require(flow and flow.room_scene(eid(player)) == no and not inst.wipe_in_progress
+                and eid(player) in world.dungeons._sync_roster(inst), 'not_in_subspace')
+        room = flow.room_for(eid(player))
+        require(any(dungeon_interactions.at_npc(world, player, row, 201)
+                    for row in flow.room_exits.get(room, ())),
+                'unfinished_or_distant_subspace')
+        npc = flow.room_chooser()
+        require(npc and npc.get('position') and flow.scene not in player.session.missing_maps,
+                'missing_parent_anchor')
+        # SERVER_DRAFT_POLICY: the client supplies no return coordinates.
+        # Restore the authored selector anchor in this exact parent difficulty,
+        # not scene_info[child].main_scene (common to multiple difficulties).
+        await world.visits.dungeon_transfer(player, flow.scene, inst.space_id, npc['position'],
+                                           float(npc['orientation']), 'subspace_back_parent_space')
+        dungeon_interactions.leave(flow, eid(player))
+        flow.room_returned.add(room)
+        await flow.send_snapshot_locked(world, inst, player)
         return
     # world_area_manager:77,93 and imp_moving_airwall:151. Ground and target
     # hints must never move a character within valid bounds, or another actor.
@@ -720,6 +801,7 @@ class Object:
     key: str
     expires: float
     paid: int | None = None
+    shared: bool = False
     held: bool = False
     label: str = ''
     changes: int = 0
@@ -736,9 +818,15 @@ def _object(world, player, wire):
     return obj, row
 
 
+def _placement_row(tw, key):
+    row = tw.rows['components'].get(key, {})
+    require(row.get('model') not in asset_safety.load()['toys'], 'missing_toy_graph')
+    return row
+
+
 def _place(world, player, key, point, yaw, now, paid=None):
     body = player.actor.body
-    row = world.tw.rows['components'].get(key, {})
+    row = _placement_row(world.tw, key)
     require(scene.idle(player) and world.tw.get('scene_info', body.spaceno)['space_type'] == 0
             and not protected(world.tw, body.spaceno, body.position)
             and close_to(point, body.position, row.get('interact_distance', 0))
@@ -757,17 +845,21 @@ def _place(world, player, key, point, yaw, now, paid=None):
 
 
 async def _create(world, player, name, args):
-    # stuff_func:1179-1184 is a normal stack ID + point. anim_cue_handler:
-    # 2412-2422 is owner ID + component + optional point. No shared templates,
-    # local test IDs, active casts or client-provided attributes are accepted.
+    # stuff_func:1163-1184 distinguishes toyID + point from ID + point.
+    # stuff_service:1160 sends rpc_use_toy_stuff first, without a point.
+    # anim_cue_handler:2412-2422 sends owner ID + component + optional point.
     body = player.actor.body
     local = _local(player)
     now = time.monotonic()
     active = local.setdefault('objects', {})
-    require(not active, 'already_placed')
-    if name == 'rpc_interactcom_use_stuff':
+    if name != 'rpc_interactcom_creat_by_cue':
         key = _text(args[0])
-        stack = root(player, NORMAL_BAG).get(key)
+        collected = name != 'rpc_interactcom_use_stuff'
+        if collected:
+            stack = toy_collect.placement(world.tw, root(player, toy_collect.TOYS),
+                                          root(player, toy_collect.STORY), key)
+        else:
+            stack = root(player, NORMAL_BAG).get(key)
         require(type(stack) is dict and stack.get('No'), 'unknown_stack')
         no = stack['No']
         item = world.tw.get('stuff_items', no)
@@ -777,6 +869,11 @@ async def _create(world, player, name, args):
                 and not item.get('home_component_id') and not item.get('random_interact_stuff_no'),
                 'unsupported_placement')
         component = '%s_%s' % pair
+        if name == 'rpc_use_toy_stuff':
+            # The subsequent point-bearing call rechecks the instance and CD.
+            _placement_row(world.tw, component)
+            return
+        require(not active, 'already_placed')
         # SERVER_DRAFT_POLICY: do not charge reusable timed toys. Each consumed
         # stack can fund at most one matching put_back_stuff_id. A temporary
         # actor can never be recycled into another, more valuable template.
@@ -785,6 +882,9 @@ async def _create(world, player, name, args):
         timers = local.setdefault('object_cd', {})
         require(now >= timers.get(tag, 0), 'object_in_cd')
         obj = _place(world, player, component, args[1], body.yaw, now, None if reusable else no)
+        # components.is_toy marks world toys. Private cues, paid props and
+        # components without that flag never enter another player's candidates.
+        obj.shared = bool(reusable and world.tw.get('components', component).get('is_toy'))
         if not reusable:
             def pay(state):
                 _consume_one(state, world.tw, key, no)
@@ -792,6 +892,7 @@ async def _create(world, player, name, args):
             await _transaction(world, player, pay)
         timers[tag] = now + item.get('CD', 0)
     else:
+        require(not active, 'already_placed')
         owner, component, *target = args
         action = scene.local(world, player).emotion
         require(owner == eid(player) and action and action[2] > now and type(component) is int,
@@ -866,6 +967,7 @@ async def _change_object(world, player, name, args):
         key = f"{row['stuff_id']}_{target}"
         updated = _place(world, player, key, obj.actor.body.position, obj.actor.body.yaw,
                          time.monotonic(), obj.paid)
+        updated.shared = obj.shared and bool(world.tw.get('components', key).get('is_toy'))
         updated.expires = min(updated.expires, obj.expires)
         del local['objects'][wire]
         local['objects'][updated.actor.entity.wire_id] = updated
@@ -918,6 +1020,7 @@ async def _held(world, player, name, args):
                 and close_to(container.body.position, pos, index.get('interact_distance', 0)),
                 'unmatched_container')
     replacement = _place(world, player, obj.key, pos, yaw, time.monotonic(), obj.paid)
+    replacement.shared = obj.shared
     replacement.expires = min(replacement.expires, obj.expires)
     await _patch(world, player, interactcom=clear)
     del local['objects'][wire]
@@ -927,7 +1030,8 @@ async def _held(world, player, name, args):
 
 
 async def _props(world, player, name, args):
-    if name in ('rpc_interactcom_use_stuff', 'rpc_interactcom_creat_by_cue'):
+    if name in ('rpc_interactcom_use_stuff', 'rpc_interactcom_creat_by_cue',
+                'rpc_interactcom_use_toy_stuff', 'rpc_use_toy_stuff'):
         return await _create(world, player, name, args)
     if name in ('rpc_ic_abandon_change_pick_up', 'rpc_interactcom_pick_up_to_stuff',
                 'rpc_interactcom_put_down', 'rpc_interactcom_put_in'):
@@ -938,34 +1042,21 @@ async def _props(world, player, name, args):
         args = packet['entity_id'], packet['pos'], packet['yaw']
     if name == 'rpc_interactcom_get_spaceno_multi':
         # world_map:460,523-583 expects component -> scene -> count.
-        require(type(args[0]) is list and all(_text(k) in world.tw.rows['components'] for k in args[0]))
+        # area_map_lifeskill_search.LifeSkillSearch:61,74,77.
+        require(type(args[0]) is list and 0 < len(args[0]) <= 3)
         keys = {_text(k) for k in args[0]}
+        require(len(keys) == len(args[0]) and all(k in world.tw.rows['components'] for k in keys))
         counts = {}
-        for n in world.tw.rows:
-            if not n.endswith('.interactPointStuff'):
-                continue
-            no = int(n.split('.')[1][1:])
-            if world.tw.rows['scene_info'].get(no, {}).get('space_type') != 0:
-                continue
-            for point in world.tw.rows[n].values():
-                key = f"{point.get('No')}_{point.get('state')}"
-                if (key in keys and point.get('is_loaded')
-                        and key not in world.tw.rows['interact_buff_visible_map']):
-                    record = counts.setdefault(key, {})
-                    record[no] = record.get(no, 0) + 1
+        for no in world.visits.instances:
+            for key, _, _ in map_points(world, player, no, keys):
+                record = counts.setdefault(key, {})
+                record[no] = record.get(no, 0) + 1
         return await deliver(player, name + '_back', 0, {'data': counts})
     if name == 'rpc_change_interactcom_stat':
         info = root(player, 'interactcom')
         require(type(args[0]) is int and info.get('chair_info'), 'no_seat')
         wire = next(iter(info['chair_info']))
-        actor = seats._actor(world, player, wire)
-        require(actor, 'missing_chair')
-        key = f"{actor.template}_{info.get('stat', 1)}"
-        rule = world.tw.rows['com_player_change'].get(key, {})
-        require(rule.get('change_state_id') == args[0]
-                and f"{actor.template}_{args[0]}" in world.tw.rows['com_player_state'],
-                'chair_state_not_available')
-        return await _patch(world, player, interactcom={'stat': args[0]})
+        return await seats.change_pose(world, player, wire, info, args[0])
     if name == 'rpc_interactcom_add_interact_finish_buff':
         # A notification cannot grant a buff. Only acknowledge an effect that
         # was already applied by the authoritative interaction path.
@@ -982,32 +1073,52 @@ async def _props(world, player, name, args):
 
 # NPC action service:38-55,176-202, attach_action_player:210.
 # HD/bin_table/index186#118 npc_action_infos: near_distance=3, duration_limit
-# and animation nodes below. SERVER_DRAFT_POLICY: two player clients must
-# name each other and the same action, no third-party forced poses.
-_NODES = {
-    4: (60, ('start_hold', 'hold_idle', 'hold_walk', 'hold_end')),
-    5: (60, ('start_hold_hand', 'hold_hand_idle', 'noop')),
-    6: (60, ('start_follow', 'follow_idle', 'follow_run', 'noop')),
-    7: (6, ('drink', 'noop')),
-    8: (60, ('start_hug', 'hug_idle', 'noop')),
-}
+# and animation nodes. imp_action_state:15 -> team_confirm:3355
+# expects an action_infos key, errcode=0 and data.{id,nickname}. Its on_ok
+# and on_cancel call couple_action_service:331,344 with (id, action_id).
+# Join npc_action_infos to action_infos by icon or the unique action_name.
 _END_ACTION = dict(follower_id=b'', follower_body_type=0, action_id=0, node_name='')
 
 
 async def _action(world, player, name, args):
     action = root(player, 'attach_action')
+    actions = asset_safety.lookup('actions')
     local = _local(player)
-    if name == 'rpc_attach_action_start':
-        wire, number = args
+    if name in ('rpc_attach_action_start', 'action_state_invite_player_to_action',
+                'action_state_reply_agree', 'action_state_reply_disagree'):
+        wire, requested = args
+        require(type(requested) is int, 'invalid_action')
         peer = scene.by_id(world, wire)
-        require(type(number) is int and number in _NODES and scene.nearby(world, player, peer, 3)
-                and scene.idle(player) and scene.idle(peer)
-                and not action.get('action_id') and not root(peer, 'attach_action').get('action_id'),
+        replying = name.startswith('action_state_reply_')
+        if name == 'rpc_attach_action_start':
+            number = requested
+        else:
+            number = next((n for n, entry in actions.items() if entry[0] == requested), None)
+        require(number in actions and peer, 'unavailable_action_partner')
+        action_id, duration, nodes, _ = actions[number]
+        row = world.tw.get('action_infos', action_id)
+        if replying:
+            sender, values = scene.proposed(world, player, 'attach', wire)
+            require(sender is peer and values == (number,), 'unsolicited_action')
+            if name == 'action_state_reply_disagree':
+                scene.local(world, player).offers.pop('attach')
+                return
+        elif name == 'action_state_invite_player_to_action' and row.get('unlock_stuff'):
+            emotion = root(player, 'emotion')
+            require(action_id in emotion.get('unlock_emotions', {})
+                    or action_id in emotion.get('temp_emotions', ()), 'locked_action')
+        require(row.get('if_couple') and row.get('couple_accept')
+                and scene.nearby(world, player, peer, row['near_distance'])
+                and all(scene.idle(p) and not root(p, 'jump').get('InDeepWater')
+                        and not root(p, 'interactcom').get('pick_up_id')
+                        and not root(p, 'attach_action').get('action_id') for p in (player, peer)),
                 'unavailable_action_partner')
-        duration, nodes = _NODES[number]
-        offer, values = scene.proposed(world, player, 'attach', wire)
-        if offer is not peer or values != (number,):
-            scene.offer(world, peer, 'attach', player, duration, number)
+        if not replying:
+            previous, _ = scene.proposed(world, peer, 'attach')
+            require(not previous, 'pending_invitation')
+            await deliver(peer, 'rpc_show_action_state_request', action_id, dict(
+                errcode=0, data=dict(id=eid(player), nickname=root(player, 'base')['nickname'])))
+            scene.offer(world, peer, 'attach', player, 10, number)
             return
 
         def fields(target):
@@ -1015,14 +1126,16 @@ async def _action(world, player, name, args):
                         follower_body_type=target.actor.body.body_type, node_name=nodes[0]))
 
         receipts = await scene.commit(world, [(peer, fields(player)), (player, fields(peer))])
-        scene.local(world, player).offers.pop('attach', None)
         for member in (peer, player):
+            scene.local(world, member).offers.pop('attach', None)
             _local(member)['attach_until'] = time.monotonic() + duration
         return await scene.finish(world, receipts, player, peer)
     if name == 'attach_action_set_node':
         number, node = action.get('action_id'), _text(args[0])
-        require(number in _NODES and node in _NODES[number][1]
-                and scene.nearby(world, player, scene.by_id(world, action['follower_id']), 3),
+        require(number in actions, 'unknown_action_node')
+        _, _, nodes, distance = actions[number]
+        require(node in nodes
+                and scene.nearby(world, player, scene.by_id(world, action['follower_id']), distance),
                 'unknown_action_node')
         return await _patch(world, player, attach_action={'node_name': node})
     if name == 'action_state_end_action':
@@ -1040,21 +1153,36 @@ async def _action(world, player, name, args):
 
 
 async def _buff(world, player, args):
-    # world_interaction_controller:59-85, buffs.No/Interact_id,
-    # buff_interact.Interact_radius/Interact_effect. A buff number alone
-    # cannot cause a debuff removal. Effect 2 requires an independent skill.
+    # BuffHandler._check_add_interact:1274–1287 registers only other players
+    # within Interact_radius. BuffInteraction:59–85 waits Interact_duration,
+    # then sends (eid, buff_no). 310000 explicitly requires an ally's help
+    # during combat. Effect 2 instead requires an independent skill.
     wire, number = args
     target = scene.by_id(world, wire)
     require(target and type(number) is int, 'missing_buff_target')
     fx = target.combat.effects.get(number)
     cfg = fx and world.tw.rows['buff_interact'].get(fx.row.get('Interact_id'))
-    require(cfg and cfg.get('Interact_effect') == 1 and scene.idle(player)
+    now = time.time()
+    require(cfg and cfg.get('Interact_effect') == 1 and fx.scene == target.actor.body.spaceno
+            and not target.combat.dead and now >= fx.start + cfg.get('Interact_duration', 0.)
+            and (not fx.duration or now < fx.start + fx.duration)
             and scene.nearby(world, player, target, cfg['Interact_radius']), 'invalid_buff_interaction')
+    if player.combat.in_battle:
+        manager = getattr(world, 'dungeons', None)
+        inst = manager and manager.instance_for_player(player)
+        require(inst is not None and manager.instance_for_player(target) is inst
+                and not player.combat.forbid_move and not player.combat.cast
+                and not any(e.row.get('fb_skill') for e in player.combat.effects.values())
+                and not player.air.active and not scene.engaged(player)
+                and not root(player, 'mount').get('is_riding')
+                and not root(player, 'fall').get('is_disabled')
+                and root(player, 'attr').get('HP', 0) > 0, 'invalid_buff_interaction')
+    else:
+        require(scene.idle(player), 'invalid_buff_interaction')
     effects = dict(target.combat.effects)
     del effects[number]
-    receipt = await target.combat.commit(world, target, effects=effects)
-    if receipt:
-        await scene.finish(world, [receipt], target)
+    receipt = await target.combat.commit(world, target, effects=effects, realtime=True)
+    await scene.finish(world, [receipt] if receipt else [], target)
 
 
 _CLEAR_VEHICLE = dict(multi_mount_serial=0, multi_mount_id=b'', multi_mount_pos_idx=-1)
@@ -1077,8 +1205,9 @@ async def _vehicle(world, player, name, args):
                 and close_to(actor.body.position, player.actor.body.position, 3),
                 'invalid_vehicle', 'multi_mount_do_event', dict(event=1, errcode=127195, data={}))
         available = (*row.get('button1_para', ()), *row.get('button2_para', ()))
-        require(type(positions) is list and positions and all(
-            type(i) is int and i in available and 0 <= i < row['max_num'] for i in positions),
+        require(type(positions) is list and 0 < len(positions) <= row['max_num'] and all(
+            type(i) is int and i in available and 0 <= i < row['max_num'] for i in positions)
+            and len(set(positions)) == len(positions),
             'invalid_seat', 'multi_mount_do_event', dict(event=1, errcode=127199, data={}))
         taken = {m['multi_mount_pos_idx'] for p in world.players.values()
                  if (m := root(p, 'mount')).get('multi_mount_id') == wire}
@@ -1174,7 +1303,8 @@ async def tick_locked(world, player, now):
         if obj.expires <= now:
             del local['objects'][wire]
     interact = root(player, 'interactcom')
-    if interact.get('pick_up_id') and interact['pick_up_id'] not in local.get('objects', {}):
+    if (interact.get('pick_up_id') and interact['pick_up_id'] not in local.get('objects', {})
+            and not dungeon_interactions.holding(world, player, interact['pick_up_id'])):
         changes['interactcom'] = dict(pick_up_no='', pick_up_id=b'')
     catch = local.get('catch')
     if ((catch and (now > catch['deadline'] or not _horse(world, player, catch['wire'])))
@@ -1191,9 +1321,25 @@ async def tick_locked(world, player, now):
         actor = _visible(player, mount['multi_mount_id'])
         if not actor or not close_to(actor.body.position, player.actor.body.position, 3):
             changes.setdefault('mount', {}).update(_CLEAR_VEHICLE)
-    if mount.get('is_flying') and (not scene.mobile(player) or
-            world.tw.get('scene_info', player.actor.body.spaceno).get('fb_ride_flying')):
+    if mount.get('is_flying') and (not scene.mobile(player)
+            or local.get('flight_mount') != data['dress_mount']
+            or world.tw.get('scene_info', player.actor.body.spaceno).get('fb_ride_flying')):
         changes.setdefault('mount', {})['is_flying'] = False
+    speed_state = None
+    flags = {}
+    if mount['is_riding'] and mounts._valid(data, data['dress_mount'], time.time()):
+        no = data['dress_mount']
+        flags = mounts.riding_flags(world, player, no, now)
+        if not flags['boost']:
+            local.pop('boost_mount', None)
+        speed_state = (no, mount['riding_mode'], flags, root(player, 'character').get('talent'),
+                       root(player, 'jump').get('InDeepWater'))
+    # Reconcile scoped navigation, entry effects, terrain and changed talents.
+    # The world tick flushes the owner. Never checkpoint a speed-only tick.
+    if 'speed_state' not in local or local['speed_state'] != speed_state:
+        patch = mounts.live_speed(world, player, mount=mount, data=data, **flags)
+        mounts.refresh_live(player, patch)
+        local['speed_state'] = speed_state
     if states := data.get('action_states'):
         follower = scene.by_id(world, local.get('follow'))
         if follower:
@@ -1237,6 +1383,8 @@ async def _dispatch(world, player, name, args):
             'reset_player_pos', 'subspace_back_parent_space', 'teleport_in_same_space'):
         await _travel(world, player, name, args)
     elif name in ('action_state_end_action', 'attach_action_set_node',
+                  'action_state_invite_player_to_action', 'action_state_reply_agree',
+                  'action_state_reply_disagree',
                   'rpc_attach_action_end', 'rpc_attach_action_start'):
         await _action(world, player, name, args)
     elif name == 'buff_interact_with':
@@ -1254,6 +1402,8 @@ async def request(session, name, args):
         # Existing managers own their return point, scene teardown and locks.
         from hjyy.entities.avatar_members import imp_instance
         return await imp_instance.handle(session, 'apply_exit_space', ())
+    if await dungeon_interactions.request(session, name, args):
+        return
     async with scene.realm(world).lock, AsyncExitStack() as locks:
         links = list(args[:2])
         if name in ('rpc_attach_action_end', 'action_state_end_action'):

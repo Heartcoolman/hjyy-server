@@ -175,7 +175,8 @@ class SocialCase(unittest.IsolatedAsyncioTestCase):
             owner=document.join(f'session-{document.guid}', 1, document.guid),
             actor=SimpleNamespace(
                 guid=document.guid, properties=document,
-                body=SimpleNamespace(spaceno=spaceno, level=char.level)))
+                body=SimpleNamespace(spaceno=spaceno, level=char.level,
+                                     position=self.tw.get('scene_info', 74)['entrance'])))
         self.world.players[document.guid] = player
         return player
 
@@ -962,7 +963,7 @@ class MentorFlow(SocialCase):
 
 class JieyiFlow(SocialCase):
     async def test_person_team_and_legacy_recruit_survive_cold_start(self):
-        leader, mate, poster = await self.player(level=62), await self.player(), await self.player()
+        leader, mate, poster = await self.player(level=62), await self.player(level=34), await self.player(level=34)
         with clock(p8_jieyi):
             jid = await self.create(leader)
             await self.add_member(leader, [leader], mate)
@@ -994,19 +995,9 @@ class JieyiFlow(SocialCase):
         return self.root(leader)['jid']
 
     async def add_member(self, leader, members, target):
-        # Park every other free player so the invite candidate is the target.
-        parked = []
-        for player in self.world.players.values():
-            if player is leader or player is target or player in members:
-                continue
-            if player.actor.body.spaceno == leader.actor.body.spaceno:
-                parked.append((player, player.actor.body.spaceno))
-                player.actor.body.spaceno = 90000
-        try:
-            rows = await self.call(leader, 'jieyi_invite')
-        finally:
-            for player, spaceno in parked:
-                player.actor.body.spaceno = spaceno
+        leader.combat = SimpleNamespace(target=self.wire(target))
+        rows = await self.call(leader, 'jieyi_invite')
+        leader.combat.target = b''
         ev = self.jie(rows)
         self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_INVITE_VOTE, 0))
         self.assertEqual(ev['data']['pid'], self.wire(target))
@@ -1024,7 +1015,7 @@ class JieyiFlow(SocialCase):
 
     async def test_create_pull_modify_name_and_refusals(self):
         a = await self.player(level=62, silver=600)
-        b = await self.player(level=10)
+        b = await self.player(level=34)
         config = self.tw.rows['jieyi_config'][1]
         with clock(p8_jieyi):
             rows = await self.call(a, 'jieyi_create_team')
@@ -1071,6 +1062,7 @@ class JieyiFlow(SocialCase):
             rows = await self.call(b, 'jieyi_modify_team_name', '無隊')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_NOT_IN_JIEYI_TEAM)
             # a non-leader cannot rename or invite
+            a.combat = SimpleNamespace(target=self.wire(b))
             rows = await self.call(a, 'jieyi_invite')
             self.assertEqual(self.jie(rows)['errcode'], 0)
             rows = await self.call(b, 'jieyi_vote_reply', 1)
@@ -1084,13 +1076,16 @@ class JieyiFlow(SocialCase):
 
     async def test_invite_vote_join_decline_and_capacity(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
-        c = await self.player(level=10)
+        b = await self.player(level=34)
+        c = await self.player(level=34)
         with clock(p8_jieyi):
             jid = await self.create(a)
             rows = await self.call(b, 'jieyi_invite')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_INVITE_MUST_IN_TEAM)
 
+            rows = await self.call(a, 'jieyi_invite')
+            self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_INVITE_HAS_NO_NEW)
+            a.combat = SimpleNamespace(target=self.wire(b))
             rows = await self.call(a, 'jieyi_invite')
             ev = self.jie(rows)
             self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_INVITE_VOTE, 0))
@@ -1101,6 +1096,11 @@ class JieyiFlow(SocialCase):
             self.assertEqual(len(invites), 1)
             self.assertEqual(invites[0]['data']['jid'], jid.encode())
             self.assertEqual(invites[0]['data']['leader'], self.wire(a))
+            # Invalid votes must neither consume the invitation nor mean consent.
+            for value in ('²'.encode(), '1' * 5000, {}, [1]):
+                rows = await self.call(b, 'jieyi_vote_reply', value)
+                self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_JIEYI_TEAM_ERR)
+                self.assertEqual(self.root(b)['jid'], '')
             # b declines; the invite disappears and a second reply has nothing to answer
             rows = await self.call(b, 'jieyi_vote_reply', 0)
             ev = self.jie(rows)
@@ -1125,6 +1125,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_ALREADY_IN_JIEYI)
 
             # multi-member invite goes through a vote; decline aborts it
+            a.combat.target = self.wire(c)
             rows = await self.call(a, 'jieyi_invite')
             ev = self.jie(rows)
             self.assertEqual((ev['data']['need_vote'], ev['data']['result']), (1, 0))
@@ -1163,10 +1164,10 @@ class JieyiFlow(SocialCase):
             capacity = self.tw.rows['jieyi_score'][1]['max_member']
             members = [a, b, c]
             while len(members) < capacity:
-                extra = await self.player(level=10)
+                extra = await self.player(level=34)
                 await self.add_member(a, members, extra)
             self.assertEqual(len(self.root(a)['members']), capacity)
-            late = await self.player(level=10)
+            late = await self.player(level=34)
             rows = await self.call(a, 'jieyi_invite')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_TOO_MANY_PLAYER)
             # no candidate in reach
@@ -1174,10 +1175,34 @@ class JieyiFlow(SocialCase):
             rows = await self.call(a, 'jieyi_invite')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_TOO_MANY_PLAYER)
 
+    async def test_target_is_never_replaced_and_pending_vote_is_cleared_on_restart(self):
+        a, b, c = [await self.player(level=62) for _ in range(3)]
+        low = await self.player(level=33)
+        with clock(p8_jieyi):
+            jid = await self.create(a)
+            a.combat = SimpleNamespace(target=self.wire(low))
+            self.assertEqual(self.jie(await self.call(a, 'jieyi_invite'))['errcode'],
+                             p8_jieyi.E_INVITE_NOT_ENOUGH_LEVEL)
+            a.combat.target = self.wire(c)
+            c.actor.body.position = self.tw.get('scene_info', 5)['entrance']
+            self.assertEqual(self.jie(await self.call(a, 'jieyi_invite'))['errcode'],
+                             p8_jieyi.E_INVITE_NOT_AROUND)
+            self.assertFalse(self.all_events(b, 'rpc_jieyi_event'))
+            c.actor.body.position = a.actor.body.position
+            await self.add_member(a, [a], c)
+            a.combat.target = self.wire(b)
+            self.assertEqual(self.jie(await self.call(a, 'jieyi_invite'))['data']['need_vote'], 1)
+            self.assertIn(jid, p8_jieyi._state(self.world).invite_vote)
+            a, b, c = await self.cold_start(a, b, c)
+            self.assertEqual(self.jie(await self.call(c, 'jieyi_invite_vote_reply', 1))['errcode'],
+                             p8_jieyi.E_INVITE_HAS_NO_NEW)
+            self.assertFalse(self.root(b)['jid'])
+            self.assertEqual(self.root(a)['jid'], jid)
+
     async def test_demise_kick_quit_and_root_reset(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
-        c = await self.player(level=10)
+        b = await self.player(level=34)
+        c = await self.player(level=34)
         with clock(p8_jieyi):
             jid = await self.create(a)
             members = [a]
@@ -1187,7 +1212,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_ONLY_LEADER_CAN_DEMISE)
             rows = await self.call(a, 'jieyi_demise_leader', self.wire(a))
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_DEMISE_PLAYER_MUST_IN_TEAM)
-            d = await self.player(level=10)
+            d = await self.player(level=34)
             rows = await self.call(a, 'jieyi_demise_leader', self.wire(d))
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_DEMISE_PLAYER_MUST_IN_TEAM)
             rows = await self.call(a, 'jieyi_demise_leader', self.wire(b))
@@ -1238,7 +1263,7 @@ class JieyiFlow(SocialCase):
 
     async def test_tree_watering_letter_and_get_tree_cd(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
+        b = await self.player(level=34)
         config = self.tw.rows['jieyi_config'][1]
         with clock(p8_jieyi) as now:
             jid = await self.create(a)
@@ -1259,7 +1284,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual(p8_jieyi._state(self.world).teams[jid], before)
             self.assertEqual([self.root(player) for player in (a, b)], before_roots)
             self.assertIn(('gameplay', 'jieyi_get_seed',
-                           'seed_grant_and_planting_contract_missing'),
+                           'seed_requires_catalog'),
                           self.world.app.gaps.records)
             for player in (a, b):
                 self.assertFalse([x for x in self.all_events(player, 'rpc_jieyi_event')
@@ -1332,7 +1357,7 @@ class JieyiFlow(SocialCase):
 
     async def test_skill_set_reset_and_stage_gates(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
+        b = await self.player(level=34)
         with clock(p8_jieyi):
             jid = await self.create(a)
             members = [a]
@@ -1384,21 +1409,21 @@ class JieyiFlow(SocialCase):
 
     async def test_accelerate_tasks_season_rewards_and_mount(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
+        b = await self.player(level=34)
         config = self.tw.rows['jieyi_config'][1]
         accel = self.tw.rows['jieyi_accelerate_task']
         season = self.tw.rows['jieyi_season_reward'][1]
         mount = self.tw.rows['jieyi_mount_sysd'][1]
-        with clock(p8_jieyi):
+        with clock(p8_jieyi) as clock_now:
             jid = await self.create(a)
-            solo = await self.player(level=10)
+            solo = await self.player(level=34)
             solo_jid = await self.create(solo)
             rows = await self.call(solo, 'jieyi_fetch_accelerate_task', 1)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_ACCEL_NOT_ENOUGH_MEMBER)
 
             members = [a]
             await self.add_member(a, members, b)
-            far = await self.player(level=10)
+            far = await self.player(level=34)
             before = copy.deepcopy(p8_jieyi._state(self.world).teams[jid])
             before_roots = [self.root(player) for player in (a, b)]
             rows = await self.call(a, 'jieyi_fetch_accelerate_task', 1)
@@ -1440,6 +1465,10 @@ class JieyiFlow(SocialCase):
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_FINISH_PRE_TASK)
 
             rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
+            self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_CUR_SEASON_REWARD)
+            start = self.tw.get('jieyi_achievement_season', 1)['time'][0]
+            clock_now[0] = int(datetime(*start, tzinfo=p8_jieyi.day_play.TZ).timestamp())
+            rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_SCORE_LACK)
             rows = await self.call(a, 'jieyi_request_season_reward', 99, 1, 1)
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.ERR_NOT_CUR_SEASON_REWARD)
@@ -1457,11 +1486,10 @@ class JieyiFlow(SocialCase):
                 rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
                 ev = self.jie(rows)
                 self.assertEqual((ev['event'], ev['errcode']),
-                                 (p8_jieyi.EVENT_REQUEST_SCORE_REWARD, p8_jieyi.E_JIEYI_TEAM_ERR))
+                                 (p8_jieyi.EVENT_REQUEST_SCORE_REWARD, p8_jieyi.ERR_SCORE_LACK))
                 self.assertEqual(state.teams[jid], before)
                 self.assertEqual([self.root(player) for player in (a, b)], before_roots)
-            self.assertIn(('gameplay', 'jieyi_request_season_reward',
-                           'season_reward_grant_contract_missing'), self.world.app.gaps.records)
+            self.assertFalse(self.root(a)['season_score_reward'])
             # A previously persisted claim remains protected from duplicates.
             state.teams[jid]['season_score_reward'][1] = 1
             rows = await self.call(a, 'jieyi_request_season_reward', 1, 1, 1)
@@ -1496,7 +1524,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual(ev['data']['mount']['level'], mount['level'])
             self.assertEqual(ev['data']['mount']['mail_no'], mount['mail_no'])
             self.assertEqual(ev['data']['jid'], jid.encode())
-            outsider = await self.player(level=10)
+            outsider = await self.player(level=34)
             rows = await self.call(outsider, 'rpc_get_jieyi_team_mount')
             self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_NOT_IN_JIEYI_TEAM)
             rows = await self.call(outsider, 'jieyi_fetch_accelerate_task', 1)
@@ -1504,7 +1532,7 @@ class JieyiFlow(SocialCase):
 
     async def test_old_recruit_board_create_find_apply_get_self(self):
         a = await self.player(level=62)
-        b = await self.player(level=10)
+        b = await self.player(level=34)
         cfg = self.tw.rows['jieyi_config'][1]
         with clock(p8_jieyi):
             await self.create(a)
@@ -1541,7 +1569,7 @@ class JieyiFlow(SocialCase):
             self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_JIEYI_RECRUIT_FIND, 1))
             self.assertEqual(ev['data'], {'no_refresh': 1})
 
-            c = await self.player(level=10)
+            c = await self.player(level=34)
             rows = await self.call(c, 'jieyi_recruit_apply', rid, '帶我一個')
             ev = self.jie(rows)
             self.assertEqual((ev['event'], ev['errcode']), (p8_jieyi.EVENT_JIEYI_RECRUIT_APPLY, 0))
@@ -1567,11 +1595,22 @@ class JieyiFlow(SocialCase):
                 rows = await self.call(c, 'jieyi_recruit_find', [], [1, 200], [0, 999999], [], [])
                 self.assertEqual(self.jie(rows)['data'], {})
 
+    async def test_malformed_recruitment_numbers_preserve_textual_tags(self):
+        player = await self.player(level=62)
+        with clock(p8_jieyi):
+            for value in ('²'.encode(), '1' * 5000, str(2**63)):
+                for tag, online in ((value, 1), (1, value)):
+                    rows = await self.call(player, 'jieyi_recruit_new_publish', 1, tag, '招募', online)
+                    self.assertEqual(self.jie(rows)['errcode'], p8_jieyi.E_JIEYI_TEAM_ERR)
+            tag = self.world.tw.get('jieyi_people', 1)['single_tag_list'][0]
+            rows = await self.call(player, 'jieyi_recruit_new_publish', 1, tag, '招募', b'1')
+            self.assertEqual(self.jie(rows)['errcode'], 0)
+
     async def test_new_recruit_board_nine_routes(self):
         a = await self.player(level=62)
         b = await self.player(level=62)
-        c = await self.player(level=10)
-        d = await self.player(level=10)
+        c = await self.player(level=34)
+        d = await self.player(level=34)
         with clock(p8_jieyi):
             # person board publish (flag 1) needs no team
             rows = await self.call(a, 'jieyi_recruit_new_publish', 9, 1, 'x', 1)

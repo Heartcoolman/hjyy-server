@@ -25,6 +25,7 @@ from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.services.team_contract import Event
 from hjyy.storage.models import Character
 from hjyy.sync.schema import View
+from tests.e2e.world_case import transfer_for_test
 
 
 class BattleRewards(unittest.IsolatedAsyncioTestCase):
@@ -71,8 +72,8 @@ class BattleRewards(unittest.IsolatedAsyncioTestCase):
         player.view.release()
 
     async def visit(self, player, scene=2096):
+        await transfer_for_test(self.world, player, scene)
         async with player.lock:
-            await self.world.visits.change(player, scene)
             self.world.visits.landed(player)
             await player.combat.tick(player)
 

@@ -5,12 +5,13 @@ skill_helper:139–283, imp_team:63–72, imp_bandit_boss:9, treasure_player_flo
 All player actions including kills and claims cross the socket.
 """
 import asyncio
+import json
 import time
 from random import Random
 from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
-from hjyy.services import bandit_boss, dungeon, mail, p11_dmj as dmj
+from hjyy.services import bandit_boss, battle_effects, battle_range, dungeon, mail, p11_dmj as dmj
 from hjyy.services import p12_combat_dungeon_gaps as controls
 from hjyy.storage import guild as guild_store
 from tests.integration import test_dungeon_coop as coop
@@ -30,6 +31,20 @@ class Raids(Loopback):
         await super().asyncSetUp()
         self.world.p11_pve.rng = Random(129)
         self.enterContext(patch('hjyy.services.formula.random')).random.return_value = .5
+        self.cast_errors = {}
+        self.issued = {}
+        def observe(record):
+            # The wire error is an empty dict. Correlate a refused cast with
+            # its own connection's diagnostic, never a teammate's failure.
+            message = record.getMessage()
+            if 'combat_cue_rejected' in message:
+                entry = json.loads(message)
+                if entry.get('event') == 'combat_cue_rejected' and entry['rpc_name'] == 'combat_skill_begin':
+                    self.cast_errors[entry['session_id']] = entry['reason']
+            return True
+        journal = self.server.logs.handlers['protocol']
+        journal.addFilter(observe)
+        self.addCleanup(journal.removeFilter, observe)
 
     def listen(self, *names):
         for name in names:
@@ -86,28 +101,124 @@ class Raids(Loopback):
             await self.peers[0].call('apply_exit_space')
             await self.acknowledge_transfer(self.peers, self.players)
 
-    async def strike(self, actor, i=0, *, lethal=True):
+    async def ready(self, i):
+        """Private waves now fight back even before a last-hit fixture starts."""
         peer, player = self.peers[i], self.players[i]
-        if lethal:
-            actor.body.attrs['HP'] = 1  # Last hit fixture. Never set death or settlement.
-        before = actor.body.attrs['HP']
+        if player.combat.dead:
+            await peer.call('revive_nearest_place')
+            await peer.wait_for(lambda: not player.combat.dead, desc='revival at the checkpoint')
+        await peer.wait_for(lambda: not any(battle_effects.has(player.combat.effects, k)
+                                            for k in ('fb_skill', 'control')),
+                            desc='end of crowd control', timeout=10)
+
+    async def strike(self, actor, i=0, *, lethal=True):
+        # A moving target may leave a melee area after an accepted cast.
+        # Only retry when the target moved or the player was interrupted.
+        for _ in range(3):
+            if await self.swing(actor, i, lethal):
+                return
+        self.fail(f'could not land a hit on moving monster {actor.template}')
+
+    async def begin_swing(self, peer, player, actor, xyz, yaw, target_position):
+        # imp_combat:21–31, skill_service:620,661. Both success and
+        # refusal complete the request. A rejected start cannot report a hit.
+        success = 'rpc_combat_skill_begin_succ'
+        error = 'rpc_combat_skill_begin_error'
+        in_cd = 'rpc_combat_skill_begin_report_in_cd'
+        self.listen(success, error, in_cd)
+        sid = player.session.session_id
+        tid = max(player.combat.last_tid, self.issued.get(sid, 0)) + 1
+        self.issued[sid] = tid
+        self.assertNotIn(sid, self.cast_errors)
+        self.assertFalse(any(peer.has_rpc(name) for name in (success, error, in_cd)))
+        method = 'combat_skill_begin'
+        self.assertEqual(self.routes.by_index[calculate_rpc_index(method)], method)
+        self.routes.by_name[method].match_keywords(1, {})
+        await peer.call(method, [yaw, xyz, b'', 0, actor.entity.wire_id, b'', 0, 1, 101, tid, [], b'', []])
+        await peer.wait_for(lambda: any(peer.has_rpc(name) for name in (success, error, in_cd)),
+                            desc='cast result')
+        self.assertFalse(peer.has_rpc(in_cd), peer.seen(in_cd))
+        if peer.has_rpc(error):
+            self.assertEqual(peer.expect_rpc(error), [{}])
+            self.assertFalse(peer.has_rpc(success))
+            self.assertLess(player.combat.last_tid, tid)
+            await peer.wait_for(lambda: sid in self.cast_errors, desc='reason for rejected cast')
+            reason = self.cast_errors.pop(sid)
+            if reason == 'cast_out_of_reach':
+                self.assertNotEqual((tuple(xyz), target_position),
+                                    (player.actor.body.position, actor.body.position))
+            else:
+                self.assertEqual(reason, 'disabled_cast')
+                self.assertTrue(player.combat.dead or any(battle_effects.has(player.combat.effects, k)
+                                                          for k in ('fb_skill', 'control')))
+            return None
+        self.assertEqual(peer.expect_rpc(success), [{'skill_tid': tid}])
+        return tid
+
+    async def swing(self, actor, i, lethal):
+        peer, player = self.peers[i], self.players[i]
         await peer.wait_for(lambda: player.combat.pending_cd is None and
                             time.time() >= player.combat.deadlines.get(101, 0), desc='skill cooldown')
+        await peer.wait_for(lambda: not actor.body.returning and not actor.body.resolving,
+                            desc='target ready after pursuit')
+        await self.ready(i)
         await self.approach(peer, player, actor)
-        tid = player.combat.last_tid + 1
         eid = actor.entity.wire_id
+        await peer.call('combat_change_target', eid)
+        await peer.wait_for(lambda: player.combat.target == eid or player.combat.dead,
+                            desc='selected target')
+        await self.ready(i)
+        target_position = actor.body.position
+        if target_position != player.actor.body.position:
+            await self.approach(peer, player, actor)
         xyz, yaw = list(player.actor.body.position), player.actor.body.yaw
-        result = await self.rpc(peer, 'combat_skill_begin',
-                                [yaw, xyz, b'', 0, eid, b'', 0, 1, 101, tid, [], b'', []],
-                                back='rpc_combat_skill_begin_succ')
-        self.assertEqual(result, [{'skill_tid': tid}])
+        tid = await self.begin_swing(peer, player, actor, xyz, yaw, target_position)
+        if tid is None:
+            return False
+        await peer.wait_for(lambda: not actor.body.resolving, desc='target attack resolved')
+        if player.combat.dead or battle_effects.has(player.combat.effects, 'fb_skill'):
+            return False
+        if lethal:
+            # AI pursuit can end and restore HP during the previous cooldown.
+            # Keep the last-hit fixture local to this accepted swing.
+            actor.body.attrs['HP'] = 1
+        before = actor.body.attrs['HP']
         cue = [101, 10101, xyz, yaw, [[eid]], eid]
         await peer.call('combat_hit', tid + 1, cue, dict(client_hit_ts=0, discard_entities_data=[]))
         await self.keyword_call(peer, 'combat_skill_start_cd', skill_id=[101])
         await peer.call('rpc_combat_skill_end', [101, 0, tid + 1])
-        await peer.wait_for(lambda: actor.body.attrs['HP'] < before, desc=f'hit {actor.template}')
+        await peer.wait_for(lambda: actor.body.attrs['HP'] < before or (
+            player.combat.last_ended and player.combat.last_ended[-1] == tid),
+            desc=f'hit {actor.template}')
+        if (actor.body.attrs['HP'] >= before and (actor.body.position != target_position
+                or player.combat.dead or battle_effects.has(player.combat.effects, 'fb_skill'))):
+            return False
+        self.assertLess(actor.body.attrs['HP'], before)
         if lethal:
             self.assertIsNotNone(actor.body.died)
+        return True
+
+    async def test_s4_range_change_between_selection_and_cast_requires_fresh_approach(self):
+        peer = await self.group(1, 10)
+        inst = await self.enter(2126)
+        player, target = self.players[0], inst.by_serial[6]
+        skill = self.tw.get('skill', '101_1')
+        await self.approach(peer, player, target)
+        await peer.call('combat_change_target', target.entity.wire_id)
+        await peer.wait_for(lambda: player.combat.target == target.entity.wire_id, desc='selected target')
+        self.assertTrue(battle_range.in_reach(self.tw, player.actor, target, skill))
+        xyz, yaw = list(player.actor.body.position), player.actor.body.yaw
+        pos, hp = target.body.position, target.body.attrs['HP']
+        # A previously valid client pose must not authorize a remote strike.
+        await self.move_to(player, inst.entrance)
+        self.assertFalse(battle_range.in_reach(self.tw, player.actor, target, skill))
+        self.assertIsNone(await self.begin_swing(peer, player, target, xyz, yaw, pos))
+        self.assertEqual(self.server.gaps.counts['combat', 'combat_skill_begin', 'cast_out_of_reach'], 1)
+        self.assertIsNone(player.combat.cast)
+        self.assertEqual(target.body.attrs['HP'], hp)
+        await self.strike(target, lethal=False)
+        self.assertLess(target.body.attrs['HP'], hp)
+        self.assertGreater(target.body.attrs['HP'], 0)
 
     async def test_s5_solo_and_team_weekly(self):
         await self.private_clock()
@@ -182,6 +293,7 @@ class Raids(Loopback):
 
         async def tick(position=None):
             if position:
+                await self.ready(0)
                 await self.move_to(self.players[0], position)
             self.clock += 15
             await self.mgr._advance_flow(inst, self.clock, time.time())
@@ -189,7 +301,22 @@ class Raids(Loopback):
 
         await tick()
         for point in sorted(flow.interactive - flow.used_points):
-            await tick(flow.interact_points[point]['position'])
+            if not flow.point_event(self.world, point):
+                continue
+            row = flow.interact_points[point]
+            await tick(row['position'])
+            key = f"{row['No']}_{row['state']}"
+            wire, fields = await raid.RaidSockets.interact_actor(self, leader, key, point)
+            change = self.tw.get('com_change', key)
+            self.assertNotIn(point, flow.used_points)
+            result = await self.rpc(leader, 'rpc_interactcom_change_state', wire,
+                                    change['change_state_id'][0],
+                                    {'way_id': change['change_way_1'][0][0], 'stuff_id': 0},
+                                    back='rpc_interactcom_change_state_back')
+            self.assertEqual(result, [0])
+            await tick()
+            self.assertIn(point, flow.used_points)
+            await leader.wait_for(lambda: fields['No'] == f"{row['No']}_{change['change_state_id'][0]}".encode())
         for serial in flow._active_trap_serials():
             row = flow.traps[serial]
             if row.get('type') not in (0, None, 1) or serial in flow.triggered_traps:
@@ -198,15 +325,28 @@ class Raids(Loopback):
             if row.get('type') == 1:
                 uid, _ = await leader.wait_rpc('rpc_trigger_interactive_trap',
                     lambda a: a[1] == str(serial).encode())
+                await tick()  # allow the table-defined channel to finish
                 await leader.call('rpc_instance_press_interactive_trap', uid)
                 await leader.wait_rpc('rpc_leave_interactive_trap', lambda a: a[0] == uid)
                 await tick()
         adds = [actor for serial, actor in inst.by_serial.items()
-                if actor.template not in inst.boss_numbers and actor.template != 28061
+                if inst.boss_actors.get(actor.template) is not actor
+                and actor.body.point.template.get('is_able_choosed') != 0
                 and serial not in flow.killed and not actor.body.retired]
         size = len(self.peers)
         for start in range(0, len(adds), size):
-            await asyncio.gather(*(self.strike(mob, i) for i, mob in enumerate(adds[start:start + size])))
+            wave = adds[start:start + size]
+            await asyncio.gather(*(self.approach(self.peers[i], self.players[i], mob)
+                                   for i, mob in enumerate(wave)))
+            # Moving the party can put an earlier target outside its leash.
+            # Let the server finish the return (which restores the mob's HP)
+            # before preparing simultaneous last hits.
+            def settled(body):
+                return not body.returning and (not body.target or any(
+                    body.target == p.session.entity.wire_id and body._eligible(p) for p in self.players))
+            await leader.wait_for(lambda: all(settled(m.body) for m in wave),
+                                  desc='pursuit after party movement', timeout=15)
+            await asyncio.gather(*(self.strike(mob, i) for i, mob in enumerate(wave)))
 
     async def clear(self, inst):
         for i, number in enumerate(inst.boss_numbers):
@@ -246,6 +386,9 @@ class Raids(Loopback):
 
     async def test_s4_ten(self):
         leader = await self.group(10, 10)
+        # advance() drives all five encounters. Entry and exit otherwise start
+        # a timer that enter() can cancel mid-delivery, aborting a peer's socket.
+        self.enterContext(patch.object(self.mgr, 'ensure_loop'))
         # group() checks server membership before the last roster update
         # reaches the client. Observe that separate event before timing the
         # reward-mode RPC. Keep the original RPC deadline and assertions.

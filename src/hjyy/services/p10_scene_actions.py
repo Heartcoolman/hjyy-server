@@ -107,14 +107,12 @@ async def _speed(world, player, data, flag):
         raise Refused('not_mounted')
     if flag and (mounts.blocked(player) or player.combat.in_battle):
         raise Refused('cannot_navigate')
-    row = world.tw.get('ride_data', number)
-    speed = mounts._speeds(world.tw, mount, inventory)['SPD_RIDE_FAST']
-    if flag:
-        speed *= row.get('navigate_speed_key', 1.0) * row.get('navigate_speed_up', 1.0)
+    patch = mounts.live_speed(world, player, mount=mount, data=inventory, navigating=flag)
+    speed = patch['move_data']['speed']
     if not math.isfinite(speed) or speed <= 0:
         raise Refused('invalid_speed')
-    if root(player, 'attr').get('SPD_RIDE_FAST') != speed:
-        receipts = await commit(world, [(player, {'attr': {'SPD_RIDE_FAST': speed}})])
+    if mounts.speed_changed(player, patch):
+        receipts = await commit(world, [(player, patch)])
         await finish(world, receipts, player)
     data.navigating = number if flag else 0
 
@@ -145,9 +143,23 @@ async def _refresh_weather(world, player, data, *, force=False):
     table, slot = _weather(world, data)
     if not force and data.weather_slot == slot:
         return
+    # WeatherProp:14-15 and WeatherService:109-136,162-164 are owner-only.
+    # Space events override this instance, never the realm or the next scene.
+    manager = getattr(world, 'dungeons', None)
+    instance = manager.instance_for_player(player) if manager else None
+    flow = getattr(instance, 'flow', None)
+    if flow and flow.weather in world.tw.rows.get('weather_info', {}):
+        data.override = flow.weather
     selected = data.override if data.override is not None else table.get(data.scene)
-    if selected is not None and root(player, 'weather').get('current_weather') != selected:
-        receipts = await commit(world, [(player, {'weather': {'current_weather': selected}})])
+    current = root(player, 'weather')
+    delta = {}
+    if selected is not None and current.get('current_weather') != selected:
+        delta['current_weather'] = selected
+    hour = (flow.time_setting if flow else None) or 0
+    if current.get('fuben_shichen', 0) != hour:
+        delta['fuben_shichen'] = hour
+    if delta:
+        receipts = await commit(world, [(player, {'weather': delta})])
         await finish(world, receipts, player)
     data.weather_slot = slot
 
@@ -376,7 +388,11 @@ async def tick(world, player, data, now):
         if not mount.get('is_riding') or mount.get('used_mount') != str(data.navigating):
             data.navigating = 0
         elif player.combat.in_battle or mounts.blocked(player):
-            await _speed(world, player, data, False)
+            # An immobilizing effect can cancel navigation on the combat tick.
+            # Keep the correction in memory alongside the effect itself.
+            patch = mounts.live_speed(world, player, mount=mount, navigating=False, boost=False)
+            mounts.refresh_live(player, patch)
+            data.navigating = 0
     current = realm(world)
     for guid, entry in list(current.swimming.items()):
         if entry[3] <= now:

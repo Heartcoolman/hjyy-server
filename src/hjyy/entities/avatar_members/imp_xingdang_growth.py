@@ -106,6 +106,9 @@ async def identity_upgrade_craft_skill(session, name, args):
 
 
 async def identity_reset_cultivate_level(session, name, args):
+    from . import imp_b2_xingdang_jail
+    if imp_b2_xingdang_jail.supports(session):
+        return await imp_b2_xingdang_jail.handle(session, name, args)
     if growth.parse(session, name, args) is None:
         return
     await _old(session, name, growth.E_CLEAR_CULTIVATE,
@@ -152,7 +155,28 @@ async def rpc_new_identity_rob_npc(session, name, args):
                lambda data, tw, now, bound: growth.npc_gate(data, 'npc_rob_rules_unknown'))
 
 
+async def rpc_elite_chef_shop_get_item_by_pid(session, name, args):
+    # elite_chef_shop_service:113-116 -> E_GET_ITEMS_BY_PID=7.
+    # delivery_shop_page:974 iterates sid -> sale_info (No, price, sid).
+    from hjyy.services import day_play, p10_scene, xingdang_specials as specials
+    from hjyy.sync.schema import View
+
+    if len(args) != 1 or type(args[0]) is not bytes or len(args[0]) not in (12, 16):
+        day_play.gap(session, name, 'invalid_argument')
+        return
+    async with day_play.owner(session, specials.SHOP, name) as buyer:
+        if buyer is None:
+            return
+        seller = p10_scene.by_id(session.app.world, args[0])
+        listings = seller.actor.properties.snapshot_root(specials.SHOP, View.OWNER) if seller else {}
+        sales = specials.shop_sales(session.app.world.tw, listings)
+        await p10_scene.deliver(buyer, 'rpc_elite_chef_shop_do_event',
+                                dict(event=7, e_c=specials.OK if seller else specials.ERR_NOT_ITEM,
+                                     data=sales))
+
+
 ROUTES = {
+    'rpc_elite_chef_shop_get_item_by_pid': Method(rpc_elite_chef_shop_get_item_by_pid, (1,), 'catalog'),
     'new_identity_upgrade_level': Method(new_identity_upgrade_level, (0,), 'catalog'),
     'new_identity_upgrade_skill': Method(new_identity_upgrade_skill, (1,), 'catalog'),
     'new_identity_assign_attr': Method(new_identity_assign_attr, (1,), 'catalog'),

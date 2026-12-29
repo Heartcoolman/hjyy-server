@@ -13,10 +13,12 @@ Client evidence for the replies answered here
   E_ELITE_CHEF_FREE_COOK.
 - delivery_shop_main._on_search_back reads the recommendation data as a map.
 """
-from uuid import uuid4
+import time
 
 from hjyy.services import assassination, day_play, xingdang_growth as growth
 from hjyy.services import xingdang_specials as specials, xingshang_yabiao as trade
+from hjyy.services.movement import movement_delivery
+from hjyy.sync.schema import View
 from .registry import Method
 
 
@@ -91,6 +93,25 @@ async def _hunt(session, name, event, operate):
     await _send(session, name, HUNT_NEED, operate, replies, ok=assassination.OK)
 
 
+async def _red(session, event, **options):
+    from hjyy.services import p10_scene, trade as money
+    world = session.app.world
+    player = world.players.get(session.entity.guid)
+    if not player or player.session is not session:
+        return
+    try:
+        if event == assassination.E_PUBLISH_TASK:
+            operation = assassination.submit(world, player, **options)
+        else:
+            operation = assassination.request(world, player, event, **options)
+        result = await p10_scene.finish_locked(operation, 'assassination-order')
+    except money.Refused as exc:
+        result = exc.code, {}
+    async with player.lock:
+        await money.deliver(session, player, [], [
+            ('assassination_do_event', dict(event=event, errcode=result[0], data=result[1]))])
+
+
 async def assassination_get_tasks_by_page(session, name, args):
     values = growth.parse(session, name, args, LEVELS,
                           lambda value: value is None or type(value) in (int, bool),
@@ -99,8 +120,11 @@ async def assassination_get_tasks_by_page(session, name, args):
         return
     levels, star, page = values
     queries = levels if isinstance(levels, (list, tuple)) else (levels,)
-    public = any((assassination._level(lv) or 0) > assassination.MAX_PVE_INDEX for lv in queries)
-    orders = await session.app.db.chat(assassination.public_orders) if public else {}
+    public = any(assassination._level(lv) == -1 or
+                 (assassination._level(lv) or 0) > assassination.MAX_PVE_INDEX for lv in queries)
+    world = session.app.world
+    orders = (assassination.board(world, int(time.time())) if hasattr(world, 'bounties')
+              else await session.app.db.chat(assassination.public_orders)) if public else {}
     await _hunt(session, name, assassination.E_GET_TASKS,
                 lambda data, tw, now, bound: assassination.get_tasks(data, tw, levels, star, page,
                                                                      now, orders))
@@ -111,6 +135,13 @@ async def assassination_pickup_task(session, name, args):
     if values is None:
         return
     public = (assassination._level(values[0]) or 0) > assassination.MAX_PVE_INDEX
+    player = session.app.world.players.get(session.entity.guid)
+    if (not public and player and player.actor.properties.has_root('tasks_data')
+            and not hasattr(session.app.world, 'bounties')):
+        return await _hunt(session, name, assassination.E_PICKUP_TASK,
+                           lambda *unused: (assassination.ERR_STATE, {}))
+    if public and hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_PICKUP_TASK, level=values[0], tid=values[1])
     orders = await session.app.db.chat(assassination.public_orders) if public else {}
     await _hunt(session, name, assassination.E_PICKUP_TASK,
                 lambda data, tw, now, bound: assassination.pickup(data, tw, values[0], values[1],
@@ -130,6 +161,9 @@ async def assassination_return_task(session, name, args):
     values = growth.parse(session, name, args, LEVEL, INSTANCE_ID)
     if values is None:
         return
+    if (assassination._level(values[0]) or 0) > assassination.MAX_PVE_INDEX and hasattr(
+            session.app.world, 'bounties'):
+        return await _red(session, assassination.E_RETURN_TASK, level=values[0], tid=values[1])
     await _hunt(session, name, assassination.E_RETURN_TASK,
                 lambda data, tw, now, bound: assassination.give_up(data, tw, *values, now))
 
@@ -138,19 +172,31 @@ async def assassination_publish_task(session, name, args):
     values = growth.parse(session, name, args, growth.mapping(16))
     if values is None:
         return
-    order, task_id = values[0], uuid4().hex[:24]
+    order = values[0]
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_PUBLISH_TASK, request=order,
+                          target_wire=args[0].get('target_id'))
     if type(order.get('target_id')) is bytes:
-        order['target_id'] = order['target_id'].hex()
-
-    await _hunt(session, name, assassination.E_PUBLISH_TASK,
-                lambda data, tw, now, bound: assassination.publish(data, tw, order, now, task_id))
+        order = dict(order, target_id=order['target_id'].hex())
+    # No checkpoint or operation receipt for a disabled purchase, even on retry.
+    async with day_play.owner(session, assassination.ROOT, name) as player:
+        if player is None:
+            return
+        data = {root: player.actor.properties.snapshot_root(root, View.STORE)
+                for root in ('base', assassination.ROOT)}
+        code, payload = assassination.publish(data, session.app.world.tw, order, int(time.time()))
+        async with movement_delivery(session):
+            await session.reply('assassination_do_event',
+                                dict(event=assassination.E_PUBLISH_TASK, errcode=code, data=payload))
 
 
 async def assassination_get_target_state(session, name, args):
     if growth.parse(session, name, args) is None:
         return
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_GET_TARGET_STATE)
     await _hunt(session, name, assassination.E_GET_TARGET_STATE,
-                lambda data, tw, now, bound: assassination.target_state(data, tw, now))
+                lambda *unused: (assassination.ERR_NO_TASK, {}))
 
 
 async def assassination_release_bee(session, name, args):
@@ -170,8 +216,19 @@ async def assassination_upgrade_bee(session, name, args):
 async def assassination_enter_pvp(session, name, args):
     if growth.parse(session, name, args, PLAYER_ID) is None:
         return
+    if hasattr(session.app.world, 'bounties'):
+        return await _red(session, assassination.E_ENTER_PVP, target=args[0])
     await _hunt(session, name, assassination.E_ENTER_PVP,
-                lambda data, tw, now, bound: assassination.enter_pvp(data, tw, now))
+                lambda *unused: (assassination.ERR_NO_TASK, {}))
+
+
+async def assassination_target_out_pvp_circle(session, name, args):
+    # The notification is a hint. Re-evaluate the actual positions.
+    world = session.app.world
+    if hasattr(world, 'bounties'):
+        order = assassination.active_order(world, world.players.get(session.entity.guid))
+        if order and order.fighting and not order.valid(world, time.time()):
+            await assassination.expire(world, time.time())
 
 
 # 行商
@@ -376,15 +433,16 @@ async def rpc_rob_antique_obtain_collection_reward(session, name, args):
 # 神厨
 
 async def rpc_elite_chef_cook(session, name, args):
-    if growth.parse(session, name, args, ANY) is None:
+    values = growth.parse(session, name, args, ANY)
+    if values is None:
         return
 
     def replies(code, payload, state):
         # 5: new_identity_consts.E_ELITE_CHEF_FREE_COOK
         return [('rpc_elite_chef_cook_back', {'errcode': code, 'data': payload, 'event': 5})]
 
-    await _send(session, name, _identity('new_identity'),
-                lambda data, tw, now, bound: specials.cook(data), replies)
+    await _send(session, name, _identity('new_identity') + CHEF_SHOP_NEED + _roots('normal_stuffs_data'),
+                lambda data, tw, now, bound: specials.cook(data, tw, values[0], now=now), replies)
 
 
 async def _chef_shop(session, name, event, operate):
@@ -394,20 +452,41 @@ async def _chef_shop(session, name, event, operate):
     await _send(session, name, CHEF_SHOP_NEED, operate, replies)
 
 
+async def _browse(session, name, event, *args):
+    # imp_elite_chef_shop:13 -> elite_chef_shop_service:68,110,152.
+    async with day_play.owner(session, specials.SHOP, name) as buyer:
+        if buyer is None:
+            return
+        code, data = specials.browse_shops(session.app.world, buyer, *args)
+        async with movement_delivery(session):
+            await session.reply('rpc_elite_chef_shop_do_event', dict(event=event, e_c=code, data=data))
+
+
 async def rpc_elite_chef_shop_get_recommend(session, name, args):
     if growth.parse(session, name, args) is None:
         return
-    # No other character has a shop, so there is nothing to recommend.
-    await _chef_shop(session, name, specials.E_SHOP_RECOMMEND,
-                     lambda data, tw, now, bound: (specials.OK, {}))
+    await _browse(session, name, specials.E_SHOP_RECOMMEND)
+
+
+async def rpc_elite_chef_shop_find_by_no(session, name, args):
+    values = growth.parse(session, name, args, NUMBER)
+    if values is not None:
+        await _browse(session, name, specials.E_SHOP_BY_NO, *values)
 
 
 async def rpc_elite_chef_shop_buy(session, name, args):
     values = growth.parse(session, name, args, PLAYER_ID, INSTANCE_ID, NUMBER, NUMBER)
     if values is None:
         return
-    await _chef_shop(session, name, specials.E_SHOP_BUY,
-                     lambda data, tw, now, bound: specials.shop_buy(data, values[1]))
+    if session.state != 'IN_GAME' or session.entity is None:
+        return
+    code, payload = await specials.shop_purchase(session, *values)
+    if code == specials.ERR_NOT_ITEM:
+        # delivery_shop_page:905–913 removes this stale quote by its sid.
+        payload = {'sid': values[1]}
+    async with movement_delivery(session):
+        await session.reply('rpc_elite_chef_shop_do_event',
+                            {'event': specials.E_SHOP_BUY, 'e_c': code, 'data': payload})
 
 
 async def rpc_elite_chef_shop_sell(session, name, args):
@@ -415,7 +494,7 @@ async def rpc_elite_chef_shop_sell(session, name, args):
     if values is None:
         return
     await _chef_shop(session, name, specials.E_SHOP_SELL,
-                     lambda data, tw, now, bound: specials.shop_sell(data, tw, now, *values))
+                     lambda data, tw, now, bound: specials.shop_sell(data, tw, now, *values, market=True))
 
 
 async def rpc_elite_chef_shop_unsell(session, name, args):
@@ -433,6 +512,8 @@ async def _stock(session, name, event, operate):
         settled = [('stock_trade_do_event', specials.E_ORDER_SETTLE, specials.OK, row)
                    for row in payload.pop('events', ())]
         code = payload.pop('error', code)
+        if code == specials.ERR_STOCK_UNKNOWN:
+            day_play.gap(session, name, 'incomplete_stock_account')
         return settled + [('stock_trade_do_event', event, code, payload)]
 
     await _send(session, name, STOCK_NEED, operate, replies)
@@ -692,6 +773,7 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
     (assassination_release_bee, (0,)),
     (assassination_upgrade_bee, (0,)),
     (assassination_enter_pvp, (1,)),
+    (assassination_target_out_pvp_circle, (0,)),
     (xingshang_get_npc_inventory, (2,)),
     (xingshang_buy_goods, (6,)),
     (xingshang_sell_goods, (5,)),
@@ -710,6 +792,7 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
     (rpc_rob_antique_obtain_collection_reward, (0,)),
     (rpc_elite_chef_cook, (1,)),
     (rpc_elite_chef_shop_get_recommend, (0,)),
+    (rpc_elite_chef_shop_find_by_no, (1,)),
     (rpc_elite_chef_shop_buy, (4,)),
     (rpc_elite_chef_shop_sell, (3,)),
     (rpc_elite_chef_shop_unsell, (1,)),
@@ -742,7 +825,6 @@ ROUTES = {handler.__name__: _method(handler, *arity) for handler, arity in (
 
 # Real requests whose rules are not in the client.
 for _name, _arity, _reason in (
-        ('assassination_target_out_pvp_circle', 0, 'pvp_instance_unavailable'),
         ('xingshang_commit_huodan', 0, 'huodan_rules_unknown'),
         ('xingshang_drop_huodan', 0, 'huodan_rules_unknown'),
         ('xingshang_get_guild_money', 0, 'guild_money_rules_unknown'),

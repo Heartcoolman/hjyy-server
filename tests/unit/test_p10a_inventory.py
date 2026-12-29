@@ -344,7 +344,7 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(mail, 'time') as clock:
             clock.time.return_value = self.now
             err, _, _ = await mail.claim_reward(self.world, p, mail.SYS_EMAIL, eid)
-            self.assertEqual(err, mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+            self.assertEqual(err, mail.ERR_BAG_NORMAL_FULL)
             self.assertEqual(self.count(p, MATERIAL, 1), 0)
             await self.call(p, 'bank_store_all', 0, ids[:2])
             claims = await asyncio.gather(*(mail.claim_reward(self.world, p, 3, eid)
@@ -769,11 +769,12 @@ class Inventory(unittest.IsolatedAsyncioTestCase):
         token = await self.give(p, 3118001)
         box = await self.give(p, BOX)
         self.assertEqual(self.tw.get('stuff_items', 3118001)['clear_instance_no'], 2040)
-        await self.call(p, MULTI, [box, token], [1, 1], code=stacks.BAD_TYPE)
+        await self.call(p, MULTI, [box, token], [1, 1], code=235259)
         draft = self.state(p)
-        draft['saodang_fuben_stuffs_data'] = {token: draft[NORMAL].pop(token)}
+        self.assertIn(token, draft['saodang_fuben_stuffs_data'])
+        self.assertNotIn(token, draft[NORMAL])
         before = deepcopy(draft)
         with self.assertRaises(svc.Refused) as caught:
             svc.use_multi(self.world, draft, [token], [1])
-        self.assertEqual(caught.exception.code, stacks.BAD_TYPE)
+        self.assertEqual(caught.exception.code, 6)
         self.assertEqual(draft, before)

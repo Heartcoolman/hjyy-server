@@ -38,7 +38,7 @@ class Rules(unittest.TestCase):
 
     def test_reviewed_wire_forms_and_owner_projection(self):
         cat = RpcCatalog.load(EXPORT)
-        self.assertEqual(len(ROUTES), 64)
+        self.assertEqual(len(ROUTES), 65)
         for name, method in ROUTES.items():
             row = cat.get(calculate_rpc_index(name))
             self.assertEqual(method.signatures, set(row.sampled_arities), name)

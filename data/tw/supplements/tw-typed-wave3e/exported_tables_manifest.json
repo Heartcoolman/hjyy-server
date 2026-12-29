@@ -1,0 +1,145 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T14:21:58+0800",
+  "exported_count": 11,
+  "failed_count": 0,
+  "total_rows": 348,
+  "total_bytes": 161152,
+  "elapsed_sec": 0.03,
+  "exported": [
+    {
+      "table": "spaces.s5.patrol",
+      "file": "tables/spaces.s5.patrol.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 35,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 37667,
+      "sha256": "5cd82e67dfadc83908ae25388c3821138681b681e05b74c1df52a1d7abf9e2eb"
+    },
+    {
+      "table": "spaces.s8.patrol",
+      "file": "tables/spaces.s8.patrol.json",
+      "source": "bin_table",
+      "row_count": 3,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1975,
+      "sha256": "503303b1f0db8b5486fad5e98bd926db2d2d7af6399b2068dce601765924db0d"
+    },
+    {
+      "table": "spaces.s10.patrol",
+      "file": "tables/spaces.s10.patrol.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5408,
+      "sha256": "2f22cc094123bd0b0243e35ad30bb72090bae08a0b04acf1f272da220cca1049"
+    },
+    {
+      "table": "spaces.s11.patrol",
+      "file": "tables/spaces.s11.patrol.json",
+      "source": "bin_table",
+      "row_count": 9,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5288,
+      "sha256": "b9cfcaff90d3c4778029f002625d68dcabbe1db803d97544e19aad73f8cc8691"
+    },
+    {
+      "table": "spaces.s12.patrol",
+      "file": "tables/spaces.s12.patrol.json",
+      "source": "bin_table",
+      "row_count": 15,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 10527,
+      "sha256": "83864ad5da2a9d6c22ff058dc2b1d6c1c4872a8864bc09a19e914dfb498c65a9"
+    },
+    {
+      "table": "spaces.s17.patrol",
+      "file": "tables/spaces.s17.patrol.json",
+      "source": "bin_table",
+      "row_count": 19,
+      "col_count": 23,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 13191,
+      "sha256": "096d86f94a865776bf55bcb4946a6bf31856a6fb74e38611d35a53c1f69e6cf0"
+    },
+    {
+      "table": "spaces.s47.patrol",
+      "file": "tables/spaces.s47.patrol.json",
+      "source": "bin_table",
+      "row_count": 102,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 32785,
+      "sha256": "b320a4c74b5df4352793c44ec007482159835ddd93e79cf24f6afa3c944b372b"
+    },
+    {
+      "table": "spaces.s19369.patrol",
+      "file": "tables/spaces.s19369.patrol.json",
+      "source": "bin_table",
+      "row_count": 53,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22409,
+      "sha256": "42d50820fc6be2aba12b820aca5019cd05fdf9ce05e55c073d6d1ac36549d681"
+    },
+    {
+      "table": "spaces.s19370.patrol",
+      "file": "tables/spaces.s19370.patrol.json",
+      "source": "bin_table",
+      "row_count": 53,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22409,
+      "sha256": "42d50820fc6be2aba12b820aca5019cd05fdf9ce05e55c073d6d1ac36549d681"
+    },
+    {
+      "table": "spaces.s21012.patrol",
+      "file": "tables/spaces.s21012.patrol.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 21,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 5408,
+      "sha256": "2f22cc094123bd0b0243e35ad30bb72090bae08a0b04acf1f272da220cca1049"
+    },
+    {
+      "table": "guren_zhisi",
+      "file": "tables/guren_zhisi.json",
+      "source": "bin_table",
+      "row_count": 28,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4085,
+      "sha256": "19dc83adcdb23b4af6e78d25e5d9639680f2e9d0a8ef520c1c4d5fbe57258209"
+    }
+  ],
+  "failures": []
+}

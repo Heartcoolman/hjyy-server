@@ -27,6 +27,12 @@ class CatalogOutfits(WorldCase):
             fields['equip_views'] = dict(viewer.public_outfit)
         return fields
 
+    async def used(self, client, number):
+        packet = await client.expect(11, pb.AreaMessage)
+        self.assertEqual(packet.method.md5, b'rpc_stuff_operation_back')
+        expected = [1, 0, {'No': number}] if number else [1, 105096, {}]
+        self.assertEqual(read_prop(packet.param), expected)
+
     async def event(self, client, event, **data):
         want = self.server.rpc_catalog.get('equips_do_event').index
         while True:
@@ -59,6 +65,7 @@ class CatalogOutfits(WorldCase):
                     self.assertEqual(fields[NORMAL_BAG]['count'], 0)
                     self.assertGreater(fields['equip_views']['has_views'][str(no)], 1)
                     await self.event(owner, 1, No=no, first_active=1)
+                    await self.used(owner, source)
                     await peer.time_sync()
                     await owner.call(wear, [no], 0)
                     worn = (await self.update(owner))['equip_views']
@@ -102,6 +109,7 @@ class CatalogOutfits(WorldCase):
                 self.assertEqual((await a.expect(11, pb.AreaMessage)).method.index, 1921597561)
                 before = owner.actor.properties.revision
                 await b.call(use, item['ID'])
+                await self.used(b, None)
                 await a.call(wear, [175], 0)
                 await a.time_sync()
                 await b.time_sync()
@@ -112,6 +120,7 @@ class CatalogOutfits(WorldCase):
                 deadlines = fields['equip_views']['has_views']
                 self.assertGreater(deadlines['175'], 1)
                 await self.event(a, 1, No=175, first_active=1)
+                await self.used(a, 201043)
                 await b.time_sync()
                 await a.call(wear, [175], 0)
                 worn = (await self.update(a))['equip_views']
@@ -160,6 +169,10 @@ class CatalogOutfits(WorldCase):
                 await a.call(index('rpc_use_stuff'), item['ID'])
                 self.assertEqual((await self.update(a))['equip_views']['has_views'], {'3747': -1})
                 await self.event(a, 1, No=3747, first_active=1)
+                await self.used(a, 205924)
+                notice = await a.expect(11, pb.AreaMessage)
+                self.assertEqual(notice.method.index, index('rpc_yayun_achieve_finish'))
+                self.assertEqual(read_prop(notice.param), [922, []])
                 await a.call(index('rpc_dress_equip_view'), [3747], 0)
                 for viewer in (a, b):
                     equip = (await self.update(viewer))['equip_views']
@@ -205,6 +218,7 @@ class CatalogOutfits(WorldCase):
                     await a.call(rpc('rpc_use_stuff'), item['ID'])
                     await self.update(a)
                     await self.event(a, 1, No=view, first_active=1)
+                    await self.used(a, no)
                 await a.call(rpc('rpc_dress_equip_view'), [176, 177], 0)
                 await self.update(a)
                 await self.update(b)

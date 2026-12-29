@@ -72,7 +72,9 @@ class Case(unittest.TestCase):
 
     def place(self, state, stuff=EGG, part=1, positions=1, free=False, select=1, *,
               season=None, now=NOW, rng=None):
-        return draw.place(state, self.tw, stuff, part, [[1.0, 2.0]] * positions, free, select,
+        start = state.get(OBJ, {}).get('recruit_count', 0) + 1
+        points = [[float(start + i), 2.0] for i in range(positions)]
+        return draw.place(state, self.tw, stuff, part, points, free, select,
                           season=season or self.season(now=now), now=now,
                           rng=rng or random.Random(1))
 
@@ -252,7 +254,7 @@ class Recruitment(Case):
         season = self.season(10001, now)
         self.give(state, LIMIT_EGG, 30)
         place = lambda count, stuff=LIMIT_EGG, when=now: draw.place_limit(
-            state, self.tw, 3, [[0.0, 0.0]] * count, stuff, season=season, now=when,
+            state, self.tw, 3, [[float(i), 0.0] for i in range(count)], stuff, season=season, now=when,
             rng=random.Random(4))
         self.refused(draw.ERR_NOT_LIMIT_OPEN, place, 1, when=at(2024, 3, 23), state=state)
         self.refused(draw.ERR_STUFF_NOT_USE_FOR_THIS_KACHI, place, 1, EGG, state=state)
@@ -499,7 +501,7 @@ class Requests(WorldCase):
                                             [1.0, 2.0], True, 1))
             self.assertEqual(calls[imp_zongmen_draw.DRAW_EVENT][0], draw.ERR_NOT_FREE)
             calls = dict(await self.request(client, 'rpc_zongmen_draw_card_multi', 1,
-                                            [[3.0, 4.0]] * 9, EGG, False, 1))
+                                            [[float(i), 4.0] for i in range(9)], EGG, False, 1))
             self.assertEqual(calls[imp_zongmen_draw.DRAW_EVENT][:2],
                              [draw.ERR_OK, draw.EVENT_FLAG_ALL])
 

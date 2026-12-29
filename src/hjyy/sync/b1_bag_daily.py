@@ -79,6 +79,9 @@ class _OwnerCatalog(Rule):
     # must contain only item instances and capacity, including during bag moves.
     def _visible(self, value, view):
         result = super()._visible(value, view)
+        if view is View.OWNER and value.get('yabiao', {}).get('run'):
+            from hjyy.services.xingshang_yabiao import project_task
+            project_task(value, result)
         switches = value.get(LOCAL, {}).get('recycle')
         if view is View.OWNER and switches and 'normal_stuffs_data' in result:
             result['normal_stuffs_data']['auto_recycle_stuffs'] = switches.copy()

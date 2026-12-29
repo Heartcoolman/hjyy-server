@@ -290,7 +290,7 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.call(seller, 'draw_money', sale['ID']),
                          {'money': 920, 'tax_rate': 80})
         seller = await self.relogin(seller)
-        self.assertEqual(self.base(seller)['free_diamond'], 920)
+        self.assertEqual(self.base(seller)['festival_coins'][2000], 920)
         self.assertEqual(self.base(seller)['diamond'], 0)
         await self.call(seller, 'draw_money', sale['ID'], code=150127)
 
@@ -882,7 +882,9 @@ class ShenbingTests(unittest.IsolatedAsyncioTestCase):
         await self.call(p, single, gem, 1, 0, code=150136)
         await self.call(p, 'rpc_take_off_shenbing')
         number = self.state(p)[BAG][key]['No']
-        self.assertEqual(await self.call(p, single, key, 1, 0), {'No': number})
+        await self.call(p, single, key, 1, 0, code=svc.BAD_INPUT)
+        self.assertEqual(self.state(p)[BAG][key]['No'], number)
+        await self.call(p, REMOVE, key, 1)
         await self.call(p, many, [gem, gem], code=svc.BAD_INPUT)
         await self.call(p, many, [gem], [2], code=svc.BAD_INPUT)
         ordinary = await self.give(p, 324001)

@@ -90,6 +90,10 @@ class WaveB2(Loopback):
             state['base']['gold'] = price - 1
 
         await self.edit(role, sentence)
+        await self.read_event(peer, 'on_teleport_in')
+        await peer.confirm_arrival()
+        await peer.wait_for(lambda: not role.pending and role.actor.body.spaceno == cfg['scene'],
+                            desc='enter jail')
         before = self.snapshot(role)
         refused, = await self.rpc(peer, 'jail_buy_out', back='rpc_jail_event')
         self.assertNotEqual(refused['error_code'], 0)
@@ -100,6 +104,10 @@ class WaveB2(Loopback):
         self.assertEqual((success['event'], success['error_code']), (0, 0))
         self.assertEqual(self.base(role)['gold'], 0)
         self.assertFalse(self.snapshot(role)['jail']['is_in_jail'])
+        await self.read_event(peer, 'on_teleport_in')
+        await peer.confirm_arrival()
+        await peer.wait_for(lambda: not role.pending and role.actor.body.spaceno == cfg['out_map'],
+                            desc='leave jail')
         repeat, = await self.rpc(peer, 'jail_buy_out', back='rpc_jail_event')
         self.assertNotEqual(repeat['error_code'], 0)
         work = 'rpc_receive_offline_work'

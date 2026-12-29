@@ -31,7 +31,7 @@ PREFIX = 'rpc_guild_'
 # common/consts/{guild_consts,force_consts,shilizhan_consts}, common/errcode.
 NO_FUNDS, NO_DKP, NO_STOCK = 109095, 110003, 109040
 NOT_STARTED, NO_REGION = 116013, 116015
-MONEY = {**guild_rewards.PLAYER_TOKENS, 2000: 'free_diamond'}
+MONEY = {**guild_rewards.PLAYER_TOKENS, 2000: money_exchange.WALLETS[2000]}
 EVENTS = {
     'shilizhan_vote': 1, 'shilizhan_get_advantage': 3, 'shilizhan_apply_enter': 4,
     'shilizhan_collect_flag': 5, 'shilizhan_pull_person_one_rank': 6,
@@ -97,19 +97,40 @@ def _permitted(tw, title, op, code=guild.PERMISSION_DENIED):
     _check(guild.permits(tw, title, op), code)
 
 
+def _mall_periods(tw, now):
+    """guild_mall_prop.refresh_rule_text: 37 daily at 18:00, 30 Sat at 20:40.
+
+    guild_mall_info.timepoint and the end of force_const_config's battle
+    give the corresponding local boundaries independently of the 05:00 day.
+    """
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    hour, = tw.get('guild_mall_info', 1)['timepoint']
+    day = (local - timedelta(hours=hour)).date()
+    cfg = tw.get('force_const_config', 1)
+    weekday, h, m, s = cfg['battle_start_time']
+    shifted = (local - timedelta(hours=h, minutes=m + cfg['battle_last_time'], seconds=s)).date()
+    week = shifted - timedelta(days=(shifted.isoweekday() - weekday) % 7)
+    return day.toordinal(), week.toordinal()
+
+
 def refresh(state, tw, now):
-    """avatar/guild:6439,6469; default refresh and battle_prepare_time weekday."""
+    """Refresh personal counters on the same boundaries as the shared stock."""
     fields.restore(state)
     local, owner = state[fields.LOCAL], state['guild']
     last = local['refreshed']
-    if last and day_play.game_day(tw, last) >= day_play.game_day(tw, now):
+    if last >= now:
         return
-    today = day_play.game_day(tw, now)
-    reset = tw.get('force_const_config', 1)['battle_prepare_time'][0]
-    boundary = today - timedelta(days=(today.isoweekday() - reset) % 7)
-    keep = last and day_play.game_day(tw, last) >= boundary
-    owner['item_times'] = {k: v for k, v in owner['item_times'].items()
-                           if keep and tw.get('guild_mall_prop', k).get('max_buy_per_no_refresh')}
+    old_day, old_week = _mall_periods(tw, last)
+    day, week = _mall_periods(tw, now)
+    daily = not last or day_play.game_day(tw, last) < day_play.game_day(tw, now)
+    if old_day != day or old_week != week:
+        owner['item_times'] = {
+            k: v for k, v in owner['item_times'].items()
+            if (old_week == week if tw.get('guild_mall_prop', k).get('max_buy_per_no_refresh')
+                else old_day == day)}
+        local['refreshed'] = now
+    if not daily:
+        return
     owner['donate_num'] = {k: v for k, v in owner['donate_num'].items()
                            if not tw.get('guild_donate_info', k).get('refresh_bool')}
     owner.update(xingshang_stuff_num=0, guild_sit_stuff_use=0)
@@ -136,13 +157,19 @@ def _guests(tw, level, data):
 
 def stock(tw, data, now):
     """avatar/guild:3355–3552. Shared restock and personal daily limits differ."""
-    hour, = tw.get('guild_mall_info', 1)['timepoint']
-    epoch = (datetime.fromtimestamp(now, day_play.TZ) - timedelta(hours=hour)).date().toordinal()
+    day, week = _mall_periods(tw, now)
     rows = tw.rows['guild_mall_prop']
-    if epoch > data.get('refill', 0):
-        data['sold'] = {k: v for k, v in data.get('sold', {}).items()
-                        if rows[k].get('prop_num_no_refresh')}
-        data['refill'] = epoch
+    last = data.get('refill', 0)
+    # A legacy ledger has only the last daily ordinal. Keep ambiguous
+    # same-Saturday sales; discard any that predate this week's refill.
+    previous = data.get('weekly_refill', last)
+    sold = data.setdefault('sold', {})
+    for no in tuple(sold):
+        weekly = rows[no].get('prop_num_no_refresh')
+        if (week > previous if weekly else day > last):
+            del sold[no]
+    data['refill'] = max(day, last)
+    data['weekly_refill'] = max(week, data.get('weekly_refill', 0))
     totals = Counter({n: r['prop_num'] for n, r in rows.items() if r.get('prop_num')})
     for no, guest in data.get('guests', {}).items():
         options = tw.get('guild_force_follower_info', no).get('prop_id')
@@ -720,6 +747,10 @@ def _roll(state, tw, reward):
         item_routing.grant_stacks(state, tw, [(no, count)], bind=bind)
     for token, amount in tokens.items():
         _check(token in MONEY)
+        if token == 2000:
+            base = state['base']
+            money_exchange.set_balance(base, token, money_exchange.balance(base, token) + amount)
+            continue
         key = MONEY[token]
         state['base'][key] = state['base'].get(key, 0) + amount
 
@@ -931,6 +962,29 @@ def _force_event(tw, name, args, now):
     raise guild.GuildError(NO_REGION if _battle_period(tw, now) else NOT_STARTED)
 
 
+def _event_endings(db, tw, host):
+    """ForcesTaskTip:196 stores one branch per event per avatar.
+
+    forces_mainpage:140–180 and forces_task_tip:60–93 expect server totals,
+    indexed by event and one-based branch. Read committed choices for this
+    host, including offline participants. Never transmit personal maps.
+    """
+    rows = db.execute("""
+        SELECT json_extract(field.value, '$[1]')
+        FROM avatars a JOIN sync_state s ON s.entity=a.id
+        JOIN json_each(s.document, '$.map') field
+        WHERE a.server_id=? AND a.remove_ts=0 AND json_extract(field.value, '$[0]')='forces'
+        """, (host,))
+    totals = {}
+    events = tw.rows['forces_all_events']
+    for (encoded,) in rows:
+        choices = _unpack(json.loads(encoded)).get('forces_event_diff_end', {})
+        for event, branch in choices.items():
+            if positive(branch) and branch <= events.get(event, {}).get('branch_num', 0):
+                totals.setdefault(event, Counter())[branch] += 1
+    return {event: dict(counts) for event, counts in totals.items()}
+
+
 def _reply(name, code, data):
     # imp_forces:14-120, imp_guild:396/767, guild_battle_service:86,
     # guild_battle_shop:606/643, imp_guild_practice:62.
@@ -950,7 +1004,7 @@ def _reply(name, code, data):
         return 'rpc_guild_send_email_back', {'errcode': code}
     if name == 'forces_get_forces_all_score':
         return 'rpc_get_forces_all_score', data
-    if name in ('get_all_cur_event', 'get_force_member_info'):
+    if name in ('get_all_cur_event', 'get_force_member_info', 'get_forces_event_diff_end'):
         return name, data
     if name == 'rpc_guild_get_force_battle_history_seasons':
         return name + '_back', data
@@ -1121,6 +1175,9 @@ async def _inspect(world, player, name, op, args, now):
         return relations(tw, args[0])
     if name == 'get_force_member_info':
         return await db.chat(_public_members, tw, world.app.codec, world.app.config.server_id, args[0])
+    if name == 'get_forces_event_diff_end':
+        # forces_service:507–512 -> imp_forces:38, same-name Dict reply.
+        return await db.chat(_event_endings, tw, world.app.config.server_id)
     if name == 'get_all_cur_event':
         # forces_service:503 caches live event instances. Static templates are not live instances.
         return {}
@@ -1198,8 +1255,8 @@ async def _inspect(world, player, name, op, args, now):
     if op.startswith('sit_help_dunwu_'):
         raise guild.GuildError(162427)
     if op == 'task_hand_stuff_from_bank':
-        # This requires an active objective, slot ownership and an authorized bank assignment.
-        raise guild.GuildError(gaps.LOCKED)
+        from . import guild_tasks
+        return await guild_tasks.hand_from_bank(world, player, gid, args[0], now)
     if op in ('auction_bid', 'rpc_confirm_guild_raward_choice'):
         # Neither the auction catalog nor a vote id constitutes a live lot or a reward.
         raise guild.GuildError(guild.NEED_REFRESH)

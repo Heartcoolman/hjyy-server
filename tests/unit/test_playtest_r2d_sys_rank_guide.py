@@ -181,8 +181,8 @@ class RankKnownBoard(unittest.TestCase):
         self.assertFalse(xiuwei_rank.known_board(self.tw, b'wei_total'))
         self.assertFalse(xiuwei_rank.known_board(self.tw, 7))
         with self.assertRaises(xiuwei_rank.Rejected) as caught:
-            xiuwei_rank.standings(self.tw, [], 'rank_gold')
-        self.assertEqual(caught.exception.reason, 'unknown_board')
+            xiuwei_rank.standings(self.tw, [], 'war_camp')
+        self.assertEqual(caught.exception.reason, 'unavailable_board')
 
 
 class SystemRankGuideServer(WorldCase):
@@ -374,29 +374,31 @@ class SystemRankGuideServer(WorldCase):
         async with self.client() as a:
             player = await self.enter(a)
             await self.admin.execute('@lv 89', guid=player.actor.guid)
-            key = ('xiuwei_rank', 'rank_get_ranklist', 'unknown_board')
-            events = await self.call_collect(a, 'rank_get_ranklist', b'rank_gold', 1)
+            key = ('xiuwei_rank', 'rank_get_ranklist', 'unavailable_board')
+            events = await self.call_collect(a, 'rank_get_ranklist', b'war_camp', 1)
             self.assertEqual(events, [('rank_rpc_get_ranklist',
-                                       [dict(EMPTY_BOARD, rank_name=b'rank_gold')])])
+                                       [dict(EMPTY_BOARD, rank_name=b'war_camp')])])
             self.assertEqual(self.server.gaps.counts[key], 1)
-            events = await self.call_collect(a, 'rank_get_ranklist', b'feats_1_1', 2)
+            events = await self.call_collect(a, 'rank_get_ranklist', b'camp_rank', 2)
             self.assertEqual(events, [('rank_rpc_get_ranklist',
-                                       [dict(EMPTY_BOARD, page=2, rank_name=b'feats_1_1')])])
+                                       [dict(EMPTY_BOARD, page=2, rank_name=b'camp_rank')])])
             self.assertEqual(self.server.gaps.counts[key], 2)
             # Names absent from rank_name_to_config stay unanswered.
             for bad in (b'xiuwei', b'wei_school0', b'wei_school11'):
                 self.assertEqual(await self.call_collect(a, 'rank_get_ranklist', bad, 1), [])
-            self.assertEqual(self.server.gaps.counts[key], 5)
-            # my_data and rank_index still reject known-unimplemented boards silently.
+            self.assertEqual(self.server.gaps.counts[key], 2)
+            self.assertEqual(self.server.gaps.counts[(*key[:2], 'unknown_board')], 3)
             self.assertEqual(
-                await self.call_collect(a, 'rank_get_my_data', b'rank_gold', b'req-1'), [])
+                await self.call_collect(a, 'rank_get_my_data', b'war_camp', b'req-1'),
+                [('rank_rpc_get_my_data', [dict(my_rank=-1, my_data={}), b'req-1'])])
+            pid = CODEC.wire(player.session.char.id)
             self.assertEqual(
-                await self.call_collect(a, 'rank_get_rank_index', b'rank_gold',
-                                        CODEC.wire(player.session.char.id)), [])
+                await self.call_collect(a, 'rank_get_rank_index', b'war_camp', pid),
+                [('rank_rpc_get_rank_idx', [b'war_camp', pid, -1])])
             self.assertEqual(self.server.gaps.counts[('xiuwei_rank', 'rank_get_my_data',
-                                                      'unknown_board')], 1)
+                                                      'unavailable_board')], 1)
             self.assertEqual(self.server.gaps.counts[('xiuwei_rank', 'rank_get_rank_index',
-                                                      'unknown_board')], 1)
+                                                      'unavailable_board')], 1)
             # The implemented xiuwei board is unchanged.
             events = await self.call_collect(a, 'rank_get_ranklist', b'wei_total', 1)
             self.assertEqual(len(events), 1)

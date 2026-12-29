@@ -1,4 +1,4 @@
-"""TW 1-69 equipment inherit, upgrade, compound and upstage on detached character state.
+"""TW 1-69 equipment inherit, upgrade, compound and upstage. server-only draft.
 
 Every entry point validates and applies its changes on a private trial copy first
 and writes back only after both ``equipment.validate`` and ``equip_upgrade.pay``
@@ -25,6 +25,7 @@ NO_EQUIP, NO_MATERIAL, NO_MATERIAL_INFO = 112011, 112012, 112013
 NOT_ENHANCE, ENHANCE_TOO_HIGH, NOT_ENOUGH_GOLD = 112014, 112015, 112016
 BAG_TOO_FULL = 112019
 INHERIT_EMPTY, EQUIP_LEVEL_GT = 112024, 112025
+INHERIT_SLOT = 118686  # text_msg: 部位不同，无法进行继承
 EQUIP_MAX_STAGE = 112085
 # equip_attr_consts.INHERIT_INDEX_LIMIT == 11 and get_inherit_cost:40 (xrange(1, 12)).
 INHERIT_INDEX_LIMIT = 11
@@ -117,25 +118,11 @@ def _row(tw, item):
 
 
 def _uses_bound_material(state, tw, goods):
-    """Preview the exact stacks ``pay`` consumes. Preview-only stacks with
-    ``bind == 1`` or TW ``bind_on_gift == 1`` templates propagate binding."""
-    remaining = dict(goods)
-    bag = state.get(NORMAL_BAG, {})
-    if type(bag) is not dict:
-        return False
-    bound = False
-    for _key, stack in sorted(item_entries(bag), key=lambda entry: entry[1].get('index', 0)):
-        if type(stack) is not dict:
-            continue
-        no = stack.get('No')
-        need = remaining.get(no, 0)
-        have = stack.get('wrap_count', 0)
-        if need and type(have) is int and have > 0:
-            template = tw.rows.get('stuff_items', {}).get(no) or {}
-            if stack.get('bind') == 1 or template.get('bind_on_gift') == 1:
-                bound = True
-            remaining[no] -= min(need, have)
-    return bound
+    """Preview the same eligible stacks and order as equip_upgrade.pay."""
+    from .economy_core import materials
+
+    plan = materials(state.get(NORMAL_BAG, {}), goods, tw=tw)
+    return plan is not None and plan.bound
 
 
 def _pair_goods(pairs):
@@ -237,6 +224,8 @@ def inherit(state, tw, *args):
     old_row, new_row = _row(tw, old_item), _row(tw, new_item)
     if old_row is None or new_row is None:
         return NO_EQUIP
+    if old_row['subtype'] != new_row['subtype']:
+        return INHERIT_SLOT
 
     transfer_power = bool(power)
     transfer_refine = bool(do_refine)
@@ -253,6 +242,11 @@ def inherit(state, tw, *args):
         new_curve, cap = _curve_cap(tw, state, new_row)
         if not new_curve:
             return EQUIP_LEVEL_GT
+        new_power = min(new_curve[cap - 1], old_power)
+        # EquipInherit.on_inherit_confirm:1001 supplies flags, no approval
+        # to discard a stronger target. Compare after the target curve cap.
+        if new_power <= new_item.get('power', 0):
+            return INHERIT_EMPTY
 
     refine_info = old_item.get('refine_info') or {}
     refine_new = old_item.get('refine_info_new') or {}
@@ -276,7 +270,6 @@ def inherit(state, tw, *args):
     if transfer_power:
         t_old.pop('power', None)
         t_old.pop('enhance_level', None)
-        new_power = min(new_curve[cap - 1], old_power)
         t_new['power'] = new_power
         t_new['enhance_level'] = bisect_right(new_curve, new_power)
     if transfer_refine:

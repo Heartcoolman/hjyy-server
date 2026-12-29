@@ -14,6 +14,7 @@ has no corresponding client clear callback. Treat it as bulk discard with
 the same discard event. No evidence supports expiring temporary items.
 All mutation helpers below operate inside World.change_locked's draft.
 """
+from collections import Counter
 from copy import deepcopy
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ from hjyy.sync.live import FieldError
 from hjyy.sync.p10_inventory import (
     BANK, FORMATION, GEM, INITIAL, NORMAL, PAGES, ROOTS, SOURCES, TEMP, TEMP_CAP, detail)
 from hjyy.sync.p10_shenbing import entries
-from . import consumables, day_play, equipment, mail, stacks, trade
+from . import bag_disposal, consumables, day_play, equipment, mail, stacks, trade
 from .tables import TableError, positive
 from .task_items import _Items
 from .item_routing import GRANT_BAGS, destination
@@ -227,7 +228,7 @@ def temporary(state, tw, name, *args):
     bag['count'] = sum(1 for _ in entries(bag))
 
 
-def use_multi(world, state, ids, counts):
+def _selections(world, state, ids, counts):
     """stuff_service.py:1263 sends parallel lists. RewardBoxBatch:369,378,446
     groups at most 5 stacks and splits at 300 units, respecting maxopen_limit.
     instance_service.py:407 groups five units. rpc_use_stuff_multi remains
@@ -239,28 +240,103 @@ def use_multi(world, state, ids, counts):
     keys = [_key(value, stacks.BAD_ID) for value in ids]
     require(len(set(keys)) == len(keys), stacks.BAD_INPUT)
     selected, tw = [], world.tw
+    totals = Counter()
+    sweeps = state.get('saodang_fuben_stuffs_data', {})
+    if any(key in sweeps for key in keys):
+        # text_msg[235259], InstanceService._try_use_items:407–437.
+        require(all(key in sweeps for key in keys), 235259)
+        require(sum(counts) <= 5, stacks.BAD_COUNT)
+        for key, count in zip(keys, counts):
+            require(list(_owners(state, key)) == ['saodang_fuben_stuffs_data'], stacks.BAD_ID)
+            stack = sweeps[key]
+            require(count <= stack['wrap_count'], stacks.BAD_COUNT)
+            row = tw.get('stuff_items', stack['No'])
+            require(row.get('clear_instance_no') and destination(tw, stack['No'])
+                    == 'saodang_fuben_stuffs_data', stacks.BAD_TYPE)
+            code = consumables.sweep_error(tw, state, row)
+            if code != 6:
+                raise Refused(code, {'No': stack['No']})
+        raise Refused(6, {'No': sweeps[keys[0]]['No']})
     for key, count in zip(keys, counts):
-        # instance_service.py:402,407,439 uses the same wire call for
-        # 3118 tokens. They require an independent dungeon entitlement and
-        # a reward with reason=use_saodang_stuff_reward. Neither an ordinary
-        # box nor a first-clear award can settle them. Preserve the whole batch.
-        require(key not in state.get('saodang_fuben_stuffs_data', {}), stacks.BAD_TYPE)
-        require(list(_owners(state, key)) == [NORMAL], stacks.BAD_ID)
-        stack = state[NORMAL][key]
+        owners = list(_owners(state, key))
+        require(len(owners) == 1 and owners[0] in consumables.BOX_BAGS, stacks.BAD_ID)
+        stack = state[owners[0]][key]
+        require(destination(tw, stack['No']) == owners[0], stacks.BAD_TYPE)
         row = tw.get('stuff_items', stack['No'])
         require(not row.get('clear_instance_no'), stacks.BAD_TYPE)
-        require(count <= stack['wrap_count'] and count <= row.get('maxopen_limit', count),
-                stacks.BAD_COUNT)
+        totals[stack['No']] += count
+        require(count <= stack['wrap_count']
+                and totals[stack['No']] <= row.get('maxopen_limit', 300), stacks.BAD_COUNT)
         require(consumables._level_ok(state, row), trade.ERR_LACK_LEVEL)
-        require(row.get('item_box') or row.get('related_box_num'), stacks.BAD_ITEM)
+        require(consumables.is_box(row), stacks.BAD_ITEM)
         selected.append((key, row, count))
-    level = state['base']['level']
+    # stuff_items[508930]: after four openings the next is selectable.
+    # Without the guarantee ledger do not consume even a single box.
+    require(not any(row.get('zixuan_token_cond') for _, row, _ in selected), 6)
+    return selected
+
+
+def _festival(world, selected):
+    engine = getattr(world, 'festivals', None)
+    if engine is not None:
+        catalog = engine.catalog
+    else:
+        # An absent event engine must not turn festival goods into free boxes.
+        from .p12_festival_catalog import Catalog
+        from .tw_data import generation_index
+        catalog = generation_index(world.tw, 'inventory.festival', None, lambda: Catalog(world.tw))
+    return any(row['no'] in catalog.boxes.values() or catalog.box_shop(row['no']) is not None
+               for _, row, _ in selected)
+
+
+async def festival_batch_locked(world, player, state, ids, counts):
+    # Only inspect the route here. A repeated ordinary frame can arrive
+    # after its sources have been consumed and must reach its receipt.
+    if type(ids) is not list or not 0 < len(ids) <= 5:
+        return False
+    engine = getattr(world, 'festivals', None)
+    if not engine:
+        return False
+    for raw in ids:
+        stack = state.get(NORMAL, {}).get(_key(raw, stacks.BAD_ID))
+        no = stack.get('No') if isinstance(stack, dict) else None
+        if no in engine.catalog.boxes.values() or engine.catalog.box_shop(no) is not None:
+            break
+    else:
+        return False
+    selected = _selections(world, state, ids, counts)
+    no = selected[0][1]['no']
+    # One event ledger and one eligibility check for the entire request.
+    require(all(row['no'] == no for _, row, _ in selected), stacks.BAD_INPUT)
+    sources = tuple((key, count) for key, _, count in selected)
+    key = sources[0][0] if len(sources) == 1 else sources
+    handled = await world.festivals.use_box_locked(player, key, no, sum(counts))
+    require(handled, stacks.BAD_ITEM)
+    return True
+
+
+def use_multi(world, state, ids, counts, *, player=None, effects=None, now=None):
+    selected = _selections(world, state, ids, counts)
+    require(not _festival(world, selected), stacks.BAD_ITEM)
+    tw, base = world.tw, state['base']
+    now = trade.clock() if now is None else now
     try:
-        rewards = consumables.combine(consumables.box_reward(tw, row, count, level)
-                                      for _, row, count in selected)
+        trial = deepcopy(state)
+        selected = consumables.limit_experience(world, trial, selected, now)
+        award = consumables.inventory_boxes(tw, ((r, n) for _, r, n in selected), base['level'],
+                                            player, school=base.get('school'))
+        if award.funds and effects is None:
+            raise mail.MailError('guild commit required')
+        # Include all touched bags and ledgers in the isolated draft, even
+        # for service callers that are outside World.change_locked.
         for key, row, count in selected:
-            consumables._deduct(state, key, row['no'], count)
-        mail.apply_reward(world, state, rewards)
+            root = destination(tw, row['no'])
+            consumables._deduct(trial, key, row['no'], count, root=root)
+        informs = []
+        award.apply(world, trial, informs=informs, now=now)
+        if effects is not None:
+            effects.update(award=award, informs=informs)
+        state.update(trial)
     except (ValueError, TypeError) as exc:
         raise Refused(consumables._reward_error(exc), {'No': selected[0][1]['no']}) from None
     return {'No': selected[0][1]['no']}
@@ -321,7 +397,7 @@ def settle(world, state, selected, now):
     require(positive(cost) and total <= mail.INT64_MAX, CART_PRICE)
     require(mall._available(base, 0) >= cost, CART_MONEY)
     try:
-        mail.apply_reward(world, state, {'stuffs': items})
+        bag_disposal.grant_reward(world, state, {'stuffs': items})
     except FieldError as exc:
         raise Refused(FULL if exc.reason in ('bag_full', 'over_limit') else CART_CONFIG) from None
     except (TableError, mail.MailError):
@@ -459,6 +535,9 @@ class Overflow:
             left = _overflow_item(draft, tw, number, count, self.now)
             if left:
                 remainders[number] = left
+        # Only the portion delivered directly to inventory is new here.
+        # TempBag retrieval is a move and mailed attachments are still pending.
+        bag_disposal.apply_recycle(draft, tw, bag_disposal.recycle_sources(state))
         if remainders:
             records = []
             for n, pack in enumerate(_mail_packs(draft, tw, remainders), len(self.records)):

@@ -22,14 +22,19 @@ SERVER_DRAFT_POLICY (no table or client evidence, the integrator may change it)
 - resell is allowed before expiry and charges the stall fee again.
 - multi_buy fills as much as it can, cheapest first.
 - Money names inside the notice; expired listings send no mail (templates 3/4).
+- auction_sale_setting[1].info returns unsold goods by mail. Keep an
+  asset-bearing return until claimed, even across the ordinary notice TTL.
 """
+import json
 import time
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import sha256
 from uuid import uuid4
 
 from hjyy.protocol.entity_id import new_id
+from hjyy.protocol.prop_codec import encode_args
 from hjyy.storage import trade as store
 from hjyy.sync.daily import NORMAL_BAG, supports_bound_items
 from hjyy.sync.equipment import BAG as EQUIP_BAG, WORN
@@ -37,8 +42,9 @@ from hjyy.sync.gifts import BANK
 from hjyy.sync.live import FieldError
 from hjyy.sync.schema import View
 from hjyy.sync.trade import SALE_ID
-from . import day_play, mail, silver_bank
+from . import day_play, mail, money_exchange, silver_bank
 from .chat import TariffRejected
+from .economy_core import Debit, pay
 from .movement import movement_delivery
 from .tables import TableError
 from .task_items import BAG as TASK_BAG
@@ -47,14 +53,13 @@ from .item_routing import GRANT_BAGS, destination
 # common/consts/money_consts.
 TYPE_DIAMOND, TYPE_BLACK_COIN, TYPE_SILVER, TYPE_GOLD = 0, 1, 2, 3
 TYPE_BANK_SILVER, TYPE_BIND_DIAMOND = 21, 2000
-MONEY_ATTR = {0: 'diamond', 1: 'black_coin', 2: 'silver', 3: 'gold', 2000: 'free_diamond'}
+MONEY_ATTR = money_exchange.WALLETS
 
 # common/errcode.
 OK = 0
 ERR_NO_EARNING = 15010
 ERR_LACK_YUANBAO, ERR_LACK_GOLD, ERR_LACK_SILVER, ERR_LACK_BLACK_COIN = 21, 22, 23, 24
-LACK = {0: ERR_LACK_YUANBAO, 1: ERR_LACK_BLACK_COIN, 2: ERR_LACK_SILVER, 3: ERR_LACK_GOLD,
-        2000: ERR_LACK_YUANBAO}
+LACK = {**money_exchange.LACK, TYPE_BLACK_COIN: ERR_LACK_BLACK_COIN}
 ERR_BAG_TOO_FULL, ERR_BAG_NORMAL_FULL, ERR_BAG_EQUIP_FULL = 30, 112051, 112052
 ERR_LACK_LEVEL = 112006
 ERR_BUY_FAILED = 107063
@@ -76,7 +81,7 @@ _OMITTED = object()
 PAGE, PAGE_MAX, QUERY_MAX = 8, 50, 100
 
 # Notice wording for {price}. The templates themselves are tran_emails rows.
-MONEY_NAME = {0: '元宝', 1: '银票', 2: '银两', 3: '铜钱', 21: '银两', 2000: '绑定元宝'}
+MONEY_NAME = {0: '元宝', 1: '银票', 2: '银两', 3: '铜钱', 21: '银两', 101: '赤金', 2000: '绑定元宝'}
 
 
 class Refused(TariffRejected):
@@ -85,6 +90,10 @@ class Refused(TariffRejected):
     def __init__(self, code, data=None):
         super().__init__(code)
         self.code, self.data = code, data or {}
+
+
+class _BlockedParcels(TariffRejected):
+    """No escrow can move yet. Do not checkpoint a no-op on every query."""
 
 
 @dataclass(frozen=True)
@@ -145,7 +154,7 @@ def tax(tw, kind, no, gross):
     return int(gross * rate) // 1000
 
 
-def queue_sold_notice(db, tw, kind, listing, income, now):
+def queue_sold_notice(db, tw, kind, listing, amount, income, now):
     template = tw.rows.get('tran_emails', {}).get(kind.sold_mail)
     if template is None:
         return
@@ -153,7 +162,12 @@ def queue_sold_notice(db, tw, kind, listing, income, now):
     row = tw.rows['equips' if listing['kind'] == 'equip' else 'stuff_items'].get(no) or {}
     content = template['content'].replace('{stuff}', row.get('name') or str(no)).replace(
         '{price}', f'{income}{MONEY_NAME[listing["money_type"]]}')
-    store.queue_mail(db, 'sale-' + uuid4().hex, listing['seller'], template['system'], content,
+    # TW email_trade_list._get_content:38 reads info, not the formatted
+    # text. Persist both in the existing text column through outbox replay.
+    # The notice has no attachments; the proceeds stay in the stall.
+    notice = json.dumps(dict(content=content, stuff_no=no, stuff_num=amount, price=income,
+                             price_type=listing['money_type']), ensure_ascii=False)
+    store.queue_mail(db, 'sale-' + uuid4().hex, listing['seller'], template['system'], notice,
                      {}, now, kind.sold_mail)
 
 
@@ -202,24 +216,29 @@ def sale_state(tw, kind, listing, now):
 def money(state, money_type):
     if money_type == TYPE_BANK_SILVER:
         return state.get(BANK, {}).get('principal', 0)
-    return state['base'].get(MONEY_ATTR[money_type], 0)
+    return money_exchange.balance(state['base'], money_type)
 
 
 def credit(state, money_type, amount):
-    if not 0 <= money(state, money_type) + amount < 1 << 63:
+    total = money(state, money_type) + amount
+    if not 0 <= total < 1 << 63:
         raise Refused(ERR_NO_EARNING)
     if money_type == TYPE_BANK_SILVER:
         if BANK not in state:
             raise Refused(ERR_NO_EARNING)
-        state[BANK]['principal'] = money(state, money_type) + amount
+        state[BANK]['principal'] = total
     else:
-        state['base'][MONEY_ATTR[money_type]] = money(state, money_type) + amount
+        money_exchange.set_balance(state['base'], money_type, total)
 
 
 def debit(state, money_type, amount, code=None):
-    if money(state, money_type) < amount:
-        raise Refused(code or LACK[money_type])
-    credit(state, money_type, -amount)
+    # Sale and auction quotes have always excluded gifted yuanbao.
+    if money_type == TYPE_BANK_SILVER:
+        cost = Debit(state.get(BANK, {}), 'principal', amount)
+    else:
+        cost = money_exchange.debit(state['base'], money_type, amount, paid_only=True)
+    if not pay(cost):
+        raise Refused(code or LACK.get(money_type, ERR_NO_EARNING))
 
 
 def grant_items(state, tw, items, bound):
@@ -338,6 +357,45 @@ async def change(world, player, mutate, extra=None):
     return await world.change_locked(player, name, apply, extra_commit=extra)
 
 
+def fingerprint(args):
+    return sha256(encode_args(args).SerializeToString()).hexdigest()
+
+
+def wallet_frame(session):
+    sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
+    return f'trade.{sid}.{frame}' if sid and frame else None
+
+
+def wallet_result(receipt, name, args):
+    saved_name, saved_args, payload = store.unpack(receipt.result)
+    if saved_name != name or saved_args != list(args):
+        raise ValueError('Conflicting wallet frame')
+    return payload
+
+
+async def settle_wallet_locked(player, name, args, operate, *, extra_commit=None):
+    """Replay a committed exchange or mall order once per serial Gate frame.
+
+    Neither TW call carries a client order id. A separate click gets a new
+    frame, even for identical arguments. Use the bounded trade receipt window.
+    """
+    session = player.session
+    operation = wallet_frame(session) or uuid4().hex
+
+    def apply(state):
+        code, payload = operate(state)
+        if code:
+            raise Refused(code)
+        return store.pack([name, args, payload]).encode()
+
+    try:
+        options = {'extra_commit': extra_commit} if extra_commit is not None else {}
+        receipt = await session.app.world.change_locked(player, operation, apply, **options)
+    except Refused as exc:
+        return [], exc.code, {}
+    return [receipt], OK, wallet_result(receipt, name, args)
+
+
 async def deliver(session, player, receipts, messages):
     world = session.app.world
     if (world.players.get(player.actor.guid) is not player or player.session is not session
@@ -394,13 +452,18 @@ async def claim(world, player):
                 continue  # Stays in escrow until there is room for it.
             state.update(trial)
             claimed.append(key)
+        if not claimed:
+            raise _BlockedParcels
 
     def mark(db, entity, _saved):
         for key in claimed:
             if not store.claim_parcel(db, key, entity):
                 raise Refused(ERR_NO_EARNING)
 
-    return await change(world, player, apply, mark)
+    try:
+        return await change(world, player, apply, mark)
+    except _BlockedParcels:
+        return None
 
 
 async def flush_mail(app):
@@ -416,6 +479,7 @@ async def flush_mail(app):
             await mail.send_mail(app, row['owner'], etype=mail.TRAN_EMAIL, title=row['title'],
                                  content=row['content'], reward=row['reward'] or None,
                                  template_no=row['template'], source='trade',
+                                 expire_days=-1 if row['reward'] else mail.EMAIL_DEFAULT_REMIND_DAY,
                                  idempotency_key=row['key'],
                                  **{key: template[key] for key in ('sender', 'sender_npc')
                                     if key in template})
@@ -574,7 +638,7 @@ class Call:
         await self.commit(escrow, insert)
         return {'ID': record['sale_id'], 'No': record['stuff_no'], 'wc': count, 'price': price}
 
-    async def _buy(self, picks):
+    async def _buy(self, picks, *, batch=None):
         """Buy [(listing, amount)] in one transaction: all of it or nothing."""
         kind, tw, now = self.kind, self.tw, clock()
         limits = setting(tw, kind)
@@ -602,13 +666,26 @@ class Call:
                 store.add_history(db, listing['seller'], kind.name, 'sell',
                                   self.record(no, amount, price, income,
                                               listing['money_type'], now), limit)
-                queue_sold_notice(db, tw, kind, listing, income, now)
+                queue_sold_notice(db, tw, kind, listing, amount, income, now)
 
-        await self.commit(pay, settle)
+        if batch is None:
+            await self.commit(pay, settle)
+        else:
+            request, response = batch
+
+            def purchase(state):
+                pay(state)
+                return OK, response
+
+            receipts, code, response = await settle_wallet_locked(
+                self.player, 'peddler_batch_buy', [request], purchase, extra_commit=settle)
+            if code:
+                raise Refused(code)
+            self.receipts.extend(receipts)
         self.others.update(listing['seller'] for listing, _ in picks)
-        return total
+        return total if batch is None else response
 
-    async def buy(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
+    async def _quote(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
         if hostnum is not _OMITTED and (not is_int(hostnum, 1)
                                         or hostnum != self.session.app.config.server_id):
             raise Refused(ERR_SEARCH_PARAM)
@@ -635,6 +712,10 @@ class Call:
             raise Refused(ERR_BUY_FAILED)
         if not is_int(count, 1) or count > listing['wc']:
             raise Refused(ERR_COUNT)
+        return listing
+
+    async def buy(self, pid, sale_id, count, price, no, hostnum=_OMITTED):
+        listing = await self._quote(pid, sale_id, count, price, no, hostnum)
         total = await self._buy([(listing, count)])
         return {'sale_id': listing['sale_id'], 'ID': listing['sale_id'], 'No': no,
                 'count': count, 'price': price, 'money': total}
@@ -668,7 +749,25 @@ class Call:
         return {'No': no, 'count': count - left, 'price': price, 'money': total}
 
     async def batch_buy(self, items):
-        """One transaction per item, each reporting its own code."""
+        """Normalize each sale ID once, validate all quotes and commit a single purchase."""
+        request = fingerprint([items])
+        if operation := wallet_frame(self.session):
+            # The original sale may be depleted or withdrawn by now. Look up
+            # the committed answer before attempting to quote live listings.
+            from hjyy.sync.store import Receipt
+
+            def lookup(db):
+                return db.execute('SELECT revision,result FROM sync_results '
+                                  'WHERE entity=? AND operation=?', (self.owner, operation)).fetchone()
+
+            if row := await self.read(lookup):
+                receipt = Receipt(self.owner, operation, *row)
+                try:
+                    data = wallet_result(receipt, 'peddler_batch_buy', [request])
+                except ValueError:
+                    raise Refused(ERR_SEARCH_PARAM) from None
+                self.receipts.append(receipt)
+                return data
         # EquipRepairHandler._try_buy_peddler_items:172 groups four-tuples
         # by item number. Validate the entire envelope before the first debit.
         keys = ('pid', 'sale_id', 'count', 'price', 'No')
@@ -691,13 +790,33 @@ class Call:
                 orders.append(item)
         else:
             raise Refused(ERR_SEARCH_PARAM)
-        results = []
+        # The repair panel may repeat a quote. A differing quote for
+        # the same sale is ambiguous. Never settle a successful prefix.
+        picks, codes = {}, {}
         for args in orders:
+            sale = text_id(args[1])
+            codes.setdefault(sale, OK)
             try:
-                results.append({'errcode': OK, **await self.buy(*args)})
+                listing = await self._quote(*args)
+                count = args[2]
+                if sale in picks and picks[sale][1] != count:
+                    raise Refused(ERR_SEARCH_PARAM)
+                picks[sale] = (listing, count)
             except Refused as exc:
-                results.append({'errcode': exc.code, 'sale_id': text_id(args[1])})
-        return {'results': results}
+                codes[sale] = exc.code
+        if not any(codes.values()):
+            try:
+                # _buy validates total cost and capacity on the detached
+                # draft, then checks every listing again inside SQLite.
+                response = {'results': [
+                    dict(errcode=OK, sale_id=sale, ID=sale, No=row['stuff_no'],
+                         count=count, price=row['price'], money=count * row['price'])
+                    for sale, (row, count) in picks.items()]}
+                return await self._buy(list(picks.values()), batch=(request, response))
+            except Refused as exc:
+                codes = dict.fromkeys(codes, exc.code)
+        return {'results': [{'errcode': code or ERR_BUY_FAILED, 'sale_id': sale}
+                            for sale, code in codes.items()]}
 
     async def unsell(self, sale_id):
         listing = await self.own_listing(sale_id)

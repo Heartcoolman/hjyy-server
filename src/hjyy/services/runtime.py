@@ -1,6 +1,7 @@
 """Local world runtime. One event-loop owner per character, a snapshot per viewer."""
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from itertools import count
 from uuid import uuid4
@@ -19,12 +20,12 @@ from hjyy.sync.tw_permissions import empty_plans, verify_catalog
 from hjyy.sync.snapshot import creation_props
 from hjyy.sync.teams import empty as empty_team
 from hjyy.sync.store import Conflict, Receipt
-from . import adventure, entrance_npcs, friends, task_collection
-from . import gifts, secret_book, silver_bank, trade, welfare
+from . import adventure, entrance_npcs, friends, kill_rewards, task_collection
+from . import dyeing, gifts, item_routing, secret_book, silver_bank, trade, welfare
 from . import day_play, level_cap, p9_equip_deep, p9_jianghu_adventure, p9_jianghu_world, p9_zongpai
 from . import p10_fuben_shop, p10_inventory, p10_scene, p11_dmj, tasks as story_tasks
 from . import p11_battlefield as pvp, p11_treasure_guild_war as wars
-from . import xingshang_yabiao
+from . import life_skills, p8_achieve_book, replace_effects, xingshang_yabiao
 from hjyy.sync import mall as mall_props, trade as trade_props, welfare as welfare_props, zongmen_draw
 from . import (chapter, guild, guild_sit, guild_tasks, lunjian, lunjian_battle, piaomiaolu_instance,
                zongmen)
@@ -43,12 +44,12 @@ from .catalog_world import catalog_world
 from .chamber import refresh_chamber
 from .chapter import SettlementInterrupted, StoryMovie, target as task_target, validate_offer
 from .gameplay_catalog import GameplayCatalog
-from .monsters import MonsterPoint
+from .monsters import MonsterPoint, public_candidates, public_map, world_points
 from .opening import Opening
-from .outfits import OutfitError, Outfits
+from .outfits import OutfitError, Outfits, repair_unsafe_outfits
 from .scene_catalog import SceneCatalog
 from .p12_growth_trade_gaps import refresh_shop
-from . import b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
+from . import assassination, b1_bag_daily, b2_guild_force, b2_xingdang_jail, b2_pvp_social
 from . import b3_jianghu_story, b3_scene_interact, b4_scenes_team_login
 from .story_navigation import Flight
 from .movement import Limits, MoveError, Travel, movement_delivery
@@ -73,8 +74,9 @@ BASE_CURRENCY_TOKENS = (
     ('yueli', 8),                 # TYPE_YUELI_SCORE 见识
     ('yinbing', 12),              # TYPE_TOKEN_YINBING 银饼
     ('token_hongfu', 25),         # money_consts:38/224 TYPE_TOKEN_HONGFu 鸿福点数
+    ('com_token', 101),           # TYPE_TOKEN_COMMON 赤金
     ('guild_building_score', 1255),  # TYPE_TOKEN_GUILD_BUILDING_PERSONAL
-    ('free_diamond', 2000),       # TYPE_BIND_DIMOND 绑定元宝
+    ('festival_coins', 2000),     # TYPE_BIND_DIMOND 绑定元宝
 )
 
 
@@ -173,7 +175,10 @@ def reward_toast_payload(tw, prev_state, curr_state, prev_worn=()):
     curr_base = curr_state.get('base') or {}
     tokens = []
     for field, token_no in BASE_CURRENCY_TOKENS:
-        delta = _base_int(curr_base, field) - _base_int(prev_base, field)
+        if field == 'festival_coins':
+            delta = _base_int(curr_base.get(field), token_no) - _base_int(prev_base.get(field), token_no)
+        else:
+            delta = _base_int(curr_base, field) - _base_int(prev_base, field)
         if delta > 0 and _reward_token_allowed(tw, token_no):
             tokens.append([token_no, delta])
 
@@ -290,6 +295,10 @@ class Player:
     pending_reward_toasts: list = field(default_factory=list, repr=False)
     pending_got_new: list = field(default_factory=list, repr=False)
     festival_stamp: tuple = field(default=(), repr=False)
+    # Last instance to project space_data.fuben_info on this connection.
+    dungeon_panel: bytes | None = None
+    arrival_actions: dict[tuple[str, bytes, int, str], Callable[[], Awaitable[None]]] = field(
+        default_factory=dict, repr=False)
 
     @property
     def actor(self):
@@ -323,6 +332,9 @@ class World:
         self.npcs = {}
         self.entrance_npcs = {}
         self.monsters = {}
+        # Visits keeps one public instance per map across trips and relogs.
+        # Loading is per instance, even after its last static actor has died.
+        self._wild_instances = {}
         self.reward_encounters = {}
         self.reward_tasks = set()
         self._automatic = set()
@@ -343,6 +355,8 @@ class World:
         self.tables = None
         self._wardrobe = None
         self.reload_tables()
+        if app.config.catalog_items:
+            b2_xingdang_jail.install(self)
 
     async def start_activities(self):
         """Schedules belong to the local realm, independent of individual sessions."""
@@ -352,13 +366,17 @@ class World:
             self._war_task = asyncio.create_task(self._war_loop(), name='p11-guild-and-treasure')
 
     async def _war_loop(self):
-        while True:
-            try:
-                await self.festivals.tick()
-                await wars.tick(self, time.time())
-            except Exception as exc:
-                self.app.gaps.error(exc, None)
-            await asyncio.sleep(self.app.config.tick_seconds)
+        interval = self.app.config.tick_seconds
+        async with asyncio.TaskGroup() as group:
+            group.create_task(self.app.periodic('festivals', interval, lambda: self.festivals.tick(),
+                                                immediate=True), name='festival-refresh')
+            group.create_task(self.app.periodic('wars', interval, lambda: wars.tick(self, time.time()),
+                                                immediate=True), name='guild-war-tick')
+            group.create_task(self.app.periodic('guild-sit', interval, lambda: guild_sit.expire(self),
+                                                immediate=True), name='guild-sit-tick')
+            group.create_task(self.app.periodic('bounty-jail', interval,
+                                                lambda: b2_xingdang_jail.tick(self, time.time()),
+                                                immediate=True), name='bounty-jail-tick')
 
     async def stop_activities(self):
         if self._war_task:
@@ -447,8 +465,12 @@ class World:
         task_items, normal_items = candidate.task_items, candidate.normal_items
         scene = tables.get('scenes', self.app.space.number)
         wardrobe = Wardrobe.load(tables=tables) if self._wardrobe is not None else None
-        if self.monsters and tw.rows.entries != self.tw.rows.entries:
-            raise TableError('monsters', reason='remove_before_reload')
+        changed = self.tables is not None and tw.rows.entries != self.tw.rows.entries
+        if self.monsters and changed:
+            if self.app.space.occupants or any(
+                    mob.body.point.world_space is None or mob.body.resolving
+                    for mob in self.monsters.values()):
+                raise TableError('monsters', reason='remove_before_reload')
         if self.app.space.occupants and self.tables:
             if self._wardrobe != wardrobe:
                 raise TableError('items', reason='players_in_scene')
@@ -519,6 +541,10 @@ class World:
         self.limits = limits
         self._wardrobe = wardrobe
         self._automatic = automatic
+        if changed:
+            # Only idle automatic populations can pass the checks above.
+            self.monsters.clear()
+            self._wild_instances.clear()
 
     def _npc(self, tables, row, anchor):
         if row['scene'] != self.app.space.number or row['source'] != 'server':
@@ -551,6 +577,38 @@ class World:
         self._automatic.discard(placement)
         return self.npcs.pop(placement, None)
 
+    async def _load_world_monsters(self, player):
+        """Start a public population on confirmed arrival. server-only draft."""
+        scene = player.actor.body.spaceno
+        space = self.visits.instances.get(scene)
+        if (not space or self._wild_instances.get(scene) == space or player.pending
+                or (player.space_id or self.app.space.id) != space
+                or not public_map(self.tw, scene) or self.visits.is_dungeon(scene)):
+            return
+        async with self._reload_lock:
+            if self._wild_instances.get(scene) == space:
+                return
+            # A console placement made before entry is a single-actor
+            # diagnostic. Timed boss/event pools use their own string keys.
+            if any(s == scene and type(key) is int and mob.body.point.world_space is None
+                   for (s, key), mob in self.monsters.items()):
+                return
+            points = await asyncio.to_thread(world_points, self.tw, scene, space)
+            if (self.visits.instances.get(scene) != space
+                    or self.players.get(player.actor.guid) is not player):
+                return
+            old = {key: mob for key, mob in self.monsters.items()
+                   if key[0] == scene and mob.body.point.world_space is not None}
+            if any(mob.body.resolving for mob in old.values()):
+                return
+            actors = {point.key: point.create(self.app) for point in points
+                      if point.key in old or point.key not in self.monsters}
+            for key, mob in old.items():
+                mob.body.retired = True
+                del self.monsters[key]
+            self.monsters.update(actors)
+            self._wild_instances[scene] = space
+
     async def spawn_monster(self, scene, serial, *, reservation=False):
         if not self.app.config.catalog_items:
             raise TableError('monsters', reason='catalog_required')
@@ -559,6 +617,8 @@ class World:
         point = await asyncio.to_thread(MonsterPoint.load, tw, scene, serial, reservation)
         if tw is not self.tw:
             raise TableError('monsters', reason='stale_generation')
+        if public_map(tw, scene) and not point.attackable:
+            raise TableError('monsters', point.number, reason='not_attackable')
         key = point.key
         if key not in self.monsters:
             self.monsters[key] = point.create(self.app)
@@ -598,6 +658,8 @@ class World:
                 weather = p10_scene_actions.initial_weather(self, char.spaceno)
                 festival_view = await self.festivals.login_view(char.id)
 
+            combat = Combat()
+
             def restore(data):
                 repaired = False
                 if wardrobe is not None:
@@ -610,12 +672,14 @@ class World:
                             raise FieldError(('base', key), 'storage_conflict')
                     ordinary.initialize(data)
                     repaired = secret_book.restore(data, tw)
+                    repaired = item_routing.restore_tabs(data, tw) or repaired
                     diamonds.initialize(data)
                     equipment.initialize(data, tw)
                     p9_equip_deep.refresh_view(data, tw)
+                    repaired |= repair_unsafe_outfits(data, tw)
                     self.outfits.restore_live(data, int(time.time()))
                     refresh_shop(data, tw, int(time.time()))
-                    refresh_chamber(data, tw, int(time.time()))
+                    repaired |= refresh_chamber(data, tw, int(time.time()))
                     tasks.initialize(data)
                     Combat.resolve_killer(tw, base)
                     if 'exp' not in base:
@@ -635,7 +699,7 @@ class World:
                     lunjian.refresh_day(data[duel_props.ROOT], tw, time.time())
                     data['team'] = empty_team()
                     if schema is CATALOG:
-                        restore_p8(data)
+                        repaired |= restore_p8(data, tw)
                         # MoveProp listeners need an incremental run_mode change on the first tap.
                         data.setdefault('move_data', {'run_mode': 0})
                         data.setdefault('instance_data', default_instance_data())
@@ -649,7 +713,7 @@ class World:
                         stamp = int(time.time())
                         b1_bag_daily.refresh(data, tw, stamp, login=True)
                         b2_guild_force.refresh(data, tw, stamp)
-                        b2_xingdang_jail.login(data, tw, stamp)
+                        repaired |= bool(b2_xingdang_jail.login(data, tw, stamp))
                         b2_pvp_social.refresh(data, tw, stamp, login=True)
                         festival_props.install(data, festival_view)
                         # _weekly treats a zero epoch as first use, with no rewards
@@ -669,8 +733,9 @@ class World:
                     elif schema is not CATALOG:
                         for key in ('instance_data', 'drop_ascrip_data', 'votes', 'roll_votes'):
                             data.pop(key, None)
-                    growth.initialize(data, tw)
+                    growth.initialize(data, tw, config=self.app.config)
                     recovery.advance(data, tw, recovery.wall_ms(), login=True)
+                    repaired |= combat.restore_checkpoint(tw, data, char.spaceno, time.time())
 
                     now = time.time()
                     gifts.login(data, now)
@@ -682,7 +747,10 @@ class World:
                     data.update(stalls)
                     zongmen_draw.initialize(data, tw)
                     qinggong.initialize(data, tw, now)
-                    mounts.initialize(data, tw, char.spaceno, int(now))
+                    repaired |= mounts.initialize(data, tw, char.spaceno, int(now))
+                    repaired |= replace_effects.initialize(data, tw, int(now))
+                    repaired |= p8_achieve_book.repair_expired_chat_custom(data, tw, int(now))
+                    repaired |= p8_achieve_book.restore_yayun(data, tw)
                     if self.app.config.auto_chapter:
                         data.setdefault('guides', guides.empty_bag())
                     if schema is CATALOG:
@@ -714,12 +782,15 @@ class World:
                   if self.app.config.catalog_items else None)
         props = creation_props(state, delivery, position=actor.transform(),
                                appearance=char.appearance, social=social)
+        # WorldManager.get_nearest_transport:2517–2520 discards even active
+        # rows without space_data. SpaceData:449 defaults activate_sres to an
+        # empty map. Initialize on the owner at creation, before scene listeners.
         if self.app.config.catalog_items:
-            # Session projections start on the owner only. Replacing space_data
-            # later would call the two-argument scene listener with just old.
-            props.props.extend(assignments({'reverse_aggro_table': {}, 'space_data': {}}))
+            props.props.extend(assignments({'reverse_aggro_table': {}}))
+        props.props.extend(assignments({'space_data': {}}))
         travel = Travel.start(self.limits, time.monotonic()) if self.limits else None
-        player = Player(session, view, travel)
+        # Match the instance sent by PlayerAvatar.enter, including when a visitor returns home.
+        player = Player(session, view, travel, combat=combat, space_id=self.app.space.id)
         if self.app.config.catalog_items:
             player.festival_stamp = festival_view['_stamp']
             if restored['base'].get('dead_client_info'):
@@ -806,11 +877,23 @@ class World:
         self.players[key] = player
         if self.app.config.catalog_items:
             self.teams.online(player)
-        player.task = asyncio.create_task(self._watch(player), name=f'world-view-{key}')
+        login_revision = player.actor.properties.revision
+        player.task = asyncio.create_task(self._watch(player, login_revision), name=f'world-view-{key}')
 
-    def candidates(self, scene_id=None, *, simulator=None, viewer=None):
+    def _avatars(self, scene_id, viewer, simulator=None):
+        if not self.app.config.share_avatars:
+            return {}
+        space_id = getattr(viewer, 'space_id', None)
+        return {key: p.actor for key, p in self.players.items()
+                if not p.pending and p.actor.body.spaceno == scene_id
+                and (viewer is None or getattr(p, 'space_id', None) == space_id)
+                and (simulator is not False or not p.actor.properties.has_root('wardrobe'))}
+
+    def candidates(self, scene_id=None, *, simulator=None, viewer=None, radius=None):
         scene_id = self.scene['id'] if scene_id is None else scene_id
         if self.app.config.catalog_items:
+            if scene_id == self.tw.get('jieyu_data', 1)['scene']:
+                return b2_xingdang_jail.rescue_candidates(self, viewer, scene_id)
             if self.piaomiaolu.supported(scene_id):
                 return (self.piaomiaolu.candidates_for(viewer) or {}) if viewer else {}
             for manager in (self.p11_pve, self.p11_team.dummy):
@@ -819,13 +902,10 @@ class World:
             if scene_id == wars.CAVE_SPACE:
                 return {}
             if scene_id == wars.FORCE_SPACE:
-                if not viewer or not viewer.space_id:
+                if not getattr(viewer, 'space_id', None):
                     return {}
                 actors = wars.force_candidates(self, viewer)
-                if self.app.config.share_avatars:
-                    actors.update({key: p.actor for key, p in self.players.items()
-                                   if not p.pending and p.actor.body.spaceno == scene_id
-                                   and p.space_id == viewer.space_id})
+                actors.update(self._avatars(scene_id, viewer))
                 return actors
             # The ordinary duel can use the same map as the fair mode.
             if pvp.battle_for(self, viewer) or scene_id not in lunjian.arenas(self.tw):
@@ -835,21 +915,19 @@ class World:
             if scene_id in lunjian.arenas(self.tw):
                 return (lunjian_battle.candidates_for(self, viewer) or {}) if viewer else {}
             if scene_id == self.tw.get('guild_sit_config', 588)['map_id']:
-                if viewer is None or not viewer.space_id:
+                if not getattr(viewer, 'space_id', None):
                     return {}
-                members = {key: p.actor for key, p in self.players.items()
-                           if not p.pending and p.actor.body.spaceno == scene_id
-                           and p.space_id == viewer.space_id and self.app.config.share_avatars}
-                return p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
+                members = self._avatars(scene_id, viewer)
+                members = p12_pvp_guild_gaps.limit_sit_visibility(viewer, members)
+                return members | guild.steward_candidates(self, viewer)
             if scene_id == self.tw.rows['zongmen_scene_birth_conf'][1]['space_no']:
                 return {}
-        if self.dungeons is not None and self.dungeons.supported(scene_id):
-            if viewer is not None:
-                scoped = self.dungeons.candidates_for(viewer)
-                if scoped is not None:
-                    return scoped
+        if (self.dungeons is not None and self.app.config.catalog_items
+                and self.visits.is_dungeon(scene_id)):
+            if viewer is None or viewer.actor.body.spaceno != scene_id:
+                return {}
             # Dungeon scenes never expose global NPCs or monsters of another instance.
-            return {}
+            return self.dungeons.candidates_for(viewer) or {}
         result = ({npc.guid: npc for npc in self.npcs.values()}
                   if scene_id == self.scene['id'] else {})
         if scene_id == task_receiver.SCENE and self.task_receiver:
@@ -858,23 +936,29 @@ class World:
             result[self.adventure_npc.guid] = self.adventure_npc
         if scene_id == piaomiaolu_instance.ENTRANCE_SCENE and self.piaomiaolu_npc:
             result[self.piaomiaolu_npc.guid] = self.piaomiaolu_npc
-        result.update(self.entrance_npcs.get(scene_id, {}))
         if self.app.config.catalog_items and viewer is not None:
             result.update(self.festivals.candidates(scene_id))
             result.update(p10_scene.candidates(self, scene_id))
             result.update(b3_scene_interact.candidates(self, viewer, scene_id))
             result.update(p9_jianghu_world.candidates(self, viewer, scene_id))
+            result.update(life_skills.candidates(self, viewer, scene_id))
+            result.update(xingshang_yabiao.scene_candidates(self, viewer, scene_id))
+            result.update(assassination.candidates(self, viewer, scene_id))
+            result.update(b2_xingdang_jail.bowl_candidates(self, viewer, scene_id))
             if point := wars.visible_treasure(self, viewer):
                 result[point.guid] = point
             guide = self.piaomiaolu.task_entrance(viewer, scene_id)
             if guide is not None:
                 result[guide.guid] = guide
-        result.update({actor.guid: actor for (scene, _), actor in self.monsters.items()
-                       if scene == scene_id and not actor.body.retired})
-        if self.app.config.share_avatars:
-            result.update({key: p.actor for key, p in self.players.items()
-                           if not p.pending and p.actor.body.spaceno == scene_id
-                           and (simulator is not False or not p.actor.properties.has_root('wardrobe'))})
+        if self.app.config.catalog_items:
+            residents = self.entrance_npcs.nearby(scene_id, viewer, radius)
+            if residents:
+                owned = {a.placement for a in result.values()
+                         if a.entity.kind in ('Npc', 'BattleNpc') and a.placement is not None}
+                result.update((g, a) for g, a in residents.items() if a.placement not in owned)
+        if self.monsters:
+            result.update(public_candidates(self.monsters, scene_id, viewer))
+        result.update(self._avatars(scene_id, viewer, simulator))
         return result
 
     async def flush_owner(self, player):
@@ -886,7 +970,8 @@ class World:
             return
         number = player.actor.body.spaceno
         scene = self.visits.scene(number)
-        candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player)
+        candidates = self.candidates(number, simulator=player.session.is_simulator, viewer=player,
+                                     radius=scene['leave'])
         if self.app.config.catalog_items:
             candidates = candidates | self.p11_team.field_candidates(player)
         await player.view.flush(candidates, scene)
@@ -917,7 +1002,7 @@ class World:
                 for fast_type, payload in events:
                     await player.session.reply('rpc_stuff_fast_use', fast_type, payload)
 
-    async def _watch(self, player):
+    async def _watch(self, player, login_revision):
         session = player.session
         try:
             if self.app.config.catalog_items:
@@ -928,6 +1013,7 @@ class World:
                 async with player.lock:
                     if self.players.get(player.actor.guid) is not player or session.state != 'IN_GAME':
                         return
+                    await kill_rewards.recover_locked(self, player, login_revision=login_revision)
                     receipts = [await trade.claim(self, player)]
                     for kind in (trade.PEDDLER, trade.MARKET):
                         receipts.append(await trade.refresh(self, player, kind))
@@ -942,8 +1028,6 @@ class World:
                     await pvp.recover_locked(self, player)
                 await trade.flush_mail(self.app)
             while session.state == 'IN_GAME':
-                if self.app.config.catalog_items and guild_sit.hall(self).seats:
-                    await guild_sit.expire(self)
                 async with player.lock, asyncio.timeout(5):
                     now = time.monotonic()
                     recovered = await player.air.tick(player, now)
@@ -961,6 +1045,8 @@ class World:
                                 day = today
                             await zongmen.tick_locked(self, player)
                             await b2_pvp_social.tick_locked(self, player, stamp)
+                            await b2_xingdang_jail.tick_locked(self, player, stamp)
+                            await self._load_world_monsters(player)
                             await player.combat.tick(player)
                             await qinggong.tick_locked(self, player, now, interrupted=recovered)
                             await mounts.expire_locked(self, player, int(time.time()))
@@ -972,6 +1058,7 @@ class World:
                                 await p9_jianghu_adventure.expire_locked(self, player)
                                 await task_collection.tick_locked(self, player, time.monotonic())
                             await self.outfits.expire(self, player, int(time.time()))
+                            await replace_effects.expire_locked(self, player, int(time.time()))
                             await self.teams.tick_locked(player)
                             await b3_jianghu_story.tick_locked(self, player)
                             await b4_scenes_team_login.project_locked(self, player)
@@ -1010,44 +1097,65 @@ class World:
         if player is None or player.session is not session:
             return
         del self.players[session.entity.guid]
+        player.arrival_actions.clear()
+        failures = []
+
+        @contextmanager
+        def attempt():
+            try:
+                yield
+            except Exception as exc:
+                failures.append(exc)
+
         if self.app.config.catalog_items:
-            self.piaomiaolu.on_player_offline(player)
-            self.p11_pve.on_player_offline(player)
-            pvp.on_player_offline(self, player)
-            b2_pvp_social.leave(self, player)
-            p10_scene.leave(self, player)
-            lunjian_battle.on_player_offline(self, player)
-            guild_sit.hall(self).seats.pop(session.char.id, None)
+            for offline in (self.piaomiaolu.on_player_offline, self.p11_pve.on_player_offline):
+                with attempt():
+                    offline(player)
+            for offline in (pvp.on_player_offline, b2_pvp_social.leave, p10_scene.leave,
+                            lunjian_battle.on_player_offline):
+                with attempt():
+                    offline(self, player)
+            with attempt():
+                guild_sit.hall(self).seats.pop(session.char.id, None)
         if self.dungeons is not None:
-            self.dungeons.on_player_offline(player)
+            with attempt():
+                self.dungeons.on_player_offline(player)
         if self.app.config.catalog_items:
-            self.teams.offline(player)
+            with attempt():
+                self.teams.offline(player)
         ended = time.time()
-        player.task.cancel()
-        await asyncio.gather(player.task, return_exceptions=True)
-        if player.mail_login_task is not None:
-            player.mail_login_task.cancel()
-            await asyncio.gather(player.mail_login_task, return_exceptions=True)
-        if player.mail_watch_task is not None:
-            player.mail_watch_task.cancel()
-            await asyncio.gather(player.mail_watch_task, return_exceptions=True)
-        player.view.release()
+        tasks = [t for t in (player.task, player.mail_login_task, player.mail_watch_task) if t is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with attempt():
+            player.view.release()
         if self.app.config.catalog_items:
-            await friends.offline(self, player)
+            with attempt():
+                await friends.offline(self, player)
         # Keep the character reserved until any in-progress commit completes.
         async with player.lock:
-            if self.app.config.catalog_items:
-                changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
-                           gifts.logout_change(player, ended),
-                           b2_xingdang_jail.logout_change(player, ended))
-                if any(changes):
-                    def save(state):
-                        return b'+'.join(change(state) for change in changes if change is not None)
-
-                    receipt = await self._commit_locked(player, uuid4().hex, save)
-                    await self.app.db.delivered(receipt)
+            if self.app.config.catalog_items and not getattr(session, 'checkpoint_invalid', False):
+                with attempt():
+                    await self._logout_locked(player, ended)
         if self.app.config.catalog_items:
-            await lunjian_battle.settle_disconnect(self, player)
+            with attempt():
+                await lunjian_battle.settle_disconnect(self, player)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:
+            raise ExceptionGroup('World logout failures', failures)
+
+    async def _logout_locked(self, player, ended):
+        changes = (qinggong.logout_change(player, ended), mounts.logout_change(player, self.tw),
+                   gifts.logout_change(player, ended), b2_xingdang_jail.logout_change(player, ended),
+                   player.combat.logout_change(player, ended))
+        if any(changes):
+            def save(state):
+                return b'+'.join(change(state) for change in changes if change is not None)
+
+            receipt = await self._commit_locked(player, uuid4().hex, save)
+            await self.app.db.delivered(receipt)
 
     def _validate_inventory(self, state, session):
         validate_offer(state, self.tw if self.normal_items is not None else None)
@@ -1103,6 +1211,7 @@ class World:
 
         def checked(state):
             old_school = state['base'].get('school')
+            old_body_type = state['base'].get('body_type')
             old_level = state['base']['level']
             result = mutate(state)
             if self.app.config.catalog_items:
@@ -1111,9 +1220,12 @@ class World:
                     raise FieldError(('base', 'level'), 'level_cap')
                 if old_school != base['school']:
                     story_tasks.change_school(state, self.tw, old_school, int(time.time()))
+                if base.get('body_type') != old_body_type:
+                    repair_unsafe_outfits(state, self.tw)
+                    dyeing.refresh(self.tw, state)
                 p9_equip_deep.refresh_view(state, self.tw)
                 xingshang_yabiao.project_goods(state)
-                growth.recalculate(state, self.tw)
+                growth.recalculate(state, self.tw, config=self.app.config)
                 recovery.cancel_on_death(state, self.tw)
                 task_receiver.refresh(state, self.tw)
                 guild_tasks.refresh_materials(state)
@@ -1176,14 +1288,4 @@ class World:
         # SQLite may already have committed when the caller is cancelled.
         # Finish publishing under the same character lock before allowing a
         # new operation or reconnect. Repeated cancellation cannot skip this.
-        pending = asyncio.create_task(commit(), name=f'world-commit-{guid}')
-        cancelled = False
-        while not pending.done():
-            try:
-                await asyncio.shield(pending)
-            except asyncio.CancelledError:
-                cancelled = True
-        receipt = pending.result()
-        if cancelled:
-            raise asyncio.CancelledError
-        return receipt
+        return await p10_scene.finish_locked(commit(), f'world-commit-{guid}')

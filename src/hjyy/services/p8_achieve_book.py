@@ -24,7 +24,7 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
 - tianjige_get_friend_achievement(): 0 args; the reply tianjige_get_friend_achievement_back
   (e_c, data); achievement_do_event:517 dispatches E_GET_ACHIEVEMENT_DONGTAI with
   data and achievement_dongtai._get_dongtai_info:149 uses len(data) and iterates
-  items. No friend graph is available here, so the list is empty.
+  items. imp_tianjige:12 declares (Int, Dict), including an empty result.
 - rpc_finish_read_book(content): book_content_panel.destroy_object sends the book
   content id after the last page; no S2C callback. stuff_items type 8 rows carry
   book_content/first_rewards/fetch_rewards; the books table is not in TwData.
@@ -37,25 +37,36 @@ Client contract (TW 63.1.1.79; disassembly kept in /tmp/p8c_tools/dis during res
   {'event': '_yayun_reback_get_reward', 'theme_id': id}; imp_yayun.rpc_yayun_reback_event
   -> yayun_service.reback_reward_back reads data['err'] then dispatches data['event'].
   yayun_jfx_exchange._ensure_goto_buy:314 sends {item_id: buy_num} to
-  yayun_bitch_buy_jinfangxiu; prices and limits are client yayun_shop_item rows
-  1/51/64/76/88 (currency_no 2000 = base.free_diamond), shop unlock class is
-  yayun_shop_class, and yayun_consts level comes from yayun_class_range[1].
-
-The client data tables yayun_shop_item, yayun_shop_class and
-yayun_reback_theme_collect are not exported into TwData, so the five JFX rows,
-the shop class map and the four reback reward rows are embedded below from those
-archived modules. Anything outside the archived rows is refused with a gap.
+  yayun_bitch_buy_jinfangxiu. Only is_jfx_item entries accept that batch.
+  yayun_service:268 and yayun_shop_item_detail:613 use rpc_shop_buy(12, id,
+  count). new_yayun_shop_service:321,392 reads class_id, price and currency.
+  avatar/yayun_shop:22–53 reads limit, count and limit_period. Shop 100
+  shares class 1. Both paths consume exactly the quoted currency and share
+  counters. YayunService.yayun_reback_theme_lock:487 checks
+  earlier themes in sorted order. yayun_reback_theme_get:506 counts each
+  complete stuff_ids group once. ShopCommonHandler.check_is_own_equipview:82
+  checks EquipService.equip_to_view:1060 against permanent has_views (-1).
+  yayun_reback_tab._onclick_get:279 and text_msg[122957..122962] distinguish
+  prior locks, incomplete current collections and missing configuration.
 """
 from bisect import bisect_right
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
+from hashlib import sha256
+import json
 import random
 import time
 
-from hjyy.sync.p8_achieve_book import CUSTOM_KEYS
-from . import day_play, level_cap
-from .tables import TableError
+from hjyy.config import ROOT
+from hjyy.protocol.prop_codec import decimal_int
+from hjyy.sync import mall as mall_sync, p8_social
+from hjyy.sync.p8_achieve_book import CUSTOM_KEYS, ensure_yayun
+from . import day_play, economy_core as economy, level_cap
+from .tables import BUILD, TableError, _freeze, unique
+from .tw_data import generation_index
 
 RANDOM = random.SystemRandom()
 OK = 0
@@ -116,6 +127,22 @@ def chat_equip(state, raw_key, custom_no, now):
         return CHAT_ERR_NOT_UNLOCK, 'chat_not_unlocked'
     shown[key] = custom_no
     return OK, None
+
+
+def repair_expired_chat_custom(data, tw, now):
+    """chat_custom_service:36. Unequip expired selections, retaining unlock history."""
+    chat = data.get('chat', {})
+    shown = chat.get('custom_show', {})
+    expiry = chat.get('custom_show_expire_ts', {})
+    changed = False
+    for key, no in tuple(shown.items()):
+        if key not in CUSTOM_KEYS or (key == HEAD_ICON_KEY and no == HEAD_ICON_DEFAULT):
+            continue
+        end = expiry.get(key, {}).get(no)
+        if type(end) is int and 0 <= end <= now:
+            del shown[key]
+            changed = True
+    return changed
 
 
 def chat_extra(state, raw_key, payload):
@@ -282,6 +309,36 @@ def _milestone_rows(table):
     return current[1]
 
 
+def active_season(tw, now):
+    """jieyi_achievement_season.time, half-open Taipei window. Never replay an expired season."""
+    for season, row in tw.rows.get('jieyi_achievement_season', {}).items():
+        start, end = row['time']
+        if datetime(*start, tzinfo=day_play.TZ).timestamp() <= now < datetime(
+                *end, tzinfo=day_play.TZ).timestamp():
+            return season
+
+
+def _credit_season(state, tw, aid, now):
+    season = active_season(tw, now)
+    if season is None:
+        return
+    mapped = tw.rows.get('jieyi_achievement', {}).get(aid)
+    if mapped:
+        if mapped['season'] != season:
+            return
+        kind, points = mapped['type'], mapped['integral']
+    else:
+        # SERVER_DRAFT_POLICY: personal progress. Use real achievement
+        # points for unmapped milestones in the activity bucket (type 1).
+        # TW 63.1.1.79 names this column reward_forever_point, not point.
+        kind, points = 1, tw.get('achievement', aid).get('reward_forever_point')
+    if type(points) is not int or points <= 0 or kind not in (1, 2):
+        return
+    scores = state['achievement'].setdefault('season_to_score', {}).setdefault(season, {})
+    scores[kind] = scores.get(kind, 0) + points
+    p8_social.project_season(state)
+
+
 def finish_achievement(state, tw, aid, now):
     """Server observations only. Never accept a client completion flag."""
     root = state.get('achievement')
@@ -295,6 +352,7 @@ def finish_achievement(state, tw, aid, now):
     history = root.setdefault('finish_achievements', [])
     if aid not in history:
         history.append(aid)
+        _credit_season(state, tw, aid, now)
     return True
 
 
@@ -398,18 +456,15 @@ class ShowPlan:
     showing: tuple = ()
 
 
+# theme_tag_service.py:93,124 and yayun_jfx_exchange.py:319. Map
+# keys can arrive as decoded text, while positional strings remain bytes.
+def _int_key(value):
+    return value if type(value) is int else decimal_int(_key_text(value))
+
+
 def _aid_value(value):
-    if type(value) is int:
-        return value if value > 0 else None
-    if type(value) is bytes:
-        try:
-            value = value.decode('ascii')
-        except UnicodeDecodeError:
-            return None
-    if type(value) is str and value.isdigit():
-        number = int(value)
-        return number if number > 0 else None
-    return None
+    number = _int_key(value)
+    return number if number is not None and number > 0 else None
 
 
 def _visible_flag(value):
@@ -542,18 +597,90 @@ def apply_finish_read(state, tw, book, *, bound, cap):
 
 # --------------------------------------------------------------------- yayun
 
-# client/data/yayun_shop_item.py rows 1/51/64/76/88: item -> (shop_id, stuff_no, price, limit).
-JFX_ITEMS = {
-    1: (1, 301820, 100, None),
-    51: (4, 10301820, 95, 20),
-    64: (5, 10301820, 90, 20),
-    76: (6, 10301820, 85, 20),
-    88: (7, 10301820, 80, 20),
-}
-JFX_CURRENCY_NO = 2000  # yayun_shop_item.currency_no binds base.free_diamond
-# client/data/yayun_shop_class.py: shop_id -> class_id (shop 100 shares class 1).
-YAYUN_SHOP_CLASS = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9,
-                    10: 10, 11: 11, 12: 12, 100: 1}
+# common/errcode.ERR_YAYUN_SHOP_*.
+SHOP_COUNT, SHOP_OFFSELL, SHOP_MISSING, SHOP_LEVEL = 121441, 121442, 121443, 121444
+SHOP = 'yayun_shop_data'
+
+
+def refresh_yayun_shop(state, tw, now):
+    """Keep permanent rows. Adopt old undated counters until the next reset."""
+    bag = state.get(SHOP)
+    if not bag:
+        return
+    keys = {period: mall_sync.BIND_STAMPS[period] for period in (economy.WEEK, economy.MONTH)}
+    economy.refresh_limits(tw, now, bag, keys, [(bag, tw.rows['yayun_shop_item'])], sparse=True)
+
+
+def _shop_row(tw, number):
+    row = tw.rows['yayun_shop_item'].get(number)
+    if (not row or row['id'] != number or row != tw.rows['yayun_shop_data'].get(number)
+            or row['price'] <= 0 or row.get('limit_period') not in (None, 1, 2, 10)):
+        return None
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    reverse = tw.rows['yayun_shop_no_to_ids'].get(real, {})
+    if number not in reverse.get('id_list', ()) or real not in tw.rows['stuff_items']:
+        return None
+    return row
+
+
+def _shop_check(state, tw, row, count, now):
+    if not row:
+        return SHOP_MISSING
+    if row.get('onsell_time') and now < _parse_ts(row['onsell_time']):
+        return SHOP_OFFSELL
+    shop = tw.rows['yayun_shop_class'].get(row['shop_id'])
+    if not shop or shop['shop_id'] != row['shop_id']:
+        return SHOP_MISSING
+    score = state['yayun_achieve'].get('charm_score', 0)
+    if yayun_level(tw, score) < shop['class_id']:
+        return SHOP_LEVEL
+    entry = state.get(SHOP, {}).get(row['id'], {})
+    if 'limit' in row and entry.get('count', 0) + count > row['limit']:
+        return SHOP_COUNT
+    from . import mall
+    real, _ = day_play.split_bound(row['stuff_no'], tw)
+    return mall.check_purchase(state, tw, real, count, now)
+
+
+def _record_sale(state, tw, row, count, now):
+    bag = state.setdefault(SHOP, {})
+    entry = bag.setdefault(row['id'], {'count': 0})
+    entry['count'] += count
+    period = row.get('limit_period')
+    if period in (1, 2):
+        key = mall_sync.BIND_STAMPS[period]
+        bag[key] = max(bag.get(key, 0), economy.next_reset(tw, now, period))
+
+
+def buy_yayun(state, tw, item_id, count, now, *, bound):
+    """Shop 12. Consume material stacks first so their freed slots are usable."""
+    from hjyy.sync.live import FieldError
+    from . import mall, p12_festival_rules as festival
+    if type(item_id) is not int or type(count) is not int or not 0 < count <= 999:
+        return ERR_INVALID_PARA, {}
+    row = _shop_row(tw, item_id)
+    draft = deepcopy(state)
+    if 'has_views' in draft.get('equip_views', {}):
+        recalculate_yayun(draft, tw)
+    ensure_yayun(draft)
+    refresh_yayun_shop(draft, tw, now)
+    code = _shop_check(draft, tw, row, count, now)
+    if code:
+        return code, {}
+    try:
+        # yayun_shop_currency_table lists UI filters. Rows also quote silver,
+        # copper, Hongfu and the material 397276 outside those filters.
+        festival._spend(draft, tw, row['currency_no'], row['price'] * count)
+        day_play.grant(draft, tw, {row['stuff_no']: count}, bound=bound)
+    except festival.Refused as exc:
+        return exc.code, {}
+    except FieldError as exc:
+        return (mall.BAG_FULL if exc.reason in ('bag_full', 'over_limit') else SHOP_MISSING), {}
+    except (day_play.Unsupported, TableError):
+        return SHOP_MISSING, {}
+    _record_sale(draft, tw, row, count, now)
+    state.update(draft)
+    return 0, dict(No=item_id, count=count)
 
 
 def yayun_level(tw, charm_score):
@@ -567,6 +694,120 @@ def yayun_level(tw, charm_score):
     if type(charm_score) is not int:
         charm_score = 0
     return max(bisect_right(ranges, charm_score) - 1, 0) + start
+
+
+def _yayun_rank_tags(tw):
+    # yayun_rank:640-643 reads part_score[rank_name]. yayun_service:817-819
+    # resolves phb -> real_tag. Rank tabs and collection groups differ in order.
+    groups = {row['group_name']: key for key, row in
+              tw.rows['yayun_collect_book_class'].items()}
+    tags = {}
+    for row in tw.rows['yayun_rank_sub_info'].values():
+        group = groups.get(row['sub_class'])
+        if group is not None:
+            tags.setdefault(group, []).append(tw.get('rank_data', row['phb'])['real_tag'])
+    return tags
+
+
+def _yayun_sources(state):
+    # yayun_service:27-37,378-405, text_msg[121440,222715]. Deadlines
+    # belong to the entitlement, not the worn slot or the preview item.
+    def permanent(container, field):
+        return {no for no, end in container.get(field, {}).items() if end == -1}
+
+    views = permanent(state.get('equip_views', {}), 'has_views')
+    mounts = state.get('mounts_data', {})
+    return {
+        'unlock_cloth': views, 'unlock_fashion': views,
+        'unlock_aroundeffect': views, 'unlock_footstep_effect': views,
+        'unlock_horse': permanent(mounts, 'has_mounts'),
+        'unlock_horse_saddle': permanent(mounts, 'has_saddles'),
+        # avatar/replace_effect:18-25. Skill effects use a separate bag.
+        'unlock_effect': {no for no, item in state.get('replace_effect', {}).get('bag', {}).items()
+                          if item.get('expire_ts', 1) <= 0},
+        # face_service:1000-1040, stuff_items.action_no and avatar/emotion:18.
+        'unlock_make_up': set(state.get('appearance', {}).get('makeup', {})),
+        'unlock_motion': set(state.get('emotion', {}).get('unlock_emotions', {})),
+    }
+
+
+def _yayun_item(row, owned, requirements):
+    # yayun_service:243-249 counts AND groups with OR alternatives. A second
+    # school/body variant must never pay the same part twice.
+    progress = {}
+    matched = points = 0
+    parts = row.get('partcharm_num') if row.get('is_partcharm') else None
+    for index, alternatives in enumerate(requirements):
+        hits = owned.intersection(alternatives) if owned else ()
+        if hits:
+            progress.update((str(no), 1) for no in hits)
+            matched += 1
+            if parts:
+                points += parts[index]
+    if not matched:
+        return {}, 0
+    complete = matched >= row.get('need_acc_count', len(requirements))
+    progress['finish'] = int(complete)
+    # yayun_collect_book_detail:361-364,446-465 and text_msg[121440]:
+    # charm_num already includes the completion bonus. 1886 pays by count.
+    if complete:
+        points = row['charm_num']
+    elif row.get('series2_charm_num'):
+        points = sum(value for n, value in row['series2_charm_num'] if n <= matched)
+    return progress, points
+
+
+def recalculate_yayun(state, tw):
+    """Rebuild private progress on a detached draft. Send replies only after commit."""
+    ya = ensure_yayun(state)
+    sources = _yayun_sources(state)
+    previous = ya['achievements']
+    entries, scores, replies = {}, {}, []
+    for aid, row in tw.rows['yayun_achievement'].items():
+        key = str(aid)
+        old = previous.get(key, {})
+        if 'color_count' in row:
+            # yayun_service:230-241 uses cumulative spend, never inventory.
+            no, threshold = row['color_count']
+            used = ya['d_dyeing_used'].get(no, 0)
+            if not used:
+                continue
+            count = min(used // threshold, row.get('times', 1))
+            item = {'count': used, 'finish': int(count > 0)}
+            points = count * row['charm_num']
+        else:
+            field = next((name for name in sources if name in row), None)
+            if field is None:
+                # No scene/showroom or pet entitlement in this schema.
+                # Retain existing evidence without inferring it from view IDs.
+                if not old:
+                    continue
+                item = old
+                points = row['charm_num'] if old.get('finish') else 0
+            else:
+                item, points = _yayun_item(row, sources[field], row[field])
+                if not item:
+                    continue
+        entries[key] = item
+        group = row['group_id']
+        scores[group] = scores.get(group, 0) + points
+        if item.get('finish') and not old.get('finish') and not row.get('hide'):
+            # imp_yayun:13-17 uses only aid. ldata is logged, then ignored.
+            replies.append(('rpc_yayun_achieve_finish', aid, []))
+
+    tags = generation_index(tw, 'yayun', 'rank_tags', lambda: _yayun_rank_tags(tw))
+    total = sum(scores.values())
+    ya.update(achievements=entries, charm_score=total, charm_level=yayun_level(tw, total),
+              part_score={tag: points for group, points in scores.items()
+                          for tag in tags.get(group, ())})
+    return replies
+
+
+def restore_yayun(state, tw):
+    """Login repair. Publish the rebuilt book in the snapshot without replaying toasts."""
+    before = state.get('yayun_achieve', {}).copy()
+    recalculate_yayun(state, tw)
+    return before != state['yayun_achieve']
 
 
 def show_refresh(state, now):
@@ -612,79 +853,46 @@ class JfxBuy:
     purchases: tuple = ()  # ((item_id, number, stuff_no), ...)
 
 
-def _int_key(value):
-    if type(value) is int:
-        return value
-    if type(value) is bytes:
-        try:
-            value = value.decode('ascii')
-        except UnicodeDecodeError:
-            return None
-    if type(value) is str and value.isdigit():
-        return int(value)
-    return None
-
-
-def plan_jfx_buy(state, tw, payload):
-    """Validate yayun_bitch_buy_jinfangxiu {item_id: buy_num} before charging."""
+def plan_jfx_buy(state, tw, payload, now):
+    """The shortcut accepts only the five rows flagged as JFX by the archive."""
     if not isinstance(payload, Mapping) or not payload or len(payload) > 8:
         return JfxBuy(False, ('invalid_argument',))
-    ya = state.get('yayun_achieve')
-    if not isinstance(ya, Mapping):
+    if not isinstance(state.get('yayun_achieve'), Mapping):
         return JfxBuy(False, ('missing_yayun_root',))
-    level = yayun_level(tw, ya.get('charm_score', 0))
-    shop_data = state.get('yayun_shop_data')
-    if not isinstance(shop_data, Mapping):
-        shop_data = {}
+    refresh_yayun_shop(state, tw, now)
     purchases = []
     cost = 0
     seen = set()
-    for raw_item, raw_num in payload.items():
-        item_id = _int_key(raw_item)
-        if item_id is None or type(raw_num) is not int or not 0 < raw_num <= 999:
+    for key, count in payload.items():
+        number = _int_key(key)
+        if number is None or number in seen or type(count) is not int or not 0 < count <= 999:
             return JfxBuy(False, ('invalid_argument',))
-        if item_id in seen:
-            return JfxBuy(False, ('invalid_argument',))
-        seen.add(item_id)
-        config = JFX_ITEMS.get(item_id)
-        if config is None:
+        seen.add(number)
+        row = _shop_row(tw, number)
+        if not row or not row.get('is_jfx_item') or row['currency_no'] != 2000:
             return JfxBuy(False, ('unknown_jfx_item',))
-        shop_id, stuff_no, price, limit = config
-        if YAYUN_SHOP_CLASS.get(shop_id, 99) > level:
-            return JfxBuy(False, ('jfx_shop_locked',))
-        if limit is not None:
-            entry = shop_data.get(item_id)
-            count = entry.get('count', 0) if isinstance(entry, Mapping) else 0
-            if type(count) is not int:
-                count = 0
-            if count + raw_num > limit:
-                return JfxBuy(False, ('jfx_limit_reached',))
-        cost += price * raw_num
-        purchases.append((item_id, raw_num, stuff_no))
-    base = state.get('base')
-    balance = base.get('free_diamond', 0) if isinstance(base, Mapping) else 0
-    if type(balance) is not int:
-        balance = 0
-    if balance < cost:
+        code = _shop_check(state, tw, row, count, now)
+        if code:
+            return JfxBuy(False, ('jfx_limit_reached' if code == SHOP_COUNT else 'jfx_shop_locked',))
+        cost += row['price'] * count
+        purchases.append((number, count, row['stuff_no']))
+    if state['base'].get('festival_coins', {}).get(2000, 0) < cost:
         return JfxBuy(False, ('jfx_not_enough_currency',))
     return JfxBuy(True, (), cost, tuple(purchases))
 
 
-def apply_jfx_buy(state, tw, plan, *, bound):
+def apply_jfx_buy(state, tw, plan, *, bound, now):
+    wallet = state['base'].get('festival_coins', {})
+    if not plan.ok or wallet.get(2000, 0) < plan.cost:
+        raise day_play.Unsupported('jfx_not_enough_currency')
+    refresh_yayun_shop(state, tw, now)
     grants = {}
-    for _item_id, number, stuff_no in plan.purchases:
-        grants[stuff_no] = grants.get(stuff_no, 0) + number
-    if grants:
-        day_play.grant(state, tw, grants, bound=bound)
-    base = state['base']
-    base['free_diamond'] = base.get('free_diamond', 0) - plan.cost
-    shop_data = state.setdefault('yayun_shop_data', {})
-    for item_id, number, _stuff_no in plan.purchases:
-        entry = shop_data.get(item_id)
-        if not isinstance(entry, dict):
-            entry = {'count': 0}
-            shop_data[item_id] = entry
-        entry['count'] = entry.get('count', 0) + number
+    for number, count, stuff_no in plan.purchases:
+        grants[stuff_no] = grants.get(stuff_no, 0) + count
+    day_play.grant(state, tw, grants, bound=bound)
+    wallet[2000] -= plan.cost
+    for number, count, _ in plan.purchases:
+        _record_sale(state, tw, tw.get('yayun_shop_item', number), count, now)
 
 
 REBACK_EVENT = '_yayun_reback_get_reward'
@@ -695,13 +903,48 @@ REBACK_TABLE_ERR = 122961
 REBACK_UNLOCK_ERR = 122957
 REBACK_REWARD_ERR = 122958
 REBACK_REWARDED_ERR = 122962
-# client/data/yayun_reback_theme_collect.py reward_stuff, theme_id -> items.
-REBACK_REWARDS = {
-    1: ((13105246, 1),),
-    2: ((10205900, 1),),
-    3: ((10366003, 20),),
-    4: ((508264, 1), (3391229, 1)),
-}
+REBACK_PATH = ROOT / 'data/tw_yayun_reback.json'
+REBACK_SHA256 = '6826fb440b3f9259972788d7aa3f73af5aa60252521448e3625721ca5c988af2'
+
+
+@cache
+def _reback_tables():
+    """Pinned full extract from scripts/prepare_tw_yayun_reback.py."""
+    if REBACK_PATH.resolve() != REBACK_PATH:
+        raise TableError('yayun_reback', reason='redirected_file')
+    raw = REBACK_PATH.read_bytes()
+    if sha256(raw).hexdigest() != REBACK_SHA256:
+        raise TableError('yayun_reback', reason='file_checksum')
+    doc = json.loads(raw, object_pairs_hook=unique)
+    if doc['build'] != BUILD:
+        raise TableError('yayun_reback', reason='build')
+    tables = doc['tables']
+    themes = tables['yayun_reback_theme_collect']['rows']
+    groups = tables['yayun_reback_view_collect']['rows']
+    return _freeze({r['theme_id']: r for r in themes}), _freeze({r['view_id']: r for r in groups})
+
+
+def _collected(state, tw, groups, row):
+    from .outfits import item_view
+
+    base = state['base']
+    owned = state.get('equip_views', {}).get('has_views', {})
+    count = 0
+    for group_id in set(row['view']):
+        group = groups[group_id]
+        if not group['stuff_ids']:
+            raise TableError('yayun_reback_view_collect', group_id, reason='empty_group')
+        complete = True
+        for number in group['stuff_ids']:
+            item = tw.get('stuff_items', number)
+            view = item_view(item, base.get('school'), base.get('body_type'))
+            if not view or view not in tw.rows['equip_views']:
+                raise TableError('yayun_reback_view_collect', group_id, reason='missing_view')
+            if owned.get(view) != -1:
+                complete = False
+        if complete:
+            count += 1
+    return count
 
 
 @dataclass(frozen=True)
@@ -762,18 +1005,29 @@ def plan_reback(state, tw, payload, now):
         if theme in claimed:
             return Reback(REBACK_REWARDED_ERR, theme, data_index,
                           gaps=('reback_already_claimed',))
-    items = REBACK_REWARDS.get(theme)
-    if not items:
-        return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_reward_missing',))
-    # yayun_reback_view_collect maps view ids to stuff_ids, but ownership of
-    # equip views is not recoverable from the archive export; unlock is not checked.
-    return Reback(REBACK_ERR_OK, theme, data_index, tuple(items),
-                  ('yayun_reback_unlock_unverified',))
+    try:
+        themes, groups = _reback_tables()
+        for current in sorted(theme_list):
+            row = themes[current]
+            if row['data_index'] != data_index:
+                return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_data_index_mismatch',))
+            if not row['reward_stuff'] or not 0 < row['collect_num'] <= len(set(row['view'])):
+                return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_table_missing',))
+            if _collected(state, tw, groups, row) < row['collect_num']:
+                if current != theme:
+                    return Reback(REBACK_UNLOCK_ERR, theme, data_index, gaps=('reback_previous_locked',))
+                return Reback(REBACK_REWARD_ERR, theme, data_index, gaps=('reback_incomplete',))
+            if current == theme:
+                return Reback(REBACK_ERR_OK, theme, data_index, row['reward_stuff'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_table_missing',))
+    return Reback(REBACK_TABLE_ERR, theme, data_index, gaps=('reback_unknown_theme',))
 
 
 def apply_reback(state, tw, plan, *, bound):
-    if plan.items:
-        day_play.grant(state, tw, dict(plan.items), bound=bound)
+    if plan.code != REBACK_ERR_OK or not plan.items:
+        raise day_play.Unsupported('reback_not_eligible')
+    day_play.grant(state, tw, dict(plan.items), bound=bound)
     activity = state.setdefault('activity_info', {})
     info = activity.get('yayun_reback_info')
     if not isinstance(info, dict):

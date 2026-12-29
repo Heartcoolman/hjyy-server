@@ -29,6 +29,7 @@ class Session:
         self.lab_console = None
         self.chapter_interrupt = None
         self.chapter_recovered = False
+        self.checkpoint_invalid = False
         self.connected_at = time.time()
         self.last_activity = time.monotonic()
         self.last_heartbeat = self.last_move_stamp = self.version = None
@@ -110,8 +111,12 @@ class Session:
                 try:
                     if self.app.world:
                         await self.app.world.leave(self)
-                    await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
                 finally:
-                    self.app.space.occupants.pop(char.id, None)
+                    # Temporary trips replace the actor's body. Only the
+                    # reserved home character holds the safe login position.
+                    try:
+                        await self.app.db.save_positions([(*char.position, char.yaw, char.id)])
+                    finally:
+                        self.app.space.occupants.pop(char.id, None)
         finally:
             await self.conn.close()

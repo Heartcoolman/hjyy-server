@@ -1,11 +1,33 @@
 {
   "policy": "SERVER_DRAFT_POLICY",
   "note": "私服草稿，不是台服实表或官方公式。只补归档确实查无的规则，改完重启生效。",
+  "growth_panel_aggregation": {
+    "policy": "SERVER_DRAFT_POLICY",
+    "note": "私服草稿折算，非台服 formula_player 实图节点；--pure 强制关闭；未来若取得对应公式节点，实图优先。",
+    "enabled": true
+  },
+  "elemental_damage": {
+    "policy": "SERVER_DRAFT_POLICY",
+    "note": "私服草稿估算，非台服实表 school_c_pro_atk；--pure 纯净模式强制关闭；若未来接入实表，实表始终优先。",
+    "enabled": true,
+    "primary_coefficient": 1.0,
+    "secondary_coefficient": 0.5
+  },
   "monster_kill": {
     "enabled": true,
     "exp_per_level": 10,
     "gold_per_level": 10,
     "daily_limit": 200
+  },
+  "reward_curves": {
+    "policy": "SERVER_DRAFT_POLICY",
+    "enabled": true,
+    "exp_14120_per_level": 100,
+    "silver_14120_per_level": 5,
+    "yueli_14120_per_level": 2,
+    "token_58003_per_level": 1,
+    "exp_47201_per_level": 80,
+    "exp_47201_to_47225_step": 2
   },
   "signin": {
     "retroactive_reset": "month"

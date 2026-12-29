@@ -11,6 +11,8 @@ from .world_case import WorldCase
 
 
 class Adventure(WorldCase):
+    client = WorldCase.client_with_residents
+
     def setUp(self):
         super().setUp()
         self.config = replace(self.config, catalog_items=True, auto_chapter=True)
@@ -300,8 +302,12 @@ class Adventure(WorldCase):
             self.assertNotIn('adventure', player.actor.properties.snapshot(View.OBSERVER))
 
     async def test_ten_verified_collections_and_block_final_partial_payout(self):
+        self.config = replace(self.config, draft_kill_rewards=False)
         await self.start()
         async with self.client() as c:
+            # This test advances only collection deadlines. Keep periodic HP/MP
+            # regeneration packets out of the strictly ordered task assertions.
+            self.enterContext(patch('hjyy.services.recovery.wall_ms', return_value=int(time.time() * 1000)))
             player, tid = await self.open(c)
             for number in range(5292, 5313):
                 if number in adventure.COLLECTIONS:

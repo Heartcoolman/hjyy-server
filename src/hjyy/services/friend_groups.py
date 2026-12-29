@@ -78,4 +78,10 @@ async def handle(session, name, args):
             session.log('protocol', event='friend_group_rejected', reason='storage_unavailable')
             return
         # Never expose a bookmark update before SQLite commits and props refresh.
+        # TW friend_popup_create_group:208 sends edit_group, but
+        # FriendService.friend_do_event:860 never dispatches E_EDIT_GROUP.
+        # The popup listens for ENTER/EXIT (228/237) and refreshes the
+        # friend list on close (353–355). Send one callback after the props.
+        if name == 'friend_edit_group' and not session.is_simulator:
+            event = _EVENTS['friend_enter_group' if args[1] else 'friend_exit_group']
         await _deliver(world, owner, event, status, data, refresh=status == ERR_OK)

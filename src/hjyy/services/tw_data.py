@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
+from . import tw_export
 from .preview import parse_models
 from .table_index import valid_key
 from .tables import BUILD, TableError, positive
-from .tw_export import EXPORT, SUPPLEMENTS, TABLE_NAME, ExportRows
 
 
 def generation_index(tw, namespace, key, build):
@@ -47,12 +47,14 @@ class TwData:
         return {}
 
     @classmethod
-    def load(cls, *, root=EXPORT):
-        extra = tuple(p for p in SUPPLEMENTS if p.exists()) if root == EXPORT else None
-        return cls(ExportRows(root, extra=extra, m2=root == EXPORT))
+    def load(cls, *, root=None):
+        if root is not None and root != tw_export.EXPORT:
+            return cls(tw_export.ExportRows(root))
+        tw_export.require_runtime_data()
+        return cls(tw_export.ExportRows(tw_export.EXPORT, extra=tw_export.SUPPLEMENTS, m2=True))
 
     def get(self, table, key):
-        if type(table) is not str or not TABLE_NAME.fullmatch(table) or not valid_key(key):
+        if type(table) is not str or not tw_export.TABLE_NAME.fullmatch(table) or not valid_key(key):
             raise TableError('export', reason='invalid_lookup')
         if table not in self.rows or key not in self.rows[table]:
             raise TableError(table, key if type(key) is int else None)

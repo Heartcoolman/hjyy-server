@@ -38,9 +38,12 @@ ROOTS = {
     # authority, gift quotas or visual overrides.
     LOCAL: Rule(dict, HIDDEN, children={
         'interactions': Rule(dict, HIDDEN, keys=(int,), item=Rule(int, HIDDEN)),
-        'disguise_choices': Rule(list, SERVER, item=Rule(int, SERVER)),
-        'disguise': Rule(int, SERVER), 'disguise_space': Rule(int, SERVER),
-        'disguise_buff': Rule(int, SERVER), 'disguise_ts': Rule(int, SERVER),
+        'disguise_choices': Rule(list, HIDDEN, item=Rule(int, HIDDEN)),
+        'disguise': Rule(int, HIDDEN), 'disguise_space': Rule(int, HIDDEN),
+        'disguise_buff': Rule(int, HIDDEN), 'disguise_ts': Rule(int, HIDDEN),
+        'training_id': Rule(str, HIDDEN), 'training_serial': Rule(int, HIDDEN),
+        'training_done': Rule(bool, HIDDEN), 'training_origin': Rule(int, HIDDEN),
+        'training_pose': Rule(list, HIDDEN, item=Rule(float, HIDDEN)),
         'attached': Rule(dict, HIDDEN, keys=(int,), item=Rule(str, HIDDEN)),
         'animations': Rule(dict, HIDDEN, keys=(int,), item=Rule(str, HIDDEN)),
         'clue_day': Rule(int, HIDDEN), 'gift_count': Rule(int, HIDDEN),

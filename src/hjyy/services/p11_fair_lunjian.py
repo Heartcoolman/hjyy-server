@@ -142,7 +142,43 @@ def loadout(tw, base, gems=None):
     return worn
 
 
-def normalized(tw, base, level, *, worn=None):
+def book_bonuses(tw, properties, base, now):
+    """SecretBookService:82–104,161 and avatar/secret_book:304,358.
+
+    Snapshot only the selected owned ID -> slot mapping. The local policy
+    takes the equipment delta of valid_attrs at the owned level. Neither
+    unrelated collection (_GET), refinement nor normal plan slots enter
+    the shared template. No fair-specific level override is archived.
+    """
+    from . import secret_book
+    fair = properties.snapshot_root(ROOT, View.OWNER)
+    mapping = fair.get('battle_secret_books')
+    if not fair.get('has_set_secret_book') or not mapping:
+        return {}
+    books = properties.snapshot_root('secret_book', View.OWNER)
+    chosen = {}
+    for key, slot in mapping.items():
+        book = books.get(key)
+        if not book or book.get('ID') != key:
+            return {}
+        expiry = book.get('expire_ts', -1)
+        if expiry != -1 and expiry <= now:
+            continue
+        chosen[key] = dict(book, equiped=slot)
+    if not chosen:
+        return {}
+    trial = {'base': base, 'secret_book': chosen}
+    if secret_book.plan_save(trial, tw, 1, {k: mapping[k] for k in chosen}):
+        return {}
+    wearing = secret_book.bonuses(trial, tw)
+    for book in secret_book._book_items(chosen).values():
+        book['equiped'] = 0
+    owned = secret_book.bonuses(trial, tw)
+    return {k: v - owned.get(k, 0) for k, v in wearing.items()
+            if k in secret_book.BOOK_FIELDS and v != owned.get(k, 0)}
+
+
+def normalized(tw, base, level, *, worn=None, books=None):
     """Re-evaluate growth using only the shared level, school and room gear.
 
     A bare school preview may lack old_school. It cannot enter the fair queue
@@ -160,6 +196,8 @@ def normalized(tw, base, level, *, worn=None):
     if worn:
         bonuses = equipment.bonuses({equipment.WORN: worn}, tw)
         inputs.update({'EQUIP_' + key: value for key, value in bonuses.items()})
+    if books:
+        inputs.update({'BOOK_' + key: value for key, value in books.items()})
     computed = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
     # Match growth.recalculate's wire types. HP_MAX is an integer for avatars.
     values = {key: int(computed[key]) for key in INTEGERS}

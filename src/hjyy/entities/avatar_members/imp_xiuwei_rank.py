@@ -12,7 +12,6 @@ rank_rpc_get_max_level(Dict). Reads only: no request changes character state.
 from hjyy.diagnostics.gaps import label
 from hjyy.services import level_cap, xiuwei_rank as rank
 from hjyy.services.movement import movement_delivery
-from hjyy.storage import xiuwei_rank as store
 from .registry import Method
 
 _REQUESTS = {
@@ -61,8 +60,8 @@ async def request(session, name, args):
         if name == 'rank_get_rank_index':
             options['parse'] = app.codec.parse
         # One SQLite worker turn for committed characters and local team IDs.
-        rows = await app.db.chat(store.committed, app.config.server_id,
-                                 values[0] if values else None)
+        rows = await app.db.chat(rank.committed, app.config.server_id,
+                                 values[0] if values else None, world.tw)
         if (world.players.get(guid) is not player or player.session is not session
                 or session.state != 'IN_GAME' or player.pending):
             return
@@ -70,7 +69,7 @@ async def request(session, name, args):
             reply = build(world.tw, rows, session.char.id, *values, **options)
         except rank.Rejected as exc:
             app.gaps.record('xiuwei_rank', name, exc.reason, session=session)
-            if exc.reason == 'unknown_board':
+            if exc.reason in ('unknown_board', 'unavailable_board'):
                 # Rejected names are never printed raw: label keeps table-like
                 # identifiers and folds everything else to '?'. The client sends
                 # one board family per UI tab; this shows which one is missing.
@@ -79,13 +78,22 @@ async def request(session, name, args):
             # RankHandler._get_rank_list_back ignores r != 1 without paging or leaking data.
             # Every board declared by rank_name_to_config gets this bounded empty reply,
             # including boards this offline server does not rank.
-            if exc.reason in ('locked', 'unknown_board') and name == 'rank_get_ranklist':
-                board_name, page = values
-                if rank.known_board(world.tw, board_name) and type(page) is int and page > 0:
-                    async with movement_delivery(session):
-                        await session.reply(rank.RANKLIST, dict(
-                            r=0, rank_name=board_name, page=page,
-                            rank=[], my_rank=rank.NOT_LISTED, my_data={}))
+            if (exc.reason not in ('locked', 'unavailable_board') or not values
+                    or not rank.known_board(world.tw, values[0])):
+                return
+            board, selector = values
+            async with movement_delivery(session):
+                if name == 'rank_get_ranklist' and 0 < selector < 2**31:
+                    await session.reply(rank.RANKLIST, dict(
+                        r=0, rank_name=board, page=selector,
+                        rank=[], my_rank=rank.NOT_LISTED, my_data={}))
+                elif name == 'rank_get_my_data' and 0 < len(selector) <= 64:
+                    # rank_service:204–220 stores even r=0 when my_rank=-1.
+                    # Echo the id so the pending request is actually removed.
+                    await session.reply(rank.MY_DATA, dict(my_rank=rank.NOT_LISTED, my_data={}), selector)
+                elif name == 'rank_get_rank_index' and exc.reason == 'unavailable_board':
+                    # rank_index already validated the wire key before resolving the board.
+                    await session.reply(rank.RANK_IDX, board, selector, rank.NOT_LISTED)
             return
         async with movement_delivery(session):
             await session.reply(*reply)

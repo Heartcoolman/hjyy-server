@@ -1,9 +1,10 @@
 """TW skill_helper, imp_combat and main_player revival RPCs."""
 from contextlib import AsyncExitStack
 import time
+from time import perf_counter
 
 from hjyy.services import battle_fields, battle_hits
-from hjyy.services.combat import finish, valid_party, visible, visible_dead_ally
+from hjyy.services.combat import finish, observe, valid_party, visible, visible_dead_ally
 from hjyy.services.revive import revive
 from hjyy.services.tables import TableError
 from .registry import Method
@@ -19,13 +20,18 @@ def _participants(world, player, name, args):
         return (player,)
     row = cast.row
     owners = {player.actor.guid: player}
-    for entry in data[4]:
-        if type(entry) is not list or not entry or type(entry[-1]) is not bytes:
+    requested = {entry[-1] for entry in data[4]
+                 if type(entry) is list and entry and type(entry[-1]) is bytes}
+    # Only avatars have character locks. Do not rebuild the full scene
+    # candidate list once per monster just to discover its entity kind.
+    for member in player.view.members.values():
+        entity = member.actor.entity
+        if entity.kind != 'Avatar' or entity.wire_id not in requested:
             continue
-        target = visible(world, player, entry[-1])
+        target = visible(world, player, entity.wire_id)
         if target is None and row.get('target_type') == 3:
-            target = visible_dead_ally(world, player, entry[-1])
-        if target is None or target is player.actor or target.entity.kind != 'Avatar':
+            target = visible_dead_ally(world, player, entity.wire_id)
+        if target is None or target is player.actor:
             continue
         owner = world.players.get(target.guid)
         if owner is None:
@@ -53,7 +59,7 @@ def _rejected_cue(session, state, name, args, reason):
         if name == 'combat_skill_begin' and len(data) == 13 and type(data[8]) is int:
             details['requested_skill'] = data[8]
         if name == 'rpc_combat_skill_end' and len(data) == 3 and cast:
-            details.update(same_skill=data[0] in (cast.main, cast.row['id']),
+            details.update(same_skill=data[0] in (cast.main, cast.row['id'], state.started_skill),
                            same_sequence=data[2] == cast.tid + 1)
         if name in ('combat_hit', 'combat_magic_field'):
             slot = 5 if name == 'combat_hit' else 8
@@ -69,13 +75,17 @@ async def combat(session, name, args):
     player = world.players.get(guid)
     if player is None or player.session is not session:
         return
+    started = perf_counter()
     async with AsyncExitStack() as locks:
         participants = _participants(world, player, name, args)
         for owner in participants:
             await locks.enter_async_context(owner.lock)
-        if any(world.players.get(owner.actor.guid) is not owner
-               or owner.session.state != 'IN_GAME' or owner.pending for owner in participants):
+        locked = {p.actor.guid: p for p in participants}
+        if (any(world.players.get(owner.actor.guid) is not owner
+                or owner.session.state != 'IN_GAME' or owner.pending for owner in participants)
+                or any(locked.get(p.actor.guid) is not p for p in _participants(world, player, name, args))):
             return
+        locks.enter_context(observe(session, name, started))
         now, state = time.time(), player.combat
         reason = None
         try:
@@ -89,30 +99,34 @@ async def combat(session, name, args):
                 if type(flag) is not int or flag not in (0, 1) or flag and state.dead:
                     reason = 'invalid_manual_mode'
                 else:
-                    receipt = await state.commit(world, player, manual=bool(flag))
-                    if receipt:
-                        await finish(world, player, receipt)
+                    receipt = await state.commit(world, player, realtime=True, manual=bool(flag))
+                    await finish(world, player, receipt)
             elif name == 'combat_change_target':
                 target, = args
                 selected = visible(world, player, target, selection=True) if target and not state.dead else None
                 if type(target) is not bytes or (target and selected is None):
                     reason = 'invalid_target'
-                elif selected is not None and selected.entity.kind == 'Npc':
+                elif selected is not None and selected.entity.kind in ('Npc', 'BattleNpc'):
                     # SelectTargetService._show_select:313 also runs for dialogue.
                     # Only chat_with_npc_begin may actually open that dialogue.
                     session.log('protocol', event='npc_selected', template=selected.template,
                                 scene=player.actor.body.spaceno)
                 else:
-                    receipt = await state.commit(world, player, target=target)
+                    receipt = await state.commit(world, player, realtime=True, target=target)
                     await finish(world, player, receipt)
             elif name == 'combat_magic_field':
                 reason = battle_fields.create(world, player, args[0], now)
+                if not reason:
+                    await finish(world, player)
             elif name == 'combat_hit':
                 reason = await battle_hits.report(world, player, args, now)
             elif name.startswith('revive_'):
                 reason = await revive(world, player, name, now)
             else:
                 reason = await state.begin(world, player, args[0], now)
+            if not reason and name in ('combat_skill_start_cd', 'rpc_combat_skill_end'):
+                receipt = await state.commit(world, player, realtime=True, now=now)
+                await finish(world, player, receipt)
         except TableError as exc:
             reason = exc.reason
         if name == 'combat_skill_begin':

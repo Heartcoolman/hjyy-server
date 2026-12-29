@@ -252,23 +252,31 @@ def _stuff(tw, stuff_no):
     return stuff
 
 
-def _positions(values):
+def _positions(values, part):
     if type(values) not in (list, tuple) or not values:
         raise Refused(ERR_PARAMS, 'positions')
+    if len(values) > part['max_card']:
+        raise Refused(ERR_FULL_FLAG, 'full')
     out = []
     for value in values:
         if (type(value) not in (list, tuple) or len(value) != 2
                 or any(type(v) not in (int, float) or not math.isfinite(v) for v in value)):
             raise Refused(ERR_PARAMS, 'position')
-        out.append([float(v) for v in value])
+        position = [float(v) for v in value]
+        if position in out:
+            raise Refused(ERR_PARAMS, 'duplicate_position')
+        out.append(position)
     return out
 
 
-def _add_flags(board, saiji, part_id, rolls, positions, *, level, stuff_no, now):
+def _add_flags(state, board, saiji, part_id, rolls, positions, *, level, stuff_no, now):
     flags = board.setdefault(saiji, {}).setdefault(part_id, {})
+    # recruit_count persists across claims and seasons and advances once
+    # per flag on both boards. Never reuse the last collected flag ID.
+    start = max(state[OBJ].get('recruit_count', state[DRAW]['accumulative_draw_count']),
+                max(flags, default=0))
     ids = []
-    for position, (card, kachi) in zip(positions, rolls):
-        flag_id = max(flags, default=0) + 1
+    for flag_id, (position, (card, kachi)) in enumerate(zip(positions, rolls, strict=True), start + 1):
         flags[flag_id] = {'position': position, 'card_id': card, 'level': level, 'kachi_id': kachi,
                           'finish_ts': now + SERVER_DRAFT_POLICY['flag_wait_seconds'],
                           'stuff_no': stuff_no}
@@ -276,9 +284,20 @@ def _add_flags(board, saiji, part_id, rolls, positions, *, level, stuff_no, now)
     return ids
 
 
-def _room(board, saiji, part_id, part, count):
-    if len(board.get(saiji, {}).get(part_id, {})) + count > part['max_card']:
+def _room(board, saiji, part_id, part, positions):
+    flags = board.get(saiji, {}).get(part_id, {})
+    if len(flags) + len(positions) > part['max_card']:
         raise Refused(ERR_FULL_FLAG, 'full')
+    if any(flag['position'] in positions for flag in flags.values()):
+        raise Refused(ERR_PARAMS, 'duplicate_position')
+
+
+def _placed(state, tw, flag_ids):
+    """A paid/free roll advances 9309 once, including duplicates. Collecting it cannot."""
+    state[OBJ].setdefault('recruit_count', state[DRAW]['accumulative_draw_count'])
+    state[DRAW]['accumulative_draw_count'] += len(flag_ids)
+    state[OBJ]['recruit_count'] += len(flag_ids)
+    return {'flag_ids': flag_ids, 'modified': tasks.mark(state, tw)}
 
 
 # Normal pool ---------------------------------------------------------------------------------
@@ -286,11 +305,11 @@ def _room(board, saiji, part_id, part, count):
 def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, now, rng=None):
     _sect(state)
     rng = rng or _RNG
-    positions = _positions(positions)
     if type(is_free) not in (bool, int) or is_free not in (0, 1):
         raise Refused(ERR_PARAMS, 'is_free')
     select = _select(select, season)
     stuff, part = _stuff(tw, stuff_no), _part(tw, part_id)
+    positions = _positions(positions, part)
     belong = stuff['saiji_belong']
     if belong != -1 and belong <= select and belong != season['saiji']:
         raise Refused(ERR_STUFF_NOT_IN_NOW_SEASON, 'stuff_season')
@@ -300,7 +319,6 @@ def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, n
     if not any(stuff_no in row['extract_item'] for row in rows):
         raise Refused(ERR_STUFF_NOT_USE_FOR_THIS_KACHI, 'stuff_pool')
     data = draw_data(state, season)
-    _room(data[BOARD], select, part_id, part, len(positions))
     free_key = stuff.get('free_group') or stuff_no
     if is_free:
         if select != season['saiji']:
@@ -310,6 +328,7 @@ def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, n
             raise Refused(ERR_NOT_FREE, 'no_free_draw')
         if now - data['free_draw_ts'].get(free_key, 0) < wait * 3600:
             raise Refused(ERR_NOT_FREE, 'free_cooldown')
+    _room(data[BOARD], select, part_id, part, positions)
     paid = len(positions) - bool(is_free)
     consume(state, stuff_no, paid * stuff['per_cost'], ERR_NOT_ENOUGH_STUFF)
     if is_free:
@@ -335,13 +354,14 @@ def place(state, tw, stuff_no, part_id, positions, is_free, select, *, season, n
         rare = tw.rows['zongmen_card'][card]['card_level'] in misc['normal_if']
         pity[select] = 0 if rare and count < misc['normal_baodi_num'] else count + 1
         rolls.append((card, kachi))
-    data['accumulative_draw_count'] += len(positions)
-    return {'flag_ids': _add_flags(data[BOARD], select, part_id, rolls, positions,
-                                   level=base_level(tw, season), stuff_no=stuff_no, now=now)}
+    flags = _add_flags(state, data[BOARD], select, part_id, rolls, positions,
+                       level=base_level(tw, season), stuff_no=stuff_no, now=now)
+    return _placed(state, tw, flags)
 
 
 def _claim_flags(state, tw, flags, ids, now):
-    if (type(ids) not in (list, tuple) or not ids or any(type(i) is not int for i in ids)
+    if (type(ids) not in (list, tuple) or not ids or len(ids) > len(flags)
+            or any(type(i) is not int for i in ids)
             or len(set(ids)) != len(ids) or any(i not in flags for i in ids)):
         raise Refused(ERR_PARAMS, 'flag_ids')
     if any(flags[i]['finish_ts'] > now for i in ids):
@@ -419,18 +439,17 @@ def limit_row(tw, pool_no, season, now):
 def place_limit(state, tw, pool_no, positions, stuff_no, *, season, now, rng=None):
     _sect(state)
     rng = rng or _RNG
-    positions = _positions(positions)
     row = limit_row(tw, pool_no, season, now)
     stuff = _stuff(tw, stuff_no)
     if stuff_no not in row['extract_item']:
         raise Refused(ERR_STUFF_NOT_USE_FOR_THIS_KACHI, 'stuff_pool')
     area, part = row['area'], _part(tw, row['area'])
+    positions = _positions(positions, part)
     data = draw_data(state, season)
-    record = data['limit_kachi_id_to_data'].setdefault(pool_no,
-                                                       {'not_get_count': 0, 'draw_count': 0})
+    record = data['limit_kachi_id_to_data'].get(pool_no, {'not_get_count': 0, 'draw_count': 0})
     if record['draw_count'] + len(positions) > row['extract_max_times']:
         raise Refused(ERR_DRAW_COUNT_FULL, 'pool_exhausted')
-    _room(data[LIMIT_BOARD], season['saiji'], area, part, len(positions))
+    _room(data[LIMIT_BOARD], season['saiji'], area, part, positions)
     consume(state, stuff_no, len(positions) * stuff['per_cost'], ERR_NOT_ENOUGH_STUFF)
 
     by_level = _by_level(tw, 'zongmen_draw_limit_card', [(pool_no, pool_no)])
@@ -442,9 +461,10 @@ def place_limit(state, tw, pool_no, positions, stuff_no, *, season, now, rng=Non
         record['not_get_count'] = 0 if rare and missed < row['limit_baodi_num'] else missed + 1
         rolls.append((card, kachi))
     record['draw_count'] += len(positions)
-    data['accumulative_draw_count'] += len(positions)
-    return {'flag_ids': _add_flags(data[LIMIT_BOARD], season['saiji'], area, rolls, positions,
-                                   level=base_level(tw, season), stuff_no=stuff_no, now=now)}
+    data['limit_kachi_id_to_data'][pool_no] = record
+    flags = _add_flags(state, data[LIMIT_BOARD], season['saiji'], area, rolls, positions,
+                       level=base_level(tw, season), stuff_no=stuff_no, now=now)
+    return _placed(state, tw, flags)
 
 
 def claim_limit(state, tw, area, ids, *, season, now):
@@ -453,7 +473,7 @@ def claim_limit(state, tw, area, ids, *, season, now):
     _part(tw, area)
     boards = [parts.get(area, {}) for parts in draw_data(state, season)[LIMIT_BOARD].values()]
     flags = next((board for board in boards
-                  if type(ids) in (list, tuple) and ids
+                  if type(ids) in (list, tuple) and ids and len(ids) <= len(board)
                   and all(type(i) is int and i in board for i in ids)), {})
     return _claim_flags(state, tw, flags, ids, now)
 

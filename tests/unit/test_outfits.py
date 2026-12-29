@@ -105,12 +105,13 @@ class OutfitTests(unittest.TestCase):
                     self.assertEqual(set(result), owned)
                     self.catalog.validate(base, owned, result)
                     self.assertFalse(self.catalog.plan(base, owned, result, asked, take_off=True))
-        self.assertEqual(outcomes, {'passed': 7886, 'ineligible': 3642,
+        # 31 suits x 22 school/body pairs now have a missing native shader.
+        self.assertEqual(outcomes, {'passed': 7204, 'ineligible': 3642, 'unsafe_resource': 682,
                                     'unverified_item': 418})
-        self.assertEqual(Counter(suites.values()), {2: 488, 1: 12})
-        self.assertEqual((len(views), len(items)), (1000, 1475))
+        self.assertEqual(Counter(suites.values()), {2: 457, 1: 12})
+        self.assertEqual((len(views), len(items)), (938, 1413))
         self.assertEqual([counts[pair] for pair in ((1, 1), (1, 0), (3, 0), (3, 2))],
-                         [363, 363, 358, 358])
+                         [332, 332, 327, 327])
 
     def test_direct_items_do_not_grant_the_opposite_gender_or_confer_ownership(self):
         male, female = self.catalog.info(175), self.catalog.info(181)

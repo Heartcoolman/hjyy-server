@@ -22,6 +22,8 @@ CATALOG_COMBAT = {
 CATALOG_TEAM = {'team.team_id', 'team.leader_id', 'team.capacity', 'team.cs_team_tag',
                 'team.cs_team_members'}
 CATALOG_TITLE = {'title.equip_title', 'title.auto', 'title.speed'}
+# TW other_avatar/replace_effect:26–28. Both inventories remain private.
+CATALOG_EFFECTS = {'replace_effect.equip_no', 'replace_effect.fly_no', 'replace_effect.effects'}
 CATALOG_FALL = {'fall.is_disabled', 'fall.is_during_recover', 'fall.remain_progress',
                 'fall.fall_recover_ts', 'fall.help_target', 'fall.helper_num',
                 'fall.help_speedup', 'fall.recover_mates'}
@@ -116,8 +118,11 @@ def world_report(directory, session=None):
     peers, previous, catalog = {}, {}, set()
     for record in selected('world.jsonl'):
         action = record['event']
-        key = record['epoch'], record['observer'], record['target']
         events[action] += 1
+        # A frozen request belongs to a session, not to an observed entity.
+        if action == 'frozen_feature_rejected':
+            continue
+        key = record['epoch'], record['observer'], record['target']
         role = ('owner' if key[1] == key[2] else 'peer') if record['kind'] == 'Avatar' else record['kind'].lower()
         if role in replay:
             if action == 'update' and 'replay' in record:
@@ -138,7 +143,7 @@ def world_report(directory, session=None):
                     catalog.add(key)
                     good = (PEER_FIELDS | CATALOG_VITALS <= fields
                             <= ALLOWED_PEER_FIELDS | CATALOG_VITALS | CATALOG_COMBAT | CATALOG_TEAM
-                            | CATALOG_TITLE | CATALOG_FALL
+                            | CATALOG_TITLE | CATALOG_FALL | CATALOG_EFFECTS
                             and 'alive_marker' not in record)
                 else:
                     good = (PEER_FIELDS <= fields <= ALLOWED_PEER_FIELDS
@@ -150,7 +155,7 @@ def world_report(directory, session=None):
                 allowed = ALLOWED_PEER_FIELDS
                 if key in catalog:
                     allowed = (allowed | CATALOG_VITALS | CATALOG_COMBAT | CATALOG_TEAM
-                               | CATALOG_TITLE | CATALOG_FALL)
+                               | CATALOG_TITLE | CATALOG_FALL | CATALOG_EFFECTS)
                 if not fields or not fields <= allowed:
                     peer['field_issues'].append('unexpected_update')
                 peer['updates'].extend(sorted(fields & allowed))

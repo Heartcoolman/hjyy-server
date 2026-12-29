@@ -12,6 +12,7 @@
     playerScenes: [],
     consoleFlags: {},
     selectedGuid: null,
+    selectionNotice: '',
     playerTab: 'stats',
     playerDump: null,
     playerDumpGuid: null,
@@ -133,19 +134,105 @@
       showAuthGate();
       throw new Error(data.error || '未登录');
     }
+    if (opts.method === 'POST' && path !== '/api/login') {
+      state.lastCmdResult = data;
+      if (data.audit_warning) {
+        toast((data.committed ? '已提交的操作无需重发。' : '') + data.audit_warning, 'err');
+      }
+    }
     if (!resp.ok || data.ok === false) {
-      throw new Error(data.error || `请求失败 (${resp.status})`);
+      if (selectionExpired(data)) {
+        clearSelection(data.error + (data.committed ? ' 批次已有部分提交，重新确认后可按原批次继续。' : ''));
+        state.players = [];
+        setView('players', false);
+        renderPlayers();
+        try {
+          await loadPlayers();
+        } catch {
+          state.selectionNotice += ' 列表刷新失败，请点击刷新。';
+          renderPlayers();
+        }
+      }
+      const error = new Error(data.error || `请求失败 (${resp.status})`);
+      error.result = data;
+      throw error;
     }
     return data;
   }
 
-  async function postAction(payload, okLabel) {
-    const res = await api('/api/action', {
-      method: 'POST',
-      body: JSON.stringify(payload),
+  function selectionExpired(data) {
+    return ['player_session_expired', 'player_offline'].includes(data?.code);
+  }
+
+  function clearSelection(message) {
+    closeDrawer();
+    state.selectionNotice = message;
+    state.selectedGuid = null;
+    state.playerDump = null;
+    state.playerDumpGuid = null;
+  }
+
+  const pendingBatches = new Set();
+
+  function showBatch(payload, data, okLabel) {
+    const rows = (data.steps || []).map((step) => {
+      const status = step.replayed ? '此前已提交' : step.ok ? '已提交' : '未完成';
+      return el('div', { text: [status, step.summary, step.error].filter(Boolean).join(' · ') });
     });
-    state.lastCmdResult = res;
-    toast(okLabel || '操作已执行', 'ok');
+    for (const item of data.skipped || []) {
+      rows.push(el('div', { text: `已跳过 · ${item.no} · ${item.reason}` }));
+    }
+    const retry = data.ok ? null : el('button', {
+      type: 'button', class: 'btn btn-primary', text: '仅重试未完成项',
+      onclick: async () => {
+        try {
+          await postAction(payload, okLabel);
+          if (state.view === 'players') await loadPlayers();
+        } catch (e) { toast(e.message, 'err'); }
+      },
+    });
+    const title = data.ok ? '批次已完成' : data.committed ? '部分操作已提交'
+      : data.committed === false ? '批次未完成' : '尚未确认批次结果';
+    openDrawer(title,
+      `角色 ${payload.guid} · 批次 ${payload.batch_id}`, [
+        data.audit_warning && el('div', { class: 'banner', text: data.audit_warning }),
+        data.error && el('div', { class: 'banner', text: data.error }),
+        ...rows,
+        el('details', {}, el('summary', { text: '完整返回结果' }),
+          el('pre', { class: 'json-box', text: JSON.stringify(data, null, 2) })),
+      ], retry);
+  }
+
+  async function postAction(payload, okLabel) {
+    const batch = ['preset_growth_lab', 'outfit_grant_suit'].includes(payload.action);
+    const player = state.players.find((p) => p.guid === payload.guid);
+    if (payload.guid && state.selectionNotice) throw new Error(state.selectionNotice);
+    if (player && !payload.char_id_hex) payload = { ...payload, char_id_hex: player.char_id_hex };
+    const key = `gm.batch:${player?.char_id_hex || payload.guid}:${payload.action}:${payload.suit_id || ''}`;
+    if (batch) {
+      if (pendingBatches.has(key)) throw new Error('这批操作正在执行，请稍候');
+      // Save before fetch so a lost response or a reload can resume the same grant.
+      const id = payload.batch_id || sessionStorage.getItem(key) || crypto.randomUUID();
+      sessionStorage.setItem(key, id);
+      payload = { ...payload, batch_id: id };
+      pendingBatches.add(key);
+    }
+    let res;
+    try {
+      res = await api('/api/action', { method: 'POST', body: JSON.stringify(payload) });
+    } catch (e) {
+      if (batch && !selectionExpired(e.result)) {
+        showBatch(payload, e.result || { error: '尚未收到结果，请按原批次重试。' }, okLabel);
+      }
+      throw e;
+    } finally {
+      if (batch) pendingBatches.delete(key);
+    }
+    if (batch) {
+      sessionStorage.removeItem(key);
+      showBatch(payload, res, okLabel);
+    }
+    if (!res.audit_warning) toast(okLabel || '操作已执行', 'ok');
     return res;
   }
 
@@ -180,7 +267,7 @@
     document.getElementById('onlineBadge').textContent = String(state.live ? online : '-');
   }
 
-  function setView(viewName) {
+  function setView(viewName, refresh = true) {
     state.view = viewName;
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === viewName);
@@ -190,7 +277,7 @@
       sec.hidden = !match;
       sec.classList.toggle('active', match);
     });
-    refreshCurrentView().catch((err) => toast(err.message, 'err'));
+    if (refresh) refreshCurrentView().catch((err) => toast(err.message, 'err'));
   }
 
   async function loadOverview() {
@@ -372,7 +459,7 @@
           el('td', { class: 'mono', text: fmtTime(a.ts, true) }),
           el('td', { class: 'mono', text: a.action }),
           el('td', { class: 'mono', text: a.target_guid ?? '-' }),
-          el('td', { class: 'wrap-break', text: a.error ? `${a.summary} · ${a.error}` : a.summary }),
+          el('td', { class: 'wrap-break', text: [a.summary, a.error, a.audit_warning, a.batch_id].filter(Boolean).join(' · ') }),
           el('td', {}, el('span', { class: a.ok ? 'pill pill-jade' : 'pill pill-crimson', text: a.ok ? (a.revision !== null ? `成功 r${a.revision}` : '成功') : '失败' })),
           el('td', { class: 'mono', text: `${a.elapsed_ms}ms` })
         )))
@@ -380,22 +467,31 @@
     );
   }
 
+  let playerRequest = 0;
   async function loadPlayers() {
     if (!state.live) {
       renderPlayersOffline();
       return;
     }
+    const request = ++playerRequest;
     const res = await api('/api/players');
+    if (request !== playerRequest) return;
+    const old = state.players.find((p) => p.guid === state.selectedGuid);
     state.players = res.data.players || [];
     state.playerScenes = res.data.scenes || [];
     state.consoleFlags = res.data.console_flags || {};
-    if (state.players.length && !state.players.some((p) => p.guid === state.selectedGuid)) {
+    if (old && !state.players.some((p) => p.guid === old.guid && p.char_id_hex === old.char_id_hex)) {
+      clearSelection('所选角色已离线或重新登录，请重新确认在线角色。');
+    }
+    if (state.overview?.counts) state.overview.counts.online = state.players.length;
+    if (state.players.length && !state.selectedGuid && !state.selectionNotice) {
       state.selectedGuid = state.players[0].guid;
     }
     if (!state.players.length) state.selectedGuid = null;
     if (state.selectedGuid) {
       try {
         const dumpRes = await api(`/api/player/dump?guid=${state.selectedGuid}`);
+        if (request !== playerRequest) return;
         state.playerDump = dumpRes.data;
         state.playerDumpGuid = state.selectedGuid;
       } catch (e) {
@@ -405,6 +501,7 @@
       state.playerDump = null;
       state.playerDumpGuid = null;
     }
+    if (request !== playerRequest) return;
     updateHeader();
     renderPlayers();
   }
@@ -466,7 +563,8 @@
     const head = el('div', { class: 'view-head' },
       el('div', {},
         el('h1', { text: '在线玩家操控' }),
-        el('p', { text: '选中角色后通过现有 Console 接口执行，变更自动触发属性差量同步与 SQLite 事务。' })
+        el('p', { text: '选中角色后通过现有 Console 接口执行，变更自动触发属性差量同步与 SQLite 事务。' }),
+        state.selectionNotice && el('div', { class: 'banner', role: 'alert', text: state.selectionNotice })
       )
     );
     if (!state.players.length) {
@@ -482,6 +580,7 @@
         type: 'button',
         class: `player-card${p.guid === state.selectedGuid ? ' selected' : ''}`,
         onclick: () => {
+          state.selectionNotice = '';
           state.selectedGuid = p.guid;
           state.playerDump = null;
           state.playerDumpGuid = null;
@@ -1072,12 +1171,23 @@
 
   function renderPlayerTravelTab(p) {
     const markerInput = el('input', { type: 'text', value: 'home', placeholder: 'home 或标记点名', class: 'input grow' });
-    const mapSel = el('select', { class: 'select grow' },
-      el('option', { value: 'home', text: 'home（返回主场景）' }),
-      ...state.playerScenes.filter((s) => !s.is_home).map((s) =>
-        el('option', { value: String(s.id), text: `${s.id} · ${s.name || '未知场景'}` })
-      )
-    );
+    const maps = state.playerScenes.filter((s) => !(p.missing_maps || []).includes(s.id));
+    const mapSel = el('select', { class: 'select grow', 'aria-label': '传送目的地' });
+    const travel = el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景',
+      onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') });
+    const filterMaps = (query) => {
+      const current = mapSel.value;
+      const options = maps.map((s) => el('option', {
+        value: s.is_home ? 'home' : String(s.id),
+        text: (s.is_home ? 'home（返回主场景）' : '') + s.id + ' · ' + (s.name || '未知场景')
+      })).filter((option) => option.textContent.toLowerCase().includes(query.trim().toLowerCase()));
+      mapSel.replaceChildren(...options);
+      if (options.some((option) => option.value === current)) mapSel.value = current;
+      travel.disabled = !!p.pending || !options.length;
+    };
+    const search = el('input', { type: 'search', class: 'input grow', placeholder: '搜索场景名或编号',
+      oninput: (e) => filterMaps(e.target.value) });
+    filterMaps('');
     const btnSel = el('select', { class: 'select' },
       el('option', { value: 'dress', text: 'dress (外观入口 → 15229)' }),
       el('option', { value: 'bag', text: 'bag (背包入口 → 15229)' })
@@ -1101,9 +1211,8 @@
         ),
         el('div', { class: 'action-box' },
           el('h3', { text: '跨图传送 (@map)' }),
-          el('div', { class: 'form-row' }, mapSel,
-            el('button', { type: 'button', class: 'btn btn-primary', text: '切换场景', onclick: () => run({ action: 'map', dest: mapSel.value }, '已发起跨图传送') })
-          )
+          search,
+          el('div', { class: 'form-row' }, mapSel, travel)
         ),
         el('div', { class: 'action-box action-box-amber' },
           el('div', { class: 'row-between' },
@@ -2067,7 +2176,7 @@
       if (action && a.action !== action) return false;
       if (!tokens.length) return true;
       const hay = [
-        a.action, a.summary, a.error || '', a.source || '',
+        a.action, a.summary, a.error || '', a.source || '', a.batch_id || '', a.char_id_hex || '',
         a.target_guid === null || a.target_guid === undefined ? '' : a.target_guid,
       ].join(' ').toLowerCase();
       return tokens.every((t) => hay.includes(t));
@@ -2103,13 +2212,14 @@
         const line = cmdInput.value.trim();
         if (!line) return;
         try {
-          const guid = guidInput.value.trim() ? Number(guidInput.value.trim()) : null;
+          const guid = guidInput.value.trim() || null;
+          const player = state.players.find((p) => String(p.guid) === guid);
           const res = await api('/api/command', {
             method: 'POST',
-            body: JSON.stringify({ line, guid }),
+            body: JSON.stringify({ line, guid, char_id_hex: player?.char_id_hex }),
           });
           state.lastCmdResult = res;
-          toast('命令已执行', 'ok');
+          if (!res.audit_warning) toast(res.guid ? `命令已对角色 ${res.guid} 执行` : '命令已执行', 'ok');
           await loadConsole();
         } catch (e) { toast(e.message, 'err'); }
       },
@@ -2255,13 +2365,7 @@
       await loadOverview();
       // Preload player list so sidebar count stays accurate.
       if (state.live) {
-        api('/api/players').then((p) => {
-          state.players = p.data.players || [];
-          state.playerScenes = p.data.scenes || [];
-          state.consoleFlags = p.data.console_flags || {};
-          if (state.players.length && !state.selectedGuid) state.selectedGuid = state.players[0].guid;
-          updateHeader();
-        }).catch(() => {});
+        loadPlayers().catch(() => {});
       }
     } catch {
       showAuthGate();

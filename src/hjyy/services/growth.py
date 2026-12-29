@@ -1,10 +1,14 @@
 """TW stable equipment, skill and level contributions to the player formula."""
+from collections import Counter
 from functools import cache
 from heapq import heappop, heappush
+import time
 
+from hjyy.sync.b1_skills_wuxue import ACU, MEMORY
+from hjyy.sync.equipment import WORN
 from hjyy.sync.growth import INTEGERS, STATS
 from hjyy.sync.live import FieldError
-from . import equipment, jingmai, potential, secret_book, skill_panel, title
+from . import draft_policy, equipment, jingmai, potential, secret_book, skill_panel, title
 from .combat import Combat, SCHOOL_RES_MAX
 from .formula import evaluate, graphs
 from .tables import TableError, positive
@@ -187,7 +191,7 @@ def _skill_inputs(tw, base, skills):
             yield name + '_wt', weight
 
 
-def initialize(state, tw):
+def initialize(state, tw, *, config=None):
     from . import p9_guanshan
     base = state['base']
     default = Combat.skills(tw, base)
@@ -214,13 +218,13 @@ def initialize(state, tw):
                 or no in skills['slot'] and level > 1 and _cost(tw, no, level - 1) is None):
             raise FieldError(('skills',), 'invalid_saved_skill')
     title.initialize(state, tw)
-    recalculate(state, tw, initial='XIUWEI' not in state['attr'])
+    recalculate(state, tw, initial='XIUWEI' not in state['attr'], config=config)
 
 
 @cache
-def _equipment_leaves():
+def _player_leaves():
     return frozenset(node[1] for node in graphs()['player']['nodes']
-                     if node[0] == 'NameExpr' and node[2] == -1 and node[1].startswith('EQUIP_'))
+                     if node[0] == 'NameExpr' and node[2] == -1)
 
 
 def equipment_bonuses(state, tw):
@@ -228,31 +232,242 @@ def equipment_bonuses(state, tw):
     from . import p9_equip_deep
     values = dict(equipment.bonuses(state, tw))
     for key, amount in p9_equip_deep.bonuses(state, tw).items():
-        if 'EQUIP_' + key in _equipment_leaves():
+        if 'EQUIP_' + key in _player_leaves():
             values[key] = values.get(key, 0) + amount
     return values
 
 
-def source_totals(state, tw):
-    """Raw client collection totals for offline comparison, outside the formula.
+def _equipped_cards(state, tw):
+    """RenWuZhiCards:587–591,637–644. Only the current plan contributes wear stats.
 
-    TW formula_player has no identified input tying these to the owner's
-    XIUWEI or attack. Assigning them to BUFF or EQUIP would change combat.
+    RenWuZhiCard:282–292,320–348,380–392 and renwuzhi_card_manager:125–135,438.
+    Collection and wear have different numeric rows and refine multipliers.
     """
-    from . import b1_equip_combat, b1_skills_wuxue, p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
-    totals = {
+    from .p8_renwuzhi import CARDS_ROOT, EQUIP_PLAN_SLOT_NUM, active_plan
+    root = state.get(CARDS_ROOT, {})
+    current = active_plan(root, tw)
+    plan = current and root.get('equip_plans', {}).get(current)
+    if not plan:
+        return {}
+    level = state['base']['level']
+    factor = tw.rows['renwuzhi_card_numeric_factor'].get(level, {}).get('equip_factor', 1)
+    power = tw.get('renwuzhi_refine_misc', 1).get('ji_wear_power', 1)
+    result = Counter()
+    for cid, slot in plan.items():
+        card = root.get(cid)
+        if (not isinstance(card, dict) or card.get('ID') != cid
+                or not positive(slot) or slot > EQUIP_PLAN_SLOT_NUM):
+            continue
+        row = tw.rows['renwuzhi_card'].get(card.get('No'))
+        if not row:
+            continue
+        ranks = tw.get('renwuzhi_card_rankup', row.get('rankup_mode', 1))
+        enhance = tw.get('renwuzhi_card_enhance', row.get('enhance_mode', 1))
+        rank = min(card.get('rank', 0), ranks['rankup_limit'])
+        stage = min(card.get('enhance_level', 0), enhance['enhance_limit'])
+        ratios = enhance.get('enhance_value', ())
+        numeric = tw.rows['renwuzhi_card_numeric'].get(f"{row['value_wear']}_{rank}", {})
+        for name, amount in numeric.get('valid_numeric_list', ()):
+            scaled = amount * factor
+            result[name] += max(int(scaled), 1)
+            if 0 < stage <= len(ratios):
+                result[name] += max(int(scaled * ratios[stage - 1]), 1)
+        for refine in card.get('refine_info', {}).values():
+            for name, amount in refine.get('attr', {}).items():
+                result[name] += amount * power
+    return dict(result)
+
+
+def _panel_sources(state, tw):
+    """Collect each table once, without item previews or ordinary BOOK_/AP_."""
+    from . import b1_skills_wuxue, guild_skills, p8_renwuzhi, p8_ziwei, p9_zongpai, p10_shenbing
+    training = {key: state[key] for key in ('base', MEMORY, secret_book.BOOK_ROOT) if key in state}
+    return {
+        # No additive GANG_* leaves exist in this graph. Use the same
+        # draft-only steady slots as other fixed sources, never a percentage.
+        'guild_fixed': guild_skills.fixed_bonuses(state, tw),
         'ziwei': p8_ziwei.ziwei_attr_bonus(state, tw),
         'renwuzhi': p8_renwuzhi.renwuzhi_attr_bonus(state, tw),
+        'renwuzhi_wear': _equipped_cards(state, tw),
         'bingqiku': p9_zongpai.armory_attrs(state, tw),
         'shenbing': p10_shenbing.bonuses(state, tw),
+        **b1_skills_wuxue.source_totals(training, tw),
+    }
+
+
+def source_totals(state, tw):
+    """Raw diagnostics, never a second pass over the player's attributes.
+
+    attr_formula_consts:53,72–81,310–329 declares RWZ_, LSY_, ZWDS_,
+    MEMORY_ and MEMORY_GM_. None occur in formula_player, including the
+    positional LSY scores and MEMORY_SKILL_SCORE (memory_wuxue:178–202).
+    SecretBooks.update_attrs:353–355 prefixes both parts with DUNWU_.
+    Neither DUNWU_ nor BOOK_DUNWU_ occurs. ZF_ means zhenfa (:43).
+    BqkMisc:91–127 gives bare stats, with no established mapping from
+    bqk_data.attrs to HOME_ or any BQK_/BINGQIKU_ input. Keep these apart.
+    Heart manuals (stuff_items[392001,392064]) have WUJI_* leaves, but
+    avatar/__init__:1116 and avatar/wuji:25–52,76–91 read learned wuji_data
+    (No, level, stage), created_skill_wujis and wuji_upgrade_stage_attr_table.
+    The current catalog has only wuji_stuffs_data. Inventory is not training.
+    """
+    from . import b1_equip_combat, b1_skills_wuxue, p10_shenbing
+    totals = {
+        **_panel_sources(state, tw),
         'shenbing_score': p10_shenbing.score(state, tw),
         **b1_equip_combat.artifact_details(state, tw),
-        **b1_skills_wuxue.source_totals(state, tw),
+        **b1_skills_wuxue.source_totals({ACU: state.get(ACU, {})}, tw),
     }
     return {key: value for key, value in totals.items() if value}
 
 
-def formula_inputs(state, tw):
+def panel_aggregation_enabled(config):
+    return (getattr(config, 'draft_kill_rewards', False) is True
+            and draft_policy.load()['growth_panel_aggregation']['enabled'] is True)
+
+
+def panel_bonuses(state, tw, *, config=None):
+    """SERVER_DRAFT_POLICY, server-only draft. Only ordinary permanent stats.
+
+    In 63.1.1.79 each HOME_<stat> has exactly one consumer, the direct
+    addition in STEADY_<stat> (e.g. 3069/3047/2860). Borrow that additive
+    slot, never assign a computed STEADY target or change a home property.
+    This keeps both detail queries and XIUWEI[3132] on the same graph.
+    DMG_DC/WX are display-only after activation. Positional dragon scores,
+    MEMORY_SKILL_SCORE and collection tier numbers are not panel points.
+    """
+    if not panel_aggregation_enabled(config):
+        return {}
+    base = state['base']
+    school = base['school']
+    # second_school_consts:55–71. Guan Shan follows the original school.
+    if school in tw.rows['second_school_base_config']:
+        school = base.get('old_school')
+    summary = tw.rows['school_attrs_summary'].get(school, {})
+    totals = Counter()
+    for source, values in _panel_sources(state, tw).items():
+        if source == 'dunwu_collection':
+            continue
+        for key, value in values.items():
+            if key == 'PRO_ATK_MAIN':
+                key = summary.get('pro_atk_type')
+            else:
+                key = secret_book._attr_name(key, summary.get('atk_type'))
+            if key and ('HOME_' + key in _player_leaves() or key in ('DMG_DC', 'DMG_WX')):
+                totals[key] += value
+    return dict(totals)
+
+
+def _ziwei_passive(state, tw):
+    """ziwei_skill_data[20,40,60]. All four boards, highest threshold only.
+
+    Moving the same level between nodes changes its cap, not its stats.
+    ziwei_break_limit.sx_add[156] has no attr_name_consts row. Do not turn
+    reminder xiuwei or RATE_UP_FINAL_INGORE into unrelated graph inputs.
+    """
+    from . import p8_ziwei
+    levels = state.get(p8_ziwei.ROOT, {}).get('level', {})
+    if len(levels) != len(p8_ziwei.DIRECTIONS):
+        return {}
+    boards = {row['location']: info.get('level', 0) for key, info in levels.items()
+              if (row := tw.rows['ziwei_upgrade_base'].get(key))}
+    if boards.keys() != set(p8_ziwei.DIRECTIONS):
+        return {}
+    minimum = min(boards.values())
+    table = tw.rows['ziwei_skill_data']
+    tier = max((i for i in table if i <= minimum), default=None)
+    if tier is None:
+        return {}
+    skill = tw.get('passive_skills', f"{table[tier]['skill_add']}_1")
+    if skill['condition'] != 0 or skill['target'] != (0,):
+        return {}
+    result = Counter(PASSIVE_SKILL_SCORE=skill.get('passive_skill_add_xiuwei', 0))
+    for no in skill['buff_id']:
+        buff = tw.get('buffs', f"{no}_{skill['buff_level']}")
+        for key in ('RATE_UP_FINAL', 'RATE_RE_FINAL'):
+            if key in buff:
+                result['BUFF_' + key] += buff[key]
+    return result
+
+
+def _zongpai_inputs(state, tw):
+    """Deciphered skills on the live branch, never the saved inactive branch.
+
+    avatar/zongpai:55–77, skill_item:190,216 and zongpai_misc:13–16
+    select (school, No, skill_id). dj_xiuwei is the decipher score.
+    formula_player 1362 -> 2656 SKILL_ADD_XIUWEI -> 3132 -> 3133.
+    SkillZongPaiXiulian:364–385 reads uppercase fields from the separate
+    zongpai_xiulian_attr[school_slot_No_state_step]. Its 8160 rows cover
+    HP_MAX, MP_MAX, HIT/CRI (+_RE), P/M_DEF, P/M_ATK_MIN/MAX, PVP_DMG_UP/RE
+    and MAIN_ATK_MIN/MAX. Only 14 are exact ZONGPAI_* suffixes. No locked
+    runtime table or eligible training before skill 160 and rebirth.
+    Future training stats belong here, separate from the decipher score.
+    """
+    from . import p9_zongpai
+    root = state.get('zongpai', {})
+    if not root.get('ID'):
+        return
+    school, branch = state['base']['school'], root.get('No')
+    row = tw.rows['zongpai_base'].get(root['ID'])
+    if not row or (row['school'], row['zongpai_no']) != (school, branch):
+        return
+    total = 0
+    for sid in set(state['skills']['slot']):
+        if not positive(sid) or p9_zongpai.active_no(state, sid) != branch:
+            continue
+        key = school, branch, sid
+        cost = tw.rows['zongpai_decipher_costs'].get(key)
+        if not cost:
+            continue
+        book = tw.get('zongpai_skill_stuff', cost['dj_stuff_no'])
+        if (book['school'], book['zongpai_no'], book['skill_id']) != key:
+            raise TableError('zongpai_skill_stuff', book['id'], reason='skill_contract')
+        if state['base']['level'] >= tw.get('stuff_items', book['id'])['level_require']:
+            total += book['dj_xiuwei']
+    if total:
+        yield 'SKILL_ZONGPAI_SCORE', total
+
+
+def _mask_inputs(state, tw):
+    """TW CharacterService:181–191,337–351 shows the gain on acquisition.
+    character_face_float:126–155 separates equip_id from the collect panel.
+    attr_formula_consts:34. Face 145 has text only, not an MP_MAX column.
+    """
+    result = Counter()
+    for no, item in state.get('character', {}).get('faces', {}).items():
+        if not positive(no) or item.get('ID') != no:
+            continue
+        for name, value in tw.rows['character_face'].get(no, {}).items():
+            if type(value) in (int, float) and 'MASK_' + name in _player_leaves():
+                result['MASK_' + name] += value
+    return result
+
+
+def ride_talent_multiplier(character, tw):
+    """formula_player 2201–2202,2882–2885. Apply once to mounted speed."""
+    from .p8_mingge import talent_attr_bonus
+    return 1.0 + talent_attr_bonus(character, tw).get('SPD_RIDE_FAST_RATE', 0) / 100.0
+
+
+def _character_inputs(state, tw):
+    """common/misc.character_core_attr_cal:2798–2819, character_tip:187–220."""
+    from .p8_mingge import core_attr_cal
+    values = state.get('character', {}).get('character_values')
+    if not values:
+        return
+    # attr_formula_consts:280–300. Use prop_name_en, not the output
+    # prop_name_value (both attack inputs share CHARACTER_ATK_ADD).
+    # CHARACTER_PRO_PEN_A..E have no corresponding core rows. Type 1
+    # (buffs[120396_1]) is party inspiration from the leader, not self.
+    for key, row in tw.rows['character_core_attr'].items():
+        if row['type'] == 0 and key in _player_leaves():
+            value = core_attr_cal(tw, key, values)
+            if value:
+                yield key, value
+    if values.get(17):
+        yield '_CHARACTER_ID_17_INPUT', values[17]
+
+
+def formula_inputs(state, tw, *, now=None, config=None):
     """Use the same trusted sources for saved attributes and on-demand panel details."""
     base, attr = state['base'], state['attr']
     if base.get('rebirth_level', 0) > 0:
@@ -269,24 +484,57 @@ def formula_inputs(state, tw):
     if 'guild' in state:
         from .guild_skills import gang_leaves
         inputs.update(gang_leaves(state, tw))
+    if state.get('identity', {}).get('attr_cultivate_level'):
+        from .b2_xingdang_jail import cultivation_inputs
+        inputs.update(cultivation_inputs(state, tw))
+    inputs.update(_mask_inputs(state, tw))
     inputs.update(_skill_inputs(tw, base, state['skills']))
+    inputs.update(_zongpai_inputs(state, tw))
+    inputs.update(_character_inputs(state, tw))
     for key, value in potential.bonuses(state).items():
         inputs['FREE_ADD_' + key] = value
     for key, value in equipment_bonuses(state, tw).items():
-        inputs['EQUIP_' + key] = value
+        # EQUIP_DMG_DC/WX are panel details without formula inputs.
+        if 'EQUIP_' + key in _player_leaves():
+            inputs['EQUIP_' + key] = value
     for key, value in secret_book.bonuses(state, tw).items():
         if key in secret_book.BOOK_FIELDS:
             inputs['BOOK_' + key] = value
-    from . import b1_skills_wuxue
+    from . import b1_skills_wuxue, p9_equip_deep
+    if score := p9_equip_deep.worn_teji_xiuwei(state, tw):
+        inputs['EQUIP_OWN_SKILL_SCORE'] = score
     for key, value in b1_skills_wuxue.refine_bonuses(state, tw).items():
         inputs['BOOK_' + key] = inputs.get('BOOK_' + key, 0) + value
-    for key, value in jingmai.bonuses(state, tw).items():
+    # attr_formula_consts:22 ACUPOINT = 'AP_'. AcupointItem.get_attr:54–66
+    # uses the current rank only. Read just that root, not the MEMORY_ or
+    # DUNWU_ totals. Combine once with the independent active JM points.
+    ap = Counter(jingmai.bonuses(state, tw))
+    if points := state.get(ACU):
+        active = {no: point for no, point in points.items()
+                  if point.get('is_unlocked') == 1 and positive(point.get('level'))
+                  and (row := tw.rows['acupoints'].get(no)) and row.get('is_open')
+                  and point['level'] <= row['level_max']}
+        ap.update(b1_skills_wuxue.source_totals({ACU: active}, tw).get('acupoints', {}))
+    for key, value in ap.items():
         if key in jingmai.AP_ATTRS:
             inputs['AP_' + key] = value
-    for key, value in title.title_bonuses(state, tw).items():
+    now = int(time.time()) if now is None else now
+    for key, value in title.title_bonuses(state, tw, now).items():
         inputs['TITLE_' + key] = value
-    for key, value in title.equip_buff_bonuses(state, tw).items():
+    for key, value in title.equip_buff_bonuses(state, tw, now).items():
         inputs['BUFF_' + key] = value
+    passive = equipment.suit_passives(state[WORN], tw, base['school'])
+    if 'GP_MAX' in passive:
+        inputs['BUFF_GP_MAX'] = inputs.get('BUFF_GP_MAX', 0) + passive['GP_MAX']
+    if 'PASSIVE_SKILL_SCORE' in passive:
+        inputs['PASSIVE_SKILL_SCORE'] = passive['PASSIVE_SKILL_SCORE']
+    if panel_aggregation_enabled(config):
+        for key, value in panel_bonuses(state, tw, config=config).items():
+            leaf = 'HOME_' + key
+            if leaf in _player_leaves() and value:
+                inputs[leaf] = inputs.get(leaf, 0) + value
+        for leaf, value in _ziwei_passive(state, tw).items():
+            inputs[leaf] = inputs.get(leaf, 0) + value
     if state.get('character', {}).get('talent'):
         from .p8_mingge import talent_attr_bonus
         # TW player formula leaves consume fractions; talent reports percentage
@@ -316,16 +564,19 @@ def schedule_experience(tw, base):
     base.setdefault('yingfu_exp', 0)
 
 
-def recalculate(state, tw, *, initial=False):
+def recalculate(state, tw, *, initial=False, config=None):
     """Run in the same detached transaction as inventory, XP and skill edits."""
     base, attr = state['base'], state['attr']
+    from .p8_renwuzhi import repair_current_plan
+    repair_current_plan(state, tw)
     # Creation, restore and every catalog commit (including rollover and level changes).
     schedule_experience(tw, base)
     potential.sync_points(state, tw)
+    now = int(time.time())
     if title.ROOT in state:
-        # No expiry timer: a lapsed title leaves on the next commit or login.
-        title.prune_expired(state[title.ROOT], tw)
-    values = evaluate(tw, 'player', (*INTEGERS, *STATS), formula_inputs(state, tw))
+        title.prune_expired(state[title.ROOT], tw, now)
+    inputs = formula_inputs(state, tw, now=now, config=config)
+    values = evaluate(tw, 'player', (*INTEGERS, *STATS), inputs)
     full = initial and 0 < attr['HP'] == attr['HP_MAX']
     attr.update({k: int(values[k]) for k in INTEGERS})
     attr.update({k: float(values[k]) for k in STATS})
@@ -345,7 +596,8 @@ def recalculate(state, tw, *, initial=False):
     base['max_xiuwei'] = max(base.get('max_xiuwei', 1), attr['XIUWEI'])
     if 'achievement' in state:
         from .p8_achieve_book import sync_achievements
-        sync_achievements(state, tw)
+        sync_achievements(state, tw, now)
+        jingmai.sync_unlock_achievements(state, tw, now)
 
 
 def levelup(actor):

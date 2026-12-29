@@ -284,6 +284,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
     def kill(self, run):
         for actor in list(run.monsters.values()):
             if actor.body.died is None:
+                actor.body.attrs['HP'] = 0
                 actor.body.died = self.world.now
                 self.manager.notify_monster_dead(run, actor)
 
@@ -297,7 +298,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
 
     async def clear(self, player, idx):
         self.assertEqual((await self.event(player, 'piaomiaolu_add_ins', idx))['errcode'], 1)
-        run = await self.enter(player, service.CHAIN[idx - 100][1])
+        run = await self.enter(player, service.CHAPTERS[idx // 100][idx % 100][1])
         await self.finish(run)
         self.assertTrue(run.settled)
         await self.leave(player)
@@ -309,12 +310,14 @@ class Contract(unittest.TestCase):
         rules = service.load_rules(TW)
         self.assertEqual((rules.open_level, rules.max_level), (61, 108))
         self.assertEqual((rules.rewarded_per_day, rules.runs_per_week), (2, 5))
-        self.assertEqual(rules.first_rewards, (47100, 47101, 47102))
-        self.assertEqual(rules.repeat_rewards, (47201, 47202, 47203))
-        self.assertEqual(rules.boss_reward, 47103)
-        self.assertEqual((sum(rules.fragments), sum(rules.chips)), (6, 6))
+        self.assertEqual(rules.chapters[1].first_rewards, (47100, 47101, 47102))
+        self.assertEqual(rules.chapters[1].repeat_rewards, (47201, 47202, 47203))
+        self.assertEqual(rules.chapters[1].boss_reward, 47103)
+        self.assertEqual((sum(rules.chapters[1].fragments), sum(rules.chapters[1].chips)), (6, 6))
         self.assertEqual((rules.boss_levels[1], rules.boss_levels[2]), (50, 70))
-        self.assertEqual(service.SCENE_TASKS, {7103: 9008, 7102: 9006, 7002: 9001, 7001: 9002})
+        self.assertEqual(len(service.SCENE_TASKS), 25)
+        self.assertEqual(set(rules.chapters), {1, 2, 3, 4})
+        self.assertEqual(service.SCENE_TASKS[7112], 9011)
         self.assertNotIn(8007, [row['monster_no'] for row in TW.rows['spaces.s7001.monster'].values()])
         self.assertEqual(TW.get('spaces.s7001.monster', 1)['monster_no'], 8006)
         # Task numbers are level 109 scenes and must never be entered as maps.
@@ -381,6 +384,32 @@ class Requests(Case):
         # The client may track this task; the story rules must still accept the commit.
         await self.edit(player, lambda state: state['tasks_data'].update(current_task_id=tid))
         self.assertEqual(self.read(player, 'tasks_data')['current_task_id'], tid)
+
+    async def test_legacy_first_chapter_flag_does_not_allow_sweep(self):
+        player = await self.character(level=100)
+        await self.edit(player, lambda d: d[ROOT].update(
+            boss_idx=2, max_ins_avail=200, all_boss_finished=True))
+        self.assertEqual(await self.call(player, 'piaomiaolu_sao_dang'), [])
+        await self.event(player, 'piaomiaolu_get_ins')
+        self.assertFalse(self.read(player)['all_boss_finished'])
+        self.assertEqual(self.read(player)['max_ins_avail'], 200)
+
+    async def test_missing_scene_tables_leave_no_accepted_task_or_charged_chip(self):
+        player = await self.character(level=100)
+        await self.edit(player, lambda d: d[ROOT].update(boss_idx=2, max_ins_avail=200))
+        tables = ('piaomiaolu_boss', 'piaomiaolu_config', 'play_index', 'tasks', 'npcs', 'scene_info')
+        self.world.tw = TwData({key: TW.rows[key] for key in tables})
+        before = self.store(player)
+        event = await self.event(player, 'piaomiaolu_add_ins', 200)
+        self.assertEqual(event['errcode'], service.ERR_INS_UNABLE)
+        self.assertEqual(self.store(player), before)
+        self.world.tw = TW
+        await self.edit(player, lambda d: d[ROOT].update(chip=6))
+        self.world.tw = TwData({key: TW.rows[key] for key in tables})
+        before = self.store(player)
+        event = await self.event(player, 'piaomiaolu_challenge_boss')
+        self.assertEqual(event['errcode'], service.ERR_INS_UNABLE)
+        self.assertEqual(self.store(player), before)
 
     async def test_order_indices_and_empty_pockets(self):
         player = await self.character()
@@ -581,8 +610,9 @@ class Runs(Case):
                                if key != 'capacity'})
         self.assertEqual(self.events(player)[-1], {'event': 7, 'errcode': 1, 'data': {}})
         await self.leave(player)
-        self.assertEqual((await self.event(player, 'piaomiaolu_challenge_boss'))['errcode'], 8)
-        self.assertEqual((await self.event(player, 'piaomiaolu_exchange_chip'))['errcode'], 8)
+        self.assertFalse(root['all_boss_finished'])
+        self.assertEqual((await self.event(player, 'piaomiaolu_challenge_boss'))['errcode'], 10)
+        self.assertEqual((await self.event(player, 'piaomiaolu_exchange_chip'))['errcode'], 7)
 
     async def test_a_new_week_pays_one_repeat_award_per_stage_and_no_fragment(self):
         player = await self.character()
@@ -626,7 +656,7 @@ class Runs(Case):
         self.assertEqual(service.owed(rules, state(109), 9008, 100, now), (None, 0))
         self.assertEqual(service.owed(rules, state(108, [100]), 9008, 100, now), (None, 0))
         self.assertEqual(service.owed(rules, state(108, range(1, 6)), 9008, 100, now), (None, 0))
-        self.assertEqual(service.owed(rules, state(109), 9006, 101, now), (47101, rules.fragments[1]))
+        self.assertEqual(service.owed(rules, state(109), 9006, 101, now), (47101, rules.chapters[1].fragments[1]))
 
         fresh = state(109)[ROOT]
         self.assertEqual(service.accept_error(rules, fresh, 109, 100, now), service.ERR_LEVEL_LIMIT)

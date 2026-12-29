@@ -1,0 +1,97 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T14:22:46+0800",
+  "exported_count": 7,
+  "failed_count": 0,
+  "total_rows": 1044,
+  "total_bytes": 264892,
+  "elapsed_sec": 0.02,
+  "exported": [
+    {
+      "table": "spaces.s5.interactSpStuff",
+      "file": "tables/spaces.s5.interactSpStuff.json",
+      "source": "bin_table",
+      "row_count": 28,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 4161,
+      "sha256": "7c6eb00fe72d6c68b9bccf5312a675c6614f07319cb754f7f733b644a3e89676"
+    },
+    {
+      "table": "spaces.s5.interactSpStuffDetail",
+      "file": "tables/spaces.s5.interactSpStuffDetail.json",
+      "source": "bin_table",
+      "row_count": 482,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 71357,
+      "sha256": "f9976f236c82e1c67d74e8efae17d17525504f0536c5508b906c6e498bc97755"
+    },
+    {
+      "table": "elite_chef_flow_path",
+      "file": "tables/elite_chef_flow_path.json",
+      "source": "bin_table",
+      "row_count": 93,
+      "col_count": 7,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 26043,
+      "sha256": "e0e23ee81cd9065d66d9cd6142eba6d634b827ee5f3c5c680d7248b6bcf1efd8"
+    },
+    {
+      "table": "elite_chef_menu_normal",
+      "file": "tables/elite_chef_menu_normal.json",
+      "source": "bin_table",
+      "row_count": 289,
+      "col_count": 27,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 116672,
+      "sha256": "9c8b6d15c1306c5150b04b594954f5bdd35228a04a5ffb780743e0bbebbdde06"
+    },
+    {
+      "table": "elite_chef_reborn_menu_unlock_rule",
+      "file": "tables/elite_chef_reborn_menu_unlock_rule.json",
+      "source": "bin_table",
+      "row_count": 52,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 7803,
+      "sha256": "60bf9065234b72edb68997a00082d0715740f02ad2a6510885b18a318dc2d853"
+    },
+    {
+      "table": "grave_rob_auto_level",
+      "file": "tables/grave_rob_auto_level.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19429,
+      "sha256": "ced743e7a36d43c5937d54e6c39ad89fc2f35a2f6f1c8af2e86edeb2d242b4dc"
+    },
+    {
+      "table": "grave_rob_auto_grow",
+      "file": "tables/grave_rob_auto_grow.json",
+      "source": "bin_table",
+      "row_count": 50,
+      "col_count": 17,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 19427,
+      "sha256": "ced743e7a36d43c5937d54e6c39ad89fc2f35a2f6f1c8af2e86edeb2d242b4dc"
+    }
+  ],
+  "failures": []
+}

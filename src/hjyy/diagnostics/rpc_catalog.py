@@ -112,7 +112,24 @@ class RpcMethod:
                and back.get('directions') == directions
                and _number(back.get('c2s_call_count')) == count
                and _number(back.get('s2c_decl_count')) == len(declarations), 'reverse index')
+        # TW 63.1.1.79. Only ten callers were sampled per method. These
+        # bytecode-verified shapes already count towards c2s_call_count.
+        if len(samples) < count and 'call_server' in patterns:
+            extra = _OMITTED.get(name)
+            if extra and extra not in samples:
+                samples += (extra,)
         return cls(name, index, tuple(directions), declarations, count, patterns, samples)
+
+
+_OMITTED = {
+    'common_play_do_event': CallSite(
+        'hexm/client/gui/controller/persona_play_poker/persona_poker_extract_chip.py',
+        'PersonaPokerExtractChip._on_click_confirm', 85, 'call_server', 3, 0),
+    'rpc_shop_buy': CallSite('hexm/client/service/sale/common_shop_service.py',
+                             'CommonShopService.try_buy_stuff', 86, 'call_server', 2, 0),
+    'navigate_set_to_pos': CallSite('hexm/client/service/main_player/main_player.py',
+                                    'MainPlayerService._out_of_stuck', 423, 'call_server', 0, 0),
+}
 
 
 def _summary(methods):

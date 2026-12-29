@@ -23,6 +23,7 @@ import math
 from random import SystemRandom
 import time
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
@@ -207,10 +208,13 @@ def score(db, tw, war_id, gid, action, event_id, now, point=None):
             or gid not in (war['host'], war['guest'])):
         return False
     force = war['kind'] == 'force'
-    rules = tw.get('guild_force_battle_base' if force else 'guild_declare_war', 1)
+    rules = _force_rules(tw, war['scene']) if force else tw.get('guild_declare_war', 1)
     keys = {'kill': 'kill_score', 'damage': 'damage_assist_score', 'heal': 'heal_assist_score'}
     if force:
-        keys.update(boss='kill_boss_score', flag='occupy_base')
+        if war['scene'] == BATTLE2_SPACE:
+            keys.update(flag='occupy_team_score')
+        else:
+            keys.update(boss='kill_boss_score', flag='occupy_base')
     if action not in keys:
         return False
     previous = None
@@ -219,8 +223,9 @@ def score(db, tw, war_id, gid, action, event_id, now, point=None):
     if action == 'flag':
         if type(point) is not int or point not in dict(force_points(tw, war, now)):
             return False
+        previous = _default_owner(tw, war, point)
         for number, owner, at in _captures(db, war_id):
-            if (gid == owner or number == point) and now - at < rules['point_cd']:
+            if (gid == owner or number == point) and now - at < rules.get('point_cd', 0):
                 return False
             if number == point:
                 previous = owner
@@ -290,11 +295,11 @@ async def declare(world, player, name, args, now):
                 post_declaration(conn, proposal)
 
             receipt = await world.change_locked(player, uuid4().hex, debit, extra_commit=insert)
+            await refresh_opponents(world, now)
             await db.delivered(receipt)
         except Refuse as exc:
             await _reply(player, 'rpc_guild_declare_war_to_other_guild_back', exc.code, {})
             return
-        _hub(world).active = True
         info = await guild.viewer_data(world, pid)
         async with movement_delivery(player.session):
             await world.flush_owner(player)
@@ -315,18 +320,66 @@ async def declare(world, player, name, args, now):
 
 # guild_consts.GUILD_FORCE_BATTLE_SPACE_NO, scene_info[10004].map_no=7.
 FORCE_SPACE = 10004
+BATTLE2_SPACE = 10005
+FORCE_SPACES = (FORCE_SPACE, BATTLE2_SPACE)
+
+
+def _force_table(scene):
+    return 'guild_battle2' if scene == BATTLE2_SPACE else 'guild_force_battle'
+
+
+def _force_rules(tw, scene):
+    return tw.get(_force_table(scene) + '_base', 1)
+
+
+def _force_open(tw, scene, now):
+    if scene not in FORCE_SPACES or not tw.rows.get(_force_table(scene) + '_base'):
+        return False
+    row = _force_rules(tw, scene)
+    local = datetime.fromtimestamp(now, day_play.TZ)
+    return (local.isoweekday() in row['open_day']
+            and row['start_time'] <= local.strftime('%H-%M') < row['end_time'])
+
+
+def _battle2_loaded(tw):
+    rows = tw.rows.get('spaces.s10005.monster')
+    rules = _force_rules(tw, BATTLE2_SPACE)
+    return bool(tw.rows.get('spaces.s10005.npc') and tw.rows.get('spaces.s10005.interactAreaStuff')
+                and rows and all(n in rows for n in rules['guild_1_guider'] + rules['guild_2_guider']))
+
+
+def scheduled_scene(tw, now):
+    # guild_force_handler:29–43 sends the same no-argument call for both
+    # panels. Local policy on overlapping Sundays: prefer the new event
+    # while it is open and loaded. An existing match always takes priority.
+    if _force_open(tw, BATTLE2_SPACE, now) and _battle2_loaded(tw):
+        return BATTLE2_SPACE
+    if _force_open(tw, FORCE_SPACE, now):
+        return FORCE_SPACE
+
+
+def _default_owner(tw, war, number):
+    if war['scene'] == BATTLE2_SPACE:
+        owner = tw.get('guild_battle2_stronghold_position', number).get('default_point')
+        if owner in (1, 2):
+            return war['host' if owner == 1 else 'guest']
 
 
 @dataclass
 class LocalHub:
     force_queue: dict = field(default_factory=dict)
+    flags: dict = field(default_factory=dict)
+    deposits: dict = field(default_factory=dict)
     building: dict = field(default_factory=dict)
     chests: dict = field(default_factory=dict)
     opening: dict = field(default_factory=dict)
     participants: dict = field(default_factory=dict)
     maps: dict = field(default_factory=dict)
     active: bool = True
+    opponents: dict | None = None
+    memberships: WeakKeyDictionary = field(default_factory=WeakKeyDictionary)
     next_tick: int = 0
+    matching: tuple = ()
     treasure_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hunts: dict = field(default_factory=dict)
 
@@ -337,16 +390,55 @@ def _hub(world):
     return world._p11_treasure_war
 
 
-def force_match(db, tw, gid, opponent, now):
+def _opponent_index(db, tw, now):
+    """One immutable-by-publication snapshot per change, never per victim.
+
+    imp_guild_declare:14–75 and guild_declare_service:95–179 distinguish
+    membership of an alliance from accepting a particular war invitation.
+    """
+    from . import p12_pvp_guild_gaps as gaps
+    wars = _query(db, '''SELECT id,host,guest,scene,starts,ends,kind FROM guild_conflicts
+                         WHERE closed=0 AND ends>? ORDER BY starts''', (now,))
+    helpers = {}
+    if wars and gaps._installed(db):
+        for row in gaps._help_rows(db, now):
+            helpers.setdefault((row['id'], row['side']), []).append(row['ally'])
+    index = {}
+    for war in wars:
+        ident, scene = war['id'], war['scene']
+        start, end = war['starts'], war['ends']
+        if war['kind'] == 'force':
+            start = max(start, end - _force_rules(tw, scene)['last_time'] * 60)
+        host, guest = war['host'], war['guest']
+        for a in (host, *helpers.get((ident, host), ())):
+            for b in (guest, *helpers.get((ident, guest), ())):
+                # quote forbids overlapping wars for the same pair. Retain
+                # the earliest window until _expire advances the schedule.
+                index.setdefault((a, b, scene), (start, end, ident))
+                index.setdefault((b, a, scene), (start, end, ident))
+    return index
+
+
+async def refresh_opponents(world, now):
+    """Caller holds guild_lock. Fail closed if the post-commit read is interrupted."""
+    hub = _hub(world)
+    hub.active, hub.opponents = True, None
+    hub.opponents = await world.app.db.chat(_opponent_index, world.tw, int(now))
+    hub.active = bool(hub.opponents)
+
+
+def force_match(db, tw, gid, opponent, now, scene=FORCE_SPACE):
     a, b = store.guild(db, gid), store.guild(db, opponent)
     _require(a and b and gid != opponent and a['hostnum'] == b['hostnum'], TARGET_MISSING)
     _require(a['gid_force'] in guild.force_ids(tw) and b['gid_force'] in guild.force_ids(tw)
              and a['gid_force'] != b['gid_force'], guild.FORCE_NOT_IN_TABLE)
     _require(not current_wars(db, gid, now, 'force') and not current_wars(db, opponent, now, 'force'), DUPLICATE)
-    # SERVER_DRAFT_POLICY: pair locally during the announced one-hour window.
+    # SERVER_DRAFT_POLICY: pair locally during the corresponding event window.
     # The first 15 minutes are preparation. Queueing late never extends play.
-    rules = tw.get('guild_force_battle_base', 1)
-    _require(activity_open(tw, 14, now), FORCE_TIME)
+    _require(_force_open(tw, scene, now), FORCE_TIME)
+    rules = _force_rules(tw, scene)
+    if scene == BATTLE2_SPACE:
+        _require(_battle2_loaded(tw), FORCE_TIME)
     hour, minute = map(int, rules['end_time'].split('-'))
     end = int(datetime.fromtimestamp(now, day_play.TZ).replace(
         hour=hour, minute=minute, second=0, microsecond=0).timestamp())
@@ -355,7 +447,11 @@ def force_match(db, tw, gid, opponent, now):
              DUPLICATE)
     key = db.execute("""INSERT INTO guild_conflicts(kind,host,guest,scene,starts,ends,cost,item,map_id)
                        VALUES('force',?,?,?,?,?,0,0,?)""",
-                     (gid, opponent, FORCE_SPACE, now, end, new_id())).lastrowid
+                     (gid, opponent, scene, now, end, new_id())).lastrowid
+    if scene == BATTLE2_SPACE:
+        defaults = Counter(r.get('default_point') for r in tw.rows['guild_battle2_stronghold_position'].values())
+        db.execute('UPDATE guild_conflicts SET host_flags=?,guest_flags=? WHERE id=?',
+                   (defaults[1], defaults[2], key))
     return _query(db, 'SELECT * FROM guild_conflicts WHERE id=?', (key,))[0]
 
 
@@ -376,6 +472,9 @@ def strongholds(db, codec, tw, battle, now=None):
         now = battle['settled_at'] or battle['starts']
     points = {number: dict(No=number, order=order, ownership={})
               for order, (number, _) in enumerate(force_points(tw, battle, now), 1)}
+    for number, point in points.items():
+        if owner := _default_owner(tw, battle, number):
+            point['owner'] = codec.wire(owner)
     for number, owner, stamp in _captures(db, battle['id']):
         if stamp > now or number not in points:
             continue
@@ -605,7 +704,7 @@ def guild_projection(db, codec, tw, gid, now):
             result[key] = wire
             result[wire] = dict(medal, guild_name=store.guild(db, team_id)['name'], kill_num=kills)
         results.append(result)
-    force = {}
+    force = {'force_battle': {}, 'force_battle_2': {}}
     for war in current_wars(db, gid, now, 'force'):
         host = war['host'] == gid
         other = store.guild(db, war['guest' if host else 'host'])
@@ -619,10 +718,19 @@ def guild_projection(db, codec, tw, gid, now):
                     name=other['name'], seq=other['seq'], level=other['level'], force_num=legacy,
                     position_id=1 if host else 2, space_id=codec.wire(war['map_id']))
         score_data = {k: dict(v, players=[]) for k, v in force_data(codec, war)['stronghold_num'].items()}
-        force = dict(match=info, no_match=False, cur_info=dict(score_data, ts=war['starts']))
+        # avatar/guild:3684,3689,3697 reads force_battle_2['match'] separately.
+        field = 'force_battle_2' if war['scene'] == BATTLE2_SPACE else 'force_battle'
+        # avatar/guild:213–250,4316 uses all four stamps to enable the
+        # corresponding entry button. Late joins never move the round.
+        schedule = _force_rules(tw, war['scene'])
+        can_join = war['ends'] - schedule['last_time'] * 60
+        begin = can_join - schedule['prep_time'] * 60
+        force[field] = dict(match=info, no_match=False, cur_info=dict(score_data, ts=war['starts']),
+                            end_ts=war['ends'], can_join_ts=can_join, begin_ts=begin,
+                            match_ts=begin - schedule['match_time'] * 60)
     return dict(baoku=vault_view(db, codec, tw, gid), declare_war=data, history_declare_war=history,
                 declare_war_ts_list=[[w['starts'], w['scene']] for w in active],
-                history_declare_war_result=results, force_battle=force)
+                history_declare_war_result=results, **force)
 
 
 def _participate(db, ident, pid, gid):
@@ -659,7 +767,7 @@ async def recover_force_locked(world, player):
         await world.app.db.delivered(receipt)
 
 
-def _join(db, tw, pid, queued, now):
+def _join(db, tw, pid, queued, now, scene=FORCE_SPACE):
     member = store.membership(db, pid)
     _require(member and member[1] != guild.APPRET, NO_GUILD)
     gid = member[0]
@@ -668,6 +776,7 @@ def _join(db, tw, pid, queued, now):
     wars = current_wars(db, gid, now, 'force')
     if wars:
         return gid, wars[0]
+    _require(scene, FORCE_TIME)
     for opponent, entrants in queued:
         if opponent == gid:
             continue
@@ -677,14 +786,66 @@ def _join(db, tw, pid, queued, now):
                 or current_wars(db, opponent, now, 'force')
                 or not any((store.membership(db, m) or (None,))[0] == opponent for m in entrants)):
             continue
-        return gid, force_match(db, tw, opponent, gid, now)
+        return gid, force_match(db, tw, opponent, gid, now, scene)
     return gid, None
+
+
+def _schedule_pairs(db, tw, online, scene, now):
+    """Local pairing of eligible guilds. Joining still needs the enter RPC."""
+    groups = {}
+    for pid in online:
+        member = store.membership(db, pid)
+        if member and member[1] != guild.APPRET:
+            groups.setdefault(member[0], set()).add(pid)
+    waiting, matched = [], set()
+    for gid, members in groups.items():
+        if current_wars(db, gid, now, 'force'):
+            continue
+        try:
+            _, war = _join(db, tw, next(iter(members)), waiting, now, scene)
+        except Refuse:
+            continue
+        if war:
+            matched.update(groups[war['host']] | groups[war['guest']])
+            waiting = [pair for pair in waiting if pair[0] != war['host']]
+        else:
+            waiting.append((gid, members))
+    return matched
+
+
+async def _schedule_force(world, now):
+    # Both guild_force_handler entry buttons require a published match before
+    # they send the shared RPC. Publish to online guilds without teleporting
+    # or crediting anyone. Reconsider the pool on a roster or window change.
+    hub = _hub(world)
+    scene = scheduled_scene(world.tw, now)
+    if not scene or now < _open_at(world):
+        hub.matching = ()
+        return
+    players = guild.online(world)
+    online = {pid: p for pid, p in players.items() if not p.pending and p.travel
+              and scene not in p.session.missing_maps and _level(world.tw, p.actor.body.level, 14)}
+    pool = tuple((pid, p.actor.properties.snapshot_root('guild', View.OWNER).get('gid'))
+                 for pid, p in online.items())
+    stamp = (scene, datetime.fromtimestamp(now, day_play.TZ).date(), pool)
+    if hub.matching == stamp or len(online) < 2:
+        hub.matching = stamp
+        return
+    db = world.app.db
+    matched = await db.chat(store.atomic, _schedule_pairs, world.tw, tuple(online), scene, now)
+    hub.matching = stamp
+    if matched:
+        await refresh_opponents(world, now)
+    for pid in matched:
+        info = await db.chat(guild.syn_data, world.app.codec, world.tw, pid, set(players), now)
+        await guild.send(world, online[pid], 'rpc_notify_guild_syn_data', guild.OK, info)
 
 
 async def _show_force(world, war, *, enter=False, now=None):
     """Caller holds guild_lock. Each player is visited under a separate lock."""
     hub = _hub(world)
-    rules = world.tw.get('guild_force_battle_base', 1)
+    scene = war['scene']
+    rules = _force_rules(world.tw, scene)
     data = force_data(world.app.codec, war)
     points = await world.app.db.chat(strongholds, world.app.codec, world.tw, war,
                                     int(time.time() if now is None else now))
@@ -693,6 +854,11 @@ async def _show_force(world, war, *, enter=False, now=None):
     # at line 29 has no CLIENT_STUB decorator and is never sent as an RPC.
     data['secret_treasure'] = await world.app.db.chat(secret_counts, world.app.codec, war)
     space = hub.maps.setdefault(war['id'], war['map_id'])
+    if scene == BATTLE2_SPACE and not war['closed']:
+        _battle2_objects(world, war, int(time.time() if now is None else now))
+        for number, flag in hub.flags.get(war['id'], {}).items():
+            if number in points:
+                points[number]['id'] = flag.entity.wire_id
     players = guild.online(world)
     for pid, (gid, ident) in tuple(hub.participants.items()):
         if ident != war['id'] or pid not in players:
@@ -704,13 +870,13 @@ async def _show_force(world, war, *, enter=False, now=None):
             from .visits import occupied
             if (enter and peer.travel and not peer.pending and not peer.combat.dead
                     and not occupied(world, peer)
-                    and not peer.combat.in_battle and FORCE_SPACE not in peer.session.missing_maps
-                    and peer.actor.body.spaceno != FORCE_SPACE
+                    and not peer.combat.in_battle and scene not in peer.session.missing_maps
+                    and peer.actor.body.spaceno not in FORCE_SPACES
                     and not world.visits.is_dungeon(peer.actor.body.spaceno)):
                 side = 'default_1' if war['host'] == gid else 'default_2'
-                await world.visits.story_transfer(peer, FORCE_SPACE, rules[side], rules[side + '_face'],
+                await world.visits.story_transfer(peer, scene, rules[side], rules[side + '_face'],
                                                   'force_battle', space_id=world.app.codec.wire(space))
-            if peer.actor.body.spaceno == FORCE_SPACE and peer.space_id == space:
+            if peer.actor.body.spaceno == war['scene'] and peer.space_id == space:
                 if enter:
                     await world.app.db.chat(store.atomic, _participate, war['id'], pid, gid)
                 if war['closed']:
@@ -719,7 +885,7 @@ async def _show_force(world, war, *, enter=False, now=None):
             extra = await world.app.db.chat(force_projection, world.app.codec, world.tw, war, gid)
             await _reply(peer, 'rpc_guild_force_battle_service', data | extra)
             await _reply(peer, 'rpc_guild_battle_total_stronghold_data', points)
-            if (war['closed'] and peer.actor.body.spaceno == FORCE_SPACE
+            if (war['closed'] and peer.actor.body.spaceno == war['scene']
                     and peer.space_id == space):
                 await world.visits.change(peer, world.visits.home, reason='force_end')
     if war['closed']:
@@ -730,29 +896,39 @@ async def _show_force(world, war, *, enter=False, now=None):
         hub.participants = {k: v for k, v in hub.participants.items() if v[1] != war['id']}
         hub.maps.pop(war['id'], None)
         hub.chests.pop(war['id'], None)
+        hub.flags.pop(war['id'], None)
+        hub.deposits.pop(war['id'], None)
 
 
 async def _join_force(world, player, now):
     from .visits import occupied
     hub, db = _hub(world), world.app.db
-    rules = world.tw.get('guild_force_battle_base', 1)
+    scene = scheduled_scene(world.tw, now)
     pid = player.session.char.id
     _require(now >= _open_at(world) and _level(world.tw, player.actor.body.level, 14)
-             and activity_open(world.tw, 14, now)
-             and player.travel and not player.combat.dead and not player.combat.in_battle
+             and scene and player.travel and not player.combat.dead and not player.combat.in_battle
              and not occupied(world, player)
-             and FORCE_SPACE not in player.session.missing_maps, FORCE_TIME)
+             and scene not in player.session.missing_maps, FORCE_TIME)
     online = guild.online(world)
-    queued = [(gid, set(entries) & online.keys()) for gid, entries in hub.force_queue.items()]
-    gid, war = await db.chat(store.atomic, _join, world.tw, pid, queued, now)
+    day = datetime.fromtimestamp(now, day_play.TZ).date()
+    for key in tuple(hub.force_queue):
+        if key[0] != day or not _force_open(world.tw, key[1], now):
+            del hub.force_queue[key]
+    queued = [(gid, set(entries) & online.keys()) for (_, mode, gid), entries in hub.force_queue.items()
+              if mode == scene]
+    gid, war = await db.chat(store.atomic, _join, world.tw, pid, queued, now, scene)
+    if war:
+        scene = war['scene']
+        _require(scene not in player.session.missing_maps, FORCE_TIME)
+    rules = _force_rules(world.tw, scene)
     if not war:
-        pending = hub.force_queue.setdefault(gid, set())
+        pending = hub.force_queue.setdefault((day, scene, gid), set())
         _require(pid in pending or len(pending) < rules['battle_max_people'], FORCE_TIME)
         pending.add(pid)
         return None
     for side in ('host', 'guest'):
         group = war[side]
-        candidates = hub.force_queue.pop(group, set())
+        candidates = hub.force_queue.pop((day, scene, group), set())
         if group == gid:
             candidates.add(pid)
         for member in candidates:
@@ -765,7 +941,7 @@ async def _join_force(world, player, now):
             if count < rules['battle_max_people'] or member in hub.participants:
                 hub.participants[member] = group, war['id']
     _require(hub.participants.get(pid) == (gid, war['id']), FORCE_TIME)
-    hub.active = True
+    await refresh_opponents(world, now)
     return war
 
 
@@ -805,8 +981,11 @@ def _opened(db, ident):
     return {n for n, in db.execute('SELECT area FROM guild_force_chests WHERE war=?', (ident,))}
 
 
-def _open_chest(db, tw, ident, gid, pid, area, now):
-    if area not in {n for n, _, _ in chest_windows(tw, now)}:
+def _open_chest(db, tw, ident, gid, pid, area, now, key=None):
+    if key:
+        if tw.get('guild_battle2_interact', key).get('baozang_point') != 1:
+            return False
+    elif area not in {n for n, _, _ in chest_windows(tw, now)}:
         return False
     return bool(db.execute("""INSERT OR IGNORE INTO guild_force_chests(war,area,gid,pid,opened)
             SELECT m.war,?,m.gid,m.pid,? FROM guild_conflict_members m
@@ -834,8 +1013,68 @@ async def _update_chests(world, war, now):
                                INTERACT_ENTITY, dict(No=key, com_serial_id=area))
 
 
+def battle2_candidates(world, viewer):
+    if not viewer or viewer.pending or viewer.actor.body.spaceno != BATTLE2_SPACE:
+        return {}
+    hub = _hub(world)
+    side = hub.participants.get(viewer.session.char.id)
+    if not side or not viewer.space_id or viewer.space_id != hub.maps.get(side[1]):
+        return {}
+    actors = force_candidates(world, viewer)
+    actors.update((p.actor.guid, p.actor) for raw, p in guild.online(world).items()
+                  if p is not viewer and not p.pending and p.space_id == viewer.space_id
+                  and p.actor.body.spaceno == BATTLE2_SPACE
+                  and hub.participants.get(raw, (None, None))[1] == side[1])
+    actors.update((a.guid, a) for a in hub.flags.get(side[1], {}).values())
+    return actors
+
+
+def _battle2_objects(world, war, now):
+    """s10005.npc has no positions. Use guild_battle2_stronghold_position.
+    SERVER_DRAFT_POLICY: one draw at each area's centre per authored cooldown.
+    No guessed scatter, off-map machines or personal rewards.
+    """
+    from .p10_scene_seats import _spawn, INTERACT_ENTITY, NPC
+    from .b2_guild_force import battle_objects
+    hub, tw, ident = _hub(world), world.tw, war['id']
+    elapsed = now - (war['ends'] - _force_rules(tw, war['scene'])['last_time'] * 60)
+    if elapsed < 0 or not _battle2_loaded(tw):
+        return
+    flags = hub.flags.setdefault(ident, {})
+    plan = battle_objects(tw, war['scene'], elapsed, 'l')
+    for number, row in plan['points'].items():
+        if number not in flags:
+            no = row['npc_id']
+            serial = next((k for k, n in tw.rows['spaces.s10005.npc'].items() if n['npc_no'] == no), None)
+            if serial is None:
+                continue
+            x, y, z = row['point_position']
+            flags[number] = _spawn(world, 'BattleNpc', no, number, (x, y-row['hight'], z),
+                                   0., NPC, dict(No=no, serial_id=serial))
+    actors = hub.chests.setdefault(ident, {})
+    deposits = hub.deposits.setdefault(ident, {})
+    for area, row in tw.rows['spaces.s10005.interactAreaStuff'].items():
+        if row['inter_region_max'] <= 0:
+            continue
+        cooldowns = set(row['inter_stuff_cd'])
+        if len(cooldowns) != 1 or min(cooldowns) <= 0:
+            continue
+        cycle = int(elapsed // min(cooldowns))
+        if deposits.get(area, (None,))[0] == cycle:
+            continue
+        actors.pop(area, None)
+        index = RANDOM.choices(range(len(row['inter_stuff_list'])), weights=row['inter_stuff_rate'])[0]
+        no = row['inter_stuff_list'][index]
+        key = f"{no}_{row['inter_stuff_state_list'][index]}"
+        deposits[area] = (cycle, key)
+        if key not in plan['interactions'] or key not in tw.rows['components']:
+            continue
+        actors[area] = _spawn(world, 'InteractComEntity', no, area, row['center_coordinate'], 0.,
+                              INTERACT_ENTITY, dict(No=key, com_serial_id=area))
+
+
 def force_candidates(world, viewer):
-    if viewer.actor.body.spaceno != FORCE_SPACE:
+    if viewer.actor.body.spaceno not in FORCE_SPACES:
         return {}
     hub = _hub(world)
     side = hub.participants.get(viewer.session.char.id)
@@ -857,7 +1096,7 @@ async def collect_force(session, name, args):
     Shared controller calls this before acquiring the player lock.
     """
     world, peer = guild.actor(session)
-    if peer is None or peer.actor.body.spaceno != FORCE_SPACE:
+    if peer is None or peer.actor.body.spaceno not in FORCE_SPACES:
         return False
     pid, hub = session.char.id, _hub(world)
     async with guild.guild_lock(world), peer.lock:
@@ -879,7 +1118,7 @@ async def collect_force(session, name, args):
                 else:
                     config = world.tw.get('components', f'{actor.template}_1')
                     task = world.tw.get('collection_stuffs', config['collect_stuff_no'])
-                    hub.opening[pid] = (ident, area, time.time() + task['duration'])
+                    hub.opening[pid] = (ident, area, time.time() + task['duration'], actor)
                     error = 0
         await _reply(peer, 'rpc_interactcom_collect_back', error)
     return True
@@ -900,11 +1139,16 @@ async def _force_tick(world, now):
         war = records[0]
         if war['closed']:
             continue
-        await _update_chests(world, war, now)
-        changed = False
+        if war['scene'] == BATTLE2_SPACE:
+            old = len(hub.flags.get(ident, {}))
+            _battle2_objects(world, war, now)
+            changed = old != len(hub.flags.get(ident, {}))
+        else:
+            await _update_chests(world, war, now)
+            changed = False
         for pending in (hub.building, hub.opening):
             flag = pending is hub.building
-            for pid, (battle, number, due) in tuple(pending.items()):
+            for pid, (battle, number, due, *target) in tuple(pending.items()):
                 if battle != ident:
                     continue
                 peer = players.get(pid)
@@ -914,12 +1158,13 @@ async def _force_tick(world, now):
                 async with peer.lock:
                     side = hub.participants.get(pid)
                     valid = (guild.present(world, peer) and not peer.pending and not peer.combat.dead
-                             and side and side[1] == ident and peer.actor.body.spaceno == FORCE_SPACE
+                             and side and side[1] == ident and peer.actor.body.spaceno == war['scene']
                              and peer.space_id == war['map_id'])
                     if valid and flag:
                         valid = point_at(world.tw, war, now, peer.actor.body.position) == number
                     elif valid:
-                        valid = _near_chest(world, peer, hub.chests[ident].get(number))
+                        chest = hub.chests[ident].get(number)
+                        valid = target and target[0] is chest and _near_chest(world, peer, chest)
                     if valid and now < due:
                         continue
                     del pending[pid]
@@ -928,9 +1173,21 @@ async def _force_tick(world, now):
                         if flag:
                             ok = await db.chat(store.atomic, score, world.tw, ident, side[0], 'flag',
                                                uuid4().hex, int(now), number)
+                            if ok:
+                                await refresh_opponents(world, now)
                         else:
-                            ok = await db.chat(store.atomic, _open_chest, world.tw, ident, side[0],
-                                               pid, number, int(now))
+                            if war['scene'] == BATTLE2_SPACE:
+                                from .p12_pvp_guild_gaps import collect_resource
+                                cycle, key = hub.deposits[ident][number]
+                                if world.tw.get('guild_battle2_interact', key).get('profit'):
+                                    ok = await db.chat(store.atomic, collect_resource, world.tw, war,
+                                                       side[0], pid, number, key, int(now), cycle)
+                                else:
+                                    ok = await db.chat(store.atomic, _open_chest, world.tw, ident,
+                                                       side[0], pid, number, int(now), key)
+                            else:
+                                ok = await db.chat(store.atomic, _open_chest, world.tw, ident, side[0],
+                                                   pid, number, int(now))
                             if ok:
                                 hub.chests[ident].pop(number, None)
                     changed |= bool(ok)
@@ -966,7 +1223,7 @@ async def force_request(world, player, name, now):
                 for pending in hub.force_queue.values():
                     pending.discard(pid)
                 hub.participants.pop(pid, None)
-                if player.actor.body.spaceno == FORCE_SPACE:
+                if player.actor.body.spaceno in FORCE_SPACES:
                     await world.visits.change(player, world.visits.home, reason='force_leave')
                 return
             error = 0
@@ -981,7 +1238,7 @@ async def force_request(world, player, name, now):
                     war = next(iter(wars), None)
                     if flag:
                         _require(war and hub.participants.get(pid) == (gid, war['id'])
-                                 and player.actor.body.spaceno == FORCE_SPACE
+                                 and player.actor.body.spaceno == war['scene']
                                  and player.space_id == hub.maps.get(war['id']) and not player.combat.dead,
                                  NO_FLAG)
                         point = point_at(world.tw, war, now, player.actor.body.position)
@@ -990,18 +1247,25 @@ async def force_request(world, player, name, now):
                         _require(current[point].get('owner') != world.app.codec.wire(gid), NO_FLAG)
                         # SERVER_DRAFT_POLICY: unlock_time is an interruptible
                         # hold, in seconds. Recheck position and roster on every tick.
-                        hold = world.tw.get('guild_force_battle_base', 1)['unlock_time']
+                        hold = _force_rules(world.tw, war['scene'])['unlock_time']
                         hub.building[pid] = (war['id'], point, now + hold)
             except Refuse as exc:
                 error = exc.code
             if entering:
-                back = 'rpc_guild_enter_force_battle_space_back'
-                info = {} if error else await guild.viewer_data(world, pid)
+                scene = war['scene'] if war else scheduled_scene(world.tw, now)
+                back = ('rpc_guild_enter_force_battle2_space_back' if scene == BATTLE2_SPACE
+                        else 'rpc_guild_enter_force_battle_space_back')
+                info = {} if error else await db.chat(
+                    guild.syn_data, world.app.codec, world.tw, pid, set(guild.online(world)), now)
                 await _reply(player, back, error, back, info)
             elif flag:
                 await _reply(player, 'guild_force_battle_build_flag_back', {'errcode': error})
             elif name == 'rpc_guild_force_battle_get_stronghold_info':
                 current = await db.chat(strongholds, world.app.codec, world.tw, war, now)
+                if war and war['scene'] == BATTLE2_SPACE:
+                    for number, flag in hub.flags.get(war['id'], {}).items():
+                        if number in current:
+                            current[number]['id'] = flag.entity.wire_id
                 await _reply(player, 'rpc_guild_battle_total_stronghold_data', current)
             else:
                 data = force_data(world.app.codec, war) if war else {}
@@ -1254,6 +1518,20 @@ def _grant(state, tw, reward):
             state['base'][key] = state['base'].get(key, 0) + reward[key]
 
 
+# avatar/treasure_cave:31,45 stores ID as the map key and calls int(ID).
+# IdManager:46 checks a 16-byte base64-compatible string. Use its decimal
+# subset locally. The wire key is opaque and scoped to this owner's cave.
+def _cave_id(existing):
+    while True:
+        key = str(RANDOM.randrange(10**15, 10**16))
+        if key not in existing:
+            return key
+
+
+def _valid_cave_id(key):
+    return type(key) is str and len(key) == 16 and key.isascii() and key.isdecimal()
+
+
 def cave_npcs(tw, rng=RANDOM):
     """TreasureCaveProp.create stores ID, No, npc_type, text_no and state.
 
@@ -1267,7 +1545,8 @@ def cave_npcs(tw, rng=RANDOM):
         for _ in range(rng.randint(*conf[f'npc{kind}_num'])):
             no = rng.choice(pool)
             tw.get('npcs', no)
-            result[uuid4().hex[:24]] = dict(No=no, npc_type=kind, text_no=-1, state=0)
+            key = _cave_id(result)
+            result[key] = dict(ID=key, No=no, npc_type=kind, text_no=-1, state=0)
     return result
 
 
@@ -1276,14 +1555,23 @@ def restore_treasure(data):
     for key in ('mine_count_leader', 'ts_last_mine'):
         data[HUNT].setdefault(key, 0)
     data[HUNT]['is_active'] = False
-    data.setdefault(LEDGER, {})
+    ledger = data.setdefault(LEDGER, {})
+    # Old drafts had a 24-hex key and no ID. Re-key without rerolling or
+    # resetting a sacrifice / claim, including on a second login.
+    for key, npc in list(ledger.items()):
+        if not _valid_cave_id(key):
+            del ledger[key]
+            key = _cave_id(ledger)
+            ledger[key] = npc
+        npc['ID'] = key
     data[CAVE] = {'npcs': deepcopy(data[LEDGER])}
 
 
 def cave_action(state, tw, name, key, *, extra=False, rng=RANDOM, rolled=None):
     """treasure_cave.py:218/258/272 and treasure_consts.CAVE_STATE_*."""
+    _require(_valid_cave_id(key), CAVE_ID)
     npc = state.get(LEDGER, {}).get(key)
-    _require(npc and _level(tw, state['base']['level'], 8), CAVE_ID)
+    _require(npc and npc.get('ID') == key and _level(tw, state['base']['level'], 8), CAVE_ID)
     conf = tw.get('treasure_cave', CAVE_SPACE)
     result = {}
     if name == 'rpc_treasure_cave_sacrifice':
@@ -1431,7 +1719,8 @@ async def use_compass(world, player, raw_id):
         return False
     async with _hub(world).treasure_lock, player.lock:
         if not guild.present(world, player) or player.pending:
-            return True
+            # Let the outer handler distinguish a pending transfer from logout.
+            return False
         try:
             hunt = create_hunt(world, player, key, int(time.time()))
             code = 0
@@ -1439,6 +1728,8 @@ async def use_compass(world, player, raw_id):
         except Refuse as e:
             code, data = e.code, {}
         await _reply(player, 'treasure_event', 'use_campus', code, data)
+        # Also release the bag action (imp_stuffs:16, stuff_service:221–222).
+        await _reply(player, 'rpc_stuff_operation_back', 1, code, {'No': conf['campus_id']})
     return True
 
 
@@ -1450,7 +1741,8 @@ async def cave_request(world, player, name, args):
             if player.actor.body.spaceno == CAVE_SPACE:
                 await world.visits.change(player, world.visits.home, reason='leave_cave')
             return
-        key = instance_key(args[0])
+        raw = args[0]
+        key = raw.decode('ascii') if type(raw) is bytes and len(raw) == 16 and raw.isdigit() else None
         err = 0
         try:
             _require(player.actor.body.spaceno == CAVE_SPACE and player.space_id == player.session.char.id
@@ -1585,10 +1877,18 @@ def _expire(db, now, tw=None):
 async def tick(world, now):
     """One scheduler per world. Never called under any individual player lock."""
     hub = _hub(world)
-    if hub.active and now >= hub.next_tick:
+    if now >= hub.next_tick:
         hub.next_tick = int(now) + 1
         async with guild.guild_lock(world):
-            finished, hub.active = await world.app.db.chat(store.atomic, _expire, int(now), world.tw)
+            finished = []
+            if hub.active:
+                finished, hub.active = await world.app.db.chat(store.atomic, _expire, int(now), world.tw)
+                if not hub.active:
+                    hub.opponents = {}
+                elif hub.opponents is None or finished:
+                    await refresh_opponents(world, now)
+            if len(world.players) >= 2:
+                await _schedule_force(world, int(now))
             for war in finished:
                 if war['kind'] == 'force':
                     await _show_force(world, war, now=now)
@@ -1627,14 +1927,28 @@ async def tick(world, now):
                 await _notify_hunt(world, hunt, 'mining_over', {}, exc.code)
 
 
-def war_pair(world, attacker, victim):
-    """A targeting filter only. Check the current SQLite war before any damage.
+def _live_guild(world, hub, player):
+    """guild.sync_locked publishes a durable revision for every guild change.
+
+    Avoid copying the full member roster once per target and combat cue.
+    The weak key also separates sessions with the same stored revision.
+    """
+    props = player.actor.properties
+    cached = hub.memberships.get(props)
+    if cached is None or cached[0] != props.revision:
+        wire = props.snapshot_root('guild', View.OWNER).get('gid')
+        cached = hub.memberships[props] = props.revision, guild.parse_id(world, wire)
+    return cached[1]
+
+
+def war_pair(world, attacker, victim, *, now=None):
+    """Check current sessions, live membership and the published war window.
 
     SERVER_DRAFT_POLICY: Honor field safe areas and their exit protection.
     Restrict force battles to the assigned guilds in one private map.
     """
     hub = getattr(world, '_p11_treasure_war', None)
-    if (not hub or not hub.active or victim is None or victim is attacker
+    if (not hub or not hub.opponents or victim is None or victim is attacker
             or victim.pending or victim.combat.dead or attacker.pending or attacker.combat.dead
             or not guild.present(world, attacker) or not guild.present(world, victim)
             or attacker.space_id != victim.space_id):
@@ -1645,19 +1959,24 @@ def war_pair(world, attacker, victim):
     ids = attacker.session.char.id, victim.session.char.id
     if any(p.session.entity.wire_id in world.p11_team.spar.battles for p in (attacker, victim)):
         return False
-    if scene == FORCE_SPACE:
-        first, second = (hub.participants.get(i) for i in ids)
-        return bool(first and second and first[0] != second[0] and first[1] == second[1]
-                    and hub.maps.get(first[1]) == attacker.space_id)
-    if scene not in world.tw.get('guild_declare_war', 1)['war_map']:
+    force = scene in FORCE_SPACES
+    if not force and scene not in world.tw.get('guild_declare_war', 1)['war_map']:
         return False
     groups = []
     for peer in (attacker, victim):
-        if (not _level(world.tw, peer.actor.body.level, 331) or world.p11_team.spar.protected(peer)
+        if (not _level(world.tw, peer.actor.body.level, 331) or not force and world.p11_team.spar.protected(peer)
                 or not peer.actor.properties.has_root('guild')):
             return False
-        groups.append(peer.actor.properties.snapshot_root('guild', View.OWNER).get('gid'))
-    return all(groups) and groups[0] != groups[1]
+        groups.append(_live_guild(world, hub, peer))
+    first, second = groups
+    now = int(time.time() if now is None else now)
+    if force:
+        entry = hub.opponents.get((first, second, scene))
+        return bool(entry and entry[0] <= now < entry[1] and hub.maps.get(entry[2]) == attacker.space_id
+                    and hub.participants.get(ids[0]) == (first, entry[2])
+                    and hub.participants.get(ids[1]) == (second, entry[2]))
+    return any(entry and entry[0] <= now < entry[1] for entry in (
+        hub.opponents.get((first, second, scene)), hub.opponents.get((first, second, 0))))
 
 
 class WarEnded(Exception):
@@ -1677,7 +1996,7 @@ def hit_guard(world, attacker, victim, event_id, fatal):
         if not found or entity != b:
             raise WarEnded
         war, first, second = found
-        if scene == FORCE_SPACE and parties != ((first, war['id']), (second, war['id'])):
+        if scene in FORCE_SPACES and parties != ((first, war['id']), (second, war['id'])):
             raise WarEnded
         if fatal and (saved['attr']['HP'] != 0 or not score(db, tw, war['id'], first, 'kill', event_id, now)):
             raise WarEnded
@@ -1689,11 +2008,11 @@ def _opposed(db, tw, attacker, victim, scene, now):
     a, b = store.membership(db, attacker), store.membership(db, victim)
     if not a or not b or a[0] == b[0]:
         return None
-    kind = 'force' if scene == FORCE_SPACE else 'war'
+    kind = 'force' if scene in FORCE_SPACES else 'war'
     if kind == 'war' and scene not in tw.get('guild_declare_war', 1)['war_map']:
         return None
     for war in current_wars(db, a[0], now, kind):
-        if kind == 'force' and now < war['ends'] - tw.get('guild_force_battle_base', 1)['last_time'] * 60:
+        if kind == 'force' and now < war['ends'] - _force_rules(tw, war['scene'])['last_time'] * 60:
             continue
         if b[0] in (war['host'], war['guest']) and war['scene'] in (0, scene):
             return war, a[0], b[0]
@@ -1706,23 +2025,23 @@ def _opposed(db, tw, attacker, victim, scene, now):
 async def opposed(world, attacker, victim, *, death_event=None, now=None):
     """For the PvP resolver. Handle each confirmed life/death sequence once."""
     now = int(time.time() if now is None else now)
+    if not war_pair(world, attacker, victim, now=now):
+        return False
+    if death_event is None:
+        return True
     scene = attacker.actor.body.spaceno
-    if (scene != victim.actor.body.spaceno or attacker.space_id != victim.space_id
-            or not _level(world.tw, attacker.actor.body.level, 331)
-            or not _level(world.tw, victim.actor.body.level, 331)):
-        return False
     ids = attacker.session.char.id, victim.session.char.id
-    found = await world.app.db.chat(_opposed, world.tw, *ids, scene, now)
-    if not found:
-        return False
-    war, first, second = found
-    if scene == FORCE_SPACE:
-        hub = _hub(world)
-        if (hub.maps.get(war['id']) != attacker.space_id
-                or hub.participants.get(ids[0]) != (first, war['id'])
-                or hub.participants.get(ids[1]) != (second, war['id'])):
+    hub = _hub(world)
+    parties = tuple(hub.participants.get(pid) for pid in ids)
+    tw = world.tw
+
+    def credit(db):
+        found = _opposed(db, tw, *ids, scene, now)
+        if not found:
             return False
-    if death_event is not None:
-        return await world.app.db.chat(store.atomic, score, world.tw, war['id'], first,
-                                       'kill', death_event, now)
-    return True
+        war, first, second = found
+        if scene in FORCE_SPACES and parties != ((first, war['id']), (second, war['id'])):
+            return False
+        return score(db, tw, war['id'], first, 'kill', death_event, now)
+
+    return await world.app.db.chat(store.atomic, credit)

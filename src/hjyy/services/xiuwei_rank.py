@@ -39,6 +39,18 @@ Client evidence (TW 63.1.1.79, archive bytecode and locked tables):
   Local projection only: include positive averages in the distribution before
   clipping to PE_limit_num. No trial scores are inferred from combat power.
 
+- self_data_helper.py:201 reads school_play.week_build_exp[int(suffix)],
+  NOT gongxun. Use the same refresh boundary as cycled_tasks.refresh_school_play.
+  :227 indexes sub_rank_config[1..4].real_sub_param, then character_values,
+  with 0 for the positive sign and 1 for the negative sign, shown as abs.
+  :180 requires arena.last_finish_time and season_score. rank_data[10]
+  and list_data_helper._parse_data_level_score:182 use a scalar score.
+  SERVER_DRAFT_POLICY: earlier finishes break ties, then creation order.
+- dummy_stat_service.py DUMMY_MODE, start_dummy_stat:73 and rank_data[51]
+  real_sub_tag/sub_name select school, timed mode and damage (1) or heal
+  (2, 云梦 only). Keep only completed, server-measured personal bests in a
+  local table. A live dummy_stat_data snapshot can be interrupted or manual.
+
 Server policy, not archive rules: equal scores keep avatars.rowid (creation)
 order so pages are repeatable. That order settles no reward. Gaps kept
 exactly: private guild data is omitted (the client
@@ -46,14 +58,18 @@ shows 暫無). The meaning of rank_get_server_max_level is not in the archive;
 this draft reports the highest committed level on this server.
 """
 from dataclasses import dataclass
+import json
 import re
+import time
+
+from hjyy.storage import xiuwei_rank as store
+from hjyy.sync.store import _unpack
+from .day_play import game_day, week_of
 
 from .level_cap import cap_level
 from .tables import TableError, positive
+from .tw_data import generation_index
 
-RANK_NO = 7
-CAREER_NO = 207
-OPEN_RULE = 32
 PAGE_SIZE = 20
 FIRST_PAGE = 1
 NOT_LISTED = -1
@@ -78,31 +94,89 @@ class Board:
     metric: str = 'xiuwei'
     levels: tuple = (1, 129)
     bucket: tuple = ()
+    params: tuple = ()
+
+
+def _school(tw, group, offset):
+    """The school label is a prefix for power, career and dummy boards.
+    Other labels (total, level range) deliberately have no school.
+    """
+    label = group['sub_name'][offset]
+    matches = [k for k, row in tw.rows['school_show'].items()
+               if row.get('name') and label.startswith(row['name'])]
+    if len(matches) > 1:
+        raise TableError('rank_data', group['no'], reason='ambiguous_school')
+    return matches[0] if matches else None
+
+
+def _metadata(group, conf, name):
+    """Validate both directions, including PE_limit_num against sub_num.
+    The arena table has one more limit than tags. Only named slots exist.
+    """
+    tags = group.get('real_sub_tag', (group['real_tag'],))
+    offset = conf.get('offset', 0)
+    limit = conf.get('PE_limit_num')
+    sizes = group.get('sub_num')
+    host = (2 if group.get('is_allserver') else 3 if group.get('crossserver_type')
+            else 1 if group.get('is_crossserver') else 0)
+    if (group['no'] != conf.get('rank_no') or conf.get('rank_name') != name
+            or any(conf.get(k) != group.get(k) for k in (
+                'real_tag', 'real_sub_tag', 'sub_name', 'school', 'num', 'sub_num',
+                'data_type', 'is_allserver', 'is_crossserver', 'crossserver_type', 'bucket'))
+            or conf.get('hostnum_type') != host or conf.get('no_my_data')
+            or type(offset) is not int or not 0 <= offset < len(tags) or tags[offset] != name
+            or 'real_sub_tag' in group and len(group.get('sub_name', ())) != len(tags)
+            or not positive(limit) or limit > group['num']
+            or (sizes and (offset >= len(sizes) or limit != sizes[offset]))
+            or (not sizes and limit != group['num'])):
+        raise TableError('rank_name_to_config', reason='local_board_contract')
+    return offset, limit
 
 
 def boards(tw):
-    """Return the 11 boards from rank_data[7], checked row by row."""
-    group = tw.get('rank_data', RANK_NO)
-    names = group.get('real_sub_tag')
-    if (group.get('real_tag') != 'xiuwei' or not positive(group.get('num'))
-            or type(names) is not tuple or len(names) != 11):
-        raise TableError('rank_data', RANK_NO, reason='xiuwei_contract')
+    """Read all power boards, requiring one total and one per declared school."""
+    groups = [r for r in tw.rows['rank_data'].values() if r.get('real_tag') == 'xiuwei']
+    if len(groups) != 1:
+        raise TableError('rank_data', reason='xiuwei_contract')
+    group, = groups
     result = {}
-    for offset, name in enumerate(names):
+    for name in group.get('real_sub_tag', ()):
         row = tw.get('rank_name_to_config', name)
-        if (row.get('rank_name') != name or row.get('real_tag') != 'xiuwei'
-                or row.get('offset') != offset or row.get('hostnum_type') != 0
-                or row.get('num') != group['num'] or row.get('data_type') or row.get('no_my_data')):
+        offset, limit = _metadata(group, row, name)
+        school = _school(tw, group, offset)
+        if (row['hostnum_type'] or row.get('data_type') or
+                name != (f'wei_school{school}' if school else 'wei_total')):
             raise TableError('rank_name_to_config', reason='xiuwei_contract')
-        school = None
-        if offset:
-            if name != f'wei_school{offset}' or offset not in tw.rows['school_show']:
-                raise TableError('rank_name_to_config', reason='xiuwei_school')
-            school = offset
-        elif name != 'wei_total':
-            raise TableError('rank_name_to_config', reason='xiuwei_total')
-        result[name] = Board(name, school, row['num'])
+        result[name] = Board(name, school, limit)
+    if {board.school for board in result.values()} != {None, *tw.rows['school_show']}:
+        raise TableError('rank_data', group['no'], reason='xiuwei_school')
     return result
+
+
+def _empty_group(tw, group):
+    """SERVER_DRAFT_POLICY: RankHandler._get_rank_list_back:78–86 accepts
+    an empty page. rank_data has no local-score flag. Preserve the reviewed
+    read-only contracts below without treating every retired board as active.
+    """
+    tags = group.get('real_sub_tag', ())
+    if (not tags or not group.get('sub_num') or group.get('is_hide')
+            or group.get('is_allserver') or group.get('school')):
+        return False
+    if not group.get('is_crossserver'):
+        # Local scalar counters published as matching weekly/lifetime pairs.
+        weekly = {name.removesuffix('_week') for name in tags if name.endswith('_week')}
+        return bool(group.get('permanent_rank') and not group.get('data_type') and weekly
+                    and weekly == {name for name in tags if not name.endswith('_week')})
+    if group.get('crossserver_rule') and group.get('crossserver_type'):
+        return True
+    if group.get('data_type'):
+        return False
+    # Cross-server scalar scores with a family-level player title layout
+    # or a directly indexed activity entry (chef_reborn_base_data.rank_key).
+    tag = group['real_tag']
+    return (tw.rows['rank_right_title_name'].get(tag, {}).get('tag_id') == tag
+            or any(row.get('rank_no') == group['no'] and row.get('rank_key') in tags
+                   for row in tw.rows['chef_reborn_base_data'].values()))
 
 
 def known_board(tw, name):
@@ -115,10 +189,13 @@ def known_board(tw, name):
 
 
 def open_level(tw):
-    row = tw.get('gameplay_opening_rule', OPEN_RULE)
-    if row.get('button_id') != 'rank' or not positive(row.get('level')):
-        raise TableError('gameplay_opening_rule', OPEN_RULE, reason='rank_contract')
-    return row['level']
+    def build():
+        levels = [row.get('level') for row in tw.rows['gameplay_opening_rule'].values()
+                  if row.get('button_id') == 'rank']
+        if len(levels) != 1 or not positive(levels[0]):
+            raise TableError('gameplay_opening_rule', reason='rank_contract')
+        return levels[0]
+    return generation_index(tw, 'rank.open', None, build)
 
 
 def _eligible(row, gate, level_cap):
@@ -129,43 +206,145 @@ def _board(tw, name):
     if not known_board(tw, name):
         raise Rejected('unknown_board')
     conf = tw.get('rank_name_to_config', name)
-    number = conf.get('rank_no')
-    if number == RANK_NO:
+    group = tw.get('rank_data', conf.get('rank_no'))
+    tag = group['real_tag']
+    if tag == 'xiuwei':
         return boards(tw)[name]
-    if (number not in (6, 8, 9, 22, 35, CAREER_NO)
-            or conf.get('hostnum_type') != (2 if number == CAREER_NO else 0)
-            or conf.get('no_my_data') or conf.get('data_type', 0) != (14 if number == 22 else 0)):
-        raise Rejected('unknown_board')
-    group = tw.get('rank_data', number)
-    tags = group.get('real_sub_tag', (group['real_tag'],))
-    offset = conf.get('offset', 0)
-    limit = conf.get('PE_limit_num')
-    if (not positive(limit) or limit > group['num'] or offset not in range(len(tags))
-            or tags[offset] != name or conf['real_tag'] != group['real_tag']):
-        raise TableError('rank_name_to_config', reason='local_board_contract')
-    if number == CAREER_NO:
-        school = offset + 1
-        bucket = group.get('bucket')
-        if (group['real_tag'] != 'shengya' or conf.get('is_allserver') != 1
-                or len(tags) != 10 or name != f'shengya_{school}' or school not in tw.rows['school_show']
-                or bucket != (1000, 200000) or conf.get('bucket') != bucket):
+    empty = _empty_group(tw, group)
+    construction = tag.startswith('feats_')
+    if not empty and not construction and tag not in (
+            'exp', 'fujiatianxia', 'lunjian', 'arena', 'character', 'gongpinglunjian',
+            'achievement_point', 'wood_pile', 'shengya'):
+        raise Rejected('unavailable_board')
+    offset, limit = _metadata(group, conf, name)
+    if empty:
+        return Board(name, None, limit, 'empty')
+    if (conf['hostnum_type'] != (2 if tag == 'shengya' else 0)
+            or conf.get('data_type', 0) != (14 if tag == 'gongpinglunjian' else 0)):
+        raise Rejected('unavailable_board')
+    if construction:
+        school, = group['school']
+        if school not in tw.rows['school_show'] or name != f'feats_{school}_{offset + 1}':
+            raise TableError('rank_name_to_config', reason='construction_contract')
+        return Board(name, school, limit, 'construction', params=(offset + 1,))
+    if tag == 'arena' and name == tag:
+        return Board(name, None, limit, 'arena')
+    if tag == 'character':
+        if name != f'CHARACTER{offset + 1}':
+            raise TableError('rank_name_to_config', reason='character_contract')
+        params = tuple(map(int, tw.get('sub_rank_config', offset + 1)['real_sub_param']))
+        if params[0] not in tw.rows['character_attr'] or params[1:] not in ((), (0,), (1,)):
+            raise TableError('sub_rank_config', offset + 1, reason='character_contract')
+        return Board(name, None, limit, 'character', params=params)
+    if tag == 'wood_pile':
+        match = re.fullmatch(r'wood_pile_(\d+)_(\d+)_(\d+)', name)
+        if not match:
+            raise TableError('rank_name_to_config', reason='dummy_contract')
+        school, mode, kind = map(int, match.groups())
+        if (school != _school(tw, group, offset) or mode not in DUMMY_MODES.values()
+                or kind not in (1, 2)):
+            raise TableError('rank_name_to_config', reason='dummy_school')
+        return Board(name, school, limit, 'wood_pile', params=(mode, kind))
+    if tag == 'shengya':
+        school = _school(tw, group, offset)
+        bucket = group.get('bucket', ())
+        if (school != offset + 1 or name != f'shengya_{school}'
+                or len(group['real_sub_tag']) != len(tw.rows['school_show'])
+                or len(bucket) != 2 or not all(map(positive, bucket)) or bucket[0] > bucket[1]):
             raise TableError('rank_name_to_config', reason='career_contract')
         return Board(name, school, limit, 'shengya', bucket=bucket)
-    if number == 9:
-        if name.startswith('lunjian_school_'):
-            school = int(name.removeprefix('lunjian_school_'))
-            if school in tw.rows['school_show']:
-                return Board(name, school, limit, 'lunjian')
-        else:
-            match = re.fullmatch(r'(\d+)-(\d+)级', group['sub_name'][offset])
-            if match:
-                levels = tuple(map(int, match.groups()))
-                if levels[1] <= 129:
-                    return Board(name, None, limit, 'lunjian', levels)
+    if tag == 'lunjian':
+        school = _school(tw, group, offset)
+        if school and name == f'lunjian_school_{school}':
+            return Board(name, school, limit, 'lunjian')
+        match = re.fullmatch(r'(\d+)-(\d+)级', group['sub_name'][offset])
+        if match:
+            levels = tuple(map(int, match.groups()))
+            if levels[1] <= 129:
+                return Board(name, None, limit, 'lunjian', levels)
     elif name in ('exp', 'gold', 'silver', 'black_coin', 'achievement_point',
                   'fair_lunjian1v1', 'fair_lunjian3v3'):
         return Board(name, None, limit, 'level' if name == 'exp' else name)
-    raise Rejected('unknown_board')
+    raise Rejected('unavailable_board')
+
+
+DUMMY_MODES = {(30, 1): 1, (30, 0): 2, (60, 1): 3, (60, 0): 4}
+
+
+def save_trial(db, pid, school, stat):
+    """Run only on Dummies._finish(manual=False), in the character transaction."""
+    mode = DUMMY_MODES.get((stat['time_limit'], stat['pv_type']))
+    if not mode or stat['ts_end'] - stat['ts_start'] != stat['time_limit']:
+        return
+    db.execute("""CREATE TABLE IF NOT EXISTS local_dummy_best (
+        pid BLOB NOT NULL, school INTEGER NOT NULL, mode INTEGER NOT NULL,
+        damage INTEGER NOT NULL, heal INTEGER NOT NULL, PRIMARY KEY(pid, school, mode))""")
+    db.execute("""INSERT INTO local_dummy_best VALUES (?,?,?,?,?)
+        ON CONFLICT(pid,school,mode) DO UPDATE SET
+        damage=max(damage,excluded.damage),heal=max(heal,excluded.heal)""",
+        (pid, school, mode, stat['sum_damage'], stat['sum_heal']))
+
+
+def trial_scores(db, host, school, mode):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_dummy_best'").fetchone():
+        return {}
+    return {pid: (damage, heal) for pid, damage, heal in db.execute("""
+        SELECT b.pid,b.damage,b.heal FROM local_dummy_best b JOIN avatars a ON a.id=b.pid
+        WHERE a.server_id=? AND a.remove_ts=0 AND b.school=? AND b.mode=?""", (host, school, mode))}
+
+
+def _points(board, saved, tw, week):
+    if board.metric == 'construction':
+        school = saved.get('school_play', {})
+        stamp = school.get('day_play_refresh_time')
+        if not positive(stamp) or week_of(game_day(tw, stamp)) != week:
+            return None
+        value = school.get('week_build_exp', {}).get(board.params[0])
+    else:
+        value = saved.get('character', {}).get('character_values', {}).get(board.params[0])
+        if type(value) is int and board.params[1:] == (1,):
+            value = -value
+    return value if positive(value) else None
+
+
+def committed(db, host, name, tw):
+    """Read the selected score and public columns in one SQLite worker turn."""
+    if name != 'arena' and (not name or not name.startswith(('feats_', 'CHARACTER', 'wood_pile_'))):
+        return store.committed(db, host, name)
+    try:
+        board = _board(tw, name)
+    except Rejected:
+        return store.committed(db, host)
+    scores = {}
+    if board.metric == 'wood_pile':
+        mode, kind = board.params
+        scores = trial_scores(db, host, board.school, mode)
+    week = week_of(game_day(tw, time.time()))
+    rows = []
+    for order, pid, nickname, school, level, document in db.execute("""
+            SELECT a.rowid,a.id,a.nickname,a.school,a.level,s.document
+            FROM avatars a JOIN sync_state s ON s.entity=a.id
+            WHERE a.server_id=? AND a.remove_ts=0 ORDER BY a.rowid""", (host,)):
+        saved = _unpack(json.loads(document))
+        base = saved.get('base', {})
+        school = base.get('school', school)
+        item = dict(pid=pid, order=order, nickname=nickname, school=school,
+                    level=base.get('level', level), xiuwei=saved.get('attr', {}).get('XIUWEI'),
+                    forbid=saved.get('rank', {}).get('forbid_rank', 0))
+        points = None
+        if board.metric == 'arena':
+            arena = saved.get('arena', {})
+            points = arena.get('season_score')
+            item['last_finish_time'] = arena.get('last_finish_time', 0)
+        elif board.school is None or school == board.school:
+            if board.metric == 'wood_pile':
+                if pid in scores and positive(scores[pid][kind - 1]):
+                    points = scores[pid][kind - 1]
+            else:
+                points = _points(board, saved, tw, week)
+        item[board.metric] = points
+        rows.append(item)
+    return rows
 
 
 def _project(tw, board, row, level_cap):
@@ -176,6 +355,8 @@ def _project(tw, board, row, level_cap):
     score = level if metric == 'level' else row.get(metric)
     stage = None
     pid, nickname = row['pid'], row['nickname']
+    if metric == 'arena' and not positive(row.get('last_finish_time')):
+        score = None
     if metric == 'shengya' and type(score) is int:
         score = min(score, board.bucket[1])
     if metric.startswith('fair_lunjian'):
@@ -202,6 +383,8 @@ def standings(tw, rows, name, *, level_cap=None):
 
 
 def _listing(tw, rows, board, level_cap):
+    if board.metric == 'empty':
+        return [], {}
     bucket = {}
     gate = open_level(tw)
     listed = []
@@ -219,7 +402,10 @@ def _listing(tw, rows, board, level_cap):
                 key = str((value - 1) // board.bucket[0])
                 bucket[key] = bucket.get(key, 0) + 1
             listed.append(item)
-    listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
+    if board.metric == 'arena':
+        listed.sort(key=lambda r: (-r['points'], r['last_finish_time'], r['order']))
+    else:
+        listed.sort(key=lambda r: (-r.get('points', r['xiuwei']), r['order']))
     return listed[:board.limit], bucket
 
 
@@ -240,6 +426,8 @@ def entry(row, host, wire):
 
 
 def _own(tw, board, me, listed, host, wire, level_cap):
+    if board.metric == 'empty':
+        return NOT_LISTED, {}
     item = _project(tw, board, me, level_cap)
     position = _index(listed, item['pid'])
     return position, entry(listed[position] if position >= 0 else item, host, wire)

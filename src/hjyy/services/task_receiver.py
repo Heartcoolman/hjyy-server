@@ -1,58 +1,108 @@
-"""One verified Jiangnan hand-in. No arbitrary NPC or task numbers from clients."""
+"""Jiangnan hand-in and inventory projections for active owner tasks."""
 import math
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION, NPC
 from . import chapter_rules as rules, task_materials as materials
-from .tables import TableError
+from .tables import TableError, positive, position
+from .tw_data import generation_index
+from .story_engine import locked_catalog
 from .visibility import Actor, Stationary
 
-NUMBER, SCENE, SERIAL, TEMPLATE = 19080, 5, 643, 19019
+NUMBER = 19080  # Existing local console command: @chapter offer 19080
 HAND_IN = 'task_finish_hand_in_npc'
 HANDED = 'finish_hand_in_npc'
 NORMAL = 'finish_hand_normal_stuffs'
 
 
-def stage(tw):
-    row = tw.get('tasks', NUMBER)
-    if (row.get('no') != NUMBER or row.get('task_type') != 3 or row.get('pre_task')
-            or row.get('post_task') or row.get('receiver_id') != TEMPLATE
-            or not all(row.get(k) == SCENE for k in ('task_npc_world', 'target_space', 'receiver_space_id'))
-            or tw.get('finish_task_dialogs', NUMBER)['talk_content'][0]['npc_no'] != TEMPLATE):
-        raise TableError('tasks', NUMBER, reason='unsupported_receiver')
+def _standalone(row):
+    scene = row.get('receiver_space_id')
+    return (row.get('task_type') == 3 and not row.get('pre_task') and not row.get('post_task')
+            and not row.get('school_no') and not row.get('normal_stuffs_prop')
+            and row.get('normal_stuffs_no') and positive(row.get('receiver_id'))
+            and positive(scene) and scene == row.get('target_space') == row.get('task_npc_world')
+            and position(row.get('target_position')))
+
+
+def _receivers(tw):
+    # The runtime publishes one shared actor for this standalone hand-in family.
+    rows = [row for row in tw.rows['tasks'].values() if _standalone(row)]
+    if len({(row['receiver_space_id'], row['receiver_id']) for row in rows}) > 1:
+        raise TableError('tasks', reason='ambiguous_hand_in_family')
+    return frozenset(row['no'] for row in rows)
+
+
+def numbers(tw):
+    return generation_index(tw, 'task.receivers', None, lambda: _receivers(tw))
+
+
+def stage(tw, number=NUMBER):
+    row = tw.get('tasks', number)
+    npc = row.get('receiver_id')
+    dialog = tw.get('finish_task_dialogs', number)
+    if (number not in numbers(tw) or row.get('no') != number or row.get('finish_npc_no', npc) != npc
+            or dialog.get('task_no') != number or dialog.get('type') != 2
+            or npc not in {page.get('npc_no') for page in dialog.get('talk_content', ())}
+            or any(npc in tw.rows[name].get(number, {}).get('npc_list', ())
+                   for name in ('task_show_npcs', 'task_hide_npcs', 'task_delete_npcs'))):
+        raise TableError('tasks', number, reason='unsupported_receiver')
     return row
+
+
+def placement(tw, row):
+    table = f"spaces.s{row['receiver_space_id']}.npc"
+
+    def unique_point():
+        points = [(k, v) for k, v in tw.rows[table].items() if v.get('npc_no') == row['receiver_id']]
+        if len(points) != 1:
+            raise TableError(table, reason='ambiguous_receiver')
+        serial, point = points[0]
+        if (point.get('serial_id') != serial or not position(point.get('position'))
+                or point.get('is_loaded') != 1):
+            raise TableError(table, serial, reason='invalid_receiver')
+        return point
+
+    return generation_index(tw, 'task.receiver_point', (table, row['receiver_id']), unique_point)
+
+
+def __getattr__(name):
+    # runtime and entrance_npcs read this scene before constructing the actor.
+    if name == 'SCENE':
+        return locked_catalog().get('tasks', NUMBER)['receiver_space_id']
+    raise AttributeError(name)
 
 
 def actor(app, scenes):
     tw = scenes.tw
-    stage(tw)
-    point = scenes.point(SCENE, SERIAL)
-    npc = tw.get('npcs', TEMPLATE)
-    if (point['npc'] != TEMPLATE or point['blocked'] != ('is_loaded',) or point['is_loaded'] != 1
+    row = stage(tw)
+    scene, template = row['receiver_space_id'], row['receiver_id']
+    serial = placement(tw, row)['serial_id']
+    point = scenes.point(scene, serial)
+    npc = tw.get('npcs', template)
+    if (point['npc'] != template or point['blocked'] != ('is_loaded',) or point['is_loaded'] != 1
             or npc.get('chang_task_1') or npc.get('create_server_newbie')
-            or TEMPLATE in tw.rows['local_npc_with_task']
-            or any(TEMPLATE in tw.rows[name].get(NUMBER, {}).get('npc_list', ())
-                   for name in ('task_show_npcs', 'task_hide_npcs', 'task_delete_npcs'))):
-        raise TableError('spaces.s5.npc', SERIAL, reason='unverified_npc')
+            or template in tw.rows['local_npc_with_task']):
+        raise TableError(f'spaces.s{scene}.npc', serial, reason='unverified_npc')
     entity = app.entity('Npc', new_id())
-    data = {'No': TEMPLATE, 'serial_id': SERIAL, 'base': {'GraphParameters': {}}}
+    data = {'No': template, 'serial_id': serial, 'base': {'GraphParameters': {}}}
     return Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
-                 Stationary(point['position'], point['yaw']), SERIAL, TEMPLATE)
+                 Stationary(point['position'], point['yaw']), serial, template)
 
 
-def nearby(world, player):
+def nearby(world, player, row):
     npc, body = world.task_receiver, player.actor.body
-    if not npc or body.spaceno != SCENE or player.pending or player.air.active:
+    if not npc or body.spaceno != row['receiver_space_id'] or player.pending or player.air.active:
         return False
     member = player.view.members.get(npc.guid)
-    return (member is not None and member.actor is npc and npc.template == TEMPLATE
+    return (member is not None and member.actor is npc and npc.template == row['receiver_id']
+            and npc.placement == placement(world.tw, row)['serial_id']
             and math.dist(body.position, npc.body.position) <= rules.NPC_RADIUS)
 
 
 def validate(state, tw, tid):
-    row = stage(tw)
     item = state['tasks_data'][tid]
+    row = stage(tw, item['No'])
     flags = {rules.DESTINATION, rules.DIALOG, NORMAL, HANDED}
     derived = materials.progress(state, tw, tid)
     fields = set(item) - {'No', 'ID', 'state'}
@@ -66,6 +116,24 @@ def validate(state, tw, tid):
 
 
 def refresh(state, tw):
-    for tid, item in state['tasks_data'].items():
-        if tid != 'current_task_id' and item.get('No') == NUMBER:
+    from . import chapter, cycled_tasks
+    for tid, item in chapter.instances(state['tasks_data']):
+        if item.get('No') in numbers(tw):
             item.update(materials.progress(state, tw, tid))
+            continue
+        if item.get('state') != chapter.DOING:
+            continue
+        row = tw.rows['tasks'].get(item['No'], {})
+        if row.get('need_collection_stuff_no'):
+            # World._watch runs the shared mining timer only with an
+            # AdventureProp. A new player may have no adventure history.
+            state.setdefault('adventure', {})
+        if tid in cycled_tasks.school_ids(tw) or (row.get('normal_stuffs_no') and row.get('task_type') == 1):
+            # Keep required and held counts in the same revision as purchases
+            # and material transfers to the next task.
+            chapter._refresh_material_progress(state, tw, tid)
+        elif row.get('task_type') == 5 and row.get('seller_stuff_no'):
+            # TW task_checker:285–290 reads even zero-count seller entries.
+            from . import p9_jianghu_adventure
+            if p9_jianghu_adventure.goal_task(tw, item['No']):
+                chapter._refresh_material_progress(state, tw, tid)

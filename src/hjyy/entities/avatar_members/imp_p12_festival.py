@@ -15,6 +15,7 @@ async def request(session, name, args):
 # festival_rebate_service:96, festival_taqing_new_task:374, festival_cloth_lottery_service:64/67,
 # festival_box_rebate_service:29. Boxes use the existing rpc_use_stuff[_multi] handlers.
 ROUTES = {name: Method(request, arity, 'catalog') for name, arity in {
+    'rpc_guren_zhisi_worship': (1,),  # guren_zhisi_service:19
     rules.SHOP: (3, 4), rules.SIGN: (2,), rules.ONLINE: (1,), rules.TASK: (1,),
     rules.REDEEM: (2,), rules.WINTER: (2,), rules.CHOOSE: (1,), rules.COMMIT: (2,),
     rules.COMPOSE: (5,), rules.REBATE: (2,), rules.TOKEN: (2,),

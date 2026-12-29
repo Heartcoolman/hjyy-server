@@ -205,7 +205,7 @@ _GROUPS = (
         rpc_xy_tour_unlock_space_forever rpc_xy_tour_vote
     """),
     ('侠缘休闲', 2, """
-        action_state_reply_agree action_state_reply_disagree jiayuan_pray_drop_pid
+        jiayuan_pray_drop_pid
         rpc_couple_jump_start_jump rpc_do_invite_couple_sitdown rpc_xy_double_instance_push_gate
         rpc_xy_double_instance_reunion rpc_xy_party_get_title_stuff rpc_xy_party_put_title_stuff
         rpc_xy_party_send_invitations rpc_xy_tour_buy_ticket rpc_xy_tour_use_experience_coupon
@@ -381,6 +381,15 @@ _PARTY = {
 # face_deal_consts:9–12, imp_face_deal:10, face_to_face_deal:269–277,291–299.
 _FACE = {f'rpc_{verb}_face_deal': f'e_rpc_try_{verb}_a_face_deal'
          for verb in ('launch', 'cancel', 'receive', 'reject')}
+
+
+def received_deal_failure():
+    # face_deal_confirm_page:214 and face_deal_consts:13. The buyer
+    # listens for the query result separately from the receive operation.
+    return 'rpc_face_deal_back', dict(event='e_rpc_try_fetch_received_face_deal',
+                                      errcode=CLOSED, is_other=False)
+
+
 # imp_homeworld_bank:13–72 and imp_interactcom_farm:59–71. Error events carry
 # no successful inventory, prices, tokens, house instances or transaction ids.
 _REFRESH = frozenset("""
@@ -407,6 +416,10 @@ async def reject(session, name, args):
     session.log('world', event='frozen_feature_rejected', category_name=category,
                 rpc_name=name, reason='level_cap' if name in _FACE or category == CAP_CATEGORY else 'frozen')
     if category == CAP_CATEGORY:
+        # zhenfa_data_handle:937 sends the integer formation number.
+        # imp_formation:34–50 uses E_OP_ACTIVATE for the terminal error.
+        if name == 'rpc_formation_activate' and type(args[0]) is int:
+            return await session.reply('rpc_formation_operation_back', 5, 121706, {})
         return await session.reply('rpc_notice_pop', LEVEL, [])
     if name in _PARTY:
         return await session.reply('rpc_xy_party_operation_callback', _PARTY[name], CLOSED, {})

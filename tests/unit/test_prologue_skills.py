@@ -6,7 +6,7 @@ from hjyy.entities.avatar_members import imp_combat
 from hjyy.services import battle_fields, skill_panel
 from hjyy.services.combat import SCHOOL_RES_MAX
 from hjyy.services.tw_data import TwData
-from tests.unit.test_school_skills_p1a import _World, _character, _cast_args
+from tests.unit.test_school_skills_p1a import _World, _character, _cast_args, _monster
 
 
 class PrologueSkills(unittest.IsolatedAsyncioTestCase):
@@ -23,8 +23,18 @@ class PrologueSkills(unittest.IsolatedAsyncioTestCase):
         self.world.add(p)
         return p
 
-    async def cast(self, p, no, tid=1):
-        return await p.combat.begin(self.world, p, _cast_args(no, tid), 100.0)
+    async def cast(self, p, no, tid=1, *, target=b''):
+        return await p.combat.begin(self.world, p, _cast_args(no, tid, target), 100.0)
+
+    def tutorial_enemy(self, p):
+        task = self.tw.get('tasks', 15238)
+        scene = task['special_monsters_world']
+        self.assertEqual(scene, p.actor.body.spaceno)
+        pos = task['special_monsters_pos'][0][0]
+        p.actor.body.position = pos
+        actor = self.world.add_monster(_monster(
+            self.tw, no=task['special_monsters_no'][0][0], scene=scene, pos=pos))
+        return actor.entity.wire_id
 
     async def test_default_buttons_for_every_school_with_prologue(self):
         entries = self.tw.rows['xinshou_info']
@@ -38,9 +48,41 @@ class PrologueSkills(unittest.IsolatedAsyncioTestCase):
                     p = self.player(school, scene=info['space_no'][0], done=(info['unlock_task_no'],))
                     p.state['attr']['SCHOOL_RES'] = SCHOOL_RES_MAX
                     original = deepcopy(p.state['skills'])
-                    self.assertIsNone(await self.cast(p, panel['default_skill']))
+                    main = number = panel['default_skill']
+                    row = self.tw.get('skill', f'{main}_1')
+                    target = b''
+                    # SkillUseHelper:64–74,562–569 selects a target and may
+                    # replace the button's skill before reporting a cast.
+                    # The tutorial only unlocks the slot, never free targeting.
+                    if row.get('target_type') == 3 or (row.get('skill_class') == 4 and row.get('magic_ids')):
+                        reason = 'cast_target_not_visible' if row.get('target_type') == 3 else 'cast_target_party'
+                        self.assertEqual(await self.cast(p, main), reason)
+                        self.assertIsNone(p.combat.cast)
+                        mode, number = row['skill_change_on_start']
+                        self.assertEqual(mode, 3)
+                        replacement = self.tw.get('skill', f'{number}_1')
+                        target = (p.actor.entity.wire_id if 4 in replacement['target_party']
+                                  else self.tutorial_enemy(p))
+                        self.assertEqual(await self.cast(p, main, target=target), reason)
+                    self.assertIsNone(await self.cast(p, number, target=target))
+                    self.assertEqual((p.combat.cast.main, p.combat.cast.row['id']), (main, number))
                     self.assertEqual(p.state['skills'], original)
                     self.assertEqual(p.state['base']['level'], 1)
+
+    async def test_tutorial_support_buttons_keep_their_original_cast_for_eligible_allies(self):
+        for number in (310, 327):
+            with self.subTest(number=number):
+                p = self.player(school=3)
+                ally = _character(self.tw, guid=2, school=3, level=1, scene=p.actor.body.spaceno)
+                if self.tw.get('skill', f'{number}_1')['target_type'] == 3:
+                    ally.combat.dead = True
+                    ally.state['attr']['HP'] = 0
+                self.world.add(ally)
+                original = deepcopy(p.state['skills'])
+                self.assertIsNone(await self.cast(p, number, target=ally.actor.entity.wire_id))
+                self.assertEqual(p.combat.cast.row['id'], number)
+                self.assertEqual(p.state['skills'], original)
+                self.assertEqual(p.state['base']['level'], 1)
 
     async def test_start_end_and_departure_use_live_progress(self):
         p = self.player(done=())

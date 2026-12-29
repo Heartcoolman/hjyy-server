@@ -35,7 +35,7 @@ from hjyy.sync.adventure import COLLECTED
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import FieldError, LIVE_VERSION
 from hjyy.sync.schema import View
-from . import battle_effects, battle_math, day_play, equipment, kill_rewards, lunjian
+from . import battle_effects, battle_math, combat, day_play, equipment, kill_rewards, lunjian
 from . import lunjian_battle, mail, piaomiaolu
 from . import p12_pvp_guild_gaps as gaps
 from . import p11_fair_lunjian as fair, p11_treasure_guild_war as treasure, p11_schedule
@@ -138,6 +138,12 @@ class Member:
     shown: dict = field(default_factory=dict)
     restoring: bool = False
     common: object = None
+    rates: dict = field(default_factory=dict)
+    suit_skills: tuple = ()
+    suit_party: tuple = ()
+    suit_cooldowns: dict = field(default_factory=dict)
+    suit_shields: dict = field(default_factory=dict)
+    recorded_life: dict = field(default_factory=dict)
 
     @property
     def maximum(self):
@@ -175,7 +181,11 @@ class Room:
     warcraft_wave: int = -1
     next_tactics: float = 0
     barracks: dict = field(default_factory=dict)
-    soldiers: dict = field(default_factory=dict)
+    units: dict = field(default_factory=dict)
+    waves: dict = field(default_factory=dict)
+    general_due: dict = field(default_factory=dict)
+    captured_at: dict = field(default_factory=dict)
+    engines: dict = field(default_factory=dict)
     revision: int = 0
     notices: list = field(default_factory=list)
     results: dict = field(default_factory=dict)
@@ -194,12 +204,26 @@ class Room:
 
 
 @dataclass(eq=False)
+class Spectator:
+    player: object
+    room: Room
+    origin: tuple
+    source_epoch: int
+    epoch: int | None = None
+    shown: dict = field(default_factory=dict)
+    restoring: bool = False
+    effects: dict = field(default_factory=dict)
+    enabled: bool = False  # Combat.begin and battle_hits.report refuse casts.
+
+
+@dataclass(eq=False)
 class Hub:
     world: object
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     queue: dict = field(default_factory=dict)
     rooms: dict = field(default_factory=dict)
     by_pid: dict = field(default_factory=dict)
+    watchers: dict = field(default_factory=dict)
     invites: dict = field(default_factory=dict)
     task: asyncio.Task | None = None
 
@@ -249,9 +273,53 @@ def _present(world, room, member):
             and player.view.epoch == member.epoch and player.actor.body.spaceno == room.scene)
 
 
+def spectator(world, player):
+    hub = getattr(world, '_p11_pvp', None)
+    if hub and player is not None:
+        watch = hub.watchers.get(player.session.char.id)
+        if watch and watch.player is player:
+            return watch
+
+
+def watching_here(world, player):
+    watch = spectator(world, player)
+    if (watch and watch.epoch == player.view.epoch and player.space_id == watch.room.raw
+            and player.actor.body.spaceno == watch.room.scene and not player.pending
+            and watch.room.phase in (PREPARE, FIGHT) and _live(world, player)):
+        return watch
+
+
+def watch_candidates(world, player):
+    watch = watching_here(world, player)
+    if not watch:
+        return {}
+    # Normal Visibility subscriptions filter private properties and forward
+    # public movement / skill streams. Watchers never join room.members.
+    return {m.player.actor.guid: m.player.actor for m in watch.room.members.values()
+            if _present(world, watch.room, m) and not _hidden(m)}
+
+
+async def _enter_watchers(world, hub, room):
+    for watcher in tuple(hub.watchers.values()):
+        if watcher.room is not room or watcher.epoch is not None:
+            continue
+        player = watcher.player
+        async with player.lock:
+            if (not _live(world, player) or player.pending or player.view.epoch != watcher.source_epoch
+                    or spectator(world, player) is not watcher):
+                continue
+            # Fair 1005 shares the archived lunjian[1].mid_pos.
+            pos = world.tw.get('lunjian', 1)['mid_pos']
+            yaw = world.scenes.entrance(room.scene)['yaw'] or 0.
+            await world.visits.story_transfer(player, room.scene, pos, yaw, 'p11-watch',
+                                              space_id=world.app.codec.wire(room.raw))
+            watcher.epoch = player.view.epoch
+
+
 def busy(world, player):
     hub = getattr(world, '_p11_pvp', None)
-    return bool(hub and (player.session.char.id in hub.queue or player.session.char.id in hub.by_pid))
+    return bool(hub and (player.session.char.id in hub.queue or player.session.char.id in hub.by_pid
+                         or spectator(world, player)))
 
 
 def battle_for(world, player):
@@ -276,11 +344,15 @@ def _scene(tw, key):
 
 def supported(tw, number):
     # Scene 1005 is shared with ordinary 论剑 and already handled by Visits.
+    if number == treasure.BATTLE2_SPACE:
+        return True  # never expose the private guild map to public scene candidates
     return bool(tw and GROUND in getattr(tw, 'rows', {})
                 and any(number == _scene(tw, key) for key in PLAY))
 
 
 def candidates_for(world, scene_id, viewer):
+    if scene_id == treasure.BATTLE2_SPACE:
+        return treasure.battle2_candidates(world, viewer)
     room = battle_for(world, viewer)
     if room is None or scene_id != room.scene:
         return {} if supported(world.tw, scene_id) else None
@@ -295,6 +367,9 @@ def candidates_for(world, scene_id, viewer):
     if room.key == MOBA:
         # Each viewer owns one local CommonPlay entity representing this room.
         # It remains in scope as the avatar traverses the map.
+        # Reinforcements have BattleNpc models but no matching monster row.
+        actors.update((u.actor.guid, u.actor) for u in room.units.values()
+                      if u.actor.entity.kind == 'BattleNpc')
         play = room.members[viewer.session.char.id].common
         if play:
             actors[play.guid] = play
@@ -340,11 +415,14 @@ async def flush_visible(world, player):
     a currently subscribed actor. The ordinary delivery cursor stays intact,
     and a real character edit underneath a temporary stat is covered again.
     """
+    await lunjian_battle.flush_vitals(world, player)
     room = battle_for(world, player)
-    if room is None:
-        return
-    viewer = room.members[player.session.char.id]
-    if not _present(world, room, viewer):
+    watch = watching_here(world, player)
+    if watch:
+        room, viewer = watch.room, watch
+    elif room and _present(world, room, room.members[player.session.char.id]):
+        viewer = room.members[player.session.char.id]
+    else:
         return
     now = time.time()
     keep = set()
@@ -360,7 +438,7 @@ async def flush_visible(world, player):
         cached = viewer.shown.get(actor.guid)
         if cached and cached[0] is not subscription:
             cached = None
-        token = (getattr(actor.properties, 'revision', None), target.hp, id(target.attrs),
+        token = (getattr(actor.properties, 'delivery_revision', None), target.hp, id(target.attrs),
                  target.attrs.get('MP'), target.attrs.get('SCHOOL_RES'),
                  tuple((n, fx.start, fx.stacks) for n, fx in target.effects.items()),
                  viewer.restoring, target.restoring)
@@ -444,18 +522,30 @@ def _match_event(tw, key, phase, error=0, **data):
     return _event(key, phase, data, error)
 
 
+def client_tip(code):
+    """imp_bumper_boats.py:21–24 forwards this dict to E_DUNGEON_EVENT_TIP.
+
+    slide_heading_tip_manager.py:36 maps hint_time to length, then
+    boss_skill_tip.py:66–68,53 passes it to cc.DelayTime. Use the same
+    event's five seconds from hp_bar_handler.py:201–204 for offline tips.
+    """
+    return 'rpc_show_client_tip', {'text_id': code, 'hint_time': 5.0}
+
+
 async def _push(world, player, *frames):
     if _live(world, player):
-        async with movement_delivery(player.session):
-            await world.flush_owner(player)
-            for frame in frames:
-                await player.session.reply(*frame)
+        with combat.measure_phase('push_ms'):
+            async with movement_delivery(player.session):
+                await world.flush_owner(player)
+                for frame in frames:
+                    await player.session.reply(*frame)
 
 
 async def _write(world, player, callback, *, operation=None, extra=None):
-    receipt = await world.change_locked(player, operation or uuid4().hex, callback,
-                                        extra_commit=extra)
-    await world.app.db.delivered(receipt)
+    with combat.measure_phase('commit_ms'):
+        receipt = await world.change_locked(player, operation or uuid4().hex, callback,
+                                            extra_commit=extra)
+        await world.app.db.delivered(receipt)
 
 
 def _party(world, player):
@@ -699,6 +789,7 @@ def _spawn(tw, room, member, *, revive=False):
 
 
 def _assemble(world, key, selected, now):
+    from . import battle_hits
     tw = world.tw
     scene = _scene(tw, key)
     tw.get('scene_info', scene)
@@ -715,7 +806,9 @@ def _assemble(world, key, selected, now):
             # SERVER_DRAFT_POLICY: fair, 平起 and 剑冢 use normalized templates.
             normalized = key in (*fair.MODES, NEW, CHIJI)
             worn = fair.loadout(tw, base, gems) if key in fair.MODES else {}
-            attrs = fair.normalized(tw, base, level, worn=worn) if normalized else attr
+            books = (fair.book_bonuses(tw, peer.actor.properties, base, now)
+                     if key in fair.MODES else {})
+            attrs = fair.normalized(tw, base, level, worn=worn, books=books) if normalized else attr
             if normalized:
                 attrs['SCHOOL_RES'] = 0
             if key in fair.MODES:
@@ -728,6 +821,13 @@ def _assemble(world, key, selected, now):
             member = Member(raw, peer.session.entity.wire_id, peer, base, camp, origin, attrs,
                             rating, int(attr.get('XIUWEI', 0)), entry.tid or raw,
                             int(attrs['HP_MAX']), available=pool.copy(), worn=worn)
+            if not normalized:
+                # Freeze private gear and armory at entry for OLD/MOBA only.
+                gear = battle_hits._worn(peer.actor)
+                member.rates = battle_hits.combat_rates(
+                    peer.actor, gear, tw, pvp=True, config=battle_math.battle_config(world))
+                member.suit_skills = equipment.conditional_suits(gear, tw, body.school)
+                member.suit_party = tuple(p.session.char.id for p in entry.peers)
             for item in worn.values():
                 item['ID'] = new_id().hex()
             if key == CHIJI:
@@ -811,7 +911,8 @@ def _projection(tw, room, member):
     return {key: common}
 
 
-async def _sync_locked(world, room, member):
+async def _sync_locked(world, room, member, *, opening=False):
+    """Keep room-only vitals in Member. Only mirror the mode's declared roots."""
     patch = _projection(world.tw, room, member)
     gaps.project_battle(world.tw, room, member, patch)
     revision = room.revision
@@ -821,23 +922,26 @@ async def _sync_locked(world, room, member):
             data[name].update(changes)
         return b'p11-battle'
 
-    await _write(world, member.player, mutate)
+    if opening or not combat.live_edit(world, member.player, patch, mutate):
+        await _write(world, member.player, mutate)
     member.revision = revision
 
 
 async def _transfer_locked(world, room, member, *, reconnect=False):
     player = member.player
-    if room.key == MOBA:
-        member.common = _common_actor(world, player)
     xyz, yaw = _spawn(world.tw, room, member)
     if reconnect and member.last_position:
         xyz = member.last_position
-    await _sync_locked(world, room, member)
+    await _sync_locked(world, room, member, opening=True)
     member.shown.clear()
     await _push(world, player, _match_event(world.tw, room.key, 3, idx=member.camp,
                                              space_no=room.scene))
     await world.visits.story_transfer(player, room.scene, xyz, yaw, 'p11-enter',
                                       space_id=world.app.codec.wire(room.raw))
+    if room.key == MOBA:
+        # Visits._transfer replaces the body. The old map's position would
+        # keep CommonPlay out of this owner's visibility subscription.
+        member.common = _common_actor(world, player)
     member.epoch = player.view.epoch
     member.last_position = tuple(xyz)
 
@@ -877,9 +981,11 @@ def _prepare(world, room, now):
         room.touch(3, state='before')
     else:
         if room.key == MOBA:
-            # zhulu_time[1].time_start. Locked scene duration bounds the match.
+            # zhulu_time[1].time_start. The earlier 272_111 timer triggers
+            # the HP comparison, scene_info bounds the room lifetime.
             warmup = tw.get('zhulu_time', 1)['time_start']
-            duration = tw.get('scene_info', room.scene)['duration'] - warmup
+            duration = min(tw.get('scene_info', room.scene)['duration'] - warmup,
+                           tw.get('wanfa_events', '272_111')['e10_jishishijian'])
         else:
             cfg = tw.get(room.key, 1)
             warmup, duration = cfg['prepare_during'], cfg['battle_time']
@@ -1082,6 +1188,8 @@ def _field_tick(world, room, now):
 
 
 def _boss_damage(world, room, source, actor, amount, now):
+    if room.key == MOBA:
+        return _zhulu_hit(world, room, source, actor, amount, now)
     actor.body.attrs['HP'] = max(0, actor.body.attrs['HP'] - amount)
     actor.body.publish(actor)
     if actor.body.attrs['HP']:
@@ -1114,6 +1222,8 @@ def _can_act(world, room, member, now):
 
 def forbid_move(world, player):
     """Keep ordinary movement rules outside the current private scene."""
+    if spectator(world, player):
+        return True
     room = battle_for(world, player)
     if not room:
         return False
@@ -1152,7 +1262,11 @@ class CastContext:
             skill = {}
         return growth, self.member.attrs.copy(), skill
 
-    def apply(self, additions, debit):
+    @staticmethod
+    def clock():
+        return time.time()
+
+    def apply(self, additions, debit, *, suit=None):
         # Dismount may have yielded. A new control effect, elimination or
         # reconnect must invalidate this cast, never clear a later effect.
         now = time.time()
@@ -1165,13 +1279,31 @@ class CastContext:
             return False
         if attrs != self.member.attrs or additions != self.member.effects:
             self.member.attrs = attrs
-            self.member.effects = additions.copy()
+            _set_effects(self.member, additions.copy())
             self.member.hp = min(self.member.maximum, self.member.hp)
             self.room.touch()
+        if suit and self.member.suit_skills:
+            _publish_suits(self.world, self.room, self.member, suit, now)
         return True
 
 
+def _publish_suits(world, room, member, change, now):
+    member.suit_cooldowns.update(change.cooldowns)
+    if change.restore:
+        member.hp = min(member.maximum, member.hp + change.restore)
+    for no, level, area in change.allies:
+        for ally in room.side(member.camp):
+            if (ally is member or ally.raw not in member.suit_party or not ally.hp or not _present(world, room, ally)
+                    or area is not None and math.dist(member.player.actor.body.position,
+                                                       ally.player.actor.body.position) > area):
+                continue
+            battle_effects.apply(ally.effects, world.tw, no, now, room.scene, level=level, battle=True)
+            room.touch()
+
+
 def cast_context(world, player, now):
+    if watch := spectator(world, player):
+        return watch
     room = battle_for(world, player)
     if room is None:
         return None
@@ -1182,6 +1314,8 @@ def cast_context(world, player, now):
 
 def valid_party(player, actor, row):
     world = getattr(getattr(getattr(player, 'session', None), 'app', None), 'world', None)
+    if spectator(world, player):
+        return False
     room = battle_for(world, player)
     if room is None:
         return None
@@ -1192,6 +1326,10 @@ def valid_party(player, actor, row):
     party = row.get('target_party') or (0,)
     heal = row.get('type') == 6
     if actor.entity.kind == 'Monster':
+        if room.key == MOBA:
+            unit = room.units.get(actor.guid)
+            if not unit or unit.camp == source.camp or actor.body.died is not None:
+                return False
         return room.bosses.get(actor.guid) is actor and 0 in party and not heal
     target = world.players.get(actor.guid)
     if target is None or target.actor is not actor or battle_for(world, target) is not room:
@@ -1220,6 +1358,48 @@ def _attributes(world, room, member, now):
     return result
 
 
+def _set_effects(member, effects):
+    """A recast starts a fresh pool. Ordinary hits keep its remainder."""
+    from . import battle_hits
+    for no in tuple(member.suit_shields):
+        if no not in effects or effects[no] is not member.effects.get(no):
+            del member.suit_shields[no]
+    battle_hits.record_life(member.recorded_life, member.effects, effects, member.hp)
+    member.effects = effects
+    battle_effects.init_shields(effects, {'HP': member.hp, 'HP_MAX': member.maximum},
+                                member.suit_shields, {})
+
+
+def _restore_member(world, room, member, now):
+    from . import battle_hits
+    if member.recorded_life and member.hp:
+        result = battle_hits.life_due(world.tw, member.recorded_life, member.effects, now, room.scene)
+        if result:
+            effects, saved, ready = result
+            _set_effects(member, effects)
+            for no in ready:
+                member.recorded_life.pop(no, None)
+            member.hp = min(member.maximum, max(member.hp, saved))
+            room.touch()
+
+
+def _member_impact(world, room, member, hit, now, source=None):
+    from . import battle_hits
+    _restore_member(world, room, member, now)
+    effects = battle_effects.active(member.effects, now, room.scene, battle=True)
+    bonus = None
+    if source is not None and room.key in fair.MODES:
+        def bonus(hit):
+            return fair.strike_bonus(source, member, hit)
+    impact = battle_hits.resolve_health(
+        world.tw, hit, member.hp, member.maximum, effects, now, room.scene,
+        shields=member.suit_shields, records=member.recorded_life, bonus=bonus)
+    if effects != member.effects:
+        _set_effects(member, effects)
+    member.hp = impact.hp
+    return impact
+
+
 def _dead(world, room, target, now, attacker=None):
     target.died = now
     target.death_hit = None
@@ -1227,6 +1407,8 @@ def _dead(world, room, target, now, attacker=None):
     target.hp = 0
     target.channel = None
     target.effects.clear()
+    target.suit_shields.clear()
+    target.recorded_life.clear()
     if attacker:
         attacker.kills += 1
     if room.key in FIELDS:
@@ -1368,7 +1550,7 @@ def resolve_field(world, player, field, now):
             effects = member.effects.copy()
             fields._apply_one_buff(world.tw, effects, buff, index, now, room.scene, True)
             if effects != member.effects:
-                member.effects = effects
+                _set_effects(member, effects)
                 member.hp = min(member.hp, member.maximum)
                 room.touch()
     return True
@@ -1393,62 +1575,132 @@ def resolve_hit(world, player, targets, cast, point, now):
         growth = cast.growth  # a field with its own level-one power row
     else:
         growth = fair.normalized_skill(world.tw, cast) if normalized else cast.growth
-    if not point.get('damage_pct') or growth is None:
-        return 'p11_unsupported_cue'
     source = room.members[player.session.char.id]
+    if not point.get('damage_pct'):
+        # TW hit_points[804_1_80401] is a friendly record_hp application
+        # without a damage component. Keep every effect inside the room.
+        if not point.get('buffs') or any(a.entity.kind != 'Avatar' or not valid_party(player, a, cast.row)
+                                        for a in targets):
+            return 'p11_unsupported_cue'
+        staged = {source: battle_effects.active(source.effects, wall, room.scene, battle=True)}
+        battle_hits._apply(world.tw, staged[source], point, 1, 0, wall, room.scene, True)
+        for index, actor in enumerate(targets):
+            member = room.members[world.players[actor.guid].session.char.id]
+            if member not in staged:
+                staged[member] = battle_effects.active(member.effects, wall, room.scene, battle=True)
+            battle_hits._apply(world.tw, staged[member], point, 2, index, wall, room.scene, True,
+                               source_guid=player.actor.guid)
+        for member, effects in staged.items():
+            if effects != member.effects:
+                _set_effects(member, effects)
+                room.touch()
+        return
+    if growth is None:
+        return 'p11_unsupported_cue'
     hits = []
     for actor in targets:
         if not valid_party(player, actor, cast.row):
             return 'p11_target'
-        boss = actor.entity.kind == 'Monster'
-        dest = None if boss else room.members[world.players[actor.guid].session.char.id]
+        monster = actor.entity.kind == 'Monster'
+        dest = None if monster else room.members[world.players[actor.guid].session.char.id]
         heal = cast.row.get('type') == 6
-        if not boss and (dest.camp == source.camp) != heal:
+        if not monster and (dest.camp == source.camp) != heal:
             return 'p11_side'
-        hit = battle_math.calculate(world.tw, 'player', _attributes(world, room, source, wall),
-                                    actor.body.attrs if boss else _attributes(world, room, dest, wall),
-                                    cast.row, growth, point, pvp=not boss, boss=boss)
-        if dest is not None and (
-                hit.heal and (6 in dest.effects or battle_effects.has(dest.effects, 'fb_skill_heal'))
-                or not hit.heal and battle_hits._invincible(dest.effects)):
-            hit = battle_math.Hit(0, False, False, hit.heal)
+        boss = monster and (room.key != MOBA or actor.body.point.template.get('base_type') == 'BOSS')
+        attacker = battle_hits.with_rates(_attributes(world, room, source, wall),
+                                          source.rates, pvp=not monster)
+        if source.suit_skills and battle_effects.has(source.effects, 'must_cri_next_atk'):
+            attacker['MUST_CRI'] = 1
+        victim = actor.body.attrs if monster else battle_hits.with_rates(
+            _attributes(world, room, dest, wall), dest.rates, pvp=True)
+        hit = battle_math.calculate(world.tw, 'player', attacker, victim,
+                                    cast.row, growth, point, pvp=not monster, boss=boss, scene=room.scene,
+                                    config=battle_math.battle_config(world))
         hits.append((actor, dest, hit))
     if _hidden(source):
         source.effects = battle_effects.active(source.effects, wall, room.scene, battle=True, casting=True)
         room.touch()
     packets = []
     attack = battle_hits._attack(player.actor, point, cast.yaw)
+    landed = []
     for actor, dest, hit in hits:
         amount = max(0, hit.amount)
-        if amount and room.key in fair.MODES and dest is not None and not hit.heal:
-            amount = fair.strike_bonus(source, dest, hit)
-            hit = battle_math.Hit(amount, hit.critical, hit.blocked, hit.heal)
+        if dest is not None:
+            impact = _member_impact(world, room, dest, hit, wall, source)
+            hit, amount = impact.hit, impact.hit.amount
         if dest is None:
             if actor.guid not in room.bosses:
                 continue
+            effects = battle_effects.active(actor.body.effects, wall, room.scene, battle=True)
+            impact = battle_hits.monster_impact(world.tw, actor.body, hit, effects, wall)
+            actor.body.effects = effects
+            hit, amount = impact.hit, impact.changed
             _boss_damage(world, room, source, actor, amount, wall)
         elif hit.heal:
-            source.healed += min(dest.maximum - dest.hp, amount)
-            dest.hp = min(dest.maximum, dest.hp + amount)
+            restored = impact.changed
+            source.healed += restored
+            if restored and dest.suit_skills:
+                change = battle_hits.suit_event(world.tw, dest.suit_skills, dest.effects,
+                                                dest.suit_cooldowns, wall, room.scene, healed=True)
+                _publish_suits(world, room, dest, change, wall)
         elif amount:
             room.activity = True
             dest.hits[source.raw] = wall
-            dealt = min(amount, dest.hp)
+            dealt = impact.changed
             source.damage += dealt
             dest.taken += dealt
             dest.channel = None
-            dest.hp = max(0, dest.hp - amount)
             if not dest.hp:
                 _dead(world, room, dest, wall, source)
+            elif dest.suit_skills:
+                change = battle_hits.suit_event(
+                    world.tw, dest.suit_skills, dest.effects, dest.suit_cooldowns, wall,
+                    room.scene, hp=dest.hp, maximum=dest.maximum, before=dest.hp + dealt,
+                    blocked=hit.blocked)
+                _publish_suits(world, room, dest, change, wall)
+                if change.rebound and source.hp:
+                    rebound = battle_math.Hit(int(dealt * change.rebound), False, False, False)
+                    reflected = _member_impact(world, room, source, rebound, wall).changed
+                    source.taken += reflected
+                    dest.damage += reflected
+                    if not source.hp:
+                        _dead(world, room, source, wall, dest)
             if room.key in fair.MODES:
                 fair.recover_damage(room, source, dest, dealt, wall)
         if room.key in fair.MODES and dest is not None and dest.hp and amount:
             fair.proc(world.tw, room, source, dest, hit.heal, wall)
+        if amount and not hit.heal:
+            landed.append(dest)
         packets.append(battle_hits._behit(actor, hit, cast.row))
         if dest and dest.hp == 0:
             dest.death_hit = [attack, packets[-1]]
+    if landed and source.hp and source.suit_skills:
+        change = battle_hits.next_attack(world.tw, source.effects,
+                                         [(m.effects, ()) for m in landed if m and m.hp],
+                                         wall, room.scene)
+        _publish_suits(world, room, source, change, wall)
+        battle_hits.suit_event(world.tw, source.suit_skills, source.effects,
+                               source.suit_cooldowns, wall, room.scene, dealt=True)
     _decide(world, room, wall)
     battle_hits._packed(player.actor, attack, packets)
+    if packets:
+        room.touch()
+
+
+async def push_hit_locked(world, player, targets):
+    """imp_combat owns these locks already. Other viewers catch up in _broadcast."""
+    room = battle_for(world, player)
+    if not room:
+        return
+    victims = [a for a in targets if a is not player.actor and a.entity.kind == 'Avatar']
+    for actor in (*victims, player.actor):
+        peer = world.players.get(actor.guid)
+        if not peer or peer.actor is not actor or not peer.lock.locked():
+            continue
+        member = room.members.get(peer.session.char.id)
+        if member and member.player is peer and _present(world, room, member):
+            await _sync_locked(world, room, member)
+            await combat.finish(world, peer)
 
 
 
@@ -1495,9 +1747,9 @@ def _seed_areas(world, room):
     """One immutable draw per area, materialized once when a player approaches.
 
     SERVER_DRAFT_POLICY: choose one point at the validated region centre
-    instead of guessing floor heights for scattered spawns. Reserve the
-    nearest medicine chest for the starting sector, use the regional weights
-    elsewhere. InteractPointStuff also contains mounts and traps, not boxes.
+    instead of guessing floor heights for scattered spawns. All areas,
+    including 82, use their own inter_stuff_rate. InteractPointStuff also
+    contains mounts and traps, not boxes.
     """
     tw = world.tw
     cfg = tw.get(GROUND, 1)
@@ -1508,11 +1760,7 @@ def _seed_areas(world, room):
         ids = row['inter_stuff_list']
         weights = row['inter_stuff_rate']
         require(len(ids) == len(weights) and sum(weights) > 0, fair.DB_ERROR)
-        if serial == 82:
-            no = 25022  # components['25022_1'].reward_list: 三和丹
-            require(no in ids and weights[ids.index(no)] > 0, fair.DB_ERROR)
-        else:
-            no = fair.RANDOM.choices(ids, weights=weights)[0]
+        no = fair.RANDOM.choices(ids, weights=weights)[0]
         status = row['inter_stuff_state_list'][ids.index(no)]
         obj = tw.get('components', f'{no}_{status}')
         require(status == 1 and obj['stuff_id'] == no, fair.DB_ERROR)
@@ -1527,8 +1775,7 @@ def _reveal_areas(world, room, position):
         return
     tw = world.tw
     reach = tw.get(GROUND, 1)['aoi_distance']
-    # The initial chest is still resolved from its area + component.
-    for serial in sorted(tuple(room.loot), key=lambda n: n != 82):
+    for serial in tuple(room.loot):
         no, xyz, reward = room.loot[serial]
         if math.hypot(position[0] - xyz[0], position[2] - xyz[2]) > reach:
             continue
@@ -1786,6 +2033,12 @@ def _decide(world, room, now):
         return
     winner = None
     if room.key in FIELDS:
+        if room.key == MOBA and room.engines:
+            # wanfa_events[272_115,272_112] watches cart death and compares
+            # remaining HP. Preserve the local player-kill tiebreak on a draw.
+            carts = {side: actor.body.attrs['HP'] for side, actor in room.engines.items()}
+            if min(carts.values()) == 0 or (now >= room.deadline and carts[1] != carts[2]):
+                winner = max(carts, key=carts.get)
         if room.key != MOBA:
             limit = world.tw.get(room.key, 1)['win_score']
             if max(room.score.values()) >= limit:
@@ -1840,10 +2093,17 @@ def _advance(world, room, now):
                     _finish_collect(world, room, member, now)
                 except Reject:
                     member.channel = None
+        _restore_member(world, room, member, now)
         if member.effects:
             active = battle_effects.active(member.effects, now, room.scene, battle=True)
             if len(active) != len(member.effects):
-                member.effects = active
+                if member.suit_skills:
+                    from . import battle_hits
+                    if battle_hits.revealed(member.effects, active):
+                        change = battle_hits.suit_event(world.tw, member.suit_skills, active,
+                                                        member.suit_cooldowns, now, room.scene, revealed=True)
+                        _publish_suits(world, room, member, change, now)
+                _set_effects(member, active)
                 member.hp = min(member.maximum, member.hp)
                 room.touch()
     gaps.advance_room(world, room, now)
@@ -1990,7 +2250,7 @@ def _common_actor(world, player):
     no = world.tw.get('common_plays', 25)['id']
     entity = world.app.entity('CommonPlay', new_id())
     fields = Properties(entity.guid, props.COMMON_PLAY, LIVE_VERSION, dict(No=no, wanfa_data=dict(No=no)))
-    return Actor(entity, fields, player.actor.body, template=no)
+    return Actor(entity, fields, player.actor.body, template=no, instance_wide=True)
 
 
 def _common_frame(member, event, data):
@@ -2009,6 +2269,14 @@ def _moba_begin(world, room):
     room.next_tactics = room.starts + cfg['time_zhanfa1']
     room.touch('29', cur_time=int(room.starts), time_to_refresh=cfg['time_zhanfa1'])
     gaps.open_zhulu(world, room)
+    positions = tw.get('zhulu_position', 1)
+    for camp in (1, 2):
+        no = positions[f'nuche{camp}']
+        require(no in tw.get('wanfa_events', '272_115')['e73_npc_die'], fair.DB_ERROR)
+        room.engines[camp] = _zhulu_spawn(world, room, no, camp, positions[f'p_base{camp}'],
+                                          room.starts, cart=True)
+        room.general_due[camp] = room.starts + cfg['time_barrack1']
+    room.touch('20', time_to_refresh=cfg['time_barrack1'])
 
 
 def _tactic_wave(world, room, wave):
@@ -2063,36 +2331,164 @@ def _map_data(room):
                 barrack_infos=[f'{point}_{camp}' for point, camp in sorted(room.barracks.items())])
 
 
-def _soldier_positions(tw, room, now):
-    """A projection of configured, active waves for the map, never fake kills.
+# The cart and general pairs have identical npcs_show / monsters_show
+# model_ids 3319..3322 and 6410001 / 6410201 skills. The soldier models
+# differ. Local mapping by faction, lane and weapon (proto_monsters
+# 64104/64105 -> 刀盾普攻/弓箭普攻). Both central lines use the archer.
+_ZHULU_COMBAT = {
+    328003: 64100, 328004: 64101, 328005: 64102, 328006: 64103,
+    328007: 64106, 328008: 64105, 328009: 64105, 328010: 64104,
+    328011: 64109, 328012: 64108, 328013: 64108, 328014: 64107,
+}
 
-    SERVER_DRAFT_POLICY: expose each spawn for one interval. No archived
-    BattleNPC path, combat HP or prototype exists for the 328xxx series in
-    npcs_fight_template. The damage_conf and buffs_value data alone do not
-    establish attack amounts. Do not fabricate damage or rewards for them.
-    """
+
+@dataclass
+class FieldUnit:
+    actor: Actor
+    npc: int
+    camp: int
+    spawned: float
+    origin: tuple
+    route: tuple = ()
+    general: int = 0
+    cart: bool = False
+    line: int = 0
+
+
+def _zhulu_spawn(world, room, no, camp, pose, now, *, general=0, cart=False, line=0):
+    tw = world.tw
+    require(tw.get('npcs', no)['is_battle_type'], fair.DB_ERROR)
+    number = _ZHULU_COMBAT.get(no)
+    serial = line or no
+    if number:
+        if general or cart:
+            require(tw.get('npcs_show', no)['model_id'] ==
+                    tw.get('monsters_show', number)['model_id'], fair.DB_ERROR)
+        point = MonsterPoint.template_at(tw, room.scene, serial, number, pose[:3], pose[3])
+        level = dict(tw.get('zhulu_soldier_line', 1)['match_monsterlevel'])[room.band]
+        template = dict(point.template, level=level)
+        point = replace(point, template=template, attrs=battle_math.monster_attrs(tw, template))
+        actor = point.create(world.app)
+        actor.instance_wide = cart
+        room.bosses[actor.guid] = actor
+    else:
+        from .p10_scene_seats import NPC, _spawn
+        actor = _spawn(world, 'BattleNpc', no, serial, pose[:3], pose[3], NPC,
+                       dict(No=no, serial_id=serial))
+    route = ()
+    if line:
+        # s24001.patrol starts at the corresponding lane, in reverse
+        # x order on both sides. 9/10 start east, 11/12 west.
+        row = tw.rows.get('spaces.s24001.patrol', {}).get((9 if line <= 8 else 21) - line, {})
+        route = tuple(row[f'point{i}'] for i in range(1, len(row)+1) if f'point{i}' in row)
+    room.units[actor.guid] = FieldUnit(actor, no, camp, now, tuple(pose[:3]), route, general, cart, line)
+    return actor
+
+
+def _zhulu_hit(world, room, source, actor, amount, now):
+    unit = room.units[actor.guid]
+    actual = min(amount, actor.body.attrs['HP'])
+    if not actual or source.camp == unit.camp:
+        return
+    actor.body.attrs['HP'] -= actual
+    actor.body.publish(actor)
+    room.activity = True
+    if unit.npc in world.tw.get('zhulu_pingfen', 1)['gc_id']:
+        source.siege += actual
+    if actor.body.attrs['HP']:
+        return
+    actor.body.died = now
+    del room.bosses[actor.guid]
+    del room.units[actor.guid]
+    if unit.general:
+        # ZhuLu.do_event:53 and BattleMobaService.save_barrack_info:868.
+        source.capture += 1
+        camp = 3000 + source.camp
+        room.barracks[unit.general] = camp
+        room.captured_at[unit.general] = now
+        room.general_due[unit.general] = now + world.tw.get('zhulu_time', 1)['time_barrack']
+        room.touch('21', point=unit.general, killer_camp=camp)
+        room.touch('27', **_map_data(room))
+    elif unit.cart:
+        room.touch('24', nuche_no=unit.npc, lose_faction=3000 + unit.camp)
+    else:
+        room.touch()
+
+
+def _patrol(unit, speed, now):
+    # No run_move_speed on the 64104..9 templates. SERVER_DRAFT_POLICY:
+    # use move_speed[1].run along the 3-D route at a constant speed.
+    remaining = max(0., now - unit.spawned) * speed
+    actor = unit.actor
+    start = unit.origin
+    for end in unit.route:
+        length = math.dist(start, end)
+        if length and remaining < length:
+            xyz = tuple(a + (b - a) * remaining / length for a, b in zip(start, end))
+            yaw = math.atan2(end[0] - start[0], end[2] - start[2])
+            if actor.entity.kind == 'Monster':
+                actor.body.position, actor.body.yaw = xyz, yaw
+            else:
+                actor.body = Stationary(xyz, yaw)
+            return True
+        remaining -= length
+        start = end
+    return not unit.route
+
+
+def _soldier_tick(world, room, now):
+    tw = world.tw
     line, cfg = tw.get('zhulu_soldier_line', 1), tw.get('zhulu_reborn_param', 1)
-    elapsed = now - room.starts
-    groups = {3001: [], 3002: []}
-    for slot in range(1, 13):
-        pos = line[f'p_soldier{slot}']
-        stamp = elapsed - line[f'time_soldier{slot}']
-        if stamp < 0:
+    for point, due in tuple(room.general_due.items()):
+        if now < due:
             continue
-        delta = stamp % line[f'interval_soldier{slot}']
-        for number, delay in line[f'c_soldier{slot}']:
+        del room.general_due[point]
+        room.barracks.pop(point, None)
+        room.captured_at.pop(point, None)
+        positions = tw.get('zhulu_position', 1)
+        _zhulu_spawn(world, room, positions[f'general{point}'], 0, positions[f'p_barrack{point}'],
+                      due, general=point)
+        room.touch('31', point=point)
+    for slot in range(1, 13):
+        interval = line[f'interval_soldier{slot}']
+        start = room.starts + line[f'time_soldier{slot}']
+        if now < start:
+            continue
+        wave = start + int((now - start) // interval) * interval
+        for index, (number, delay) in enumerate(line[f'c_soldier{slot}']):
+            due = wave + delay
+            if due > now or room.waves.get((slot, index)) == wave:
+                continue
+            room.waves[slot, index] = wave
             no = int(number)
-            side = 3001 if no in cfg['blue_soldier'] else 3002
-            if no not in cfg['blue_soldier'] and no not in cfg['red_soldier']:
-                continue
+            camp = 1 if no in cfg['blue_soldier'] else 2
+            require(camp == 1 or no in cfg['red_soldier'], fair.DB_ERROR)
             if slot >= 9:
-                barrack = 1 if slot in (9, 10) else 2
-                if room.barracks.get(barrack) != side:
+                point = 1 if slot < 11 else 2
+                if room.barracks.get(point) != 3000 + camp or due < room.captured_at[point]:
                     continue
-            if delay > delta or len(groups[side]) // 2 >= min(cfg['limit_soldier'], cfg['limit_mapsoldier']):
+            if sum(1 for u in room.units.values() if u.line) >= cfg['limit_soldier']:
                 continue
-            if tw.get('npcs', no)['is_battle_type']:
-                groups[side].extend((pos[0], pos[2]))
+            _zhulu_spawn(world, room, no, camp, line[f'p_soldier{slot}'], due, line=slot)
+    speed = tw.get('move_speed', 1)['run']
+    for guid, unit in tuple(room.units.items()):
+        if not unit.line:
+            continue
+        if not _patrol(unit, speed, now) or (
+                not unit.route and now >= unit.spawned + line[f'interval_soldier{unit.line}']):
+            room.bosses.pop(guid, None)
+            del room.units[guid]
+
+
+def _soldier_positions(tw, room):
+    # BattleMobaService.save_soldier_info:892 reads flat X/Z pairs by
+    # faction. Read the live actors so a kill cannot leave a stale marker.
+    limit = tw.get('zhulu_reborn_param', 1)['limit_mapsoldier']
+    groups = {3001: [], 3002: []}
+    for unit in room.units.values():
+        if unit.line and len(groups[3000 + unit.camp]) // 2 < limit:
+            x, _, z = unit.actor.body.position
+            groups[3000 + unit.camp].extend((x, z))
     return groups
 
 
@@ -2114,8 +2510,7 @@ def _moba_tick(world, room, now):
                 and math.dist(m.player.actor.body.position, actor.body.position) <= item['area']]
         if len(near) == 1:
             _take_tactic(world, room, near[0], index, now)
-    # A map request must not force a new wave or alter combat statistics.
-    room.soldiers = _soldier_positions(tw, room, now)
+    _soldier_tick(world, room, now)
 
 
 async def _common_request(world, room, member, args, now):
@@ -2131,7 +2526,7 @@ async def _common_request(world, room, member, args, now):
     if event == 'e_request_map':
         packet = _common_frame(member, '27', _map_data(room))
     elif event == 'e_request_soldiers':
-        packet = _common_frame(member, '30', room.soldiers or {3001: [], 3002: []})
+        packet = _common_frame(member, '30', _soldier_positions(world.tw, room))
     elif event == 'e_moba_start_jiesuan':
         require(room.phase == DONE and room.results, fair.NOT_FIGHTING)
         packet = _event(MOBA, 28, _moba_result(room))
@@ -2497,7 +2892,7 @@ async def _recover_results(world, player):
             apply(player.actor.properties.snapshot(View.STORE))
         except (FieldError, day_play.Unsupported):
             # Same pack remains claimable after clearing space; no second score.
-            await _push(world, player, ('rpc_show_client_tip', {'text_id': fair.FULL}))
+            await _push(world, player, client_tip(fair.FULL))
             continue
         await _write(world, player, apply, operation=f'p11:pack:{battle}:{pid.hex()}', extra=mark)
     return True
@@ -2645,6 +3040,8 @@ async def tick(world, now=None):
         for room in list(hub.rooms.values()):
             try:
                 _advance(world, room, now)
+                if room.phase in (PREPARE, FIGHT):
+                    await _enter_watchers(world, hub, room)
                 if room.phase in (PREPARE, FIGHT, ENDED):
                     await gaps.move_in_room(world, room, now)
                     await _broadcast(world, room)
@@ -2702,7 +3099,7 @@ def _key(name):
 
 def _failure(tw, name, key, code):
     if name == 'common_play_do_event':
-        return 'rpc_show_client_tip', {'text_id': code}
+        return client_tip(code)
     if name in fair.TEAM_EVENTS:
         return 'battle_team_event', fair.TEAM_EVENTS[name], code, dict(battle_team_type=fair.TEAM)
     if name in GEAR:
@@ -2716,7 +3113,7 @@ def _failure(tw, name, key, code):
     if name.endswith('_match'):
         return _match_event(tw, key, 2 if 'remove' in name else 1, code)
     if name == 'rpc_check_cross_pvp_rank':
-        return 'rpc_show_client_tip', {'text_id': code}
+        return client_tip(code)
     action = {'fair_lunjian_collect_teji': 5, 'fair_lunjian_reward': 4,
               'battlefield_fire_fire': 14, 'battlefield_collect_lose_fire': 15,
               'chiji_leave_feiting': 1, 'chiji_leave_space': 7,
@@ -2736,7 +3133,7 @@ async def _personal(world, player, name, args, now):
         # rank_main._check_cross_pvp_rank_back:270 removes an unavailable tab.
         # Offline only. Do not dispatch a cross-server query or fabricate a list.
         await _push(world, player, ('rpc_check_cross_pvp_rank_back', rank, False),
-                    ('rpc_show_client_tip', {'text_id': fair.CLOSED}))
+                    client_tip(fair.CLOSED))
     elif name == 'chiji_remove_first_season_level':
         # BattleFieldMatchNew.show_battle_battle_grounds_score:872 clears
         # the first-promotion tip. No independent success RPC exists.
@@ -2844,7 +3241,8 @@ async def _in_room(world, player, room, name, args, now):
             frame = ('chiji_stuff_operation_back', STUFF[name], 0, detail)
         elif name.endswith('_collect_buff'):
             _take_buff(world, room, member, *args, now)
-            return
+            await _sync_locked(world, room, member)
+            return await _push(world, player)
         else:
             event = 14 if name == 'battlefield_fire_fire' else 15 if name == 'battlefield_collect_lose_fire' else 5
             _start_collect(world, room, member, event, args[0], now)
@@ -2870,13 +3268,14 @@ async def intercept(session, name, args):
         return False
     async with state(world).lock, player.lock:
         if battle_for(world, player) is not room:
-            return True
+            return False
         member = room.members[player.session.char.id]
         now = time.time()
+        if name in ('rpc_abandon_collect', 'rpc_ahead_finish_collect') and not member.channel:
+            return False
         if name == 'rpc_abandon_collect':
-            if member.channel:
-                member.channel = None
-                room.touch()
+            member.channel = None
+            room.touch()
             return True
         response = ('rpc_interactcom_collect_back' if name == 'rpc_interactcom_collect'
                     else 'rpc_interactcom_finish_collect_back')
@@ -2911,6 +3310,11 @@ async def handle(session, name, args):
         try:
             require(len(args) == REQUESTS[name] + len(KEYWORDS.get(name, ())))
             require(_live(world, player) and not player.pending, fair.NOT_WORLD)
+            # dispatcher flattens keywords into args. Reject the separate poker
+            # protocol before resolving a room, even for a valid Zhulu eid.
+            if (name == 'common_play_do_event'
+                    and getattr(session, 'rpc_shape', {}).get('positional_count') == 3):
+                raise Reject(fair.INVALID)
             if name in fair.TEAM_EVENTS:
                 hub.invites = {k: v for k, v in hub.invites.items() if v[1] > now}
                 data = await fair.team_request(world, player, name, args, now, hub)

@@ -7,20 +7,23 @@ Evidence (63.1.1.79):
   skill_grjs_spend and upgrade_fix_value; their columns are level_N.
 * common/property_define/avatar/guild.py get_skill_data: level_init rows (plus
   hired guests) capped by guild_player_level[level].level_max.
-* guild_skill_learning2.py:355: a new skill is unlocked only by home building 8.
+* guild_skill_learning2.py:155,355,412 and guild_skill_data[14..20].unlock_build_id_level
+  ((1,8,2),) require guild_estate_unlock[8] (level 2 演武堂, prerequisite 7).
+  A guild rank or a personal skill level is not a home building.
   An old skill is unlocked only when get_skill_data lists it; with the building
   its limit is the player cap, without it the listed value.
 * Old cost: guild_skill_cost[level + 1] banggong / tongqian / gerenjianshe,
   paid from player_base guild_dkp / gold / guild_building_score.
 * calculate_total_dkp_consumed()[0] <= 0 hides the reset button.
-* rpc_guild_init_all_skills: guild_skill_config[1] price_type 3, price 1000000,
-  cd 7 days; texts 209088 (cooling down), 209095 (nothing learned).
+* guild_skill_learning2:533,556 rpc_guild_init_all_skills: guild_skill_config[1]
+  price_type 3, price 1000000, cd 7 days. HD/bin_table/index110#0 text_msg
+  209088 (cooldown), 209089 (reset all, cost and cooldown only), 209095 (nothing learned).
 * guild_property_handler: learn_skill_back only refreshes the panel from
   avatar.guild; rpc_notify_guild_learn_skill_back is a no-op there and its
   recipient is unproven, so it is not sent.
 
-Gaps kept: home building 8 is not implemented, so new skills stay locked; hired
-guest skills and the yanwu cap are not modelled; skills and their GANG_* bonus
+Gaps kept: construction is not implemented. Only guilds with an actual saved
+hall can learn the new skills. Hired guests are not modelled. Skills and their GANG_* bonus
 are kept after leaving a guild (inference). The reset refund is not shown
 anywhere in the client, so a reset that passes every other check is refused
 instead of destroying learned levels.
@@ -52,6 +55,24 @@ def prop_name(tw, skill_id):
 
 def player_cap(tw, player_level):
     return tw.rows['guild_player_level'].get(player_level, {}).get('level_max', 0)
+
+
+def hall_unlocked(tw, skill_id, buildings):
+    """GuildSkillLearningPopup:162–165 and guild_consts:538–539.
+
+    buildings is GuildObj.guild_home_world_get_building_info(), never a
+    client value. CREATE and RECYCLE count, construction does not.
+    """
+    row = tw.get('guild_skill_data', skill_id)
+    if not buildings or not row.get('isnew_skill'):
+        return False
+    for _, no, level in row['unlock_build_id_level']:
+        building = tw.get('guild_estate_unlock', no)
+        if (not building.get('unlock_skill') or building['build_level'] < level
+                or not any(info.get('state') in (2, 3) and info.get('level', 1) >= level
+                           for info in buildings.get(no, {}).get('buildings', {}).values())):
+            return False
+    return True
 
 
 def level_limit(tw, skill_id, player_level, building_unlocked=False):
@@ -131,6 +152,20 @@ def gang_leaves(data, tw):
             if not row.get('isnew_skill')}
 
 
+def fixed_bonuses(data, tw):
+    """GuildProperty.get_guild_new_skill_up_info:6647–6658, guild_skill_data
+    14/15 increase *both* attacks. 16–20 each increase one element.
+    """
+    levels = data.get(sync.ROOT, {}).get('guild_skill_level', {})
+    learned = {no: level for no, level in levels.items()
+               if tw.rows['guild_skill_data'].get(no, {}).get('isnew_skill')}
+    values = attr_add(tw, learned)
+    for suffix in ('MIN', 'MAX'):
+        if bonus := values.pop(f'ATK_{suffix}_P_M', 0):
+            values[f'P_ATK_{suffix}'] = values[f'M_ATK_{suffix}'] = bonus
+    return values
+
+
 def root_of(player):
     document = player.actor.properties
     if not document.has_root(sync.ROOT):
@@ -138,10 +173,10 @@ def root_of(player):
     return document.snapshot_root(sync.ROOT, View.STORE)
 
 
-def upgrade_code(tw, root, base, skill_id):
+def upgrade_code(tw, root, base, skill_id, *, buildings=None):
     """(code, cost) for one more level of skill_id."""
     level = root['guild_skill_level'].get(skill_id, 0)
-    unlocked, limit = level_limit(tw, skill_id, base['level'])
+    unlocked, limit = level_limit(tw, skill_id, base['level'], hall_unlocked(tw, skill_id, buildings))
     if not unlocked:
         return SKILL_LOCKED, None
     cost = next_cost(tw, skill_id, level + 1) if level < limit else None
@@ -183,7 +218,12 @@ async def learn(session, name, args):
     async with core.guild_lock(world):
         if core.actor(session)[1] is not player:
             return
-        code = await _member(world, player, session, name)
+        if not core.ready(player):
+            core.gap(session, name, 'schema_not_integrated')
+            code = core.PARA
+        else:
+            member, buildings = await world.app.db.chat(core.skill_context, world.tw, session.char.id)
+            code = core.OK if member else core.NO_GUILD_DATA
         if code == core.OK and (type(skill_id) is not int
                                 or skill_id not in world.tw.rows['guild_skill_data']):
             code = core.PARA
@@ -192,7 +232,7 @@ async def learn(session, name, args):
                 if core.actor(session)[1] is not player:
                     return
                 code, cost = upgrade_code(world.tw, root_of(player),
-                                          core.base_of(player), skill_id)
+                                          core.base_of(player), skill_id, buildings=buildings)
                 if code == core.OK:
                     def upgrade(state):
                         levels = state[sync.ROOT]['guild_skill_level']
@@ -203,9 +243,12 @@ async def learn(session, name, args):
                                 state['base'][field] -= amount
 
                     def require_membership(db, entity, saved):
-                        member = store.membership(db, entity)
-                        if not member or world.app.codec.wire(member[0]) != saved['guild']['gid']:
+                        current, halls = core.skill_context(db, world.tw, entity)
+                        if current != member or world.app.codec.wire(member[0]) != saved['guild']['gid']:
                             raise core.GuildError(core.NO_GUILD_DATA)
+                        if (world.tw.get('guild_skill_data', skill_id).get('isnew_skill')
+                                and not hall_unlocked(world.tw, skill_id, halls)):
+                            raise core.GuildError(SKILL_LOCKED)
 
                     try:
                         await core.sync_locked(world, player, mutate=upgrade,

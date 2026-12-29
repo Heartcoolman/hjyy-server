@@ -1,0 +1,37 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-28T16:57:43+0800",
+  "exported_count": 2,
+  "failed_count": 0,
+  "total_rows": 18883,
+  "total_bytes": 1574847,
+  "elapsed_sec": 0.06,
+  "exported": [
+    {
+      "table": "sensitive_intercept",
+      "file": "tables/sensitive_intercept.json",
+      "source": "bin_table",
+      "row_count": 100,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 56254,
+      "sha256": "67c95cdae5ca1827c54140d0aff77fb863f43bac139dd8d6a731af52b3a8a646"
+    },
+    {
+      "table": "sensitive_shield",
+      "file": "tables/sensitive_shield.json",
+      "source": "bin_table",
+      "row_count": 18783,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1518593,
+      "sha256": "a7bf51a27a75bf39d6ab8c7856e1a97ad5c10291a0ed21206d000898c51b9772"
+    }
+  ],
+  "failures": []
+}

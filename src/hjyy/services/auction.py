@@ -17,8 +17,8 @@ Client evidence (TW 63.1.1.79 bytecode)
 
 SERVER_DRAFT_POLICY (no table or client evidence)
 - Mail titles and bodies: the templates behind those numbers are not extracted.
-- The mail service rejects bound item numbers, so bound winnings are credited
-  to the bag from escrow and only announced by mail.
+- Existing bound winnings use durable parcel escrow with a mail notice.
+  Unbound sets and unsold goods use claimable mail (auction_sale_setting.info).
 - direct_buy_delay and safe_days are not applied.
 - all_server_limit, class_limit and class_limit_block count open lots.
 - The fee is floor(price * fee_rate), and the next bid rounds up add_ratio.
@@ -90,6 +90,14 @@ def end_time(tw, start):
     if moment >= noon:
         end += timedelta(days=1)
     return int(end.timestamp())
+
+
+def extended_deadline(tw, lot, now):
+    """auction_sale_setting[1].extend_time and extend_time_limit, in seconds."""
+    rules = config(tw)
+    end, used = lot['end_time'], lot['extend_total']
+    extra = max(0, min(now + rules['extend_time'] - end, rules['extend_time_limit'] - used))
+    return end + extra, used + extra
 
 
 def next_price(lot, ratio):
@@ -185,7 +193,7 @@ def settle_due(db, tw, now):
 async def settlement(app, now=None):
     """Close every due lot once. Returns the characters that now hold parcels."""
     await app.db.chat(store.ensure_schema)
-    return await app.db.chat(store.immediate, settle_due, app.world.tw, now or clock())
+    return await app.db.chat(store.immediate, settle_due, app.world.tw, clock() if now is None else now)
 
 
 async def collect(app, entity):
@@ -250,7 +258,7 @@ class Call:
 
     async def one(self, lot_id):
         lot = await self.read(store.lot, trade.text_id(lot_id))
-        if lot is None or lot['status'] != store.OPEN:
+        if lot is None or lot['status'] != store.OPEN or lot['end_time'] <= clock():
             raise Refused(AUCTION_NOT_EXIST)
         return lot
 
@@ -258,7 +266,7 @@ class Call:
         lots = []
         for lot_id in ids:
             lot = await self.read(store.lot, trade.text_id(lot_id))
-            if lot is not None and lot['status'] == store.OPEN:
+            if lot is not None and lot['status'] == store.OPEN and lot['end_time'] > clock():
                 lots.append(lot)
         return lots
 
@@ -290,7 +298,11 @@ class Call:
             item = bag.get(stuff_id)
             if not isinstance(item, dict) or item['No'] != stuff_no:
                 raise Refused(SELL_NO_STUFF)
-            if (item.get('bind') or stuff_id in state.get(trade.WORN, {})
+            # Only a plain stack can round trip through fail_mail_forsale's
+            # (No, count) pair. Never strip a lock or rolled instance fields.
+            if (item.get('bind') or item.keys() - {'No', 'wrap_count', 'index', 'bind',
+                                                   'ts_got', 'stuff_add_ts'}
+                    or stuff_id in state.get(trade.WORN, {})
                     or stuff_id in state.get(trade.TASK_BAG, {})):
                 raise Refused(CANNOT_SELL)
             if item['wrap_count'] < count:
@@ -411,14 +423,6 @@ class Call:
             raise Refused(INVALID_PRICE)
         if cash:
             paid.insert(0, [money_type, cash])
-        rules = config(tw)
-        ends, extended = lot['end_time'], lot['extend_total']
-        if buy_now:
-            ends = now
-        elif ends - now <= rules['extend_time']:
-            extra = max(0, min(now + rules['extend_time'] - ends,
-                               rules['extend_time_limit'] - extended))
-            ends, extended = ends + extra, extended + extra
         name, owner = self.session.char.nickname, self.owner
 
         def pay(state):
@@ -432,22 +436,27 @@ class Call:
                 del ids[:-100]
 
         def place(db, entity, _saved):
-            if clock() >= lot['end_time']:
+            # The SQLite writer may have queued behind another transaction.
+            # Validate and extend against the same instant as the actual bid.
+            placed_at = clock()
+            if placed_at >= lot['end_time']:
                 raise Refused(TIME_END)
+            ends, extended = ((placed_at, lot['extend_total']) if buy_now
+                              else extended_deadline(tw, lot, placed_at))
             held = store.held_bid(db, lot['lot_id'])
             if not store.outbid(db, lot['lot_id'], lot['price'], lot['bidder'], price=total,
                                 bidder=entity, bidder_name=name, paid=paid, end_time=ends,
-                                extend_total=extended, now=now):
+                                extend_total=extended, now=placed_at):
                 current = store.lot(db, lot['lot_id'])
-                live = current['status'] == store.OPEN and current['end_time'] > now
+                live = current and current['status'] == store.OPEN and current['end_time'] > placed_at
                 raise Refused(INVALID_PRICE if live else AUCTION_HAS_FINISH)
             if held:
                 if not store.finish_bid(db, held['id'], store.REFUNDED):
                     raise Refused(AUCTION_HAS_FINISH)
-                refund(db, row, held, now)
-            store.add_bid(db, lot['lot_id'], entity, name, total, paid, now)
+                refund(db, row, held, placed_at)
+            store.add_bid(db, lot['lot_id'], entity, name, total, paid, placed_at)
             if buy_now:
-                settle(db, tw, store.lot(db, lot['lot_id']), now)
+                settle(db, tw, store.lot(db, lot['lot_id']), placed_at)
 
         await self.commit(pay, place)
         others = {value for value in (lot['bidder'], lot['seller'] if buy_now else None) if value}

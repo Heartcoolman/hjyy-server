@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T09:59:27+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 608,
+  "total_bytes": 78592,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "player_popo_text",
+      "file": "tables/player_popo_text.json",
+      "source": "bin_table",
+      "row_count": 608,
+      "col_count": 4,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 78592,
+      "sha256": "ac9fdff0e7da42095f1688a469365b33ece9f92b78a87b08d82d4f208d4ceaec"
+    }
+  ],
+  "failures": []
+}

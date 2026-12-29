@@ -16,6 +16,8 @@ Inference
 SERVER_DRAFT_POLICY (config/draft_rewards.json, never an official formula)
 - A resident open-world 小怪/精英怪 without related_drop_num pays the killer
   level * exp_per_level and level * gold_per_level, daily_limit kills a day.
+- For drop_ascription 3, freeze each fighter's roll on the killing strike.
+  Replaying an unpaid share at login is local recovery, not a new TW RPC.
 
 Gaps
 - reward_exp/reward_gold curves (exp_id, gold_id) are not in the archive.
@@ -28,7 +30,8 @@ Gaps
 """
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+import json
 import time
 
 from hjyy.sync import daily
@@ -127,7 +130,8 @@ def _source(world, actor):
     row = point.template
     if row.get('related_drop_num'):
         return tuple(row['related_drop_num'])
-    if (not draft_policy.load()['monster_kill']['enabled'] or not point.watch
+    if (not point.watch or not getattr(world.app.config, 'draft_kill_rewards', True)
+            or not draft_policy.load()['monster_kill']['enabled']
             or row.get('base_type') not in ORDINARY or row.get('guishuquan') not in (None, '野怪')):
         return None
     return ()
@@ -156,7 +160,7 @@ class Plan:
         now = int(time.time())
         self.day = day_play.game_day(world.tw, now).toordinal()
         self.awards = []
-        self.others = []            # (participant, monster actors)
+        self.others = {}            # durable character ID -> incarnation ID -> rolled awards
         self.operation = operation
         self.overflow = None
         if self.bound and player.actor.properties.has_root(p10_inventory.TEMP):
@@ -167,8 +171,10 @@ class Plan:
     def _grant(self, data, award):
         if award.counter is not None:
             counts = data[ROOT]['num_map']
-            counts[award.counter] = _used(data, award.counter, self.day) + 1
-            counts[-award.counter] = self.day
+            # A delayed credit must never reset a more recent day's usage.
+            if counts.get(-award.counter, 0) <= self.day:
+                counts[award.counter] = _used(data, award.counter, self.day) + 1
+                counts[-award.counter] = self.day
         drop, base = award.drop, data['base']
         if drop.exp:
             level_cap.grant_exp_capped(self.tw, base, drop.exp, self.cap)
@@ -192,6 +198,13 @@ class Plan:
     def commit(self, db, entity, saved):
         if self.overflow is not None:
             self.overflow.commit(db, entity, saved)
+        for recipient, kills in self.others.items():
+            for kill_id, payload in kills.items():
+                db.execute('''INSERT INTO kill_reward_pending(character_id,kill_id,game_day,awards)
+                              SELECT ?,?,?,? WHERE NOT EXISTS (
+                                  SELECT 1 FROM sync_results WHERE entity=? AND operation=?)
+                              ON CONFLICT(character_id,kill_id) DO NOTHING''',
+                           (recipient, kill_id, self.day, payload, recipient, 'kill_share:' + kill_id))
 
 
 def _rolled(world, player, actor, reward_id, level):
@@ -265,7 +278,7 @@ def prepare(world, player, defeated):
     Call before the monsters' aggro tables are cleared. `plan.full` means the
     strike must be refused.
     """
-    kills, shared = [], {}
+    kills, shared = [], []
     for actor in defeated:
         numbers = _source(world, actor)
         if numbers is None or not player.actor.properties.has_root(ROOT):
@@ -277,14 +290,23 @@ def prepare(world, player, defeated):
                                       'unsupported_drop_ascription', session=player.session)
                 continue
             if owner == OWNER_ALL:
-                for other in _participants(world, player, actor):
-                    shared.setdefault(other.actor.guid, (other, []))[1].append((actor, numbers))
+                shared.extend((other, actor, numbers) for other in _participants(world, player, actor))
         kills.append((actor, numbers))
     if not kills:
         return None
     operation = ':'.join(sorted(actor.entity.wire_id.hex() for actor, _ in kills))
     plan = _plan(world, player, kills, operation)
-    plan.others = list(shared.values())
+    if plan.full:
+        return plan
+    for other, actor, numbers in shared:
+        try:
+            awards = [asdict(award) for award in _candidates(
+                world, other, actor, numbers, other.actor.body.level)]
+        except TableError as exc:
+            world.app.gaps.error(exc, other.session)
+            continue
+        kill_id = actor.entity.wire_id.hex()
+        plan.others.setdefault(other.session.char.id, {})[kill_id] = json.dumps(awards)
     return plan
 
 
@@ -305,30 +327,71 @@ async def _announce(player, plan):
                 await player.session.reply(*message)
 
 
-async def _share(world, player, kills, operation):
-    """Another fighter's own transaction. The killer's lock is never held here."""
+def _pending(db, entity):
+    return db.execute('''SELECT kill_id,game_day,awards FROM kill_reward_pending
+                         WHERE character_id=? ORDER BY rowid''', (entity,)).fetchall()
+
+
+async def _claim_locked(world, player, kill_id, day, payload):
+    plan = Plan(world, player, kill_id)
+    plan.day = day
+    for row in json.loads(payload):
+        drop = row.pop('drop')
+        drop['items'] = {int(k): v for k, v in drop['items'].items()}
+        plan.awards.append(Award(**row, drop=Drop(**drop)))
+
+    def change(state):
+        # Recheck the fighter's own limits under their lock. Other strikes
+        # may have committed since the roll was captured.
+        paid = []
+        for award in plan.awards:
+            if award.counter is not None and _used(state, award.counter, day) >= award.limit:
+                plan.limited = True
+                continue
+            plan._grant(state, award)
+            paid.append(award)
+        plan.awards = paid
+        return b'kill_share'
+
+    def consume(db, entity, saved):
+        plan.commit(db, entity, saved)
+        if db.execute('DELETE FROM kill_reward_pending WHERE character_id=? AND kill_id=?',
+                      (entity, kill_id)).rowcount != 1:
+            raise RuntimeError('Missing pending kill reward')
+
+    receipt = await world.change_locked(player, 'kill_share:' + kill_id, change, extra_commit=consume)
+    _log(player, plan)
+    if not player.pending and not player.pending_finish:
+        async with movement_delivery(player.session):
+            await world.flush_owner(player)
+        await world.app.db.delivered(receipt)
+        await _announce(player, plan)
+
+
+async def recover_locked(world, player, *, login_revision=None):
+    """Both the live worker and login drain the same durable queue."""
+    entity = player.session.char.id
+    if login_revision is not None:
+        # A prior credit may have reached disk but lost its socket before
+        # delivery. The completed login snapshot already includes it.
+        for receipt in await world.app.db.pending(entity):
+            if (receipt.operation.startswith('kill_share:') and receipt.result == b'kill_share'
+                    and receipt.revision <= login_revision):
+                await world.app.db.delivered(receipt)
+    for row in await world.app.db.chat(_pending, entity):
+        if world.players.get(player.actor.guid) is not player or player.session.state != 'IN_GAME':
+            return
+        try:
+            await _claim_locked(world, player, *row)
+        except (FieldError, mail.MailError, TableError, day_play.Unsupported) as exc:
+            # A refused inventory edit rolls back the deletion as well.
+            world.app.gaps.error(exc, player.session)
+
+
+async def _share(world, player):
     try:
         async with player.lock:
-            if (world.players.get(player.actor.guid) is not player
-                    or player.session.state != 'IN_GAME'):
-                return
-            plan = _plan(world, player, kills, operation)
-            if plan.full:
-                player.session.log('protocol', event='kill_reward', outcome='reward_capacity')
-                return
-            if plan.awards:
-                def change(state):
-                    plan.apply(state)
-                    return b'kill_share'
-
-                receipt = await world.change_locked(player, 'kill_share:' + operation, change,
-                                                    extra_commit=plan.commit)
-                if not player.pending:
-                    async with movement_delivery(player.session):
-                        await world.flush_owner(player)
-                await world.app.db.delivered(receipt)
-                _log(player, plan)
-            await _announce(player, plan)
+            await recover_locked(world, player)
     except Exception as exc:
         world.app.gaps.error(exc, player.session)
 
@@ -338,9 +401,10 @@ async def deliver(world, player, plan):
     if plan is None:
         return
     _log(player, plan)
-    for other, kills in plan.others:
-        task = asyncio.create_task(_share(world, other, kills, plan.operation),
-                                   name=f'kill-share-{other.actor.guid}')
+    for other in world.players.values() if plan.others else ():
+        if other.session.char.id not in plan.others:
+            continue
+        task = asyncio.create_task(_share(world, other), name=f'kill-share-{other.actor.guid}')
         world.reward_tasks.add(task)
         task.add_done_callback(world.reward_tasks.discard)
     await _announce(player, plan)

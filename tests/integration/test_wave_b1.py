@@ -257,7 +257,7 @@ class WaveB1(Loopback):
         self.assertEqual(self.item_count(role, formula['stuff_no']), formula['stuff_count'])
 
     async def test_limited_shop_and_daily_box_share_wallet_and_survive_restart(self):
-        peer, role = await self.new_peer(0, level=109)
+        peer, role = await self.new_peer(0, level=109, school=3)
         daily = self.tw.get('shopping_cart_cheap_gift', 1)
         deal = self.tw.get('tlshop_items', 20001)
         price = deal['real_price']

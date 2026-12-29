@@ -4,9 +4,8 @@ The standalone realm has no regional competitions, land auctions, external
 feeds or active world events. Empty collections describe that realm only.
 """
 from .registry import Method
-from hjyy.services import life_skills, p10_scene
+from hjyy.services import attribute_panel, p10_scene
 from . import imp_p9_jianghu
-from hjyy.sync.schema import View
 
 NOT_OPEN = 109097  # common/errcode.ERR_PLAY_NOT_OPEN
 # Each factory creates a private reply. No external services, rankings, rewards
@@ -34,9 +33,9 @@ async def read(session, name, args):
         player = world.players.get(session.entity.guid) if world else None
         if player is None or player.session is not session:
             return
+        # imp_life_attr:11 -> AttrService:83 dispatches this dict unchanged.
         await session.reply('life_attr_fetch_attrs_back',
-                            life_skills.fetch_life_attrs(
-                                player.actor.properties.snapshot_root('life_attr_data', View.OWNER)))
+                            attribute_panel.life_values(player.actor.properties, world.tw))
         return
     reply, empty = READS[name]
     await session.reply(reply, empty())
@@ -84,17 +83,8 @@ async def local(session, name, args):
         from hjyy.services import p8_mentor
         await p8_mentor.handle(session, name, args)
     elif name == 'rpc_cloakroom_event':
-        msg, = args
-        if type(msg) is not dict or type(msg.get('event')) is not bytes:
-            return
-        event = msg['event']
-        char = session.char
-        base = dict(hostnum=session.app.config.server_id, nickname=char.nickname,
-                    school=char.school, body=char.body_type)
-        data = dict(owner_id=session.entity.wire_id, base=base, showrooms={})
-        code = 0 if event in (b'cloakroom_get_showrooms', b'sync_cloakroom_data') else NOT_OPEN
-        if len(event) <= 96:
-            await session.reply('rpc_cloakroom_event_back', dict(event=event, e_c=code, data=data))
+        from . import imp_outfits
+        await imp_outfits.cloakroom_event(session, name, args)
 
 
 async def notice(session, name, args):
@@ -110,6 +100,9 @@ async def notice(session, name, args):
         await imp_p9_jianghu.handle(session, name, args)
     else:
         # No argument logging, retention or relay of process lists or telemetry.
+        if name == 'sa_logger_cg_action':
+            from hjyy.services.p8_renwuzhi import movie_exit
+            movie_exit(session, args[0])
         session.app.counters['offline_telemetry_dropped'] += 1
 
 
@@ -274,10 +267,11 @@ async def _publish(session, event, payload):
         if event == sync_event('ChangePos'):
             payload = dict(pos=list(actor.body.position), yaw=actor.body.yaw)
         if event == sync_event('JumpDes'):
-            jump = player.air.scripted
+            jump = player.air.scripted or player.roof
             payload = jump.arm(player, payload) if jump else None
             if payload is None:
-                session.log('protocol', event='observer_sync_rejected', reason='jump_destination', sync=event)
+                session.log('protocol', event='observer_sync_rejected', reason='jump_destination',
+                            sync=event, scene=actor.body.spaceno, nav=jump.nav if jump else None)
                 return
         actor.sync(event, payload, owner=False)
 

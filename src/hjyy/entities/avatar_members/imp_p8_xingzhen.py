@@ -32,9 +32,9 @@ server-only draft. Client evidence for every argument list and callback name:
 Every request runs under player.lock, checks the merged schema declares the
 touched roots and that world.normal_items exists, previews on a copy of the
 View.STORE snapshots with a seeded RNG, and only when the preview changed state
-commits through world.change_locked with the same seed and timestamp. On
-success it awaits db.delivered(receipt), then inside movement_delivery flushes
-the owner projection before sending the S2C reply. Errors and no-op answers
+commits through world.change_locked with the same seed and timestamp. Framed
+draws and dismantling settle once inside the checkpoint and replay its result. On
+success it flushes the owner projection and replies before marking delivery. Errors and no-op answers
 reply without committing or flushing.
 """
 import copy
@@ -43,7 +43,7 @@ import secrets
 import time
 from uuid import uuid4
 
-from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei
+from hjyy.services import level_cap, p8_renwuzhi as rw, p8_ziwei as ziwei, trade
 from hjyy.services.movement import movement_delivery
 from hjyy.services.item_routing import GRANT_BAGS
 from hjyy.services.task_items import NORMAL_BAG
@@ -64,7 +64,7 @@ SIGNATURE_BACK = 'rpc_persona_poker_signature_back'
 FANLI_EMPTY_ARGS = (7, 1, -1)
 
 _ZIWEI_ROOTS = (ZIWEI_ROOT, NORMAL_BAG, 'base')
-_DRAW_ROOTS = (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG)
+_DRAW_ROOTS = (DRAW_ROOT, CARDS_ROOT, NORMAL_BAG, 'base')
 
 
 def _arg(args, index, default=None):
@@ -131,9 +131,13 @@ def _receive_fanli(args, state, ctx, rng):
 
 
 def _receive_monthly(args, state, ctx, rng):
-    return rw.receive_monthly_baodi_reward(state, ctx['tw'], ctx['items'],
-                                           _arg(args, 0), _arg(args, 1),
-                                           _arg(args, 2), ctx['now'], rng)
+    # persona_base_card_float:323, persona_base_card_main:251,293 send a
+    # third positional dictionary, empty for fixed and random prizes.
+    options = _arg(args, 2)
+    if type(options) is not dict or options.keys() - {'selected_stuff'}:
+        return rw._err(rw.EVENT_RECEIVE_MONTHLY_BAODI_REWARD, rw.ERR_INVALID_PARA), []
+    return rw.receive_monthly_baodi_reward(state, ctx['tw'], ctx['items'], _arg(args, 0),
+                                           _arg(args, 1), options.get('selected_stuff'), ctx['now'], rng)
 
 
 def _receive_extra(args, state, ctx, rng):
@@ -192,7 +196,7 @@ def _card_plan_switch(args, state, ctx, rng):
 
 
 def _task_start(args, state, ctx, rng):
-    return rw.task_start(state, ctx['tw'], _arg(args, 0)), []
+    return rw.task_start(state, ctx['tw'], _arg(args, 0), ctx['now']), []
 
 
 def _task_continue(args, state, ctx, rng):
@@ -306,12 +310,12 @@ _SPECS = {
                                          'card', 3, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_card_plan_switch': _Spec(_card_plan_switch, (CARDS_ROOT,),
                                            'card', 1, lambda name: rw.ERR_UNKNOWN),
-    'renwuzhi_task_start': _Spec(_task_start, (TASK_ROOT,), 'task_start', 1,
+    'renwuzhi_task_start': _Spec(_task_start, (TASK_ROOT, 'base'), 'task_start', 1,
                                  lambda name: (rw.ERR_UNKNOWN, {})),
-    'renwuzhi_task_continue': _Spec(_task_continue, (TASK_ROOT,), 'task_continue', 2,
+    'renwuzhi_task_continue': _Spec(_task_continue, (TASK_ROOT, 'base', 'tasks_data'), 'task_continue', 2,
                                     lambda name: (rw.ERR_UNKNOWN, {})),
     'renwuzhi_task_get_stage_reward': _Spec(_task_stage_reward,
-                                            (TASK_ROOT, NORMAL_BAG), 'task_stage',
+                                            (TASK_ROOT, 'base', CARDS_ROOT, NORMAL_BAG), 'task_stage',
                                             2, lambda name: rw.ERR_UNKNOWN),
     'rpc_renwuzhi_poker_exchange_token':
         _Spec(_poker_exchange, (POKER_ROOT, 'base'), 'poker_exchange', 0,
@@ -363,6 +367,58 @@ def _has_festival_coins(props):
     return 'festival_coins' in base.children
 
 
+async def _unseen_draw(player, name, fingerprint):
+    # PersonaDrawcardMain:2825 sends (pool_index, extra_param), no nonce.
+    # A login snapshot restores cards but cannot show a lost draw result.
+    # Replay only this owner's matching pending result from a previous
+    # connection. Keep its new frame associated until the next request.
+    session = player.session
+    frame = trade.wallet_frame(session)
+    owner = trade.owner_of(player)
+    last = getattr(session, '_draw_retry', None)
+    if last and last[:2] == (owner, frame):
+        return [last[2]], rw.ERR_OK, trade.wallet_result(last[2], name, [fingerprint])
+    for receipt in await session.app.db.pending(owner):
+        if (not receipt.operation.startswith('trade.')
+                or receipt.operation.startswith(f'trade.{session.session_id}.')
+                or receipt.revision > player.actor.properties.revision):
+            continue
+        try:
+            result = trade.wallet_result(receipt, name, [fingerprint])
+        except ValueError:
+            continue  # Different order or legacy non-JSON receipt.
+        session._draw_retry = (owner, frame, receipt)
+        return [receipt], rw.ERR_OK, result
+
+
+async def _settle_cards(player, spec, name, args, ctx, seed):
+    """Return the original draw (including generated card IDs) on frame replay."""
+    session = player.session
+    fingerprint = trade.fingerprint(args)
+
+    def operate(state):
+        payload, informs = spec.operation(args, state, ctx, random.Random(seed))
+        code = payload['e_c'] if spec.reply == 'draw' else payload
+        return code, (payload, informs)
+
+    try:
+        retry = await _unseen_draw(player, name, fingerprint) if spec.operation is _draw_once else None
+        receipts, code, result = retry or await trade.settle_wallet_locked(
+            player, name, [fingerprint], operate)
+    except ValueError:
+        _gap(session.app.world, session, name, 'grant_failed')
+        receipts, code = [], rw.ERR_UNKNOWN
+    if code:
+        payload = rw._err(_DRAW_EVENT_BY_NAME[name], code) if spec.reply == 'draw' else code
+        result = payload, []
+    async with movement_delivery(session):
+        if receipts:
+            await session.app.world.flush_owner(player)
+        await _send_replies(session, spec, name, *result)
+    for receipt in receipts:
+        await session.app.db.delivered(receipt)
+
+
 async def request(session, name, args):
     world = session.app.world
     guid = session.entity.guid
@@ -382,6 +438,21 @@ async def request(session, name, args):
         if getattr(world, 'normal_items', None) is None:
             _gap(world, session, name, 'normal_items_missing')
             return
+        if spec.reply == 'task_continue':
+            from hjyy.services import visits
+            if (player.combat.dead or not player.travel or visits.occupied(world, player)
+                    or world.visits.is_dungeon(player.actor.body.spaceno)
+                    or player.actor.body.spaceno in world.tw.get('renwuzhi_consts', 1)['space_list']):
+                await _send_replies(session, spec, name, (rw.ERR_TASK_NO_CONTINUE, {}), [])
+                return
+        now = int(time.time())
+        if spec.reply == 'draw':
+            try:
+                await rw.expire_month_locked(world, player, now)
+            except ValueError:
+                _gap(world, session, name, 'monthly_rollover_failed')
+                await _send_replies(session, spec, name, *_fallback(spec, name))
+                return
         roots = set(spec.roots)
         if NORMAL_BAG in roots:
             roots.update(children.keys() & set(GRANT_BAGS))
@@ -390,7 +461,6 @@ async def request(session, name, args):
                   for root in roots}
         trial = {root: copy.deepcopy(value) for root, value in before.items()
                  if value is not None}
-        now = int(time.time())
         if rule := _OPENINGS.get(name):
             base = trial.get('base', {})
             cap = level_cap.realm_cap(world.tw, getattr(world.app, 'config', None), now)
@@ -402,15 +472,25 @@ async def request(session, name, args):
         seed = secrets.randbits(64)
         ctx = {'tw': world.tw, 'items': world.normal_items, 'now': now,
                'festival_coins': _has_festival_coins(props)}
+        # Use the bounded frame-receipt transaction for paid draws and
+        # dismantling. A replay can arrive after the last ticket was spent.
+        if (getattr(session, 'session_id', None) and getattr(session, 'frame_number', 0)
+                and spec.operation in (_draw_once, _draw_ten, _draw_100, _draw_buy, _card_resolve)
+                and (spec.operation is not _card_resolve or args[0])):
+            return await _settle_cards(player, spec, name, args, ctx, seed)
         try:
             preview = spec.operation(args, trial, ctx, random.Random(seed))
         except ValueError:
             _gap(world, session, name, 'grant_failed')
-            preview = _fallback(spec, name)
+            async with movement_delivery(session):
+                await _send_replies(session, spec, name, *_fallback(spec, name))
+            return
         changed = any(trial.get(root) != before.get(root) for root in roots)
         if not changed:
             async with movement_delivery(session):
                 await _send_replies(session, spec, name, preview[0], preview[1])
+            if spec.reply == 'task_continue' and preview[0][0] == rw.ERR_OK:
+                await rw.enter_story(world, player, preview[0][1]['fetch_task'])
             return
         captured = {}
 
@@ -420,19 +500,32 @@ async def request(session, name, args):
             return name.encode('ascii')
 
         try:
-            receipt = await world.change_locked(
-                player, f'p8b:{name}:{uuid4().hex}', mutate)
+            # Draw and card RPCs have no business nonce. Redelivery of one
+            # transport frame shares a receipt, separate clicks remain distinct.
+            token = uuid4().hex
+            if spec.reply in ('draw', 'card'):
+                sid, frame = getattr(session, 'session_id', None), getattr(session, 'frame_number', None)
+                if sid and frame:
+                    token = f'{sid}.{frame}'
+            receipt = await world.change_locked(player, f'p8b:{name}:{token}', mutate)
         except ValueError:
             _gap(world, session, name, 'grant_failed')
             fallback = _fallback(spec, name)
             async with movement_delivery(session):
                 await _send_replies(session, spec, name, fallback[0], fallback[1])
             return
-        await world.app.db.delivered(receipt)
         result = captured.get('result', preview)
         async with movement_delivery(session):
             await world.flush_owner(player)
             await _send_replies(session, spec, name, result[0], result[1])
+        await world.app.db.delivered(receipt)
+        if spec.reply == 'task_continue' and result[0][0] == rw.ERR_OK:
+            from hjyy.services import chapter
+            number = result[0][1]['fetch_task']
+            tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
+            tid = next(key for key, entry in chapter.instances(tasks) if entry['No'] == number)
+            await chapter._announce(player, world.tw, tid, number, chapter.INSERT)
+            await rw.enter_story(world, player, number)
 
 
 ROUTES = {

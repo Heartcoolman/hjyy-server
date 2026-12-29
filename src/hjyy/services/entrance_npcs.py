@@ -1,105 +1,181 @@
-"""Stationary entrance NPCs that client 前往 routes walk to (TW 63.1.1.79). server-only draft.
+"""Public TW 63.1.1.79 NPC placements. server-only draft.
 
-Client evidence:
-- npcs[lesson teacher].button_1_function 300 with button_1_params (school,) opens the
-  school lesson panel (master_task); spaces.s{school map}.npc holds one is_loaded
-  point per teacher. The 前往 of a lesson walks to it (云梦: npcs[2034] at
-  spaces.s8.npc[2]).
-- npcs[406006/406007].button_1_function 6 with button_1_params (2040,)/(2050,) sends
-  apply_enter_space for the dungeon; spaces.s5.npc[24/25] are 羡鱼港入口/万劫山庄入口.
-- BattleNpc dialogs list only positive chat.avail_chat_options (npc_talk.py:1147).
-- npcs.button_1_function 51 opens the divination choice (每日一卦 tellers);
-  resident_icon_function 6 with values 4271..4274 opens 行当 selection in 百川客栈.
-- spaces.s7.npc[300339] is 甄高傲. The expression result sends his AOI id.
-- Jinling watchmen at 282..285 use button_1_function 14 and goto 3948..3951.
-  SERVER_DRAFT_POLICY: use their archived initial poses until patrol timing
-  can be verified. Only the current speaker can authorize a watch round.
-
-Server policy: only these reviewed rows are placed, visible to everyone in the
-scene. No other timed, local or event actor is created.
+net/entities/npc.py:36 dispatches E_NPC_ENTER_AOI with No. npc_base.py:88
+looks up npcs_show[No].model_id -> model and asserts on missing models.
+npc_base.py:535/545/569 controls visibility. npc_talk.py:1147 reads positive
+BattleNpc.chat.avail_chat_options. The normal Npc uses base.GraphParameters.
+Use the initial pose from spaces.s*.npc until the patrol manager takes over.
 """
+from collections import defaultdict
+from collections.abc import Mapping
+from functools import cached_property
+import math
+
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 
-from .tables import TableError
+from .tables import TableError, positive, position
+from .tw_data import generation_index
 from .visibility import Actor, Stationary
+from .visits import public_scenes
 
-# (template button or icon field, its function, param field)
 LESSON = ('button_1_function', 300, 'button_1_params')
-DUNGEON = ('button_1_function', 6, 'button_1_params')
-DIVINE = ('button_1_function', 51, 'button_1_params')
-RECRUIT = ('resident_icon_function', 6, 'resident_icon_value')
-# (scene, serial, npc, kind, expected param)
-POINTS = (
-    (10, 2, 402, LESSON, (2,)), (8, 2, 2034, LESSON, (3,)), (11, 19, 2166, LESSON, (1,)),
-    (12, 47, 14005, LESSON, (5,)), (17, 23, 14120, LESSON, (4,)), (23, 24, 15204, LESSON, (6,)),
-    (30, 113, 19193, LESSON, (7,)), (37, 7, 42074, LESSON, (8,)), (43, 5, 446064, LESSON, (9,)),
-    (46, 33, 452002, LESSON, (10,)),
-    (5, 24, 406006, DUNGEON, (2040,)), (5, 25, 406007, DUNGEON, (2050,)),
-    # fuyuan_draw_param[1] tellers in its own order.
-    (7, 198, 408031, DIVINE, None), (7, 126, 303210, DIVINE, None), (11, 189, 18008, DIVINE, None),
-    (8, 226, 18009, DIVINE, None), (5, 753, 18010, DIVINE, None), (12, 165, 18011, DIVINE, None),
-    (5, 754, 18024, DIVINE, None), (17, 133, 18025, DIVINE, None), (10, 216, 18026, DIVINE, None),
-    (21, 30, 14372, DIVINE, None),
-    # identity_new_choose.xhd_npc in 百川客栈.
-    (230018, 26, 98023, RECRUIT, 4271), (230018, 27, 98024, RECRUIT, 4272),
-    (230018, 28, 98025, RECRUIT, 4273), (230018, 29, 98026, RECRUIT, 4274),
-)
+_TIMED = ('load_time', 'destroy_time', 'lifelong_time', 'rebirth_table',
+          'task_no', 'task_conditions', 'show_condition', 'hide_condition')
+_DYNAMIC = ('local_npc_force_displayed', 'event_npc_created', 'npc_life_time',
+            'weather_appear', 'is_mobile_platform', 'is_public_boat', 'model_instead',
+            'model_id_with_school_bodytype', 'npc_face_same_palyer')
+
+
+def _model(tw, number):
+    show = tw.rows['npcs_show'].get(number, {})
+    model_id = show.get('model_id')
+    if show.get('npc_id') != number or not positive(model_id):
+        return False
+    model = tw.rows['model'].get(model_id, {})
+    meshes = show.get('meshes_top') or model.get('meshes_top') or model.get('meshes')
+    return (model.get('model_id') == model_id and model.get('type') in ('npc', 'monster')
+            and isinstance(model.get('skeleton'), str) and model['skeleton'].endswith('.skeleton')
+            and isinstance(model.get('base_graph'), str) and model['base_graph'].endswith('.graph')
+            and type(meshes) is tuple and meshes and all(isinstance(m, str) and m for m in meshes))
+
+
+def _managed(tw):
+    """Vendors, boats and private bounty targets have their own lifecycle."""
+    def build():
+        rows = tw.rows
+        vendors = {(v['space_no'], v['npc_sid']) for v in rows.get('xingshang_npc_space', {}).values()}
+        boatmen = {n for v in rows.get('boats', {}).values() for n in v.get('pay_npc_id', ())}
+        targets = {pair for key in rows.get('assassination_baibang_base', {})
+                   for pair in rows['tasks'].get(key, {}).get('kill_battle_npc_list', ())}
+        return vendors, boatmen, targets
+    return generation_index(tw, 'managed_npcs', None, build)
+
+
+def placements(scenes, scene):
+    """Yield one safe (serial, pose row, template) per authored scene point."""
+    tw = scenes.tw
+    if scene not in public_scenes(scenes):
+        return
+    vendors, boatmen, targets = _managed(tw)
+    templates = tw.rows['npcs']
+    local = tw.rows['local_npc_with_task']
+    for serial, row in tw.rows.get(f'spaces.s{scene}.npc', {}).items():
+        number, yaw = row.get('npc_no'), row.get('orientation')
+        if (not positive(serial) or row.get('serial_id') != serial or not positive(number)
+                or row.get('is_loaded') != 1 or row.get('rebirth_type', 1) != 1
+                or any(k in row for k in _TIMED) or not position(row.get('position'))
+                or type(yaw) not in (float, int) or not -math.tau <= yaw <= math.tau
+                or (scene, serial) in vendors or number in boatmen or (scene, number) in targets
+                or number in local):
+            continue
+        npc = templates.get(number)
+        if (not npc or npc.get('npc_id') != number or any(npc.get(k) for k in _DYNAMIC)
+                or npc.get('is_battle_type', 0) not in (0, 1)
+                or npc.get('npc_show') == 0 and not npc.get('button_1_function')
+                or not _model(tw, number)):
+            continue
+        # chang_task_* can also hide a permanent speaker. Only explicit
+        # task-created local/event/battle roles disqualify a loaded point.
+        links = scenes._creators.get(number, {})
+        if not any(k in links for k in ('local_tasks', 'event_tasks', 'battle_tasks')):
+            yield serial, row, npc
 
 
 def verify(scenes, scene, serial, number, kind, param):
-    """The point pose, after checking the row and its template button or icon."""
+    """Check an external consumer's button/parameter against a resident."""
     point = scenes.point(scene, serial)
-    row = scenes.tw.get(f'spaces.s{scene}.npc', serial)
     npc = scenes.tw.get('npcs', number)
     field, function, param_field = kind
-    if (point['npc'] != number or point['is_loaded'] != 1 or row.get('rebirth_type', 1) != 1
-            or any(k in row for k in ('load_time', 'destroy_time', 'lifelong_time'))
-            or npc.get(field) != function or npc.get(param_field) != param):
+    if (point['npc'] != number or npc.get(field) != function or npc.get(param_field) != param
+            or not any(key == serial for key, _, _ in placements(scenes, scene))):
         raise TableError(f'spaces.s{scene}.npc', serial, reason='unverified_entrance_npc')
     return point, npc
 
 
+def _create(app, serial, row, npc):
+    number = row['npc_no']
+    battle = npc.get('is_battle_type') == 1
+    entity = app.entity('BattleNpc' if battle else 'Npc', new_id())
+    data = {'No': number, 'serial_id': serial}
+    if battle:
+        # NpcTalk._get_options_range:1147 reads positive, one-based slots.
+        options = {slot: 1 for slot in range(1, 6) if positive(npc.get(f'button_{slot}_function'))}
+        data['chat'] = {'avail_chat_options': options}
+    else:
+        data['base'] = {'GraphParameters': {}}
+    return Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                 Stationary(row['position'], row['orientation']), serial, number)
+
+
+class Residents(Mapping):
+    """Lazy scene populations with stable GUIDs for the lifetime of one world."""
+    def __init__(self, app, scenes):
+        self.app, self.scenes = app, scenes
+        self.loaded = {}
+        self.cells = {}
+
+    @cached_property
+    def numbers(self):
+        return frozenset(n for n in public_scenes(self.scenes) if f'spaces.s{n}.npc' in self.scenes.tw.rows)
+
+    def __len__(self):
+        return len(self.numbers)
+
+    def __iter__(self):
+        return iter(self.numbers)
+
+    def __getitem__(self, scene):
+        if scene not in self.numbers:
+            raise KeyError(scene)
+        if scene not in self.loaded:
+            self.loaded[scene] = self._build(scene)
+        return self.loaded[scene]
+
+    def _build(self, scene):
+        from . import adventure, p11_guild_bandit_pve as guild, piaomiaolu_instance, task_receiver
+        world = getattr(self.app, 'world', None)
+        contacts = ((task_receiver.SCENE, getattr(world, 'task_receiver', None)),
+                    (adventure.SCENE, getattr(world, 'adventure_npc', None)),
+                    (piaomiaolu_instance.ENTRANCE_SCENE, getattr(world, 'piaomiaolu_npc', None)))
+        reserved = {actor.placement for area, actor in contacts if area == scene and actor}
+        rows = {}
+        for serial, row, npc in placements(self.scenes, scene):
+            if serial not in reserved:
+                actor = _create(self.app, serial, row, npc)
+                rows[actor.guid] = actor
+        # Keep the task portal (no serial) beside its already placed contact.
+        tw = self.scenes.tw
+        task = tw.rows['tasks'].get(guild.JINLING_TASK, {})
+        if task.get('task_npc_world') == scene and _model(tw, task['task_entrance_npc_no']):
+            contact = tw.get('play_index', guild.JINLING_PLAY)['npc_id']
+            if any(a.template == contact for a in rows.values()):
+                guild.add_entrances(self.app, self.scenes, {scene: rows})
+        return rows
+
+    def nearby(self, scene, viewer, radius):
+        rows = self.get(scene, {})
+        if not rows or radius is None:
+            return rows
+        # Same horizontal metric as visibility.distance. Moving patrols are
+        # also supplied at their current positions by p9_jianghu_world.
+        key = scene, radius
+        if key not in self.cells:
+            cells = defaultdict(list)
+            for actor in rows.values():
+                x, _, z = actor.body.position
+                cells[math.floor(x / radius), math.floor(z / radius)].append(actor)
+            self.cells[key] = cells
+        cells = self.cells[key]
+        x, _, z = viewer.actor.body.position
+        ix, iz = math.floor(x / radius), math.floor(z / radius)
+        nearby = {a.guid: a for i in range(ix - 1, ix + 2) for j in range(iz - 1, iz + 2)
+                  for a in cells.get((i, j), ())}
+        # Visibility needs the old incarnation to distinguish leave from remove.
+        nearby.update((g, rows[g]) for g in viewer.view.members if g in rows)
+        return nearby
+
+
 def actors(app, scenes):
-    """{scene: {guid: Actor}} for one table generation."""
-    from . import p11_team_dummy, p11_guild_bandit_pve
-    result = {}
-    for scene, serial, number, kind, param in (*POINTS, *p11_team_dummy.entrances(scenes.tw)):
-        point, npc = verify(scenes, scene, serial, number, kind, param)
-        battle = npc.get('is_battle_type') == 1
-        entity = app.entity('BattleNpc' if battle else 'Npc', new_id())
-        data = {'No': number, 'serial_id': serial}
-        if battle:
-            data['chat'] = {'avail_chat_options': {1: 1}}
-        else:
-            data['base'] = {'GraphParameters': {}}
-        actor = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
-                      Stationary(point['position'], point['yaw']), serial, number)
-        result.setdefault(scene, {})[actor.guid] = actor
-    if 'spaces.s11000.monster' in scenes.tw.rows:
-        p11_guild_bandit_pve.add_entrances(app, scenes, result)
-    if 'goto_btn_config' in scenes.tw.rows:
-        for serial in range(282, 286):
-            row = scenes.tw.get('spaces.s7.npc', serial)
-            number = row['npc_no']
-            npc = scenes.tw.get('npcs', number)
-            if (row.get('is_loaded') != 1 or npc.get('is_battle_type') != 1
-                    or npc.get('button_1_function') != 14):
-                raise TableError('spaces.s7.npc', serial, reason='unverified_watchman')
-            entity = app.entity('BattleNpc', new_id())
-            data = dict(No=number, serial_id=serial, chat=dict(avail_chat_options={1: 1}))
-            result.setdefault(7, {})[entity.guid] = Actor(
-                entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
-                Stationary(row['position'], row['orientation']), serial, number)
-    if 'world_common_trigger_info' in scenes.tw.rows:
-        row = scenes.tw.get('spaces.s7.npc', 300339)
-        if (row.get('is_loaded') != 1 or row.get('npc_no') != 102004
-                or scenes.tw.get('npcs', 102004).get('is_battle_type')):
-            raise TableError('spaces.s7.npc', 300339, reason='unverified_expression_critic')
-        entity = app.entity('Npc', new_id())
-        data = dict(No=row['npc_no'], serial_id=row['serial_id'], base=dict(GraphParameters={}))
-        result.setdefault(7, {})[entity.guid] = Actor(
-            entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
-            Stationary(row['position'], row['orientation']), row['serial_id'], row['npc_no'])
-    return result
+    return Residents(app, scenes)

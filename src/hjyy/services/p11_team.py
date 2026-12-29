@@ -17,7 +17,7 @@ import time
 from uuid import uuid4
 
 from hjyy.sync.schema import View
-from . import p11_spar, p11_team_dummy, p11_team_stats, team_contract as tc
+from . import xiuwei_rank, p11_spar, p11_team_dummy, p11_team_stats, team_contract as tc
 from .movement import MoveError, movement_delivery
 from .team_actions import Requests, _id
 from .team_contract import Denied, Event, integer, local, operation
@@ -101,13 +101,37 @@ class Proposal:
     sent: int
 
 
+class RankedDummies(p11_team_dummy.Dummies):
+    """Only the server timer can seal a trial. Partial snapshots never rank."""
+    def __init__(self, manager):
+        super().__init__(manager)
+        self.finishing = {}
+
+    async def _finish(self, room, manual):
+        if manual or not room.stat['time_limit']:
+            return await super()._finish(room, manual)
+        pid = pid_of(room.player)
+        key = self._key(room.player, room.stat)
+        school, pv, seconds = key
+        if key not in self.best:
+            app = self.world.app
+            scores = await app.db.chat(xiuwei_rank.trial_scores, app.config.server_id,
+                                       school, xiuwei_rank.DUMMY_MODES[seconds, pv])
+            self.best.setdefault(key, {app.codec.wire(k): v for k, v in scores.items()})
+        self.finishing[pid] = school, room.stat
+        try:
+            await super()._finish(room, manual)
+        finally:
+            self.finishing.pop(pid, None)
+
+
 class Manager:
     def __init__(self, world, *, clock=time.time):
         self.world, self.book, self.clock = world, world.teams, clock
         self.follows, self.recalls, self.merges = {}, {}, {}
         self.replies = defaultdict(deque)
         self.spar = p11_spar.Sparring(self)
-        self.dummy = p11_team_dummy.Dummies(self)
+        self.dummy = RankedDummies(self)
         self.stats = p11_team_stats.Statistics(self)
 
     def send(self, pid, name, *args):
@@ -119,7 +143,13 @@ class Manager:
             mutate(data)
             return b'p11_team'
 
-        receipt = await self.world.change_locked(player, uuid4().hex, edit)
+        trial = self.dummy.finishing.get(pid_of(player))
+
+        def save(db, entity, saved):
+            xiuwei_rank.save_trial(db, entity, *trial)
+
+        receipt = await self.world.change_locked(player, uuid4().hex, edit,
+                                                 extra_commit=save if trial else None)
         await self.world.app.db.delivered(receipt)
         await self.world.flush_owner(player)
 
@@ -256,13 +286,33 @@ class Manager:
         if self.replies.get(pid):
             await self.deliver(player)
 
-    async def request(self, session, name, args):
+    def request_player(self, session, *, pending_dummy=False):
+        """Only a room owner may queue a start or leave before landing."""
         pid = session.entity.wire_id
         player = self.book.active(pid)
-        if not player or player.session is not session:
+        if player is not None:
+            return player if player.session is session else None
+        if pending_dummy and (connection := self.book.connections.get(pid)):
+            player = connection.player
+            if (player.session is session and session.state == 'IN_GAME' and player.pending
+                    and session.char is not None
+                    and pid_of(player) == pid and player.actor.body.id == session.char.id
+                    and session.app.space.occupants.get(session.char.id) is session.char
+                    and self.world.players.get(player.actor.guid) is player
+                    and self.dummy.instance_for_player(player) is not None):
+                return player
+
+    async def request(self, session, name, args):
+        pid = session.entity.wire_id
+        start = name == 'rpc_dummy_stat_start'
+        player = self.request_player(session, pending_dummy=start)
+        if player is None:
             return
         async with player.lock:
-            if self.book.active(pid) is not player or player.session is not session:
+            if self.request_player(session, pending_dummy=start) is not player:
+                return
+            if start and player.pending:
+                self.dummy.defer_start(player, args)
                 return
             self._expire()
             if name in CALLS:

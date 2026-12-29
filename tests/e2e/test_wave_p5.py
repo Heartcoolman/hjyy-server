@@ -81,9 +81,9 @@ class Coach(CoachHelpers):
             player = await self.to_jiangnan(client)
             far = [YUNMENG_COACH[0] + 60, YUNMENG_COACH[1], YUNMENG_COACH[2]]
             await self.travel(client, 8, far)
-            entrance = self.world.tw.get('scene_info', 8)['entrance']
             self.assertEqual(player.actor.body.spaceno, 8)
-            for got, want in zip(player.actor.body.position, entrance):
+            # An explicit walk target now selects the nearest coach, s8[4].
+            for got, want in zip(player.actor.body.position, self.coach_point()):
                 self.assertAlmostEqual(got, want, places=3)
             self.assertEqual(player.actor.properties.snapshot_root('base', View.OWNER)['level'], 64)
 
@@ -101,7 +101,7 @@ class RankSwitch(WorldCase):
         self.config = replace(self.config, catalog_items=True)
         [item] = await self.hotfixes()
         content = item['content'].decode() if isinstance(item['content'], bytes) else item['content']
-        self.assertEqual(item['version'], 1)
+        self.assertEqual(item['version'], 5)
         # Run the pushed text against a stand-in of config/client.py.
         import sys, types
         config, client = types.ModuleType('config'), types.ModuleType('config.client')
@@ -131,9 +131,10 @@ class Entrances(CoachHelpers):
             self.assertIn(2034, self.visible(player))
             self.assertNotIn(406007, self.visible(player))
         from hjyy.services import entrance_npcs
-        for scene, serial, npc, kind, param in entrance_npcs.POINTS:
-            point, row = entrance_npcs.verify(self.world.scenes, scene, serial, npc, kind, param)
-            self.assertEqual((point['scene'], point['serial'], row[kind[0]]), (scene, serial, kind[1]))
+        for scene in self.world.entrance_npcs:
+            for serial, row, npc in entrance_npcs.placements(self.world.scenes, scene):
+                self.assertEqual(row['serial_id'], serial)
+                self.assertEqual(row['npc_no'], npc['npc_id'])
 
 
 class EntranceRefusal(WorldCase):

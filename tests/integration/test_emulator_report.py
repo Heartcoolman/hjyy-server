@@ -111,17 +111,20 @@ class EmulatorReport(unittest.TestCase):
                     'mount.is_riding', 'mount.riding_mode', 'mount.is_flying',
                     'mounts_data.dress_mount', 'mounts_data.dress_mounts',
                     'mounts_data.has_mounts']
+        slots = ['replace_effect.equip_no', 'replace_effect.fly_no', 'replace_effect.effects']
         self.write('world.jsonl', event='create', **row, catalog_vitals=True,
-                   fields=shared + ['attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE'] + mobility)
+                   fields=shared + ['attr.HP', 'attr.HP_MAX', 'attr.QINGGONG_VALUE'] + mobility + slots)
         self.write('world.jsonl', event='update', **row, fields=mobility)
-        for field in ('jump.JP', 'jump.JP_resume_ts', 'attr.FLY_SPD', 'mount.token'):
+        self.write('world.jsonl', event='update', **row, fields=slots)
+        for field in ('jump.JP', 'jump.JP_resume_ts', 'attr.FLY_SPD', 'mount.token',
+                      'replace_effect.bag', 'replace_effect.freeze_bag'):
             self.write('world.jsonl', event='update', **row, fields=[field])
         self.write('world.jsonl', event='remove', **row)
         self.write('world.jsonl', event='create', **row, alive_marker=True, fields=shared)
         self.write('world.jsonl', event='update', **row, fields=['mount.riding_mode'])
         peer = world_report(self.logs)['world']['peers'][7]
-        self.assertEqual(peer['updates'], sorted(mobility))
-        self.assertEqual(peer['field_issues'], ['unexpected_update'] * 5)
+        self.assertEqual(peer['updates'], sorted(mobility) + sorted(slots))
+        self.assertEqual(peer['field_issues'], ['unexpected_update'] * 7)
 
     def test_latest_catalog_only_counts_snapshots_from_this_start(self):
         (self.logs / 'gaps.jsonl').touch()

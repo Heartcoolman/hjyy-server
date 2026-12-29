@@ -181,24 +181,28 @@ def apply_fly_self_buff(tw, skill, additions, now, scene, battle):
 
 
 def _task_done(state, tw, task):
-    # tasks[5101..5106] are type-4 counters, not story history entries.
-    # SERVER_DRAFT_POLICY: use only the matching server-committed evidence:
-    # 5101 "获得1次七星秘宝挖宝奖励", p11_treasure_guild_war.recover_locked;
-    # 5102 "完成1轮师门任务", cycled_tasks.finish_task. No official instance
-    # was identified for "雪山副本" (5103..5106). No other raid substitutes.
+    # acupoints.*_task -> tasks.need_stuffs_no -> mark_stuffs.name.
+    # No mark-to-server-property index exists. These are the two verified
+    # counter meanings (treasure.recover_locked and cycled_tasks.finish_task).
+    # No other raid can stand in for the unverified snow mountain counter.
     if not task or state.get('tasks_finish_map', {}).get(task) is True:
         return True
     row = tw.get('tasks', task)
-    if row.get('task_type') != 4:
+    marks, counts = row.get('need_stuffs_no', ()), row.get('need_stuffs_num', ())
+    if row.get('task_type') != 4 or len(marks) != 1 or len(counts) != 1 or not positive(counts[0]):
         return False
-    if task == 5101 and row['need_stuffs_no'] == (600002,):
-        return state.get('treasure_data', {}).get('mine_count_day', 0) >= row['need_stuffs_num'][0]
-    if task == 5102 and row['need_stuffs_no'] == (600001,):
-        loop = cycled_tasks.SCHOOL_LOOPS.get(state['base']['school'])
+    mark = tw.rows['mark_stuffs'].get(marks[0], {})
+    if mark.get('no') != marks[0] or mark.get('type') != tw.rows['stuff_item_no_to_type'].get(
+            marks[0], {}).get('stuff_type'):
+        return False
+    if mark.get('name') == '七星秘宝奖励':
+        return state.get('treasure_data', {}).get('mine_count_day', 0) >= counts[0]
+    if mark.get('name') == '师门任务':
+        loop = cycled_tasks.school_loops(tw).get(state['base']['school'])
         record = state.get(cycled_tasks.CYCLED, {}).get(str(loop))
-        if record and record['No'] == loop:
+        if loop and record and record['No'] == loop:
             per_round = tw.get('loop_task', loop)['loop_num_in_each_round']
-            return record['total_cnt'] >= per_round * row['need_stuffs_num'][0]
+            return record['total_cnt'] >= per_round * counts[0]
     return False
 
 
@@ -236,15 +240,22 @@ def equip_anqi(state, tw, args, now):
     row = tw.rows['anqis'].get(no)
     stuff = tw.rows['stuff_items'].get(no)
     key = trade.text_id(raw_key)
-    item = state.get(NORMAL_BAG, {}).get(key)
-    require(row and stuff and (stuff['type'], stuff['subtype']) == (9, 2)
-            and key and item and item['No'] == no and positive(item['wrap_count']), ANQI_LACK)
+    # AnqiService.equip:105, get_life_weapon_id:238 and interact_com:800,
+    # 4763,4787 use the same slot for a real gathering tool in the life bag.
+    require(stuff and key, ANQI_LACK)
+    if stuff.get('life_skill_type'):
+        from . import life_skills
+        require(life_skills.can_equip_tool(state, tw, no, key), ANQI_LACK)
+    else:
+        item = state.get(NORMAL_BAG, {}).get(key)
+        require(row and (stuff['type'], stuff['subtype']) == (9, 2)
+                and item and item['No'] == no and positive(item['wrap_count'])
+                and not stuff.get('life_skill_level'), ANQI_LACK)
     require(state['base']['level'] >= stuff.get('level_require', 0), PLAYER_LEVEL)
-    require(not stuff.get('life_skill_type') and not stuff.get('life_skill_level'), ANQI_LACK)
     data = state.setdefault('anqi_data', {})
     current = data.get('slot_1', {})
     if current.get('No'):
-        old = tw.get('anqis', current['No'])
+        old = tw.rows['anqis'].get(current['No']) or tw.get('life_equip_data', current['No'])
         require(current.get('_start_ts', 0) + old.get('cd', 0) <= now, ANQI_CD)
     data['slot_1'] = dict(No=no, ID=key, _start_ts=0)
 
@@ -312,51 +323,56 @@ def memory(state, tw, name, args):
     return {'stage_no': page}
 
 
-# 63.1.1.79, checked read-only with both TWTableExporter backends. Neither
-# supplemental group changes. lost_skill_teach_base[1] (HD/bin_table/index144#46)
-# lists the ten rooms. The following are the scene_id, skill_list and
-# combo_interval of lost_skill_teach_config[(school, level)] (pyc 50/
-# 5018e3414629207af4ca4a900b9f0deb), plus shared repeat_time and reward.
-# SERVER_DRAFT_POLICY: require the complete sequence of *accepted* combat
-# casts for a single role and scene epoch before permitting settlement.
-_LESSONS = {
-    1: (9053, ((130,), (130, 136), (130, 136)), 2),
-    2: (9054, ((207,), (207,), (207,)), None),
-    3: (9055, ((328,), (328,), (328,)), None),
-    4: (9056, ((405,), (405,), (405,)), None),
-    5: (9057, ((511, 522), (511, 513), (511, 501, 513)), 3),
-    6: (9058, ((607,), (604, 607), (604, 607)), 5),
-    7: (9059, ((706,), (706,), (706,)), None),
-    8: (9060, ((809,), (809,), (809,)), None),
-    9: (9061, ((911,), (911,), (911,)), None),
-    10: (9062, ((1001027,), (1001027,), (1001027,)), None),
-}
-_ROUNDS = ((1, 45170), (1, 45171), (2, 45172))
-_ROOMS = frozenset(lesson[0] for lesson in _LESSONS.values())
+def _lesson_row(tw, school, level):
+    """lost_skill_teach_base supplies the rooms and cap. The composite key
+    owns the actual cast order, per-cast deadlines, repeats and reward.
+    """
+    base = tw.get('lost_skill_teach_base', 1)
+    if not positive(level) or level > base['max_level']:
+        return None
+    row = tw.rows['lost_skill_teach_config'].get((school, level))
+    if (row and row.get('id') == (school, level) and row.get('school') == school
+            and row.get('level') == level and row.get('scene_id') in base['space_no']
+            and row.get('skill_list') and len(row['skill_list']) == len(row.get('combo_interval', ()))
+            and positive(row.get('repeat_time')) and positive(row.get('reward'))):
+        return row
+
+
+def __getattr__(name):
+    # Legacy read-only callers use the old (room, patterns, interval) view.
+    if name != '_LESSONS':
+        raise AttributeError(name)
+    from .story_engine import locked_catalog
+    tw = locked_catalog()
+    levels = range(1, tw.get('lost_skill_teach_base', 1)['max_level'] + 1)
+    result = {}
+    for school in tw.rows['school_show']:
+        rows = [_lesson_row(tw, school, level) for level in levels]
+        interval = next((v for row in rows for v in row['combo_interval'][1:]), None)
+        result[school] = rows[0]['scene_id'], tuple(row['skill_list'] for row in rows), interval
+    return result
 
 
 def _lesson(player):
     body = player.actor.body
-    lesson = _LESSONS.get(body.school)
-    if not lesson or body.spaceno != lesson[0]:
+    tw = player.session.app.world.tw
+    if not tw or body.spaceno not in tw.get('lost_skill_teach_base', 1)['space_no']:
         return None
     current = player.actor.properties.snapshot_root(props.MEMORY, View.OWNER)['teach_stage']
-    if not 0 <= current < len(_ROUNDS):
-        return None
-    key = (player.view.epoch, body.spaceno, current + 1)
-    return key, lesson[1][current], lesson[2]
+    row = _lesson_row(tw, body.school, current + 1)
+    if row and row['scene_id'] == body.spaceno:
+        return (player.view.epoch, body.spaceno, current + 1), row
 
 
 def note_cast(player, no, now):
     """Called from Combat after a server-accepted cast, never by a cue RPC."""
-    body = player.actor.body
-    if body.spaceno not in _ROOMS or not player.actor.properties.has_root(props.MEMORY):
+    if not player.actor.properties.has_root(props.MEMORY):
         return
     lesson = _lesson(player)
     if not lesson:
         return
-    key, skills, interval = lesson
-    rounds, _ = _ROUNDS[key[-1] - 1]
+    key, row = lesson
+    skills, rounds = row['skill_list'], row['repeat_time']
     record = player.b1_skill_runtime
     token, count, last = record.get('lesson', (None, 0, None))
     if token != key:
@@ -364,9 +380,8 @@ def note_cast(player, no, now):
     if count == len(skills) * rounds:
         return
     index = count % len(skills)
-    # lost_skill_teach_config.combo_interval[0] is 999 in all 30 rows,
-    # including the first cast of a repeated combo.
-    if count and not 0 <= now - last <= (interval if index else 999):
+    # Index zero also applies to the first cast of a repeated combo.
+    if count and not 0 <= now - last <= row['combo_interval'][index]:
         count = index = 0
     if skills[index] == no:
         count += 1
@@ -381,23 +396,22 @@ def lesson_ready(player, name, args):
     """
     lesson = _lesson(player)
     require(lesson and not player.combat.dead, SPACE)
-    key, skills, _ = lesson
+    key, row = lesson
     level = key[-1]
     if name == FAIL:
         require(positive(args[0]) and args[0] == level and type(args[1]) in (bool, int) and not args[1], STAGE)
         player.b1_skill_runtime.pop('lesson', None)
         return None
     saved, count, _ = player.b1_skill_runtime.get('lesson', (None, 0, None))
-    require(saved == key and count == len(skills) * _ROUNDS[level - 1][0], STEPS)
+    require(saved == key and count == len(row['skill_list']) * row['repeat_time'], STEPS)
     return level
 
 
 def teach(state, tw, level):
-    require(positive(level) and level <= len(_ROUNDS) and
-            state[props.MEMORY]['teach_stage'] == level - 1, STAGE)
+    row = _lesson_row(tw, state['base']['school'], level)
+    require(row and state[props.MEMORY]['teach_stage'] == level - 1, STAGE)
     require(state['base']['level'] >= tw.get('memory_wuxue_misc', 1)['level'], ENTRY)
-    _, reward = _ROUNDS[level - 1]
-    grant = day_play.roll(tw, reward, state['base']['level'])
+    grant = day_play.roll(tw, row['reward'], state['base']['level'])
     day_play.grant(state, tw, grant, bound=True)
     state[props.MEMORY]['teach_stage'] = level
     return {'level': level}

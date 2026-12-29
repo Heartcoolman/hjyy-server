@@ -6,24 +6,18 @@ Client evidence (hexm/client/service/bot):
 - imp_bot.bot_leader_enter(state_name: Str) -> bot_inst.inst_statem.change_to.
 - imp_bot.bot_leader_operation(state_name: Str, func_name: Str, args: Dict)
   changes state if needed and calls `getattr(state, func_name)(**args)`.
-- inst_states/state_navigate.StateNavigate.start_navigate(self, pos, radius, cid)
-  calls G.service.main_player.navigate_to(pos, ..., radius); cid=0 skips the
-  `bot_leader_client_callback` RPC (we do not register that C2S callback).
-- inst_states/state_stop enters/exits GUI_BOT_INST_CHANGE is_on False/True;
-  stopping therefore sends bot_leader_enter('stop') as the receipt.
-
-SERVER_DRAFT_POLICY: the server only drives client-side navigation guidance
-using the current quest navipoint (2040/2041) or active trap/monster fallback
-(2050 has no quest navipoint rows). Outside a flow instance or when offline /
-solo, the route degrades to `bot_leader_enter('stop')`; it never locks the
-client UI and never sends an unregistered RPC.
+- inst_states/state_navigate:37–102 and state_kill_monster:28–118 use a
+  zero cid for actions without a callback. Position and combat progress
+  remain server observations, including during delayed transitions.
+- inst_states/state_stop:9–18 switches the bot indicator off.
 """
+from hjyy.services import dungeon_guidance
 from hjyy.services.movement import MoveError, movement_delivery
+from hjyy.sync.schema import View
 from .registry import Method
 
 _NETWORK = (ConnectionError, OSError, TimeoutError, MoveError, ValueError)
 _STATE_KEY = '_hjyy_bot_leader_active'
-_NAV_RADIUS = 2.0
 
 
 def _world(session):
@@ -85,123 +79,145 @@ async def _with_lock(player, func):
         return await func()
 
 
-async def _send_navigate_locked(session, target, *, enter_state=False, cid=0):
-    sent = True
-    if enter_state:
-        sent = await _reply_locked(session, 'bot_leader_enter', 'navigate') and sent
-    pos = [float(target[0]), float(target[1]), float(target[2])]
-    sent = await _reply_locked(
-        session, 'bot_leader_operation', 'navigate', 'start_navigate',
-        {'pos': pos, 'radius': float(_NAV_RADIUS), 'cid': int(cid)}) and sent
-    return sent
-
-
 async def _send_stop_locked(session):
     return await _reply_locked(session, 'bot_leader_enter', 'stop')
+
+
+_COMBAT = {'kill_monsters', 'yesu_kill_monsters'}
+
+
+def _is_satisfied(world, player):
+    """BotInstService:35–42,49–68 checks the actual scene and the current leader.
+
+    Members who are not following use the local quest arrow. Followers
+    resume via bot_fellow_leave_from_pause, without a leader subscription.
+    """
+    team = world.teams.by_member.get(player.session.entity.wire_id)
+    if team and team.leader != player.session.entity.wire_id:
+        return False
+    scene = world.tw.rows['scene_info'].get(player.actor.body.spaceno)
+    if scene is None:
+        return False
+    mode = scene.get('guaji_mode', 1)
+    if mode == 2:
+        level = player.actor.properties.snapshot_root('base', View.OWNER)['level']
+        return level >= scene.get('guaji_kaiqi_level', 0)
+    return mode in (1, 3)
+
+
+async def _stop_combat_locked(session, state):
+    if state in _COMBAT:
+        await _reply_locked(session, 'bot_leader_operation', state, 'stop_kill_monsters', {'cid': 0})
+
+
+async def update_locked(world, inst, player, entry, *, restart=False):
+    """Issue one transition under the viewer lock. Do not replay pending UI clicks."""
+    session = player.session
+    if (inst.destroyed or not inst.flow or inst.flow.ended or inst.flow.ready_for_clear()
+            or world.dungeons.instance_for_player(player) is not inst
+            or not _is_satisfied(world, player)):
+        await stop_for_player_locked(world, player)
+        return
+    if player.pending or player.combat.dead or inst.wipe_in_progress:
+        entry.pop('order', None)
+        return
+    old = entry.get('state')
+    if old == 'pause':
+        pause = getattr(world.dungeons, 'pauses', {}).get(session.entity.wire_id)
+        if not restart and pause and pause[0] is inst and pause[4] is entry:
+            return
+        entry.pop('order', None)
+    cmd = dungeon_guidance.order(world, inst, player)
+    scene = player.actor.body.spaceno
+    if cmd is None:
+        # E.g. the stage is waiting for its cutscene or another player's
+        # room. Keep the subscription for the first actionable successor.
+        if old in _COMBAT:
+            await _stop_combat_locked(session, old)
+        if old != 'navigate' or restart:
+            await _reply_locked(session, 'bot_leader_enter', 'navigate')
+        entry.update(state='navigate', order=None, last_target=None)
+        return
+    key = (player.view.epoch, inst.flow.quest, cmd.key)
+    if entry.get('order') == key and (not restart or cmd.method == 'try_trigger_trap'):
+        return
+    if old != cmd.state:
+        await _stop_combat_locked(session, old)
+    sent = True
+    if old != cmd.state or restart:
+        sent = await _reply_locked(session, 'bot_leader_enter', cmd.state)
+    if sent and await _reply_locked(session, 'bot_leader_operation', cmd.state, cmd.method, cmd.args):
+        entry.update(state=cmd.state, order=key, last_target=cmd.position, spaceno=scene)
+    else:
+        on_player_offline(world, player)
 
 
 async def start(session, name, args):
     world = _world(session)
     player = _player_for(session, world)
-    if player is None or world is None:
-        # Offline/dead session: safe no-op without raising or sending.
+    if player is None:
         return
-    manager = _manager(world)
-    pid = session.entity.wire_id
-    active = _active(world, create=True)
 
     async def run():
+        if _player_for(session, world) is not player:
+            return
+        manager = _manager(world)
+        pid = session.entity.wire_id
         inst = manager.instance_for_player(player) if manager is not None else None
-        flow = getattr(inst, 'flow', None) if inst is not None and not getattr(inst, 'destroyed', False) else None
-        if flow is None:
-            active.pop(pid, None)
-            await _send_stop_locked(session)
+        active = _active(world, create=True)
+        if not inst or not inst.flow or inst.destroyed or not _is_satisfied(world, player):
+            if pid in active:
+                await stop_for_player_locked(world, player)
+            else:
+                await _send_stop_locked(session)
             return
-        target = flow.guidance_target(world, inst, player)
-        if target is None:
-            active.pop(pid, None)
-            await _send_stop_locked(session)
+        if player.pending or player.combat.dead:
             return
-        entry = {
-            'space_id': inst.space_id,
-            'spaceno': inst.spaceno,
-            'last_target': tuple(float(v) for v in target),
-            'state': 'navigate',
-        }
-        active[pid] = entry
-        sent = await _send_navigate_locked(session, target, enter_state=True)
-        if not sent:
-            active.pop(pid, None)
+        entry = active.get(pid)
+        if not entry or entry['space_id'] != inst.space_id:
+            entry = active[pid] = {'space_id': inst.space_id, 'spaceno': inst.spaceno, 'state': None}
+        getattr(manager, 'pauses', {}).pop(pid, None)
+        await update_locked(world, inst, player, entry, restart=True)
 
     await _with_lock(player, run)
 
 
 async def stop(session, name, args):
     world = _world(session)
-    entity = getattr(session, 'entity', None)
-    pid = getattr(entity, 'wire_id', None)
     player = _player_for(session, world)
     if player is None:
-        if world is not None and pid is not None:
-            active = getattr(world, _STATE_KEY, None)
-            if isinstance(active, dict):
-                active.pop(pid, None)
         return
-    active = _active(world, create=True)
-    active.pop(pid, None)
 
     async def run():
-        await _send_stop_locked(session)
+        if _player_for(session, world) is not player:
+            return
+        if session.entity.wire_id in _active(world):
+            await stop_for_player_locked(world, player)
+        else:
+            await _send_stop_locked(session)
 
     await _with_lock(player, run)
 
 
 async def refresh(manager, inst):
-    """Push a new navigate target to active bot leaders after flow changes."""
-    world = getattr(manager, 'world', None)
-    if world is None:
-        return
+    """Re-evaluate arrivals as well as quest changes, once per active character."""
+    world = manager.world
     active = _active(world)
-    if not active:
-        return
-    flow = getattr(inst, 'flow', None)
-    space_id = getattr(inst, 'space_id', None)
     for pid, entry in list(active.items()):
-        if entry.get('space_id') != space_id:
+        if entry.get('space_id') != inst.space_id:
             continue
-        player = manager._online_player(inst, pid) if manager is not None else None
-        if player is None or getattr(player.session, 'state', None) != 'IN_GAME':
-            continue
-        target = None
-        if flow is not None and not getattr(inst, 'destroyed', False):
-            target = flow.guidance_target(world, inst, player)
-        if target is None:
-            active.pop(pid, None)
-
-            async def run_stop(p=player, s=player.session):
-                await _send_stop_locked(s)
-
-            try:
-                await _with_lock(player, run_stop)
-            except _NETWORK:
-                pass
-            continue
-        key = tuple(float(v) for v in target)
-        if key == entry.get('last_target'):
+        player = manager._online_player(inst, pid)
+        if player is None or player.session.state != 'IN_GAME':
             continue
 
-        async def run_nav(p=player, s=player.session, old=entry.get('state'), pos=list(key)):
-            sent = await _send_navigate_locked(
-                s, pos, enter_state=(old != 'navigate'))
-            return sent
+        async def run():
+            if active.get(pid) is entry and manager._online_player(inst, pid) is player:
+                await update_locked(world, inst, player, entry)
 
         try:
-            sent = await _with_lock(player, run_nav)
+            await _with_lock(player, run)
         except _NETWORK:
-            sent = False
-        if sent:
-            entry['last_target'] = key
-            entry['state'] = 'navigate'
+            on_player_offline(world, player)
 
 
 async def stop_for_instance(world, inst, *, reason='dungeon_exit'):
@@ -232,7 +248,10 @@ async def stop_for_player_locked(world, player):
                   'wire_id', None)
     if pid is None:
         return
-    if active.pop(pid, None) is not None:
+    entry = active.pop(pid, None)
+    if entry is not None:
+        getattr(_manager(world), 'pauses', {}).pop(pid, None)
+        await _stop_combat_locked(player.session, entry.get('state'))
         await _send_stop_locked(player.session)
 
 

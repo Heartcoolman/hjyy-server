@@ -90,6 +90,7 @@ class SchemaAndRoutes(unittest.TestCase):
         self.assertEqual(state['fetch_book_reward_got'], {})
         self.assertEqual(state['achievement'], {
             'achievements': {}, 'finish_achievements': [], 'achieve_point': 0,
+            'season_to_score': {}, 'season_claims': {},
             'showing_achievements': [], 'tag_achievements': []})
         self.assertEqual(state['yayun_achieve']['new_achievements'], {})
         self.assertEqual(state['yayun_shop_data'], {})
@@ -389,7 +390,9 @@ class Achievement(Harness):
         session.reply.reset_mock()
         await self.call('achievement_get_reward', session, 2010117)
         self.assertEqual(self.replies(session)[-1][1]['errcode'], 0)
-        self.assertEqual(self.count(props, 390043), 1)
+        bag = props.snapshot_root('dzp_stuffs_data', View.STORE)
+        self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(bag) if v['No'] == 390043), 1)
+        self.assertEqual(self.count(props, 390043), 0)
         self.assertEqual(props.snapshot_root('base', View.STORE)['gold'], 30000)
         self.assertEqual(props.snapshot_root('achievement', View.STORE)['achieve_point'], 12)
 
@@ -406,6 +409,19 @@ class Achievement(Harness):
         entry = props.snapshot_root('achievement', View.STORE)['achievements']['11960101']
         self.assertEqual(entry['reward'], 0)
         self.assertEqual(len(world.receipts), 3)
+
+    async def test_bad_decimal_show_and_purchase_keys_do_not_commit(self):
+        state = self.make_state(50)
+        self.finished(state, [1010109])
+        world, player, props, session = self.make_player(state)
+        for key in ('²', '1' * 5000):
+            await self.call('show_achievement', session, {key: 1})
+            self.assertEqual(self.replies(session)[-1][1]['errcode'], 3)
+            await self.call('yayun_bitch_buy_jinfangxiu', session, {key: 1})
+            self.assertEqual(world.gaps.records[-1][-1], 'invalid_argument')
+        self.assertFalse(world.receipts)
+        await self.call('show_achievement', session, {'1010109': 1})
+        self.assertEqual(self.replies(session)[-1][1]['errcode'], 0)
 
     async def test_show_achievement_one_and_two_arg_payloads(self):
         state = self.make_state(50)
@@ -448,12 +464,12 @@ class Achievement(Harness):
         self.assertEqual(world.gaps.records[-1],
                          ('p8c', 'show_achievement', 'achievement_not_finished'))
 
-    async def test_tianjige_friend_achievement_replies_empty_list(self):
+    async def test_tianjige_friend_achievement_replies_empty_dict(self):
         state = self.make_state(50)
         world, player, props, session = self.make_player(state)
         await self.call('tianjige_get_friend_achievement', session)
         self.assertEqual(self.replies(session), [
-            ('tianjige_get_friend_achievement_back', 0, [])])
+            ('tianjige_get_friend_achievement_back', 0, {})])
         self.assertEqual(world.gaps.records, [
             ('p8c', 'tianjige_get_friend_achievement',
              'friend_achievement_dongtai_unavailable')])
@@ -461,7 +477,7 @@ class Achievement(Harness):
         session.reply.reset_mock()
         await self.call('tianjige_get_friend_achievement', session, 1)
         self.assertEqual(session.reply.await_args_list[-1].args[1:],
-                         (0, []))
+                         (0, {}))
         self.assertIn(('p8c', 'tianjige_get_friend_achievement', 'invalid_argument'),
                       world.gaps.records)
 
@@ -556,15 +572,39 @@ class Yayun(Harness):
         self.assertEqual(len(world.receipts), 1)
 
     async def test_reback_window_rewards_duplicate_and_mirror(self):
-        state = self.make_state(50)
-        world, player, props, session = self.make_player(state)
+        from hjyy.services.outfits import item_view
+
+        def qualified(theme):
+            data = self.make_state(50)
+            base = data['base']
+            base['body_type'] = self.tw.get('school_show', base['school'])['bodytype'][0]
+            views = data.setdefault('equip_views', {}).setdefault('has_views', {})
+            themes, groups = rules._reback_tables()
+            for no, row in themes.items():
+                if no <= theme:
+                    for key in row['view'][:row['collect_num']]:
+                        for number in groups[key]['stuff_ids']:
+                            item = self.tw.get('stuff_items', number)
+                            views[item_view(item, base['school'], base['body_type'])] = -1
+            rules.recalculate_yayun(data, self.tw)
+            return data
+
         payload = {'event': '_yayun_reback_get_reward', 'theme_id': 1}
+        world, player, props, session = self.make_player(self.make_state(50))
+        await self.call('rpc_yayun_reback_event', session, payload, now=REBACK_NOW)
+        self.assertEqual(self.replies(session), [
+            ('rpc_yayun_reback_event', 122958, dict(payload, err=122958))])
+        self.assertEqual(world.gaps.records, [
+            ('p8c', 'rpc_yayun_reback_event', 'reback_incomplete')])
+        self.assertEqual(self.count(props, 3105246), 0)
+        self.assertFalse(world.receipts)
+
+        world, player, props, session = self.make_player(qualified(1))
         await self.call('rpc_yayun_reback_event', session, payload, now=REBACK_NOW)
         self.assertEqual(self.replies(session), [
             ('rpc_yayun_reback_event', 0,
              {'err': 0, 'event': '_yayun_reback_get_reward', 'theme_id': 1})])
-        self.assertEqual(world.gaps.records, [
-            ('p8c', 'rpc_yayun_reback_event', 'yayun_reback_unlock_unverified')])
+        self.assertEqual(world.gaps.records, [])
         saved = props.snapshot(View.STORE)
         self.assertEqual(saved['activity_info']['yayun_reback_info'],
                          {'data_index': 1, 'reward_theme': [1]})
@@ -598,8 +638,7 @@ class Yayun(Harness):
         self.assertEqual(session.reply.await_args_list[-1].args[1], 122961)
         self.assertEqual(len(world.receipts), 1)
 
-        state = self.make_state(50)
-        world, player, props, session = self.make_player(state)
+        world, player, props, session = self.make_player(qualified(4))
         await self.call('rpc_yayun_reback_event', session,
                         {'event': '_yayun_reback_get_reward', 'theme_id': 4},
                         now=REBACK_NOW)
@@ -610,19 +649,19 @@ class Yayun(Harness):
 
     async def test_jfx_buy_charges_diamond_grants_and_enforces_limits(self):
         state = self.make_state(50)
-        state['base']['free_diamond'] = 500
+        state['base'].setdefault('festival_coins', {})[2000] = 500
         state['yayun_achieve']['charm_score'] = 1066
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {1: 2})
         self.assertEqual(world.gaps.records, [])
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 300)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 300)
         self.assertEqual(self.count(props, 301820), 2)
         self.assertEqual(props.snapshot_root('yayun_shop_data', View.STORE),
                          {1: {'count': 2}})
         session.reply.assert_not_awaited()
 
         await self.call('yayun_bitch_buy_jinfangxiu', session, {51: 2})
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 110)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 110)
         self.assertEqual(self.count(props, 301820), 4)
         self.assertEqual(self.bind_of(props, 301820), {0, 1})
         self.assertEqual(props.snapshot_root('yayun_shop_data', View.STORE)[51],
@@ -633,10 +672,10 @@ class Yayun(Harness):
         self.assertEqual(world.gaps.records, [('p8c', 'yayun_bitch_buy_jinfangxiu',
                                                'jfx_limit_reached')])
         self.assertEqual(len(world.receipts), receipts)
-        self.assertEqual(props.snapshot_root('base', View.STORE)['free_diamond'], 110)
+        self.assertEqual(props.snapshot_root('base', View.STORE)['festival_coins'][2000], 110)
 
         state = self.make_state(50)
-        state['base']['free_diamond'] = 500
+        state['base'].setdefault('festival_coins', {})[2000] = 500
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {51: 1})
         self.assertEqual(world.gaps.records, [('p8c', 'yayun_bitch_buy_jinfangxiu',
@@ -646,7 +685,7 @@ class Yayun(Harness):
         self.assertEqual(self.count(props, 301820), 1)
 
         state = self.make_state(50)
-        state['base']['free_diamond'] = 50
+        state['base'].setdefault('festival_coins', {})[2000] = 50
         state['yayun_achieve']['charm_score'] = 1066
         world, player, props, session = self.make_player(state)
         await self.call('yayun_bitch_buy_jinfangxiu', session, {1: 1})

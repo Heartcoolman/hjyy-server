@@ -38,11 +38,15 @@ class Event:
 
 class SyncStream:
     """Retain a bounded replay window only for already subscribed viewers."""
-    __slots__ = ('events', 'cursor', 'discarded')
+    __slots__ = ('events', 'cursor', '_lost_owner', '_lost_observer')
 
     def __init__(self):
         self.events = deque(maxlen=64)
-        self.cursor = self.discarded = 0
+        self.cursor = self._lost_owner = self._lost_observer = 0
+
+    @property
+    def discarded(self):
+        return max(self._lost_owner, self._lost_observer)
 
     def emit(self, kind, number, data, owner, observers):
         if type(number) is not int or number not in _flags():
@@ -61,12 +65,16 @@ class SyncStream:
             raise ValueError('Incompatible TW sync recipient')
         event = Event(next(_order), number, deepcopy(data), owner, observers)
         if len(self.events) == self.events.maxlen:
-            self.discarded = self.events[0].serial
+            oldest = self.events[0]
+            if oldest.owner:
+                self._lost_owner = oldest.serial
+            if oldest.observers:
+                self._lost_observer = oldest.serial
         self.events.append(event)
         self.cursor = event.serial
 
     def since(self, cursor, *, own):
-        if cursor < self.discarded:
+        if cursor < (self._lost_owner if own else self._lost_observer):
             # A lost combat/death event cannot be reconstructed from a later
             # position. Disconnect just this viewer and let it rejoin cleanly.
             raise ConnectionError('TW sync delivery fell behind')

@@ -293,7 +293,7 @@ class Contract(TradeCase):
         self.assertNotIn('get_auction_bid_with_flag', ROUTES)
         self.assertIn('get_auction_bid_with_flag', imp_gifts.ROUTES)
         self.assertFalse(ROUTES.keys() & imp_gifts.ROUTES.keys())
-        self.assertEqual(len(imp_auction.ROUTES), 13)
+        self.assertEqual(len(imp_auction.ROUTES), 14)
         loaded = Registry().current.by_name
         self.assertTrue(set(ROUTES) <= set(loaded))
         catalog = RpcCatalog.load(EXPORT)
@@ -397,9 +397,9 @@ class Stalls(TradeCase):
         self.assertEqual(got['results'][0]['errcode'], trade.ERR_SELF)
         await self.err(trade.ERR_BUY_FAILED, seller, 'peddler_multi_buy', STUFF, 1, 198000)
         got = await self.ok(buyer, 'peddler_batch_buy', {STUFF: [row, row]})
-        self.assertEqual([r['errcode'] for r in got['results']], [0, 0])
-        self.assertEqual(self.count(buyer, STUFF), 2)
-        self.assertEqual(await self.query('SELECT wc, money FROM trade_listings'), [(0, 364320)])
+        self.assertEqual([r['errcode'] for r in got['results']], [0])
+        self.assertEqual(self.count(buyer, STUFF), 1)
+        self.assertEqual(await self.query('SELECT wc, money FROM trade_listings'), [(1, 182160)])
 
     async def test_rollback_after_take_restores_both_sides_and_history(self):
         seller, buyer = await self.player(), await self.player(silver=10 ** 6)
@@ -625,8 +625,9 @@ class Stalls(TradeCase):
             [self.wire(second), cheap, 1, 188100, STUFF],
             [self.wire(first), dear, 9, 207900, STUFF]])
         self.assertEqual([row['errcode'] for row in data['results']],
-                         [0, trade.ERR_BUY_FAILED, trade.ERR_COUNT])
-        self.assertEqual(self.count(buyer, STUFF), 6)
+                         [trade.ERR_COUNT, trade.ERR_BUY_FAILED])
+        self.assertEqual(self.count(buyer, STUFF), 5)
+        self.assertEqual(self.base(buyer)['silver'], 10 ** 7 - (3 * 188100 + 2 * 207900))
 
 
 class Market(TradeCase):

@@ -50,15 +50,18 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
   module is called while a player lock is held, so no lock cycle can form.
 - Single-server scope: create/vote check hostnum against
   world.app.config.server_id. Cross-server team previews stay in this world.
-- Invite flow: jieyi_invite picks the first online same-spaceno player without
-  a team. A solo leader's invite is delivered at once as EVENT_INVITE(9); a
+- JieyiService.invite_pid:499–504 sends no arguments (CALL_FUNCTION 1,
+  method name only). detect_valid_operation:338 inspects team members.
+  :948–949 sends (key, msg) for the separate recruitment board. Use the
+  selected wire pid or one unambiguous nearby party member. Never guess
+  between multiple candidates. A solo leader's invite is delivered at once as EVENT_INVITE(9); a
   multi-member team opens a vote (EVENT_INVITE_VOTE=10, all members must
   answer jieyi_invite_vote_reply with a truthy option) before event 9 is sent.
   jieyi_vote_reply accepts the newest invite, joins the team, and broadcasts
   EVENT_VOTE(2) to online members.
-- Tree draft: the locked tables expose prop_id=340001 for the seed item but
-  the seed grant / item-use planting contract is not connected. jieyi_get_seed
-  records this gap and refuses without changing inventory or tree state.
+- jieyi_service:355–388,702: the leader without a tree or seed may
+  collect one jieyi_config[1].prop_id (stuff_items[340001].wraplimit=1).
+  Planting is a separate action. Collection never creates a tree.
   jieyi_get_tree hides
   the tree and records get_tree_back_time; config getback_cd is in hours
   (client multiplies by 3600). Existing trees retain the watering count and
@@ -73,12 +76,11 @@ SERVER_DRAFT_POLICY (server-only draft, not validated against a live client):
   that window records a gap and refuses: the task completion contract and
   score base for the jieyi_add multiplier are not connected. No completion,
   reward flag or points are fabricated by fetching a task.
-- Season rewards: season ids come from jieyi_achievement_season; score reward
-  rows from jieyi_season_reward (team.jieyi_num >= score); achievement reward
-  rows from jieyi_achievement and require achievement[reward_id]. Existing
-  claim flags are respected (ERR_REWARD_HAS_GOT=234750), but new claims are
-  refused with a gap until the reward grant contract is connected; a failed
-  grant must not consume the right to claim.
+- JieyiAchievementService:275,285,383 reads per-season claims, sums score
+  types for the season and checks jieyi_season_reward.score. Row 1 grants
+  stuff_items[3105382] x 1. SERVER_DRAFT_POLICY: personal points and claims,
+  stored atomically with delivery, including across roster changes. Separate
+  achievement rewards still lack a verified grant contract.
 - Recruiting: the old board (jieyi_recruit_create/find/apply/get_self) matches
   school_cond / level_cond / xiuwei_cond against the creator profile (draft
   xiuwei is base.max_xiuwei); gender_cond and time_cond are kept in the entry
@@ -93,15 +95,19 @@ from contextlib import AsyncExitStack, asynccontextmanager
 import copy
 from datetime import datetime
 import json
+import math
 import time
 from uuid import uuid4
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.config import ROOT as PROJECT_ROOT
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import p8_social
 from hjyy.sync.schema import View
 from hjyy.sync.store import _dump, _unpack
 from hjyy.storage.guild import atomic
+from hjyy.sync.live import FieldError
+from . import day_play, item_routing, p8_achieve_book
 
 # ---------------------------------------------------------------------------
 # Client constants (hexm/common/consts/jieyi_consts.py, TW 63.1.1.79)
@@ -308,6 +314,10 @@ async def _load_directory(world):
         if state.saved is not None:
             return
         row = await world.app.db.chat(_directory, world.app.config.server_id)
+        # Ballots and direct invitations are scoped to the old live sessions.
+        # Also discard them on a cache reload after a failed transaction.
+        state.invite_vote.clear()
+        state.invites.clear()
         if row is not None:
             state.revision, state.saved = row
             saved = _unpack(json.loads(state.saved))
@@ -411,24 +421,15 @@ def _int_arg(value):
     text = _text(value)
     if text is None:
         return None
-    try:
-        return int(text.strip())
-    except ValueError:
-        return None
+    return decimal_int(text.strip(), signed=True)
 
 
-def _truthy(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value != 0
-    text = _text(value)
-    if text is not None:
-        text = text.strip()
-        if text.isdigit():
-            return int(text) != 0
-        return bool(text)
-    return bool(value)
+def _vote_option(value):
+    # vote_base.py:120,123 -> jieyi_vote.py:147,149 -> jieyi_service.py:
+    # 479,508. The buttons send True/False via the integer wire field.
+    if type(value) in (bool, int) and value in (0, 1):
+        return bool(value)
+    return None
 
 
 def _int_list(value):
@@ -466,6 +467,7 @@ def _valid_text(value, limit):
     return text
 
 
+# jieyi_service.py:928,932,937,941. Keep nonnumeric text tags intact.
 def _norm_online(value):
     if value is None:
         return 0
@@ -480,7 +482,7 @@ def _norm_online(value):
     if not text:
         return 0
     if text.isdigit():
-        return int(text)
+        return decimal_int(text)
     return text
 
 
@@ -496,7 +498,7 @@ def _tag_norm(world, value, table):
         return None
     text = text.strip()
     if text.isdigit():
-        return int(text)
+        return decimal_int(text)
     names = ()
     if table == 'team_tag_list':
         names = ((world.tw.rows.get('jieyi_team') or {}).get(1) or {}).get(
@@ -694,7 +696,7 @@ def _team_view(world, team):
         'online_tags': [int(v) for v in team.get('online_tags', [])],
         'weekly_online_info': {},
         'meet_rec_id': '',
-        'season_score_reward': {int(k): int(v) for k, v in team.get('season_score_reward', {}).items()},
+        'season_score_reward': p8_social.season_claims(team.get('season_score_reward', {})),
         'season_achievement_reward': {
             int(k): int(v) for k, v in team.get('season_achievement_reward', {}).items()},
         'accelerate_reward': {int(k): int(v) for k, v in team.get('accelerate_reward', {}).items()},
@@ -717,6 +719,7 @@ async def _commit_mirror(world, held, team, reset=(), extra=None, op='mirror'):
                 if extra is not None:
                     extra(raw, doc)
                 doc['jieyi_data'] = view
+                p8_social.project_season(doc)
                 return tag
 
             await _save(world, player, op, mutate)
@@ -901,6 +904,8 @@ async def _op_jieyi_create_team(world, session, args):
         if raw in state.by_member:
             await _respond(session, ev, E_ALREADY_IN_JIEYI, {})
             return
+        if _level(caller) < world.tw.get('gameplay_opening_rule', 10)['level']:
+            return await _respond(session, ev, E_NOT_ENOUGH_LEVEL, {})
         async with _held(world, caller) as held:
             if held is None:
                 return
@@ -913,21 +918,58 @@ async def _op_jieyi_create_team(world, session, args):
             await _respond(session, ev, 0, _team_view(world, team))
 
 
-async def _find_invite_candidate(world, state, caller):
-    spaceno = caller.actor.body.spaceno
-    for player in sorted(world.players.values(), key=lambda p: p.actor.guid):
-        if player is caller or not _live(world, player):
-            continue
-        raw = player.session.char.id
-        if raw in state.by_member:
-            continue
-        if player.actor.body.spaceno != spaceno:
-            continue
-        pending = any(vote.get('target') == raw for vote in state.invite_vote.values())
-        if pending:
-            continue
-        return player
-    return None
+def _invite_error(world, state, caller, player):
+    if (caller is None or player is None or caller is player or not _live(world, caller)
+            or not _live(world, player) or caller.actor.body.spaceno != player.actor.body.spaceno
+            or getattr(caller, 'space_id', None) != getattr(player, 'space_id', None)
+            or math.dist(caller.actor.body.position, player.actor.body.position)
+            > world.tw.get('team_data', 1)['nearest_distance']):
+        return E_INVITE_NOT_AROUND
+    if player.session.char.id in state.by_member:
+        return E_INVITE_ALREADY_JIEYI_TEAM
+    if min(_level(caller), _level(player)) < world.tw.get('gameplay_opening_rule', 10)['level']:
+        return E_INVITE_NOT_ENOUGH_LEVEL
+    if getattr(world, 'chat', None) and world.chat.blocked_pair(caller.session.char.id, player.session.char.id):
+        return E_INVITE_HAS_NO_NEW
+    return 0
+
+
+def _find_invite_candidate(world, state, caller):
+    # SERVER_DRAFT_POLICY: never fall through from a stale/invalid selection.
+    chosen = getattr(getattr(caller, 'combat', None), 'target', b'')
+    party = world.teams.by_member.get(_wire(world, caller.session.char.id)) if hasattr(world, 'teams') else None
+    if chosen:
+        target = _online(world, _raw(world, chosen))
+        if party and chosen not in party.profiles:
+            return None, E_INVITE_NOT_ALL_MEMBER_IN_TEAM
+        return target, _invite_error(world, state, caller, target)
+    if not party:
+        return None, E_INVITE_HAS_NO_NEW
+    candidates = [p for p in world.players.values()
+                  if _wire(world, p.session.char.id) in party.profiles
+                  and not _invite_error(world, state, caller, p)]
+    if len(candidates) == 1:
+        return candidates[0], 0
+    return None, E_INVITE_HAS_NO_NEW
+
+
+def _expire_invites(world, state):
+    now, cfg = _now(), _config(world)
+    for jid, vote in tuple(state.invite_vote.items()):
+        team = state.teams.get(jid)
+        if (not team or now >= vote['ts'] + cfg['vote_time']
+                or vote['members'] != tuple(team['members']) or vote['leader'] != team['leader']
+                or _invite_error(world, state, _online(world, team['leader']), _online(world, vote['target']))):
+            del state.invite_vote[jid]
+    for target, pending in tuple(state.invites.items()):
+        for jid, entry in tuple(pending.items()):
+            team = state.teams.get(jid)
+            if (not team or now >= entry['ts'] + cfg['confirmation_time']
+                    or entry['leader'] != _wire(world, team['leader'])
+                    or _invite_error(world, state, _online(world, team['leader']), _online(world, target))):
+                del pending[jid]
+        if not pending:
+            del state.invites[target]
 
 
 async def _op_jieyi_invite(world, session, args):
@@ -949,17 +991,20 @@ async def _op_jieyi_invite(world, session, args):
         if len(team.get('members', {})) >= _team_capacity(world, team):
             await _respond(session, ev, E_TOO_MANY_PLAYER, {})
             return
-        target = await _find_invite_candidate(world, state, caller)
-        if target is None:
-            await _respond(session, ev, E_INVITE_HAS_NO_NEW, {})
+        _expire_invites(world, state)
+        target, error = _find_invite_candidate(world, state, caller)
+        if error:
+            await _respond(session, ev, error, {})
             return
         target_raw = target.session.char.id
-        if jid in state.invites.get(target_raw, {}):
+        if (jid in state.invite_vote or state.invites.get(target_raw)
+                or any(v['target'] == target_raw for v in state.invite_vote.values())):
             await _respond(session, ev, E_INVITE_NOT_ALL_MEMBER_IN_TEAM, {})
             return
         players = _online_members(world, team)
-        async with _held(world, *players) as held:
-            if held is None:
+        async with _held(world, target, *players) as held:
+            if held is None or _find_invite_candidate(world, state, caller)[0] is not target:
+                await _respond(session, ev, E_INVITE_NOT_AROUND, {})
                 return
             now = _now()
             target_wire = _wire(world, target_raw)
@@ -972,14 +1017,15 @@ async def _op_jieyi_invite(world, session, args):
                 await _respond(session, ev, 0, data)
                 await _event(target, EVENT_INVITE, 0, entry)
                 return
-            vote = {'target': target_raw, 'votes': {raw: 1}, 'ts': now}
+            vote = {'target': target_raw, 'votes': {raw: 1}, 'ts': now,
+                    'members': tuple(team['members']), 'leader': raw}
             state.invite_vote[jid] = vote
             data = {'jid': jid, 'pid': target_wire, 'target_name': _nick(target),
                     'target_level': _level(target), 'target_school': _school(target),
                     'need_vote': 1, 'result': 0,
                     'votes': {_wire(world, raw): 1}, 'ts': now}
             await _respond(session, ev, 0, data)
-            for player in held:
+            for player in players:
                 if player is not caller:
                     await _event(player, ev, 0, data)
 
@@ -992,12 +1038,16 @@ async def _op_jieyi_invite_vote_reply(world, session, args):
         if caller is None:
             return
         raw = caller.session.char.id
-        opt = _truthy(args[0]) if args else False
+        opt = _vote_option(args[0]) if args else None
+        if opt is None:
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            return
         jid = state.by_member.get(raw)
         team = state.teams.get(jid) if jid else None
         if team is None:
             await _respond(session, ev, E_INVITE_MUST_IN_TEAM, {})
             return
+        _expire_invites(world, state)
         vote = state.invite_vote.get(jid)
         if vote is None:
             await _respond(session, ev, E_INVITE_HAS_NO_NEW, {})
@@ -1052,10 +1102,14 @@ async def _op_jieyi_vote_reply(world, session, args):
         if caller is None:
             return
         raw = caller.session.char.id
-        opt = _truthy(args[0]) if args else False
+        opt = _vote_option(args[0]) if args else None
+        if opt is None:
+            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            return
         if raw in state.by_member:
             await _respond(session, ev, E_ALREADY_IN_JIEYI, {})
             return
+        _expire_invites(world, state)
         invites = state.invites.get(raw) or {}
         if not invites:
             await _respond(session, ev, E_NOT_IN_JIEYI_TEAM, {})
@@ -1088,6 +1142,10 @@ async def _op_jieyi_vote_reply(world, session, args):
         players = _online_members(world, team)
         async with _held(world, caller, *players) as held:
             if held is None:
+                return
+            _expire_invites(world, state)
+            if jid not in state.invites.get(raw, {}):
+                await _respond(session, ev, E_INVITE_NOT_AROUND, {})
                 return
             now = _now()
             team.setdefault('members', {})[raw] = _member_info(caller, now)
@@ -1308,9 +1366,29 @@ async def _op_jieyi_get_seed(world, session, args):
         if team.get('has_seed'):
             await _respond(session, ev, E_HAS_SEED, {})
             return
-        world.app.gaps.record('gameplay', 'jieyi_get_seed',
-                              'seed_grant_and_planting_contract_missing', session)
-        await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+        if not world.app.config.catalog_items:
+            world.app.gaps.record('gameplay', 'jieyi_get_seed', 'seed_requires_catalog', session)
+            return await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+        async with _held(world, caller) as held:
+            if not held:
+                return
+            no = _config(world)['prop_id']
+            root = item_routing.destination(world.tw, no)
+            props = caller.actor.properties
+            bag = props.snapshot_root(root, View.OWNER) if props.has_root(root) else {}
+            if any(isinstance(v, dict) and v.get('No') == no for v in bag.values()):
+                return await _respond(session, ev, E_HAS_SEED, {})
+
+            def collect(doc):
+                item_routing.grant_stacks(doc, world.tw, [(no, 1)], bind=1)
+                return b'jieyi_seed'
+
+            try:
+                await _save(world, caller, 'seed', collect)
+            except FieldError:
+                return await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            await _flush(world, held)
+            await _respond(session, ev, 0, {})
 
 
 async def _op_jieyi_get_tree(world, session, args):
@@ -1622,8 +1700,8 @@ async def _op_jieyi_fetch_accelerate_task(world, session, args):
             return
         window = row.get('time')
         if (not window or len(window) != 2
-                or not datetime(*window[0]).timestamp() <= _now()
-                <= datetime(*window[1]).timestamp()):
+                or not datetime(*window[0], tzinfo=day_play.TZ).timestamp() <= _now()
+                <= datetime(*window[1], tzinfo=day_play.TZ).timestamp()):
             await _respond(session, ev, ERR_NOT_IN_TASK_TIME, {})
             return
         world.app.gaps.record('gameplay', 'jieyi_fetch_accelerate_task',
@@ -1652,30 +1730,53 @@ async def _op_jieyi_request_season_reward(world, session, args):
             await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
             return
         seasons = world.tw.rows.get('jieyi_achievement_season') or {}
-        if season_id not in seasons:
+        if season_id != p8_achieve_book.active_season(world.tw, _now()):
             await _respond(session, ev, ERR_NOT_CUR_SEASON_REWARD, {})
             return
         if reward_type == SCORE_REWARD:
             rows = world.tw.rows.get('jieyi_season_reward') or {}
             row = rows.get(reward_id)
-            if not isinstance(row, Mapping):
+            if (not isinstance(row, Mapping) or reward_id not in seasons[season_id]['reward']
+                    or row.get('type') != 3 or row.get('score') not in seasons[season_id]['score']
+                    or row.get('reward') not in world.tw.rows['stuff_items']
+                    or type(row.get('num')) is not int or row['num'] <= 0):
                 await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
                 return
-            if int(team.get('jieyi_num', 0)) < int(row.get('score', 0)):
-                await _respond(session, ev, ERR_SCORE_LACK, {})
-                return
-            claimed = team.setdefault('season_score_reward', {})
-            if reward_id in claimed:
-                await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
-                return
-            world.app.gaps.record('gameplay', 'jieyi_request_season_reward',
-                                  'season_reward_grant_contract_missing', session)
-            await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+            async with _held(world, caller) as held:
+                if not held:
+                    return
+                if season_id != p8_achieve_book.active_season(world.tw, _now()):
+                    return await _respond(session, ev, ERR_NOT_CUR_SEASON_REWARD, {})
+                props = caller.actor.properties
+                ledger = (props.snapshot_root('achievement', View.STORE)
+                          if props.has_root('achievement') else {})
+                mirror = props.snapshot_root('jieyi_data', View.OWNER)
+                if any(claims.get(season_id, {}).get(reward_id) for claims in (
+                        ledger.get('season_claims', {}), mirror.get('season_score_reward', {}),
+                        p8_social.season_claims(team.get('season_score_reward', {})))):
+                    return await _respond(session, ev, ERR_REWARD_HAS_GOT, {})
+                scores = ledger.get('season_to_score', {}).get(season_id, {})
+                if sum(scores.get(kind, 0) for kind in (1, 2)) < row['score']:
+                    return await _respond(session, ev, ERR_SCORE_LACK, {})
+
+                def collect(doc):
+                    item_routing.grant_stacks(doc, world.tw, [(row['reward'], row['num'])], bind=1)
+                    claims = doc['achievement'].setdefault('season_claims', {})
+                    claims.setdefault(season_id, {})[reward_id] = 1
+                    p8_social.project_season(doc)
+                    return b'jieyi_season'
+
+                try:
+                    await _save(world, caller, 'season', collect)
+                except FieldError:
+                    return await _respond(session, ev, E_JIEYI_TEAM_ERR, {})
+                await _flush(world, held)
+                await _respond(session, ev, 0, {})
             return
         if reward_type == ACHIEVEMENT_REWARD:
             rows = world.tw.rows.get('jieyi_achievement') or {}
             row = rows.get(reward_id)
-            if not isinstance(row, Mapping):
+            if not isinstance(row, Mapping) or row.get('season') != season_id:
                 await _respond(session, ev, ERR_INVALID_REWARD_ID, {})
                 return
             if not team.get('achievement', {}).get(reward_id):
@@ -2102,6 +2203,9 @@ async def _op_jieyi_recruit_new_invite_person(world, session, args):
         msg = msg.strip()
         key_text = _text(args[0]) or world.app.codec.text(target_raw)
         target = _online(world, target_raw)
+        error = _invite_error(world, state, caller, target)
+        if error:
+            return await _respond(session, ev, error, {})
         post = state.person_posts.get(target_raw)
         name = _nick(target) if target is not None else (post or {}).get('name', '')
         level = _level(target) if target is not None else int((post or {}).get('level', 0))

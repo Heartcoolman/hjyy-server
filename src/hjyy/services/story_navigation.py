@@ -1,106 +1,138 @@
-"""Owner-local qfly samples never become a saved or published airborne pose."""
-from dataclasses import dataclass
+"""Dispatch owner-local travel under the movement lock.
+
+Task flights take priority. The shared local move handler checks free qfly
+edges before considering a coach departure. Airborne samples stay private.
+"""
+from dataclasses import dataclass, replace
 import math
 import time
 
 from hjyy.sync.schema import View
 from . import chapter, chapter_rules as rules, xianyu_roof
-from .movement import MoveError
+from .movement import ARRIVAL_RADIUS, Motion, blocked_segment
 from .tables import position
+from .tw_data import generation_index
 from .visits import ARRIVAL_TIMEOUT
 
 
-# TaskNavigate.__get_pos / __get_fly_tag:172–181, spaces.s74.navipoint (No=2).
-# These are the only verified task/route pairs. 31 ends above the ship deck.
-ROUTES = {50605: 22, 50606: 48, 50608: 31}
 START, STOP = 'start_local_move', 'stop_local_move'
 
 
-@dataclass(slots=True)
-class Flight:
+def task_edges(tw, number):
+    """TaskNavigate:172–182. Match No=2 edges to tasks.target_position.
+
+    The animated destination may sit just above the task's ground. Multiple
+    edges may share it (s74 points 45 and 48). Prefer the previous objective
+    when it is an exact takeoff, then select by the actual ground pose.
+    """
+    def build():
+        row = tw.rows['tasks'].get(number, {})
+        scene, ground = row.get('target_space'), row.get('target_position')
+        if not scene or not position(ground):
+            return (), ()
+        previous = tuple(p['target_position'] for n in row.get('pre_task', ())
+                         if (p := tw.rows['tasks'].get(n, {})).get('target_space') == scene
+                         and position(p.get('target_position')))
+        choices = tuple(edge for edge in xianyu_roof.edges(tw, scene)
+                        if edge.dest[::2] == ground[::2]
+                        and abs(edge.dest[1] - ground[1]) <= xianyu_roof.START_NAV_DIST)
+        linked = tuple(edge for edge in choices if edge.start in previous)
+        return linked or choices, previous
+
+    return generation_index(tw, 'task_flights', number, build)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskGoal:
+    """TaskNavigate:172–182 adds a required objective to the shared qfly edge."""
     task: str
     number: int
     epoch: int
-    started: float
     source: tuple
     air_end: tuple
     ground: tuple
     radius: float
-    anchor: tuple | None = None
-    last: tuple | None = None
-    passed: bool = False
+    scope: tuple | None
 
-    def starts_at(self, actor, xyz, limits):
-        """The first qfly sample may already be climbing from the accepted pose."""
-        origin = actor.body.position
-        # Compare progress to the same float32 position the client received.
-        wire = actor.transform().pos
-        start, first, end = (wire.x, wire.z), xyz[::2], self.air_end[::2]
-        # 50606 may start on the roof slope, already along the route.
-        # Keep the takeoff inside the lateral corridor of navipoint 48.
-        near = math.dist(first, self.source[::2]) <= self.radius
-        if self.number == 50606:
-            a, b = self.source[::2]
-            dx, dz = end[0] - a, end[1] - b
-            sx, sz = start[0] - a, start[1] - b
-            near |= (math.hypot(sx, sz) <= self.radius
-                     or sx * dx + sz * dz > 0
-                     and abs(sx * dz - sz * dx) <= self.radius * math.hypot(dx, dz))
-        return (near and math.dist(origin, self.source) <= limits.burst
-                and abs(origin[1] - self.source[1]) <= self.radius
-                and xyz[1] >= self.source[1] - self.radius
-                and math.dist(start, first) <= self.radius
-                and math.dist(first, end) <= math.dist(start, end))
+    def current(self, world, player):
+        return ((self.scope is None or self.scope == xianyu_roof.scope(player))
+                and _current(world, player) == (self.task, self.number, self.epoch))
 
-    def contains(self, xyz):
-        """Horizontal corridor from the observed takeoff to the fixed nav point."""
-        start, end, sample = self.anchor[::2], self.air_end[::2], xyz[::2]
-        length = math.dist(start, end)
-        along = sum((p - a) * (b - a) for p, a, b in zip(sample, start, end)) / length
-        u = min(1., max(0., along / length))
-        nearest = tuple(a + u * (b - a) for a, b in zip(start, end))
-        if math.dist(sample, nearest) > self.radius:
+    def guide_pause(self, player):
+        # Guider.pre_exec_task:727. Only an active, related stop at this endpoint.
+        guide = getattr(player, 'guide_progress', None)
+        if not guide or guide.epoch != self.epoch or not guide.active:
             return False
-        if self.radius < along < length - self.radius:
-            self.passed = True
-        return True
+        section, step_id = guide.active
+        step = player.session.app.world.tw.rows['guider_task'].get(step_id, {})
+        return (step.get('period') == section and step.get('special') == 'jump'
+                and step.get('related_task_id') == self.number and step.get('is_stop') == 1
+                and step.get('special_list') == self.air_end)
 
-    def arrived(self, tw, pos, limits, now):
-        # A flight cue may occur before the deck height has settled.
+    def reached(self, tw, pos, last):
         bottom, top = sorted((self.air_end[1], self.ground[1]))
         y = min(top, max(bottom, pos[1]))
         row = tw.get('tasks', self.number)
         trap_pos = pos
-        if self.number == 50606 and pos[1] < self.ground[1] and self.last is not None:
-            # TW Android may report terrain below trap 19. Both samples must
-            # reach its footprint, and the 3-D navigation tolerance still applies.
+        if 'target_trap' in row and pos[1] < self.ground[1]:
+            # Terrain below the trap still requires two samples in its footprint.
             trap_pos = (pos[0], self.ground[1], pos[2])
-            if not chapter._inside(tw, row, (self.last[0], self.ground[1], self.last[2])):
+            if not chapter._inside(tw, row, (last[0], self.ground[1], last[2])):
                 return False
-        return (self.passed and self.last is not None
-                and row['target_position'] == self.ground
+        return (row['target_position'] == self.ground
                 and ('target_trap' not in row or chapter._inside(tw, row, trap_pos))
-                and math.dist(self.last[::2], self.ground[::2]) <= limits.burst
-                and math.dist(self.anchor, self.ground) <= (now - self.started) * limits.max_speed
                 and math.dist(pos, (self.ground[0], y, self.ground[2])) <= self.radius)
+
+    def trace(self, player, action, **fields):
+        _trace(player, self.number, action, **fields)
+
+    async def complete(self, world, player):
+        await chapter.check_trap_locked(world, player)
+
+
+class Flight(xianyu_roof.NavigationFlight):
+    """The chapter slot has the same trajectory and lifecycle as a free route."""
+    __slots__ = ()
+
+    def __init__(self, task, number, epoch, started, source, air_end, ground, radius,
+                 *, edge=None, scope=None, anchor=None, last=None, passed=False):
+        goal = TaskGoal(task, number, epoch, source, air_end, ground, radius, scope)
+        routes = (xianyu_roof.Route(scope, source, edge),) if edge else ()
+        super().__init__(routes, started, goal=goal, anchor=anchor, last=last, passed=passed)
+
+    @property
+    def epoch(self):
+        return self.goal.epoch
+
+    @epoch.setter
+    def epoch(self, value):
+        self.goal = replace(self.goal, epoch=value)
+
+    def arm(self, player, data):
+        return super().arm(player, data, now=time.monotonic())
+
+    def arrived(self, tw, pos, limits, now):
+        return self.reached(tw, pos, limits, now)
 
 
 def _current(world, player):
     body, props = player.actor.body, player.actor.properties
-    if (not world.app.config.auto_chapter or body.spaceno != rules.SHIP
+    if (not world.app.config.auto_chapter
             or not player.travel or player.pending or player.air.active or player.combat.forbid_move):
         return None
     tasks = props.snapshot_root(chapter.TASKS, View.OWNER)
     tid = tasks.get(chapter.CURRENT)
     item = tasks.get(tid, {})
     number = item.get('No')
-    if (number not in ROUTES or item.get('state') != chapter.DOING
+    if (not number or item.get('state') != chapter.DOING
             or item.get(chapter.ENTERED) or item.get(rules.DESTINATION)
             or props.snapshot_root('attr', View.OWNER)['HP'] <= 0):
         return None
     row = world.tw.get('tasks', number)
+    if row.get('target_space') != body.spaceno or not task_edges(world.tw, number)[0]:
+        return None
     finished = props.snapshot_root(chapter.FINISHED, View.OWNER)
-    if row['target_space'] == rules.SHIP and all(finished.get(n) for n in row['pre_task']):
+    if all(finished.get(n) for n in row.get('pre_task', ())):
         return tid, number, player.view.epoch
 
 
@@ -109,58 +141,84 @@ def _trace(player, number, action, **fields):
                        template=number, **fields)
 
 
-def _valid(world, player, now):
-    flight = player.roof
-    return (0 <= now - flight.started <= ARRIVAL_TIMEOUT
-            and _current(world, player) == (flight.task, flight.number, flight.epoch))
+def deck_catchup(player, xyz, elapsed):
+    """First post-story pose after an untargeted destination skill.
+
+    Pure P6238–6251, P6362: a story pause can exceed the entire clip.
+    Only the next unsampled segment of its original translation may finish.
+    """
+    from .dungeon_cues import timeline
+    from .movement import _model, _translation
+
+    world = player.session.app.world
+    epoch, tid, origin, yaw, *issued = player.travel.banquet_dash
+    ended = player.combat.last_ended
+    if (player.view.epoch != epoch or not ended or (ended[0], ended[3]) != (epoch, tid)
+            or player.combat.cast or player.roof or player.air.active or not player.air.on_land):
+        return False
+    player.travel.banquet_dash = None
+    key = _current(world, player)
+    if not key or not any(e.dest[1] > world.tw.get('tasks', key[1])['target_position'][1]
+                          for e in task_edges(world.tw, key[1])[0]):
+        return False
+    body = player.actor.body
+    row = world.tw.rows['skill'].get(f'{ended[2]}_1')
+    if not row or row.get('school') != body.school or row.get('attack_move_control') != 1:
+        return False
+    model = _model(world.tw, body)
+    if issued and issued != [model]:
+        return False
+    # Old four-field receipts did not record a model. Use only a distance
+    # common to every school model when that historical body is unavailable.
+    models = (model,) if model else world.tw.get('school_show', body.school)['model_id_2']
+    reach = row.get('attack_distance_horizontal', 0.)
+    for model in models:
+        clip = timeline(row.get('skill_id') or row['id'], model, motion=True)
+        if not clip:
+            return False
+        reach = min(reach, _translation(clip)[2])
+    old = body.position
+    dx, dy, dz = (b - a for a, b in zip(origin, xyz))
+    sx, sz = math.sin(yaw), math.cos(yaw)
+    ox, oz = old[0] - origin[0], old[2] - origin[2]
+    prior = ox * sx + oz * sz
+    return (0 < prior < dx * sx + dz * sz <= reach
+            and abs(ox * sz - oz * sx) <= ARRIVAL_RADIUS
+            and math.hypot(dx * sz - dz * sx, dy) <= ARRIVAL_RADIUS
+            and abs(old[1] - xyz[1]) <= ARRIVAL_RADIUS
+            and math.dist(old, xyz) <= world.tw.get('move_speed', 1)['run'] * elapsed)
+
+
+def deck_height(player, xyz, now):
+    # TW SyncMainPlayer.stop_local_move:51. P6504–6511: one late frame
+    # at -15.4837 follows qfly's -15.468, before finish_task_position.
+    # Preserve the validated tasks[50608] deck Y only for that frame.
+    # Horizontal motion, facing and speed still pass Travel.check.
+    flight, landed = player.travel.deck_end
+    player.travel.deck_end = None
+    limits = player.travel.limits
+    if (0 <= now - landed <= limits.burst / limits.max_speed
+            and player.actor.body.position == flight.ground and not player.air.active
+            and player.view.epoch == flight.epoch and math.dist(xyz, flight.air_end) <= ARRIVAL_RADIUS):
+        return xyz[0], flight.ground[1], xyz[2]
+    return xyz
 
 
 def sample_locked(world, player, xyz, yaw, speed, now):
-    """Suppress only an eligible local animation, never grant movement credit."""
-    flight, travel = player.roof, player.travel
-    if not _valid(world, player, now):
-        player.roof = None
-        return False
-    if flight.anchor is None:
-        if player.air.on_land:
-            return False
-        # StateNavigating.__fly_anim:1389 starts local move before the animation.
-        # Do not use an already airborne sample as ground or grant it for free.
-        if not flight.starts_at(player.actor, xyz, travel.limits):
-            _trace(player, flight.number, 'wrong_origin', candidate=xyz)
-            player.roof = None
-            return False
-        origin = player.actor.body.position
-        travel.check(origin, xyz, yaw, speed, now)
-        flight.anchor, flight.last = origin, xyz
-        flight.started = now
-        _trace(player, flight.number, 'takeoff')
-        return True
-    limits = travel.limits
-    limits.destination(xyz, yaw)
-    if not 0 <= speed <= limits.max_speed:
-        raise MoveError('speed_range')
-    # No verified per-frame animation velocity. Only observe, never publish,
-    # and require progression within the ordinary elapsed distance envelope.
-    if (math.dist(flight.anchor, xyz) > limits.burst + limits.max_speed * (now - flight.started)
-            or not flight.contains(xyz)):
-        _trace(player, flight.number, 'off_route', candidate=xyz)
-        player.roof = None
-        return False
-    flight.last = xyz
-    return True
+    return player.roof.sample(player, xyz, yaw, speed, now)
 
 
 async def recover_roof_locked(world, player, xyz, now):
-    """Reject an instantaneous 50606 landing, returning only to the previous roof."""
+    """An interrupted flight can only return to its completed takeoff."""
     retry, player.roof_retry = player.roof_retry, None
-    if (not retry or not 0 <= now - retry.started <= ARRIVAL_TIMEOUT
-            or _current(world, player) != (retry.task, 50606, retry.epoch)
-            or player.actor.body.position != retry.anchor
-            or math.dist(xyz, retry.ground) > retry.radius
-            or not chapter._inside(world.tw, world.tw.get('tasks', 50606), xyz)):
+    if not retry or not 0 <= now - retry.start <= ARRIVAL_TIMEOUT or not retry.valid(player, now):
         return False
-    await world.transform_locked(player, retry.source, player.actor.body.yaw,
+    goal = retry.goal
+    if (blocked_segment(player, retry.anchor, goal.source)
+            or math.dist(xyz, goal.ground) > goal.radius
+            or not chapter._inside(world.tw, world.tw.get('tasks', goal.number), xyz)):
+        return False
+    await world.transform_locked(player, goal.source, player.actor.body.yaw,
                                  source='chapter_retry_takeoff')
     return True
 
@@ -175,61 +233,44 @@ async def local_move(session, name, args):
             return
         now = time.monotonic()
         body = player.actor.body
-        if body.spaceno in xianyu_roof.SCENES:
-            return await xianyu_roof.local_locked(world, player, name == START, args, now)
-        if not session.app.config.auto_chapter:
+        if player.air.mode(player, now) in (Motion.CUTSCENE, Motion.FREE_JUMP):
             return
         if name == START:
-            player.roof = player.roof_retry = None
+            player.roof = player.roof_retry = player.air.scripted = None
             key = _current(world, player)
             if not key:
-                return
+                return await xianyu_roof.local_locked(world, player, True, args, now)
+            scope = xianyu_roof.scope(player)
             space_id, = args
             number = key[1]
-            expected = session.app.codec.wire(world.visits.instances[rules.SHIP])
-            if space_id != expected and not (type(space_id) is int and space_id == 0):
+            if not scope or (space_id != session.app.codec.wire(scope[1])
+                             and not (type(space_id) is int and space_id == 0
+                                      and session.app.space.matches(player))):
                 _trace(player, number, 'wrong_space')
                 return
-            point = world.tw.get('spaces.s74.navipoint', ROUTES[number])
-            ground = world.tw.get('tasks', number)['target_position']
-            source, dest = point['position'], point['qinggong_coordinate']
+            row = world.tw.get('tasks', number)
+            ground = row['target_position']
+            choices, previous = task_edges(world.tw, number)
+            edge = min(choices, key=lambda e: math.dist(body.position, e.start))
             radius = world.tw.get('npc_navigate', 1)['find_npc_radius']
-            # TW phone: qfly can start directly at the just-completed deck
-            # objective. The animation still needs the full route and trap.
-            if number == 50605:
-                deck = world.tw.get('tasks', 50604)['target_position']
-                if math.dist(body.position, deck) <= radius:
-                    source = deck
-            if (point['No'] != 2 or point['serial_id'] != ROUTES[number]
-                    or dest[::2] != ground[::2]):
-                _trace(player, number, 'invalid_route')
-                return
-            if math.dist(body.position, source) > player.travel.limits.burst:
-                # The phone can rejoin below the route after a rejected flight.
-                # Remember this attempt only; the start signal cannot move anyone.
-                if (number == 50606 and source == world.tw.get('tasks', 50605)['target_position']
+            burst = player.travel.limits.burst
+            # The phone may begin directly from the preceding objective,
+            # within the takeoff and packet tolerances of this same edge.
+            source = next((p for p in previous if math.dist(body.position, p) <= radius
+                           and math.dist(p, edge.start) <= burst + xianyu_roof.START_NAV_DIST + radius),
+                          edge.start)
+            flight = Flight(*key, now, source, edge.dest, ground, radius, edge=edge, scope=scope)
+            if math.dist(body.position, source) > burst:
+                # An interrupted jump may rejoin below its *completed*
+                # takeoff. No retry can move the player to the destination.
+                if ('target_trap' in row and source in previous and source == edge.start
                         and body.position[1] < min(source[1], ground[1])
                         and all(min(a, b) < v < max(a, b) for a, b, v in
                                 zip(source[::2], ground[::2], body.position[::2]))):
-                    player.roof_retry = Flight(*key, now, source, dest, ground, radius,
-                                               anchor=body.position)
-                _trace(player, number, 'outside_start')
-                return
-            player.roof = Flight(*key, now, source, dest, ground, radius)
-            _trace(player, number, 'start')
-            return
-        flight = player.roof
-        if not flight:
-            return
-        pos, change = args
-        valid_pos = type(pos) is list and position(tuple(pos))
-        if (type(change) not in (int, bool) or change != 1 or not valid_pos
-                or not _valid(world, player, now)
-                or not flight.arrived(world.tw, pos, player.travel.limits, now)):
-            _trace(player, flight.number, 'invalid_end', elapsed_ms=round((now - flight.started) * 1000),
-                   candidate=pos if valid_pos else None, last=flight.last)
-            player.roof = None
-            return
-        player.roof = None
-        await world.transform_locked(player, flight.ground, body.yaw, source='chapter_navigation')
-        await chapter.check_trap_locked(world, player)
+                    flight.anchor = body.position
+                    player.roof_retry = flight
+                    _trace(player, number, 'outside_start')
+                    return
+                return await xianyu_roof.local_locked(world, player, True, args, now)
+            return await xianyu_roof.local_locked(world, player, True, args, now, flight=flight)
+        await xianyu_roof.local_locked(world, player, False, args, now)

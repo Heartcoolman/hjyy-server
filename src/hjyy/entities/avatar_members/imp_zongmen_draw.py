@@ -16,8 +16,6 @@ Replies: recruitment answers with zong_meng_draw_card_do_event(err, event, data)
 requests with *_back(err) or box *_back(err, data); disciple requests and pull_stub_data with
 *_back(e_c, back_rpc, info), where info is the full sect snapshot.
 """
-import time
-
 from hjyy.services import (zongmen, zongmen_buildings as buildings, zongmen_cultivate as cultivate,
                            zongmen_draw as draw)
 from hjyy.services.movement import movement_delivery
@@ -137,7 +135,7 @@ def _event_data(event, result):
 
 async def _draw(session, world, player, name, args):
     _, event, operation = _DRAWS[name]
-    now = int(time.time())
+    now = zongmen.clock()
     context = {'tw': world.tw, 'now': now, 'season': _season(world, player, now),
                'items': world.normal_items}
     result = await _commit(world, player, lambda state: operation(args, state, context))
@@ -193,7 +191,7 @@ _BOXES = {'rpc_zongmen_card_open_random_box': ('card_list', 'dizilevel', 'card_z
 
 async def _collection(session, world, player, name, args):
     operation = _COLLECTION[name][1]
-    now = int(time.time())
+    now = zongmen.clock()
     context = {'tw': world.tw, 'now': now, 'season': _season(world, player, now),
                'items': world.normal_items}
     result = await _commit(world, player, lambda state: operation(args, state, context))
@@ -276,7 +274,7 @@ async def request(session, name, args):
             session.app.gaps.record('zongmen', name, 'root_not_declared', session=session)
             return
         try:
-            await zongmen.settle_locked(world, player)
+            await zongmen.settle_locked(world, player, pulling=name == PULL)
             await _HANDLERS[name](session, world, player, name, args)
         except Refused as exc:
             session.app.gaps.record('zongmen', name, exc.reason, session=session)

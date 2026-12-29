@@ -6,8 +6,21 @@ import json
 from generated import common_pb2 as pb
 from hjyy.services.console import Console
 from hjyy.services.tables import DEFAULT_TABLES
+from hjyy.services.visibility import distance
 from tests.simulator.protocol import INDEX, read_area_fields, read_prop
 from .support import OfflineTest
+
+
+async def transfer_for_test(world, player, scene):
+    """Set up an instance test via the internal transfer path, outside GM routes."""
+    async with player.lock:
+        if scene == world.visits.home:
+            body = player.session.char
+            xyz, yaw = body.position, body.yaw
+        else:
+            entry = world.scenes.entrance(scene)
+            xyz, yaw = entry['entrance'], entry['yaw']
+        await world.visits.story_transfer(player, scene, xyz, yaw, 'instance_setup')
 
 
 class WorldCase(OfflineTest):
@@ -36,6 +49,55 @@ class WorldCase(OfflineTest):
     async def start(self):
         self.attach(await super().start())
         return self.server
+
+    def client_with_residents(self):
+        """Check background NPC traffic separately from the ordered quest packets."""
+        client = super().client()
+        receive = client.receive
+        expected, visible = {}, set()
+
+        async def read(allowed):
+            while True:
+                kind, msg = await receive({**allowed, 9: pb.AoiGuid, 12: pb.AreaCreateEntityMsg})
+                if kind == 9:
+                    player = self.world.players[client.entity.guid]
+                    self.assertEqual(msg.guid, player.actor.guid)
+                    self.assertTrue(msg.init or msg.enter or msg.leave or msg.remove)
+                    body = player.actor.body
+                    # An old map's last visibility batch can still be queued
+                    # after the server has switched the avatar to its next map.
+                    scene = client.map_no
+                    position = body.position if body.spaceno == scene else client.xyz
+                    actors = self.world.entrance_npcs.get(scene, {})
+                    for field in (msg.init, msg.enter):
+                        for guid in list(field):
+                            if guid in actors:
+                                actor = actors[guid]
+                                self.assertNotIn(guid, visible | expected.keys())
+                                self.assertLessEqual(distance(position, actor.body.position),
+                                                     self.world.visits.scene(scene)['enter'])
+                                expected[guid] = actor
+                                field.remove(guid)
+                    for field in (msg.leave, msg.remove):
+                        for guid in list(field):
+                            if guid in visible:
+                                visible.remove(guid)
+                                field.remove(guid)
+                    if not (msg.init or msg.enter or msg.leave or msg.remove):
+                        continue
+                elif kind == 12 and msg.guid in expected:
+                    actor = expected.pop(msg.guid)
+                    self.assertEqual((msg.id, msg.name), (actor.entity.wire_id, actor.entity.kind.encode()))
+                    data = read_area_fields(msg.props.props)
+                    self.assertEqual((data['No'], data.get('serial_id')), (actor.template, actor.placement))
+                    visible.add(msg.guid)
+                    continue
+                self.assertIn(kind, allowed)
+                return kind, msg
+
+        client.receive = read
+        self.addCleanup(self.assertFalse, expected)
+        return client
 
     async def enter(self, client, number=1, *, name=None, new=False):
         rows = await client.login(self.config.users[number-1])

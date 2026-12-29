@@ -11,7 +11,9 @@ Client evidence:
   saved quest by scene, :383 chooses the team's normal reward mode.
 - apply_enter_space also carries coach travel between open-world maps (services/coach.py).
 """
-from hjyy.services import coach, p11_treasure_guild_war as wars, visits
+from hjyy.services import coach, p8_renwuzhi, p11_treasure_guild_war as wars, visits
+from hjyy.services.dungeon import ERR_ENTER_SPACE_OF_INVALID_SPACENO
+from hjyy.services.tables import positive
 
 from .registry import Method
 
@@ -21,11 +23,60 @@ def _manager(session):
     return getattr(world, 'dungeons', None) if world is not None else None
 
 
+# space_common.create_space_ctrl:1860–1901 and main_player.py:923–927,979–983.
+# Keep line/follow preferences inert. No server instance, team or override data.
+_FLAGS = frozenset(('call_from_client', 'not_has_map_change', 'from_follow',
+                    'allow_follow_enter', 'follow_leader_change_space',
+                    'random_enter_sepline', 'force_enter_sepline'))
+
+
+def normalize_control(control, *, coach_trip=False):
+    """imp_space.apply_enter_space:328–332 adds two booleans before dispatch.
+
+    PropValue.ivalue encodes both booleans as 0/1. They confer no authority.
+    Only a coach route consumes the position hint, checked against its own table.
+    """
+    if type(control) is not dict:
+        return None
+    route = {}
+    for key, value in control.items():
+        if key in _FLAGS:
+            if type(value) not in (bool, int) or value not in (0, 1):
+                return None
+        elif key == 'require_max_sepline_no':
+            if not positive(value):
+                return None
+        elif key == 'direction':
+            # xiangshan_fishing_service:285 supplies yaw. navigate_manager:292
+            # may pass the player's direction vector instead. Never use either.
+            if not (type(value) in (float, int) and -3.4e38 <= value <= 3.4e38
+                    or coach.valid_position(value)):
+                return None
+        elif coach_trip and key == 'position':
+            if value is not None and not coach.valid_position(value):
+                return None
+            route[key] = value
+        else:
+            return None
+    return route
+
+
 async def handle(session, name, args):
     manager = _manager(session)
     if manager is None:
         return
     world = session.app.world
+    if name == 'apply_enter_space':
+        scene, sid, control = args
+        if type(scene) is not int:
+            return
+        control = normalize_control(control, coach_trip=coach.supported(world.tw, scene))
+        if control is None:
+            await session.reply('rpc_enter_space_back', scene, ERR_ENTER_SPACE_OF_INVALID_SPACENO, {})
+            return
+        args = (scene, sid, control)
+    if await p8_renwuzhi.travel(session, name, args):
+        return
     if hasattr(world, 'p11_team') and await world.p11_team.dummy.intercept(session, name, args):
         return
     if hasattr(world, 'p11_pve') and await world.p11_pve.intercept(session, name, args):
@@ -33,8 +84,6 @@ async def handle(session, name, args):
     if name == 'apply_enter_space':
         spaceno, spaceid, cntl_info = args
         solo = session.app.world.piaomiaolu
-        if type(spaceno) is not int or type(cntl_info) is not dict:
-            return
         if spaceno == wars.CAVE_SPACE:
             player = world.players.get(session.entity.guid)
             if player and player.session is session and not spaceid:
@@ -47,8 +96,8 @@ async def handle(session, name, args):
             await _guild_enter(world, session, spaceno, spaceid)
         elif coach.supported(world.tw, spaceno):
             await coach.enter(world, session, spaceno, spaceid, cntl_info)
-        elif type(spaceno) is int and solo.supported(spaceno):
-            if spaceid or not isinstance(cntl_info, dict):
+        elif solo.supported(spaceno):
+            if spaceid:
                 return
             await solo.enter_space(session, spaceno)
         else:

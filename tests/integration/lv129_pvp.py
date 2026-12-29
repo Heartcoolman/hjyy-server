@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import mail, p10_scene, p11_battlefield as pvp, p11_fair_lunjian as fair
-from hjyy.services import p11_spar, p12_pvp_guild_gaps as gaps
+from hjyy.services import p11_spar, p12_pvp_guild_gaps as gaps, recovery
 from hjyy.storage import guild as store
 from hjyy.sync.schema import View
 from tests.integration import test_dungeon_coop as coop
@@ -146,6 +146,8 @@ class Battles(Loopback):
     async def test_s6_alliance_declaration_revival_and_avoidance(self):
         wars = await self.war_clock()
         self.enterContext(patch.object(gaps, 'time', wars.time))
+        # The guild clock is controlled separately. Keep the 1 HP fixture stable until the hit.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         rules = self.tw.get('guild_declare_war', 1)
         money = rules['war_fee_normal'] * 2
         pairs = [await self.new_peer(i, level=129) for i in range(3)]

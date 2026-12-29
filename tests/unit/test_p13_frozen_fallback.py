@@ -28,15 +28,24 @@ class Frozen(unittest.IsolatedAsyncioTestCase):
     def test_exact_audit_set_and_catalog(self):
         actual = member.routes(installed=self.names, catalog=self.catalog)
         self.assertEqual(set(actual), set(member.ROUTES))
-        self.assertEqual(len(actual), 660)
+        self.assertEqual(len(actual), 658)
+        # Original audit digest includes the two consent replies now handled
+        # by imp_actions. Verify their live owner and keep the historical hash.
+        migrated = {'action_state_reply_agree', 'action_state_reply_disagree'}
+        self.assertTrue(migrated.isdisjoint(actual))
+        live = Registry(self.names, catalog=self.catalog).current
+        for name in migrated:
+            method = live.modules['imp_actions'][name]
+            self.assertIsNot(method.handler, frozen.reject)
+            self.assertEqual(method.signatures, set(self.catalog.get(name).sampled_arities))
         extra = {'rpc_created_skill_by_seg', 'rpc_formation_activate',
                  'canbing_open_menu', 'rpc_equip_cuifeng'}
         self.assertEqual({n for n, (k, _) in frozen.DECLARATIONS.items()
                           if k == frozen.CAP_CATEGORY}, extra)
-        self.assertEqual(sha256(''.join(n + '\n' for n in sorted(actual.keys() - extra)).encode()).hexdigest(),
+        self.assertEqual(sha256(''.join(n + '\n' for n in sorted((actual.keys() - extra) | migrated)).encode()).hexdigest(),
                          'afcf122d332c0f2cb853677a574fd86552ad9251691df3f4cba2a40cbed922ed')
         self.assertEqual(Counter(k for k, _ in frozen.DECLARATIONS.values()), {
-            '宅邸、家园及装修': 364, '侠缘休闲': 61, '乐坊及乐器': 34, '宠物': 46,
+            '宅邸、家园及装修': 364, '侠缘休闲': 59, '乐坊及乐器': 34, '宠物': 46,
             '停工休闲玩法': 147, '面对面交易': 4, '等级上限': 4})
         for name, route in actual.items():
             self.assertIs(route.handler, frozen.reject)
@@ -116,7 +125,7 @@ class Frozen(unittest.IsolatedAsyncioTestCase):
                     signals += 1
                     session.log.reset_mock()
                     session.reply.reset_mock()
-        self.assertEqual(signals, 664)
+        self.assertEqual(signals, 662)
 
     async def test_ui_wait_release_uses_real_event_ids_and_shapes(self):
         session = SimpleNamespace(state='IN_GAME', log=Mock(), reply=AsyncMock())

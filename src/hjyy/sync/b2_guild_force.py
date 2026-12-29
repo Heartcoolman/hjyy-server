@@ -19,6 +19,8 @@ ROOTS = {
         # other_avatar/forces:12 also declares this field. Keep the
         # forces root owner-only like avatar/__init__ and forces_service:526.
         'forces_score': _MAP, 'forces_friend_id_dict': _MAP,
+        # forces_guest:146 reads [guest status, contribution] by force id.
+        'forces_num': Rule(dict, _OWN, keys=(int,), item=Rule(list, _OWN, item=_INT)),
         'forces_event_diff_end': _MAP,
     }),
     LOCAL: Rule(dict, SERVER | KEEP, children={
@@ -46,5 +48,7 @@ def restore(data):
     force = data.setdefault('forces', {})
     for key in ROOTS['forces'].children:
         force.setdefault(key, 0 if key == 'force_task_num' else {})
-    data.setdefault(LOCAL, {'refreshed': 0, 'read': {}})
+    local = data.setdefault(LOCAL, {})
+    local.setdefault('refreshed', 0)
+    local.setdefault('read', {})
     return data

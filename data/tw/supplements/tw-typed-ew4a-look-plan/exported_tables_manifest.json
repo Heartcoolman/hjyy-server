@@ -1,0 +1,61 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-29T12:06:28+0800",
+  "exported_count": 4,
+  "failed_count": 0,
+  "total_rows": 368,
+  "total_bytes": 654318,
+  "elapsed_sec": 0.04,
+  "exported": [
+    {
+      "table": "player_face_data",
+      "file": "tables/player_face_data.json",
+      "source": "bin_table",
+      "row_count": 154,
+      "col_count": 15,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 184924,
+      "sha256": "4b6467855e7d3097d157353bab3ce831b2d4b7e004e6c1e21ce03b0761d122c0"
+    },
+    {
+      "table": "player_hair_data",
+      "file": "tables/player_hair_data.json",
+      "source": "bin_table",
+      "row_count": 102,
+      "col_count": 8,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 26366,
+      "sha256": "7caf31ca5b465bcd3570ee5992dc5f3f6b637becf288f439968b8c9a442ec95e"
+    },
+    {
+      "table": "hair_color",
+      "file": "tables/hair_color.json",
+      "source": "bin_table",
+      "row_count": 111,
+      "col_count": 106,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 442505,
+      "sha256": "e76da21389a3da9bdb305aef7a853ad74ee0a7e3814026afb3567079bece7951"
+    },
+    {
+      "table": "numerical_plan_switch",
+      "file": "tables/numerical_plan_switch.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 523,
+      "sha256": "ae49f1d8ca233334829fda49af98d56d47afb1d7d0752c2714a348cbb679dfa4"
+    }
+  ],
+  "failures": []
+}

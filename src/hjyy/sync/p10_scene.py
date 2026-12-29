@@ -55,6 +55,9 @@ MOUNTS_DATA_CHILDREN = {
     for k in ('has_saddles', 'dressed_mount_saddles')
 }
 INTERACTCOM_CHILDREN = {
+    # other_avatar/interactcom.py:33 CustomMapType, ALL_CLIENTS | SOUL_NEED.
+    # interactcom.py:298,311 iterates eid keys unchanged. Local seats use
+    # integer serials, remote entities use wire IDs, legacy keys can be text.
     'chair_info': Rule(dict, _SOUL, keys=(str, bytes, int), item=Rule(str, PUBLIC)),
     'boat_use_ts': Rule(dict, _OWN, keys=(int,), item=Rule(int, _OWN)),
     'boat_pos_idx': Rule(int, _SOUL),
@@ -67,6 +70,7 @@ INTERACTCOM_CHILDREN = {
 ROOTS = {
     'weather': Rule(dict, PRIVATE, children={
         'current_weather': Rule(int, PRIVATE | Flag.SOUL_NEED),
+        'fuben_shichen': Rule(int, PRIVATE | Flag.SOUL_NEED),
     }),
     'fall': Rule(dict, _PUBLIC, children={
         'forbid_disabled': Rule(bool, _OWN),
@@ -102,6 +106,7 @@ def restore(data):
     # Relogging does not resume a helper's expired client navigation.
     fall.update(help_position=0, help_target=b'', helper_num=0, help_speedup=0.0, recover_mates={})
     data.setdefault('weather', {}).setdefault('current_weather', 0)
+    data['weather']['fuben_shichen'] = 0
     data.setdefault('interactcom', {}).update(chair_info={}, boat_info={}, boat_pos_idx=-1)
     mount = data.get('mount', {})
     for key in MOUNT_CHILDREN:

@@ -18,6 +18,12 @@ WorldCommonService:535/671/681 reads [graph, clip], dialogs_no and black_text.
 Processes 54..61 use status 37 (s7 region 1) and the expression critic at
 spaces.s7.npc[300339]. world_function achievements have type 25 and unit 1.
 Scene 7 process 218 issues npc_emails[3835] independently of favor thresholds.
+NpcTalk:385–464,1147 and npc_func.transport_and_navigate:458 bind visible
+button slots to goto_btn_config. WorldCommonService.trigger_btn_event:398–435
+confirms token_deduct and sends process_no and btn_cd, including after
+chat_with_npc_end (phone P22291–22298). text_msg[148461], money_consts and
+wealth_token_definition[3] agree on copper. NPC world_function_attr:14,26
+and NpcTalk:394–397 read the hidden slot list on the NPC, never the avatar.
 
 SERVER_DRAFT_POLICY: use Taipei game-day boundaries, [low, high) sections,
 seconds for cooldowns, per-character NPC state, first eligible process by
@@ -29,6 +35,7 @@ duplicate reward. Use game days for simple reward_group_limit.limit only.
 """
 from datetime import datetime
 import math
+from dataclasses import dataclass, replace
 import re
 import time
 
@@ -36,10 +43,11 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.p9_jianghu import JOURNAL, WORLD
-from hjyy.sync.schema import View
-from . import day_play, mail, p8_achieve_book, story_engine
-from .p9_jianghu import Observed, Rejected, require
+from hjyy.sync.schema import Flag, Rule, View
+from . import day_play, draft_rewards, mail, money_exchange, p8_achieve_book, story_engine
+from .p9_jianghu import Observed, Rejected, TriggerFailure, require
 from .movement import movement_delivery
+from .chapter_rules import NPC_RADIUS
 from .tables import positive, position
 from .task_items import NORMAL_BAG, item_entries
 from .visibility import Actor, Stationary
@@ -48,6 +56,14 @@ TABLES = tuple('world_common_' + k for k in (
     'trigger_info', 'status_info', 'process_info', 'function_info', 'player', 'npc', 'basic_info'))
 TRIGGERS, STATUS, PROCESSES, EFFECTS, PLAYERS, NPCS, BASIC = TABLES
 CLIENT = 'world_common_new_trigger_info'
+_BUTTON_CALL = re.compile(
+    r'G\.service\.world_common\.trigger_btn_event\(([0-9]+)(?:,([0-9]+),[0-9]+)?\)')
+_ALL = Flag.ALL_CLIENTS
+_PRIVATE_NPC = replace(NPC, children={**NPC.children, WORLD: Rule(dict, _ALL, children={
+    'attr': Rule(dict, _ALL, children={
+        'npc_button_hide': Rule(list, _ALL, item=Rule(int, _ALL)),
+    }),
+})})
 _CONDITIONS = frozenset("""
 id player_attribute player_attribute_section npc_no npc_attribute npc_attribute_section
 player_school date scene_range item_have weather player_buff
@@ -59,6 +75,7 @@ player_popo player_popo_duration goto_id cutscene range_max fetch_task_no
 npc_local_create npc_coordinate npc_yaw lifetime npc_delete
 achievement reward mail_id black_text black_text_duration dialogs_no player_anmi player_buff
 """.split())
+_BUTTON_FUNCTIONS = _FUNCTIONS.union(('npc_button_hide', 'token_deduct', 'if_pop'))
 _PATH = re.compile(r'([a-z_]+)\.([A-Za-z_]+)(?:\[([0-9]+)\])?')
 _NAMES = {'enter_space': 'scene_in', 'enter_range': 'npc_range', 'play_expression': 'player_expression',
           'chat_with_npc': 'npc_chat', 'enter_region_in_space': 'scene_range_in',
@@ -214,6 +231,75 @@ def _eligible(data, tw, seen, number, npc):
     return True
 
 
+def _rescue_complete(tw, scene, flow):
+    """Require the unique escort cutscene, escort, final kill gate and
+    both predecessors of OVER. OVER itself may still be scheduled.
+    """
+    from .dungeon_flow import CUTSCENE, NULLEVENT, OPEN_GAMEPLAY, OVER, WAIT_KILL
+    events = tw.rows.get(f'spaces.s{scene}.event', {})
+
+    def unique(kind, *, leads_to=None, terminal=False):
+        matches = [k for k, v in events.items() if v.get('No') == kind
+                   and v.get('serial_id') == k and (not terminal or not v.get('next_event'))
+                   and (leads_to is None or leads_to in v.get('next_event', ()))]
+        return matches[0] if len(matches) == 1 else None
+
+    escort, end = unique(OPEN_GAMEPLAY), unique(OVER)
+    if not escort or not end:
+        return False
+    unlock = unique(CUTSCENE, leads_to=escort)
+    ending = unique(CUTSCENE, leads_to=end)
+    gate = unique(WAIT_KILL, terminal=True)
+    if not unlock or not ending or not gate:
+        return False
+    finish = unique(NULLEVENT, leads_to=ending)
+    required = set(events[gate].get('monsters_id_detected', ()))
+    return (positive(finish) and {unlock, escort, gate, finish, ending} <= flow.fired
+            and bool(required) and len(required) == events[gate].get('number_killed')
+            and required <= flow.killed and flow.ready_for_clear())
+
+
+async def settle_xiayi_rescue_locked(world, player):
+    """Server clear hook only. No collision or RPC may supply a verdict.
+
+    xiayi_service:99 indexes xiayi_value by identity.craft_cultivate_level.
+    SERVER_DRAFT_POLICY: once per eligible member. The event tables provide
+    clear checks only. There is still no installed rescue entrance.
+    """
+    inst = world.dungeons.instance_for_player(player)
+    pid = player.session.entity.wire_id
+    if (not inst or inst.destroyed or inst.spaceno not in world.tw.rows['xiayi_rescue']
+            or not inst.clear_time or pid not in inst.clear_pending or pid not in inst.members_in_space
+            or pid in inst.departed or player.pending or not inst.flow
+            or not _rescue_complete(world.tw, inst.spaceno, inst.flow)):
+        raise Rejected('xiayi_rescue_requires_instance_completion')
+    props = player.actor.properties
+    skill = props.snapshot_root('identity', View.STORE).get('craft_cultivate_level')
+    rule = world.tw.rows['xiayi_value'].get(skill)
+    award = rule.get('award_no') if rule else None
+    row = world.tw.rows['rewards'].get(award, {})
+    if not positive(award) or rule.get('level_id') != skill or row.get('id') != award:
+        raise Rejected('xiayi_rescue_unknown_award')
+    level = props.snapshot_root('base', View.STORE)['level']
+    config = world.app.config
+    # reward_exp is absent from the archive. The existing opt-in curve
+    # service is the only authority for a routine XP payment.
+    if (not positive(row.get('source_no')) or row.get('exp_mode')
+            or draft_rewards.amount(config, 'exp_id', row.get('exp_id'), level) is None):
+        raise Rejected('reward_curve_missing.exp_id')
+
+    def pay(data):
+        credited = draft_rewards.grant_routine(data, world.tw, config, row)
+        return str(credited).encode('ascii')
+
+    key = 'xiayi:rescue:' + inst.space_id.hex()
+    receipt = await world.change_locked(player, key, pay)
+    async with movement_delivery(player.session):
+        await world.flush_owner(player)
+    await world.app.db.delivered(receipt)
+    return receipt
+
+
 def _reward(plan, tw, seen, reward, rng):
     from .kill_rewards import daily_group
     group = daily_group(tw, reward)
@@ -254,12 +340,37 @@ def _world_letter(plan, tw, seen, no):
     sent[no] = seen.now
 
 
-def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
+def _effect(plan, tw, seen, number, source_wire, source_npc, rng, *, button=False):
     from . import p9_jianghu_guide as guide
     row = tw.get(EFFECTS, number)
-    if set(row) - _FUNCTIONS:
-        raise Rejected(f'unsupported_world_function_{number}')
+    if set(row) - (_BUTTON_FUNCTIONS if button else _FUNCTIONS):
+        raise Rejected(f'unsupported_world_function_{number}', outcome=TriggerFailure.UNSUPPORTED)
+    if button and len(row) == 1:
+        # An id-only function delegates to next_process. If every child
+        # is ineligible, the click must not appear to have succeeded.
+        return False
     npc = row.get('npc_no')
+    if button and npc and npc != source_npc:
+        raise Rejected('unmatched_button_actor')
+    if button and row.get('npc_button_hide'):
+        # A private spawn owns its slot mask until despawn. A public actor
+        # cannot safely share an individual player's choice with bystanders.
+        slot = plan.data.get(JOURNAL, {}).get('local_npcs', {}).get(npc)
+        if (not slot or slot['scene'] != seen.scene or slot['expires'] <= seen.now
+                or tw.get(EFFECTS, slot['function']).get('npc_local_create') != npc
+                or slot.get('button_effect')):
+            raise Rejected('unverified_button_visibility', outcome=TriggerFailure.UNSUPPORTED)
+        slot['button_effect'] = number
+    if button and 'token_deduct' in row:
+        token, cost = row['token_deduct']
+        if (token != money_exchange.TYPE_GOLD or not positive(cost)
+                or tw.get('wealth_token_definition', token)['token_id'] != token
+                or not row.get('npc_button_hide')):
+            raise Rejected('unverified_button_cost', outcome=TriggerFailure.UNSUPPORTED)
+        base = plan.data['base']
+        if base.get('gold', 0) < cost:
+            raise Rejected('world_button_gold', money_exchange.ERR_LACK_GOLD)
+        base['gold'] -= cost
     if npc and npc != source_npc:
         wire = next((w for w, n in seen.nearby(row.get('range_max', tw.get(BASIC, 1)['range_max'])).items()
                      if n == npc), None)
@@ -340,21 +451,37 @@ def _effect(plan, tw, seen, number, source_wire, source_npc, rng):
     return True
 
 
-def _process(plan, tw, seen, number, wire, npc, rng, visited):
+def _process(plan, tw, seen, number, wire, npc, rng, visited, *, button=False):
     if number in visited:
         raise Rejected('cyclic_world_process')
     visited = visited | {number}
     row = tw.get(PROCESSES, number)
     data = plan.data
+    states = row.get('state', ())
+    # Evaluate date metadata independently of condition order. R6 trigger
+    # 394 needs both a buff and status 375's already closed 2022 window.
+    for state in states:
+        window = tw.get(STATUS, state).get('date')
+        if window and seen.now >= datetime(*window[1], tzinfo=day_play.TZ).timestamp():
+            plan.outcome = TriggerFailure.EXPIRED
+            return False
     if (seen.now < data.get(JOURNAL, {}).get('process_until', {}).get(number, 0)
-            or not all(_eligible(data, tw, seen, state, npc) for state in row.get('state', ()))):
+            or not all(_eligible(data, tw, seen, state, npc) for state in states)):
+        if plan.outcome != TriggerFailure.EXPIRED:
+            plan.outcome = TriggerFailure.CONDITION
         return False
     passed = rng.random() < row.get('probability', 1.0)
     effects = row.get('function' if passed else 'fail_function', ())
     applied = False
     for effect in effects:
-        if _effect(plan, tw, seen, effect, wire, npc, rng):
-            applied = True
+        try:
+            if _effect(plan, tw, seen, effect, wire, npc, rng, button=button and passed):
+                applied = True
+        except Rejected as exc:
+            if exc.outcome is None:
+                exc.outcome = (TriggerFailure.UNSUPPORTED if exc.reason.startswith('unverified_')
+                               else TriggerFailure.CONDITION)
+            raise
     if passed and row.get('next_process'):
         children = row['next_process']
         if weights := row.get('next_process_weight'):
@@ -364,7 +491,10 @@ def _process(plan, tw, seen, number, wire, npc, rng, visited):
                 applied = True
                 break
     if not applied and (effects or passed):
-        raise Rejected('unavailable_world_effect')
+        raise Rejected('unavailable_world_effect', outcome=TriggerFailure.NO_EFFECT)
+    # A failed probability roll still consumes its table-defined cooldown.
+    if not applied:
+        plan.outcome = TriggerFailure.NO_EFFECT
     if row.get('trigger_cd'):
         data.setdefault(JOURNAL, {}).setdefault('process_until', {})[number] = float(seen.now + row['trigger_cd'])
     return True
@@ -397,11 +527,13 @@ def trigger(plan, tw, seen, kind, match, rng):
         elif arg not in row[kind]:
             continue
         no = row['id']
+        if plan.outcome == TriggerFailure.NO_MATCH:
+            plan.outcome = TriggerFailure.CONDITION if groups.get(no) else TriggerFailure.NO_EFFECT
         until = plan.data.get(JOURNAL, {}).get('trigger_until', {})
         if seen.now < until.get(no, 0):
             from .p12_growth_trade_gaps import cooling_group
             if cooling_group(tw, kind, match, until, seen.now):
-                raise Rejected('world_cooldown')
+                raise Rejected('world_cooldown', outcome=TriggerFailure.CONDITION)
             continue
         for number in groups.get(no, ()):
             if _process(plan, tw, seen, number, wire, npc, rng, set()):
@@ -412,31 +544,100 @@ def trigger(plan, tw, seen, kind, match, rng):
     return False
 
 
-def _watchman(plan, tw, seen, args, rng):
-    """npc_func.transport_and_navigate:458 -> goto_btn_config[3948..3951]
-    -> WorldCommonService.trigger_btn_event:398..435 (process_no, btn_cd).
-    Compare the four literal call strings only. No script is ever evaluated.
-    """
+def dialog_buttons(tw, npc):
+    """Only parse the exact archived call forms. Never evaluate client scripts."""
+    def build():
+        row = tw.rows['npcs'].get(npc, {})
+        result = {}
+        for slot in range(1, 6):  # NpcTalk._get_options_range:1159
+            key = f'button_{slot}_'
+            params = row.get(key + 'params')
+            if (row.get(key + 'function') != 14 or not row.get(key + 'text')
+                    or type(params) is not tuple or len(params) != 1 or not positive(params[0])):
+                continue
+            command = tw.rows.get('goto_btn_config', {}).get(params[0])
+            if not command or command.get('id') != params[0]:
+                continue
+            match = _BUTTON_CALL.fullmatch(command.get('exec_func', ''))
+            if match:
+                number = int(match[1])
+                delay = int(match[2] or 0) or tw.get(BASIC, 1)['button_cd']
+                result[number] = (slot, delay)
+        return result
+    return story_engine._cached(tw, 'p9_dialog_buttons', npc, build)
+
+
+def _button(plan, tw, seen, args, rng):
     number, delay = args
-    default = tw.get(BASIC, 1)['button_cd']
-    if (seen.scene != 7 or not positive(number) or number not in range(171, 175)
-            or type(delay) not in (int, float) or delay != default or 112285 in seen.buffs):
-        raise Rejected('invalid_watchman_button')
+    if not positive(number) or type(delay) not in (int, float) or delay <= 0:
+        raise Rejected('invalid_world_button')
     npc = seen.target(seen.dialog_id)
-    row = tw.get('npcs', npc)
-    if (npc not in {tw.get('spaces.s7.npc', i)['npc_no'] for i in range(282, 286)}
-            or row.get('button_1_function') != 14 or len(row.get('button_1_params', ())) != 1):
-        raise Rejected('invalid_watchman_speaker')
-    entry = tw.get('goto_btn_config', row['button_1_params'][0])
-    if (entry['id'] not in range(3948, 3952) or
-            entry.get('exec_func') != f'G.service.world_common.trigger_btn_event({number})'):
-        raise Rejected('unmatched_watchman')
-    if not _process(plan, tw, seen, number, seen.dialog_id, npc, rng, set()):
-        raise Rejected('invalid_watchman_process')
-    if plan.buffs != [112285]:
-        raise Rejected('unverified_watchman_buff')
+    route = dialog_buttons(tw, npc).get(number)
+    if not route or delay != route[1]:
+        raise Rejected('unmatched_world_button')
+    slot = plan.data.get(JOURNAL, {}).get('local_npcs', {}).get(npc, {})
+    if slot.get('button_effect') and route[0] in tw.get(EFFECTS, slot['button_effect'])['npc_button_hide']:
+        raise Rejected('hidden_world_button')
+    process = tw.get(PROCESSES, number)
+    # A button authorizes only its own root. Passive trigger conditions
+    # cannot be bypassed by naming a process on the wire.
+    if process.get('trigger') or process.get('id') != number:
+        raise Rejected('unverified_button_process', outcome=TriggerFailure.UNSUPPORTED)
+    if not _process(plan, tw, seen, number, seen.dialog_id, npc, rng, set(), button=True):
+        raise Rejected('unavailable_world_button', outcome=plan.outcome)
+    if not seen.buffs.isdisjoint(plan.buffs):
+        raise Rejected('world_button_buff_active')
     ledger = plan.data.setdefault(JOURNAL, {}).setdefault('process_until', {})
-    ledger[number] = float(seen.now + default)
+    ledger[number] = max(ledger.get(number, 0), float(seen.now + route[1]))
+
+
+def _expression_actor(tw, seen, expression):
+    # TriggerPlayerExpression sends no NPC. Join each matching process to
+    # its region conditions and the NPC named by its own effects.
+    groups, triggers, _ = _index(tw)
+    candidates = set()
+    for trigger_row in triggers.get('player_expression', ()):
+        if expression not in trigger_row['player_expression']:
+            continue
+        for number in groups.get(trigger_row['id'], ()):
+            process = tw.get(PROCESSES, number)
+            regions = [region for n in process.get('state', ())
+                       if (region := tw.get(STATUS, n).get('scene_range'))]
+            if regions and all(any(s == seen.scene and _inside(tw, seen, area)
+                                   for s, area in group) for group in regions):
+                candidates.update(actor for k in process.get('function', ())
+                                  if (actor := tw.get(EFFECTS, k).get('npc_no')))
+    if len(candidates) != 1:
+        raise Rejected('invalid_expression_region', outcome=TriggerFailure.RANGE)
+    npc, = candidates
+    nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
+    wire = next((w for w, no in nearby.items() if no == npc), None)
+    if not wire:
+        raise Rejected('missing_expression_npc')
+    return wire, npc
+
+
+def _spawn_buffs(tw):
+    """Recheck offline-deleted buffs shared by every region spawn path.
+    A saved actor can outlive the buff that made it visible before logout.
+    """
+    def build():
+        require(tw, (*TABLES, CLIENT, 'buffs'))
+        result = {}
+        for process in tw.rows[PROCESSES].values():
+            if not tw.rows[TRIGGERS].get(process.get('trigger'), {}).get('scene_range_in'):
+                continue
+            for effect in process.get('function', ()):
+                npc = tw.get(EFFECTS, effect).get('npc_local_create')
+                if not npc:
+                    continue
+                groups = {group for n in process.get('state', ())
+                          if (group := tw.get(STATUS, n).get('player_buff'))}
+                result.setdefault(npc, groups).intersection_update(groups)
+        return {npc: tuple(group for group in groups if all(
+            tw.rows['buffs'].get(f'{no}_1', {}).get('offline_delete') for no in group))
+                for npc, groups in result.items() if groups}
+    return story_engine._cached(tw, 'p9_spawn_buffs', None, build)
 
 
 def request(plan, tw, seen, name, args, rng):
@@ -445,28 +646,18 @@ def request(plan, tw, seen, name, args, rng):
     journal = plan.data.get(JOURNAL, {})
     wire = npc = None
     if operation == 'button_click':
-        return _watchman(plan, tw, seen, args, rng)
+        return _button(plan, tw, seen, args, rng)
     if kind == 'player_expression':
         arg, = args
         if not positive(arg) or arg != seen.expression:
             raise Rejected('invalid_world_expression')
-        # The client sends only the expression number. Never take a target
-        # supplied in an unrelated dialogue or another scene.
-        npc = tw.get('spaces.s7.npc', 300339)['npc_no']
-        if seen.scene != 7 or not _inside(tw, seen, 1):
-            raise Rejected('invalid_expression_region')
-        nearby = seen.nearby(tw.get('npcs', npc)['dialog_distance'])
-        wire = next((w for w, no in nearby.items() if no == npc), None)
-        if not wire:
-            raise Rejected('missing_expression_npc')
+        wire, npc = _expression_actor(tw, seen, arg)
     elif kind == 'npc_range':
         wire, arg = args
         if type(arg) not in (int, float) or not math.isfinite(arg) or arg <= 0:
             raise Rejected('invalid_world_radius')
         npc = seen.target(wire, arg)
-        if npc == 22837 and 112285 not in seen.buffs:
-            # Processes 191..195 all require status 63. A local thief can
-            # outlive the watchman's offline_delete buff on reconnect.
+        if any(seen.buffs.isdisjoint(group) for group in _spawn_buffs(tw).get(npc, ())):
             raise Rejected('watch_shift_ended')
     elif kind == 'npc_chat':
         wire, = args
@@ -501,7 +692,7 @@ def request(plan, tw, seen, name, args, rng):
         # Their only effect is closing the matching server-observed edge.
         if (kind != 'scene_range_out'
                 or area not in tw.rows[CLIENT][kind].get(str(scene), ())):
-            raise Rejected('no_eligible_world_process')
+            raise Rejected('no_eligible_world_process', outcome=plan.outcome)
     if kind == 'scene_in':
         journal = plan.data.setdefault(JOURNAL, {})
         journal['scene'] = seen.scene
@@ -516,12 +707,139 @@ def request(plan, tw, seen, name, args, rng):
         else:
             regions.pop(area)
 
+def route_points(row):
+    """spaces.s*.patrol has numbered point1..N, sometimes also point_num."""
+    keys = sorted(int(k[5:]) for k in row if k.startswith('point') and k[5:].isdigit())
+    if keys != list(range(1, len(keys) + 1)):
+        return ()
+    points = tuple(row[f'point{k}'] for k in keys)
+    return points if len(points) >= 2 and all(map(position, points)) else ()
+
+
+@dataclass
+class Patrol:
+    """DetourPatrolController.tick:81–122 reverses mode 0, wraps mode 1.
+
+    SERVER_DRAFT_POLICY: interpolate authored segments at npcs.patrol_velocity
+    with stop_time at each waypoint. No navmesh shortcuts or client positions.
+    """
+    actor: Actor
+    points: tuple
+    speed: float
+    stop: float
+    mode: int
+    stamp: float
+    index: int = 0
+    direction: int = 1
+    waiting: float = 0.
+    paused: bool = False
+
+    def advance(self, now, paused):
+        elapsed = max(0., now - self.stamp)
+        self.stamp = now
+        was_paused, self.paused = self.paused, paused
+        if paused or was_paused:
+            return
+        # Bound catch-up work after an unobserved map has been idle.
+        for _ in range(2 * len(self.points)):
+            if elapsed <= self.waiting:
+                self.waiting -= elapsed
+                return
+            elapsed -= self.waiting
+            self.waiting = 0.
+            start, end = self.actor.body.position, self.points[self.index]
+            length = math.dist(start, end)
+            if length:
+                fraction = min(1., self.speed * elapsed / length)
+                xyz = tuple(x + (y - x) * fraction for x, y in zip(start, end))
+                self.actor.body = Stationary(xyz, math.atan2(end[0] - start[0], end[2] - start[2]))
+                if fraction < 1.:
+                    return
+                elapsed -= length / self.speed
+            self.waiting = self.stop
+            self.index += self.direction
+            if not 0 <= self.index < len(self.points):
+                if self.mode == 0:
+                    self.direction *= -1
+                    self.index += 2 * self.direction
+                else:
+                    self.index = 0
+
+
+def _patrols(world, scene, now):
+    # Only a loaded, unconditional same-scene placement can start a route.
+    routes = world.tw.rows.get(f'spaces.s{scene}.patrol')
+    if not routes:
+        return {}
+    if getattr(world, '_patrol_tw', None) is not world.tw:
+        world._patrol_tw, world._patrols = world.tw, {}
+    if scene not in world._patrols:
+        actors = {a.placement: a for a in world.entrance_npcs.get(scene, {}).values()}
+        current = world._patrols[scene] = {}
+        for serial, point in world.tw.rows.get(f'spaces.s{scene}.npc', {}).items():
+            if (point.get('is_loaded') != 1 or not position(point.get('position'))
+                    or any(k in point for k in ('task_no', 'task_conditions', 'show_condition',
+                                                 'hide_condition', 'load_time', 'destroy_time'))):
+                continue
+            no = point['npc_no']
+            npc = world.tw.rows['npcs'].get(no, {})
+            route = routes.get(npc.get('route_id'))
+            if (not route or route.get('route_id') != npc.get('route_id')
+                    or npc.get('patrol_type') != 1 or npc.get('loop_mode') not in (0, 1)
+                    or not npc.get('patrol_velocity', 0) > 0):
+                continue
+            points = route_points(route)
+            if not points:
+                continue
+            actor = actors.get(serial)
+            if actor is None:
+                battle = npc.get('is_battle_type') == 1
+                entity = world.app.entity('BattleNpc' if battle else 'Npc', new_id())
+                data = dict(No=no, serial_id=serial)
+                if not battle:
+                    data['base'] = dict(GraphParameters={})
+                actor = Actor(entity, Properties(entity.guid, NPC, LIVE_VERSION, data),
+                              Stationary(point['position'], point['orientation']), serial, no)
+            if actor.template == no:
+                current[actor.guid] = Patrol(actor, points, npc['patrol_velocity'],
+                                             npc.get('stop_time', 0), npc['loop_mode'], now)
+    return world._patrols[scene]
+
+
+def patrol_candidates(world, scene):
+    now = time.monotonic()
+    patrols = _patrols(world, scene, now)
+    if not patrols:
+        return {}
+    paused = set()
+    for player in world.players.values():
+        if player.actor.body.spaceno != scene or player.pending:
+            continue
+        state = getattr(player, 'b3_story', None)
+        if not state:
+            continue
+        wire = state.get('local', {}).get('paused')
+        if wire and state.get('epoch') == (player.view.epoch, scene, player.space_id):
+            if any(guid in player.view.members and path.actor.entity.wire_id == wire
+                   and math.dist(player.actor.body.position, path.actor.body.position) <= NPC_RADIUS
+                   for guid, path in patrols.items()):
+                paused.add(wire)
+            else:
+                state['local'].pop('paused', None)
+    for movement in patrols.values():
+        movement.advance(now, movement.actor.entity.wire_id in paused)
+    return {k: v.actor for k, v in patrols.items()}
+
+
 def candidates(world, viewer, scene_id):
     """Project authored local spawns onto this viewer only, including after reconnect."""
     props = viewer.actor.properties
     view = getattr(viewer, 'view', None)
-    if not view or not props.has_root(JOURNAL) or viewer.actor.body.spaceno != scene_id:
+    if not view or viewer.actor.body.spaceno != scene_id:
         return {}
+    shared = patrol_candidates(world, scene_id)
+    if not props.has_root(JOURNAL):
+        return shared
     now = time.time()
     slots = props.snapshot_root(JOURNAL, View.STORE).get('local_npcs', {})
     cache, actors = getattr(view, 'jianghu_actors', {}), {}
@@ -534,15 +852,22 @@ def candidates(world, viewer, scene_id):
                 or npc not in world.tw.rows['npcs']):
             continue
         actor = cache.get(key)
+        choice = entry.get('button_effect')
+        hidden = list(world.tw.get(EFFECTS, choice)['npc_button_hide']) if choice else []
         if actor is None:
             entity = world.app.entity('Npc', new_id())
             fields = dict(No=npc, serial_id=0, base=dict(GraphParameters={}))
-            state = Properties(entity.guid, NPC, LIVE_VERSION, fields)
+            if hidden:
+                fields[WORLD] = dict(attr=dict(npc_button_hide=hidden))
+            state = Properties(entity.guid, _PRIVATE_NPC, LIVE_VERSION, fields)
             pose = Stationary(row['npc_coordinate'], float(row.get('npc_yaw', 0)))
             actor = Actor(entity, state, pose, None, npc)
+        elif hidden and not actor.properties.has_root(WORLD):
+            with actor.properties.edit() as fields:
+                fields[WORLD] = dict(attr=dict(npc_button_hide=hidden))
         actors[key] = actor
     view.jianghu_actors = actors
-    return {actor.guid: actor for actor in actors.values()}
+    return shared | {actor.guid: actor for actor in actors.values()}
 
 def local_range(tw, scene, xyz, radius):
     """world_common_aoi_manager:141/224. A local wire ID has no shared identity.

@@ -175,7 +175,8 @@ class Helpers(unittest.TestCase):
         entrance = (ENTRANCE, ENTRANCE_YAW)
         self.assertEqual(coach.landing(tw, 5, None), entrance)
         self.assertEqual(coach.landing(tw, 7, None), (JINLING_ENTRANCE, 3.112))
-        self.assertEqual(coach.landing(tw, 5, [1.0, 2.0, 3.0]), entrance)
+        self.assertEqual(coach.landing(tw, 5, [1.0, 2.0, 3.0]),
+                         coach.coach_stand_point(tw.get('spaces.s5.transportation_npc', 8)))
         for bad in ('x', [1, 2], [1, 2, '3'], [1, 2, float('inf')], [True, 0.0, 0.0], 5):
             self.assertIsNone(coach.landing(tw, 5, bad))
         # radius + SLACK (4.5 m) keeps the client point; 5 m snaps to the stand point.
@@ -185,7 +186,7 @@ class Helpers(unittest.TestCase):
                          (STAND, STAND_YAW))
         self.assertEqual(coach.landing(tw, 5, list(COACH7)), (COACH7, 0.0))
         far = [COACH7[0], COACH7[1], COACH7[2] - 30.0]
-        self.assertEqual(coach.landing(tw, 5, far), entrance)
+        self.assertEqual(coach.landing(tw, 5, far), (STAND, STAND_YAW))
 
     def test_landing_snaps_clear_cliff_npc_to_coach_stand_point(self):
         tw = self.tw
@@ -199,9 +200,9 @@ class Helpers(unittest.TestCase):
             shifted = (NPC25[0], NPC25[1] + dy, NPC25[2])
             self.assertEqual(coach.landing(tw, 5, shifted), (STAND, STAND_YAW))
         too_high = (NPC25[0], NPC25[1] + 6.5, NPC25[2])
-        self.assertEqual(coach.landing(tw, 5, too_high), (ENTRANCE, ENTRANCE_YAW))
+        self.assertEqual(coach.landing(tw, 5, too_high), (STAND, STAND_YAW))
         far = [COACH7[0] + 60.0, COACH7[1], COACH7[2]]
-        self.assertEqual(coach.landing(tw, 5, far), (ENTRANCE, ENTRANCE_YAW))
+        self.assertEqual(coach.landing(tw, 5, far), (STAND, STAND_YAW))
 
     def test_landing_keeps_the_yunmeng_coach_point_used_by_wave_p5(self):
         tw = self.tw
@@ -214,8 +215,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(coach.landing(tw, 8, list(YUNMENG_COACH)), (YUNMENG_COACH, 0.0))
         far = [YUNMENG_COACH[0] + 60.0, YUNMENG_COACH[1], YUNMENG_COACH[2]]
         self.assertEqual(coach.landing(tw, 8, far),
-                         (tuple(tw.rows['scene_info'][8]['entrance']),
-                          tw.rows['scene_info'][8]['orientation']))
+                         coach.coach_stand_point(tw.get('spaces.s8.transportation_npc', 4)))
 
     def test_same_map_landing_only_for_a_different_active_coach(self):
         tw = self.tw
@@ -338,13 +338,16 @@ class Enter(unittest.IsolatedAsyncioTestCase):
         await coach.enter(world, session, 5, '', {'position': list(COACH7)})
         world.visits.story_transfer.assert_awaited_once_with(
             player, 5, COACH7, 0.0, 'coach')
-        for cntl in ({}, {'position': [1.0, 2.0, 3.0]},
-                     {'position': [COACH7[0] + 60.0, COACH7[1], COACH7[2]]}):
+        west = coach.coach_stand_point(self.tw.get('spaces.s5.transportation_npc', 8))
+        for cntl, landing in (({}, (ENTRANCE, ENTRANCE_YAW)),
+                              ({'position': [1.0, 2.0, 3.0]}, west),
+                              ({'position': [COACH7[0] + 60.0, COACH7[1], COACH7[2]]},
+                               (STAND, STAND_YAW))):
             with self.subTest(cntl=cntl):
                 world, session, player = self.make(origin=7, position=JINLING_ENTRANCE)
                 await coach.enter(world, session, 5, b'', cntl)
                 world.visits.story_transfer.assert_awaited_once_with(
-                    player, 5, ENTRANCE, ENTRANCE_YAW, 'coach')
+                    player, 5, *landing, 'coach')
                 session.reply.assert_not_awaited()
 
     async def test_jiangnan_to_yunmeng_keeps_the_client_coach_point(self):
@@ -379,9 +382,13 @@ class Enter(unittest.IsolatedAsyncioTestCase):
             (dict(story_movie=object()), 5, b'', {'position': list(NPC25)}),
             (dict(), 5, b'space-id', {'position': list(NPC25)}),
             (dict(), 5, 'space-id', {'position': list(NPC25)}),
-            (dict(origin=33), 5, b'', {'position': list(NPC25)}),
+            (dict(origin=74), 5, b'', {'position': list(NPC25)}),
             (dict(origin=2050), 5, b'', {'position': list(NPC25)}),
         ]
+        world, session, player = made(origin=33)
+        await coach.enter(world, session, 5, b'', {'position': list(NPC25)})
+        world.visits.story_transfer.assert_awaited_once_with(
+            player, 5, STAND, STAND_YAW, 'coach')
         for flags, dest, spaceid, cntl in checks:
             with self.subTest(flags=flags, dest=dest, spaceid=spaceid):
                 world, session, player = made(**flags)
@@ -471,12 +478,12 @@ class Navigate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.registry.modules['imp_fenxi']),
                          {NAVIGATE, 'rpc_fenxi_unlock_story_line',
                           'rpc_fenxi_change_story_line'})
-        self.assertEqual((self.route.arity, self.route.requires), ((1,), 'catalog'))
-        self.assertEqual(self.route.wire_signatures, ((1, ()), (0, ('pos',))))
+        self.assertEqual((self.route.arity, self.route.requires), ((0, 1), 'catalog'))
+        self.assertEqual(self.route.wire_signatures, ((0, ()), (1, ()), (0, ('pos',))))
         self.assertEqual(self.route.match_keywords(0, {'pos': [1, 2, 3]}), ('pos',))
         evidence = RpcCatalog.load(EXPORT).by_name[NAVIGATE]
         self.assertTrue(self.route.signatures.issubset(set(evidence.sampled_arities)))
-        self.assertEqual(evidence.sampled_arities, ((0, 1), (1, 0)))
+        self.assertEqual(evidence.sampled_arities, ((0, 0), (0, 1), (1, 0)))
 
     async def test_valid_same_map_coach_points_teleport_without_reply(self):
         world, session, player = self.make()

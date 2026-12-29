@@ -62,20 +62,29 @@ class SupplementTests(unittest.TestCase):
         with patch.object(tool, '_export') as exporter:
             result = tool.prepare(check=True)
         exporter.assert_not_called()
-        self.assertEqual(result, dict(build='63.1.1.79', groups=113, tables=2115, unique_tables=2210,
-                                      rows=472441,
-                                      bytes=147704109, rebuilt=[], installed=[]))
+        self.assertEqual(result, dict(build='63.1.1.79', groups=131, tables=2540, unique_tables=2635,
+                                      rows=726501, bytes=188336140, rebuilt=[], installed=[]))
         self.assertEqual(self.lock, tool._sources())
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS)
-        self.assertEqual(len(rows), 73 + 2115)
+        self.assertEqual(len(rows), 73 + 2540)
         for group in self.lock.values():
             for name, info in group.items():
                 self.assertEqual(rows.entries[name].source_ref, info['source_ref'])
                 self.assertEqual(len(rows[name]), info['row_count'])
 
+    def test_ew4a_look_plan_sources(self):
+        folder = tw_export.EW4A_LOOK_PLAN
+        rows = tw_export.ExportRows(extra=folder)
+        expected = {'player_face_data': 154, 'player_hair_data': 102,
+                    'hair_color': 111, 'numerical_plan_switch': 1}
+        self.assertEqual(self.lock[folder.name].keys(), expected.keys())
+        for name, count in expected.items():
+            entry = rows.entries[name]
+            self.assertEqual((entry.source, entry.key_type, len(rows[name])), ('bin_table', 'int', count))
+
     def test_secret_book_and_jingmai_sources_in_full_catalog(self):
         rows = tw_export.ExportRows(extra=tw_export.SUPPLEMENTS, m2=True)
-        self.assertEqual(len(rows), 2210)
+        self.assertEqual(len(rows), 2635)
         for folder in (tw_export.SECRET_BOOK, tw_export.JINGMAI):
             for name in self.lock[folder.name]:
                 self.assertEqual(rows.entries[name].source, 'bin_table')
@@ -427,6 +436,23 @@ class SupplementTests(unittest.TestCase):
             tool._run_exporter(self.root, self.lock[tw_export.JUEXUE.name])
         cmd, = launch.call_args.args
         self.assertEqual(cmd[cmd.index('--backend') + 1], 'pyc')
+
+    def test_fishpoint_matches_tagged_scene_module_and_binary_shape(self):
+        group = self.lock[tw_export.WAVE9C_FISHPOINT.name]
+        name = 'spaces.s5.fishPoint'
+        point = group[name]
+        self.assertEqual((point['source'], point['key_type'], point['row_count'], point['col_count']),
+                         ('pyc_static:tagged', 'int', 80, 6))
+        with patch.object(tool.subprocess, 'run') as launch:
+            tool._run_exporter(self.root, group)
+        cmd, = launch.call_args.args
+        self.assertEqual(cmd[cmd.index('--backend') + 1], 'pyc')
+        wrong_key = point['source_ref'][:-2] + '0)'
+        for field, value in (('source_ref', wrong_key), ('row_count', 79)):
+            with self.subTest(field=field), patch.dict(point, {field: value}), \
+                    patch.object(tool, 'supplement_lock', return_value=self.lock):
+                with self.assertRaisesRegex(TableError, 'source_mismatch'):
+                    tool._sources()
 
     def test_only_standard_folders_may_extend_the_primary_catalog(self):
         for extra in (tw_export.EXPORT, (tw_export.EXTRA, tw_export.EXTRA)):

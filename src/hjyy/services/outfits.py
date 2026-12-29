@@ -1,16 +1,76 @@
-"""TW appearance eligibility, use and wear on detached character state."""
+"""TW appearance eligibility, use and wear on detached character state. server-only draft."""
 from collections.abc import Mapping, Set
+from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 
 from hjyy.sync.schema import View
-from . import p9_equip_deep
+from . import asset_safety, p9_equip_deep
 from .tables import positive
-from .task_items import NORMAL_BAG
+from .task_items import NORMAL_BAG, item_entries
 
 # Hair, clothing and weapon appearances are linked by both item indices. The subtype
 # describes the source item, not an instance ID, a view number, or a suit ID.
-_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2}
+# cloth_classify[9,10,11,12,20]; attach_view:365–368 looks up accessory_id.
+_ATTACHMENTS = (9, 10, 11, 12, 20)
+# cloth_utility._ClothTypeData groups these under 悠游. EquipService:636
+# still indexes each worn view by its own view_type, not the menu category.
+_YOUYOU = (15, 17, 18, 19, 26)
+_EFFECTS = {13: 11, 16: 16, **dict.fromkeys(_YOUYOU, 15)}
+_SUBTYPES = {1: 1, 2: 2, 4: 3, 6: 1, 7: 2, **dict.fromkeys(_ATTACHMENTS, 5), **_EFFECTS}
+ITEM_SUBTYPES = frozenset((*_SUBTYPES.values(), 21))
+
+# Only the source/body planner is used by the offline resource scan.
+# view_safe is a separate veto, including for already owned upgrades.
+UNAVAILABLE_VIEWS = asset_safety.ResourceSet('views')
+
+
+def __getattr__(name):
+    # Preserve the old diagnostic groups without a second source of decisions.
+    cause = {'_MISSING_MODELS': 'missing_model', '_MISSING_BILLBOARD': 'PBR_Billboard',
+             '_MISSING_CRYSTAL': 'PBR_Crystal', '_MISSING_MODEL_EFFECTS': 'missing_model_effect',
+             '_MISSING_FOOT_EFFECTS': 'missing_effects', '_MISSING_THEMES': 'missing_theme'}.get(name)
+    if cause is None:
+        raise AttributeError(name)
+    return asset_safety.load()['causes'][cause]
+
+
+def view_safe(tw, view_id):
+    """Resource veto only. Ownership, body, source and expiry still apply."""
+    return (positive(view_id) and view_id not in UNAVAILABLE_VIEWS
+            and tw.rows['equip_views'].get(view_id, {}).get('view_no') == view_id)
+
+
+def repair_unsafe_outfits(data, tw):
+    """Detach only known hazardous selections before restore and the first snapshot."""
+    from . import dyeing
+    equip = data.get('equip_views', {})
+    changed = dyeing.repair_selection(tw, data)
+    # Checkpoints key both maps by view number. Only snapshot.outfit_fields
+    # converts dress_views to the public slot -> view mapping.
+    for field in ('dress_views', 'dress_pos'):
+        slots = equip.get(field, {})
+        for no in slots.keys() & UNAVAILABLE_VIEWS:
+            if no in tw.rows['equip_views']:
+                del slots[no]
+                changed = True
+    return changed
+
+
+def is_outfit_item(item):
+    # stuff_items[209004] shares subtype 11 with themes, but is a conversion
+    # material (button 114) without a view. It can be sold in stacks.
+    return (item.get('type') == 2 and item.get('subtype') in ITEM_SUBTYPES
+            and (item['subtype'] != 11 or item.get('meshes') is not None))
+
+
+def item_view(row, school, body):
+    # common/misc.get_view_no_by_stuff_no:4005–4021 stops at the FIRST match.
+    for field, selector in (('shape_meshes_list', body), ('meshes_list', school)):
+        match = next((no for key, no in row.get(field, ()) if key == selector), None)
+        if match:
+            return match
+    return row.get('meshes')
 
 
 class OutfitError(ValueError):
@@ -164,13 +224,18 @@ class Outfits:
         if style.view_type == 24:
             return self._headwear(base, style, school, body)
         _require(style.view_type in _SUBTYPES, 'unsupported_slot')
-        self._row('cloth_classify', style.view_type, 'missing_category')
+        category = 15 if style.view_type in _YOUYOU else style.view_type
+        self._row('cloth_classify', category, 'missing_category')
         _require(style.allows(school, body), 'ineligible')
         row = self.tw.rows['equip_views'][style.view_no]
+        if style.view_type in _ATTACHMENTS:
+            self._row('attach_info', row.get('accessory_id'), 'unsupported_slot')
         # 3061/3306 TW equip_views rows (incl. mall_items_view 110-113) omit meshes
         # and unlock_stuff_no while keeping equip_view_to_items + stuff_items.meshes.
-        # Keep rejecting explicit empty/malformed meshes, forbid_yulan, festival_only.
-        _require(not style.preview_blocked and ('meshes' not in row or style.meshes_valid),
+        # 武宗侠影 (10004/10007/10008) disables preview, but has a real
+        # canying_graph_id and an explicit item pair. Never admit festival-only rows.
+        shadow = style.view_type == 19 and row.get('canying_graph_id') and not row.get('festival_only')
+        _require((not style.preview_blocked or shadow) and ('meshes' not in row or style.meshes_valid),
                  'unverified_preview')
         level = base.get('level', 1)
         _require(positive(level), 'invalid_level')
@@ -187,11 +252,20 @@ class Outfits:
         result = []
         for number in candidates:
             item = self._row('stuff_items', number, 'invalid_item')
-            resolved = (dict(item.get('shape_meshes_list', ())).get(body)
-                        or dict(item.get('meshes_list', ())).get(school) or item.get('meshes'))
+            resolved = item_view(item, school, body)
             schools = _numbers(item, 'school_require')
             bodies = _numbers(item, 'body_require', _body)
             minimum = item.get('level_require', 1)
+            if style.view_type in _EFFECTS:
+                # The reverse index alone cannot grant a different variant.
+                # A direct wardrobe source has no separate primary function.
+                # Some permanent items have a button key with no config row.
+                button = item.get('click_button_config')
+                config = self.tw.rows['stuff_button_config'].get(button, {})
+                if (resolved != style.view_no or row.get('belong_viewtype', category) != category
+                        or not positive(button) or config.get('button1_function')
+                        or not config and item.get('unlock_mode') != 2):
+                    continue
             if (positive(item.get('type')) and item['type'] == 2
                     and positive(item.get('subtype'))
                     and item['subtype'] == _SUBTYPES[style.view_type]
@@ -204,13 +278,21 @@ class Outfits:
 
     def eligible_items(self, base, view_no):
         """Candidate source items for a lab grant. This never establishes ownership."""
-        return self._sources(base, self.info(view_no))
+        style = self.info(view_no)
+        _require(view_safe(self.tw, view_no), 'unsafe_resource')
+        return self._sources(base, style)
+
+    def owned_sources(self, base, view_no, owned):
+        """Verify existing rights, including cloth_upgrade parents, without authorizing wear."""
+        _require(view_no in owned, 'locked')
+        return self._sources(base, self.info(view_no), owned)
 
     def _selected(self, base, owned, numbers):
         styles = []
         for number in numbers:
             style = self.info(number)
             _require(number in owned, 'locked')
+            _require(view_safe(self.tw, number), 'unsafe_resource')
             self._sources(base, style, owned)
             styles.append(style)
         self._compatible(styles)
@@ -267,7 +349,13 @@ class Outfits:
         owned = equip['has_views']
         for no, end in owned.items():
             _require(type(end) is int and (end == -1 or end > 1), 'invalid_deadline')
-            self._sources(state['base'], self.info(no), owned)
+            # Old grants must remain valid even when unsafe to render.
+            sources = self.owned_sources(state['base'], no, owned)
+            if self.tw.get('equip_views', no)['view_type'] in _EFFECTS:
+                # A timed-only effect (e.g. 10014) cannot turn permanent on restore.
+                mode = 2 if end == -1 else 1
+                _require(any(self.tw.rows['stuff_items'][item].get('unlock_mode') == mode
+                             for item in sources), 'invalid_deadline')
         from . import b3_collect_look, dyeing
         dyeing.validate(self.tw, state)
         self.validate(state['base'], owned, self.slots(state))
@@ -315,17 +403,20 @@ class Outfits:
         receipt = await world.change_locked(player, uuid4().hex, remove)
         await world.app.db.delivered(receipt)
 
-    def unlock(self, state, key, now):
-        """StuffService.use_stuff(ID) selects one stack unit. Never trust a client No."""
-        bag = state[NORMAL_BAG]
-        _require(type(key) is str and key in bag and key != 'capacity', 'not_owned')
-        item = bag[key]
-        source = item['No']
+    def preflight(self, state, source, now):
+        """misc:3998, cloth_utility:2835 and equip_service:567,636,882.
+
+        The mall and inventory must resolve exactly the same item, entitlement
+        and public slot. Never equip or change an existing right during a quote.
+        """
         row = self._row('stuff_items', source, 'unknown_item')
         school, body = self._identity(state['base'])
         # common/misc.py:get_view_no_by_stuff_no:3998, in this precedence.
-        no = (dict(row.get('shape_meshes_list', ())).get(body)
-              or dict(row.get('meshes_list', ())).get(school) or row.get('meshes'))
+        no = item_view(row, school, body)
+        _require(no is not None, 'ineligible')
+        # Some retired weapons (e.g. stuff_items[203087].meshes=364)
+        # have no corresponding equip_views row. Never consume their stack.
+        _require(no in self.tw.rows['equip_views'], 'missing_item_view')
         _require(source in self.eligible_items(state['base'], no), 'unverified_item')
         owned = state['equip_views']['has_views']
         # cloth_utility.get_stuff_unlock_time:2835 and cloth_util.get_left_time:393.
@@ -337,20 +428,58 @@ class Outfits:
         else:
             style = self.tw.rows['equip_views'][no]
             days = row.get('add_time_num')
-            # cloth_utility:924 skips is_show rows. Lines 1727–1732 only
-            # consult the shared clock for a sentinel of 1 plus is_independent.
-            # Direct weapon variants have neither. Their view_set grants no peers.
-            timed_weapon = (style['view_type'] == 4 and row.get('meshes') == no
-                            and not style.get('is_show') and not style.get('is_independent')
-                            and not any(k in style for k in ('show_time', 'vanish_time', 'channel',
-                                                            'if_upgrade', 'view_suit_id')))
+            # cloth_util:393 and cloth_utility:1727 only read the shared clock
+            # for sentinel 1 plus is_independent. The monthly shop fashions
+            # (105–149) use add_time_num, one verified view per stack unit.
+            direct = (not style.get('is_show') and not any(
+                k in style for k in ('show_time', 'vanish_time', 'channel', 'if_upgrade')))
+            timed_weapon = (direct and style['view_type'] == 4 and row.get('meshes') == no
+                            and 'view_suit_id' not in style)
+            timed_fashion = direct and style['view_type'] in (6, 7, *_ATTACHMENTS)
+            # cloth_utility.get_stuff_unlock_time:2835: mode 1 uses days.
+            # E.g. 215038/9/40 all grant 10014, for 180/90/60 days respectively.
+            timed_effect = style['view_type'] in _EFFECTS and row.get('meshes') == no
             _require(mode == 1 and positive(days)
-                     and (style.get('is_independent') == 1 or timed_weapon),
+                     and (style.get('is_independent') == 1 or timed_weapon or timed_fashion or timed_effect),
                      'unsupported_duration')
             end = now + days * 86400
+        return no, end
+
+    def check_purchase(self, state, source, count, now):
+        from hjyy.sync.snapshot import outfit_fields
+        from . import dyeing
+
+        trial = dict(state, equip_views=deepcopy(state.get('equip_views', {})))
+        self.restore_live(trial, now)
+        no, end = self.preflight(trial, source, now)
+        # No supported extension or duplicate activation. Check outstanding
+        # stacks too, including another item that grants this same body variant.
+        _require(count == 1, 'duplicate_view')
+        sources = self.eligible_items(state['base'], no)
+        school, body = self._identity(state['base'])
+        for _, stack in item_entries(state[NORMAL_BAG]):
+            if stack.get('No') in sources:
+                other = self.tw.get('stuff_items', stack['No'])
+                _require(item_view(other, school, body) != no, 'duplicate_view')
+        equip = trial['equip_views']
+        equip['has_views'][no] = end
+        equip['dress_views'] = self.plan(trial['base'], equip['has_views'], self.slots(trial), [no])
+        dyeing.refresh(self.tw, trial)
+        self.validate_live(trial)
+        public = outfit_fields({'equip_views': equip})['equip_views']
+        slot = str(self.info(no).view_type)
+        _require(public['dress_views'].get(slot) == no and public[str(no)]['No'] == no,
+                 'invalid_projection')
+
+    def unlock(self, state, key, now):
+        """StuffService.use_stuff(ID) selects one stack unit, never a client No."""
+        bag = state[NORMAL_BAG]
+        _require(type(key) is str and key in bag and key != 'capacity', 'not_owned')
+        item = bag[key]
+        no, end = self.preflight(state, item['No'], now)
         if item['wrap_count'] == 1:
             del bag[key]
         else:
             item['wrap_count'] -= 1
-        owned[no] = end
+        state['equip_views']['has_views'][no] = end
         return no

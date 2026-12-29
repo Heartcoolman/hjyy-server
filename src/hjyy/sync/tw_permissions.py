@@ -13,6 +13,7 @@ _PREFIX = 'hexm/common/property_define/'
 # Container flags on base/attr do not describe the child channels. See
 # other_avatar.* and common_prop/attr_base, not just avatar/__init__.py.
 _GROUPS = {
+    'valentine': ('avatar/valentine.ValentineProp',),
     'emotion': ('avatar/emotion.EmotionProp',),
     'chat': ('avatar/chat.Chat',),
     'pvp_level': ('avatar/pvp_level.PVP_Level_Prop',),
@@ -53,7 +54,9 @@ _GROUPS = {
     'signin': ('avatar/signin.Signin',),
     'school_play': ('avatar/school_play.SchoolPlayProp',),
     'online_gift_data': ('avatar/online_gift.OnlineGiftProp',),
+    'replace_effect': ('other_avatar/replace_effect.ReplaceEffect', 'avatar/replace_effect.ReplaceEffect'),
     'mall_data': ('avatar/mall.MallProp',),
+    'bind_diamond': ('avatar/common_shop_item.CommonShop', 'avatar/bind_diamond_shop.ShopBag'),
     'silver_bank_data': ('avatar/silver_bank.SilverBankProp',),
     'hongbao': ('avatar/hongbao.HongBaoProp',),
     'guild': ('other_avatar/guild.GuildProperty', 'avatar/guild.GuildProperty'),
@@ -119,7 +122,21 @@ def verify_permissions(schema):
         if key not in owner or rule.allows(View.OBSERVER) and key not in peer:
             raise TableError(key, reason='unknown_entity_root')
         # GameplayOpening is owner-only. Its has_open child carries PERSISTENT.
-        if key not in ('base', 'attr', 'jump', 'combat', 'buffs_data',
+        if key == 'replace_effect':
+            # The container has ALL_CLIENTS (4), its persisted members have
+            # their own flags. Check both public declarations and each item.
+            from dataclasses import replace
+            from .schema import Flag
+            visible = replace(rule, flags=rule.flags & ~Flag.PERSISTENT, children={})
+            _check(owner[key], visible, key)
+            _check(peer[key], visible, key)
+            classes = doc['modules'][_PREFIX + 'avatar/replace_effect.py']['classes']
+            for bag, cls in (('bag', 'ReplaceEffectItem'), ('freeze_bag', 'ReplaceEffectFreezeItem')):
+                fields = next(c for c in classes if c['name'] == cls)['properties']
+                members = {p['name']: p for p in fields}
+                for name, item in rule.children[bag].item.children.items():
+                    _check(members.get(name), item, key, name)
+        elif key not in ('base', 'attr', 'jump', 'combat', 'buffs_data',
                        'gameplay_opening', 'team', 'title', 'fall'):
             _check(owner[key], rule, key)
         if key in _GROUPS:

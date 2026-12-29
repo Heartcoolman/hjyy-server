@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from generated import common_pb2 as pb
 from hjyy.protocol.prop_codec import decode, encode, encode_args
-from hjyy.services import auction, b1_bag_daily as svc, p9_zongpai, shop, trade
+from hjyy.services import auction, b1_bag_daily as svc, p9_guanshan, p9_zongpai, shop, trade
 from hjyy.services.tables import TableError
 from hjyy.sync import b1_bag_daily as fields
 from hjyy.sync.live import FieldError
@@ -21,7 +21,9 @@ _PLAN = {'numerical_plan_apply_one': 'e_numerical_apply_plan',
          'rpc_numerical_plan_set_name': 'e_numerical_change_name'}
 _ITEM = {'rpc_compound_stuff': 10, 'rpc_compound_stuff_and_collect': 10,
          'rpc_freedom_synthetic': 12, 'rpc_formula_synthetic': 13,
-         'rpc_onekey_formula_synthetic_one': 15, 'rpc_onekey_formula_synthetic_two': 15,
+         # stuff_service:236–240 dispatches the completion on 13;
+         # 15 is exclusively EVENT_CAN_ONEKEY_FORMULA.
+         'rpc_onekey_formula_synthetic_one': 15, 'rpc_onekey_formula_synthetic_two': 13,
          'rpc_upgrade_stuff': 16, 'rpc_swap_stuff': 17, 'rpc_edit_engrave_word': 21,
          'rpc_transfer_paimai_stuff': 22, 'rpc_use_stuff_specific': 1}
 _HISTORY = {'rpc_send_gift_get_receive_gift_history': 4, 'rpc_send_gift_get_send_gift_history': 3}
@@ -34,6 +36,7 @@ _RECYCLE = 'rpc_auto_recycle_stuff'
 _EXAM_INFO = 'keju_tianshi_fetch_reward_info'
 _OFFER = 'rpc_get_shop_recommend_price'
 _QUERY = {*_HISTORY, _OFFER, _EXAM_INFO, 'wanfa_do_event', 'giftbag_query_giftbag',
+          'rpc_onekey_formula_synthetic_one',
           'get_auction_bid_info'}
 
 
@@ -70,8 +73,10 @@ def _reply(name, args, code, result):
     if name == 'rpc_tlshop_open' and not code:
         return 'rpc_tlshop_refresh',
     if name in ('rpc_shop_buy_ex', 'rpc_shop_try_refresh'):
+        # imp_shops:13,17 both take (Int err, Int shop_no, List ldata).
         method = 'rpc_shop_buy' if name == 'rpc_shop_buy_ex' else 'rpc_shop_refresh'
-        return method, args[0] if type(args[0]) is int else 0, code, [] if code else list(args[1:])
+        shop_no = args[0] if type(args[0]) is int and 0 <= args[0] < 2**31 else 0
+        return method, code, shop_no, [] if code else list(args[1:])
     if name == 'rpc_get_offline_work_reward':
         return 'rpc_receive_offline_work_back', code, result
     if name == 'offline_work_reward_back_get':
@@ -94,6 +99,8 @@ def _reply(name, args, code, result):
     if name == 'rpc_keju_dishi_play_stuff_skill':
         return name + '_back', not code, args[0] if type(args[0]) is int else 0
     if name == 'wanfa_do_event' and not code:
+        if 'reset' in result:
+            return None  # transform_locked already sent on_transform_updated
         return 'rpc_wanfa_do_event', result['wanfa_no'], result['event'], result['data']
     if code:
         return 'rpc_notice_pop', code, []
@@ -122,8 +129,13 @@ async def _query(session, player, name, args, now):
         lots = await call.attended(dict.fromkeys(trade.text_id(i) for i in ids))
         return dict(auctions=await call.entries([lot for lot in lots if lot['end_time'] > now]))
     if name == 'wanfa_do_event':
-        return svc.wanfa(app.world, player, *args)
+        result = svc.wanfa(app.world, player, *args)
+        if 'reset' in result:
+            await app.world.transform_locked(player, *result['reset'], source='reset_player_pos')
+        return result
     state = player.actor.properties.snapshot(View.STORE)
+    if name == 'rpc_onekey_formula_synthetic_one':
+        return svc.one_key(state, tw, args[0], now)
     return svc.exam(state, tw, name, args, now, player.actor.body.spaceno)
 
 
@@ -137,12 +149,10 @@ def _mutate(world, state, name, args, now, scene):
         return svc.formula(state, tw, *args, now)
     if name == 'rpc_freedom_synthetic':
         return svc.free_formula(state, tw, *args)
-    if name == 'rpc_onekey_formula_synthetic_one':
-        return svc.one_key(state, tw, args[0], now)
     if name in ('rpc_compound_stuff', 'rpc_compound_stuff_and_collect'):
         return svc.compound(state, tw, *args, now)
     if name in _ITEM or name in ('rpc_change_badge_text', 'rpc_gadget_trans_from_stuff'):
-        return svc.item_change(state, tw, name, args)
+        return svc.item_change(state, tw, name, args, now=now)
     if name == 'rpc_put_stuff_to_quick_launch_bar':
         return svc.quick_launch(state, tw, args[0])
     if name == 'rpc_tlshop_open':
@@ -210,6 +220,8 @@ async def _settle(session, player, name, args, now):
         if tx:
             tx.commit(db, entity, saved)
         elif preview is not None:
+            # Login checks the selection row against the saved body before restoring dyes.
+            p9_guanshan.commit_school(db, entity, saved)
             p9_zongpai.commit_appearance(db, entity, saved, preview)
 
     receipt = await world.change_locked(player, op, mutate, extra_commit=commit if tx or name == _BODY else None)

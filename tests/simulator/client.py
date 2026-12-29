@@ -326,6 +326,14 @@ class SimulatedClient(Loopback):
         require(data['t'] > 0, 'invalid server time')
         return data
 
+    def check_transfer_pose(self, update, xyz, yaw):
+        require(len(update.pos) == 1, 'expected one transfer pose')
+        pose = update.pos[0]
+        require((pose.guid, pose.eid) == (self.entity.guid, self.entity.id), 'wrong transfer owner')
+        # Position and Direction use float32 even when the RPC carries doubles.
+        require(pose.pos == pb.Position(x=xyz[0], y=xyz[1], z=xyz[2])
+                and pose.dir == pb.Direction(yaw=yaw), 'transfer and AOI poses differ')
+
     async def transferred(self):
         dest, = await self._receive_rpc('on_teleport_out', 1)
         number, space_id, xyz, yaw = await self._receive_rpc('on_teleport_in', 4)
@@ -334,6 +342,8 @@ class SimulatedClient(Loopback):
                 'invalid map lifecycle')
         require(type(xyz) is list and len(xyz) == 3 and all(
             type(n) is float and math.isfinite(n) for n in (*xyz, yaw)), 'bad arrival point')
+        self.check_transfer_pose(await self.expect(8, pb.AoiInfo), xyz, yaw)
+        require(self.history[-3:] == [11, 11, 8], 'interrupted transfer batch')
         self.map_no, self.space_id, self.xyz, self.yaw = number, space_id, tuple(xyz), yaw
         return dest
 

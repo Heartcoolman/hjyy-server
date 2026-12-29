@@ -5,7 +5,7 @@ from generated import common_pb2 as pb
 from hjyy.sync.schema import View
 from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, read_prop
-from .world_case import WorldCase
+from .world_case import WorldCase, transfer_for_test
 
 
 class Team(WorldCase):
@@ -356,7 +356,7 @@ class Team(WorldCase):
             await self.accept(a, b)
             pos, = await self.packet(a, 'team_member_update_position')
             self.assertIn(b.entity.id.decode(), pos)
-            await self.admin.execute('@map 2104', guid=member.actor.guid)
+            await transfer_for_test(self.world, member, 2104)
             self.assertEqual(await b.transferred(), 2104)
             pos, = await self.packet(a, 'team_member_update_position')
             self.assertNotIn(b.entity.id.decode(), pos)

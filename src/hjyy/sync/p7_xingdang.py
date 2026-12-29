@@ -88,7 +88,8 @@ def _record(flags=_OWNER, **children):
 
 def _bag():
     return Rule(dict, _OWNER, keys=(str,), string_key=_INSTANCE, children={'capacity': _int()},
-                item=replace(ITEM, children={**ITEM.children, 'bind': _int()}))
+                item=replace(ITEM, children={**ITEM.children, 'bind': _int(),
+                                             'tools_durability': _int()}))
 
 
 def _ledger():
@@ -127,7 +128,11 @@ YABIAO = _record(
     day=_int(_STORE),
     run=_record(_STORE, state=_int(_STORE), dest=_int(_STORE), arrived=_bool(_STORE),
                 milestone=_int(_STORE), buying=_bool(_STORE), start_ts=_int(_STORE),
-                is_new=_bool(_STORE)))
+                is_new=_bool(_STORE), task_id=_str(_STORE),
+                roster=_list(Rule(bytes, _STORE), _STORE), mache_id=Rule(bytes, _STORE),
+                mache_space_no=_int(_STORE), mache_position=_list(_float(_STORE), _STORE),
+                **_ints('task_no', 'cart_no', 'dest_space', 'balance', 'delivered', 'ticket_bind', flags=_STORE),
+                origins=_map(_int(_STORE), int, _STORE)))
 
 _DIG_TASK = _record(
     **_ints('No', 'count', 'spaceno', 'start_time', 'has_been_dig_count', 'self_count',
@@ -229,7 +234,7 @@ IDENTITY_FIELDS = {
     **_ints('life_cultivate_level', 'craft_cultivate_level', 'life_cultivate_last_node',
             'life_cultivate_next_node', 'last_clear_time', 'last_clear_cultivate_time',
             'reset_count', 'wanfa_time_remain', 'rest_attr_point', 'identity_new_version_two',
-            'grave_level_progress', 'rob_daily_times', 'grave_antique_col_reward',
+            'grave_level_progress', 'haoxia_level_progress', 'rob_daily_times', 'grave_antique_col_reward',
             'turtle_visible', 'touch_daily_rwd', 'be_touched_rwd', 'turtle_change_name_ts',
             'last_stock_tip_ts'),
     'attr_cultivate_level': _map(_int(), str),
@@ -252,12 +257,15 @@ IDENTITY_FIELDS = {
 }
 
 ITEM_FIELDS = {
+    # avatar/gadget_stuffs.get_tools_durability:54, stuffs.can_wrap_with:255.
+    'tools_durability': _int(),
     'antique_appraisal': _record(**_ints('step', 'value', 'excellent', 'cost'),
                                  score=_map(_int())),
 }
 
 
-BASE_FIELDS = _ints('yueli', 'yinbing')
+# PlayerBase.new_hangdang_token = Property(..., 0, _flag_own), token 54.
+BASE_FIELDS = _ints('yueli', 'yinbing', 'vitality', 'new_hangdang_token')
 
 
 def defaults():
@@ -294,7 +302,7 @@ def initialize(data, tw=None):
         for name, value in fields.items():
             state.setdefault(name, value)
     if 'base' in data:
-        for name in BASE_FIELDS:
+        for name in ('yueli', 'yinbing'):
             data['base'].setdefault(name, 0)
     if 'identity' in data:
         show_stock_account(data['identity'])

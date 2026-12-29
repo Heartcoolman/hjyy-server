@@ -1,15 +1,15 @@
 # 台服 63.1.1.79 数据
 
-服务端直接读取项目内的 JSON。共 2,210 张不同的表、681,402 行，表文件去重后为 249,422,415 字节。
+服务端直接读取项目内的 JSON。共 2,635 张不同的表、935,462 行，表文件去重后为 290,054,446 字节。
 
 | 目录 | 表数 |
 | --- | ---: |
 | [基础表](tw/tables/) | 73 |
 | [扩展表](tw/m2de_supplement/tables/) | 23 |
-| [113 组补充表](tw/supplements/) | 2,115 |
+| [131 组补充表](tw/supplements/) | 2,540 |
 
 两份 `move_speed` 逐字节相同。两处文件都保留，保证原始清单分别通过校验。运行时合并为一张表。
-`tables_index.json` 记录归档索引。判断本仓库实际包含哪些表，请看各目录的 `exported_tables_manifest.json`。
+`tables_index.json` 记录归档索引。`tw_module_index.json` 只收录补表校验所需的 `spaces.s5.fishPoint` 模块索引。判断本仓库实际包含哪些表，请看各目录的 `exported_tables_manifest.json`。
 
 在仓库根目录执行下列命令可以复核表的行数、内容摘要、类型和版本，检查协议方法的双向索引，并对照补充表锁定清单。
 

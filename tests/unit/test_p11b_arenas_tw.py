@@ -181,8 +181,9 @@ class ArenaTW(unittest.IsolatedAsyncioTestCase):
             self.assertIn(entity.guid, pvp.candidates_for(self.world, room.scene, peer))
             self.see(peer, entity)
         route = self.registry.by_name['common_play_do_event']
+        self.assertEqual(route.match_keywords(3, {}), ())
         with self.assertRaises(ValueError):
-            route.match_keywords(3, {})
+            route.match_keywords(3, {'data': {}})
         for attack in ({'eid': b.common.entity.wire_id}, {'avatar': b.wire},
                        {'extra': {b'win': True}}):
             self.assertEqual((await self.common(self.a, b'e_request_map', **attack))[0],
@@ -205,8 +206,11 @@ class ArenaTW(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event, b'30')
         self.assertEqual(len(result[3001]), 20)
         self.assertEqual(len(result[3002]), 20)
-        point = self.tw.get('zhulu_soldier_line', 1)['p_soldier1']
-        self.assertEqual(result[3002][:2], [point[0], point[2]])
+        first = next(u for u in room.units.values() if u.line == 1)
+        x, _, z = first.actor.body.position
+        self.assertEqual(result[3002][:2], [x, z])
+        if first.route:
+            self.assertNotEqual(first.actor.body.position, first.origin)
         self.assertFalse(room.activity)
         self.assertFalse(room.results)
 

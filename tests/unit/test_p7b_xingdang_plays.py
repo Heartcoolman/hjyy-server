@@ -22,8 +22,8 @@ DISHES = 'elite_chef_stuffs_data'
 class Contract(unittest.TestCase):
     def test_routes_are_new_and_match_client_calls(self):
         ours = {**imp_xingdang_growth.ROUTES, **imp_xingdang_plays.ROUTES}
-        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (15, 65))
-        self.assertEqual(len(ours), 80)
+        self.assertEqual((len(imp_xingdang_growth.ROUTES), len(imp_xingdang_plays.ROUTES)), (16, 66))
+        self.assertEqual(len(ours), 82)
         for name in ('new_identity_confirm_identity', 'identity_get_all_count',
                      'rpc_trader_stock_pull_info'):
             self.assertNotIn(name, ours)
@@ -54,6 +54,14 @@ class Hunt(Play):
         self.assertEqual(data['event'], event)
         return data['errcode'], data['data']
 
+    async def test_page_filter_accepts_signed_selector_without_repeated_signs(self):
+        game = self.harness(character())
+        for raw, expected in (('--1', assassination.ERR_TASK_LEVEL), ('²', assassination.ERR_TASK_LEVEL),
+                              (str(assassination.SELF_PUBLISH), assassination.OK)):
+            result = await self.hunt(game, assassination.E_GET_TASKS,
+                                     'assassination_get_tasks_by_page', [raw], 0, 1)
+            self.assertEqual(result[0], expected)
+
     async def test_accept_finish_and_bee(self):
         game = self.harness(character(gold=1000, yueli=1000))
         put(game.defaults, 323004, 2)
@@ -80,55 +88,79 @@ class Hunt(Play):
         self.assertEqual(game.state()['assassination']['current_task']['task_id'], task_id)
         code, _ = await self.hunt(game, assassination.E_FINISH_TASK,
                                   'assassination_finish_task', '1', task_id)
-        self.assertEqual(code, assassination.OK)
+        self.assertEqual(code, assassination.ERR_STATE)
         saved = game.state()
-        self.assertEqual(count(saved, 323004), 1)
-        self.assertEqual(saved['assassination']['current_task'], {})
+        self.assertEqual(count(saved, 323004), 2)
+        self.assertEqual(saved['assassination']['current_task']['task_id'], task_id)
+        code, _ = await self.hunt(game, assassination.E_RETURN_TASK,
+                                  'assassination_return_task', '1', task_id)
+        self.assertEqual(code, assassination.OK)
         code, data = await self.hunt(game, assassination.E_GET_TASKS,
                                      'assassination_get_tasks_by_page', [1], 0, 1)
-        self.assertNotIn(task_id, [row['task']['ID'].decode() for row in data['tasks']])
+        self.assertIn(task_id, [row['task']['ID'].decode() for row in data['tasks']])
 
-    async def test_publish_charges_once_and_posts_to_the_board(self):
-        game = self.harness(character(silver=3000))
-        order = {'task_lv': 20, 'target_id': 'target-1', 'award': 2600, 'target_nickname': 'x'}
-        code, data = await self.hunt(game, assassination.E_PUBLISH_TASK,
-                                     'assassination_publish_task', order)
-        self.assertEqual(code, assassination.OK)
-        task_id = data['task_id'].decode()
-        self.assertEqual(game.state()['base']['silver'], 400)
-        game.relog()
-        orders = await game.chat(assassination.public_orders)
-        self.assertEqual(orders[task_id]['price'], 2600)
-        code, _ = await self.hunt(game, assassination.E_PUBLISH_TASK,
-                                  'assassination_publish_task', order)
-        self.assertNotEqual(code, assassination.OK)
-        self.assertEqual((game.state()['base']['silver'], len(await game.chat(assassination.public_orders))),
-                         (400, 1))
+    async def test_paid_publication_rejected_before_any_debit_or_checkpoint(self):
+        # A paid listing used to count as success despite having no settlement path.
+        game = self.harness(character(silver=TW.get('assassination_pvp', 1)['most_award']))
+        before = game.state()
+        for tier, row in TW.rows['assassination_pvp'].items():
+            order = dict(task_lv=assassination.PVP_OFFSET + tier, target_id='target-1',
+                         award=row['least_award'])
+            for _ in range(2):
+                self.assertEqual(await self.hunt(game, 5, 'assassination_publish_task', order), (3, {}))
+                game.relog()
+                self.assertEqual(game.state(), before)
+                self.assertEqual(game.player.actor.properties.revision, 0)
+                self.assertEqual(await game.chat(assassination.public_orders), {})
         code, _ = await self.hunt(game, assassination.E_ENTER_PVP,
                                   'assassination_enter_pvp', 'target-1')
         self.assertEqual(code, assassination.ERR_NO_TASK)
 
-    async def test_failed_delivery_and_cold_restart_keep_one_paid_listing(self):
-        publisher = self.harness(character(silver=3000))
+    async def test_disconnect_and_retry_do_not_reserve_silver(self):
+        amount = TW.get('assassination_pvp', 1)['least_award']
+        publisher = self.harness(character(silver=amount))
         publisher.session.conn = Mock()
-        order = dict(task_lv=20, target_id='target-1', award=2600)
+        order = dict(task_lv=20, target_id='target-1', award=amount)
+        before = publisher.state()
         with patch.object(publisher.session, 'reply', new=AsyncMock(side_effect=ConnectionError)):
             with self.assertRaises(ConnectionError):
                 await publisher.call('assassination_publish_task', order)
         publisher.session.conn.abort.assert_called_once()
         publisher.relog()
-        self.assertEqual(publisher.state()['base']['silver'], 400)
-        (paid,) = publisher.state()['assassination']['published']
+        self.assertEqual(await self.hunt(publisher, 5, 'assassination_publish_task', order), (3, {}))
+        self.assertEqual(publisher.state(), before)
+        self.assertEqual(await publisher.chat(assassination.public_orders), {})
+
+    async def test_legacy_listing_is_read_only_after_restart(self):
+        publisher = self.harness(character(silver=3000))
+        paid = 'a' * 24
+        row = TW.get('assassination_pvp', 1)
+        legacy = dict(task_lv=20, target='target-1', price=row['least_award'],
+                      ts=publisher.now, money_type=row['money_type'])
+        await publisher.server_event('legacy', lambda data: data['assassination'].update(
+            published={paid: legacy}))
+        publisher.relog()
+        before = publisher.state()
+        order = dict(task_lv=20, target_id=legacy['target'], award=legacy['price'])
+        self.assertEqual(await self.hunt(publisher, 5, 'assassination_publish_task', order), (3, {}))
+        self.assertEqual(publisher.state(), before)
+        code, data = await self.hunt(publisher, 4, 'assassination_get_tasks_by_page', [-2], 0, 1)
+        self.assertEqual((code, data['tasks'][0]['task']['ID']), (1, paid.encode()))
         with patch('tests.unit.test_p7b_xingdang_growth.ENTITY', b'p7b-hang-002'):
             second = Harness(publisher.path, character())
             self.addCleanup(second.db.__exit__)
-            code, data = await self.hunt(second, assassination.E_GET_TASKS,
-                                         'assassination_get_tasks_by_page', [20], 0, 1)
+            code, data = await self.hunt(second, 4, 'assassination_get_tasks_by_page', [20], 0, 1)
             self.assertEqual(code, assassination.OK)
             (visible,) = data['tasks']
             self.assertEqual(visible['task']['ID'], paid.encode())
-            self.assertEqual(visible['task']['award'], 2600)
+            self.assertEqual(visible['task']['award'], legacy['price'])
             self.assertEqual(second.state()['assassination']['published'], {})
+            before = second.state()
+            self.assertEqual(await self.hunt(second, 1, 'assassination_pickup_task', 20, paid, 0), (3, {}))
+            self.assertEqual(second.state(), before)
+        publisher.relog()
+        self.assertEqual(publisher.state()['assassination']['published'], {paid: legacy})
+        self.assertEqual(publisher.state()['base']['silver'], 3000)
         isolated = self.harness(character())
         self.assertEqual(await isolated.chat(assassination.public_orders), {})
 
@@ -139,55 +171,27 @@ class Escort(Play):
         self.assertEqual(data['event'], event)
         return data['errcode'], data['data']
 
-    async def test_one_player_can_run_the_special_escort(self):
+    async def test_partial_escort_receipt_cannot_grant_rewards_or_consume_cargo(self):
         game = self.harness(character())
-        put(game.defaults, 323009, 2)
+        put(game.defaults, TW.get('yabiao_mache_normal', 1)['need_goods'])
         game.relog()
-
-        async def escort(event, name, *args):
-            return await self.step(game, 'yabiao_do_event', event, name, *args)
-
-        async def market(event, name, *args):
-            return await self.step(game, 'xingshang_do_event', event, name, *args)
-
-        quota = TW.rows['xingshang_advance_config'][1]['guild_money_exchange_quota']
-        self.assertEqual((await escort(trade.E_TASK, 'yabiao_request'))[0], trade.YABIAO_OK)
-        self.assertEqual(game.state()['base']['yinbing'], quota)
-        self.assertEqual((await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 1))[0],
-                         trade.YABIAO_OK)
-        self.assertEqual((await escort(trade.E_ARRIVE_MILESTONE, 'yabiao_arrive_milestone'))[0],
-                         trade.YABIAO_OK)
-        code, data = await market(trade.E_NPC_INVENTORY, 'xingshang_get_npc_inventory', 1, 1)
-        self.assertEqual((code, data['buy_price'][409505]), (trade.OK, 134))
-        code, _ = await market(trade.E_BUY_GOODS, 'xingshang_buy_goods', 1, 409505, 10, 1, 1, 0)
-        self.assertEqual(code, trade.ERR_PRICE_CHANGED)
-        code, data = await market(trade.E_BUY_GOODS, 'xingshang_buy_goods', 1, 409505, 10, 134, 1, 0)
-        self.assertEqual((code, data['remain_count'], data['get_count']), (trade.OK, 20, 10))
+        await game.server_event('legacy', lambda data: data['yabiao'].update(
+            run=dict(state=1, arrived=True, dest=1)))
         game.relog()
-        self.assertEqual(game.state()['xingshang']['goods'], {409505: 10})
-        self.assertEqual(game.state()['yabiao']['run']['dest'], 1)
-        self.assertEqual(game.state()['base']['yinbing'], quota - 1340)
-        code, data = await market(trade.E_NPC_INVENTORY, 'xingshang_get_npc_inventory', 1, 1)
-        self.assertEqual(data['goods_count'][409505], 20)
-        code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
-        self.assertEqual(code, trade.ERR_INVENTORY_NOT_EMPTY)
-        await escort(trade.E_CHANGE_DEST, 'yabiao_change_dest', 8)
-        await escort(trade.E_ARRIVE_MILESTONE, 'yabiao_arrive_milestone')
-        game.relog()
-        code, _ = await market(trade.E_SELL_GOODS, 'xingshang_sell_goods', 8, {409505: 10}, 263, 1,
-                               0)
-        self.assertEqual(code, trade.OK)
-        money = quota - 134 * 10 + 263 * 10
-        self.assertEqual(game.state()['base']['yinbing'], money)
-        code, data = await escort(trade.E_XINGSHANG_FINISH, 'yabiao_finish_xingshang')
-        self.assertEqual((code, data['yinbing']), (trade.YABIAO_OK, money))
-        saved = game.state()
-        self.assertEqual(saved['day_play']['play_times'][33], 1)
-        self.assertEqual((saved['base']['yinbing'], saved['yabiao']['reward_count'],
-                          saved['yabiao']['run']), (0, 1, {}))
-        self.assertEqual((await escort(trade.E_TASK, 'yabiao_request'))[0],
-                         trade.ERR_QUOTA_EXCEED)
-        self.assertEqual(count(game.state(), 323009), 1)
+        before = game.state()
+        for name in ('yabiao_arrive_milestone', 'yabiao_finish_xingshang'):
+            self.assertEqual(await game.call(name), [])
+            self.assertEqual(game.gaps[-1], (name, 'incomplete_escort_receipt'))
+            self.assertEqual(game.state(), before)
+
+    async def test_solo_rejection_keeps_ticket_and_money(self):
+        state = character()
+        put(state, 323009, 2)
+        game = self.harness(state)
+        code, _ = await self.step(game, 'yabiao_do_event', trade.E_TASK, 'yabiao_request')
+        self.assertEqual(code, trade.ERR_NOT_IN_TEAM)
+        self.assertEqual(count(game.state(), 323009), 2)
+        self.assertEqual(game.state()['base']['yinbing'], 0)
 
     async def test_ordinary_market_and_unknown_rules_are_gaps(self):
         game = self.harness(character())
@@ -282,7 +286,7 @@ class Chef(Play):
         return data['e_c'], data['data']
 
     async def test_list_and_withdraw_a_dish(self):
-        state = character(identity=1, silver=1000)
+        state = character(identity=1, gold=1000, silver=1000)
         item_id = put(state, 3158001, bag=DISHES)
         game = self.harness(state)
         price = TW.rows['chef_commerce_shop_goods'][3158001]['price_lower_limit']
@@ -293,13 +297,15 @@ class Chef(Play):
                                      item_id, price, [])
         self.assertEqual(code, specials.OK)
         sid = data['sid'].decode()
-        saved = game.state()
-        self.assertNotIn(item_id, saved[DISHES])
-        self.assertLess(saved['base']['silver'], 1000)
+        self.assertNotIn(item_id, game.state()[DISHES])
+        self.assertEqual(game.state()['base']['silver'], 1000)
         game.relog()
         code, _ = await self.shop(game, specials.E_SHOP_BUY, 'rpc_elite_chef_shop_buy',
-                                  'someone', sid, 1, price)
+                                  game.player.actor.entity.wire_id, sid, price, 3158001)
         self.assertEqual(code, specials.ERR_NOT_BUY_SELF)
+        code, _ = await self.shop(game, specials.E_SHOP_BUY, 'rpc_elite_chef_shop_buy',
+                                  'someone', sid, price, 3158001)
+        self.assertEqual(code, specials.ERR_NOT_ITEM)
         code, _ = await self.shop(game, specials.E_SHOP_UNSELL, 'rpc_elite_chef_shop_unsell', sid)
         self.assertEqual((code, count(game.state(), 3158001, DISHES)), (specials.OK, 1))
         code, _ = await self.shop(game, specials.E_SHOP_UNSELL, 'rpc_elite_chef_shop_unsell', sid)
@@ -308,21 +314,109 @@ class Chef(Play):
                                      'rpc_elite_chef_shop_get_recommend')
         self.assertEqual((code, data), (specials.OK, {}))
 
-    async def test_cooking_has_no_client_recipe(self):
+    async def test_cooking_requires_chef_and_valid_process(self):
         other = self.harness(character(identity=2))
         data = await self.body(other, 'rpc_elite_chef_cook_back', 'rpc_elite_chef_cook', [])
         self.assertEqual(data['errcode'], specials.ERR_NOT_ELITE_CHEF)
         chef = self.harness(character(identity=1))
-        self.assertEqual(await chef.call('rpc_elite_chef_cook', []), [])
-        self.assertEqual(chef.gaps[-1],
-                         ('rpc_elite_chef_cook', 'dish_recipe_resolution_unknown'))
+        data = await self.body(chef, 'rpc_elite_chef_cook_back', 'rpc_elite_chef_cook', [])
+        self.assertEqual(data['errcode'], specials.ERR_NOT_PARAM)
 
 
 class Stocks(Play):
+    async def test_pull_with_legacy_identity_number_and_new_trader(self):
+        # b2_xingdang_jail.restore adds an integer identity *inside* the root.
+        from hjyy.sync import b2_xingdang_jail
+        for role in (1, specials.TRADER):
+            state = character(identity=role)
+            b2_xingdang_jail.restore(state)
+            game = self.harness(state, post_restore=p7.initialize)
+            for _ in range(2):
+                with patch('time.time', return_value=game.now):
+                    self.assertEqual(await game.call('rpc_trader_stock_pull_info'),
+                                     [('stock_trade_do_event', [specials.E_PULL_INFO, specials.OK, {}])])
+                game.relog()
+                saved = game.state()['identity']
+                self.assertEqual(saved['identity'], 0)
+                if role == specials.TRADER:
+                    self.assertEqual(saved['stock_account']['invest_fund'],
+                                     TW.get('trader_stock_config', 1)['money_start'])
+                else:
+                    self.assertNotIn('stock_account', saved)
+
     async def trade(self, game, name, *args):
         sent = await game.call(name, *args)
         self.assertEqual({reply for reply, _ in sent}, {'stock_trade_do_event'}, game.gaps)
         return [values for _, values in sent]
+
+    async def test_partial_stock_account_cannot_receive_starting_funds_twice(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        for saved, money in (({'stock_has_inited': 1}, 0), ({'invest_fund': price}, price)):
+            state = character(identity=specials.TRADER)
+            state['identity']['stock_account'] = saved
+            game = self.harness(state, post_restore=p7.initialize)
+            for _ in range(2):
+                self.assertEqual(await self.trade(game, 'rpc_trader_stock_pull_info'),
+                                 [[specials.E_PULL_INFO, specials.OK, {}]])
+                game.relog()
+                account = game.state()['identity']['stock_account']
+                self.assertEqual((account['invest_fund'], account['freeze_fund']), (money, 0))
+            (_, code, _), = await self.trade(game, 'rpc_trader_stock_pend_order', 1, price)
+            self.assertEqual(code, specials.OK if money else specials.ERR_INVEST_FUND_NOT_ENOUGH)
+
+    async def test_partial_pending_order_cannot_settle_buy_or_refund(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        for missing in ('freeze_fund', 'invest_fund', 'pend_ts', 'underpriced', 'unreserved'):
+            game = self.harness(character(identity=specials.TRADER), post_restore=p7.initialize)
+            (_, code, payload), = await self.trade(game, 'rpc_trader_stock_pend_order', 1, price)
+            self.assertEqual(code, specials.OK)
+            key = payload['order_id'].decode()
+
+            def damage(data):
+                ledger = data['identity']['stock_account']
+                if missing == 'underpriced':
+                    ledger['invest_order'][key]['stock_value'] = ledger['freeze_fund'] = price - 1
+                elif missing == 'unreserved':
+                    ledger['freeze_fund'] = 0
+                elif missing == 'pend_ts':
+                    del ledger['invest_order'][key][missing]
+                else:
+                    del ledger[missing]
+
+            await game.server_event('legacy', damage)
+            game.relog()
+            before = game.state()
+            game.now += specials.SETTLE_SECONDS
+            for rpc, args in (('rpc_trader_stock_pull_info', ()), ('rpc_trader_stock_discard_order', (key,)),
+                              ('rpc_trader_stock_pend_order', (1, price)), ('rpc_trader_stock_sell_out', (1, 1))):
+                (_, code, _), = await self.trade(game, rpc, *args)
+                self.assertEqual(code, specials.ERR_STOCK_UNKNOWN)
+                self.assertEqual(game.gaps[-1], (rpc, 'incomplete_stock_account'))
+                self.assertEqual(game.state(), before)
+
+    async def test_pending_sale_needs_positive_quantity_and_combined_holdings(self):
+        price = int(TW.get('trader_stock_info', 1)['price_initial'])
+        game = self.harness(character(identity=specials.TRADER), post_restore=p7.initialize)
+        await self.trade(game, 'rpc_trader_stock_pend_order', 1, price * 2)
+        game.now += specials.SETTLE_SECONDS
+        for _ in range(2):
+            (_, code, _), = (await self.trade(game, 'rpc_trader_stock_sell_out', 1, 1))[-1:]
+            self.assertEqual(code, specials.OK)
+        account = game.state()['identity']['stock_account']
+        self.assertEqual(len(account['invest_order']), 2)
+        for key, edit in (('no_shares', lambda a: a.pop('stock_info')),
+                          ('overbooked', lambda a: a['stock_info'][1].update(num=1)),
+                          ('zero', lambda a: next(iter(a['invest_order'].values())).update(sell_num=0))):
+            with self.subTest(key=key):
+                state = character(identity=specials.TRADER)
+                fresh = game.state()['identity']['stock_account']
+                edit(fresh)
+                state['identity']['stock_account'] = fresh
+                trial = self.harness(state, post_restore=p7.initialize)
+                trial.now = game.now + specials.SETTLE_SECONDS
+                (_, code, _), = await self.trade(trial, 'rpc_trader_stock_pull_info')
+                self.assertEqual(code, specials.ERR_STOCK_UNKNOWN)
+                self.assertEqual(trial.state()['identity']['stock_account'], fresh)
 
     async def test_orders_settle_after_the_delay_and_the_account_survives_login(self):
         game = self.harness(character(identity=3), post_restore=p7.initialize)
@@ -519,14 +613,21 @@ class Bounty(Play):
 
         self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 17, 1),
                          [specials.ERR_XUANSHANG_STUFF_COST_NUM])
-        self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 18, 1), [specials.OK])
+        before = game.state()
         self.assertEqual(await back('rpc_xuanshang_publish', 33, 1, 18, 1),
-                         [specials.ERR_XUANSHANG_DAY_PLAY_NUM])
-        saved = game.state()
-        item_id = next(key for key in saved['xuanshang']
-                       if key not in ('num_map', 'instance_num_map'))
-        self.assertEqual((count(saved, specials.TOKEN_LOW), count(saved, specials.TOKEN_HIGH),
-                          saved['xuanshang']['num_map']), (0, 18, {33: 1}))
+                         [specials.ERR_XUANSHANG_CANNOT_XUANSHANG])
+        self.assertEqual(game.state(), before)
+        item_id = specials._new_id()
+        def old_order(data):
+            specials.take(data, specials.TOKEN_LOW, 18)
+            data['xuanshang'].update(num_map={33: 1}, instance_num_map={1: 1})
+            data['xuanshang'][item_id] = dict(ID=item_id, No=33, num=1, cost=18, inst_no=1,
+                fetch=0, paid_low=18, paid_high=0, start_ts=game.now,
+                end_ts=specials.next_refresh(TW, game.now))
+        await game.server_event('previous_order', old_order)
+        page = specials.bounty_page({'play_index': 33}, boards=[(item_id, game.state()['xuanshang'])],
+                                    now=game.now)[1]
+        self.assertEqual((page['total_task_num'], page['data'][0]['ID']), (1, item_id))
         game.relog()
         self.assertEqual((await back('rpc_xuanshang_fetch', item_id, 1))[0],
                          specials.ERR_XUANSHANG_CANNOT_FETCH_SELF)

@@ -4,15 +4,45 @@ Every rule reads tw.rows directly (tasks, debate, debate_idx, scene_info,
 spaces.s*.npc, spaces.s*.trap, npc_navigate). No synthetic coordinates or IDs.
 """
 from collections import deque
+from functools import cache
 import math
 
-from .tables import position, positive
-from .tw_data import generation_index as _cached
+from .tables import TableError, position, positive
+from .tw_data import TwData, generation_index as _cached
 
 PROLOGUE_SCENE = 74
 PROLOGUE_END = 15250
 NPC_RADIUS = 5
 TASKS_TABLE = 'tasks'
+
+
+@cache
+def locked_catalog():
+    """Unmodified TW reference for strict contracts and callers without a world."""
+    return TwData.load()
+
+
+def linear_route(tw, start, previous=None, *, until=None):
+    """Walk reciprocal single edges. A bounded segment must have a real exit."""
+    route = []
+    number = start
+    while True:
+        row = tw.get('tasks', number)
+        edges = row.get('post_task', ())
+        if (not positive(number) or number in route or row.get('no') != number
+                or row.get('pre_task', ()) != (() if previous is None else (previous,))
+                or type(edges) is not tuple or len(edges) > 1):
+            raise TableError('tasks', number, reason='invalid_story_link')
+        route.append(number)
+        if until is None and not edges:
+            return tuple(route)
+        if not edges or not positive(edges[0]) or edges[0] in route:
+            raise TableError('tasks', number, reason='missing_story_exit')
+        if until is not None and until(row):
+            if tw.get('tasks', edges[0]).get('pre_task') != (number,):
+                raise TableError('tasks', number, reason='invalid_story_exit')
+            return tuple(route)
+        previous, number = number, edges[0]
 
 
 def _task(tw, number):
@@ -220,6 +250,7 @@ def _build_main_graph(tw):
     fork_index = {}
     branch_desc = {}
     member_owners = {}
+    detours = set()
     for n in sorted(debate_nodes):
         q = rows[n]['ques_argue_no']
         if q in fork_index:
@@ -227,6 +258,15 @@ def _build_main_graph(tw):
         bs = [b for b in sorted(valid_debate_branches(tw, q)) if b]
         if len(bs) < 2:
             continue
+        # debate_idx[2815_1] -> debate[374] offers 2816 or 2752 directly.
+        # tasks[2752].pre_task_num=1 accepts either predecessor. Once the
+        # join is complete, recovery must not reissue the skipped errand.
+        single = {b[0] for b in bs if len(b) == 1 and b[0] in main_nos}
+        for via in single:
+            for join in single & post_map[via]:
+                if (n in pre_map[via] and post_map[via] == {join}
+                        and {n, via} <= pre_map[join] and rows[join].get('pre_task_num') == 1):
+                    detours.add((n, via, join))
         roots = [b[0] for b in bs]
         groups = []
         for r in roots:
@@ -271,14 +311,15 @@ def _build_main_graph(tw):
 
     forks = {q: None for q in fork_index}
     return dict(main_nos=main_nos, pre_map=pre_map, post_map=post_map, children=children,
-                forks=forks, fork_index=fork_index, member_owners=member_owners, branch_desc=branch_desc)
+                forks=forks, fork_index=fork_index, member_owners=member_owners, branch_desc=branch_desc,
+                detours=detours)
 
 
 def _excluded_branches(tw, done_set, graph=None):
     """Branch-exclusive nodes unreachable from an already-taken debate branch."""
     graph = graph or _main_graph(tw)
-    excl = set()
     done_set = set(done_set)
+    excl = {via for start, via, join in graph['detours'] if start in done_set and join in done_set}
     for q, entry in graph['fork_index'].items():
         roots, descs = entry
         taken = [i for i, r in enumerate(roots) if r in done_set]
@@ -291,40 +332,58 @@ def _excluded_branches(tw, done_set, graph=None):
     return excl
 
 
-def _drop_side_leaves(tw, pool):
-    """Exclude side leaves (e.g. 6002 beside 2730, 2538 beside 15750) with siblings."""
+def guide_parent(tw, row):
+    """A qiyu leaf resumes only through its unique reciprocal main parent."""
+    parents = row.get('pre_task', ())
+    if row.get('complete_qiyu_group') and not row.get('post_task') and len(parents) == 1:
+        parent = _task(tw, parents[0])
+        if (parent and is_generic_main(tw, parents[0])
+                and row['no'] in parent.get('post_task', ())):
+            return parent
+
+
+def _drop_side_leaves(tw, pool, school, done, level, cap):
+    """Prefer a chapter edge. Keep its qiyu guide only while that edge is locked."""
     pool = list(dict.fromkeys(pool))
-    leaves = [n for n in pool if _task(tw, n) and _task(tw, n).get('chapter_no') is None
-              and not _task(tw, n).get('post_task')]
-    non_leaves = [n for n in pool if n not in leaves]
-    if non_leaves:
-        pre_of_nonleaf = {p for n in non_leaves for p in (_task(tw, n).get('pre_task') or ())}
-        for n in leaves:
-            pre = set(_task(tw, n).get('pre_task') or ())
-            if pre & pre_of_nonleaf:
-                pool.remove(n)
-    ordered = _sort_main_first(tw, pool)
-    ordered.sort(key=lambda n: _task(tw, n).get('chapter_no') is None)
-    return ordered
+    leaves = {n for n in pool if _task(tw, n) and _task(tw, n).get('chapter_no') is None
+              and not _task(tw, n).get('post_task')}
+    parents = {p for n in pool if n not in leaves and _task(tw, n)
+               for p in _task(tw, n).get('pre_task', ())}
+    for n in leaves:
+        row = _task(tw, n)
+        parent = guide_parent(tw, row)
+        if parent:
+            siblings = [m for m in parent['post_task'] if m != n and is_generic_main(tw, m)
+                        and parent['no'] in _task(tw, m).get('pre_task', ())
+                        and _task(tw, m).get('chapter_no') and _school_match(_task(tw, m), school)]
+            if not any(m in done or _eligible_node(tw, school, done, m, level, cap) for m in siblings):
+                continue
+        if parents.intersection(row.get('pre_task', ())):
+            pool.remove(n)
+    return _sort_main_first(tw, pool)
 
 
 def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=1, level_cap=None) -> list[int]:
     """按 post_task / 门派入口 / debate 已选分支推导可接的通用主线任务列表。"""
-    done_set = set(done or ())
+    done_set = {n for n, flag in done.items() if flag is True} if isinstance(done, dict) else set(done or ())
     result = []
 
     def push(seq):
-        for n in seq or ():
+        for n in _drop_side_leaves(tw, seq or (), school, done_set, level, level_cap):
             if n not in result and _eligible_node(tw, school, done_set, n, level, level_cap):
                 result.append(n)
 
     if chosen_next:
         seq = (chosen_next,) if type(chosen_next) is int else tuple(chosen_next)
-        push(_drop_side_leaves(tw, list(seq)))
+        push(seq)
         return result
 
     if current_row is not None:
-        push(_drop_side_leaves(tw, list(current_row.get('post_task') or ())))
+        parent = guide_parent(tw, current_row)
+        if parent and {parent['no'], current_row['no']} <= done_set:
+            push(n for n in parent['post_task'] if parent['no'] in (_task(tw, n) or {}).get('pre_task', ()))
+        else:
+            push(current_row.get('post_task'))
         return result
 
     if PROLOGUE_END not in done_set:
@@ -342,7 +401,7 @@ def next_candidates(tw, school, done, current_row=None, chosen_next=None, level=
             if n not in pool:
                 pool.append(n)
     pool = [n for n in pool if n not in excl]
-    push(_drop_side_leaves(tw, pool))
+    push(pool)
     return result
 
 
@@ -393,6 +452,12 @@ def npc_points(tw, scene, npc_no):
         return []
     return [r['position'] for r in tw.rows[table].values()
             if r.get('npc_no') == npc_no and position(r.get('position'))]
+
+
+def near_npc(tw, body, scene, npc_no):
+    """A school purchase or hand-in needs an actual NPC placement."""
+    return body.spaceno == scene and any(
+        math.dist(body.position, point) <= NPC_RADIUS for point in npc_points(tw, scene, npc_no))
 
 
 def _find_radius(tw):

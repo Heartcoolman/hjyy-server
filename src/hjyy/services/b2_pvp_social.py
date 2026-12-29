@@ -222,7 +222,9 @@ def watch_projection(world, player, room):
             and room.key in fair.MODES and any(
                 r['battle_space_no'] == room.scene for r in world.tw.rows['arena_battle'].values()),
             108312)
-    require(player.session.char.id not in room.members and not battle.busy(world, player), 108004)
+    watch = battle.spectator(world, player)
+    require(player.session.char.id not in room.members and (
+        watch and watch.room is room or not battle.busy(world, player)), 108004)
     public = {}
     for member in room.members.values():
         require(battle._present(world, room, member) and not battle._hidden(member), 108312)
@@ -238,13 +240,28 @@ def _watch_reset(state):
     state['base']['in_battle_watching'] = 0
 
 
+async def _end_watch(world, player):
+    watch = battle.spectator(world, player)
+    if not watch:
+        return
+    if (watch.epoch is not None and player.view.epoch == watch.epoch
+            and player.space_id == watch.room.raw and not player.pending):
+        scene, xyz, yaw = world.visits.return_point(player, watch.origin)
+        await world.visits.story_transfer(player, scene, xyz, yaw, 'p11-watch-return')
+    battle.state(world).watchers.pop(player.session.char.id, None)
+
+
 async def _watch(world, player, name, args):
     wire = world.app.codec.wire
     if name.endswith(('leave', 'leave_guanzhan_space', 'leave_not_back')):
         if _owner(player, 'battle_watching'):
             await _commit(world, player, _watch_reset)
+            await _end_watch(world, player)
         return {'self': True}
+    from .visits import occupied
     hub = battle.state(world)
+    require(not occupied(world, player) and not player.combat.dead and not player.combat.in_battle
+            and not world.visits.is_dungeon(player.actor.body.spaceno), 108004)
     if name == 'battle_watching_enter':
         scene, space_id, _, tid, identities, first, second, hosts = args
         require(integer(scene) and type(space_id) is bytes, 108312)
@@ -277,7 +294,13 @@ async def _watch(world, player, name, args):
         state['base']['in_battle_watching'] = 1
         return dict(players=public)
 
-    return await _commit(world, player, save)
+    require(room.scene not in player.session.missing_maps, 108312)
+    body = player.actor.body
+    origin = (body.spaceno, tuple(body.position), float(body.yaw))
+    result = await _commit(world, player, save)
+    require(battle._live(world, player), 108312)
+    hub.watchers[player.session.char.id] = battle.Spectator(player, room, origin, player.view.epoch)
+    return result
 
 
 def muted(player, stamp):
@@ -1107,6 +1130,8 @@ def refresh(data, tw, stamp, *, login=False):
 
 
 def leave(world, player):
+    if battle.spectator(world, player):
+        battle.state(world).watchers.pop(player.session.char.id, None)
     pid = player.session.entity.wire_id
     getattr(world, '_b2_sit', {}).pop(pid, None)
     votes = getattr(world, '_b2_votes', {})
@@ -1132,6 +1157,9 @@ async def tick_locked(world, player, stamp):
         room = battle.state(world).rooms.get(fair._ident(world, watch))
         try:
             watch_projection(world, player, room)
+            current = battle.spectator(world, player)
+            close = not current or (current.epoch is not None and not battle.watching_here(world, player)
+                                    or current.epoch is None and current.source_epoch != player.view.epoch)
         except Reject:
             close = True
     spot = local.get('spot')
@@ -1152,6 +1180,7 @@ async def tick_locked(world, player, stamp):
                 return advance_sit(state, tw, now, stop)
         result = await _commit(world, player, advance)
         if close:
+            await _end_watch(world, player)
             await player.session.reply('battle_watching_do_event',
                                        dict(event=2, errcode=1, data={'self': False}))
         if result:
@@ -1318,6 +1347,10 @@ async def handle(session, name, args):
     player = world.players.get(session.entity.guid)
     if not battle._live(world, player) or player.session is not session or player.pending:
         return
+    if name == 'chaqi_invite':
+        # chaqi_service:135–143 opens ERR_MSG[ERR_ERR] ("未知錯誤") on
+        # error 5. No invitation was created. Use text_msg[152216] alone.
+        return await session.reply('rpc_notice_pop', 152216, ['本機尚未開放插旗切磋，可前往金陵擂台比武。'])
     if name in ('chat_group_enter_anonymouse', 'chat_del_history') and await anonymous(
             session, name, args):
         return

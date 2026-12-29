@@ -9,8 +9,10 @@ imp_sale.rpc_shenbing_sale:18 -> SaleServiceBase:475 -> artifact_shop_service:
 534,593,768 receives positional event, err, data instead.
 
 The three common stuff operations remain registered in the equipment modules.
-The shop's dynamically composed seller calls have no locked C2S indices. Keep
-the local escrow operations callable by the server only. No HTTP calls.
+artifact_shop_service:27 + sale_service_base:74–81,177–179,217–221 compose
+shenbing_sale_{sell,unsell,draw_money}. Their calculated indices 1506142933,
+1383980943 and 145526608 are absent in both TW catalogs. Only try_buy,
+set_favor and reset_favors were exported. No HTTP calls or seller routes.
 """
 from hashlib import sha256
 from uuid import uuid4
@@ -135,7 +137,11 @@ async def _handle_locked(session, player, name, args):
             or not all(document.has_root(r) for r in (*ROOTS, DIAMONDS))):
         session.app.gaps.record('shenbing', name, 'schema_not_integrated', session=session)
         return
-    now, operation = trade.clock(), _operation(session)
+    now = trade.clock()
+    # A server-local seller call has no incoming transport frame. Reusing
+    # the last client frame would collide with a preceding forge or sale.
+    local = name in ('shenbing_sale_sell', 'shenbing_sale_unsell', 'shenbing_sale_draw_money')
+    operation = 'p10a.' + uuid4().hex if local else _operation(session)
     # SERVER_DRAFT_POLICY: use the same frame + encoded arguments convention
     # as the inventory receipts. A previous success for another item is unsafe.
     fingerprint = sha256(encode_args(args).SerializeToString()).hexdigest()

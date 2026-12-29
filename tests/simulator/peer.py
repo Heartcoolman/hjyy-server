@@ -10,6 +10,7 @@ SPEEDS = {'SPD_FAST', 'SPD_SLOW', 'SPD_RIDE_FAST'}
 VITALS = {'HP', 'HP_MAX', 'QINGGONG_VALUE'} | SPEEDS
 TEAM = {'team_id', 'leader_id', 'capacity', 'cs_team_tag', 'cs_team_members'}
 TITLE = {'equip_title', 'auto', 'speed'}
+EFFECTS = {'equip_no', 'fly_no', 'effects'}
 FALL = {'is_disabled': int, 'is_during_recover': int, 'remain_progress': float,
         'fall_recover_ts': int, 'help_target': bytes, 'helper_num': int,
         'help_speedup': float, 'recover_mates': dict}
@@ -79,6 +80,14 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
         if not initial and path == ['equip_views'] and outfit is not None:
             fields.add('equip_views.' + apply_outfit(outfit, item))
             continue
+        if catalog and path == ['replace_effect', 'effects']:
+            require(not initial and item.name.svalue.isdigit(), 'bad public effect key')
+            if item.oper == 4:
+                require(not item.HasField('value') and not item.HasField('dict'), 'bad effect deletion')
+            else:
+                require(next(iter(read_area_fields([item]).values())) == 11, 'bad effect category')
+            fields.add('replace_effect.effects')
+            continue
         if catalog and len(path) == 2 and path[0] == 'mounts_data' and path[1] in ('has_mounts', 'dress_mounts'):
             require(not initial and item.name.HasField('ivalue'), 'bad public mount key')
             if item.oper == 4:
@@ -102,6 +111,19 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
                         'invalid public team field')
                 require('team.' + field not in fields, 'duplicate team field')
                 fields.add('team.' + field)
+            continue
+        if catalog and root == 'replace_effect':
+            require(type(leaves) is dict and leaves and leaves.keys() <= EFFECTS, 'private effect inventory')
+            if initial:
+                require(not path and leaves.keys() == EFFECTS, 'missing effect slots')
+            for field, entry in leaves.items():
+                if field == 'effects':
+                    require(type(entry) is dict and all(type(k) is str and k.isdecimal() and v == 11
+                                                        for k, v in entry.items()), 'bad effect map')
+                else:
+                    require(type(entry) is int, 'bad effect slot')
+                require('replace_effect.' + field not in fields, 'duplicate effect slot')
+                fields.add('replace_effect.' + field)
             continue
         if catalog and root == 'title':
             require(type(leaves) is dict and leaves and leaves.keys() <= TITLE,
@@ -187,6 +209,8 @@ def public_fields(items, *, initial, outfit=None, catalog=False):
                 health.update('team.' + field for field in TEAM)
             if any(field.startswith('title.') for field in fields):
                 health.update('title.' + field for field in TITLE)
+            if any(field.startswith('replace_effect.') for field in fields):
+                health.update('replace_effect.' + field for field in EFFECTS)
         require(fields - {'equip_views.dress_views', 'equip_views.dress_pos', 'jingmai_data'} ==
                 health | {a + '.' + b for a in PUBLIC for b in PUBLIC[a]},
                 'incomplete peer properties')

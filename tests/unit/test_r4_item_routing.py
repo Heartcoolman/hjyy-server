@@ -108,3 +108,38 @@ class CatalogRouting(unittest.TestCase):
         self.assertEqual([v['No'] for _, v in item_entries(wire)], [375001])
         self.assertEqual(wire['auto_recycle_stuffs'], bag['auto_recycle_stuffs'])
         self.assertIsNot(wire['auto_recycle_stuffs'], bag['auto_recycle_stuffs'])
+
+    def test_misplaced_stacks_migrate_atomically_and_do_not_clone(self):
+        from hjyy.sync.p10_inventory import STAR_BAG
+        rows = self.tw.get('renwuzhi_draw_card', 1)
+        no = rows['stuff'][0]
+        key = '1' * 24
+        self.state[NORMAL_BAG][key] = dict(index=4, No=no, wrap_count=11, bind=1)
+        self.assertTrue(item_routing.restore_tabs(self.state, self.tw))
+        self.assertNotIn(key, self.state[NORMAL_BAG])
+        self.assertEqual(self.state[STAR_BAG][key], dict(index=1, No=no, wrap_count=11, bind=1))
+        self.assertFalse(item_routing.restore_tabs(self.state, self.tw))
+        self.state[NORMAL_BAG][key] = dict(index=4, No=no, wrap_count=1)
+        before = deepcopy(self.state)
+        with self.assertRaises(FieldError):
+            item_routing.restore_tabs(self.state, self.tw)
+        self.assertEqual(self.state, before)
+
+    def test_all_typed_grants_are_private_or_fail_before_write(self):
+        from hjyy.services.tables import TableError
+        from hjyy.sync.p10_inventory import STACK_TABS
+        routes = self.tw.rows['stuff_item_no_to_type']
+        for kind, (root, config) in STACK_TABS.items():
+            number = next(n for n, r in routes.items() if r['stuff_type'] == kind
+                          and n in self.tw.rows['stuff_items'])
+            self.items.grant(self.state, number, 1)
+            snapshot = owner_fields(CATALOG.project(self.state, View.OWNER))[root]
+            self.assertEqual(snapshot['capacity'], self.tw.get('stuff_config', config)['initial_num'])
+            self.assertEqual([d['No'] for _, d in item_entries(snapshot)], [number])
+            self.assertNotIn(root, CATALOG.project(self.state, View.OBSERVER))
+        for kind in item_routing._NON_STACK:
+            number = next(n for n, r in routes.items() if r['stuff_type'] == kind
+                          and n in self.tw.rows['stuff_items'])
+            with self.assertRaises(TableError):
+                self.items.grant(self.state, number, 1)
+        self.assertEqual(list(item_entries(self.state[NORMAL_BAG])), [])

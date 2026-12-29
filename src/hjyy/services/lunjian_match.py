@@ -25,6 +25,18 @@ from .movement import movement_delivery
 from .tables import TableError
 
 
+# common/errcode.py. LunjianService.lunjian_do_event:107 falls back to
+# EC.get_msg_from_code. Local mapping for rejections without lunjian_consts.
+ERR_MATCH_ENROLL_LEVEL_LIMIT = 126104
+ERR_AVATAR_STATE = 109302
+MAX_TIER = 4  # lunjian_map[4].max_level = 129, play_index[24] opens at 19
+
+
+def _tier(tw, level):
+    if rules.open_level(tw) <= level <= tw.get('lunjian_map', MAX_TIER)['max_level']:
+        return rules.level_map(tw, level)
+
+
 @dataclass(eq=False)
 class Entry:
     guid: int
@@ -63,6 +75,8 @@ async def _flags_locked(world, player, queued, now):
         root = data[ROOT]
         root['is_in_map'] = 1 if queued else 0
         root['match_time'] = int(now) if queued else 0
+        if not queued and root['is_in_lunjian']:
+            arena.clear_arena(data)
         return b'lunjian_queue' if queued else b'lunjian_unqueue'
     return await world.change_locked(player, uuid4().hex, mutate)
 
@@ -76,15 +90,15 @@ async def match_locked(world, player, now=None):
     current = arena.state(world)
     guid = player.actor.guid
     base = player.actor.properties.snapshot_root('base', View.OWNER)
-    if base['level'] < rules.open_level(tw):
-        world.app.gaps.record('lunjian', 'lunjian_match', 'below_open_level',
-                              session=player.session)
-        return
-    if (rules.level_map(tw, base['level']) != 1 or player.combat.dead
-            or player.actor.properties.snapshot_root('attr', View.OWNER)['HP'] <= 0):
-        world.app.gaps.record('lunjian', 'lunjian_match', 'unsupported_or_dead',
-                              session=player.session)
-        return
+    tier = _tier(tw, base['level'])
+    if not tier:
+        if base['level'] < rules.open_level(tw):
+            world.app.gaps.record('lunjian', 'lunjian_match', 'below_open_level',
+                                  session=player.session)
+        return await _event(world, player, rules.E_MATCH, ERR_MATCH_ENROLL_LEVEL_LIMIT)
+    attr = player.actor.properties.snapshot_root('attr', View.OWNER)
+    if player.combat.dead or attr['HP'] <= 0:
+        return await _event(world, player, rules.E_MATCH, ERR_AVATAR_STATE)
     from .visits import occupied
     if guid in current.queue or arena.battle_for(world, player) is not None or occupied(world, player, current):
         await _event(world, player, rules.E_MATCH, rules.ERR_IN_MAP)
@@ -93,8 +107,6 @@ async def match_locked(world, player, now=None):
     if code != rules.ERR_OK:
         await _event(world, player, rules.E_MATCH, code)
         return
-    tier = rules.level_map(tw, base['level'])
-    attr = player.actor.properties.snapshot_root('attr', View.OWNER)
     receipt = await _flags_locked(world, player, True, now)
     if not _live(world, player):
         return
@@ -233,7 +245,7 @@ async def reward_locked(world, player):
     now = time.time()
     draft = player.actor.properties.snapshot(View.STORE)
     level = draft['base']['level']
-    if level < rules.open_level(tw) or rules.level_map(tw, level) != 1:
+    if not _tier(tw, level):
         return
     rules.refresh_day(draft[ROOT], tw, now)
     code = rules.reward_error(tw, draft[ROOT])
@@ -275,7 +287,7 @@ def _compatible(tw, a, b):
     return True
 
 
-def _eligible(world, player, epoch):
+def _eligible(world, player, epoch, tier):
     from .visits import occupied
     if (not _live(world, player) or player.pending or player.combat.dead
             or occupied(world, player, arena.peek(world))
@@ -285,13 +297,13 @@ def _eligible(world, player, epoch):
         return False
     props = player.actor.properties
     level = props.snapshot_root('base', View.OWNER)['level']
-    return (level >= rules.open_level(world.tw) and rules.level_map(world.tw, level) == 1
+    return (tier and _tier(world.tw, level) == tier
             and props.snapshot_root('attr', View.OWNER)['HP'] > 0)
 
 
 def _ready(world, entry):
     player = entry.player
-    if not _eligible(world, player, entry.epoch) or arena.battle_for(world, player) is not None:
+    if not _eligible(world, player, entry.epoch, entry.tier) or arena.battle_for(world, player) is not None:
         return False
     entry.xiuwei = player.actor.properties.snapshot_root('attr', View.OWNER)['XIUWEI']
     return True
@@ -355,7 +367,7 @@ async def _enter(world, battle):
             async with player.lock:
                 if battle.state != arena.ENTERING:
                     break
-                if (not _eligible(world, player, side.source_epoch)
+                if (not _eligible(world, player, side.source_epoch, side.tier)
                         or arena.battle_for(world, player) is not battle
                         or player.actor.properties.snapshot_root('attr', View.OWNER)['XIUWEI']
                         != side.source_wei):
@@ -381,7 +393,12 @@ async def tick(world, now=None):
     current = arena.state(world)
     row = rules.config(world.tw)
     for entry in list(current.queue.values()):
-        if not _ready(world, entry):
+        # SERVER_DRAFT_POLICY: interpret no_map_time as the maximum wait.
+        if now - entry.joined >= row['no_map_time'] and _live(world, entry.player):
+            async with entry.player.lock:
+                if current.queue.get(entry.guid) is entry and _live(world, entry.player):
+                    await remove_locked(world, entry.player)
+        elif not _ready(world, entry):
             await _cancel_invalid(world, entry)
     while (battle := claim(world)) is not None:
         await _enter(world, battle)
@@ -389,6 +406,6 @@ async def tick(world, now=None):
         waited = now - entry.joined
         if not entry.asked_wei and waited >= row['xiuwei_wait_time_server']:
             await _ask(world, entry, 'rpc_lunjian_ask_to_add_wei', 'asked_wei')
-        if not entry.asked_map and waited >= row['map_time_next_level']:
+        if entry.tier < MAX_TIER and not entry.asked_map and waited >= row['map_time_next_level']:
             await _ask(world, entry, 'rpc_lunjian_ask_to_add_map', 'asked_map')
     await arena.tick_battles(world, now)

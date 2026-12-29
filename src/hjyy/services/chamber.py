@@ -1,27 +1,45 @@
-"""TW chamber settlement. See docs/tw_chamber.md and docs/tw_diamond_bag.md."""
+"""TW chamber settlement, server-only draft. See docs/tw_chamber.md.
+
+PlayerBase:159 keeps server_level owner-only, default 1. ChamberService:102,132
+reads it from both quote responses. datam_misc.get_chamber_item_limit:34 uses
+the same level for the daily allowance. The local realm schedule is authoritative
+when configured. An unconfigured realm uses the transient property or its default.
+"""
 from hjyy.sync.live import FieldError
-from . import diamonds, item_routing
-from .shop import INVALID, OK, _day
+from . import diamonds, economy_core as economy, item_routing, level_cap
+from .shop import INVALID, OK
 from .stacks import ORDINARY
 from .tables import positive
+from .tw_data import generation_index
 from hjyy.sync.p10_shenbing import entries
 
 BOOK = 'chamber_data'
-# avatar/player_base.py:159 and ChamberService:119,145. No local server age curve.
-SERVER_LEVEL = 1
 # common/errcode.py:45,1420–1424.
 LACK = 22
 LIMIT, MISSING, PRICE, TOO_FEW, ADD_FAILED = 112045, 112046, 112047, 112048, 112049
 
 
-def _limit(tw, row):
+def _limit(tw, row, level):
     # common/datam_misc.py:34–45. An absent mode uses the item's own limit.
     if mode := row.get('limit_mode'):
         modes = tw.rows['chamber_limit_modes']
-        value = modes.get(mode, modes[1]).get(f'server_level_{SERVER_LEVEL}')
+        value = modes.get(mode, modes[1]).get(f'server_level_{level}')
         if value:
             return value
     return row['limit']
+
+
+def _valid_count(tw, no, count):
+    if type(count) is not int or count < 0:
+        return False
+    # A previously higher seal can be lowered before relogin. Keep the spent
+    # quota and check today's actual limit only when adding to the counter.
+    row = tw.get('chamber_items', no)
+    if not row.get('limit_mode'):
+        return count <= row['limit']
+    maximum = generation_index(tw, 'chamber.max_daily', no, lambda: max(
+        _limit(tw, row, level) for level in range(1, level_cap.HARD_CAP + 1)))
+    return count <= maximum
 
 
 def refresh_chamber(state, tw, now):
@@ -30,22 +48,23 @@ def refresh_chamber(state, tw, now):
     # the empty typed bag at login, without manufacturing any purchases.
     book = state.setdefault(BOOK, {})
     if not book:
-        return
+        return False
     ts = book.get('ts_refresh')
-    if type(ts) is not int or not 0 < ts <= now:
+    if type(ts) is not int or ts <= 0:
         raise FieldError((BOOK,), 'invalid_refresh')
-    rollover = _day(tw, ts) < _day(tw, now)
     for key, entry in book.items():
         if key == 'ts_refresh':
             continue
         no, count = entry.get('No'), entry.get('buy_count_day')
         if (not positive(no) or key != str(no) or no not in tw.rows['chamber_items']
-                or type(count) is not int or not 0 <= count <= _limit(tw, tw.get('chamber_items', no))):
+                or not _valid_count(tw, no, count)):
             raise FieldError((BOOK,), 'invalid_count')
-    if rollover:
+    if economy.expired(tw, ts, now, economy.DAY):
         state[BOOK] = {k: dict(No=v['No'], buy_count_day=0)
                        for k, v in book.items() if k != 'ts_refresh'}
         state[BOOK]['ts_refresh'] = now
+        return True
+    return False
 
 
 def _quote(row):
@@ -53,12 +72,12 @@ def _quote(row):
     return dict(price=row['price'], price_list=[row['price']], rate=0)
 
 
-def _find(tw, event, key):
+def _find(tw, event, key, level):
     if event == 'find_by_no':
         row = tw.rows['chamber_items'].get(key) if positive(key) else None
         if not row:
             return MISSING, dict(No=key if positive(key) else 0)
-        return OK, dict(No=key, server_level=SERVER_LEVEL, **_quote(row))
+        return OK, dict(No=key, server_level=level, **_quote(row))
     if not positive(key):
         return INVALID, {}
     # DiamondShopService:101–124 also requests a parent spanning several leaves.
@@ -71,7 +90,7 @@ def _find(tw, event, key):
             return MISSING, {}
         for no in group['items_no']:
             quotes[no] = _quote(tw.get('chamber_items', no))
-    return OK, dict(type_no=key, server_level=SERVER_LEVEL, items=quotes)
+    return OK, dict(type_no=key, server_level=level, items=quotes)
 
 
 def _check(state, tw, no, count, price, *, selling=False):
@@ -86,7 +105,9 @@ def _check(state, tw, no, count, price, *, selling=False):
     route = tw.rows['stuff_item_no_to_type'].get(no)
     item = tw.rows['stuff_items'].get(no)
     # stuff_consts.get_type_by_No:540. A stuff_items row alone is not proof
-    # that a gem, pet item etc. belongs to the ordinary bag.
+    # that a gem, pet item etc. belongs to the ordinary bag. In 63.1.1.79
+    # chamber_type_items[10700] lists 509001..509029 but chamber_types_name
+    # has no such menu. Keep the quotes, never infer sale access from the index.
     if (not row or row['stuff_no'] != no or row['type_id'] not in tw.rows['chamber_types_name']
             or not route or route['stuff_no'] != no or not (gem or route['stuff_type'] == ORDINARY
                 or route['stuff_type'] in (341, 3168) and item_routing.destination(tw, no) in state)
@@ -95,7 +116,7 @@ def _check(state, tw, no, count, price, *, selling=False):
     return OK if at_market or price == row['price'] else PRICE
 
 
-def _buy(state, bag, lines, now):
+def _buy(state, bag, lines, now, level):
     tw = bag.data
     if type(lines) is not list or not 0 < len(lines) <= len(tw.rows['chamber_items']):
         return INVALID
@@ -112,7 +133,7 @@ def _buy(state, bag, lines, now):
         if no in goods:
             return INVALID
         bought = book.get(str(no), {}).get('buy_count_day', 0) + count
-        if bought > _limit(tw, tw.get('chamber_items', no)):
+        if bought > _limit(tw, tw.get('chamber_items', no), level):
             return LIMIT
         book[str(no)] = dict(No=no, buy_count_day=bought)
         goods[no] = count
@@ -158,19 +179,24 @@ def _sell(state, tw, no, count, price):
     return OK, dict(No=no, gold=credit)
 
 
-def handle(state, bag, event, args, now):
+def handle(state, bag, event, args, now, *, server_level=None):
     """Preflight a single request on a detached store snapshot. Commit successes only."""
+    if server_level is None:
+        server_level = state['base'].get('server_level', 1)
+    if not positive(server_level):
+        return INVALID, {}
+    server_level = min(server_level, level_cap.HARD_CAP)
     trial = state.copy()
     refresh_chamber(trial, bag.data, now)
     if event in ('find_by_no', 'find_by_type'):
-        err, data = _find(bag.data, event, args[0])
+        err, data = _find(bag.data, event, args[0], server_level)
     elif event == 'sell':
         err, data = _sell(trial, bag.data, *args)
     elif event == 'batch_buy':
-        err, data = _buy(trial, bag, args[0], now), {}
+        err, data = _buy(trial, bag, args[0], now, server_level), {}
     elif event == 'buy':
         no, count, price = args
-        err = _buy(trial, bag, [dict(No=no, count=count, price=price)], now)
+        err = _buy(trial, bag, [dict(No=no, count=count, price=price)], now, server_level)
         # ChamberService.rpc_buy:170 requires No even for an error.
         data = dict(No=no if positive(no) else 0)
         if not err:

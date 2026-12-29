@@ -7,6 +7,7 @@ is included in another player's snapshot. Receipt keys below are server only.
 """
 from dataclasses import replace
 from . import p7_xingdang
+from .p10_scene import INTERACT_ENTITY
 from .avatar import KEEP, PRIVATE, PUBLIC, SERVER
 from .schema import Flag, Rule
 
@@ -18,6 +19,12 @@ SOUL = Flag.SOUL_NEED
 INT = Rule(int, OWN)
 HIDDEN = Rule(int, SAVE)
 BOOL = Rule(bool, OWN)
+
+
+# interactcom_entity/__init__.Properties and online_work_service:368-372.
+BOWL_ENTITY = replace(INTERACT_ENTITY, children={
+    **INTERACT_ENTITY.children, 'online_work_avatar_id': Rule(bytes, PUBLIC),
+})
 
 
 def _ints(names, item=INT):
@@ -65,7 +72,7 @@ ROOTS = {
     BAG: p7_xingdang.ROOTS['identity_stuffs_data'],
     LOCAL: _record(SAVE,
                    **_ints('day safe_area work_days next_mode next_days '
-                           'rescue_ts rescue_phase rescue_key asked_beg market_start '
+                           'rescue_fee rescue_ts rescue_phase rescue_key asked_beg market_start '
                            'invite_until kidnap_type vote_until kidnap_count', HIDDEN),
                    **dict.fromkeys(('bowl', 'invitation', 'decision', 'invite_target',
                                     'rescue_pid', 'rescue_invitation', 'intercept'),
@@ -89,6 +96,23 @@ def extend(schema):
                         ('identity', {'identity': Rule(int, PUBLIC | KEEP | SOUL)})):
         if root in roots:
             roots[root] = replace(roots[root], children={**roots[root].children, **extra})
+    # avatar/tasks.Task: task_valid_time, kill_battle_npc_list. The current
+    # task is an owner CustomMapType (assassination_service:111-146,379-394).
+    if 'tasks_data' in roots:
+        jobs = roots['tasks_data']
+        roots['tasks_data'] = replace(jobs, item=replace(jobs.item, children={
+            **jobs.item.children, 'task_valid_time': INT, 'kill_battle_npc_list': _map(int)}))
+    if 'assassination' in roots:
+        hunt = roots['assassination']
+        task = hunt.children['current_task']
+        roots['assassination'] = replace(hunt, children={
+            **hunt.children, 'in_pvp_battle': Rule(int, PUBLIC | KEEP | SOUL),
+            # assassination_fight.AssassinationTimeUi:56-85,116-169.
+            'target_data': _record(pid=Rule(bytes, OWN), kt=INT, time_kill=INT,
+                                   center_pos=Rule(list, OWN, item=Rule(float, OWN))),
+            'current_task': replace(task, children={
+                **task.children, 'task_no': INT, 'target_id': Rule(bytes, OWN),
+                'kt': INT, 'time_kill': INT})})
     return replace(schema, children=roots)
 
 

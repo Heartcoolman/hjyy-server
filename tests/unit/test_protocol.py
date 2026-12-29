@@ -57,6 +57,15 @@ class PropTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             props.encode(object())
 
+    def test_optional_decimal_rpc_conversion_is_bounded_by_prop_value(self):
+        for value in (-(2**63), -2, 0, 2**63 - 1):
+            self.assertEqual(props.decimal_int(str(value), signed=True), self.roundtrip(value))
+        self.assertEqual(props.decimal_int('001'), 1)
+        for text in ('²', '1' * 5000, '--1', str(2**63), str(-2**63 - 1), '', {}):
+            self.assertIsNone(props.decimal_int(text, signed=True))
+        self.assertIsNone(props.decimal_int('-2'))
+        self.assertEqual(self.roundtrip({'²': 1}), {'²': 1})
+
     def test_float_precision(self):
         self.assertTrue(props.encode(props.Float32(1.25)).value.HasField('fvalue'))
         timestamp = 1_773_119_371.125

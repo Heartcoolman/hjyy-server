@@ -13,7 +13,7 @@ from hjyy.sync.store import Checkpoints
 from tests.simulator.client import CHARACTER
 from tests.simulator.peer import public_fields
 from tests.simulator.protocol import apply_area_updates, game_frame, read_prop
-from .world_case import WorldCase
+from .world_case import WorldCase, transfer_for_test
 
 JUMP, GROUND, ROLL, WATER = 355002958, 1263982498, 796547199, 347357744
 DRESS, RIDE, DOWN, MODE = 1887312779, 1839813491, 1525686694, 1458985281
@@ -246,11 +246,16 @@ class CatalogMobility(WorldCase):
         await a.call(self.server.rpc_catalog.get('rpc_use_stuff').index, key)
         fields = await self.update(a)
         self.assertFalse(any(row['ID'] == key for _, row in item_entries(fields[NORMAL_BAG])))
+        # Only permanent 桃花驹 / 逍遥游 complete yayun_achievement 152 / 720.
+        if aid := {206043: 152, 206099: 720}.get(number):
+            self.assertEqual(fields['yayun_achieve']['achievements'][str(aid)]['finish'], 1)
+            await self.rpc(a, 'rpc_yayun_achieve_finish', aid, [])
+        await self.rpc(a, 'rpc_stuff_operation_back', 1, 0, {'No': number})
         return fields['mounts_data']['has_mounts'][no]
 
     async def guest(self, a):
         player = await self.enter(a)
-        await self.admin.execute('@map 2104', guid=a.entity.guid)
+        await transfer_for_test(self.world, player, 2104)
         self.assertEqual(await a.transferred(), 2104)
         await self.arrived(a)
         return player
@@ -316,8 +321,8 @@ class CatalogMobility(WorldCase):
         await self.disconnect_riding()
 
     async def join_guest(self, b, a):
-        await self.enter(b, 2)
-        await self.admin.execute('@map 2104', guid=b.entity.guid)
+        player = await self.enter(b, 2)
+        await transfer_for_test(self.world, player, 2104)
         self.assertEqual(await b.transferred(), 2104)
         await b.send(b.movement(*b.xyz, yaw=b.yaw, speed=0))
         await self.appears(a, b)
@@ -337,6 +342,7 @@ class CatalogMobility(WorldCase):
             player = await self.guest(a)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的陸地坐騎，請先啟用並裝備。'.encode()])
             self.assertEqual(await self.unlock(a, 206043, 39), -1)
             await a.call(DRESS, 39, 1)
             selection = (await self.update(a))['mounts_data']
@@ -370,6 +376,7 @@ class CatalogMobility(WorldCase):
             await a.call(DOWN, {})
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34010})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['目前已在騎乘中。'.encode()])
             await a.time_sync()
             await b.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
@@ -401,6 +408,7 @@ class CatalogMobility(WorldCase):
             self.assertEqual(a.properties[NORMAL_BAG]['count'], 0)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34011})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['此場景無法騎乘。'.encode()])
 
     async def test_owner_item_only_permanent_duplicates_and_forbidden_scene(self):
         await self.start()
@@ -413,12 +421,14 @@ class CatalogMobility(WorldCase):
             key = await self.item(a, 206001)
             self.assertEqual((await a.expect(11, pb.AreaMessage)).method.index, 1921597561)
             await b.call(use, key)
+            await self.rpc(b, 'rpc_stuff_operation_back', 1, 105096, {})
             await b.time_sync()
             await a.call(DRESS, 1, 1)
             await a.time_sync()
             self.assertEqual(a.properties['mounts_data']['dress_mount'], -1)
             await a.call(use, key)
             await self.update(a)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 0, {'No': 206001})
             fields = await self.update(b, a)
             self.assertEqual(fields.keys(), {'mounts_data'})
             self.assertEqual(fields['mounts_data']['has_mounts'], {1: -1})
@@ -435,11 +445,31 @@ class CatalogMobility(WorldCase):
             await a.call(DRESS, 1, '1')
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34011})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['此場景無法騎乘。'.encode()])
             await b.time_sync()
             self.assertEqual(player.actor.properties.revision, revision)
             self.assertEqual(a.properties[NORMAL_BAG]['count'], 1)
             self.assertEqual(b.peer['mount']['is_riding'], 0)
             self.assertEqual(b.peer['mounts_data']['dress_mounts'], {1: 1})
+
+    async def test_r6_water_mount_cannot_ride_on_land_then_select_a_land_mount(self):
+        await self.start()
+        async with self.client() as a:
+            player = await self.guest(a)
+            await self.unlock(a, 206099, 82)  # R6 saved has_mounts={82:-1}, dress_mounts={}
+            saved = player.actor.properties.snapshot(View.STORE)
+            await a.call(RIDE)
+            await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的陸地坐騎，請先啟用並裝備。'.encode()])
+            self.assertEqual(self.server.gaps.counts['mount', 'rpc_mount_ride', 'no_compatible_mount'], 1)
+            self.assertEqual(player.actor.properties.snapshot(View.STORE), saved)
+            await self.unlock(a, 206043, 39)
+            await a.call(DRESS, 39, 1)
+            await self.update(a)
+            await a.call(RIDE)
+            self.assertTrue((await self.update(a))['mount']['is_riding'])
+            await self.event(a, a, 41, {'model_id': 10058, 'e_c': 0})
+            self.assertEqual(player.actor.properties.snapshot(View.STORE)['mounts_data']['dress_mounts'], {1: 39})
 
     async def test_xiaoyaoyou_timed_and_permanent_share_one_mount(self):
         await self.start()
@@ -451,6 +481,7 @@ class CatalogMobility(WorldCase):
             key = await self.item(a, 206102)
             before = player.actor.properties.snapshot(View.STORE)
             await a.call(use, key)
+            await self.rpc(a, 'rpc_stuff_operation_back', 1, 6, {'No': 206102})
             await self.rpc(a, 'rpc_notice_pop', 152216,
                            ['此坐騎仍在使用期限內，暫不支援續期，道具未消耗。'.encode()])
             self.assertEqual(player.actor.properties.snapshot(View.STORE), before)
@@ -489,6 +520,7 @@ class CatalogMobility(WorldCase):
                              {'dress_mount': -1, 'dress_mounts': {}, 'has_mounts': {1: -1}})
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['請先裝備陸地坐騎。'.encode()])
             await b.time_sync()
 
     async def test_disconnect_charges_only_active_glide_time_and_never_stores_air_pose(self):
@@ -551,6 +583,7 @@ class CatalogMobility(WorldCase):
             await a.call(GROUND, 0)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34010})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['請在落地後再上馬。'.encode()])
             await a.call(GROUND, 1)
             await a.call(RIDE)
             await self.update(a)
@@ -561,12 +594,13 @@ class CatalogMobility(WorldCase):
             self.assertEqual((await self.update(a))['jump']['InDeepWater'], 1)
             await a.call(RIDE)
             await self.event(a, a, 41, {'e_c': 34001})
+            await self.rpc(a, 'rpc_notice_pop', 152216, ['尚未擁有可用的水上坐騎，請先啟用並裝備。'.encode()])
             await a.call(WATER, 1, 2104)
             await self.update(a)
             await a.call(RIDE)
             await self.update(a)
             await self.event(a, a, 41, {'e_c': 0, 'model_id': 10058})
-            await self.admin.execute('@map home', guid=a.entity.guid)
+            await transfer_for_test(self.world, player, self.world.visits.home)
             self.assertFalse((await self.update(a))['mount']['is_riding'])
             await self.event(a, a, 43, {})
             self.assertEqual(await a.transferred(), 74)

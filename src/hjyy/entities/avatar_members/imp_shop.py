@@ -1,9 +1,9 @@
-"""TW NPC shop and ordinary bag recycling, both owner-only."""
+"""TW 63.1.1.79 NPC shop and ordinary bag recycling, both owner-only. server-only draft."""
 import time
 
-from hjyy.services import trades
+from hjyy.services import equipment, trades
 from hjyy.services.movement import movement_delivery
-from hjyy.services.shop import OK, SHOP, buy, sell
+from hjyy.services.shop import OK, SHOP, TOKENS, buy, sell, token_wallet
 from hjyy.services.item_routing import apply_stacks
 from hjyy.sync.schema import View
 from .registry import Method
@@ -27,7 +27,11 @@ async def trade(session, name, args):
         draft = props.snapshot(View.STORE)
         purchase = name == 'npcshop_buy'
         items = world.normal_items
-        err = buy(draft, items, *args, int(time.time())) if purchase else sell(draft, items, *args)
+        if purchase:
+            draft['base']['school'] = player.actor.body.school
+            err = buy(draft, items, *args, int(time.time()), body=player.actor.body)
+        else:
+            err = sell(draft, items, *args)
         if err == OK:
             def apply(state):
                 for k in ('gold', 'silver'):
@@ -36,6 +40,17 @@ async def trade(session, name, args):
                 apply_stacks(state, draft)
                 if purchase:
                     state[SHOP] = draft[SHOP]
+                    row = items.data.get('npcshop_items', args[0])
+                    token = row['currency_type']
+                    if token in TOKENS:
+                        wallet, field = token_wallet(state, token)
+                        quoted, _ = token_wallet(draft, token)
+                        wallet[field] = quoted[field]
+                        if row['prop_equip_no'] in items.data.rows['equips']:
+                            # Preserve transient fields of pre-existing instances.
+                            bag = state[equipment.BAG]
+                            for key in draft[equipment.BAG].keys() - bag.keys():
+                                bag[key] = draft[equipment.BAG][key]
                 return name.encode('ascii')
 
             receipt = await trades.settle_locked(world, player, operation, apply)

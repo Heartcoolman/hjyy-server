@@ -12,6 +12,10 @@ class Space:
     id: bytes = field(default_factory=new_id)
     occupants: dict[bytes, Character] = field(default_factory=dict)
 
+    def matches(self, player):
+        """Login and return transfers use the same instance. Private copies do not."""
+        return player.actor.body.spaceno == self.number and player.space_id == self.id
+
     def updates(self):
         return [(*char.position, char.yaw, pid) for pid, char in self.occupants.items()]
 

@@ -169,7 +169,7 @@ class Guild(guild_cases.GuildCase):
         self.assertEqual((await self.rpc(self.leader, GIVE_BACK, slot, 1, 1))[0], 0)
         eid, = (await self.query('SELECT eid FROM character_emails'))[0]
         code, receipt, _ = await mail.claim_reward(self.world, self.member, mail.GUILD_EMAIL, eid)
-        self.assertEqual(code, mail.ERR_EMAIL_RECEIVE_REWARD_FAILED)
+        self.assertEqual(code, mail.ERR_BAG_NORMAL_FULL)
         self.assertIsNone(receipt)
         self.assertEqual(await self.query('SELECT is_claimed FROM character_emails'), [(0,)])
         self.assertEqual(self.bag(self.member), before)
@@ -822,6 +822,7 @@ class Battle(unittest.IsolatedAsyncioTestCase):
         await request(self.a, 'rpc_chiji_single_horse_mount_down')
         self.assertFalse(self.props(self.a)['mount']['is_riding'])
         self.assertEqual(self.props(self.a)['mounts_data']['has_mounts'], {horse: -1})
+        self.assertEqual(self.props(self.a)['move_data']['speed'], self.tw.get('move_speed', 1)['run'])
 
     async def test_sword_tomb_only_dead_ally_can_watch_actual_match_gear(self):
         room, me, enemy, buddy = await self.sword_tomb()

@@ -9,6 +9,7 @@ from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, field
 import math
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from hjyy.sync.b3_jianghu_story import LOCAL
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_jianghu import FAVOR, JOURNAL
 from hjyy.sync.schema import View
+from hjyy.sync.store import Conflict
 from . import chapter, day_play, dyeing, item_routing, mail, p8_achieve_book
 from . import p9_jianghu, p9_jianghu_favor, piaomiaolu, trade
 from .outfits import OutfitError
@@ -27,9 +29,6 @@ TOKENS = {'rpc_unlock_npc_token': 1, 'rpc_upgrade_npc_token': 2, 'rpc_upstar_npc
 TYPES = {'plot': 'story', 'expression': 'expression', 'sound': 'voice', 'picture': 'picture',
          'chat': 'chat', 'social': 'zone', 'mail': 'mail'}
 DB_TYPES = ('mail', 'picture', 'sound')
-# npc_alarm_clock_service:371–376 → character_npc[pattern].npc_id, HD/bin_table/index14#60.
-# This projection differs from npc_emails.sender_npc for pattern 1233.
-CLOCK_NPCS = {38: 15002, 67: 28012, 271: 28013, 752: 13156, 1229: 60137, 1233: 90016, 1263: 61464}
 ALARM = 'npc_alarm_clock'
 ALARM_ADD = 'rpc_add_custom_alarm_clock'
 ALARM_UPDATE = 'rpc_update_custom_alarm_clock'
@@ -317,8 +316,11 @@ def _level(plan, tw, seen, npc):
     _milestones(plan, tw, seen, npc, tw.get('npcs_template', npc), 'qingyi_level', level+1)
     _topic(plan, tw, npc, f'{npc}_{level+1}', seen.now, token=False)
     if level + 1 == tw.get('npc_alarm_clock', 1)['unlock_qingyi_level']:
-        number = CLOCK_NPCS[npc]
-        require(tw.get('npcs', number)['pattern_id'] == npc)
+        # npc_alarm_clock_service:371–376 uses the character, not the mail sender.
+        character = tw.rows['character_npc'].get(npc, {})
+        number = character.get('npc_id')
+        require(character.get('id') == npc and positive(number)
+                and tw.rows['npcs'].get(number, {}).get('pattern_id') == npc)
         unlocked = state.setdefault(ALARM, {}).setdefault('unlock_npcs', [])
         if number not in unlocked:
             unlocked.append(number)
@@ -645,6 +647,7 @@ def begin_vote(world, leader, idx, *, exchange=False):
         task = world.tw.get('tasks', row['add_task_no'])
         require(task.get('team_adventure_id') == idx and all(
             q.actor.body.level >= task.get('open_level', 1)
+            and idx not in _adventures(q).get('happened', {})
             and idx not in _adventures(q).get('finally_finished', {}) for q in partners),
             'team_ineligible', 5)
     ballot = Ballot(team.tid, team.leader, tuple(team.profiles), idx,
@@ -687,6 +690,34 @@ def exchange_options(world, leader):
 
     peers = dict(candidates(partner))
     return {own: other for own, other in candidates(leader) if peers.get(other) == own}
+
+
+async def _grant_pair(world, partners, ballot):
+    # adventure_service:133,138 -> imp_adventure:17. Event 7 may report
+    # success only after both owner task bags and journals have committed.
+    from . import p9_jianghu_adventure as adventure, p10_scene
+    now, writes = int(time.time()), []
+    row = world.tw.get('adventure', ballot.idx)
+    for field, attr in (('shape_limit', 'body_type'), ('school_limit', 'school')):
+        if field in row:
+            require(sorted(row[field]) == sorted(getattr(q.actor.body, attr) for q in partners),
+                    'team_ineligible', 5)
+    for q in partners:
+        props = q.actor.properties
+        state = props.snapshot(View.STORE)
+        state['base']['school'] = q.actor.body.school
+        require(adventure._ready(world, q) and not q.combat.in_battle
+                and adventure.team_start(state, world.tw, ballot.idx, now), 'team_ineligible', 5)
+        tasks = state[chapter.TASKS]
+        tid = tasks[chapter.CURRENT]
+        # Patch only the new instance and cursor. Existing tasks may have
+        # transient owner fields that are absent from the STORE snapshot.
+        writes.append((q, {chapter.TASKS: {tid: tasks[tid], chapter.CURRENT: tid},
+                           'adventure': state['adventure']}))
+    try:
+        return await p10_scene.commit(world, writes)
+    except (Conflict, FieldError, p10_scene.Refused, sqlite3.Error) as exc:
+        raise Rejected('team_task_commit_failed', 5) from exc
 
 
 async def _choose(world, player, name, args):
@@ -733,13 +764,23 @@ async def _choose(world, player, name, args):
                 opt = args[1]
                 require(type(opt) is int and opt in (0, 1) and pid not in ballot.votes,
                         'invalid_vote')
+                finished = len(ballot.votes) + 1 == len(ballot.members)
+                receipts = ()
+                if finished and opt and all(ballot.votes.values()):
+                    # Keep the last vote retryable if the transaction fails.
+                    receipts = await _grant_pair(world, partners, ballot)
                 ballot.votes[pid] = opt
-                finished = len(ballot.votes) == len(ballot.members)
                 for q in partners:
                     _queue(q, ballot, 7 if finished else 6, suc=all(ballot.votes.values()))
             if finished:
                 for q in partners:
                     q.b3_story.pop('vote', None)
+                if not ballot.exchange and receipts:
+                    number = world.tw.get('adventure', no)['add_task_no']
+                    for q, receipt in zip(partners, receipts, strict=True):
+                        tasks = q.actor.properties.snapshot_root(chapter.TASKS, View.OWNER)
+                        await chapter.notify_locked(world, q, receipt, tasks[chapter.CURRENT],
+                                                    number, chapter.INSERT)
         for q in partners:
             await tick_locked(world, q)
 
@@ -896,15 +937,19 @@ def _collision(world, player, seen, local, name, args):
         require(positive(claimed) and claimed == no and type(xyz) in (tuple, list)
                 and position(tuple(xyz)) and math.dist(seen.actors[wire][1], xyz) <= chapter.rules.NPC_RADIUS
                 and type(yaw) in (int, float) and math.isfinite(yaw), 'bad_collision')
+    if is_rescue:
+        # xiayi_rescue[11985..11998] only identifies save_npc_no. These
+        # actors are absent from xiayi_clue.kill_npc_finish_no. In s11985
+        # event 18 releases the captive, 19 starts the escort, 29 requires
+        # kills and 30 ends the instance. Contact is not a victory signal.
+        # xiayi_value.award_no=17106 needs reward_exp[14120, level].
+        raise Rejected('xiayi_rescue_requires_instance_completion')
     duration = world.tw.get('npc_collision_config', 1)['duration']
     require(seen.now >= local.get('contacts', {}).get(wire, 0), 'contact_cooldown')
     local['contacts'] = {k: t for k, t in local.get('contacts', {}).items() if t > seen.now}
     local['contacts'][wire] = seen.now + duration
     hits = local.setdefault('hits', {})
     hits[no] = hits.get(no, 0) + 1
-    # A rescue is associated with the exact authored rescue space and NPC.
-    if is_rescue:
-        local['rescued'] = wire
     # SERVER_DRAFT_POLICY: only a real visible placement named by the
     # clue's create_npc can issue a selection ID. No spawn from the wire.
     if no in world.tw.rows['xiayi_npc']:

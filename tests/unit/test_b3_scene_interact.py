@@ -8,7 +8,7 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_b3_scene_interact
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.prop_codec import decode_args, encode_args
-from hjyy.services import b3_scene_interact as svc, item_routing, p10_scene as scene
+from hjyy.services import b3_scene_interact as svc, battle_effects, item_routing, p10_scene as scene
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
@@ -79,6 +79,35 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         async with p.lock:
             await svc.tick_locked(self.world, p, time.monotonic())
 
+    async def test_battle_ally_can_release_the_actual_pressure_point_after_channel(self):
+        helper, target = self.avatar(number=2081), self.avatar(number=2081)
+        helper.combat.in_battle = target.combat.in_battle = True
+        inst = object()
+        self.world.dungeons = SimpleNamespace(instance_for_player=lambda p: inst)
+        no = self.tw.get('hit_points', '300508_1_30050801')['buffs'][0]['no']
+        cfg = self.tw.get('buff_interact', self.tw.get('buffs', f'{no}_1')['Interact_id'])
+        start = time.time()
+        battle_effects.apply(target.combat.effects, self.tw, no, start, 2081)
+        wire = scene.eid(target)
+        with patch.object(svc.time, 'time', return_value=start + cfg['Interact_duration'] - .01):
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+        self.assertIn(no, target.combat.effects)
+        with patch.object(svc.time, 'time', return_value=start + cfg['Interact_duration']):
+            x, y, z = target.actor.body.position
+            helper.actor.body.position = (x + cfg['Interact_radius'] + .1, y, z)
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            helper.actor.body.position = (x, y, z)
+            helper.space_id = b'other-instance'
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            helper.space_id = target.space_id
+            await self.rpc(target, 'buff_interact_with', wire, no)
+            self.assertIn(no, target.combat.effects)
+            await self.rpc(helper, 'buff_interact_with', wire, no)
+        self.assertNotIn(no, target.combat.effects)
+        self.assertTrue(helper.combat.in_battle and target.combat.in_battle)
+
     def test_routes_and_permissions(self):
         routes = imp_b3_scene_interact.ROUTES
         self.assertEqual(len(routes), 72)
@@ -132,35 +161,25 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(before, p.actor.properties.snapshot(View.STORE))
         self.assertEqual(total(before, 301201), 1)
 
-    async def test_wild_horse_visible_authority_throttle_and_single_award(self):
-        p, other = self.avatar(number=10), self.avatar(number=10)
-        animal = next(iter(svc.candidates(self.world, p, 10).values()))
-        wire = self.watch(p, animal)
-        self.watch(other, animal)
-        await self.rpc(p, 'rpc_interactcom_try_catch', wire)
-        self.assertEqual(self.replies[-1][2], 0)
-        await self.rpc(other, 'rpc_interactcom_try_catch', wire)
+    async def test_wild_horse_id_does_not_bypass_visibility_or_distance(self):
+        # Positive capture, contention and timing run over real PositionInfo
+        # packets in test_wave2d1_world. No forced AOI subscriptions here.
+        p = self.avatar(number=10)
+        actor = next(iter(svc.candidates(self.world, p, 10).values()))
+        await self.rpc(p, 'rpc_interactcom_try_catch', actor.entity.wire_id)
         self.assertNotEqual(self.replies[-1][2], 0)
+        self.assertNotIn('catch', p.b3_scene_runtime)
         await self.rpc(p, 'interactcom_tame_success_and_notify')
         self.assertEqual(self.replies[-1][2], 108723)
-        await self.rpc(p, 'rpc_interactcom_try_tame', 1)
-        await self.rpc(p, 'rpc_interactcom_try_tame', 1)
-        self.assertEqual(self.replies[-1][2:], (108722, 1))
-        while 'catch' in p.b3_scene_runtime:
-            remaining = svc._RIGHT - p.b3_scene_runtime['catch']['count']
-            p.b3_scene_runtime['catch']['next'] -= svc._INTERVAL
-            await self.rpc(p, 'rpc_interactcom_try_tame', 2)
-            self.assertLess(svc._RIGHT - p.b3_scene_runtime.get('catch', {}).get('count', svc._RIGHT),
-                            remaining)
-        self.assertNotIn(animal.guid, svc.candidates(self.world, p, 10))
-        await self.rpc(p, 'interactcom_tame_success_and_notify')
-        self.assertEqual(total(p.actor.properties.snapshot(View.STORE), 355002), 1)
+        self.assertEqual(total(p.actor.properties.snapshot(View.STORE), 355002), 0)
 
     async def test_saddle_ownership_and_teardown(self):
         p = self.avatar(ride=1)
         await self.rpc(p, 'rpc_mount_equip_saddle', 1, 1)
         self.assertEqual(self.replies[-1][2], 111070)
-        self.fixture(p, mounts_data=dict(has_saddles={1: -1}))
+        key = self.grant(p, (self.tw.get('mall_items_horse', 16)['stuff_no'], 1))
+        async with p.lock:
+            await svc.mounts.unlock_mount_locked(self.world, p, key)
         await self.rpc(p, 'rpc_mount_equip_saddle', 1, 1)
         self.assertEqual(self.replies[-1][2], 0)
         self.assertEqual(scene.root(p, 'mounts_data')['dressed_mount_saddles'], {1: 1})
@@ -271,7 +290,10 @@ class SceneTests(unittest.IsolatedAsyncioTestCase):
         p, peer = self.avatar(), self.avatar()
         await self.rpc(p, 'rpc_attach_action_start', scene.eid(peer), 4)
         self.assertFalse(scene.root(p, 'attach_action'))
-        await self.rpc(peer, 'rpc_attach_action_start', scene.eid(p), 4)
+        recipient, method, action, invite = self.replies[-1]
+        self.assertEqual((recipient, method, action), (scene.eid(peer), 'rpc_show_action_state_request', 40))
+        self.assertEqual(invite['data']['id'], scene.eid(p))
+        await self.rpc(peer, 'action_state_reply_agree', invite['data']['id'], action)
         self.assertEqual(scene.root(p, 'attach_action')['node_name'], 'start_hold')
         await self.rpc(p, 'attach_action_set_node', 'hold_idle')
         await self.rpc(p, 'attach_action_set_node', 'noop')

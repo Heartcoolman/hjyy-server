@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from hjyy.services import b1_equip_combat as svc
 from hjyy.services import equip_upgrade as upgrade
+from hjyy.services.chat_social import inspection_viewer, local_host
 from hjyy.services.movement import movement_delivery
 from hjyy.services.tables import TableError
 from hjyy.storage.lunjian import save_opponent
@@ -52,6 +53,8 @@ _STUDIO = {
 }
 _SETTINGS = {'rpc_set_auto_diamond_to_com_token', 'rpc_select_target_config',
              'equip_reset_rebuild_tag_by_client'}
+_JINWU = 'rpc_exchange_equip_jinwu'
+_PROTECTED = ('rpc_quick_sym_diamond_protected', 'rpc_sym_diamond_protected')
 
 
 def reply(name, code, data):
@@ -68,8 +71,8 @@ def reply(name, code, data):
         return name + '_back', code, data
     if name == 'rpc_diamond_fangan_open_new':
         return name + '_back', code
-    if name in ('rpc_quick_sym_diamond_protected', 'rpc_sym_diamond_protected'):
-        return name.removesuffix('_protected') + '_back', result, code, data
+    if name in _PROTECTED:
+        return name.removesuffix('_protected') + '_back', result, code or upgrade.SUCCEED, data
     if code:
         return 'rpc_notice_pop', code, []
 
@@ -116,12 +119,12 @@ def _peer(world, pid):
 
 async def _query(world, player, args):
     pid, callback, host = args
-    if type(callback) is not int:
+    if type(callback) is not int or not 0 <= callback < 2**63:
         return
     data = {}
     peer = _peer(world, pid)
-    if (peer and type(host) is int and host == world.app.config.server_id
-            and not world.teams.blocked(player.session.entity.wire_id, pid)):
+    if (peer and local_host(world.app, host)
+            and inspection_viewer(world, player.session.entity.wire_id, pid)):
         data = svc.public_equips(peer.actor.properties.snapshot_root(svc.WORN, View.OWNER))
     await player.session.reply('rpc_helper_from_server', callback, data)
 
@@ -129,6 +132,8 @@ async def _query(world, player, args):
 async def _gear(world, player, name, args):
     now = int(time.time())
     receipt, code, result = None, 0, {}
+    if name == _JINWU and (type(args[1]) is not int or not 0 < args[1] < 2 ** 63):
+        return
     try:
         if name not in _SETTINGS:
             svc.require(not player.combat.in_battle and not player.combat.dead, svc.refine.IN_BATTLE)
@@ -139,8 +144,17 @@ async def _gear(world, player, name, args):
             result = ticket[1]
         else:
             def mutate(state):
+                nonlocal code
                 try:
-                    result.update(svc.gear(state, world.tw, name, args, now))
+                    if name in _PROTECTED:
+                        # equip_attr_service:467–470,484–486 sends the same
+                        # three/four fields, with protection selected by name.
+                        code, data = svc.gems.combine(state, world.tw, *args, quick=name == _PROTECTED[0],
+                                                      protected=True, now=now)
+                        svc.require(code in (0, svc.gems.RAND_FAIL), code)
+                        result.update(data)
+                    else:
+                        result.update(svc.gear(state, world.tw, name, args, now))
                 except (FieldError, TableError) as exc:
                     raise svc.Refused(_error(exc), 'invalid_equipment') from exc
                 return name.encode('ascii')
@@ -151,7 +165,12 @@ async def _gear(world, player, name, args):
                 player.combat.b1_help = now + cfg['help_time'], set()
     except (svc.Refused, FieldError, TableError) as exc:
         code, result = _error(exc), {}
-    await _deliver(world, player, receipt, reply(name, code, result))
+    if name == _JINWU:
+        # equip_onekey_transform:358–379 reads err only on failure.
+        packet = 'rpc_helper_from_server', args[1], (dict(r=False, err=code) if code else result)
+    else:
+        packet = reply(name, code, result)
+    await _deliver(world, player, receipt, packet)
 
 
 async def _assist(world, player, owner, name, args):
@@ -253,7 +272,7 @@ async def request(session, name, args):
                 return await _assist(world, player, owner, name, args)
             except (svc.Refused, FieldError, TableError) as exc:
                 return await _deliver(world, player, None, reply(name, _error(exc), {}))
-        if name in _EQUIP:
+        if name in _EQUIP or name == _JINWU:
             return await _gear(world, player, name, args)
         if not await svc.combat_locked(world, player, name, args, time.time()):
             session.log('protocol', event='b1_combat_rejected', rpc_name=name)
@@ -268,4 +287,5 @@ ROUTES = {
     # imp_rpc_helper:30–38 replace it with callback_id on the actual wire.
     'query_player_equips': Method(request, (0,), 'catalog', ('pid', 'callback_id', 'hostnum'),
                                   alternatives=((0, ('pid', 'callback', 'hostnum')),)),
+    _JINWU: Method(request, (1,), 'catalog', ('callback_id',), alternatives=((1, ('callback',)),)),
 }

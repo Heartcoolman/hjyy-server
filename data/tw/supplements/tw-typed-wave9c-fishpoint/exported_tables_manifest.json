@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-28T16:58:51+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 80,
+  "total_bytes": 16281,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "spaces.s5.fishPoint",
+      "file": "tables/spaces.s5.fishPoint.json",
+      "source": "pyc_static:tagged",
+      "row_count": 80,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 16281,
+      "sha256": "92c4204d684f4fc7b3f05aa8ca0a6aa590dbbae0256e86c328a8ec53bd2712f2"
+    }
+  ],
+  "failures": []
+}

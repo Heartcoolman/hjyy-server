@@ -55,11 +55,13 @@ def restore(data):
     return data
 
 
-# A separate non-persistent scene entity. Only its arbiter receives this local
-# projection. The entity's position is taken from the simulation, not the RPC.
+# A separate non-persistent scene entity. The position comes from the simulation.
+# property_define/magic_field/__init__:47–48 publishes seq_id only.
 MAGIC = Rule(dict, PUBLIC, children={
-    **{key: Rule(int, PUBLIC) for key in ('No', 'level', 'zongpai_no', 'skill_id', 'owner_tag')},
+    **{key: Rule(int, PUBLIC) for key in ('No', 'level', 'zongpai_no', 'skill_id', 'seq_id', 'owner_tag')},
     **{key: Rule(bytes, PUBLIC) for key in ('owner_id', 'creator_id', 'target_id')},
+    # property_define/magic_field/__init__: circle_ids is a public CustomListType.
+    'circle_ids': Rule(list, PUBLIC, item=Rule(bytes, PUBLIC)),
     'lifetime': Rule(float, PUBLIC), 'create_time': Rule(float, PUBLIC),
     'owner_data': Rule(dict, PUBLIC, children={
         'id': Rule(bytes, PUBLIC), 'tag_value': Rule(int, PUBLIC)}),
@@ -74,9 +76,11 @@ def field_projection(pid, zone, *, main=True):
     # common/consts/tag_consts:16,24 MAIN_PLAYER / OTHER_PLAYER.
     tag = 2 if main else 8
     data = dict(No=zone.row['no'], level=zone.row['level'], owner_id=pid,
-                creator_id=pid, target_id=zone.target_id, create_time=float(zone.start),
+                creator_id=zone.creator_id or pid, target_id=zone.target_id, create_time=float(zone.start),
                 lifetime=float(zone.row['lifetime']), owner_data={'id': pid, 'tag_value': tag},
                 owner_tag=tag, arbiter={'arbiters': [pid], 'curr_id_manager': {}})
+    if zone.circle_ids:
+        data['circle_ids'] = list(zone.circle_ids)
     if zone.cast:
         data.update(zongpai_no=zone.cast.zongpai_no, skill_id=zone.cast.row['id'])
     return data

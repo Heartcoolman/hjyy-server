@@ -1,11 +1,13 @@
 """Open-world coach travel through apply_enter_space (TW 63.1.1.79). server-only draft.
 
 Client evidence:
-- state_navigating.py:1996 _navigate_change_space_by_transport walks to the nearest
+- worldm.py:2489–2540 ranks active transports by formula.distance:231 (XYZ).
+  state_navigating.py:1996 _navigate_change_space_by_transport walks to the nearest
   row of spaces.s{current}.transportation_npc, then main_player.py:972
   enter_space_and_navigate calls apply_enter_space(next_spaceno, spaceid,
   cntl_info). cntl_info['position'] is the destination coach row's position moved
-  by its radius along its orientation; there is no spaceid on this path.
+  by its radius along its orientation. This route accepts public transfers
+  only, with no requested private spaceid.
 - imp_space.py:142 rpc_enter_space_back(spaceno, e_c, extra) reports a failure.
   Success has no reply: the client follows the map change and keeps navigating.
 - spaces.s{n}.transportation_npc fields: position, radius, orientation,
@@ -17,25 +19,20 @@ Client evidence:
   The other south-of-river coaches are at y ~= -209 as well.
 
 Server policy, not archive rules:
-- Travel between open-world maps that both have coach rows keeps the old rule: a
-  position within radius + SLACK of an active destination coach is used as given
-  (facing the coach), anything else lands on scene_info.entrance.
-- A position within NEAR_ENTRANCE_RADIUS (25 m) horizontally and MAX_DY (6 m) in
-  height of an active coach but outside radius + SLACK lands on that coach's
-  standable point instead of falling back to the map entrance. This covers the
-  client naming 清崖 (s5.npc[25]) when it walks to 万劫山庄.
-- Same-map coach travel (spaceno == origin) is allowed only when the map has
-  active coaches and cntl_info['position'] names an active coach different from
-  the player's current location; without a position it stays refused.
-- The server does not require the character to be standing at the origin coach,
-  and no fee, cooldown or teammate follow is modelled.
+- A position within radius + SLACK horizontally and MAX_DY vertically of an
+  active destination coach is used as given (facing the coach).
+- Other cross-map hints choose a coach, never a free coordinate. No hint
+  keeps the entrance. The 25 m walk-target rule is for legacy same-map calls.
+- Local start/stop requires two distinct active coaches and a stationary
+  departure. No fee, cooldown or teammate follow is modelled.
 """
 import math
 
 from hjyy.sync.schema import View
 
 from .dungeon import ERR_ENTER_SPACE_OF_INVALID_SPACENO, ERR_ENTER_SPACE_OF_SELF_LEVEL_LIMIT
-from .movement import MoveError, movement_delivery
+from .movement import ARRIVAL_RADIUS, MoveError, movement_delivery
+from .tables import position as valid_xyz
 
 OPEN_WORLD = 0
 # state_navigating.py:1996 reads npc_info.get('radius', 1.5).
@@ -61,9 +58,8 @@ def supported(tw, spaceno):
     return type(spaceno) is int and bool(coaches(tw, spaceno))
 
 
-def _valid_position(position):
-    return (isinstance(position, (list, tuple)) and len(position) == 3
-            and all(type(v) in (int, float) and math.isfinite(v) for v in position))
+def valid_position(position):
+    return isinstance(position, (list, tuple)) and valid_xyz(tuple(position))
 
 
 def coach_stand_point(row):
@@ -79,7 +75,7 @@ def coach_stand_point(row):
 def nearest_coach_for_point(tw, spaceno, position, *, max_radius=NEAR_ENTRANCE_RADIUS,
                             max_dy=MAX_DY):
     """Nearest active coach within max_radius horizontally and max_dy in height."""
-    if not _valid_position(position):
+    if not valid_position(position):
         return None
     x, y, z = map(float, position)
     near = []
@@ -93,51 +89,61 @@ def nearest_coach_for_point(tw, spaceno, position, *, max_radius=NEAR_ENTRANCE_R
     return min(near, key=lambda pair: pair[0])[1]
 
 
-def _coach_target(tw, spaceno, position):
-    """(row, xyz, yaw) named by a client point, or None when no coach is that close."""
+def departure(tw, scene, anchor):
+    """StateNavigating:1594,1605 checks the node radius before the progress bar.
+
+    Allow the same last-sample jitter as a navigation flight at takeoff.
+    """
+    return min((row for row in coaches(tw, scene)
+                if math.dist(anchor, row['position']) <= row.get('radius', RADIUS) + ARRIVAL_RADIUS),
+               key=lambda row: math.dist(anchor, row['position']), default=None)
+
+
+def _terrain_target(rows, position):
+    """Preserve only a position in an active coach's landing envelope."""
     x, y, z = map(float, position)
-    near = []
-    for row in coaches(tw, spaceno):
-        cx, _, cz = row['position']
-        gap = math.hypot(x - cx, z - cz)
-        if gap <= row.get('radius', RADIUS) + SLACK:
-            near.append((gap, row))
-    if near:
-        row = min(near, key=lambda pair: pair[0])[1]
-        # Keep the client's point (it stands on the terrain); face the coach.
+    near = (row for row in rows if abs(y - row['position'][1]) <= MAX_DY
+            and math.dist((x, z), row['position'][::2]) <= row.get('radius', RADIUS) + SLACK)
+    row = min(near, key=lambda r: math.dist(position, r['position']), default=None)
+    if row is not None:
         cx, _, cz = row['position']
         return row, (x, y, z), math.atan2(cx - x, cz - z)
-    row = nearest_coach_for_point(tw, spaceno, position)
-    if row is None:
-        return None
-    xyz, yaw = coach_stand_point(row)
-    return row, xyz, yaw
 
 
 def landing(tw, spaceno, position):
-    """(xyz, yaw) near the coach the client named, or None when none is that close."""
+    """Only an absent cross-map hint requests the scene entrance."""
     if position is None:
         entry = tw.get('scene_info', spaceno)
         return tuple(map(float, entry['entrance'])), float(entry.get('orientation') or 0.0)
-    if not _valid_position(position):
+    if not valid_position(position):
         return None
-    target = _coach_target(tw, spaceno, position)
-    if target is None:
-        # navigate_to_space may name the walk target instead of a coach; land at
-        # the map entrance and let the client keep walking from there.
-        return landing(tw, spaceno, None)
-    _, xyz, yaw = target
-    return xyz, yaw
+    rows = coaches(tw, spaceno)
+    if not rows:
+        return None
+    target = _terrain_target(rows, position)
+    if target:
+        return target[1:]
+    return coach_stand_point(min(rows, key=lambda r: math.dist(position, r['position'])))
 
 
-def same_map_landing(tw, origin, player_position, position):
+def same_map_landing(tw, origin, player_position, position, *, origin_coach=None):
     """(xyz, yaw) for a same-map coach trip, or None when it is not one."""
-    if not _valid_position(position) or not _valid_position(player_position):
+    if not valid_position(position) or not valid_position(player_position):
         return None
-    target = _coach_target(tw, origin, position)
-    if target is None:
-        return None
-    row, xyz, yaw = target
+    target = _terrain_target(coaches(tw, origin), position)
+    if target:
+        row, xyz, yaw = target
+        if row == origin_coach:
+            return None
+    else:
+        # Only the older explicit travel requests can name a nearby walk
+        # target. stop_local_move already reports the player's actual pose.
+        if origin_coach is not None:
+            return None
+        row = nearest_coach_for_point(tw, origin, position)
+        if row is None:
+            return None
+        xyz, yaw = coach_stand_point(row)
     px, _, pz = map(float, player_position)
     cx, _, cz = map(float, row['position'])
     radius = float(row.get('radius', RADIUS))
@@ -162,6 +168,24 @@ async def _fail(session, spaceno, code):
         await session.reply('rpc_enter_space_back', int(spaceno), int(code), {})
 
 
+def available(world, player):
+    """Recheck the live travel restrictions under the player lock."""
+    from . import p10_scene, visits
+
+    scene = player.actor.body.spaceno
+    info = world.tw.rows['scene_info'].get(scene, {})
+    if (player.pending or player.combat.dead or not player.travel or player.story_movie is not None
+            or info.get('space_type') == 1 or info.get('is_dungeon') or world.visits.is_dungeon(scene)):
+        return False
+    if getattr(world, 'dungeons', None) is not None:
+        if (player.pending_finish or player.air.playback or not player.air.on_land
+                or world.dungeons.instance_for_player(player) is not None
+                or not p10_scene.mobile(player) or p10_scene.engaged(player)
+                or visits.occupied(world, player)):
+            return False
+    return True
+
+
 async def enter(world, session, spaceno, spaceid, cntl_info):
     player = world.players.get(session.entity.guid)
     if player is None or player.session is not session or session.state != 'IN_GAME':
@@ -171,9 +195,12 @@ async def enter(world, session, spaceno, spaceid, cntl_info):
             return
         tw, body = world.tw, player.actor.body
         origin = body.spaceno
-        if (player.combat.dead or not player.travel or player.story_movie is not None
-                or spaceid not in ('', b'', None) or not coaches(tw, origin)
-                or world.visits.is_dungeon(origin)):
+        # MainPlayerService.navigate_to_space:840–845 also permits direct
+        # departure from flagged interiors without a local transport NPC.
+        info = tw.rows['scene_info'].get(origin, {})
+        if (spaceid not in ('', b'', None) or not supported(tw, spaceno)
+                or not available(world, player)
+                or (info.get('space_type') != OPEN_WORLD and info.get('inner_direct_goto_others') != 1)):
             await _fail(session, spaceno, ERR_ENTER_SPACE_OF_INVALID_SPACENO)
             return
         level = player.actor.properties.snapshot_root('base', View.OWNER).get('level', 0)

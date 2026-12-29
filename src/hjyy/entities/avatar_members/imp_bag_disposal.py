@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from hjyy.services import bag_disposal
 from hjyy.services.movement import movement_delivery
-from hjyy.services.task_items import NORMAL_BAG
+from hjyy.services.task_items import NORMAL_BAG, item_entries
 from hjyy.sync.schema import View
 from .registry import Method
 
@@ -41,10 +41,10 @@ async def dispose(session, name, args):
                 old, new = state[NORMAL_BAG], draft[NORMAL_BAG]
                 for key in old.keys() - new.keys():
                     del old[key]
-                for key, item in new.items():
+                for key, item in item_entries(new):
                     if key not in old:
                         old[key] = item
-                    elif key != 'capacity':
+                    else:
                         old[key]['wrap_count'] = item['wrap_count']
                 return name.encode('ascii')
 

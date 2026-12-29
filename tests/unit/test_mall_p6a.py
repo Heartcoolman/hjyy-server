@@ -16,7 +16,8 @@ from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members.registry import Registry
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import day_play, mall
-from hjyy.services.task_items import NormalItems
+from hjyy.services.task_items import NormalItems, item_entries
+from hjyy.services.item_routing import destination
 from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
@@ -71,6 +72,7 @@ COUNTER_FIELDS = {
 
 def fresh(level=19, **balances):
     state = character(level=level)
+    state['base']['body_type'] = TW.get('school_show', state['base']['school'])['bodytype'][0]
     state['base'].update(balances)
     mall_sync.initialize(state, NOW, tw=TW)
     return state
@@ -89,7 +91,7 @@ class Contract(unittest.TestCase):
             self.assertNotIn(name, snapshot.modules['imp_mall'])
         for name in ('mall_buy', 'rpc_shop_buy'):
             method = snapshot.by_name[name]
-            self.assertEqual((method.arity, method.requires), ((3,), 'catalog'))
+            self.assertEqual((method.arity, method.requires), ((2, 3) if name == 'rpc_shop_buy' else (3,), 'catalog'))
             evidence = RPCS.get(calculate_rpc_index(name))
             self.assertIn('C2S', evidence.directions)
             self.assertTrue(method.signatures <= set(evidence.sampled_arities))
@@ -157,7 +159,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(TW.get('refresh_config', 1)['default_refresh_time'], (5, 0, 0))
         self.assertEqual(len(TW.rows['mall_stuff_types']), 23)
         self.assertEqual(len(TW.rows['mall_tab_show_table']), 4)
-        self.assertNotIn('bind_diamond_item', TW.rows)
+        self.assertEqual(len(TW.rows['bind_diamond_item']), 150)
         catalog = NormalItems.load(TW)
         for type_no, table in TABLES.items():
             rows = TW.rows[table]
@@ -202,24 +204,27 @@ class Contract(unittest.TestCase):
 
 class Store(unittest.TestCase):
     def test_all_eight_tables_lookup_and_purchase(self):
-        state = fresh(level=40, diamond=2000000, silver=1000000, gold=500000)
+        state = fresh(level=70, diamond=2000000, silver=1000000, gold=500000)
         for type_no, item_no, cost, stuff, counter_name in (
                 (0, 3, 100, 501001, 'buy_count_normal'),
                 (1, 1, 100, 311001, 'buy_count_material'),
                 (2, 1, 60, 501003, 'buy_count_discount'),
                 (3, 104, 1314, 205240, 'buy_count_view'),
                 (4, 1, 1540, 206008, 'buy_count_horse'),
-                (6, 1, 480, 399106, 'buy_count_makeup')):
+                (6, 35, 250, 301186, 'buy_count_makeup')):
             row = TW.get(TABLES[type_no], item_no)
             self.assertEqual(mall.unit_price(row), cost)
             self.assertEqual(mall.lookup(TW, type_no, item_no), row)
             before_diamond = state['base']['diamond']
-            before_stuff = count(state, stuff)
+            root = destination(TW, stuff)
+            before_stuff = sum(v['wrap_count'] for _, v in item_entries(state.get(root, {}))
+                               if v['No'] == stuff)
             code, payload = try_buy(state, TW, (type_no, item_no, 1))
             self.assertEqual((code, payload),
                              (0, {'type_no': type_no, 'No': item_no, 'count': 1}))
             self.assertEqual(state['base']['diamond'], before_diamond - cost)
-            self.assertEqual(count(state, stuff), before_stuff + 1)
+            self.assertEqual(sum(v['wrap_count'] for _, v in item_entries(state[root])
+                                 if v['No'] == stuff), before_stuff + 1)
             self.assertEqual(state[MALL][counter_name][item_no], 1)
         # View row 104 is a bound copy through the 10_000_000 offset encoding.
         state = fresh(level=40, diamond=1314)
@@ -227,17 +232,17 @@ class Store(unittest.TestCase):
         self.assertEqual(stacks(state, 205240), [(1, 1)])
         # Gift table: row 4 is paid but uses token 101; row 1 is a free gift.
         self.assertEqual(mall.lookup(TW, 5, 4)['id'], 4)
-        self.assertEqual(try_buy(state, TW, (5, 4, 1))[0], mall.FORBIDDEN)
-        state = fresh(level=40, free_diamond=100)
+        self.assertEqual(try_buy(state, TW, (5, 4, 1))[0], mall.LACK_MONEY)
+        state = fresh(level=40, festival_coins={2000: 100})
         self.assertEqual(try_buy(state, TW, (13, 7, 1)),
                          (0, {'type_no': 13, 'No': 7, 'count': 1}))
-        self.assertEqual(state['base']['free_diamond'], 75)
+        self.assertEqual(state['base']['festival_coins'][2000], 75)
         self.assertEqual(count(state, 3118022), 1)
         self.assertEqual(state[MALL]['buy_count_super_value'][7], 1)
 
     def test_black_coin_and_other_wallets_only_charge_the_mapped_field(self):
         for kind, no, field, lack in ((2, 44, 'black_coin', 24), (0, 2, 'silver', 23),
-                                       (1, 18, 'gold', 22), (13, 7, 'free_diamond', 112056)):
+                                       (1, 32, 'gold', 22), (0, 1, 'com_token', 112056)):
             state = fresh(level=40, diamond=100000)
             row = TW.get(TABLES[kind], no)
             cost = mall.unit_price(row)
@@ -251,7 +256,7 @@ class Store(unittest.TestCase):
             self.assertEqual(state['base']['diamond'], 100000)
 
     def test_two_generations_of_limits_are_counted_once(self):
-        state = fresh(level=40, black_coin=900, free_diamond=100)
+        state = fresh(level=40, black_coin=900, festival_coins={2000: 100})
         data = state[MALL]
         del data['buy_count_discount'], data['buy_count_super_value']
         data['buy_count_week'] = {1: 1}
@@ -284,7 +289,7 @@ class Store(unittest.TestCase):
         self.assertEqual(gaps, [])
         self.assertEqual(state, before)
 
-    def test_currency_zero_spends_bound_diamonds_first(self):
+    def test_currency_zero_spends_free_diamonds_first(self):
         state = fresh(free_diamond=60, diamond=50)
         self.assertEqual(try_buy(state, TW, (0, 3, 1))[0], 0)
         self.assertEqual((state['base']['free_diamond'], state['base']['diamond']), (0, 10))
@@ -297,9 +302,9 @@ class Store(unittest.TestCase):
     def test_insufficient_balance_codes(self):
         cases = (
             (fresh(silver=999), (0, 2, 1), 23),
-            (fresh(gold=199999), (1, 18, 1), 22),
+            (fresh(gold=49999), (1, 32, 1), 22),
             (fresh(diamond=0, free_diamond=99), (0, 3, 1), 21),
-            (fresh(level=40, free_diamond=24, diamond=100000), (13, 7, 1), 112056),
+            (fresh(level=40, festival_coins={2000: 24}, diamond=100000), (13, 7, 1), 112056),
         )
         for state, args, expected in cases:
             before = deepcopy(state)
@@ -441,14 +446,14 @@ class Store(unittest.TestCase):
         self.assertEqual(state[MALL], snapshot)
 
     def test_level_gate(self):
-        state = fresh(level=39, free_diamond=100, diamond=1000)
+        state = fresh(level=39, festival_coins={2000: 100}, diamond=1000)
         before = deepcopy(state)
         code, payload = try_buy(state, TW, (13, 7, 1))
         self.assertEqual((code, payload), (mall.LACK_LEVEL, {}))
         self.assertEqual(state, before)
-        state = fresh(level=40, free_diamond=100)
+        state = fresh(level=40, festival_coins={2000: 100})
         self.assertEqual(try_buy(state, TW, (13, 7, 1))[0], 0)
-        self.assertEqual(state['base']['free_diamond'], 75)
+        self.assertEqual(state['base']['festival_coins'][2000], 75)
         self.assertEqual(count(state, 3118022), 1)
         state = fresh(level=39, diamond=1000)
         self.assertEqual(try_buy(state, TW, (0, 235, 1))[0], mall.LACK_LEVEL)
@@ -471,17 +476,14 @@ class Store(unittest.TestCase):
         self.assertEqual(state[MALL]['buy_count_normal'], {})
         self.assertEqual(state[MALL]['buy_count_discount'], {})
 
-    def test_unsupported_currencies_and_free_gifts_never_grant(self):
+    def test_missing_red_gold_and_free_gifts_never_grant(self):
         state = fresh(level=40, diamond=100000, silver=1000000, gold=500000, free_diamond=1000)
         before = deepcopy(state)
-        for type_no, item_no, reason in (
-                (2, 2, 'unsupported_currency_101'),
-                (5, 4, 'unsupported_currency_101'),
-                (0, 1, 'unsupported_currency_101')):
+        for type_no, item_no in ((2, 2), (5, 4), (0, 1)):
             gaps = []
             code, payload = try_buy(state, TW, (type_no, item_no, 1), gaps=gaps)
-            self.assertEqual((code, payload), (mall.FORBIDDEN, {}))
-            self.assertEqual(gaps, [reason])
+            self.assertEqual((code, payload), (mall.LACK_MONEY, {}))
+            self.assertEqual(gaps, [])
             self.assertEqual(state, before)
         for key in (1, 2, 3):
             gaps = []
@@ -622,7 +624,7 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count(state, 501003), 4)
 
     async def test_permanent_limit_stays_while_monthly_row_resets(self):
-        game = self.start(level=40, diamond=100000)
+        game = self.start(level=40, diamond=100000, body_type=TW.get('school_show', 3)['bodytype'][0])
         self.assertEqual((await self.call(game, 'mall_buy', 0, 217, 1))[0][1][:2], [b'buy', 0])
         self.assertEqual((await self.call(game, 'mall_buy', 0, 245, 1))[0][1][:2], [b'buy', 0])
         state = game.state()
@@ -677,9 +679,10 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         result = await self.call(game, 'mall_buy', 0, 3, -1)
         self.assertEqual(result, [('rpc_mall', [b'buy', mall.INVALID, {}])])
         self.assertEqual(game.gaps[-1], ('mall_buy', 'invalid_argument'))
+        gaps = list(game.gaps)
         result = await self.call(game, 'mall_buy', 0, 1, 1)
-        self.assertEqual(result, [('rpc_mall', [b'buy', mall.FORBIDDEN, {}])])
-        self.assertEqual(game.gaps[-1], ('mall_buy', 'unsupported_currency_101'))
+        self.assertEqual(result, [('rpc_mall', [b'buy', mall.LACK_MONEY, {}])])
+        self.assertEqual(game.gaps, gaps)
         result = await self.call(game, 'mall_buy', 0, 3)
         self.assertEqual(result, [('rpc_mall', [b'buy', mall.INVALID, {}])])
         self.assertEqual(game.gaps[-1], ('mall_buy', 'invalid_argument'))
@@ -694,14 +697,14 @@ class Handlers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.state(), before)
 
     async def test_shop_buy_refuses_without_grant_and_validates_args(self):
-        game = self.start(diamond=1000)
+        game = self.start(level=40, diamond=1000)
         before = deepcopy(game.state())
-        result = await game.call('rpc_shop_buy', 15, 1, 1)
-        self.assertEqual(result, [('rpc_shop_buy', [mall.FORBIDDEN, 15, []])])
-        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'bind_diamond_item_not_locked'))
+        result = await game.call('rpc_shop_buy', 15, 150, 1)
+        self.assertEqual(result, [('rpc_shop_buy', [mall.LACK_MONEY, 15, []])])
+        self.assertFalse(game.gaps)
         result = await game.call('rpc_shop_buy', 10, 7, 1)
         self.assertEqual(result, [('rpc_shop_buy', [mall.FORBIDDEN, 10, []])])
-        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'bind_diamond_item_not_locked'))
+        self.assertEqual(game.gaps[-1], ('rpc_shop_buy', 'unsupported_shop'))
         # This wire codec serializes bool as Int(1); direct buy type checks
         # are covered separately, while these values survive the round trip.
         for bad in (0, -1, 1000):

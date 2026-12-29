@@ -13,7 +13,6 @@ from collections import Counter
 from datetime import datetime
 import math
 import random
-from time import time as clock
 
 from hjyy.protocol.entity_id import new_id
 from hjyy.sync import b2_zongmen as fields
@@ -33,6 +32,10 @@ BUSY = 150333
 INVALID = 209808
 CLOSED = 209912
 NOT_IDLE = 209824
+
+
+def clock():
+    return zongmen.clock()
 
 
 def check(condition, code=INVALID, reason='invalid_request'):
@@ -650,16 +653,11 @@ def apply(state, tw, name, args, now):
     return {}
 
 
-async def settle_locked(world, player, obj, now):
-    if not due(obj, now):
-        return
-    receipt, result = await zongmen.commit(world, player, lambda s: Sect(s, world.tw, now).settle())
-    await zongmen.publish(world, player, receipt, result)
-    body = zongmen.player_info(world, player)
+async def notify_finished(player, done, body):
     callbacks = {STUDY: 'rpc_notify_zongmen_disciple_study_book_finished',
                  TRANSFER: 'rpc_notify_zongmen_disciple_cg_finished',
                  TRAIN: 'rpc_zongmen_disciple_yanwu_back',
                  'arrival': 'rpc_notify_zongmen_random_event_cmd_back'}
-    for group in dict.fromkeys(result['done']):
+    for group in dict.fromkeys(done):
         if group in callbacks:
             await player.session.reply(callbacks[group], 0, '', body)

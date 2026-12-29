@@ -15,7 +15,7 @@ from hjyy.sync.p11_team import PVP, SAFE
 from hjyy.sync.schema import View
 
 SERVER_DRAFT_POLICY = {
-    'area': 'XZ polygons include edges. Circular safe zones and type 2 regions are both protected. '
+    'area': 'XZ polygons include edges. Only consensual duels inside a leitai may cross safe zones. '
             'A type 5 perimeter is a warning area. Unknown private areas cannot be duel venues.',
     'spar': 'Only two consenting nearby solo players may spar in public. No arena points or loot. '
             'Use an HP overlay, as in lunjian_battle. Void on loss of visibility, team or map change.',
@@ -98,6 +98,18 @@ class Battle:
     profiles: dict
     ring: bool
 
+    def vitals(self, player):
+        pid = _pid(player)
+        return self.hp[pid], self.maximum[pid]
+
+    def heal(self, world, player, amount):
+        # The caller may have awaited an effect commit. Do not apply a
+        # late heal to a new match, a departed player or a defeated side.
+        if battle_for(world, player) is self and world.p11_team.spar.valid(self):
+            hp, maximum = self.vitals(player)
+            if hp > 0 and amount > 0:
+                self.hp[_pid(player)] = min(maximum, hp + amount)
+
 
 def battle_for(world, player):
     manager = getattr(world, 'p11_team', None)
@@ -115,19 +127,25 @@ def can_damage(world, attacker, target):
                 and world.p11_team.spar.valid(battle))
 
 
-def apply_damage(world, attacker, target, amount, *, skill_id=0, critical=False, blocked=False):
+def apply_damage(world, attacker, target, amount, *, skill_id=0, critical=False, blocked=False,
+                 now=None, effects=None, pools=None):
     """Invoked after normal skill, cooldown, target and hit-point validation, without awaiting."""
     if type(amount) is not int or amount <= 0 or not can_damage(world, attacker, target):
         return None
     manager = world.p11_team
     battle, pid = battle_for(world, attacker), _pid(target)
-    actual = min(battle.hp[pid], amount)
-    battle.hp[pid] -= actual
-    manager.hit(attacker, target.actor, actual, skill_id, critical=critical, blocked=blocked)
-    manager.taken(target, attacker.actor, actual, skill_id)
+    from .battle_hits import Hit, duel_impact
+    impact = duel_impact(world, battle, target, Hit(amount, critical, blocked, False),
+                         now=now, effects=effects, pools=pools)
+    battle.hp[pid] = impact.hp
+    if impact.changed:
+        manager.hit(attacker, target.actor, impact.changed, skill_id, critical=critical, blocked=blocked)
+        manager.taken(target, attacker.actor, impact.changed, skill_id)
     if not battle.hp[pid]:
+        from .lunjian_battle import terminal_hit
+        terminal_hit((attacker, target), target)
         manager.spar.finish(battle, winner=_pid(attacker))
-    return dict(hp=battle.hp[pid], hp_max=battle.maximum[pid], dead=not battle.hp[pid])
+    return dict(hp=battle.hp[pid], hp_max=battle.maximum[pid], dead=not battle.hp[pid], hit=impact.hit)
 
 
 class Sparring:
@@ -206,12 +224,16 @@ class Sparring:
         if any(not ordinary(self.world, p) or p.combat.dead or _root(p, 'attr')['HP'] <= 0
                or (start and p.combat.in_battle) for p in (first, second)):
             return 9
+        ring = self._ring(first)
         if (first.actor.body.spaceno != second.actor.body.spaceno
                 or getattr(first.view.members.get(second.actor.guid), 'actor', None) is not second.actor
                 or getattr(second.view.members.get(first.actor.guid), 'actor', None) is not first.actor
-                or self._ring(first) != self._ring(second)):
+                or ring != self._ring(second)):
             return 11
-        if self.protected(first) or self.protected(second):
+        # ArenaService:539 and ArenaProp:28 use leitai[scene].area_list.
+        # The entire Jinling ring is inside spaces.s7.region[18]. Keep the
+        # normal safe-area state intact, including for everyone watching.
+        if not ring and (self.protected(first) or self.protected(second)):
             return 11
         gid = _root(first, 'guild').get('gid')
         if (gid and gid == _root(second, 'guild').get('gid')
@@ -334,9 +356,14 @@ class Sparring:
         elif name == 'qiecuo_reply':
             self._reply(player, args[0])
         elif battle := battle_for(self.world, player):
-            self.finish(battle)
+            # arena_battle_end has no reported winner. Only a valid paired
+            # participant can concede, departure still voids the spar.
+            other = next(uid for uid in battle.players if uid != _pid(player))
+            self.finish(battle, winner=other if self.valid(battle) else None)
         else:
-            self._event(_pid(player), 29, 6)
+            from . import lunjian_battle
+            if not lunjian_battle.concede(self.world, player):
+                self._event(_pid(player), 29, 6)
         await self.tick_locked(player)
 
     async def tick_locked(self, player):
@@ -350,13 +377,18 @@ class Sparring:
         active = bool(battle)
         if zone is None and current['is_in_qiecuo'] == active:
             return
+        pid = _pid(player)
 
         def update(data):
             if zone is not None:
                 data['safe_area'] = zone
-            data['qiecuo'].update(is_in_qiecuo=active,
-                                  battle_ids={uid: i for i, uid in enumerate(battle.players, 1)}
-                                  if battle else {})
+            # PlayerFactionHandler:260–268,769–776 requires both flags.
+            # Membership in qiecuo.battle_ids means FRIEND (own side).
+            # Never change another arena's state on an ordinary zone tick.
+            if current['is_in_qiecuo'] != active:
+                data['qiecuo'].update(is_in_qiecuo=active, battle_ids={pid: 1} if active else {})
+                if 'is_in_battle' in data.get('arena', {}):
+                    data['arena']['is_in_battle'] = active
 
         try:
             await self.manager.commit(player, update)

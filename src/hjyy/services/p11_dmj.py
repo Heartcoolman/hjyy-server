@@ -16,6 +16,11 @@ Evidence before implementation
   damijing_single_main:880..998 and rank_damijing_service:82 define the event
   envelopes and the 1-based personal rank. damijing_finish:134 uses zero-based
   team and school ranks. day_play credits only a server-confirmed finish.
+* dmj_single_handler:33–58 opens the no-reward result on a trial_state
+  change to TRIAL_FAILED_WITHOUT_SUCCEED only when pre_level != 0.
+  damijing_single_finish:52–84 reads the authoritative previous clear on
+  rpc_trial_single_cur_level_back. Lines 180–200 hide Label_leave_time.
+  _init_left_timer:365–370 sends rpc_dmj_single_failed C2S, never S2C.
 * imp_single_dmj_skill:11, dmj_s_consts, damijing_single_skill:287..411,
   dmj_single_skills:43..60 and util.get_money_by_type:269: cost_1, accum_cost,
   reset_fee, base.festival_coins[1126] (money_consts.TYPE_LIMIT_FESTIVAL_COIN).
@@ -25,6 +30,13 @@ Evidence before implementation
 * trial_level, dmj_single_level, dmj_single_duanwei: direct reward ids. The
   week_reward values of dmj[_single]_week_reward are display email ids, not
   reward ids (npc_emails 1346,2729 vs 1345,2713). Never pay previews twice.
+* TW HD/bin_table index + MTableReader/MHexData and pyc scan: trial_level[1]
+  boss/minion/summon_rate=51001/52001/53001, dmj_single_level[1].gameplay_rate
+  =(53568,). The solo tier and school also name modes. No indexed coefficient
+  rows or client consumer resolves them to formula_monster MO_X4_* inputs.
+* monster/skills.py:64..70 prefers monsters.skill_list to prototype.posi_skill.
+  81073,81079,70375..70377 have ai_SM and direct hits in those lists. Keep
+  monsters._attack's validated selection. The server FSM scripts are absent.
 """
 import asyncio
 from dataclasses import dataclass, field
@@ -41,7 +53,7 @@ from hjyy.sync.p11_dmj_pve import ROSTER, SKILLS, SOLO, TEAM
 from hjyy.sync.schema import View
 from . import battle_effects as buffs, battle_math, day_play, dungeon, level_cap, mail, welfare
 from .consumables import roll_reward
-from .monsters import MonsterPoint, Stationary, _attack
+from .monsters import MonsterPoint, Stationary, _attack, expire_corpses, instances_visible
 from .movement import MoveError, movement_delivery
 from .piaomiaolu import announce_mail, post_mail
 from .tables import TableError
@@ -53,6 +65,9 @@ SERVER_DRAFT_POLICY = {
     'admission': 'Hold a charged entry until the party is transferred. Failed transitions return '
                  'members still in the previous private room to their original map. Close guild '
                  'trials and expire outstanding weekly votes at the Monday reset.',
+    'restart': 'While a solo chain is unsettled keep its original entry charge in SQLite. '
+               'If the room is lost, return that entry once in its original week. Retain '
+               'committed best scores. Do not infer a reward choice or mail an extra prize.',
     'round': 'One entry per initial admission. A chain uses at most one reward count on exit. '
              'One draw per compatible affix pool. Standard monster combat, not full boss scripts.',
     'minions': 'A zero navipoint (schools 2 and 5) resolves to minion_born_center in the same '
@@ -267,7 +282,17 @@ async def send(player, name, *args):
         await player.session.reply(name, *args)
 
 
-async def commit(world, player, key, edit, *, extra=None):
+async def _show_floor(player, level):
+    """Owner-only presentation of the last attempted floor during the FAIL event."""
+    from generated import common_pb2 as pb
+    from hjyy.sync.nested import child_writes
+    from .visibility import frame
+    message = pb.AoiProp(guid=player.actor.guid)
+    message.props.extend(child_writes(SOLO, {}, {'pre_level': level}))
+    await player.session.conn.send(*frame('update_aoi_props', message))
+
+
+async def commit(world, player, key, edit, *, extra=None, failed_floor=None):
     """Locked character transaction including rank/ledger/mail, also safe on re-delivery."""
     letters = []
 
@@ -285,7 +310,15 @@ async def commit(world, player, key, edit, *, extra=None):
     await world.app.db.delivered(receipt)
     if live(world, player) and not player.pending:
         async with movement_delivery(player.session):
+            # SERVER_DRAFT_POLICY: bridge the handler's nonzero display gate
+            # using the actual attempt, never a fabricated clear. Restore the
+            # previous clear before the finish screen's level query. Neither
+            # the stored character nor reward eligibility sees the overlay.
+            if failed_floor is not None:
+                await _show_floor(player, failed_floor)
             await world.flush_owner(player)
+            if failed_floor is not None:
+                await _show_floor(player, owner(player, SOLO)['pre_level'])
             if getattr(player, 'mail_login_task', None) is not None:
                 for fields in letters:
                     await announce_mail(world, player.session, fields)
@@ -299,8 +332,20 @@ def _release_holds(db, keys):
     db.executemany('DELETE FROM p11_pve_shared WHERE kind=?', ((key,) for key in keys))
 
 
-async def _refund_locked(world, player):
-    """Undo only initial entries that never finished transferring the party.
+def _admit_solo(db, cid, room):
+    # The original room id makes the eventual refund operation unique, even
+    # after another interruption at exactly the same week/count.
+    if db.execute('UPDATE p11_pve_shared SET kind=? WHERE kind=?',
+                  (f'solo:{cid.hex()}:{room.hex()}', _hold_key(cid, room))).rowcount != 1:
+        raise sqlite3.IntegrityError('missing solo entry')
+
+
+def _close_solo(db, cid, saved):
+    db.execute('DELETE FROM p11_pve_shared WHERE kind GLOB ?', (f'solo:{cid.hex()}:*',))
+
+
+async def _refund_locked(world, player, *, lost_solo=False):
+    """Undo failed transfers and, only at login without a live run, lost solo chains.
 
     A hold and its counter are one SQLite transaction. The manager serializes
     login, admission and settlement. Closing the party's holds together is the
@@ -309,7 +354,8 @@ async def _refund_locked(world, player):
     """
     cid = player.session.char.id
     holds = await world.app.db.chat(lambda db: db.execute(
-        'SELECT kind,payload FROM p11_pve_shared WHERE kind GLOB ?', (f'entry:{cid.hex()}:*',)).fetchall())
+        'SELECT kind,payload FROM p11_pve_shared WHERE kind GLOB ? OR kind GLOB ?',
+        (f'entry:{cid.hex()}:*', f'solo:{cid.hex()}:*' if lost_solo else '')).fetchall())
     for key, raw in holds:
         mode, stamp, scene_or_count = json.loads(raw)
 
@@ -323,6 +369,8 @@ async def _refund_locked(world, player):
                 root = data[mode]
                 if root['_week_start'] == stamp and root['join_week_cnt'] == scene_or_count > 0:
                     root['join_week_cnt'] -= 1
+                    if mode == SOLO:
+                        root['pre_level'] = 0
 
         def drop(db, entity, saved):
             _release_holds(db, (key,))
@@ -434,7 +482,7 @@ def _spawn(world, scene, serial, number, xyz, yaw, level, effects, now):
     proto = tw.get('proto_monsters', template['prototype_id'])
     innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
     point = MonsterPoint(scene, serial, number, Stationary(tuple(xyz), float(yaw)), template,
-                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto),
+                         battle_math.monster_attrs(tw, template), innate, _attack(tw, proto, template),
                          proto.get('death_remain_time', 8), None, watch=True)
     mob = point.create(world.app)
     for buff in effects:
@@ -481,6 +529,7 @@ class Run:
     jinling: object | None = None
     opening: bool = False
     prior_room: tuple | None = None
+    death_return_at: float | None = None
 
     def add(self, actor):
         self.monsters[actor.guid] = actor
@@ -636,6 +685,14 @@ def _record(world, player, run, state, letters):
     floor, tier = run.level, run.tier
     root.update(trial_state=run.phase, trial_state_time=run.cleared_at,
                 trial_finish_duration=run.duration, trial_next_increase_level=step_limit(run.row, run.duration))
+    # fuben_shop_manager._check_trail_single_this_week_condition:272.
+    # A weekly reset carries reduced progress; only a real solo clear can
+    # qualify it again. Do not turn team clears or a login into solo progress.
+    if run.mode == SOLO and 'fuben_shop' in state:
+        shop = state['fuben_shop']
+        highest = root['trial_week_max_level']
+        if floor > highest or (floor == highest and shop['jf_level_up_time'] < week_start(world.tw, run.cleared_at)):
+            shop['jf_level_up_time'] = run.cleared_at
     root['trial_week_max_level'] = max(root['trial_week_max_level'], floor)
     if (tier, floor) > (root['_earned_tier'], root['_earned_level']):
         root['_earned_tier'], root['_earned_level'] = tier, floor
@@ -731,10 +788,14 @@ class Instances:
             return {}
         others = {p.actor.guid: p.actor for p in self.world.players.values()
                   if p is not player and not p.pending and self.instance_for_player(p) is run}
-        return {**others, **{k: a for k, a in run.monsters.items() if not a.body.retired
-                             and (not run.jinling or not run.jinling.hidden(a))}}
+        mobs = instances_visible(self.private_monster_pool(run), player, run.space_id)
+        others.update((actor.guid, actor) for actor in mobs)
+        return others
 
     def private_monster_pool(self, run):
+        # No new combat while a failed solo room displays its result.
+        if run.mode == SOLO and (run.settled or run.phase in (FAIL, PARTIAL)):
+            return []
         return [mob for mob in run.monsters.values() if not mob.body.retired
                 and (not run.jinling or not run.jinling.hidden(mob))]
 
@@ -774,6 +835,16 @@ class Instances:
         run = self.by_pid.get(_pid(player))
         if run:
             run.effects.pop(_pid(player), None)
+            if run.mode == SOLO:
+                # A new connection has a different actor guid. Letting the
+                # ordinary leash expire the old guid would heal a stationary
+                # boss to full and strip its affixes on the first rejoin tick.
+                for mob in run.monsters.values():
+                    body = mob.body
+                    body.hate.pop(player.actor.guid, None)
+                    if body.target == _pid(player):
+                        body.target, body.target_name = b'', ''
+                        body.publish(mob)
             if run.jinling:
                 run.jinling.shown.pop(_pid(player), None)
 
@@ -836,7 +907,7 @@ class Instances:
             async with player.lock:
                 if not live(self.world, player):
                     return
-                await _refund_locked(self.world, player)
+                await _refund_locked(self.world, player, lost_solo=_pid(player) not in self.by_pid)
             await reconcile_jinling(self, player)
             vote = self.pending.get(_pid(player))
             if vote and not any(member is player for member in vote.members):
@@ -859,6 +930,8 @@ class Instances:
                 if now >= vote.deadline:
                     await self._cancel(vote, dungeon.ERR_ENTER_SPACE_OF_VOTE_TIMEOUT)
             for run in list(self.runs.values()):
+                if run.mode in TRIALS or run.mode == GUILD:
+                    expire_corpses(run.monsters.values(), now)
                 await self._step(run, now)
             stamp = week_start(self.world.tw, now)
             if stamp > self._last_week:
@@ -1148,7 +1221,9 @@ class Instances:
             if mode in WEEKLY_ROOMS:
                 if week_start(world.tw, self.clock()) > run.started:
                     raise MoveError('expired_week')
-                if not previous:
+                if mode == SOLO and not previous:
+                    await world.app.db.chat(store.atomic, _admit_solo, leader.session.char.id, run.space_id)
+                elif not previous:
                     keys = [_hold_key(p.session.char.id, run.space_id) for p in members]
                     await world.app.db.chat(store.atomic, _release_holds, keys)
             run.opening = False
@@ -1252,9 +1327,28 @@ class Instances:
             if run.mode in TRIALS:
                 if take is None:
                     take = owner(player, run.mode)['is_resume_reward']
+                death = (run.mode == SOLO and run.phase in (FAIL, PARTIAL) and player.combat.dead
+                         and self.instance_for_player(player) is run and not player.pending)
+                if death:
+                    # Finish Revive and retire the failed room's AOI before
+                    # the result opens. A death panel must not replace it.
+                    from . import revive
+                    await revive.revive(self.world, player, 'revive_nearest_place', time.time())
+                    if player.combat.dead:
+                        return
+                    run.minions.clear()
                 await commit(self.world, player, f'end:{run.space_id.hex()}',
                              lambda state, letters: _settle_chain(
-                                 self.world, run, player, state, letters, take, run.cleared_at or now))
+                                 self.world, run, player, state, letters, take, run.cleared_at or now),
+                             extra=_close_solo if run.mode == SOLO else None,
+                             failed_floor=run.level if death and run.phase == FAIL else None)
+                if death:
+                    seconds = self.world.tw.get('dmj_single_param', 1)['gameover_countdown']
+                    run.death_return_at = self.clock() + seconds
+                    # The no-reward panel doesn't call _init_left_timer.
+                    # text_msg[152216] displays the actual return interval.
+                    await send(player, 'rpc_notice_pop', 152216,
+                               [f'及鋒之試挑戰失敗，{seconds} 秒後自動離開。'])
             elif run.jinling:
                 await guild_pve.settle_jinling(self.world, run, player)
             elif run.phase == PASS:
@@ -1271,6 +1365,15 @@ class Instances:
                         and run.prior_room == (player.actor.body.spaceno, self.world.app.codec.wire(location)))
             if self.instance_for_player(player) is run or stranded:
                 if player.pending:
+                    return
+                # Wave 9 P15610–26: changing maps while dead raced the death UI.
+                # Flush the normal Revive event in the source room first.
+                if run.mode == SOLO and player.combat.dead:
+                    from . import revive
+                    await revive.revive(self.world, player, 'revive_nearest_place', time.time())
+                    if player.combat.dead:
+                        return
+                if run.death_return_at is not None and self.clock() < run.death_return_at:
                     return
                 await _remove_effects(self.world, run, player)
                 if run.jinling:
@@ -1460,6 +1563,8 @@ class Instances:
                         r.update(duanwei=tier, trial_week_max_level=0)
                         if event == 5:
                             r['duanwei_up_ts' if up else 'duanwei_down_ts'] = now
+                            if 'fuben_shop' in state:
+                                state['fuben_shop']['jf_level_up_time'] = now
                     await commit(world, player, f'tier:{new_id().hex()}', change)
         await send(player, 'rpc_trial_single_back', {'event': event, 'errcode': code, 'data': data})
 

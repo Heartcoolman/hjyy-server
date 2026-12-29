@@ -1,0 +1,85 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T18:46:36+0800",
+  "exported_count": 6,
+  "failed_count": 0,
+  "total_rows": 707,
+  "total_bytes": 214456,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "task_bottom_exp",
+      "file": "tables/task_bottom_exp.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 337,
+      "sha256": "2475072cd7542ff8010e7ffdfb8e5f7ef522d1a7e74670bac7cf34ecd7c2a963"
+    },
+    {
+      "table": "character_yushe_data",
+      "file": "tables/character_yushe_data.json",
+      "source": "bin_table",
+      "row_count": 139,
+      "col_count": 27,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 71121,
+      "sha256": "1a33adbe50dcdeb3d40b367d109413c331bae6c391f5db77e7f1b443689b3390"
+    },
+    {
+      "table": "character_yushe_finish",
+      "file": "tables/character_yushe_finish.json",
+      "source": "bin_table",
+      "row_count": 139,
+      "col_count": 2,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 12417,
+      "sha256": "40221078180027815e6dec0e5fda2da11e5a3a98609aecca51e39bb9d2d05b27"
+    },
+    {
+      "table": "character_yushe_str",
+      "file": "tables/character_yushe_str.json",
+      "source": "bin_table",
+      "row_count": 139,
+      "col_count": 2,
+      "key_types": [
+        "str"
+      ],
+      "bytes": 13158,
+      "sha256": "fcd05dd79598791c8f6cbbf00568fb67d8fdf72510b2c109f9a20c4cf4e4cebd"
+    },
+    {
+      "table": "character_face",
+      "file": "tables/character_face.json",
+      "source": "bin_table",
+      "row_count": 151,
+      "col_count": 32,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 94879,
+      "sha256": "910e45a4559389a01b8d6f53ac9e823e7a261cbd9e2a7c168c80fbcf2beb0a7b"
+    },
+    {
+      "table": "character_face_resource",
+      "file": "tables/character_face_resource.json",
+      "source": "bin_table",
+      "row_count": 138,
+      "col_count": 6,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 22544,
+      "sha256": "fcf7683d8d53bc479e3774986e6c3e11fcaa123d759884fa6b3fbf3a129a1a0c"
+    }
+  ],
+  "failures": []
+}

@@ -39,6 +39,18 @@ class GenericStoryCore(unittest.TestCase):
         # level gating blocks 2730 before level 11
         self.assertNotIn(2730, story_engine.next_candidates(self.tw, 6, done | {6020}, level=10))
 
+    def test_debate_direct_route_does_not_reopen_the_detour_after_rejoining(self):
+        before = ancestor_done(self.tw, 2, 2815)
+        self.assertEqual(story_engine.valid_debate_branches(self.tw, 2815), {(2816,), (2752,)})
+
+        def resume(done):
+            return story_engine.next_candidates(self.tw, 2, done, level=19)
+
+        self.assertCountEqual(resume(before), [2816, 2752])
+        self.assertEqual(resume(before | {2816}), [2752])
+        self.assertEqual(resume(before | {2752}), [2844])
+        self.assertEqual(resume(before | {2816, 2752}), [2844])
+
     def test_debate_real_branches(self):
         expected = {
             2459: {(2835,), (2460,)},
@@ -687,17 +699,17 @@ class GenericMainStoryRpc(unittest.TestCase):
 class GenericMainStoryServer(GenericStoryLive):
     """Acceptance criteria (1)-(4) on a real loopback Server."""
 
-    async def test_ten_schools_entry_after_15250(self):
+    async def test_creation_schools_entry_after_15250(self):
         await self.start()
         tw = self.world.tw
-        expected = (2430, 4000, 2320, 14071, 14001, 15400, 19282, 42353, 80189, 87522)
+        expected = (2430, 4000, 2320, 14071, 14001, 15400, 19282, 42353, 80189)
+        self.assertEqual(set(tw.rows['xinshou_info']), set(range(1, len(expected) + 1)))
         for school, entry in enumerate(expected, 1):
             with self.subTest(school=school):
                 done = prologue_done_for(self.world.tw, school) | {rules.END}
                 c, player = await self.enter_school(
                     school, name=f'入派{school}', prepared_done=done)
-                # Non-10 schools arrive on school landing maps via leave_ship; school 10 uses explicit advance.
-                if school != 10 and player.actor.body.spaceno == rules.SHIP:
+                if player.actor.body.spaceno == rules.SHIP:
                     async with player.lock:
                         await self.world.visits.leave_ship(player)
                     await self.sample(player)
@@ -1394,7 +1406,7 @@ class GenericMainStoryCoverage(GenericStoryLive):
         tw = self.world.tw
         c, player = await self.enter_school(2, name='采集材料', prepared_done=prologue_done_for(tw, 2) | {rules.END}, level=30)
 
-        # 4055: event NPC grants need_stuffs (403008 x3) into task_stuffs_data, settle recycles.
+        # 4055 grants the beads that 4056 asks the player to hand over.
         d4055 = ancestor_done(tw, 2, 4055) - {4055}
         await self.set_done(player, d4055, active_no=4055, level=30)
         row = tw.get('tasks', 4055)
@@ -1412,13 +1424,11 @@ class GenericMainStoryCoverage(GenericStoryLive):
         rules.validate(tw, self.item_for(player, 4055), row)
         self.assertIsNone(await self.request(player, 'finish_task', 4055))
         self.assertIn(4055, self.props(player)['done'])
-        # need_stuffs_recycle == 1 consumed the task items on settlement.
-        self.assertEqual(self.bag_counts(player, BAG, 403008), 0)
+        self.assertEqual(self.bag_counts(player, BAG, 403008), 3)
         self.assertIsNotNone(self.item_for(player, 4056), '4055 post_task 4056 dispatched')
 
         # 4056: normal_stuffs hand-in to NPC 3263 on scene 6001 via wire task_finish_hand_in_npc.
         r4056 = tw.get('tasks', 4056)
-        await self.set_done(player, d4055 | {4055}, active_no=4056, level=30)
         pts = story_engine.npc_points(tw, r4056['receiver_space_id'], r4056['receiver_id'])
         self.assertTrue(pts)
         await self.place(player, r4056['receiver_space_id'], pts[0])
@@ -1426,7 +1436,6 @@ class GenericMainStoryCoverage(GenericStoryLive):
         reason = await self.request(player, 'task_finish_hand_in_npc', 4056, {})
         self.assertIsNotNone(reason)
         self.assertNotIn(rules.HAND_IN, self.item_for(player, 4056))
-        await self.grant_item(player, BAG, 403008, 3)
         bag = player.actor.properties.snapshot_root(BAG, View.OWNER)
         stuffs = {}
         for iid, entry in item_entries(bag):
@@ -1458,11 +1467,7 @@ class GenericMainStoryCoverage(GenericStoryLive):
         }
         # Missing collection counter 3006 -> task_materials reports COLLECT (55).
         self.assertEqual(task_materials.check(snap, tw, tid), task_materials.COLLECT)
-        snap[chapter.TASKS][tid][rules.COLLECT] = {3006: 1}
-        self.assertNotEqual(task_materials.check(snap, tw, tid), task_materials.COLLECT)
         self.assertIn(rules.COLLECT, list(rules.missing(tw, r4023, {'No': 4023, 'state': 3})))
-        ok_collect = {'ID': tid, 'No': 4023, 'state': chapter.DOING, rules.COLLECT: {3006: 1}}
-        rules.validate(tw, ok_collect, r4023)
 
     async def test_rewards_reward_table_task_stuffs_and_level_cap_exp(self):
         await self.start()

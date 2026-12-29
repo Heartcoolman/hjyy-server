@@ -517,8 +517,7 @@ class Training(Case):
             await battle_hits._strike(self.world, player, [actor], cast, point, self.world.now)
         actual = before - actor.body.attrs['HP']
         self.assertGreater(actual, 0)
-        if not room.stat['sum_damage']:  # dedicated worktree, shared battle hook installed at merge
-            self.manager.hit(player, actor, actual, cast.row)
+        self.assertEqual(room.stat['sum_damage'], actual)
         await self.tick(player)
         stat = root(player, 'dummy_stat_data')
         self.assertEqual(stat['sum_damage'], actual)
@@ -527,13 +526,20 @@ class Training(Case):
         await self.call(player, 'rpc_dummy_stat_start', 60, 1)
         self.assertEqual(room.stat['sum_damage'], actual)
         self.world.now += 30
-        self.manager.hit(player, actor, 9, 101)
+        # Damage after expiry must reach combat but never the completed trial.
+        hp = actor.body.attrs['HP']
+        async with player.lock:
+            await battle_hits._strike(self.world, player, [actor], cast, point, self.world.now)
+        self.assertLess(actor.body.attrs['HP'], hp)
         await self.tick(player, player)
         result, = events(player, 'rpc_dummy_stat_end')
         self.assertEqual(result[1]['sum_damage'], actual)
         self.assertEqual(result[1]['rank_damage'], 1)
         await self.call(player, 'rpc_dummy_stat_refresh_rank', 1, 30, actual + 1, 0)
         self.assertFalse(events(player, 'rpc_dummy_stat_refresh_rank'))
+        await self.call(player, 'rpc_dummy_stat_refresh_rank', 1, 30, actual, 0)
+        self.assertEqual(events(player, 'rpc_dummy_stat_refresh_rank'), [(0, [1, -1])])
+        await self.call(player, 'rpc_dummy_stat_start', 30, 1)
         await self.call(player, 'rpc_dummy_stat_refresh_rank', 1, 30, actual, 0)
         self.assertEqual(events(player, 'rpc_dummy_stat_refresh_rank'), [(0, [1, -1])])
 
@@ -585,7 +591,13 @@ class Training(Case):
         self.manager.heal(first, first, 5, 101)
         await self.call(first, 'rpc_dummy_stat_stop_manual')
         self.assertIsNone(room.stat)
-        self.assertEqual(events(first, 'rpc_dummy_stat_end')[0][1]['sum_heal'], 5)
+        result = events(first, 'rpc_dummy_stat_end')[0][1]
+        self.assertEqual((result['sum_heal'], result['time_limit']), (5, 0))
+        self.assertEqual(root(first, 'dummy_stat_data')['time_limit'], 1)
+        await self.call(first, 'rpc_dummy_stat_start', 0, 0)
+        self.world.now += 7
+        await self.call(first, 'rpc_dummy_stat_stop_manual')
+        self.assertEqual(root(first, 'dummy_stat_data')['time_limit'], 7)
         self.assertFalse(self.manager.dummy.best)
         await self.call(first, 'rpc_dummy_stat_start', 60, 0)
         self.manager.hit(first, actor, 1, 101)

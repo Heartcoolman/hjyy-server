@@ -12,7 +12,7 @@ async def read_attributes(session, name, args):
     async with player.lock:
         if world.players.get(guid) is not player or session.state != 'IN_GAME' or player.pending:
             return
-        panel = player.view.attribute_panel or AttributePanel()
+        panel = player.view.attribute_panel or AttributePanel(config=getattr(session.app, 'config', None))
         async with movement_delivery(session):
             await world.flush_owner(player)
             reply = panel.query(player.actor.properties, world.tw, name, args[0])

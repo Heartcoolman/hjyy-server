@@ -10,6 +10,8 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import time
+from unittest.mock import patch
 
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_life_craft, imp_local_queries, imp_phone_cleanup
@@ -97,10 +99,10 @@ class FakeRng:
 
 
 class Contract(unittest.TestCase):
-    def test_routes_are_the_twenty_one_client_calls(self):
+    def test_routes_are_the_twenty_two_client_calls(self):
         routes = Registry(catalog=RPCS).current.by_name
-        self.assertEqual(len(imp_life_craft.ROUTES), 21)
-        self.assertEqual(len(imp_life_craft.ROUTE_NAMES), 21)
+        self.assertEqual(len(imp_life_craft.ROUTES), 22)
+        self.assertEqual(len(imp_life_craft.ROUTE_NAMES), 22)
         for name, arity in imp_life_craft.C2S.items():
             method = routes[name]
             self.assertEqual((method.arity, method.requires), ((arity,), 'catalog'), name)
@@ -235,6 +237,8 @@ class Learning(unittest.TestCase):
                          (112006, {'data': [0, 1]}))
         self.assertEqual(state, before)
         state['base']['level'] = 8
+        self.assertEqual(life_skills.learn_skill(state, TW, 0, 1, 2)[0], 103008)
+        state['interactcom_skill']['collect_skill'][1][1] = TW.get('com_collect_skill', '1_1')['exp']
         self.assertEqual(life_skills.learn_skill(state, TW, 0, 1, 2),
                          (0, {'data': [0, 1]}))
         self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [2, 0]})
@@ -259,121 +263,100 @@ class Learning(unittest.TestCase):
         self.assertEqual(poor, poor_before)
 
 
+def visible_resource(player, serial=100203, tw=TW):
+    from hjyy.protocol.entity_id import new_id
+    point, comp, _, _ = life_skills._point(tw, 5, serial)
+    wire = new_id()
+    obj = SimpleNamespace(entity=SimpleNamespace(wire_id=wire, kind='InteractComEntity'),
+                          placement=serial, template=comp['stuff_id'],
+                          body=SimpleNamespace(position=point['position']))
+    player.actor.body = SimpleNamespace(spaceno=5, position=point['position'])
+    player.view = SimpleNamespace(epoch=1, members={serial: SimpleNamespace(actor=obj)})
+    return wire
+
+
 class Collecting(unittest.TestCase):
-    def started(self, state, entity=1001, tool=TOOL):
-        self.assertEqual(life_skills.start_collect(state, TW, entity, tool), 0)
+    def setUp(self):
+        self.state = character()
+        self.player = SimpleNamespace(actor=SimpleNamespace())
+        self.wire = visible_resource(self.player)
+        put(self.state, 348008)
+        self.iid = f'{1:024x}'
+        self.root = self.state['interactcom_skill']
+        self.root['collect_skill'] = {1: [1, 0], 4: [2, 0]}
 
-    def test_start_collect_picks_highest_skill_and_is_idempotent(self):
-        state = character()
-        state['interactcom_skill']['collect_skill'] = {1: [1, 0], 4: [2, 0]}
-        self.assertEqual(life_skills.start_collect(state, TW, 1001, TOOL), 0)
-        self.assertEqual(state['interactcom_skill']['collect'],
-                         {'entity_id': 1001, 'tool_id': TOOL_NO, 'skill_id': 4, 'accelerate': 0})
-        held = deepcopy(state)
-        self.assertEqual(life_skills.start_collect(state, TW, 1001, int(TOOL)), 0)
-        self.assertEqual(state, held)
-        self.assertEqual(life_skills.start_collect(state, TW, 1002, TOOL),
-                         life_skills.AVATAR_IN_COLLECTING)
-        self.assertEqual(state, held)
-        SCHEMA.validate(state)
+    def start(self, tool=None):
+        return life_skills.start_collect(self.state, TW, self.wire, tool or self.iid,
+                                         view=life_skills.harvest_view(self.player, TW), now=0)
 
-    def test_start_collect_errors(self):
-        state = character()
-        before = deepcopy(state)
-        self.assertEqual(life_skills.start_collect(state, TW, 1001, TOOL),
-                         life_skills.NOT_COLLECTED_SKILL)
-        state['interactcom_skill']['collect_skill'] = {1: [1, 0]}
-        state_before = deepcopy(state)
-        for tool in ('abc', '348033', 999999, None, '348001'):
-            self.assertEqual(life_skills.start_collect(state, TW, 1001, tool),
-                             life_skills.COLLECT_TOOL_INVALID, tool)
-        for entity in (0, -1, 'x', True, None):
-            self.assertEqual(life_skills.start_collect(state, TW, entity, TOOL),
-                             life_skills.COLLECT_DATA_INVALID, entity)
-        self.assertEqual(state, state_before)
-        self.assertEqual(before['interactcom_skill']['collect'], {})
+    def finish(self, now=30):
+        return life_skills.finish_collect(self.state, TW, self.wire,
+                                          view=life_skills.harvest_view(self.player, TW), now=now)
 
-    def test_accelerate_levels_and_errors(self):
-        state = character()
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 0),
-                         (152512, {'collect_id': 1001, 'accelerate_level': 0}))
-        state['interactcom_skill']['collect_skill'] = {1: [1, 0]}
-        self.started(state)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 0),
-                         (0, {'collect_id': 1001, 'accelerate_level': 0}))
-        self.assertEqual(state['interactcom_skill']['collect']['accelerate'], 1)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 0)[0], 152515)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 1),
-                         (0, {'collect_id': 1001, 'accelerate_level': 1}))
-        self.assertEqual(state['interactcom_skill']['collect']['accelerate'], 2)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 1)[0], 152515)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 999, 0)[0], 152514)
-        held = deepcopy(state)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, 2)[0], 152513)
-        self.assertEqual(life_skills.accelerate_collect(state, TW, 1001, '1')[0], 152513)
-        self.assertEqual(state, held)
+    def test_start_checks_entity_and_uses_its_skill(self):
+        self.assertEqual(life_skills.start_collect(self.state, TW, 1001, TOOL), 109306)
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.root['collect']['skill_id'], 1)
+        before = deepcopy(self.state)
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.state, before)
+        SCHEMA.validate(self.state)
 
-    def test_finish_collect_grants_exp_and_clears(self):
-        state = character()
-        state['interactcom_skill']['collect_skill'] = {1: [1, 0]}
-        self.started(state)
-        self.assertEqual(life_skills.finish_collect(state, TW, 1001),
-                         (0, {'skill_id': 1, 'skill_level': 1, 'exp': 3, 'items': {}}))
-        self.assertEqual(state['interactcom_skill']['collect'], {})
-        self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [1, 3]})
-        self.assertEqual(life_skills.finish_collect(state, TW, 1001)[0],
-                         life_skills.COLLECT_DATA_INVALID)
-        SCHEMA.validate(state)
+    def test_start_collect_validates_held_tool_kind_and_skill(self):
+        for tool in ('abc', '348008', 348008, '²'.encode(), b'1' * 5000, KEY_C):
+            self.assertEqual(self.start(tool), 109310)
+        self.state[NORMAL_BAG][self.iid]['No'] = TOOL_NO
+        self.assertEqual(self.start(), 109310)
+        self.root['collect_skill'].pop(1)
+        self.assertEqual(self.start(), 109308)
+        self.assertFalse(self.root['collect'])
+
+    def test_acceleration_does_not_skip_elapsed_check(self):
+        self.assertEqual(self.start(), 0)
+        for level, code in ((0, 0), (0, 152515), (1, 0), (1, 152515), (2, 152513)):
+            self.assertEqual(life_skills.accelerate_collect(self.state, TW, self.wire, level)[0], code)
+        self.assertEqual(life_skills.accelerate_collect(self.state, TW, 999, 0)[0], 152514)
+        self.assertEqual(self.finish(29.99)[0], 109306)
+
+    def test_material_tool_vitality_and_replay(self):
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.finish(), (0, dict(skill_id=1, skill_level=2, exp=10, items={904002: 20})))
+        self.assertEqual(self.state[NORMAL_BAG][self.iid]['tools_durability'], 222)
+        self.assertEqual(self.state['base']['vitality'], 5960)
+        self.assertEqual(self.finish()[0], 109306)
+        self.assertEqual(self.start(), 109314)
+        SCHEMA.validate(self.state)
 
     def test_finish_collect_levels_up_and_pays_level_reward(self):
-        state = character()
-        state['interactcom_skill']['collect_skill'] = {1: [20, 8000]}
-        self.started(state)
-        err, data = life_skills.finish_collect(state, TW, 1001)
-        self.assertEqual(err, 0)
-        self.assertEqual((data['skill_id'], data['skill_level'], data['exp']), (1, 21, 1120))
-        self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [21, 1120]})
-        self.assertEqual(state['base']['exp'], 32000)
-        SCHEMA.validate(state)
+        self.root['collect_skill'][1] = [20, 7990]
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.finish()[0], 0)
+        self.assertEqual(self.state['interactcom_skill']['collect_skill'][1], [21, 30])
+        self.assertEqual(self.state['base']['exp'], 32000)
 
-    def test_finish_collect_drops_reward_item_and_bag_full(self):
-        row = TW.rows['com_collect_skill']['1_1']
-        table = {**TW.rows['com_collect_skill'],
-                 '1_1': {**row, 'reward': 10061}}
-        tw = TwData(rows={**TW.rows, 'com_collect_skill': table})
-        state = character()
-        state['interactcom_skill']['collect_skill'] = {1: [1, 0]}
-        self.started(state)
-        err, data = life_skills.finish_collect(state, tw, 1001)
-        self.assertEqual(err, 0)
-        self.assertTrue(data['items'])
-        for number, amount in data['items'].items():
-            self.assertGreaterEqual(count(state, number), amount)
-        SCHEMA.validate(state)
-        full = character()
-        full['interactcom_skill']['collect_skill'] = {1: [1, 0]}
-        self.started(full)
-        for slot in range(1, 41):
-            put(full, 206064, 1, slot=slot)
-        before = deepcopy(full)
-        self.assertEqual(life_skills.finish_collect(full, tw, 1001),
-                         (life_skills.BAG_FULL, {}))
-        self.assertEqual(full, before)
+    def test_full_destination_rolls_back_costs(self):
+        self.assertEqual(self.start(), 0)
+        self.state['identity_stuffs_data'] = {'capacity': TW.get('stuff_config', 27)['initial_num']}
+        for i in range(1, self.state['identity_stuffs_data']['capacity'] + 1):
+            self.state['identity_stuffs_data'][f'{i:024x}'] = dict(No=348008, index=i, wrap_count=1)
+        before = deepcopy(self.state)
+        self.assertEqual(self.finish(), (life_skills.BAG_FULL, {}))
+        self.assertEqual(self.state, before)
 
-    def test_finish_collect_wrong_target_and_lost_skill(self):
-        state = character()
-        before = deepcopy(state)
-        self.assertEqual(life_skills.finish_collect(state, TW, 1001),
-                         (life_skills.COLLECT_DATA_INVALID, {}))
-        self.assertEqual(state, before)
-        state['interactcom_skill']['collect'] = {'entity_id': 1001, 'tool_id': TOOL_NO,
-                                                 'skill_id': 2, 'accelerate': 0}
-        before = deepcopy(state)
-        self.assertEqual(life_skills.finish_collect(state, TW, 1001),
-                         (life_skills.NOT_COLLECTED_SKILL, {}))
-        self.assertEqual(life_skills.finish_collect(state, TW, 999),
-                         (life_skills.COLLECT_DATA_INVALID, {}))
-        self.assertEqual(state, before)
+    def test_finish_rechecks_position_tool_and_skill(self):
+        self.assertEqual(self.start(), 0)
+        body = self.player.actor.body
+        original = body.position
+        body.position = TW.get('spaces.s5.interactPointStuff', 100241)['position']
+        self.assertEqual(self.finish()[0], 109306)
+        body.position = original
+        self.state[NORMAL_BAG][self.iid]['tools_durability'] = 39
+        self.assertEqual(self.finish()[0], 109311)
+        del self.state[NORMAL_BAG][self.iid]
+        self.assertEqual(self.finish()[0], 109310)
+        del self.root['collect_skill'][1]
+        self.assertEqual(self.finish()[0], 109308)
+        self.assertEqual(self.state['base']['vitality'], 6000)
 
 
 class OccupyAndAttrs(unittest.TestCase):
@@ -687,7 +670,7 @@ class FreeCompose(unittest.TestCase):
             self.assertEqual(life_skills.free_compose(state, TW, formula, {341011: 1},
                                                       rng=FakeRng())[0], 109463, formula)
         for bad in (1, {'341011': -1}, {341011: 0}, [(341011, '1')], None, {341011: True},
-                    [341011, 1]):
+                    [341011, 1], {'²': 1}, {'1' * 5000: 1}):
             self.assertEqual(life_skills.free_compose(state, TW, 18, bad, rng=FakeRng())[0],
                              109314, bad)
         self.assertEqual(life_skills.free_compose(state, TW, 18, {341012: 1},
@@ -795,29 +778,25 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [1, 0]})
         self.assertEqual(state['base']['gold'], 1000)
         self.assertEqual(await game.call('rpc_interactcom_collect', 1001, TOOL),
-                         [('rpc_interactcom_collect_back', [0])])
-        self.assertEqual(game.state()['interactcom_skill']['collect'],
-                         {'entity_id': 1001, 'tool_id': TOOL_NO, 'skill_id': 1, 'accelerate': 0})
-        self.assertEqual(await game.call('rpc_interactcom_collect_accelerate', 1001, 0),
-                         [('rpc_interactcom_collect_accelerate_back',
-                           [0, {'collect_id': 1001, 'accelerate_level': 0}])])
-        self.assertEqual(game.state()['interactcom_skill']['collect']['accelerate'], 1)
-        self.assertEqual(await game.call('rpc_interactcom_collect_accelerate', 1001, 0),
-                         [('rpc_interactcom_collect_accelerate_back',
-                           [152515, {'collect_id': 1001, 'accelerate_level': 0}])])
-        self.assertEqual(await game.call('rpc_ahead_finish_collect', 1001),
-                         [('rpc_interactcom_finish_collect_back', [0])])
-        state = game.state()
-        self.assertEqual(state['interactcom_skill']['collect'], {})
-        self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [1, 3]})
+                         [('rpc_interactcom_collect_back', [109306])])
+        await game.server_event('tool', lambda data: put(data, 348008))
+        wire = visible_resource(game.player)
+        start = time.time()
+        with patch.object(life_skills, 'time', SimpleNamespace(time=lambda: start)):
+            self.assertEqual(await game.call('rpc_interactcom_collect', wire, f'{1:024x}'),
+                             [('rpc_interactcom_collect_back', [0])])
+            self.assertEqual((await game.call('rpc_interactcom_collect_accelerate', wire, 0))[0][1][0], 0)
+            self.assertEqual(await game.call('rpc_ahead_finish_collect', wire),
+                             [('rpc_interactcom_finish_collect_back', [109306])])
+        with patch.object(life_skills, 'time', SimpleNamespace(time=lambda: start+31)):
+            self.assertEqual(await game.call('rpc_ahead_finish_collect', wire),
+                             [('rpc_interactcom_finish_collect_back', [0])])
         game.relog()
         state = game.state()
-        self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [1, 3]})
+        self.assertEqual(state['interactcom_skill']['collect_skill'], {1: [2, 10]})
         self.assertEqual(state['base']['gold'], 1000)
-        self.assertEqual(await game.call('rpc_ahead_finish_collect', 1001),
+        self.assertEqual(await game.call('rpc_ahead_finish_collect', wire),
                          [('rpc_interactcom_finish_collect_back', [109306])])
-        self.assertEqual(await game.call('rpc_interactcom_collect', 1002, '348033'),
-                         [('rpc_interactcom_collect_back', [109310])])
         self.assertEqual(await game.call('interact_com_learn_skill', '合成技能', 1, 1),
                          [('interact_com_learn_skill_back', [0, {'data': [1, 1]}])])
         state = game.state()
@@ -898,6 +877,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         before = game.state()
         calls = {
             'interact_com_learn_skill': (0, 1, 1), 'rpc_interactcom_collect': (1001, TOOL),
+            'rpc_interactcom_fish_pool_collect': (1, KEY_A),
             'rpc_interactcom_collect_accelerate': (1001, 0), 'rpc_ahead_finish_collect': (1001,),
             'rpc_interactcom_occupy_use': (501,), 'rpc_interactcom_release_use': (501,),
             'rpc_interactcom_get_build_interactcom_info': (1,),
@@ -925,6 +905,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await game.call('interact_com_learn_skill', 'bad', 'x', 1),
                          [('interact_com_learn_skill_back', [103008, {'data': [0, 0]}])])
         self.assertEqual(await game.call('rpc_interactcom_collect', 'x', 'abc'),
+                         [('rpc_interactcom_collect_back', [109306])])
+        self.assertEqual(await game.call('rpc_interactcom_fish_pool_collect', 'x', 'abc'),
                          [('rpc_interactcom_collect_back', [109306])])
         self.assertEqual(await game.call('rpc_interactcom_collect_accelerate', 'x', 'y'),
                          [('rpc_interactcom_collect_accelerate_back',

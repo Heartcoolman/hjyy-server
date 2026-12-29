@@ -670,7 +670,7 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
                           else self.world.add(_character(self.tw, guid=2))[0].actor)
                 self.assertIsNone(await self.begin(p, no, target=target.entity.wire_id))
 
-    async def test_on_end_replacement_211_228_and_310_326(self):
+    async def test_on_end_combo_and_pre_cast_target_replacement(self):
         p = self.world.add(_character(self.tw, school=2, level=40))[0]
         p.state['attr']['MP'] = 10**6
         self.assertIsNone(await self.begin(p, 211, now=100.0))
@@ -682,9 +682,9 @@ class CombatEngineTests(unittest.IsolatedAsyncioTestCase):
 
         p = self.world.add(_character(self.tw, school=3, level=40))[0]
         p.state['attr']['MP'] = 10**6
-        self.assertIsNone(await self.begin(p, 310, now=100.0))
-        self.assertEqual(p.combat.replaced_skills[310][0], 326)
-        self.assertIsNone(await self.begin(p, 326, now=100.1, tid=2))
+        self.assertEqual(await self.begin(p, 310, now=100.0), 'cast_target_not_visible')
+        self.assertNotIn(310, p.combat.replaced_skills)
+        self.assertIsNone(await self.begin(p, 326, now=100.1, target=p.actor.entity.wire_id))
         self.assertEqual(p.combat.cast.row['id'], 326)
 
     async def test_ignore_gcd_and_same_cd_bookkeeping(self):
@@ -864,19 +864,30 @@ class HitTests(unittest.IsolatedAsyncioTestCase):
         p = self.world.add(_character(self.tw, school=3, level=40, guid=1))[0]
         ally = self.world.add(_character(self.tw, school=3, level=40, guid=2,
                                          pos=(1.0, 0.0, 0.0)))[0]
+        second, outsider = self.world.add(*(_character(self.tw, school=3, level=40, guid=g,
+                                                      pos=(float(g), 0., 0.)) for g in (3, 4)))
+        team = object()
+        self.world.teams = SimpleNamespace(by_member={a.actor.entity.wire_id: team
+                                                      for a in (p, ally, second)})
         p.state['attr']['MP'] = 10**6
-        self.assertIsNone(await self._start(p, 310))
-        self.assertIsNone(await self._start(p, 326, tid=2))
-        async with p.lock, ally.lock:
+        self.assertIsNone(await self._start(p, 326, target=p.actor.entity.wire_id, tid=2))
+        # 3019 emits 32602 from server timers only. A caller may submit
+        # the animation's 32601, but not claim an extra tick in either form.
+        for key in (32602, b'326_1_32602'):
+            self.assertIsNone(_point(self.tw, p.combat.cast, key))
+        self.assertIsNotNone(_point(self.tw, p.combat.cast, 32601))
+        async with p.lock, ally.lock, second.lock, outsider.lock:
             reason = await report(self.world, p, (3,
                 [326, '326_1_32601', 0, 0,
-                 [[b'a', p.actor.entity.wire_id], [b'b', ally.actor.entity.wire_id]], b''], {}),
+                 [[b'', a.actor.entity.wire_id] for a in (p, outsider, ally, second)], b''], {}),
                 self.now)
         self.assertIsNone(reason)
         self.assertIn(3019, p.combat.effects)
-        self.assertIn(3036, p.combat.effects)
-        self.assertIn(3019, ally.combat.effects)
-        self.assertIn(3036, ally.combat.effects)
+        self.assertNotIn(3036, p.combat.effects)
+        for member in (ally, second):
+            self.assertIn(3019, member.combat.effects)
+            self.assertIn(3036, member.combat.effects)
+        self.assertFalse(outsider.combat.effects)
 
     async def test_group_heal_multiple_allies_heal_immunity_and_beheal_bonus(self):
         p = self.world.add(_character(self.tw, school=9, level=40, guid=1,

@@ -1,4 +1,4 @@
-"""TW main-story special monsters. One private view per task instance."""
+"""TW 63.1.1.79 main-story special monsters. One private view per task. server-only draft."""
 from dataclasses import replace
 import math
 import time
@@ -7,10 +7,11 @@ from hjyy.protocol.entity_id import new_id
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE_VERSION, NPC
 from hjyy.sync.schema import View
-from .battle_math import monster_attrs
-from . import cycled_tasks
+from .battle_math import _MONSTER_ATTRS, monster_attrs
+from . import b3_collect_look, cycled_tasks, p8_renwuzhi, tasks as late
+from .formula import evaluate, graphs
 from .chapter import DOING, FINISHED, TASKS, instances
-from .monsters import MonsterPoint, Stationary, _attack
+from .monsters import MonsterPoint, Stationary, _attack, check_template
 from .tables import TableError, position, positive
 from .visibility import Actor
 
@@ -64,7 +65,7 @@ def _placements(row, number):
     return _entries(row, number)
 
 
-def _eligible(actor, number, row, tid=None):
+def _eligible(tw, actor, number, row, tid):
     scene = actor.body.spaceno
     world_scene = row.get('special_monsters_world')
     pu = row.get('parallel_universes')
@@ -73,11 +74,25 @@ def _eligible(actor, number, row, tid=None):
         return False
     if row.get('task_type') == 3:
         # Only an owned school or guild ring with actual placements and lifetimes.
-        return (not pu and (tid == str(cycled_tasks.GUILD_LOOP)
+        return (not pu and (tid in (str(cycled_tasks.GUILD_LOOP), '70', '71')
                             or actor.body.school in row.get('school_no', ()))
                 and actor.body.level >= row.get('open_level', 1)
                 and bool(row.get('special_monsters_pos') and row.get('special_monsters_live_time')))
-    if pu is not None and pu != scene or row.get('task_type') != 1:
+    if pu is not None and pu != scene:
+        return False
+    if row.get('task_type') == 5:
+        from . import p9_guanshan, p9_jianghu_adventure
+        if p8_renwuzhi.active_task(tw, actor, number) or p9_guanshan.tutorial_eligible(tw, actor, row):
+            return True
+        # TW 14800, 14811, 14831, 14842 are private type-5 goal encounters.
+        # The validated adventure path handles 14842's self-referencing pre_task.
+        return (p9_jianghu_adventure.goal_task(tw, number)
+                and actor.body.level >= row['open_level']
+                and p9_jianghu_adventure.active_goal(actor.properties.snapshot(View.STORE), tw, number))
+    if row.get('task_type') == 2:
+        # Includes intermediate role steps omitted from chapter_task_order.
+        return late.active_extra(tw, actor.properties, row, tid)
+    if row.get('task_type') != 1:
         return False
     done = actor.properties.snapshot_root(FINISHED, View.OWNER)
     if done.get(number):
@@ -118,6 +133,48 @@ def can_credit(player, monster, now):
             and body.expires is not None and now < body.expires)
 
 
+def entry_hit(tw, player, monster, effects, hit, now):
+    """Apply the scene's real final rate only to the owner's story boss.
+
+    buffs 30553, 30554, 30596 and 30910 describe RATE_UP_FINAL_REAL as
+    +100%, +200%, -30% and -100%. Only scene_info[74].entre_add_buff has
+    this field (31188). Applying it after the capped RATE_UP_FINAL graph is
+    a server-only inference. Leave ordinary encounters and other buffs alone.
+    """
+    point = monster.body.point
+    if (not point.task_id or point.template.get('base_type') != 'BOSS'
+            or hit.heal or not can_credit(player, monster, now)):
+        return hit
+    for no in tw.get('scene_info', point.scene).get('entre_add_buff', ()):
+        effect = effects.get(no)
+        if (not effect or effect.scene != point.scene or effect.start > now
+                or effect.duration and now >= effect.start + effect.duration):
+            continue
+        rate = effect.row.get('RATE_UP_FINAL_REAL')
+        if rate and effect.row == tw.get('buffs', f'{no}_1'):
+            return replace(hit, amount=int(hit.amount * max(0, 1 + rate)))
+    return hit
+
+
+def _story_attrs(tw, template):
+    try:
+        return monster_attrs(tw, template)
+    except TableError as exc:
+        if exc.reason != 'invalid_health':
+            raise
+        # TW 81103 has positive fractional HP (6564 × 0.0001). The wire HP
+        # is integral. Round up only sub-unit caps, never zero/negative rows.
+        leaves = {v[1]: 1 for v in graphs()['monster']['nodes']
+                  if v[0] == 'NameExpr' and v[1].startswith('MO_X4_')}
+        level = template['level']
+        leaves.update(sys_d_name='monsters', monster_id=template['No'], monster_level=level)
+        attrs = evaluate(tw, 'monster', _MONSTER_ATTRS, leaves)
+        if not 0 < attrs['HP_MAX'] < 1:
+            raise
+        cap = math.ceil(attrs['HP_MAX'])
+        return dict(attrs, HP=cap, HP_MAX=cap, level=level)
+
+
 def story_monster_point(tw, actor, row, scene, no, xyz, yaw, duration, tid):
     """Build a private MonsterPoint resolving story create_monster_level_mode from tables.
 
@@ -137,17 +194,14 @@ def story_monster_point(tw, actor, row, scene, no, xyz, yaw, duration, tid):
     if not positive(level):
         level = row.get('open_level') or actor.body.level or 1
     level = int(level)
-    if template.get('level') != level:
+    if template.get('level') != level or row.get('task_type') == 2:
         template = dict(template, level=level)
-        display = tw.get('monsters_show', no)
-        if (template.get('No') != no or display.get('No') != no
-                or not positive(display.get('model_id'))):
-            raise TableError('monsters', no, reason='invalid_template')
+        check_template(tw, no, template)
         proto = tw.get('proto_monsters', template['prototype_id'])
         innate = tuple(tw.get('buffs', f'{n}_1') for n in template.get('birth_buff', ()))
         return MonsterPoint(
             scene, 0, no, Stationary(xyz, yaw), template,
-            monster_attrs(tw, template), innate, _attack(tw, proto),
+            _story_attrs(tw, template), innate, _attack(tw, proto),
             proto.get('death_remain_time', 8), None, tid)
     return MonsterPoint.template_at(tw, scene, 0, no, xyz, yaw, task_id=tid)
 
@@ -171,28 +225,37 @@ def _banquet_ally(world, row, duration):
     return Actor(entity, props, Stationary(tuple(xyz), float(yaw)), 0, no)
 
 
-def reconcile(world, player):
+def reconcile(world, player, *, now=None):
     """Synchronous; call under the owner lock or before the player is activated."""
     view, actor = player.view, player.actor
     scene = actor.body.spaceno
-    now = time.time()
+    if now is None:
+        now = time.time()
     tasks = actor.properties.snapshot_root(TASKS, View.OWNER)
     desired = {}
     for tid, task in instances(tasks):
         if task['state'] != DOING or task.get('ID') != tid:
             continue
         row = world.tw.get('tasks', task['No'])
-        if not _eligible(actor, task['No'], row, tid):
+        if not _eligible(world.tw, actor, task['No'], row, tid):
             continue
         progress = task.get('kill_special_monsters_num', {})
         quotas = quotas_of(row)
+        remaining = {no: count - progress.get(no, 0) for no, count in quotas.items()}
         occurrences = {}
+        slots = []
         for no, xyz, yaw, duration in _entries(row, task['No']):
             occ = occurrences.get(no, 0)
             occurrences[no] = occ + 1
-            if occ >= quotas.get(no, 0) - progress.get(no, 0):
-                continue
             key = (tid, no) if occ == 0 else (tid, no, occ)
+            slots.append((key, no, xyz, yaw, duration))
+        # Preserve surviving siblings when a lower-index copy dies first.
+        # A corpse keeps its own key until its Die event has been delivered.
+        for key, no, xyz, yaw, duration in sorted(slots, key=lambda s: s[0] not in view.private_monsters):
+            existing = view.private_monsters.get(key)
+            if remaining.get(no, 0) <= 0 or existing and existing.body.died is not None:
+                continue
+            remaining[no] -= 1
             desired[key] = (row, no, xyz, yaw, duration)
     view.expired_monsters.intersection_update(desired)
     current = view.private_monsters
@@ -200,7 +263,12 @@ def reconcile(world, player):
         if key in current or key in view.expired_monsters:
             continue
         # No global placement serial exists. monster/__init__.py:31 defaults to 0.
-        point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
+        try:
+            point = story_monster_point(world.tw, actor, row, scene, no, xyz, yaw, duration, key[0])
+        except TableError as exc:
+            if exc.reason != 'missing_model':
+                raise
+            continue  # Never publish a bad actor or grant its kill credit.
         ai = point.template.get('ai_SM')
         deck = (row['no'] in (15238, 15256, 15244)
                 and ai in ('haichuan_monster_melee_circle_fsm', 'xinhaichuan_elite_monster_fsm'))
@@ -219,7 +287,10 @@ def reconcile(world, player):
         if scene == 74 and row['no'] == 50607 and no == 81022:
             mob.body.story_ally = _banquet_ally(world, row, duration)
         current[key] = mob
+    training = b3_collect_look.training_monster(world, player, now)
     for key in current.keys() - desired.keys():
+        if key == training:
+            continue
         # Let the killing blow's Die packet reach the victim before despawn.
         if current[key].body.died is None:
             del current[key]
@@ -228,8 +299,11 @@ def reconcile(world, player):
 
 def tick(world, player, now):
     view = player.view
-    if view.story_revision != player.actor.properties.revision:
-        reconcile(world, player)
+    if view.expired_monsters or view.story_revision != player.actor.properties.revision:
+        # Retire expired subscriptions for one tick, then rebuild only active,
+        # uncredited placements with fresh entity IDs and a full TW lifetime.
+        view.expired_monsters.clear()
+        reconcile(world, player, now=now)
     for key, mob in list(view.private_monsters.items()):
         body = mob.body
         if body.died is not None:

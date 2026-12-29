@@ -397,10 +397,10 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         navigate = registry.by_name[NAVIGATE]
         self.assertEqual((unlock.arity, unlock.wire_signatures), ((1,), ((1, ()),)))
         self.assertEqual((change.arity, change.wire_signatures), ((1,), ((1, ()),)))
-        self.assertEqual(navigate.wire_signatures, ((1, ()), (0, ('pos',))))
-        self.assertEqual(navigate.signatures, {(1, 0), (0, 1)})
+        self.assertEqual(navigate.wire_signatures, ((0, ()), (1, ()), (0, ('pos',))))
+        self.assertEqual(navigate.signatures, {(0, 0), (1, 0), (0, 1)})
         self.assertEqual(navigate.match_keywords(0, {'pos': [1, 2, 3]}), ('pos',))
-        self.assertEqual(self.catalog.by_name[NAVIGATE].sampled_arities, ((0, 1), (1, 0)))
+        self.assertEqual(self.catalog.by_name[NAVIGATE].sampled_arities, ((0, 0), (0, 1), (1, 0)))
         self.assertEqual(self.catalog.by_name[UNLOCK].sampled_arities, ((1, 0),))
         self.assertEqual(self.catalog.by_name[CHANGE].sampled_arities, ((1, 0),))
 

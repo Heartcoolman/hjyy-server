@@ -43,7 +43,7 @@ async def handle(session, name, args):
         if not all(isinstance(v, bytes) for v in args[:2]) or type(args[2]) is not int:
             raise ValueError('Invalid version request')
         session.version = tuple(args)
-        await session.reply('rpc_hotfix', client_hotfix.entries(config))
+        await session.reply('rpc_hotfix', client_hotfix.entries(config, app.avatar_members.current.by_name))
         session.transition('WAIT_LOGIN')
     elif name == 'sdk_login':
         uid = local_uid(*args, config)

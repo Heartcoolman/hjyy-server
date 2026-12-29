@@ -504,7 +504,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(state['character']['used_ability_points'], {4: 1, 5: 2})
         # rejected shapes/attributes do not mutate state
         for raw, code in ((None, 800042), (17, 800042), (999, 800042),
-                          (True, 800042), ({'x': 1}, 800042)):
+                          (True, 800042), ({'x': 1}, 800042), ({'1' * 5000: 1}, 800042)):
             clean = {'character': root_state(ability_points=2)}
             snapshot = copy.deepcopy(clean)
             result = p8_mingge.add_ability_point(clean, self.tw, raw)
@@ -945,8 +945,10 @@ class FaceRules(unittest.TestCase):
         self.assertEqual(p8_mingge.equip_face(state, self.tw, 1, 102)
                          ['error_code'], 0)
         self.assertEqual(state['character']['equip_faces'], {1: 102})
-        self.assertEqual(p8_mingge.equip_face(state, self.tw, 1, 999)
+        self.assertEqual(p8_mingge.equip_face(state, self.tw, 1, 1)
                          ['error_code'], 17)
+        self.assertEqual(p8_mingge.equip_face(state, self.tw, 1, 999)
+                         ['error_code'], 14)
         for pos in (0, 7, None, '1', True):
             clean = {'character': root_state(faces=copy.deepcopy(faces))}
             self.assertEqual(p8_mingge.equip_face(clean, self.tw, pos, 101)
@@ -1426,7 +1428,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.session.reply.assert_awaited_once_with(CHARACTER, payload)
         self.assertEqual(self.world.order, [('reply', CHARACTER, payload)])
         self.assertEqual(len(self.world.receipts), 1)
-        for args, code in (((2, 101), 15), ((1, 999), 17), ((0, 101), 16)):
+        for args, code in (((2, 101), 15), ((1, 1), 17), ((1, 999), 14), ((0, 101), 16)):
             await self.call('character_equip_face', *args)
             expected = {'event': 9, 'error_code': code,
                         'data': {'pos': args[0], 'face_id': args[1]}}

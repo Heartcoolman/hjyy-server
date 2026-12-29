@@ -234,6 +234,11 @@ class Visits(OfflineTest):
             await self.admin.execute('@map 2104')
             await a.transferred()
             player = self.world.players[guid]
+            await a.call('loading_completed', [])
+            await a.time_sync()
+            self.assertFalse(player.travel.loading_hint_seen)
+            self.assertTrue(player.pending)
+            self.assertEqual(self.server.gaps.counts['movement', 'loading_completed', 'invalid_loading_info'], 1)
             for destination in (2104, 74):
                 if destination == 74:
                     await self.admin.execute('@map home')

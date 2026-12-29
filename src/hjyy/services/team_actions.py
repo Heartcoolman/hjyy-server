@@ -146,7 +146,7 @@ class Requests:
             raise Denied(tc.NO_TARGET)
         found = []
         for team in self.book.groups.values():
-            if (target and target != team.base['target'] or not self.book.active(team.leader)
+            if (target and target != team.base['target']
                     or self.book.blocked(self.pid, team.leader)):
                 continue
             try:
@@ -170,8 +170,9 @@ class Requests:
         team = self.find(tid)
         if integer(target) not in (0, team.base['target']):
             raise Denied(tc.TARGET_ERROR)
-        if not self.book.active(team.leader):
-            raise Denied(tc.OFFLINE)
+        # TeamHandler:259,305,311. SERVER_DRAFT_POLICY: the directory
+        # outlives a dropped leader. Only the returning leader can approve
+        # an unexpired request. No implicit join or offline auto-accept.
         self.available(self.pid, team)
         if self.pid in team.applications:
             raise Denied(tc.APPLIED)
@@ -325,6 +326,14 @@ async def handle(session, name, args):
             if name != 'team_deal_invite':
                 directory.expire(request.now)
             try:
+                # homeland_lm_set:186,188 adds 'homeland_xiayuan'. Reject
+                # before the ordinary two-argument check or invitation.
+                if name == 'team_invite' and len(args) == 3:
+                    raise Denied(tc.FORBIDDEN)
+                # imp_gm.gm_to_all_client:424 sends $to_team(tid, '0')
+                # without TeamHandler.apply's cross-server context.
+                if name == 'team_apply' and len(args) == 2:
+                    raise Denied(tc.FORBIDDEN)
                 if name in ('team_invite', 'team_deal_invite'):
                     from .p12_combat_dungeon_gaps import check_invite
                     await check_invite(world, player, name, args)

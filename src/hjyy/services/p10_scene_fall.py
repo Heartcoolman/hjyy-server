@@ -73,25 +73,42 @@ async def _effect(world, player, config, on, patch):
     return receipts
 
 
+def _observed(player, data, now):
+    # FallHurtService._on_fallhurt:364 filters die/skill/navigating/follow.
+    # Two seconds is the local report lifetime, never a rolling sum of
+    # heights from unrelated transforms or periodic world ticks.
+    travel = player.travel
+    if travel is None:
+        return data.dropped if now <= data.drop_until else 0.
+    receipt = travel.landing
+    if (receipt and receipt.epoch == player.view.epoch and receipt.scene == player.actor.body.spaceno
+            and 0 <= now - receipt.at <= 2. and not player.pending and not player.combat.cast
+            and not (player.air.active or player.air.playback or player.air.scripted
+                     or getattr(player, 'roof', None) or travel.relocation)):
+        return receipt.height
+    return 0.
+
+
 async def _report(world, player, data, fall, cfg, args):
     height, water = args[:2]
+    observed = _observed(player, data, time.monotonic())
     if (cfg is None or type(height) is not int or not 0 < height <= 10000
             or type(water) is not bool or player.combat.dead
             or world.tw.get('scene_info', data.scene).get('space_type') != 0
-            or data.drop_until < time.monotonic()
+            or observed <= 0.
             or water != bool(root(player, 'jump').get('InWater'))):
         _fail(5, INVALID, 'unobserved_fall')
     if len(args) == 4:
         if height != 1000 or water or args[2] is not False or type(args[3]) is not int or args[3] != 2:
             _fail(5, INVALID, 'bad_jump_report')
         # This cue is not an authorization to synthesize 1,000m of descent.
-        height = int(data.dropped)
-    if abs(height - data.dropped) > 2:
+        height = int(observed)
+    if abs(height - observed) > 2:
         _fail(5, INVALID, 'fall_height_mismatch')
     if fall['is_disabled']:
         _fail(5, DISABLED, 'already_injured')
     attrs = root(player, 'attr')
-    altitude = min(height, data.dropped)
+    altitude = min(height, observed)
     portion = max(0.0, cfg['m_value'] * (altitude ** cfg['X_value']) + cfg['N_value'])
     if altitude <= cfg['safe_value'] or water:
         portion = 0.0
@@ -105,6 +122,8 @@ async def _report(world, player, data, fall, cfg, args):
         receipts = await _effect(world, player, cfg, True, patch)
     elif damage:
         receipts = await commit(world, [(player, patch)])
+    if player.travel is not None:
+        player.travel.landing = None
     data.dropped = data.drop_until = 0.0
     await finish(world, receipts, player)
     await deliver(player, *_packet(5, damage=damage))

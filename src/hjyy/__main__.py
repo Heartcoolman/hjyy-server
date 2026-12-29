@@ -10,6 +10,7 @@ import sys
 from hjyy.app import Server
 from hjyy.config import Config, ROOT
 from hjyy.gateway.handshake import local_pair
+from hjyy.services.tw_export import require_runtime_data
 
 
 async def serve(cfg, gm_port):
@@ -19,12 +20,11 @@ async def serve(cfg, gm_port):
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, done.set)
     print('正在加载台服 63.1.1.79 的数据表…', flush=True)
+    require_runtime_data(server=True)
     async with AsyncExitStack() as stack:
         key = local_pair(cfg.runtime / 'keys')
         app = await stack.enter_async_context(Server(cfg, key))
         count = len(app.world.tw.rows)
-        if count != 2210:
-            raise ValueError(f'需要 2210 张表，实际找到 {count} 张。请检查 data/tw。')
         if gm_port is not None:
             from hjyy.gm import GmServer, GmService
             from hjyy.services.console import Console

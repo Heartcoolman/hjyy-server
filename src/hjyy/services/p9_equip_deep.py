@@ -30,7 +30,7 @@ from random import SystemRandom
 from hjyy.sync.equipment import ATTRS, BAG, WORN
 from hjyy.sync.live import FieldError, INSTANCE_ID
 from hjyy.sync.p9_equip_deep import EQUIP_ITEM_CHILDREN, iter_items
-from . import day_play, equip_growth as growth, equip_rebuild, equip_upgrade as upgrade
+from . import day_play, economy_core as economy, equip_growth as growth, equip_rebuild, equip_upgrade as upgrade
 from .task_items import NORMAL_BAG, item_entries
 
 # common/consts/equip_attr_consts, common/errcode and TW text_msg.
@@ -56,10 +56,9 @@ def _key(raw_id):
 
 
 def _equip(state, tw, raw_id):
-    found = growth._locate(state, _key(raw_id))
-    if not found:
+    item = economy.equipment_item(state, _key(raw_id))
+    if not item:
         return None, None
-    item = found[1]
     row = growth._row(tw, item)
     if not row or row.get('level_require', 0) > MAX_LEVEL:
         return None, None
@@ -143,11 +142,7 @@ def saved_fields(item, tw, row):
 
 
 def _pay(state, tw, item, coin, goods):
-    bound = growth._uses_bound_material(state, tw, goods)
-    err = upgrade.pay(state, coin, goods)
-    if not err and bound:
-        item['bind'] = 1
-    return err
+    return upgrade.pay(state, coin, goods, tw=tw, inherit=item)
 
 
 def purify(state, tw, raw_id, *, enhance=False):
@@ -354,9 +349,8 @@ def _change_jade(state, tw, holder, field, switch):
         target = _jade_no(tw, level, 1 - side)
         if target != tw.get('stuff_items', holder[field])['mingzhui_side_stuff_id']:
             return JADE_SIDE
-        if state['base'].get('silver', 0) < price:
+        if not economy.pay(economy.Debit(state['base'], 'silver', price)):
             return SILVER
-        state['base']['silver'] -= price
     else:
         if level >= misc['max_level']:
             return JADE_CAP
@@ -394,7 +388,10 @@ def _equip_jade(state, tw, op, raw_id, stuff_id=None):
         stack = state[NORMAL_BAG].get(key)
         if not stack or not _jade(tw, stack['No']) or stack['wrap_count'] != 1:
             return INVALID_JADE
-        del state[NORMAL_BAG][key]
+        bag = state[NORMAL_BAG]
+        plan = economy.materials(bag, {}, selected={key: 1})
+        if plan is None or not plan.consume(bag):
+            return INVALID_JADE
         if slot:
             err = _give(state, tw, {slot: 1}, True)
             if err:
@@ -432,16 +429,18 @@ def _compose(state, tw, target_no, selected):
             return JADE_SIDE
         chosen[key] = (stack.get('bind', 0), stack.get('ts_sale_lock', 0), jade[0], count)
     need = tw.get('mingzhui_compose_mapping', target[0])['compose_num']
-    for key, (bind, _, level, count) in sorted(chosen.items(), key=lambda pair: pair[1][:3]):
+    consumed = {}
+    for key, (_, _, level, count) in sorted(chosen.items(), key=lambda pair: pair[1][:3]):
         need -= tw.get('mingzhui_compose_mapping', level)['compose_num'] * count
-        bag[key]['wrap_count'] -= count
-        if not bag[key]['wrap_count']:
-            del bag[key]
+        consumed[key] = count
         if need <= 0:
+            plan = economy.materials(bag, {}, selected=consumed)
+            if plan is None or not plan.consume(bag):
+                return INVALID_JADE
             output = {target_no: 1}
             if need < 0:
                 output[_jade_no(tw, 1, target[1])] = -need
-            return _give(state, tw, output, bind)
+            return _give(state, tw, output, plan.bound)
     return LACK_STUFF
 
 
@@ -453,7 +452,7 @@ def _bag_jade(state, tw, op, raw_id):
     if op in ('upgrade', 'switch_side'):
         return _change_jade(state, tw, stack, 'No', op == 'switch_side')
     misc = tw.get('mingzhui_misc', 1)
-    no, bound = stack['No'], bool(stack.get('bind'))
+    no, hammer = stack['No'], {}
     if op == 'stuff_decompose':
         if no != misc['auth_stuff_id'] or not tw.get('stuff_items', no).get('mingzhui_is_peace'):
             return INVALID_JADE
@@ -466,16 +465,15 @@ def _bag_jade(state, tw, op, raw_id):
         step = tw.get('mingzhui_compose_mapping', level)
         if op == 'decompose_to_peace':
             hammer = {misc['decompose_stuff_id']: 1}
-            bound = bound or growth._uses_bound_material(state, tw, hammer)
-            if upgrade.pay(state, 0, hammer):
-                return LACK_STUFF
             output = {misc['peace_id']: step['decompose_num']}
         elif level > 1:
             output = {_jade_no(tw, 1, side): step['compose_num']}
         else:
             return JADE_LEVEL
-    del bag[key]
-    return _give(state, tw, output, bound)
+    plan = economy.materials(bag, hammer, tw=tw, selected={key: 1})
+    if plan is None or not plan.consume(bag):
+        return LACK_STUFF
+    return _give(state, tw, output, plan.bound)
 
 
 def apply_forge_skill(item, tw, row, table, book, *, rng=None):
@@ -589,6 +587,12 @@ def teji_xiuwei(item, tw):
     return total + peak - peak_discount
 
 
+def worn_teji_xiuwei(state, tw):
+    """formula_player[486,2656]. Excludes bag, broken gear and jade previews."""
+    return sum(teji_xiuwei(item, tw) for item, _ in _active(state, tw)
+               if item.get('passive_skill') or item.get('own_skills'))
+
+
 def teji_attack_preview(state, tw):
     """stuff_info_special_skill:207, 雁行 description only, not a second stat grant."""
     copies = sum(item.get('passive_skill') == 87 for item, _ in _active(state, tw))
@@ -666,7 +670,7 @@ def inherit(state, tw, *args):
     if old is new:
         return growth.INHERIT_EMPTY
     if old_row['subtype'] != new_row['subtype']:
-        return INHERIT_SUBTYPE if purified else INVALID
+        return INHERIT_SUBTYPE if purified else growth.INHERIT_SLOT
     level = new_row.get('level_require', 1)
     price = next((row for row in tw.rows['inherit_cost'].values()
                   if row['level_min'] <= level <= row['level_max']), None)
@@ -709,7 +713,7 @@ def inherit(state, tw, *args):
 def bonuses(state, tw):
     """Only the additional unrounded values. equipment.bonuses already adds base refine."""
     result = Counter()
-    for item, row in _active(state, tw):
+    for item, row in sorted(_active(state, tw), key=lambda pair: pair[0]['No']):
         # Equip.get_equip_skill_attr:787 adds the active entry only.
         result.update(item.get('add_skill', {}))
         if item.get('purify_level'):

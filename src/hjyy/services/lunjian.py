@@ -68,8 +68,8 @@ WIN, LOSE = 'win', 'lose'
 
 # Facts that this branch could not verify. Each is left undone rather than guessed.
 GAPS = {
-    'result_display': 'LunjianResultUI opens from arena_do_event E_BATTLE_END (STATE_LUNJIAN), '
-                      'outside P4-F RPCs; only result_params() is provided',
+    'prepare_deadline': 'Use arena[1].prepare_during for ordinary 1v1 from pair creation. '
+                        'Both peers must land before damage is enabled.',
     'season_settlement': 'season reset, season_reward, reward_mail and max_score/last_score '
                          'are not settled',
     'reward_experience': 'rewards 2021 exp_id 2014 has no archived curve; no duel experience',
@@ -90,7 +90,6 @@ GAPS = {
     'below_open_level': 'no client errcode for level < 19; the request is dropped and recorded',
     'bucket_semantics': 'xiuwei_range band and map tier widening follow the dialog text only',
     'ask_timing': 'ask_to_add_wei after xiuwei_wait_time_server, add_map after map_time_next_level',
-    'return_rpc': 'arena_return_to_enter_battle_space is out of scope; return after back_time',
     'result_world_entities': 'client display report, never a verdict; recorded and ignored',
 }
 
@@ -198,6 +197,17 @@ def settle_score(root, tw, opponent_score, won):
     root['delta_score'] = after - before
     root['is_score_level_up'] = tier > score_level(tw, before)
     root['score_level'] = tier
+
+
+def settle_season(arena, root):
+    """SERVER_DRAFT_POLICY: use the signed lunjian_level delta on this board.
+
+    ArenaProp.add/dec_season_score:107,124 starts at arena[1].season_score
+    and never goes negative. The fixed win/fail awards there describe 天下会武.
+    No archived rule connects that tournament to ordinary 华山论剑.
+    """
+    arena['season_score'] = max(0, arena['season_score'] + root['delta_score'])
+    arena['last_finish_time'] = root['last_finish_time']
 
 
 def record_school(root, school, won):

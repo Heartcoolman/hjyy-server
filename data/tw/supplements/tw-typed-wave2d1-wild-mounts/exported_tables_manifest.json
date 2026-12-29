@@ -1,0 +1,49 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-27T14:21:42+0800",
+  "exported_count": 3,
+  "failed_count": 0,
+  "total_rows": 61,
+  "total_bytes": 83290,
+  "elapsed_sec": 0.01,
+  "exported": [
+    {
+      "table": "com_wild_animal",
+      "file": "tables/com_wild_animal.json",
+      "source": "bin_table",
+      "row_count": 10,
+      "col_count": 40,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 6222,
+      "sha256": "b19497543d5fca5dbb5bc246001a1d1c178a11d6ae54f3b50469a08971acbb1b"
+    },
+    {
+      "table": "wild_animal_map",
+      "file": "tables/wild_animal_map.json",
+      "source": "bin_table",
+      "row_count": 7,
+      "col_count": 3,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 896,
+      "sha256": "b20e3986f3a5e6b4f6ed079a4aeca5b518625508dd3c7f707f12ea8f915ae6c8"
+    },
+    {
+      "table": "wild_anim_fresh_config",
+      "file": "tables/wild_anim_fresh_config.json",
+      "source": "bin_table",
+      "row_count": 44,
+      "col_count": 9,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 76172,
+      "sha256": "7da23f9ec71ebb8fabbe452f4a238a55ea9dec2b0941599a337e718d67aa5bae"
+    }
+  ],
+  "failures": []
+}

@@ -86,6 +86,17 @@ class GuildForce(fixture.GuildCase):
         await self.db.chat(store.atomic, store.add_assets, self.gid, amount, 0, 0,
                            self.tw.get('guild_level', 1)['fortune_storage_max'])
 
+    def test_legacy_refresh_and_read_markers_are_independent(self):
+        now = int(time())
+        event = next(iter(self.tw.rows['forces_all_events']))
+        for marker in ({}, {'refreshed': now}, {'read': {event: now}}):
+            with self.subTest(keys=tuple(marker)):
+                data = {'guild': {}, fields.LOCAL: dict(marker)}
+                svc.refresh(data, self.tw, now)
+                self.assertEqual(data[fields.LOCAL], {'refreshed': now, 'read': marker.get('read', {})})
+                self.assertNotIn(fields.LOCAL, CATALOG.project(data, View.OWNER))
+                self.assertNotIn(fields.LOCAL, CATALOG.project(data, View.OBSERVER))
+
     async def test_concurrent_shop_routes_combined_cost_to_diamonds_and_restores(self):
         player = self.leader
         name = 'rpc_guild_buy_stuff'
@@ -253,7 +264,7 @@ class GuildForce(fixture.GuildCase):
         stamp = int(datetime(2026, 12, 26, tzinfo=day_play.TZ).timestamp())
         times = svc._window(self.tw, stamp)
         self.assertEqual(datetime.fromtimestamp(times['start_time'], day_play.TZ).weekday(), 0)
-        self.assertEqual(len(ROUTES), 77)
+        self.assertEqual(len(ROUTES), 78)
         self.assertEqual((await self.send(self.leader, 'get_all_cur_event'))[0][1], [{}])
         self.assertEqual((await self.send(self.leader, 'force_set_manifesto', '宣言'))[0][1][0], 116292)
         self.assertEqual((await self.send(self.member, 'navigate_guild_force_battle_to_pos'))[0][1],

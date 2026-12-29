@@ -9,6 +9,8 @@ def collision_radius(tw, actor):
     # common/misc.py:2568,3062. Ordinary scene monsters have no stage override.
     if actor.entity.kind == 'Monster':
         model = tw.get('monsters_show', actor.template)['model_id']
+    elif actor.entity.kind == 'BattleNpc':
+        model = tw.get('npcs_show', actor.template)['model_id']
     else:
         school = tw.get('school_show', actor.body.school)
         try:
@@ -33,6 +35,51 @@ def in_reach(tw, source, target, skill):
             return True
     return bool(horizontal and vertical and within(
         source.body.position, target.body.position, horizontal + collision_radius(tw, target), vertical))
+
+
+def incidental_target(skill):
+    # SkillChase._get_chase_type:261, skill_helper:418. An unturned,
+    # non-chasing self buff can carry the UI's selection through SkillBegin.
+    return (skill.get('target_type') == 0 and skill.get('type') == 4
+            and skill.get('chase') == 0 and skill.get('face') == 0
+            and (skill.get('target_party') == (4,)
+                 or skill.get('decontrol') == 1 and bool(skill.get('skill_begin_buff'))))
+
+
+def self_buff_point(skill, point):
+    """SkillHelper.do_hit:547 and Target.check_hit_target:697 retain the
+    selection on a point hit. Only a zero-damage, caster-only effect can
+    discard it. A sphere, fan or box still has to pass its own geometry.
+    """
+    if (not incidental_target(skill) or skill.get('attack_type') != 0
+            or point.get('area_type') != 1 or point.get('damage_pct') != 0):
+        return False
+    recipients = {buff.get('target') for buff in point.get('buffs') or () if buff}
+    return recipients == {1}
+
+
+def can_begin(tw, source, target, skill):
+    """Acquisition only. Hit points and field anchors still require in_reach."""
+    if source is target:
+        return True
+    if incidental_target(skill):
+        # Target._get_skill_targets:331–341 uses the acquisition cylinder.
+        horizontal = skill.get('find_distance_horizontal')
+        vertical = skill.get('find_distance_vertical')
+        if horizontal and vertical:
+            return within(source.body.position, target.body.position, horizontal, vertical)
+    if in_reach(tw, source, target, skill):
+        return True
+    # skill_chase:14–20,187–198,277–279. Only CHASE_FLASH_LIST can close
+    # distance in the activation itself. CHASE_WALK must arrive first. Never
+    # install the client's destination or extend a hit from the starting pose.
+    if skill.get('chase') in (4, 5, 6):
+        horizontal = skill.get('chase_distance_horizontal')
+        vertical = skill.get('chase_distance_vertical')
+        if horizontal and vertical:
+            return within(source.body.position, target.body.position,
+                          horizontal + collision_radius(tw, target), vertical)
+    return False
 
 
 def facing(source, target, skill):
@@ -62,7 +109,8 @@ def in_area(tw, origin, yaw, point, target):
     x += offset * forward_x
     z += offset * forward_z
     radius = collision_radius(tw, target)
-    area = point.get('area_type')
+    # Target.find_hit_entities:806 uses type for field rows without area_type.
+    area = point.get('area_type', point.get('type'))
     if area in (None, 1):
         # Single-target hits are already gated by locked target and in_reach.
         return True

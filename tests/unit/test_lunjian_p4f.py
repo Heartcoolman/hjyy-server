@@ -24,14 +24,15 @@ from hjyy.sync import live
 from hjyy.sync.lunjian import FIELDS, LUNJIAN, ROOT, ROOTS, blank, initialize, restore
 from hjyy.sync.schema import View
 from hjyy.sync.tw_permissions import verify_permissions
-from tests.e2e.world_case import WorldCase
+from tests.e2e.world_case import WorldCase, transfer_for_test
 from tests.simulator.protocol import apply_area_updates, read_prop
 
 EXTENDED = replace(live.CATALOG, children={**live.CATALOG.children, **ROOTS})
 HOME = 8  # 云梦, scene_info space_type 0, not a diagnostics visit scene.
 C2S = {'lunjian_add_hangup_time': 1, 'lunjian_add_map_bucket': 0, 'lunjian_add_wei_bucket': 0,
        'lunjian_match': 0, 'lunjian_remove_match': 0, 'lunjian_result_world_entities': 2,
-       'lunjian_reward': 0}
+       'lunjian_reward': 0, 'arena_get_prepare': 0, 'arena_get_battle_prepare_state': 0,
+       'arena_prepare': 0, 'arena_leave_battle_space': 0, 'after_loading_completed_for_test': 1}
 S2C = ('lunjian_do_event', 'rpc_lunjian_ask_to_add_map', 'rpc_lunjian_ask_to_add_wei',
        'rpc_lunjian_can_enter_prepare_space')
 
@@ -146,7 +147,7 @@ class Rules(unittest.TestCase):
         one.wider_wei = True
         self.assertTrue(queue._compatible(tw, one, far))
 
-    def test_routes_are_the_seven_client_calls(self):
+    def test_routes_are_the_client_calls(self):
         self.assertEqual({k: m.arity for k, m in imp_lunjian.ROUTES.items()},
                          {k: (n,) for k, n in C2S.items()})
         self.assertEqual({m.requires for m in imp_lunjian.ROUTES.values()}, {'catalog'})
@@ -268,6 +269,7 @@ class Requests(WorldCase):
             self.assertTrue(all(math.isclose(x, y, abs_tol=1e-3) for x, y in zip(c.xyz, point)))
         for c in (a, b):
             await self.land(c)
+            await self.request(c, 'arena_prepare')
         await self.wait(lambda: battle.state == arena.FIGHTING)
         self.assertEqual((self.ljroot(a)['is_in_map'], self.ljroot(b)['is_in_map']), (0, 0))
         return battle, home
@@ -325,8 +327,12 @@ class Requests(WorldCase):
             self.assertTrue(arena.apply_damage(world, pa, pb, 10**9)['dead'])
             self.assertIsNone(arena.apply_damage(world, pb, pa, 10))  # verdict is final
             results = await asyncio.gather(arena.settle(world, battle), arena.settle(world, battle))
+            # The arena loop may commit first. Duplicate calls then return the
+            # record while that loop is still delivering the two verdicts.
+            await self.wait(lambda: battle.state != arena.ENDED)
             self.assertEqual(battle.state, arena.SETTLED)
             self.assertIs(results[0], results[1])
+            self.assertIs(results[0], battle.record)
             await self.drain(a)
             await self.drain(b)
             ra, rb = a.properties[ROOT], b.properties[ROOT]
@@ -353,6 +359,7 @@ class Requests(WorldCase):
             self.assertEqual(self.ljroot(a)['day_finish_num'], 1)
             # Back to the original scene, position and a fresh space id.
             for client in (a, b):
+                await client.call(self.server.rpc_catalog.get('arena_leave_battle_space').index)
                 await self.until(client, 'on_teleport_in')
                 self.assertEqual((client.map_no, client.space_id), home[client][:2])
                 self.assertTrue(all(math.isclose(x, y, abs_tol=1e-3)
@@ -395,7 +402,8 @@ class Requests(WorldCase):
         async with self.client() as a, self.client() as b:
             await self.enter(a)
             await self.lv(a, 18)
-            self.assertEqual(self.events(await self.request(a, 'lunjian_match')), [])
+            self.assertEqual(self.events(await self.request(a, 'lunjian_match')),
+                             [(2, queue.ERR_MATCH_ENROLL_LEVEL_LIMIT, {})])
             self.assertEqual(self.ljroot(a)['is_in_map'], 0)
             self.assertTrue(any(k[1:] == ('lunjian_match', 'below_open_level')
                                 for k in world.app.gaps.counts))
@@ -448,11 +456,11 @@ class Requests(WorldCase):
             self.assertNotIn(b.entity.guid, arena.state(world).queue)
             self.assertIsNone(arena.battle_for(world, self.player(b)))
             # Not a main-world scene: 2104 is space_type 1.
-            await self.admin.execute('@map 2104', guid=b.entity.guid)
+            await transfer_for_test(world, self.player(b), 2104)
             await self.until(b, 'on_teleport_in')
             await self.land(b)
             self.assertEqual(self.events(await self.request(b, 'lunjian_match')), [(2, 10, {})])
-            await self.admin.execute(f'@map {HOME}', guid=b.entity.guid)
+            await transfer_for_test(world, self.player(b), HOME)
             await self.until(b, 'on_teleport_in')
             await self.land(b)
             # Leaving while queued drops the entry; the next login clears the flag.
@@ -490,6 +498,7 @@ class Requests(WorldCase):
                     await self.until(c, 'on_teleport_in')
                     self.assertEqual(c.map_no, 1005)
                     await self.land(c)
+                    await self.request(c, 'arena_prepare')
                 await self.wait(lambda: battle.state == arena.FIGHTING)
             await self.until(a, 'on_teleport_in', seconds=8)
             self.assertEqual(a.map_no, HOME)

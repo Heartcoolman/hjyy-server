@@ -8,13 +8,15 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from hjyy.diagnostics.rpc_catalog import RpcCatalog
 from hjyy.entities.avatar_members import imp_p8_xingzhen as imp
 from hjyy.entities.avatar_members.registry import Registry
+from hjyy.services import day_play
 from hjyy.services import p8_renwuzhi as rw
 from hjyy.services import p8_ziwei as zw
 from hjyy.services.task_items import NORMAL_BAG, NormalItems, item_entries
@@ -22,6 +24,7 @@ from hjyy.services.tw_contracts import property_schema
 from hjyy.services.tw_data import TwData
 from hjyy.services.tw_export import EXPORT
 from hjyy.sync import p8_xingzhen as p8
+from hjyy.sync.p10_inventory import ROOTS as INVENTORY, STAR_BAG
 from hjyy.sync.engine import Properties
 from hjyy.sync.live import LIVE, LIVE_VERSION
 from hjyy.sync.schema import View
@@ -34,7 +37,7 @@ CARD_Z = 'Z' * 16
 
 
 def ts(*parts):
-    return int(datetime(*parts).timestamp())
+    return int(datetime(*parts, tzinfo=ZoneInfo('Asia/Taipei')).timestamp())
 
 
 NOW = ts(2023, 4, 10, 12, 0, 0)
@@ -43,9 +46,8 @@ BEFORE_CHANGE = ts(2023, 1, 10, 12, 0, 0)
 
 
 def bag_count(state, number):
-    bag = state.get(NORMAL_BAG) or {}
-    return sum(item.get('wrap_count', 0) for _, item in item_entries(bag)
-               if item.get('No') == number)
+    return sum(item.get('wrap_count', 0) for root in (NORMAL_BAG, STAR_BAG)
+               for _, item in item_entries(state.get(root, {})) if item.get('No') == number)
 
 
 def ref_weighted(rng, pairs, weight_index):
@@ -365,7 +367,7 @@ class Root(unittest.TestCase):
         base = LIVE.children['base']
         merged_base = replace(base, children={**base.children, **p8.BASE_FIELDS})
         merged = replace(LIVE, children={
-            **LIVE.children, **p8.ROOTS, 'base': merged_base})
+            **LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG], 'base': merged_base})
         verify_permissions(merged)
         props = Properties(1, merged, LIVE_VERSION,
                            {'base': {'level': 1, 'festival_coins': {1141: 5}}})
@@ -406,6 +408,27 @@ class Root(unittest.TestCase):
             f'{d}_1_0': {'level': 0, 'exp': 0} for d in (1, 2, 3, 4)})
         with self.assertRaises(TypeError):
             p8.restore([])
+
+    def test_restore_pool_indices_lottery_and_progress_are_idempotent(self):
+        from hjyy.sync.live import CATALOG, restore_p8
+        data = {p8.DRAW_ROOT: {
+            7: dict(total_draw_times_reward=dict(draw_times=500, received=NOW)),
+            8: dict(xy_lottery=dict(pool_index=8, reward_records={1: NOW})),
+        }, 'valentine': {'pre_task_finished': True}}
+        CATALOG.validate(data)
+        self.assertTrue(restore_p8(data, self.tw))
+        stored = CATALOG.project(data, View.STORE)
+        self.assertFalse(restore_p8(data, self.tw))
+        self.assertEqual(stored, CATALOG.project(data, View.STORE))
+        owner = CATALOG.project(data, View.OWNER)
+        self.assertIs(owner['valentine']['pre_task_finished'], True)
+        pools = owner[p8.DRAW_ROOT]
+        self.assertEqual(set(pools), set(self.tw.rows[p8.DRAW_ROOT]))
+        self.assertEqual(pools[7]['total_draw_times_reward']['received'], NOW)
+        self.assertEqual(pools[7]['total_draw_times_reward']['draw_times'], 500)
+        self.assertEqual(pools[8]['xy_lottery'], {1: dict(reward_records={1: NOW}, reward_pool={})})
+        self.assertEqual(pools[13]['xy_lottery'][1]['reward_records'], {})
+        self.assertFalse({p8.DRAW_ROOT, 'valentine'} & CATALOG.project(data, View.OBSERVER).keys())
 
     def test_properties_projection_hides_server_only_bookkeeping(self):
         state = {'base': {'level': 160, 'gold': 0}}
@@ -486,11 +509,54 @@ class ZiweiRules(unittest.TestCase):
         self.assertEqual(zw.lvup_cost(tw, 1, 1), (2, 7000))
         self.assertEqual(zw.lvup_cost(tw, 2, 1), (3, 10000))
         self.assertEqual(zw.lvup_cost(tw, 3, 2), (6, 20000))
-        boundary = 5 * 3600 + 86400 * 10
-        self.assertEqual(zw.day_index(boundary), 10)
-        self.assertEqual(zw.day_index(boundary - 1), 9)
-        self.assertEqual(zw.day_index(5 * 3600), 0)
-        self.assertEqual(zw.day_index(5 * 3600 - 1), -1)
+        # Monday after an ISO year boundary. 13:00 must not reset again.
+        for h, m, s, day, week in ((4, 59, 59, date(2023, 1, 1), (2022, 52)),
+                                   (5, 0, 0, date(2023, 1, 2), (2023, 1)),
+                                   (12, 59, 59, date(2023, 1, 2), (2023, 1)),
+                                   (13, 0, 0, date(2023, 1, 2), (2023, 1))):
+            now = ts(2023, 1, 2, h, m, s)
+            self.assertEqual(day_play.game_day(tw, now), day)
+            self.assertEqual(day_play.week_of(day), week)
+            for module in (rw, zw):
+                self.assertEqual(module.day_index(now), day.toordinal())
+                self.assertEqual(module.day_index(now, tw), day.toordinal())
+
+    def test_migrate_overlapping_legacy_days_once_then_reset_at_five(self):
+        tw = self.tw
+        for now in (ts(2023, 4, 10, 5), ts(2023, 4, 10, 13)):
+            for old_stamp in (ts(2023, 4, 10, 5), now):
+                legacy = (old_stamp - 5 * 3600) // 86400
+                pool = rw.normalize_pool(dict(draw_reset_day=legacy, draw_times_today=7), 1, now, tw)
+                root = dict(daily_reset_day=legacy, upgrade_daily_times=2, dunwu_daily_times=1)
+                zw.reset_daily(root, now, tw)
+                state = {'base': {'gold': 200000}, p8.POKER_ROOT: {
+                    'purchase_reset_day': legacy, 'token_purchase_day_times': 1}}
+                self.assertEqual(rw.poker_exchange_token(state, tw, now)['e_c'], 0)
+                self.assertEqual(state['base']['gold'], 100000)
+                self.assertEqual(state[p8.POKER_ROOT]['purchase_reset_day'], rw.day_index(now))
+                for stamp in (ts(2023, 4, 10, 13), ts(2023, 4, 11, 4, 59, 59)):
+                    pool = rw.normalize_pool(pool, 1, stamp, tw)
+                    zw.reset_daily(root, stamp, tw)
+                    self.assertEqual((pool['draw_times_today'], root['upgrade_daily_times'],
+                                      root['dunwu_daily_times']), (7, 2, 1))
+                next_day = ts(2023, 4, 11, 5)
+                zw.reset_daily(root, next_day, tw)
+                self.assertEqual((root['upgrade_daily_times'], root['dunwu_daily_times']), (0, 0))
+                self.assertEqual(rw.normalize_pool(pool, 1, next_day, tw)['draw_times_today'], 0)
+                self.assertEqual(rw.poker_exchange_token(state, tw, next_day)['e_c'], 0)
+                self.assertEqual(state['base']['gold'], 90000)
+        ancient = dict(draw_reset_day=legacy - 2, draw_times_today=7)
+        self.assertEqual(rw.normalize_pool(ancient, 1, now, tw)['draw_times_today'], 0)
+
+    def test_pool_window_and_reward_switch_in_taipei(self):
+        pool = self.tw.get('renwuzhi_draw_card', 7)
+        start, end = ts(*pool['start_time']), ts(*pool['end_time'])
+        self.assertEqual([rw._in_window(pool, t) for t in (start-1, start, end-1, end)],
+                         [False, True, True, False])
+        base = self.tw.get('renwuzhi_draw_card', 1)
+        change = ts(*base['reward_change_time'])
+        self.assertEqual(rw._base_reward_no(base, change-1), base['reward_base'])
+        self.assertEqual(rw._base_reward_no(base, change), base['reward_base_c'])
 
     def test_insert_exp_matches_client_level_caps_and_drops_excess(self):
         tw = self.tw
@@ -519,10 +585,13 @@ class ZiweiRules(unittest.TestCase):
         tw = self.tw
         now = 1700000000
         state, items = fresh_state(tw, {3118022: 20}, gold=1000000)
-        payload = zw.upgrade(state, tw, 1, now)
+        first = Mock(choice=lambda keys: keys[0])
+        payload = zw.upgrade(state, tw, 1, now, first)
         keys = [f'{d}_1_0' for d in (1, 2, 3, 4)]
-        exp_nodes = {key: {'level': 1, 'exp': 0} for key in keys}
-        mingpu = {key: {'mingpu_no': key, 'level': 1, 'exp': 100} for key in keys}
+        exp_nodes = ziwei_nodes(1, 0, 0)
+        exp_nodes[keys[0]]['level'] = 1
+        mingpu = {key: {'mingpu_no': key, 'level': v['level'], 'exp': 100 * v['level']}
+                  for key, v in exp_nodes.items()}
         self.assertEqual(payload, {
             'errcode': 0, 'event': 'e_ziwei_upgrade',
             'data': {'mingpu_dict': mingpu, 'count': 1}})
@@ -533,13 +602,12 @@ class ZiweiRules(unittest.TestCase):
                          (0, 1, 0, zw.day_index(now)))
         self.assertEqual(bag_count(state, 3118022), 19)
         self.assertEqual(state['base']['gold'], 996500)
-        payload = zw.upgrade(state, tw, 1, now)
+        payload = zw.upgrade(state, tw, 1, now, first)
         self.assertEqual(payload['errcode'], 0)
-        self.assertEqual(payload['data']['mingpu_dict'],
-                         {key: {'mingpu_no': key, 'level': 1, 'exp': 100}
-                          for key in keys})
+        self.assertEqual(payload['data']['mingpu_dict'], mingpu)
         root = state[p8.ZIWEI_ROOT]
-        self.assertEqual(root['level'], {key: {'level': 1, 'exp': 100} for key in keys})
+        exp_nodes[keys[0]]['exp'] = 100
+        self.assertEqual(root['level'], exp_nodes)
         self.assertEqual((root['upgrade_daily_times'], bag_count(state, 3118022),
                           state['base']['gold']), (2, 17, 989500))
         payload = zw.upgrade(state, tw, 1, now)
@@ -553,18 +621,18 @@ class ZiweiRules(unittest.TestCase):
         root = state[p8.ZIWEI_ROOT]
         self.assertEqual((root['upgrade_daily_times'], bag_count(state, 3118022),
                           state['base']['gold']), (1, 13, 976000))
-        # A big multi-upgrade reaches level 5 on a fresh root and drops excess.
-        state2, _ = fresh_state(tw, {3118022: 100}, gold=1000000)
-        payload = zw.upgrade(state2, tw, 24, now)
+        # text_msg[143157]: 24 doses per chart, one chart per dose.
+        state2, _ = fresh_state(tw, {3118022: 300}, gold=1000000)
+        payload = zw.upgrade(state2, tw, 96, now)
         self.assertEqual(payload['errcode'], 0)
-        self.assertEqual(payload['data']['count'], 24)
+        self.assertEqual(payload['data']['count'], 96)
         self.assertEqual(payload['data']['mingpu_dict'],
                          {key: {'mingpu_no': key, 'level': 5, 'exp': 2400}
                           for key in keys})
         self.assertEqual(state2[p8.ZIWEI_ROOT]['level'],
                          {key: {'level': 5, 'exp': 0} for key in keys})
-        self.assertEqual(bag_count(state2, 3118022), 100 - 69)
-        self.assertEqual(state2['base']['gold'], 1000000 - 230500)
+        self.assertEqual(bag_count(state2, 3118022), 300 - 285)
+        self.assertEqual(state2['base']['gold'], 1000000 - 950500)
         before = copy.deepcopy(state2)
         payload = zw.upgrade(state2, tw, 1, now)
         self.assertEqual(payload, {
@@ -576,7 +644,7 @@ class ZiweiRules(unittest.TestCase):
         now = 1700000000
         state, _ = fresh_state(tw, {3118022: 10}, gold=1000000)
         before = copy.deepcopy(state)
-        for bad in (0, -1, 1.5, True, '1', 1001, None):
+        for bad in (0, -1, 1.5, True, '1', None):
             with self.subTest(times=bad):
                 payload = zw.upgrade(state, tw, bad, now)
                 self.assertEqual(payload, {
@@ -602,13 +670,13 @@ class ZiweiRules(unittest.TestCase):
                 '3_1_0': {'level': 0, 'exp': 0},
                 '4_1_0': {'level': 0, 'exp': 0},
             }}
-        payload = zw.upgrade(state, tw, 1, now)
+        payload = zw.upgrade(state, tw, 1, now, Mock(choice=lambda keys: keys[0]))
         self.assertEqual(payload['errcode'], 0)
         self.assertEqual(payload['data']['mingpu_dict'], {
             '1_1_0': {'mingpu_no': '1_1_0', 'level': 5, 'exp': 0},
             '2_1_0': {'mingpu_no': '2_1_0', 'level': 1, 'exp': 100},
-            '3_1_0': {'mingpu_no': '3_1_0', 'level': 1, 'exp': 100},
-            '4_1_0': {'mingpu_no': '4_1_0', 'level': 1, 'exp': 100},
+            '3_1_0': {'mingpu_no': '3_1_0', 'level': 0, 'exp': 0},
+            '4_1_0': {'mingpu_no': '4_1_0', 'level': 0, 'exp': 0},
         })
         self.assertEqual(state[p8.ZIWEI_ROOT]['level']['1_1_0'],
                          {'level': 5, 'exp': 0})
@@ -834,8 +902,9 @@ class DrawRules(unittest.TestCase):
         self.assertEqual(pool['monthly_rewards']['pool_index'], 1)
         self.assertEqual(pool['monthly_rewards']['draw_times'], 1)
         self.assertEqual(pool['theme_collection'], {'cards': {}, 'rewards': {}})
-        self.assertEqual(pool['total_draw_times_reward'], {'pool_index': 1})
-        self.assertEqual(pool['xy_lottery'], {'pool_index': 1})
+        total = pool['total_draw_times_reward']
+        self.assertEqual((total['pool_index'], total['draw_times'], total['received']), (1, 0, 0))
+        self.assertEqual(pool['xy_lottery'], {})
         self.assertEqual(pool['draw_reset_day'], rw.day_index(NOW))
         for number in (3154012, 3154013, 3154014):
             self.assertEqual(bag_count(state, number), 4)
@@ -1061,11 +1130,9 @@ class DrawRules(unittest.TestCase):
             self.assertEqual(payload['e_c'], code)
         payload, _ = rw.draw_100_times(state, tw, items, 7, NOW, random.Random(1))
         self.assertEqual(payload['e_c'], 129289)
-        # buy / exchange have no archived shop tables (server draft policy).
-        self.assertEqual(rw.buy_stuff(state, tw, items, 1, {}, 1, NOW),
-                         ({'event': 1, 'e_c': 1, 'data': {}}, []))
-        self.assertEqual(rw.exchange_stuff(state, tw, items, 1, {}, NOW),
-                         ({'event': 7, 'e_c': 1, 'data': {}}, []))
+        for event, reply in ((1, rw.buy_stuff(state, tw, items, 1, {}, 1, NOW)),
+                             (7, rw.exchange_stuff(state, tw, items, 1, {}, NOW))):
+            self.assertEqual(reply, ({'event': event, 'e_c': rw.ERR_INVALID_PARA, 'data': {}}, []))
 
     def test_daily_reset_rolls_draw_times_today(self):
         tw = self.tw
@@ -1385,7 +1452,7 @@ class DrawRules(unittest.TestCase):
         pool = state[p8.DRAW_ROOT][7]
         self.assertEqual(pool['theme_collection']['cards'], {card_no: 1})
         self.assertEqual(pool['total_draw_times_reward']['draw_times'], 1)
-        self.assertNotIn('ts', pool['total_draw_times_reward'])
+        self.assertEqual(pool['total_draw_times_reward']['ts'], 0)
         state, items = fresh_state(tw, {3169164: 10})
         payload, informs = rw.draw_ten_times(
             state, tw, items, 7, None, NOW, random.Random(5))
@@ -1737,7 +1804,7 @@ class CardRules(unittest.TestCase):
         self.assertEqual(cards['equip_plans'], {1: {
             'miaowu': 0, 'miaowu_link': 3, 'link_category': 0,
             CARD_A: 1, CARD_B: 2}})
-        self.assertEqual(cards['current_plan'], 0)
+        self.assertEqual(cards['current_plan'], 1)
         # Saving replaces the plan and drops stale dynamic card slots.
         self.assertEqual(rw.card_plan_save(state, tw, 1, {CARD_B: 5}, 1), 0)
         cards = state[p8.CARDS_ROOT]
@@ -1861,103 +1928,37 @@ class TaskPokerRules(unittest.TestCase):
 
     def test_task_start_and_continue_checkpoints(self):
         tw = self.tw
-        state, items = fresh_state(tw)
-        code, data = rw.task_start(state, tw, 1)
-        self.assertEqual((code, data), (0, {}))
+        state, items = fresh_state(tw, level=40)
+        self.assertEqual(rw.task_start(state, tw, 1, NOW), (0, {}))
         root = state[p8.TASK_ROOT]
-        self.assertEqual(root['stories'][1], {
-            'ID': 1, 'finish_task': [], 'stage_reward': {},
-            'continue_task_no': 42181, 'now_route': []})
-        self.assertEqual((root['cycle_start_num'],
-                          root['cycle_start_num_refresh_ts']), (0, 0))
+        self.assertEqual((root['cycle_start_num'], root['cycle_start_num_refresh_ts']), (1, NOW))
         before = copy.deepcopy(state)
         self.assertEqual(rw.task_start(state, tw, 1), (102332, {}))
-        self.assertEqual(state, before)
         for bad in (999, '1', None, 0, True):
             self.assertEqual(rw.task_start(state, tw, bad), (102333, {}))
         self.assertEqual(state, before)
-        # Continuing the already-current first task is an OK no-op.
-        self.assertEqual(rw.task_continue(state, tw, 1, 0),
-                         (0, {'fetch_task': 42181}))
-        self.assertEqual(state, before)
-        self.assertEqual(rw.finish_node(state, tw, 1, 42181, 0), (True, True))
-        self.assertEqual(rw.finish_node(state, tw, 1, 42181, 0), (True, False))
-        self.assertEqual(root['stories'][1]['finish_task'], [42181])
-        self.assertEqual(root['stories'][1]['now_route'], [42181])
-        self.assertEqual(root['back_node_ending_value'], {42181: 0})
-        self.assertEqual(rw.task_continue(state, tw, 1, 0),
-                         (0, {'fetch_task': 42190}))
-        root = state[p8.TASK_ROOT]
-        self.assertEqual(root['stories'][1]['continue_task_no'], 42190)
-        # Node without save_point cannot be a back checkpoint.
-        rw.finish_node(state, tw, 1, 42190, 0)
-        self.assertEqual(rw.task_continue(state, tw, 1, 42190), (102392, {}))
-        # Unfinished node and bad node type.
-        self.assertEqual(rw.task_continue(state, tw, 1, 42216), (102391, {}))
-        for bad in ('0', None, 1.5):
+        self.assertEqual(rw.task_continue(state, tw, 1, 42181), (0, {'fetch_task': 42181}))
+        key, = state['tasks_data']
+        self.assertEqual(state['tasks_data'][key], dict(ID=key, No=42181, state=3))
+        before = copy.deepcopy(state)
+        self.assertEqual(rw.task_continue(state, tw, 1), (0, {'fetch_task': 42181}))
+        for bad in ('0', None, 1.5, 42216, True):
             self.assertEqual(rw.task_continue(state, tw, 1, bad), (102391, {}))
-        # Node 42275 saves to 42199 and can be resumed.
-        state2, items2 = fresh_state(tw)
-        rw.task_start(state2, tw, 1)
-        self.assertEqual(rw.finish_node(state2, tw, 1, 42275, 7), (True, True))
-        self.assertEqual(state2[p8.TASK_ROOT]['back_node_ending_value'], {42199: 7})
-        self.assertEqual(rw.task_continue(state2, tw, 1, 42275),
-                         (0, {'fetch_task': 42275}))
-        self.assertEqual(rw.finish_node(state2, tw, 99, 42181), (False, False))
-        self.assertEqual(rw.finish_node(state2, tw, 1, 42199), (False, False))
-        # All show tasks finished -> no next task.
-        state3, items3 = fresh_state(tw)
-        rw.task_start(state3, tw, 1)
-        for task_no in tw.rows['renwuzhi_task_story'][1]['show_task']:
-            rw.finish_node(state3, tw, 1, task_no, 0)
-        self.assertEqual(rw.task_continue(state3, tw, 1, 0), (102337, {}))
-        self.assertEqual(rw.task_continue(state3, tw, 99, 0), (102333, {}))
+        self.assertEqual(state, before)
+        self.assertEqual(rw.task_continue(state, tw, 99, 0), (102333, {}))
         self.assertEqual(rw.task_continue({}, tw, 1, 0), (102333, {}))
 
-    def test_task_stage_rewards_grant_fixed_stuff_once(self):
+    def test_task_stage_rewards_need_real_progress(self):
         tw = self.tw
         state, items = fresh_state(tw)
         self.assertEqual(rw.task_stage_reward(state, tw, items, 1, 1), 102333)
         rw.task_start(state, tw, 1)
         before = copy.deepcopy(state)
-        self.assertEqual(rw.task_stage_reward(state, tw, items, 1, 1), 102335)
-        self.assertEqual(state, before)
+        for stage in (1, 2, 3):
+            self.assertEqual(rw.task_stage_reward(state, tw, items, 1, stage), 102335)
         for bad_stage in (0, 4, '1', None, True):
-            self.assertEqual(rw.task_stage_reward(
-                state, tw, items, 1, bad_stage), 3)
-        show = list(tw.rows['renwuzhi_task_story'][1]['show_task'])
-        for task_no in show[:10]:
-            rw.finish_node(state, tw, 1, task_no, 0)
-        self.assertEqual(rw.task_stage_reward(
-            state, tw, items, 1, 1, now=111, rng=random.Random(0)), 0)
-        self.assertEqual(state[p8.TASK_ROOT]['stories'][1]['stage_reward'],
-                         {1: 111})
-        self.assertEqual(bag_count(state, 500987), 1)
-        before = copy.deepcopy(state)
-        self.assertEqual(rw.task_stage_reward(state, tw, items, 1, 1), 102332)
+            self.assertEqual(rw.task_stage_reward(state, tw, items, 1, bad_stage), 3)
         self.assertEqual(state, before)
-        for task_no in show[10:17]:
-            rw.finish_node(state, tw, 1, task_no, 0)
-        self.assertEqual(rw.task_stage_reward(state, tw, items, 1, 2), 102335)
-        extra_ids = [node_no for node_no in sorted(
-            tw.rows['renwuzhi_task_story_node'])
-            if node_no not in state[p8.TASK_ROOT]['stories'][1]['finish_task']]
-        for task_no in extra_ids[:3]:
-            rw.finish_node(state, tw, 1, task_no, 0)
-        self.assertEqual(len(state[p8.TASK_ROOT]['stories'][1]['finish_task']), 20)
-        self.assertEqual(rw.task_stage_reward(
-            state, tw, items, 1, 2, now=222, rng=random.Random(0)), 0)
-        self.assertEqual(state[p8.TASK_ROOT]['stories'][1]['stage_reward'],
-                         {1: 111, 2: 222})
-        self.assertEqual(bag_count(state, 500987), 3)
-        for task_no in extra_ids[3:13]:
-            rw.finish_node(state, tw, 1, task_no, 0)
-        self.assertEqual(len(state[p8.TASK_ROOT]['stories'][1]['finish_task']), 30)
-        self.assertEqual(rw.task_stage_reward(
-            state, tw, items, 1, 3, now=333, rng=random.Random(0)), 0)
-        self.assertEqual(bag_count(state, 500987), 7)
-        self.assertEqual(state[p8.TASK_ROOT]['stories'][1]['stage_reward'],
-                         {1: 111, 2: 222, 3: 333})
 
     def test_poker_exchange_token_daily_limit_reset_and_coins(self):
         tw = self.tw
@@ -2005,7 +2006,7 @@ class TaskPokerRules(unittest.TestCase):
                           state['base']['gold']),
                          (1, rw.day_index(NOW + 86400), 4000, 0))
         # 05:00 boundary: 1 second earlier stays in the old day.
-        boundary = (rw.day_index(NOW) + 1) * 86400 + 5 * 3600
+        boundary = ts(2023, 4, 11, 5)
         fresh, _ = fresh_state(tw, gold=10 ** 6)
         self.assertEqual(rw.poker_exchange_token(fresh, tw, boundary - 1),
                          {'e_c': 0, 'token_num': 1000})
@@ -2063,7 +2064,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         cls.tw = TwData.load()
-        cls.schema = replace(LIVE, children={**LIVE.children, **p8.ROOTS})
+        cls.schema = replace(LIVE, children={**LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG]})
         cls.catalog = RpcCatalog.load(EXPORT)
         cls.registry = Registry(catalog=cls.catalog).current
         cls.routes = cls.registry.by_name
@@ -2167,10 +2168,14 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         await self.call(env, 'rpc_ziwei_doushu_upgrade', 1)
         after_t = int(time.time())
         keys = [f'{d}_1_0' for d in (1, 2, 3, 4)]
+        stored = env.props.snapshot_root(p8.ZIWEI_ROOT, View.STORE)
+        self.assertEqual(sorted(item['level'] for item in stored['level'].values()), [0, 0, 0, 1])
+        chosen = next(k for k in keys if stored['level'][k]['level'])
         payload = {
             'errcode': 0, 'event': 'e_ziwei_upgrade',
             'data': {'mingpu_dict': {
-                key: {'mingpu_no': key, 'level': 1, 'exp': 100} for key in keys},
+                key: {'mingpu_no': key, 'level': int(key == chosen),
+                      'exp': 100 if key == chosen else 0} for key in keys},
                 'count': 1}}
         env.session.reply.assert_awaited_once_with('ziwei_do_event', payload)
         self.assertEqual(env.order, ['flush', ('reply', 'ziwei_do_event', payload)])
@@ -2180,9 +2185,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         operation, result = env.receipts[0]
         self.assertRegex(operation, r'^p8b:rpc_ziwei_doushu_upgrade:[0-9a-f]{32}$')
         self.assertEqual(result, b'rpc_ziwei_doushu_upgrade')
-        stored = env.props.snapshot_root(p8.ZIWEI_ROOT, View.STORE)
         self.assertEqual(stored['level'],
-                         {key: {'level': 1, 'exp': 0} for key in keys})
+                         {key: {'level': int(key == chosen), 'exp': 0} for key in keys})
         self.assertIn(stored['daily_reset_day'],
                       {zw.day_index(before_t), zw.day_index(after_t)})
         self.assertEqual(bag_count({NORMAL_BAG: env.props.snapshot_root(
@@ -2259,9 +2263,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         pool = env.props.snapshot_root(p8.DRAW_ROOT, View.STORE)[1]
         self.assertEqual((pool['draw_times_today'],
                           pool['monthly_rewards']['draw_times']), (1, 1))
-        bag = env.props.snapshot_root(NORMAL_BAG, View.STORE)
+        bag = env.props.snapshot_root(STAR_BAG, View.STORE)
         for number in (3154012, 3154013, 3154014):
-            self.assertEqual(bag_count({NORMAL_BAG: bag}, number), 1)
+            self.assertEqual(bag_count({STAR_BAG: bag}, number), 1)
         # Draw error replies once and leaves everything untouched.
         env_err = self.make_world(items_map={3154012: 1})
         await self.call(env_err, 'rpc_renwuzhi_draw_once', 1, None)
@@ -2299,9 +2303,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env.order[0], 'flush')
         self.assertEqual(len(env.order), 12)
         env.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        bag = env.props.snapshot_root(NORMAL_BAG, View.STORE)
+        bag = env.props.snapshot_root(STAR_BAG, View.STORE)
         for number in (3154012, 3154013, 3154014, 3154005):
-            self.assertEqual(bag_count({NORMAL_BAG: bag}, number), 0)
+            self.assertEqual(bag_count({STAR_BAG: bag}, number), 0)
         env100 = self.make_world(items_map={3154015: 1})
         await self.call(env100, 'rpc_renwuzhi_draw_100_times', 1)
         calls = env100.session.reply.await_args_list
@@ -2315,8 +2319,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(env100.order[0], 'flush')
         self.assertEqual(len(env100.order), 102)
         env100.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        bag = env100.props.snapshot_root(NORMAL_BAG, View.STORE)
-        self.assertEqual(bag_count({NORMAL_BAG: bag}, 3154015), 0)
+        bag = env100.props.snapshot_root(STAR_BAG, View.STORE)
+        self.assertEqual(bag_count({STAR_BAG: bag}, 3154015), 0)
 
     async def test_card_routes_reply_back_codes_and_persist(self):
         cards_root = {
@@ -2335,8 +2339,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         stored = env.props.snapshot_root(p8.CARDS_ROOT, View.STORE)
         self.assertEqual((stored[CARD_A]['enhance_level'],
                           stored[CARD_A]['power']), (1, 10000))
-        self.assertEqual(bag_count({NORMAL_BAG: env.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 3154101), 0)
+        self.assertEqual(bag_count({STAR_BAG: env.props.snapshot_root(
+            STAR_BAG, View.STORE)}, 3154101), 0)
         # Error reply (missing card) is not a fallback: it sends 129266.
         await self.call(env, 'rpc_renwuzhi_card_enhance', CARD_Z, {3154101: 1})
         env.session.reply.assert_awaited_once_with(
@@ -2362,8 +2366,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         await self.call(env_res, 'rpc_renwuzhi_card_resolve', {CARD_A: 1})
         env_res.session.reply.assert_awaited_once_with(
             'rpc_renwuzhi_card_resolve_back', 0)
-        self.assertEqual(bag_count({NORMAL_BAG: env_res.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 3154201), 1)
+        self.assertEqual(bag_count({STAR_BAG: env_res.props.snapshot_root(
+            STAR_BAG, View.STORE)}, 3154201), 1)
         root_inh = copy.deepcopy(cards_root)
         root_inh[CARD_A] = make_card(CARD_A, 10011)
         root_inh[CARD_B] = make_card(CARD_B, 10011, power=10000, enhance_level=1)
@@ -2429,55 +2433,14 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             ('reply', 'renwuzhi_task_start_back', 102332, {})])
         self.assertEqual(len(env.receipts), 1)
         env.world.app.db.delivered.assert_awaited_once()
-        # Continuing the current node is an OK no-op without flush/receipt.
+        # The loopback test exercises the actual transfer, rewind and rewards.
+        env.player.combat = SimpleNamespace(dead=True)
         await self.call(env, 'renwuzhi_task_continue', 1, 0)
-        env.session.reply.assert_awaited_once_with(
-            'renwuzhi_task_continue_back', 0, {'fetch_task': 42181})
-        self.assertEqual(env.order, [
-            ('reply', 'renwuzhi_task_continue_back', 0, {'fetch_task': 42181})])
+        env.session.reply.assert_awaited_once_with('renwuzhi_task_continue_back', 102337, {})
+        await self.call(env, 'renwuzhi_task_get_stage_reward', 1, 1)
+        env.session.reply.assert_not_awaited()
+        self.assertEqual(env.order, [])
         self.assertEqual(len(env.receipts), 1)
-        story = {'ID': 1, 'finish_task': [42181], 'stage_reward': {},
-                 'continue_task_no': 42181, 'now_route': [42181]}
-        env2 = self.make_world(roots={p8.TASK_ROOT: {'stories': {1: story}}})
-        await self.call(env2, 'renwuzhi_task_continue', 1, 0)
-        env2.session.reply.assert_awaited_once_with(
-            'renwuzhi_task_continue_back', 0, {'fetch_task': 42190})
-        self.assertEqual(env2.order, [
-            'flush',
-            ('reply', 'renwuzhi_task_continue_back', 0, {'fetch_task': 42190})])
-        env2.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        self.assertEqual(env2.props.snapshot_root(
-            p8.TASK_ROOT, View.STORE)['stories'][1]['continue_task_no'], 42190)
-        await self.call(env2, 'renwuzhi_task_continue', 1, 42216)
-        env2.session.reply.assert_awaited_once_with(
-            'renwuzhi_task_continue_back', 102391, {})
-        self.assertEqual(env2.order, [
-            ('reply', 'renwuzhi_task_continue_back', 102391, {})])
-        self.assertEqual(len(env2.receipts), 1)
-        # Stage reward route has no S2C callback: commit + flush, no reply.
-        show = list(self.tw.rows['renwuzhi_task_story'][1]['show_task'])
-        story = {'ID': 1, 'finish_task': show[:10], 'stage_reward': {},
-                 'continue_task_no': 42181, 'now_route': show[:10]}
-        env3 = self.make_world(roots={p8.TASK_ROOT: {'stories': {1: story}}})
-        before_t = int(time.time())
-        await self.call(env3, 'renwuzhi_task_get_stage_reward', 1, 1)
-        after_t = int(time.time())
-        env3.session.reply.assert_not_awaited()
-        self.assertEqual(env3.order, ['flush'])
-        env3.world.app.db.delivered.assert_awaited_once_with('receipt-0')
-        operation, result = env3.receipts[0]
-        self.assertRegex(operation,
-                         r'^p8b:renwuzhi_task_get_stage_reward:[0-9a-f]{32}$')
-        stored = env3.props.snapshot_root(p8.TASK_ROOT, View.STORE)
-        stamp = stored['stories'][1]['stage_reward'][1]
-        self.assertIn(stamp, {before_t, after_t})
-        self.assertEqual(bag_count({NORMAL_BAG: env3.props.snapshot_root(
-            NORMAL_BAG, View.STORE)}, 500987), 1)
-        await self.call(env3, 'renwuzhi_task_get_stage_reward', 1, 1)
-        env3.session.reply.assert_not_awaited()
-        self.assertEqual(env3.order, [])
-        self.assertEqual(len(env3.receipts), 1)
-        env3.world.app.db.delivered.assert_awaited_once()
 
     async def test_poker_routes_exchange_signature_and_festival_coins(self):
         env = self.make_world(gold=10000)
@@ -2536,7 +2499,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         base = LIVE.children['base']
         merged_base = replace(base, children={**base.children, **p8.BASE_FIELDS})
         schema2 = replace(LIVE, children={
-            **LIVE.children, **p8.ROOTS, 'base': merged_base})
+            **LIVE.children, **p8.ROOTS, STAR_BAG: INVENTORY[STAR_BAG], 'base': merged_base})
         env2 = self.make_world(schema=schema2, gold=10000)
         await self.call(env2, 'rpc_renwuzhi_poker_exchange_token')
         env2.session.reply.assert_awaited_once_with(

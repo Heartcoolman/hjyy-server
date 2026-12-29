@@ -24,7 +24,10 @@ async def panel(session, name, args):
                 return
 
             def acknowledge(draft):
-                draft.setdefault('gameplay_opening', {'has_open': {}})['has_open'][value] = True
+                # gameplay_opening_service:154-173 acknowledges exactly one
+                # button. A previous xiulian_record need not contain has_open.
+                opening = draft.setdefault('gameplay_opening', {})
+                opening.setdefault('has_open', {})[value] = True
                 return b'notice'
 
             receipt = await world.change_locked(player, uuid4().hex, acknowledge)

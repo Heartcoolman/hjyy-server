@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-29T09:19:18+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 1,
+  "total_bytes": 1015,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "small_gift_conf",
+      "file": "tables/small_gift_conf.json",
+      "source": "bin_table",
+      "row_count": 1,
+      "col_count": 19,
+      "key_types": [
+        "int"
+      ],
+      "bytes": 1015,
+      "sha256": "4b547e24f38b0f6b171056c755b904e32b003f6fa8bfaa52434dacfd7d6d01bc"
+    }
+  ],
+  "failures": []
+}

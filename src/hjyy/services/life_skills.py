@@ -39,16 +39,21 @@ Client contract (TW 63.1.1.79 archive):
   rows (348033..348037) open; anqi_data.life_equip_open_umbrella.
 
 SERVER_DRAFT_POLICY (no client/server evidence, draft choices):
-- The active collection is kept in interactcom_skill.collect (server-only,
-  persisted): {entity_id, tool_id, skill_id, accelerate}.
-- Occupied entities live in interactcom_skill.occupy {entity_id: 1}.
-- A collect run picks the highest learned collect skill, starts at
-  accelerate=0 and gains max(1, need_exp * (10 + rate) // 100) skill exp on
-  finish, where rate is collect_skill_exp_reward[f'{sid}_{level}'].rate.
-  Level-up rewards come from collect_skill_level_reward.add_exp and are added
-  to base.exp. com_collect_skill.reward is rolled with day_play.roll; rows
-  whose rewards table has unsupported columns (55074..55079) drop nothing.
-- life_equip_suit_open starts at 0 for an uninitialized character.
+- mining.py:246–252 sends entity_server.id and str(tool_id). The interaction
+  panel (interact_com.py:4610,4763) checks vitality, life_skill_type/level.
+  interact_com_service.py:334 reads add_exp, power_consume and stuff_type.
+  components[No_state] provides stuff_no=(template, quantity), tool wear and
+  collect_stuff_no -> collection_stuffs.duration. Point IDs use scene serials
+  internally, negative for interactSpStuffDetail.type_id -> interactSpStuff.
+  Use the actor's wire ID on the network. Resource cooldowns are per character.
+- life_skills_util:220 reads base.vitality and avatar_attrs.tili_max. Missing
+  legacy vitality starts at that maximum once. No unverified regeneration.
+- interact_compose_for_formula:686,773 and life_skills_create_to_use link
+  com_formula to the station component and its durability. For an owned
+  portable station charge wear instead of a rental fee. No weather/gear bonus.
+  com_formula[3011,3021,3031] needs an owned 匠作炉 but has zero wear.
+  [3071,4021] consume two points on 匠作炉/百炼炉. The output must match
+  collection_tools or an authored life_skills_create_to_use station.
 - Life bag capacity defaults to 30 (stuff_config[1].initial_num); bag indexes
   start at 0 like services/equipment._free.
 - Water level is mirrored into life_attr_data.hum_suffer and persisted in
@@ -57,13 +62,17 @@ SERVER_DRAFT_POLICY (no client/server evidence, draft choices):
   day_play.roll is base.level (min 1).
 - Every failure returns its error code without touching state.
 """
+import math
+import time
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass
 
+from hjyy.protocol.prop_codec import decimal_int
 from hjyy.services import day_play
 from hjyy.services.tables import TableError
-from hjyy.services.task_items import NORMAL_BAG
-from hjyy.services.item_routing import consume_material
+from hjyy.services.task_items import NORMAL_BAG, item_entries
+from hjyy.services.item_routing import consume_material, grant_stacks
 from hjyy.sync import p7_life_craft
 from hjyy.sync.equipment import BAG as EQUIP_BAG
 from hjyy.sync.live import FieldError
@@ -85,6 +94,7 @@ COLLECT_DATA_INVALID = 109306  # ERR_COLLECT_DATA_INVALID
 NOT_COLLECTED_SKILL = 109308  # ERR_NOT_COLLECTED_SKILL
 COLLECT_TOOL_INVALID = 109310  # ERR_COLLECT_TOOL_INVALID
 COLLECT_TOOL_DUR = 109311  # ERR_COLLECT_TOOL_DUR_NOT_ENOUGH (client side)
+FISH_TIMEOUT = 103030  # errcode.ERR_INTERACT_COLLECT_FISH_TIMEOUT
 AVATAR_IN_COLLECTING = 109304  # ERR_AVATAR_IN_COLLECTING
 INTER_COM_CAN_NOT_USE = 109314  # ERR_INTER_COM_CAN_NOT_USE
 AVATAR_IN_USEING = 109320  # ERR_AVATAR_IN_USEING
@@ -189,6 +199,8 @@ def learn_skill(state, tw, title, skill_id, skill_level):
     base = _dict(state.get('base'))
     if _int_or(base.get('level')) < _int_or(row.get('player_level')):
         return LACK_LEVEL, out
+    if current and current[1] < _table(tw, SKILL_TABLES[shown])[f'{skill_id}_{level}']['exp']:
+        return LEARN_SKILL_FAIL, out
     fee = _int_or(row.get('learn_fee'))
     gold = _int_or(base.get('gold'))
     if fee > 0 and gold < fee:
@@ -208,130 +220,434 @@ def learn_skill(state, tw, title, skill_id, skill_level):
     return OK, out
 
 
-def _tool_number(tool_id):
-    if type(tool_id) is int and tool_id > 0:
-        return tool_id
-    tool_id = _text(tool_id)
-    if type(tool_id) is str and tool_id.strip().isdigit():
-        return int(tool_id.strip())
-    return None
+def _point(tw, scene, serial):
+    """Resolve an authored placement, never a client-supplied template."""
+    prefix = f'spaces.s{scene}.'
+    if serial < 0:
+        row = _table(tw, prefix + 'interactSpStuffDetail').get(-serial, {})
+        group = _table(tw, prefix + 'interactSpStuff').get(row.get('type_id'), {})
+        no, state = group.get('interact_id'), group.get('interact_state')
+        cooldown = group.get('cd_timer')
+    else:
+        row = _table(tw, prefix + 'interactPointStuff').get(serial, {})
+        if not row.get('is_loaded') or row.get('no_need_create') or row.get('weather_id'):
+            return None
+        no, state = row.get('No'), row.get('state')
+        cooldown = row.get('re_show') or row.get('reborn') or row.get('create_cd')
+    key = f'{no}_{state}'
+    comp = _table(tw, 'components').get(key, {})
+    kind = comp.get('stuff_type')
+    mapping = _table(tw, 'life_skills_mapping_of_collect').get(kind, {})
+    listed = mapping.get('id_list', {}).get(comp.get('stuff_level'), ())
+    if (kind not in (1, 2, 3, 4) or key not in listed or not comp.get('collect')
+            or not row.get('position') or not _positive_int(cooldown)):
+        return None
+    action = _table(tw, 'collection_stuffs').get(comp.get('collect_stuff_no'), {})
+    if not action.get('duration') or not (comp.get('stuff_no') or
+            kind == 4 and len(comp.get('pool_time_fish_group', ())) == 1):
+        return None
+    return row, comp, action, cooldown
 
 
-def start_collect(state, tw, entity_id, tool_id):
-    """rpc_interactcom_collect -> err."""
-    if not _positive_int(entity_id):
-        return COLLECT_DATA_INVALID
-    number = _tool_number(tool_id)
-    row = _table(tw, 'life_equip_data').get(number) if number is not None else None
-    if not isinstance(row, Mapping) or row.get('collect_type') != 1:
-        return COLLECT_TOOL_INVALID
-    root = _dict(state.get(p7_life_craft.INTERACTCOM_SKILL))
-    active = _dict(root.get('collect'))
-    if active:
-        return OK if active.get('entity_id') == entity_id else AVATAR_IN_COLLECTING
-    skills = _dict(root.get('collect_skill'))
-    learned = [sid for sid, entry in skills.items()
-               if type(sid) is int and _normalized_skill(entry) is not None and entry[0] >= 1]
-    if not learned:
-        return NOT_COLLECTED_SKILL
-    sid = max(learned, key=lambda item: (skills[item][0], -item))
-    trial = deepcopy(state)
-    troot = p7_life_craft.ensure(trial, p7_life_craft.INTERACTCOM_SKILL)
-    troot['collect'] = {'entity_id': entity_id, 'tool_id': number, 'skill_id': sid, 'accelerate': 0}
-    _commit(state, trial)
+def candidates(world, viewer, scene):
+    """World.candidates ordinary-map branch, beside p10_scene.candidates."""
+    from hjyy.services.p10_scene_seats import _spawn
+    from hjyy.sync.p10_scene import INTERACT_ENTITY
+    tw = world.tw
+    if (viewer.actor.body.spaceno != scene
+            or _table(tw, 'scene_info').get(scene, {}).get('space_type') != 0):
+        return {}
+    if getattr(world, '_life_generation', None) is not tw:
+        world._life_generation, world._life_nodes = tw, {}
+    if scene not in world._life_nodes:
+        nodes = {}
+        serials = list(_table(tw, f'spaces.s{scene}.interactPointStuff'))
+        serials.extend(-k for k in _table(tw, f'spaces.s{scene}.interactSpStuffDetail'))
+        for serial in serials:
+            spec = _point(tw, scene, serial)
+            if spec:
+                row, comp, _, _ = spec
+                actor = _spawn(world, 'InteractComEntity', comp['stuff_id'], serial,
+                               row['position'], row.get('orientation', 0), INTERACT_ENTITY,
+                               dict(No=comp['id'], com_serial_id=abs(serial)))
+                nodes[actor.guid] = actor
+        world._life_nodes[scene] = nodes
+    return world._life_nodes[scene].copy()
+
+
+@dataclass(frozen=True, slots=True)
+class HarvestView:
+    scene: int
+    epoch: int
+    nodes: dict
+    position: tuple = ()
+
+
+def harvest_view(player, tw):
+    """Only authoritative, visible, in-range placements enter the SQLite operation."""
+    if not getattr(player, 'view', None):
+        return None
+    body = player.actor.body
+    nodes = {}
+    for member in player.view.members.values():
+        actor = member.actor
+        if actor.entity.kind != 'InteractComEntity' or type(actor.placement) is not int:
+            continue
+        point = _point(tw, body.spaceno, actor.placement)
+        if not point:
+            continue
+        row, comp, action, cooldown = point
+        # collection_detection_manager:80, gui/consts/const.DEFAULT_COLLECTION_DETECTING_DISTANCE.
+        radius = comp.get('interact_real_distance') or action.get('mining_distance') or 2.0
+        if (actor.template == comp['stuff_id'] and tuple(actor.body.position) == tuple(row['position'])
+                and math.dist(row['position'], body.position) <= radius):
+            nodes[actor.entity.wire_id] = actor.placement, comp, action, cooldown
+    return HarvestView(body.spaceno, player.view.epoch, nodes, tuple(body.position))
+
+
+def _owned(state, iid):
+    # stuff_item_no_to_type routes 348xxx, raw materials and stations to 341.
+    for name in ('identity_stuffs_data', NORMAL_BAG):
+        bag = state.get(name, {})
+        if iid in bag:
+            return bag[iid]
+    return {}
+
+
+def can_equip_tool(state, tw, no, iid):
+    """CollectSkillManager:14 checks the tool's required gathering tier."""
+    item = _owned(state, iid)
+    stuff = _table(tw, 'stuff_items').get(no, {})
+    kind = stuff.get('life_skill_type')
+    skills = state.get('interactcom_skill', {}).get('collect_skill', {})
+    entry = _normalized_skill(skills.get(kind))
+    skill = _table(tw, 'com_collect_skill').get(f'{kind}_{entry[0]}') if entry else None
+    maximum = stuff.get('tools_durability', 0)
+    return (item.get('No') == no and _positive_int(item.get('wrap_count'))
+            and not item.get('locked') and not item.get('is_lock')
+            and _table(tw, 'life_equip_data').get(no, {}).get('collect_type') == 1
+            and 0 < item.get('tools_durability', maximum) <= maximum
+            and skill is not None and _positive_int(stuff.get('life_skill_level'))
+            and skill['stuff_level'] >= stuff['life_skill_level'])
+
+
+def _tool(state, tw, tool, comp):
+    if tool in (b'-1', '-1', -1) and not comp.get('lect_tools_need'):
+        return OK, '', -1
+    iid = _text(tool)
+    if not isinstance(iid, str) or not INSTANCE_ID.fullmatch(iid):
+        return COLLECT_TOOL_INVALID, '', 0
+    item = _owned(state, iid)
+    no = item.get('No')
+    row = _table(tw, 'stuff_items').get(no, {})
+    if (not item.get('wrap_count') or item.get('locked') or item.get('is_lock')
+            or row.get('life_skill_type') != comp['stuff_type']
+            or row.get('life_skill_level', 0) < comp['stuff_level']
+            or _table(tw, 'life_equip_data').get(no, {}).get('collect_type') != 1):
+        return COLLECT_TOOL_INVALID, '', 0
+    if item.get('tools_durability', row['tools_durability']) < comp.get('tools_durability_consume', 0):
+        return COLLECT_TOOL_DUR, '', 0
+    return OK, iid, no
+
+
+def _wear(state, iid, maximum, cost):
+    bag = state.get('identity_stuffs_data', {})
+    if iid not in bag:
+        bag = state[NORMAL_BAG]
+    stack = bag[iid]
+    left = stack.get('tools_durability', maximum)
+    if not 0 < cost <= left <= maximum:
+        return False
+    if left > cost:
+        stack['tools_durability'] = left - cost
+    elif stack['wrap_count'] > 1:
+        stack['wrap_count'] -= 1
+        stack.pop('tools_durability', None)
+    else:
+        del bag[iid]
+    return True
+
+
+def _fish_point(tw, view, water_id):
+    """InteractComUI:2681 indexes fishPoint by water_id, not by NPC serial.
+
+    Water polygons stay on the client. Enforce the authored mining_distance
+    from the pool reference position on both cast and reel. This is a coarse
+    bound, not proof of being at the water's edge (server-only draft).
+    """
+    if not view or view.scene != 5 or not _positive_int(water_id) or len(view.position) != 3:
+        return None
+    row = _table(tw, 'spaces.s5.fishPoint').get(water_id)
+    if not row or row.get('fish_space_signal') != water_id:
+        return None
+    key = f"{row['fish_interact_no']}_{row['fish_interact_state']}"
+    comp = _table(tw, 'components').get(key, {})
+    action = _table(tw, 'collection_stuffs').get(comp.get('collect_stuff_no'), {})
+    windows = comp.get('pool_time_count', ())
+    distance = math.dist(view.position, row['fish_interact_position'])
+    if (not comp.get('collect') or comp.get('stuff_type') != 4 or not windows
+            or len(windows) != len(comp.get('pool_time_fish_group', ()))
+            or not 0 < sum(windows) == comp.get('pool_time') <= action.get('duration', 0)
+            or not 0 <= distance <= action.get('mining_distance', 0)):
+        return None
+    return water_id, comp, action, 0
+
+
+def _check(state, tw, view, wire, tool, now, *, water_id=None):
+    if water_id is not None:
+        point = _fish_point(tw, view, water_id)
+    else:
+        point = view.nodes.get(wire) if view and type(wire) is bytes else None
+    if not point:
+        return COLLECT_DATA_INVALID, None
+    serial, comp, action, cooldown = point
+    root = state['interactcom_skill']
+    sid = comp['stuff_type']
+    key = f'{view.scene}:{serial}'
+    if water_id is None and root.get('harvest_until', {}).get(key, 0) > now:
+        return INTER_COM_CAN_NOT_USE, None
+    entry = _normalized_skill(root['collect_skill'].get(sid))
+    skill = _table(tw, 'com_collect_skill').get(f'{sid}_{entry[0]}') if entry else None
+    if not skill or skill.get('stuff_level', 0) < comp['stuff_level']:
+        return NOT_COLLECTED_SKILL, None
+    if state['base'].get('vitality', 0) < comp['power_consume']:
+        return 109200, None
+    code, iid, number = _tool(state, tw, tool, comp)
+    if water_id is not None and code == OK:
+        anqi = state.get('anqi_data', {})
+        slot = anqi.get('slot_1', {})
+        if (slot.get('ID') != iid or slot.get('No') != number or anqi.get('life_equip_no') != number
+                or not can_equip_tool(state, tw, number, iid)):
+            return COLLECT_TOOL_INVALID, None
+    return code, (point, key, iid, number)
+
+
+def start_collect(state, tw, entity_id, tool_id, *, view=None, now=None, water_id=None):
+    now = time.time() if now is None else now
+    code, details = _check(state, tw, view, entity_id, tool_id, now, water_id=water_id)
+    if code:
+        return code
+    (serial, comp, action, _), _, iid, number = details
+    root = state['interactcom_skill']
+    active = root.get('collect', {})
+    old = root.get('collect_wire')
+    if (active.get('end_ms', 0) > now * 1000 and active.get('epoch') == view.epoch
+            and active.get('scene') == view.scene and (old in view.nodes or active.get('water_id'))):
+        return OK if (old == entity_id and root.get('collect_tool') == iid) else AVATAR_IN_COLLECTING
+    root['collect'] = dict(entity_id=serial, skill_id=comp['stuff_type'], tool_id=number,
+                           scene=view.scene, epoch=view.epoch, accelerate=0,
+                           end_ms=math.ceil((now + action['duration']) * 1000))
+    root.update(collect_wire=entity_id, collect_tool=iid)
+    if water_id is not None:
+        root['collect']['water_id'] = water_id
     return OK
 
 
 def accelerate_collect(state, tw, collect_id, level):
-    """rpc_interactcom_collect_accelerate -> (err, data)."""
-    out = {'collect_id': collect_id if type(collect_id) is int else 0,
-           'accelerate_level': level if type(level) is int else 0}
-    root = _dict(state.get(p7_life_craft.INTERACTCOM_SKILL))
-    active = _dict(root.get('collect'))
-    if _int_or(active.get('entity_id')) <= 0:
+    """Do not allow an unverified timing minigame result to skip the server timer."""
+    root = state.get('interactcom_skill', {})
+    valid = type(collect_id) is int or (type(collect_id) is bytes and len(collect_id) in (12, 16))
+    out = {'collect_id': collect_id if valid else 0,
+           'accelerate_level': _int_or(level)}
+    active = root.get('collect', {})
+    if not active.get('end_ms'):
         return ACCELERATE_NOT_START, out
-    if type(collect_id) is not int or active.get('entity_id') != collect_id:
+    if root.get('collect_wire') != collect_id:
         return ACCELERATE_WRONG_TARGET, out
-    if type(level) is not int or level not in (0, 1):
+    if active.get('water_id'):
+        return ACCELERATE_NOT_SUPPORT, out  # Water IDs are not interactPointStuff serials.
+    comp = _point(tw, active['scene'], active['entity_id'])
+    if type(level) is not int or level not in (0, 1) or not comp or not comp[1].get('support_speedup'):
         return ACCELERATE_NOT_SUPPORT, out
-    if _int_or(active.get('accelerate')) >= level + 1:
+    if active.get('accelerate', 0) >= level + 1:
         return ACCELERATE_TOO_FAST, out
-    trial = deepcopy(state)
-    troot = p7_life_craft.ensure(trial, p7_life_craft.INTERACTCOM_SKILL)
-    collect = troot.get('collect')
-    if type(collect) is not dict:
-        collect = troot['collect'] = {}
-    collect['accelerate'] = level + 1
-    _commit(state, trial)
+    active['accelerate'] = level + 1
     return OK, out
 
 
-def finish_collect(state, tw, collect_id):
-    """rpc_ahead_finish_collect -> (err, data). Clears the active collect on success."""
-    root = _dict(state.get(p7_life_craft.INTERACTCOM_SKILL))
-    active = _dict(root.get('collect'))
-    if _int_or(active.get('entity_id')) <= 0 or type(collect_id) is not int \
-            or active.get('entity_id') != collect_id:
-        return COLLECT_DATA_INVALID, {}
-    sid = active.get('skill_id')
-    entry = _normalized_skill(_dict(root.get('collect_skill')).get(sid)) if type(sid) is int else None
-    if entry is None or entry[0] < 1:
-        return NOT_COLLECTED_SKILL, {}
-    level, exp = entry
-    rows = _table(tw, 'com_collect_skill')
-    row = rows.get(f'{sid}_{level}')
-    if not isinstance(row, Mapping):
-        return COLLECT_DATA_INVALID, {}
-    need = row.get('exp')
-    if not _positive_int(need):
-        need = 1
-    rate_row = _table(tw, 'collect_skill_exp_reward').get(f'{sid}_{level}')
-    rate = _int_or(rate_row.get('rate')) if isinstance(rate_row, Mapping) else 0
-    gain = max(1, need * (10 + rate) // 100)
-    level_rows = _table(tw, 'collect_skill_level_reward')
-    new_level, new_exp, player_exp = level, exp + gain, 0
+def _advance(state, tw, kind, sid, gain):
+    skills = state['interactcom_skill'][SKILL_ROOTS[kind]]
+    level, exp = skills[sid]
+    exp += gain
+    rows = tw.rows[SKILL_TABLES[kind]]
     while True:
-        need_lv = _int_or((rows.get(f'{sid}_{new_level}') or {}).get('exp'))
-        if need_lv <= 0:
-            need_lv = 1
-        if new_exp < need_lv:
+        need = rows[f'{sid}_{level}'].get('exp')
+        if not need or exp < need:
             break
-        if not isinstance(rows.get(f'{sid}_{new_level + 1}'), Mapping):
-            new_exp = need_lv  # capped at the last level
+        nxt = rows.get(f'{sid}_{level+1}')
+        if not nxt or state['base']['level'] < nxt.get('player_level', 0):
+            exp = need
             break
-        new_exp -= need_lv
-        new_level += 1
-        reward = level_rows.get(f'{sid}_{new_level}')
-        if isinstance(reward, Mapping) and _positive_int(reward.get('add_exp')):
-            player_exp += reward['add_exp']
+        exp -= need
+        level += 1
+        if kind == COLLECT:
+            bonus = _table(tw, 'collect_skill_level_reward').get(f'{sid}_{level}', {})
+            if bonus.get('add_exp'):
+                state['base']['exp'] = state['base'].get('exp', 0) + bonus['add_exp']
+    skills[sid] = [level, exp]
+    return level, exp
+
+
+def clear_collect(root):
+    root['collect'] = {}
+    root.pop('collect_tool', None)
+    root.pop('collect_wire', None)
+
+
+def finish_collect(state, tw, collect_id, *, view=None, now=None, rng=day_play.RANDOM):
+    now = time.time() if now is None else now
+    root = state.get('interactcom_skill', {})
+    active = root.get('collect', {})
+    water_id = active.get('water_id')
+    if (not active.get('end_ms') or not view or root.get('collect_wire') != collect_id
+            or active.get('epoch') != view.epoch or active.get('scene') != view.scene
+            or water_id is None and now * 1000 < active['end_ms']):
+        return COLLECT_DATA_INVALID, {}
+    code, details = _check(state, tw, view, collect_id, root.get('collect_tool') or '-1', now,
+                           water_id=water_id)
+    if code:
+        return code, {}
+    (serial, comp, _, cooldown), key, iid, number = details
+    sid = comp['stuff_type']
+    if (serial, number, sid) != (active['entity_id'], active['tool_id'], active['skill_id']):
+        return COLLECT_DATA_INVALID, {}
+    if sid == 4:
+        if water_id is None:
+            pool, = comp['pool_time_fish_group']
+        else:
+            # interact_com:999,1087,4882 enables 起竿 after duration - pool_time.
+            # Draft: match successive pool_time_count windows to the parallel
+            # weighted groups. No bait bonus or secondary reward inferred.
+            elapsed = now * 1000 - active['end_ms'] + comp['pool_time'] * 1000
+            if elapsed < 0:
+                return COLLECT_DATA_INVALID, {}
+            for length, pool in zip(comp['pool_time_count'], comp['pool_time_fish_group'], strict=True):
+                elapsed -= length * 1000
+                if elapsed < 0:
+                    break
+            else:
+                return FISH_TIMEOUT, {}
+        no, qty, _ = rng.choices(pool, weights=[r[2] for r in pool])[0]
+    else:
+        no, qty = comp['stuff_no']
+    if not _positive_int(no) or not _positive_int(qty):
+        return COLLECT_DATA_INVALID, {}
     trial = deepcopy(state)
-    troot = p7_life_craft.ensure(trial, p7_life_craft.INTERACTCOM_SKILL)
-    skills = troot.get('collect_skill')
-    if type(skills) is not dict:
-        skills = troot['collect_skill'] = {}
-    skills[sid] = [new_level, new_exp]
-    if player_exp:
-        tbase = trial.get('base')
-        if type(tbase) is not dict:
-            tbase = trial['base'] = {}
-        tbase['exp'] = _int_or(tbase.get('exp')) + player_exp
-    items = {}
-    reward_id = row.get('reward')
-    if _positive_int(reward_id):
-        try:
-            items = day_play.roll(tw, reward_id, level, day_play.RANDOM, {})
-        except TableError:
-            items = {}
-    if items:
-        if type(trial.get(NORMAL_BAG)) is not dict:
-            trial[NORMAL_BAG] = {'capacity': _stuff_initial(tw, 2, 40)}
-        try:
-            day_play.grant(trial, tw, items, bound=True)
-        except FieldError:
-            return BAG_FULL, {}
-    troot['collect'] = {}
+    wear = comp.get('tools_durability_consume')
+    if wear and not _wear(trial, iid, tw.get('stuff_items', number)['tools_durability'], wear):
+        return COLLECT_TOOL_DUR, {}
+    trial['base']['vitality'] -= comp['power_consume']
+    try:
+        grant_stacks(trial, tw, [(no, qty)], bind=0)
+    except FieldError:
+        return BAG_FULL, {}
+    level, exp = _advance(trial, tw, COLLECT, sid, comp['add_exp'])
+    root = trial['interactcom_skill']
+    if water_id is None:
+        counts = root.setdefault('harvest_count', {})
+        counts[key] = counts.get(key, 0) + 1
+        if counts[key] >= comp.get('collect_max_times', 1):
+            del counts[key]
+            root['harvest_until'] = {k: t for k, t in root.get('harvest_until', {}).items() if t > now}
+            root['harvest_until'][key] = math.ceil(now + cooldown)
+    elif not _owned(trial, iid):
+        trial['anqi_data'].update(slot_1={}, life_equip_no=0)
+    clear_collect(root)
     _commit(state, trial)
-    return OK, {'skill_id': sid, 'skill_level': new_level, 'exp': new_exp, 'items': dict(items)}
+    return OK, dict(skill_id=sid, skill_level=level, exp=exp, items={no: qty})
+
+
+def learn_formula(state, tw, item_id):
+    """stuff_items.recipe_id and both recipe reverse maps must agree."""
+    iid = _text(item_id)
+    if type(iid) is not str or not INSTANCE_ID.fullmatch(iid):
+        return LACK_STUFF
+    stack = state.get(NORMAL_BAG, {}).get(iid, {})
+    no = stack.get('No')
+    recipe = _table(tw, 'stuff_items').get(no, {}).get('recipe_id')
+    if (not recipe or not stack.get('wrap_count') or stack.get('locked') or stack.get('is_lock')
+            or _table(tw, 'recipe_to_stuff_no').get(recipe, {}).get('stuff_no') != no
+            or _table(tw, 'formula_id_vs_item_mapping').get(recipe, {}).get('item_no') != no
+            or recipe not in _table(tw, 'com_formula')):
+        return CANNOT_FIND_SYNTHETIC
+    root = state['interactcom_skill']
+    if recipe in root.get('compose_formula_id_lst', ()) or recipe in tw.get(
+            'com_formula_auto_learn', 1)['formula_id_lst']:
+        return HAS_GET_FORMULA
+    stack['wrap_count'] -= 1
+    if not stack['wrap_count']:
+        del state[NORMAL_BAG][iid]
+    root.setdefault('compose_formula_id_lst', []).append(recipe)
+    return OK
+
+
+def craft_formula(state, tw, platform, number, entity, now, *, rng=None):
+    """Owned workshop recipes. Same shape and refusal as b1_bag_daily.formula."""
+    from . import shop, trade
+    from .p10_inventory import require
+
+    require(type(platform) is int and type(number) is int and entity in ('-1', b'-1'), shop.INVALID)
+    row = tw.get('com_formula', number)
+    station = tw.get('com_composing_table', platform)
+    kind = row['type']
+    root = state['interactcom_skill']
+    if kind == 3:
+        require(any(tool['stuff_no'] == row.get('stuff_no')
+                    for tool in tw.rows['collection_tools'].values()), shop.FORBIDDEN)
+    elif kind == 4:
+        require(any(tw.rows['life_skills_use_to_stuff'].get(link['use_no'], {}).get('stuff_no')
+                    == row.get('stuff_no') for link in tw.rows['life_skills_create_to_use'].values()),
+                shop.FORBIDDEN)
+    require(kind in (2, 3, 4) and station.get('plat_type') == kind and not station.get('borrow_fee')
+            and any(k == kind and grade >= row['level'] for k, grade in zip(
+                station['sample_type'], station['sample_level'], strict=True))
+            and state['base']['school'] not in row.get('forbidden_school', ())
+            and not (row.get('final_with') or row.get('time_all') or row.get('final_fail_stuff'))
+            and not any(item.get('life_equip_suit_no') for _, item in
+                        item_entries(state.get(LIFE_EQUIPS, {})) if isinstance(item, dict)),
+            shop.FORBIDDEN)
+    require(number in root.get('compose_formula_id_lst', ()) or
+            number in tw.get('com_formula_auto_learn', 1)['formula_id_lst'], shop.FORBIDDEN)
+    entry = _normalized_skill(root.get('compose_skill', {}).get(kind))
+    skill = _table(tw, 'com_compose_skill').get(f'{kind}_{entry[0]}') if entry else None
+    require(skill and skill['recipe_level'] >= row['level'], NOT_COLLECTED_SKILL)
+    key = tw.get('life_skills_create_to_use', platform)['use_no']
+    component = tw.get('components', key)
+    tool = tw.get('life_skills_use_to_stuff', key)['stuff_no']
+    require(component.get('use_para') == platform and
+            tw.get('composing_item_vs_component_mapping', key)['item_no'] == tool, shop.FORBIDDEN)
+    cost = row.get('description_power_consume')
+    wear = row.get('description_durability_consume')
+    require(_positive_int(cost) and type(wear) is int and wear >= 0
+            and _positive_int(component.get('durability')) and _positive_int(row.get('stuff_count'))
+            and _positive_int(row.get('stuff_no')) and row.get('stuff_id_list')
+            and len(row['stuff_id_list']) == len(row.get('stuff_num_list', ()))
+            and row.get('continue_time', 0) > 0 and row.get('add_exp') is not None
+            and 0 <= row.get('rate', -1) <= 1, shop.FORBIDDEN)
+    require(root.get('craft_until', 0) <= now, INTER_COM_CAN_NOT_USE)
+    require(state['base'].get('vitality', 0) >= cost, 109200)
+    trial = deepcopy(state)
+    chosen = next((iid for bag in ('identity_stuffs_data', NORMAL_BAG)
+                   for iid, obj in item_entries(trial.get(bag, {}))
+                   if obj['No'] == tool and obj.get('wrap_count') and not obj.get('locked')
+                   and not obj.get('is_lock') and obj.get('tools_durability', component['durability']) >= wear), None)
+    require(chosen and (not wear or _wear(trial, chosen, component['durability'], wear)),
+            COLLECT_TOOL_DUR)
+    for no, amount in zip(row['stuff_id_list'], row['stuff_num_list'], strict=True):
+        require(_positive_int(amount) and consume_material(trial, tw, no, amount), LACK_STUFF)
+    trial['base']['vitality'] -= cost
+    root = trial['interactcom_skill']
+    root['craft_until'] = math.ceil(now + row['continue_time'])
+    success = (rng or day_play.RANDOM).random() < row['rate']
+    output = row['stuff_no'] if success else row.get('fail_stuff_no')
+    if output:
+        try:
+            grant_stacks(trial, tw, [(output, row['stuff_count'] if success else 1)], bind=1)
+        except FieldError:
+            raise trade.Refused(BAG_FULL) from None
+    _advance(trial, tw, COMPOSE, kind, row['add_exp'])
+    _commit(state, trial)
+    return dict(No=output or 0, formula_id=number)
 
 
 def occupy_use(state, tw, entity_id):
@@ -374,7 +690,7 @@ def build_interactcom_info(state, tw, comp_list):
 
 
 def fetch_life_attrs(state):
-    """Client-side life_attr_fetch_attrs_back payload (life_attr.LifeAttrData)."""
+    """Internal environment state. The GUI projection is attribute_panel.life_values."""
     root = _dict(state.get(p7_life_craft.LIFE_ATTR))
     result = {name: _int_or(root.get(name)) for name in LIFE_ATTR_FIELDS}
     if result['hum_suffer'] == 0 and _int_or(root.get('water_level')):
@@ -612,8 +928,8 @@ def _normalize_materials(materials):
         return None
     supplied = {}
     for number, count in pairs:
-        if type(number) is str and number.strip().isdigit():
-            number = int(number.strip())
+        if type(number) is str:
+            number = decimal_int(number.strip())
         if not _positive_int(number) or not _positive_int(count):
             return None
         supplied[number] = supplied.get(number, 0) + count

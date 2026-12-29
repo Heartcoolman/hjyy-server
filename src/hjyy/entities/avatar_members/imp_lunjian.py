@@ -8,7 +8,7 @@ Client call sites (TW 63.1.1.79):
 The server notifications lunjian_do_event and rpc_lunjian_ask_to_* are sent,
 never routed. rpc_lunjian_can_enter_prepare_space belongs to the post season.
 """
-from hjyy.services import lunjian_match
+from hjyy.services import lunjian_battle, lunjian_match
 from .registry import Method
 
 
@@ -47,6 +47,11 @@ async def _reward(world, player, session, args):
     await lunjian_match.reward_locked(world, player)
 
 
+async def _leave(world, player, session, args):
+    # LunjianResultUI._on_click_leave:297 → ArenaService:126.
+    lunjian_battle.request_leave(world, player)
+
+
 async def _hangup(world, player, session, args):
     seconds, = args
     if type(seconds) is not int or seconds < 0:
@@ -71,9 +76,28 @@ _REQUESTS = {
     'lunjian_add_wei_bucket': (0, _wei),
     'lunjian_add_map_bucket': (0, _map),
     'lunjian_reward': (0, _reward),
+    'arena_leave_battle_space': (0, _leave),
     'lunjian_add_hangup_time': (1, _hangup),
     'lunjian_result_world_entities': (2, _entities),
 }
+
+
+# ArenaService.prepare:132, get_prepare:138, get_battle_prepare_state:161.
+_PREPARE = ('arena_prepare', 'arena_get_prepare', 'arena_get_battle_prepare_state')
+
+
+async def arena_request(session, name, args):
+    world, player = _player(session)
+    if player is None or session.state != 'IN_GAME':
+        return
+    if name == 'after_loading_completed_for_test':
+        # worldm.py:1392 reports space.entities.keys() for diagnostics only.
+        # Never trust this list as proof of arrival, membership or readiness.
+        if len(args) != 1 or type(args[0]) is not list:
+            session.app.gaps.record('lunjian', name, 'invalid_request', session=session)
+        return
+    if not args:
+        await lunjian_battle.prepare_request(world, player, name)
 
 
 async def request(session, name, args):
@@ -91,3 +115,5 @@ async def request(session, name, args):
 
 
 ROUTES = {name: Method(request, (arity,), 'catalog') for name, (arity, _) in _REQUESTS.items()}
+ROUTES.update({name: Method(arena_request, (0,), 'catalog') for name in _PREPARE})
+ROUTES['after_loading_completed_for_test'] = Method(arena_request, (1,), 'catalog')

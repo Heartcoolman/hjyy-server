@@ -126,6 +126,24 @@ B3_SCENE_INTERACT = EXPORT / 'supplements/tw-typed-b3-scene-interact'
 B3_PYC = EXPORT / 'supplements/tw-typed-b3-pyc'
 B4_DUMMY_TEAM = EXPORT / 'supplements/tw-typed-b4-dummy-team'
 B4_STORY_SCENES = EXPORT / 'supplements/tw-typed-b4-story-scenes'
+WILD_MOUNTS = EXPORT / 'supplements/tw-typed-wave2d1-wild-mounts'
+WAVE3E = EXPORT / 'supplements/tw-typed-wave3e'
+WAVE3A1_PIAOMIAOLU = EXPORT / 'supplements/tw-typed-wave3a1-piaomiaolu'
+WAVE3B_BATTLEFIELDS = EXPORT / 'supplements/tw-typed-wave3b-battlefields'
+WAVE3D1_LIFE_XINGDANG = EXPORT / 'supplements/tw-typed-wave3d1-life-xingdang'
+WAVE3D2_JAIL = EXPORT / 'supplements/tw-typed-wave3d2-jail'
+WAVE2D2_RENWUZHI = EXPORT / 'supplements/tw-typed-wave2d2-renwuzhi'
+FLIGHT = EXPORT / 'supplements/tw-typed-flight'
+DUNGEON_DIALOG = EXPORT / 'supplements/tw-typed-dungeon-dialog'
+WAVE5C_MINGGE_BRIDGE = EXPORT / 'supplements/tw-typed-wave5c-mingge-bridge'
+WAVE6B_BIND_MALL = EXPORT / 'supplements/tw-typed-wave6b-bind-mall'
+WAVE7D_SHOPS_EFFECTS = EXPORT / 'supplements/tw-typed-wave7d-shops-effects'
+WAVE9A_SENSITIVE = EXPORT / 'supplements/tw-typed-wave9a-sensitive'
+WAVE9C_FISHPOINT = EXPORT / 'supplements/tw-typed-wave9c-fishpoint'
+EW3D_SMALLGIFT = EXPORT / 'supplements/tw-typed-ew3d-smallgift'
+EW4A_LOOK_PLAN = EXPORT / 'supplements/tw-typed-ew4a-look-plan'
+EW5D_P2TABLES = EXPORT / 'supplements/tw-typed-ew5d-p2tables'
+EW5D_P2TABLES_PYC = EXPORT / 'supplements/tw-typed-ew5d-p2tables-pyc'
 GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                GROWTH: 6, JUEXUE: 1, BATTLE: 2, JIANGNAN: 2,
                SCHOOL: 2,
@@ -174,7 +192,13 @@ GROUP_SIZES = {EXTRA: 4, OPENING: 5, STUFFS: 6, ATTACHMENTS: 1, SHOP: 2,
                B2_GUILD_FORCE: 45, B2_XINGDANG_JAIL: 32, B2_ZONGMEN: 28,
                B2_PVP_SOCIAL: 34, B2_PYC: 1,
                B3_JIANGHU_STORY: 66, B3_COLLECT_LOOK: 42, B3_SCENE_INTERACT: 24, B3_PYC: 5,
-               B4_STORY_SCENES: 107, B4_DUMMY_TEAM: 36}
+               B4_STORY_SCENES: 107, B4_DUMMY_TEAM: 36,
+               FLIGHT: 289, DUNGEON_DIALOG: 1, WILD_MOUNTS: 3,
+               WAVE3E: 11, WAVE3A1_PIAOMIAOLU: 42, WAVE3B_BATTLEFIELDS: 9, WAVE3D1_LIFE_XINGDANG: 7,
+               WAVE3D2_JAIL: 4, WAVE2D2_RENWUZHI: 17, WAVE5C_MINGGE_BRIDGE: 6,
+               WAVE6B_BIND_MALL: 2, WAVE7D_SHOPS_EFFECTS: 8, WAVE9A_SENSITIVE: 2,
+               WAVE9C_FISHPOINT: 1, EW3D_SMALLGIFT: 1, EW4A_LOOK_PLAN: 4,
+               EW5D_P2TABLES: 17, EW5D_P2TABLES_PYC: 1}
 INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQUIP_OPS,
                   P4_SCHOOL, P4_FORCES, P4_DAILY, P4_PIAOMIAOLU, P4_LUNJIAN, P5_TRANSPORT, P5_XINGDANG,
                   GIFTS, P5_REWARDS, P6_MALL, P6_TRADE_AUCTION, P6_WELFARE_GROW, P6_WELFARE_CLAIMS,
@@ -182,14 +206,19 @@ INT_KEY_GROUPS = {EQUIP_GROWTH, MAIL, DUNGEON_69, P3_BOSS, P3_STORY_WORLD, P3_EQ
                   P8_MINGGE, P8_ACHIEVE_BOOK, DUNGEON_FLOW, R3_MISC,
                   P9_ZONGPAI_CAP, P9_STORY_129, P10_DUNGEONS_129, P11_DMJ_PVE, P11_PVP_GUILD,
                   P9_CORE_DEPENDENCIES, P11_LOCAL_PLAY, P9_WORLD_TRIGGERS, P9_ADVENTURE_ENTRANCES,
-                  P10_SHENBING_CORE, P10_P11_ENTRANCES, P9_WORLD_BUTTONS, B4_STORY_SCENES}
+                  P10_SHENBING_CORE, P10_P11_ENTRANCES, P9_WORLD_BUTTONS, B4_STORY_SCENES,
+                  FLIGHT, DUNGEON_DIALOG, WILD_MOUNTS,
+                  WAVE3E, WAVE3A1_PIAOMIAOLU, WAVE3B_BATTLEFIELDS, WAVE3D1_LIFE_XINGDANG,
+                  WAVE3D2_JAIL, WAVE2D2_RENWUZHI, WAVE6B_BIND_MALL, WAVE9A_SENSITIVE, EW3D_SMALLGIFT,
+                  EW4A_LOOK_PLAN, EW5D_P2TABLES}
 SCRIPT_KEYS = {JUEXUE: ('tuple',), LOCAL_NPC: ('int',), ADVENTURE_LINKS: ('int',),
                STUFF_TYPES: ('int',), STUFF_SUBTYPES: ('int',), SECRET_BOOK_EXP: ('int',),
                P4_BINDINGS: ('int',), P9_ZONGPAI_PYC: ('tuple',), P11_DMJ_PYC: ('int', 'tuple'),
                P9_CORE_PYC: ('int', 'str'), P11_LOCAL_PYC: ('int', 'tuple'),
                P12_CORE_PYC: ('int', 'str'), B1_PYC: ('int', 'str', 'tuple'),
                B2_PYC: ('tuple',),
-               B3_PYC: ('int', 'str', 'tuple')}
+               B3_PYC: ('int', 'str', 'tuple'), WAVE9C_FISHPOINT: ('int',),
+               EW5D_P2TABLES_PYC: ('tuple',)}
 # Both 18-row tables have nine scalar keys and nine tuple keys. A mixed
 # group does not ordinarily grant mixed keys within any individual table.
 MIXED_KEY_TABLES = {(P11_LOCAL_PYC, name): ('int', 'tuple') for name in
@@ -205,6 +234,27 @@ SCRIPT_FORMATS = {(B3_PYC, 'collect_main_task_story_npc_dialogs'): 'pyc_static:d
 SUPPLEMENTS = tuple(GROUP_SIZES)
 SUPPLEMENT_LOCK = ROOT / 'data/tw_supplements.json'
 TABLE_NAME = re.compile(r'[a-z][a-zA-Z0-9_]*(?:\.[a-z][a-zA-Z0-9_]*)*')
+
+
+class MissingTwData(FileNotFoundError):
+    """An absent runtime dependency, distinct from an invalid table or checksum."""
+
+
+def require_runtime_data(*, server=False):
+    """Check paths before opening a lab database. ExportRows still validates every file."""
+    for folder in (EXPORT, M2DE, *SUPPLEMENTS):
+        kind = '研究数据' if folder in (EXPORT, M2DE) else '补表'
+        for directory in (folder, folder / 'tables'):
+            if not directory.is_dir():
+                raise MissingTwData(f'缺少台服 {BUILD} {kind}目录 {directory}')
+        manifest = folder / 'exported_tables_manifest.json'
+        if not manifest.is_file():
+            raise MissingTwData(f'缺少台服 {BUILD} {kind}清单 {manifest}')
+    if server:
+        for name in ('rpc_catalog_full.json', 'tw_sync_events.json', 'tw_property_schema_full.json'):
+            path = EXPORT / name
+            if not path.is_file():
+                raise MissingTwData(f'缺少台服 {BUILD} 客户端协议文件 {path}')
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,7 +305,7 @@ def supplement_lock():
             script = folder in SCRIPT_KEYS
             mixed = MIXED_KEY_TABLES.get((folder, name))
             source = SCRIPT_FORMATS.get((folder, name), 'pyc_static:tagged' if script else 'bin_table')
-            location = (r'hexm/client/data/' + re.escape(name) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
+            location = (r'hexm/client/data/' + re.escape(name.replace('.', '/')) + r'\.py \([0-9a-f]{2}/[0-9a-f]{32}\)'
                         if script else r'HD/bin_table/index[0-9]+#[0-9]+')
             if (not TABLE_NAME.fullmatch(name) or type(item) is not dict
                     or item.get('source', 'bin_table') != source

@@ -7,6 +7,8 @@ from types import MappingProxyType
 # Client evidence and the spellings of all 20 indirect calls are frozen in
 # docs/M3_WAVE_P12_P13_SPEC.md. Reloaded modules cannot approve themselves.
 P12_INDIRECT = MappingProxyType({
+    # camera_setting/custom_setting_config.py:129 passes 0 if enabled else 1.
+    ('imp_p13_panel_queries', 'rpc_couple_jump_set_auto_forbid'): (1, ()),
     **{('imp_p12_growth_trade', f'{prefix}_{action}'): (arity, ())
        for prefix in ('market', 'peddler')
        for action, arity in (('pub_purchase', 4), ('pub_sell', 6),

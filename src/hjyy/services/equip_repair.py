@@ -16,9 +16,8 @@ The stock client never sends type 0; its rules follow the locked tables only.
 from collections import Counter
 import random
 
-from . import equipment
+from . import economy_core as economy, equipment, equip_upgrade
 from .chapter import instance_key
-from .task_items import NORMAL_BAG
 
 OK = 0
 LACK_GOLD = 22
@@ -50,34 +49,11 @@ def _units(template, item, add, repair_all):
 
 
 def _targets(state, eid, repair_all):
-    bag, worn = state.get(equipment.BAG, {}), state.get(equipment.WORN, {})
+    worn = state.get(equipment.WORN, {})
     if eid in (b'', ''):
         return [item for _, item in equipment.iter_items(worn)] if repair_all else []
-    key = instance_key(eid)
-    if key in worn and key not in equipment.EQUIPS_DATA_CHILDREN:
-        return [worn[key]]
-    if not repair_all and key is not None and key != 'capacity' and key in bag:
-        return [bag[key]]
-    return []
-
-
-def _stacks(state, number):
-    bag = state.get(NORMAL_BAG, {})
-    return sorted((key for key, item in bag.items() if key != 'capacity' and item['No'] == number),
-                  key=lambda key: (bag[key].get('index', 0), key))
-
-
-def _consume(state, number, count):
-    bag = state[NORMAL_BAG]
-    for key in _stacks(state, number):
-        taken = min(count, bag[key]['wrap_count'])
-        if taken == bag[key]['wrap_count']:
-            del bag[key]
-        else:
-            bag[key]['wrap_count'] -= taken
-        count -= taken
-        if not count:
-            return
+    item = economy.equipment_item(state, instance_key(eid), worn_only=repair_all)
+    return [item] if item else []
 
 
 def repair(state, tw, eid, repair_type, repair_all, *, rng=None):
@@ -110,17 +86,10 @@ def repair(state, tw, eid, repair_type, repair_all, *, rng=None):
         materials[recipe['repair_requireprop_no']] += amount
         # repair_handler._try_load_confirm_float: specialrepair_cost per material.
         gold += amount * recipe['specialrepair_cost']
-    if state['base'].get('gold', 0) < gold:
-        return LACK_GOLD, {}
-    bag = state.get(NORMAL_BAG, {})
-    for number, count in materials.items():
-        if sum(bag[key]['wrap_count'] for key in _stacks(state, number)) < count:
-            return FAIL, {}
+    if err := equip_upgrade.pay(state, gold, materials):
+        return (LACK_GOLD if err == equip_upgrade.LACK_GOLD else FAIL), {}
 
     rng = rng or random
-    state['base']['gold'] = state['base'].get('gold', 0) - gold
-    for number, count in materials.items():
-        _consume(state, number, count)
     for item, recipe, units in plan:
         for _ in range(units):
             if repair_type == NORMAL and rng.random() < config['broken_rate']:

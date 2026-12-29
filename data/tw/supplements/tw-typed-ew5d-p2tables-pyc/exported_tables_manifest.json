@@ -1,0 +1,25 @@
+{
+  "build": "63.1.1.79",
+  "encoding": "typed",
+  "generated_at": "2026-12-29T17:24:51+0800",
+  "exported_count": 1,
+  "failed_count": 0,
+  "total_rows": 30,
+  "total_bytes": 28294,
+  "elapsed_sec": 0.0,
+  "exported": [
+    {
+      "table": "lost_skill_teach_config",
+      "file": "tables/lost_skill_teach_config.json",
+      "source": "pyc_static:tagged",
+      "row_count": 30,
+      "col_count": 24,
+      "key_types": [
+        "tuple"
+      ],
+      "bytes": 28294,
+      "sha256": "cb292083df99eb066681a5ea0f8f6176dcaece5a5a9c9eab8c8d420bace3f421"
+    }
+  ],
+  "failures": []
+}

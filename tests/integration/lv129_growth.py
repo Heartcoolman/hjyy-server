@@ -1,13 +1,15 @@
 """S1/S2, TW 63.1.1.79. Checkpoints and supplies are fixtures, actions are wire requests."""
 from dataclasses import replace
 import json
+from unittest.mock import patch
 
 from hjyy.entities.avatar_members import imp_p9_zongpai as zrpc
 from hjyy.protocol.rpc_index import calculate_rpc_index
 from hjyy.services import chapter, chapter_rules as rules, diamonds, equip_forge, equipment, mail
 from hjyy.services import p8_renwuzhi as cards, p9_branch_quest as yiwen, p9_guanshan as gs
-from hjyy.services import p9_zongpai as zp, p10_shenbing as artifact, story_engine, tasks
+from hjyy.services import p9_zongpai as zp, p10_shenbing as artifact, recovery, story_engine, tasks
 from hjyy.services.task_items import NORMAL_BAG
+from hjyy.storage import emails
 from hjyy.sync.equipment import BAG, WORN
 from hjyy.sync.p8_xingzhen import CARDS_ROOT
 from tests.integration import test_dungeon_coop as coop
@@ -17,7 +19,7 @@ from tests.unit.test_p9b_zongpai_cap129 import advance, face_args, paths
 
 
 class Growth(Loopback):
-    async def earn(self, peer, role, level):
+    async def earn(self, peer, role, level, *, capped=False):
         # Seed only an unclaimed attachment. mail.apply_reward must execute on TCP claim.
         target = self.tw.level_start(level)
         amount = target - self.base(role)['exp']
@@ -26,7 +28,10 @@ class Growth(Loopback):
                                    reward={'exp': amount})
         name = 'rpc_email_receive_email_reward'
         result = await self.rpc(peer, name, mail.SYS_EMAIL, eid, back=name + '_back')
-        self.assertEqual(result[0], 0)
+        code = mail.ERR_EMAIL_RECEIVE_REWARD_FAILED if capped else mail.ERR_OK
+        self.assertEqual(result, [code, mail.SYS_EMAIL, eid.encode()])
+        row = await self.server.db.chat(emails.get_email, role.session.char.id.hex(), eid)
+        self.assertEqual(bool(row['is_claimed']), not capped)
         expected = min(level, 129), min(target, self.tw.level_start(130) - 1)
         await peer.wait_for(lambda: (peer.props['base']['level'], peer.props['base']['exp']) == expected,
                             desc=f'level/exp {expected}')
@@ -154,6 +159,8 @@ class Growth(Loopback):
 
     async def test_s1_jinling_experience_gates_and_overflow(self):
         from hjyy.services import jinling_trial, p9_equip_deep
+        # Level changes leave MP below the new maximum during the refusal checks.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         self.config = replace(self.config, auto_chapter=True)
         await self.restart()
         peer, role = await self.new_peer(0, level=1)
@@ -209,14 +216,17 @@ class Growth(Loopback):
         self.assertEqual(awarded[CARDS_ROOT][CARD_A]['rank'], 1)
         self.assertEqual(awarded[BAG][keys[0]]['purify_level'], 1)
         self.assertTrue(self.active(role, 14281))
-        for goal in (130, 160):
-            await self.earn(peer, role, goal)
+        # The first attachment still adds XP. At the ceiling, retain the next one.
+        await self.earn(peer, role, 130)
+        await self.earn(peer, role, 160, capped=True)
         peer, role = await self.reconnect(peer, role)
         self.assertEqual(peer.props['base']['exp'], self.tw.level_start(130) - 1)
         self.assertEqual(self.base(role)['level'], 129)
         self.assertTrue(self.active(role, 14281))
 
     async def test_s1_main_chapters_and_replayed_finish(self):
+        # Do not let a natural MP tick change the snapshot during a rejected replay.
+        self.enterContext(patch.object(recovery, 'wall_ms', return_value=recovery.wall_ms()))
         peer, role = await self.new_peer(0, level=129)
         # Pick the actual prefix of one valid school-specific path, stopping BEFORE
         # each tested objective. Only finish_task on the socket can retire it.
@@ -385,7 +395,11 @@ class Growth(Loopback):
         unknown = self.server.counters['unknown_rpc']
         revision = role.actor.properties.revision
         for name, args in capped:
-            self.assertEqual(await self.rpc(peer, name, *args, back='rpc_notice_pop'), [112006, []])
+            if name == 'rpc_formation_activate':
+                self.assertEqual(await self.rpc(peer, name, *args, back='rpc_formation_operation_back'),
+                                 [5, 121706, {}])
+            else:
+                self.assertEqual(await self.rpc(peer, name, *args, back='rpc_notice_pop'), [112006, []])
             self.assertEqual(self.snapshot(role), before)
             self.assertEqual(role.actor.properties.revision, revision)
         self.assertEqual(self.server.counters['unknown_rpc'], unknown)

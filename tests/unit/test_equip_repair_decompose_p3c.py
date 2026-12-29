@@ -366,7 +366,7 @@ class Loopback(WorldCase):
                     args = [[a.properties[gear.BAG][spare]['ID']]] + [[1]] * counted
                     await a.call(index('rpc_decompose_multi_stuffs'), *args)
                     await self.update(a)
-                    self.assertEqual(await self.reply(a, 'rpc_stuff_operation_back'), [18, 0, {}])
+                    self.assertEqual(await self.reply(a, 'rpc_stuff_operation_back'), [18, 0, {'stuff_no': 101001}])
                     self.assertEqual(
                         await self.reply(a, 'rpc_clear_equip_by_decompose_back'),
                         [0, {'stuffs': {302001: 1}}])

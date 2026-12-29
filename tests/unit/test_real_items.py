@@ -1,5 +1,5 @@
 """Local grants using only the supplied TW templates and bag configuration."""
-from collections import ChainMap
+from collections import ChainMap, Counter
 from copy import deepcopy
 import unittest
 from unittest.mock import patch
@@ -30,8 +30,16 @@ class RealItemsTests(unittest.TestCase):
     def test_initial_capacity_and_template_coverage(self):
         self.assertEqual(self.normal.slots, 40)
         self.assertEqual(self.tasks.slots, 25)
+        # stuff_consts.get_bag_name_by_type:785-860. Templates that
+        # require skill objects, equipment attributes or a battle context
+        # must not fall back to a normal bag. Pin each client destination
+        # independently of the server's supported-tab list.
+        special = {389: ('created_skill_seg_bag', 146), 394: ('skills.self_created_skills', 1),
+                   301616: ('scs_view_stuffs_data', 1), 3192: ('mold_stuffs_data', 50),
+                   3181: ('bw_battle_stuffs_data', 79), 3100: ('skill_stuffs_data', 44)}
+        rejected = Counter()
         for catalog, table, size, usable in (
-                (self.normal, 'stuff_items', 29427, 29427 - 36),
+                (self.normal, 'stuff_items', 29427, 29427 - 36 - 321),
                 (self.tasks, 'task_stuffs', 319, 317)):
             rows = self.tw.rows[table]
             self.assertEqual(len(rows), size)
@@ -45,6 +53,13 @@ class RealItemsTests(unittest.TestCase):
                 isolated = {}
                 catalog.initialize(isolated)
                 root = destination(self.tw, key)
+                if catalog is self.normal:
+                    kind = self.tw.get('stuff_item_no_to_type', key)['stuff_type']
+                    if kind in special:
+                        self.assertEqual(root, special[kind][0])
+                        self.rejected(catalog, isolated, key, 1, TableError)
+                        rejected[kind] += 1
+                        continue
                 if root in ('shenbing_stuffs_data', 'dragon_diamond_stuffs_data') and (
                         row.get('is_shenbing_equip') or row.get('lsy_kind')
                         or key == self.tw.get('shenbing_misc', 1)['shenbing_tayin_item']):
@@ -60,6 +75,7 @@ class RealItemsTests(unittest.TestCase):
                 self.assertEqual((stack['No'], stack['wrap_count']), (key, 1))
                 accepted += 1
             self.assertEqual(accepted, usable)
+        self.assertEqual(rejected, {k: count for k, (_, count) in special.items()})
 
     def test_no_capacity_fallback_or_mismatched_template_ids(self):
         def overlay(name, key, **values):
