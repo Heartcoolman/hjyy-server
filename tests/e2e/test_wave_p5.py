@@ -81,9 +81,9 @@ class Coach(CoachHelpers):
             player = await self.to_jiangnan(client)
             far = [YUNMENG_COACH[0] + 60, YUNMENG_COACH[1], YUNMENG_COACH[2]]
             await self.travel(client, 8, far)
-            entrance = self.world.tw.get('scene_info', 8)['entrance']
             self.assertEqual(player.actor.body.spaceno, 8)
-            for got, want in zip(player.actor.body.position, entrance):
+            # An explicit walk target now selects the nearest coach, s8[4].
+            for got, want in zip(player.actor.body.position, self.coach_point()):
                 self.assertAlmostEqual(got, want, places=3)
             self.assertEqual(player.actor.properties.snapshot_root('base', View.OWNER)['level'], 64)
 

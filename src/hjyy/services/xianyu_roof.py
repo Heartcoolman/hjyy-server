@@ -1,8 +1,8 @@
-"""TW local navigation flights. Paths come from the current scene's navipoint.
+"""TW local navigation. Flights use navipoint, coaches use transportation_npc.
 
 TaskNavigate:172–182 reads both endpoints. StateNavigating:1566–1609
 can follow the corresponding nav_diagram edge in either direction. No
-quest or trap grants a flight, and no client position is a destination.
+quest or trap grants a flight. A coach trip cannot authorize a flight.
 """
 from dataclasses import dataclass
 import math
@@ -308,9 +308,68 @@ class NavigationFlight:
                 and not blocked_segment(player, self.anchor, self.ground))
 
 
+@dataclass(frozen=True, slots=True)
+class CoachWarp:
+    """Single-use local move between two active NPCs, scoped like a qfly.
+
+    StateNavigating:1581–1590,1991,2053–2067 completes the progress bar
+    *before* MainPlayerService:1314–1320 sends the adjacent start/stop.
+    Five seconds is a server expiry, not a second progress bar.
+    """
+    scope: tuple
+    origin_coach: object
+    anchor: tuple
+    started: float
+
+    @classmethod
+    def begin(cls, world, player, space_id, now):
+        from . import coach
+        current = scope(player)
+        if not current or space_id != world.app.codec.wire(current[1]):
+            return None
+        anchor = player.actor.body.position
+        row = coach.departure(world.tw, current[0], anchor)
+        if row and coach.available(world, player):
+            return cls(current, row, anchor, now)
+
+    def valid(self, player, now):
+        from . import coach
+        world = player.session.app.world
+        return (0 <= now - self.started < 5.0 and player.actor.body.position == self.anchor
+                and scope(player) == self.scope and coach.available(world, player)
+                and coach.departure(world.tw, self.scope[0], self.anchor) == self.origin_coach)
+
+    async def finish(self, world, player, args, now):
+        from . import coach
+        pos, change = args
+        # SyncMainPlayer:51,65 defaults change_pos to True (wire ivalue 1).
+        if type(change) not in (bool, int) or change != 1 or not self.valid(player, now):
+            return
+        target = coach.same_map_landing(world.tw, self.scope[0], self.anchor, pos,
+                                        origin_coach=self.origin_coach)
+        if target:
+            # The owner already set physics.position. SyncMainPlayer:23–24
+            # applies server poses with sync_server=False, and Physics:1435
+            # ignores a nearby echo. This verified stop confirms the transform.
+            await world.transform_locked(player, *target, source='navigation_coach')
+            player.travel.relocation = None
+
+
+@dataclass(slots=True)
 class ScriptedJump(NavigationFlight):
-    """A graph-announced route with no additional task requirements."""
-    __slots__ = ()
+    """Unarmed local movement. Only a graph event can authorize a qfly."""
+    warp: CoachWarp | None = None
+
+    def valid(self, player, now):
+        if self.warp:
+            return self.warp.valid(player, now)
+        return super().valid(player, now)
+
+    def arm(self, player, data, *, now=None):
+        if self.warp:
+            self.cancel(player)
+            return None
+        return super().arm(player, data, now=now)
 
     def arrived(self, player, args, now):
         return self.can_stop(player, args, now)
@@ -394,7 +453,13 @@ async def local_locked(world, player, start, args, now, *, flight=None):
             candidates = routes(player, scripted=True) if not air.active else ()
             if candidates and args[0] == world.app.codec.wire(candidates[0].scope[1]):
                 air.scripted = ScriptedJump(candidates, now)
+            elif not candidates and not air.active:
+                warp = CoachWarp.begin(world, player, args[0], now)
+                if warp:
+                    air.scripted = ScriptedJump((), now, warp=warp)
         return
+    if isinstance(jump, ScriptedJump) and jump.warp:
+        return await jump.warp.finish(world, player, args, now)
     if not jump or not jump.can_stop(player, args, now):
         if jump and jump.goal:
             jump.goal.trace(player, 'invalid_end', elapsed_ms=round((now - jump.start) * 1000),

@@ -1,4 +1,8 @@
-"""Owner-local qfly samples never become a saved or published airborne pose."""
+"""Dispatch owner-local travel under the movement lock.
+
+Task flights take priority. The shared local move handler checks free qfly
+edges before considering a coach departure. Airborne samples stay private.
+"""
 from dataclasses import dataclass, replace
 import math
 import time
