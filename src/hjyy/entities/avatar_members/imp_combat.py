@@ -71,6 +71,7 @@ def _rejected_cue(session, state, name, args, reason):
 
 
 async def combat(session, name, args):
+    received_at = time.monotonic()
     world, guid = session.app.world, session.entity.guid
     player = world.players.get(guid)
     if player is None or player.session is not session:
@@ -123,7 +124,7 @@ async def combat(session, name, args):
             elif name.startswith('revive_'):
                 reason = await revive(world, player, name, now)
             else:
-                reason = await state.begin(world, player, args[0], now)
+                reason = await state.begin(world, player, args[0], now, received_at=received_at)
             if not reason and name in ('combat_skill_start_cd', 'rpc_combat_skill_end'):
                 receipt = await state.commit(world, player, realtime=True, now=now)
                 await finish(world, player, receipt)

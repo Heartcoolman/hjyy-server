@@ -997,7 +997,7 @@ class Combat:
                                         or self.last_ended[0] != player.view.epoch)):
             self.stop(player, now)
 
-    async def begin(self, world, player, data, now):
+    async def begin(self, world, player, data, now, *, received_at=None):
         from . import b1_skills_wuxue, p9_guanshan, p9_zongpai, p11_battlefield as pvp, p11_dmj
         # skill_helper.py:139-283, AvatarSkillBeginInfo.__slots__. Reported
         # transforms, effect numbers and timestamps never authorize state changes.
@@ -1342,7 +1342,8 @@ class Combat:
                          yaw=facing(actor, locked, row), zongpai_no=branch, field_cues=field_cues,
                          combo_target=combo_target)
         if getattr(player, 'travel', None):
-            player.travel.begin_skill(tw, player, time.monotonic(), target=locked)
+            player.travel.begin_skill(tw, player, time.monotonic(), target=locked,
+                                      received_at=received_at)
         actor.sync(sync_event('Skill'), [self.cast.yaw, list(actor.body.position), b'', 0,
                                          _public_target(player, target), b'', 0, waiting,
                                          no, tid, [], b'', []])

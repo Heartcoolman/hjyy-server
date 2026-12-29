@@ -278,6 +278,7 @@ def motion_limit(player, now, xyz, *, mount=None):
     area = player.actor.body.spaceno
     info = world.tw.get('scene_info', area)
     if (not _valid(data, no, time.time()) or mount['used_mount'] != str(no)
+            or mount['riding_mode'] not in _modes(world.tw.get('ride_data', no))
             or info.get('fb_riding')):
         raise MoveError('invalid_mount')
     local = getattr(player, 'b3_scene_runtime', {})
@@ -294,13 +295,6 @@ def motion_limit(player, now, xyz, *, mount=None):
                 or height > bounds.get('valid_Y_highest_bound', float('inf'))
                 or height < bounds.get('valid_Y_axis_bound', -float('inf'))):
             raise MoveError('flight_limit')
-    else:
-        # A ground mount can climb a slope. Vertical lift beyond ordinary
-        # arrival tolerance requires a server-approved flying mount.
-        from .movement import ARRIVAL_RADIUS, slope_step
-        old = player.actor.body.position
-        if height > old[1] + ARRIVAL_RADIUS and not slope_step(old, xyz, player.travel.limits.burst):
-            raise MoveError('ground_mount_lift')
     flags = riding_flags(world, player, no, now)
     return live_speed(world, player, mount=mount, data=data, **flags)['move_data']['speed']
 
@@ -684,6 +678,8 @@ async def request(session, name, args):
             if not ride_available(tw, no) or not _supports(tw.get('ride_data', no), slot):
                 return await _ride_failure(world, player, ERR_NO_MOUNT, 'unavailable_mount', _UNAVAILABLE)
             ride = tw.get('ride_data', no)
+            if player.travel:
+                player.travel.warm_ground(player)
             data['dress_mount'] = no
             mount.update(is_riding=True, used_mount=str(no), riding_mode=_modes(ride)[0])
             # SyncRide:26-40, StateRideOn:61 and RideOtherPlayer:61 use the
