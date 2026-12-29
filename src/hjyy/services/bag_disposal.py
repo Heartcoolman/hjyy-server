@@ -22,6 +22,10 @@ _RECYCLE_ROOTS = (NORMAL_BAG, 'secret_book_stuffs_data')
 _LOCKS = ('locked', 'is_lock', 'lock_type', 'ts_sale_lock')
 
 
+def recycle_locked(item):
+    return any(item.get(k) for k in _LOCKS)
+
+
 def stack_totals(bag):
     totals = Counter()
     for _, item in item_entries(bag):
@@ -60,11 +64,11 @@ def recycle_plan(state, tw, previous):
         for iid, item in item_entries(bag):
             no, bind = item['No'], item.get('bind', 0)
             if (no not in allowed or not gained[no, bind] or destination(tw, no) != root
-                    or any(item.get(k) for k in _LOCKS)):
+                    or recycle_locked(item)):
                 continue
             prior = before.get(iid)
             if prior and (prior['No'] != no or prior.get('bind', 0) != bind
-                          or any(prior.get(k) for k in _LOCKS)):
+                          or recycle_locked(prior)):
                 continue
             count = min(item['wrap_count'] - (prior['wrap_count'] if prior else 0), gained[no, bind])
             if count <= 0:

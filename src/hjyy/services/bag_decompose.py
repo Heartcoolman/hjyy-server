@@ -1,26 +1,30 @@
-"""TW 63.1.1.79 equipment and ordinary-stuff decompose. server-only draft.
+"""TW 63.1.1.79 equipment, ordinary items and chef dishes. server-only draft.
 
 Client evidence:
 - stuff_service.decompose_stuff(ID, num=1, idx=0) sends rpc_decompose_stuff;
   decompose_multi_stuffs(IDs, counts=None) sends rpc_decompose_multi_stuffs.
 - stuff_service.can_decompose_and_btn_show:1373: decompose_needbangding needs
   bind == 1; every decompose_needclothunlock view needs has_views == -1.
-- equips.decompose is one rewards id, stuff_items.decompose a tuple of them.
+- stuff_func:1478,1487–1490,1528 selects a single decompose button by idx.
+- reward_pack:1004–1018 parses gamescore as (token, low, high). Dish points
+  use a PlayerBase token (util:348–352,378–379).
 - stuff_consts: ACTION_DECOMPOSE_STUFF=4, ACTION_DECOMPOSE_MULTI_STUFFS=18,
   E_ERROR_CANNOT_DECOMPOSE=105108.
-check_shenchu_stuff_can_decompose compares stuff_add_ts, which no equipment or
-ordinary stack records here, so that gate cannot block.
 """
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from typing import NamedTuple
 
 from hjyy.sync.live import FieldError
-from . import equipment
+from hjyy.sync.p7_life_craft import ELITE_CHEF
+from . import equipment, item_routing
+from .b1_bag_daily import DISH_SCORE
+from .bag_disposal import grant_reward, recycle_locked
 from .chapter import instance_key
 from .consumables import roll_reward
-from .bag_disposal import grant_reward
-from .mail import MailError
+from .day_play import TZ
+from .mail import INT64_MAX, MailError
 from .stacks import BAD_COUNT, BAD_ID, BAD_INPUT, BAD_ITEM, OK
 from .tables import TableError
 from .task_items import BAG, NORMAL_BAG
@@ -28,11 +32,12 @@ from .task_items import BAG, NORMAL_BAG
 FULL = 30
 CANNOT_DECOMPOSE = 105108
 SINGLE, MULTI = 4, 18
-# Grantable reward fields and row metadata. A row with any other value
-# (gamescore, blackcoin, choose_reward_id, ...) has no grant path yet.
+_SCORE_FIELD, _SCORE_TOKEN = DISH_SCORE
+# Other score wallets, conditional rewards and selection costs require
+# separate settlement. Never grant a partial reward or a free exchange.
 _SUPPORTED = frozenset((
     'id', 'is_random', 'skip', 'source_no', 'performance_type', 'paomadeng_no',
-    'paomadeng_stuff_no', 'fixed_stuff', 'random_stuff_list', 'gold', 'silver'))
+    'paomadeng_stuff_no', 'fixed_stuff', 'random_stuff_list', 'gold', 'silver', 'gamescore'))
 
 
 class Result(NamedTuple):
@@ -70,31 +75,40 @@ def _check_equipment(item):
         raise _Refused(105082, number, 'equipment_refund_unverified')
 
 
-def _source(tw, state, raw_id, count):
+def _source(tw, state, raw_id, count, idx):
     key = instance_key(raw_id)
     if key is None:
         raise _Refused(BAD_ID)
     if key in state.get(equipment.WORN, {}) or key in state.get(BAG, {}):
         raise _Refused(CANNOT_DECOMPOSE)
-    for root, table in ((equipment.BAG, 'equips'), (NORMAL_BAG, 'stuff_items')):
-        item = state.get(root, {}).get(key)
-        if item is not None:
-            if item.get('is_piled'):
-                raise _Refused(CANNOT_DECOMPOSE, item['No'])
-            break
-    else:
+    roots = [root for root in (equipment.BAG, NORMAL_BAG, ELITE_CHEF)
+             if key in state.get(root, {})]
+    if len(roots) != 1:
         raise _Refused(BAD_ID)
+    root, = roots
+    item = state[root][key]
     number = item['No']
+    if item.get('is_piled') or recycle_locked(item):
+        raise _Refused(CANNOT_DECOMPOSE, number)
     if root == equipment.BAG:
         _check_equipment(item)
+    table = 'equips' if root == equipment.BAG else 'stuff_items'
     template = tw.rows[table].get(number)
     if template is None:
         raise _Refused(BAD_ITEM, number)
+    if root != equipment.BAG and item_routing.destination(tw, number) != root:
+        raise _Refused(BAD_ITEM, number)
+    # StuffService.check_shenchu_stuff_can_decompose:558–567. The chef tab
+    # shares the normal stack format. Missing acquisition time defaults to 0.
+    cutoff = template.get('shenchu_check')
+    if (root == ELITE_CHEF and cutoff
+            and item.get('stuff_add_ts', 0) > datetime(*cutoff, tzinfo=TZ).timestamp()):
+        raise _Refused(CANNOT_DECOMPOSE, number)
     rewards = template.get('decompose')
     if type(rewards) is int:
         rewards = (rewards,)
     owned = state.get('equip_views', {}).get('has_views', {})
-    if (not rewards
+    if (not rewards or template.get('forbid_decompose') or template.get('decompose_cost_stuff')
             or template.get('decompose_needbangding') and item.get('bind') != 1
             or any(owned.get(view) != -1
                    for view in template.get('decompose_needclothunlock') or ())):
@@ -104,49 +118,68 @@ def _source(tw, state, raw_id, count):
         count = held
     if type(count) is not int or not 0 < count <= held:
         raise _Refused(BAD_COUNT, number)
-    rows = []
-    for reward_id in rewards:
-        row = tw.rows['rewards'].get(reward_id)
-        if row is None:
-            raise _Refused(CANNOT_DECOMPOSE, number, 'missing_reward')
-        if any(value and field not in _SUPPORTED for field, value in row.items()):
+    return root, key, number, count, _reward_row(tw, number, rewards, idx)
+
+
+def _reward_row(tw, number, rewards, idx):
+    # The batch RPC has no index. It cannot select among alternative payouts.
+    if idx is None:
+        if len(rewards) != 1:
+            raise _Refused(CANNOT_DECOMPOSE, number)
+        idx = 0
+    if not 0 <= idx < len(rewards):
+        raise _Refused(BAD_INPUT, number)
+    row = tw.rows['rewards'].get(rewards[idx])
+    if row is None or row.get('id') != rewards[idx]:
+        raise _Refused(CANNOT_DECOMPOSE, number, 'missing_reward')
+    if any(value and field not in _SUPPORTED for field, value in row.items()):
+        raise _Refused(CANNOT_DECOMPOSE, number, 'unsupported_reward')
+    for token, low, high in row.get('gamescore', ()):
+        if (token != _SCORE_TOKEN or not 0 < low <= high
+                or tw.rows['wealth_token_definition'].get(token, {}).get('token_id') != token):
             raise _Refused(CANNOT_DECOMPOSE, number, 'unsupported_reward')
-        rows.append(row)
-    return root, key, number, count, rows
+    return row
 
 
 def _roll(tw, sources):
     totals = {'stuffs': Counter(), 'tokens': Counter()}
-    for _, _, number, count, rows in sources:
-        payloads = [roll_reward(tw, row, count) for row in rows]
+    for _, _, number, count, row in sources:
+        payload = roll_reward(tw, row, count)
         # Never destroy an item whose rewards resolve to nothing.
-        if not any(payloads):
+        if not payload:
             raise _Refused(CANNOT_DECOMPOSE, number, 'empty_reward')
-        for payload in payloads:
-            for kind, total in totals.items():
-                total.update(dict(payload.get(kind, ())))
-    return {kind: sorted(total.items()) for kind, total in totals.items()}
+        for kind, total in totals.items():
+            total.update(dict(payload.get(kind, ())))
+    points = totals['tokens'].pop(_SCORE_TOKEN, 0)
+    return {kind: sorted(total.items()) for kind, total in totals.items()}, points
 
 
-def _apply(world, state, sources, payload):
+def _apply(world, state, sources, payload, points):
+    if points:
+        balance = state['base'].get(_SCORE_FIELD, 0)
+        if type(balance) is not int or not 0 <= balance <= INT64_MAX - points:
+            raise MailError('invalid dish score balance')
     for root, key, _, count, _ in sources:
-        if root == NORMAL_BAG and state[root][key]['wrap_count'] > count:
+        if root != equipment.BAG and state[root][key]['wrap_count'] > count:
             state[root][key]['wrap_count'] -= count
         else:
             del state[root][key]
-    grant_reward(world, state, payload)
+    if payload['stuffs'] or payload['tokens']:
+        grant_reward(world, state, payload)
+    if points:
+        state['base'][_SCORE_FIELD] = balance + points
 
 
-def _decompose(world, state, requests):
+def _decompose(world, state, requests, idx=None):
     keys = [key for key in (instance_key(raw_id) for raw_id, _ in requests) if key]
     if len(keys) != len(set(keys)):
         return Result(BAD_INPUT)
     item_no = None
     try:
-        sources = [_source(world.tw, state, raw_id, count) for raw_id, count in requests]
+        sources = [_source(world.tw, state, raw_id, count, idx) for raw_id, count in requests]
         item_no = sources[0][2]
-        payload = _roll(world.tw, sources)
-        _apply(world, state, sources, payload)
+        payload, points = _roll(world.tw, sources)
+        _apply(world, state, sources, payload, points)
     except _Refused as refused:
         return refused.result
     except FieldError as exc:
@@ -158,14 +191,16 @@ def _decompose(world, state, requests):
     returned = {number: count for number, count in payload['stuffs']
                 if number in world.tw.rows['stuff_items']}
     return Result(OK, item_no, returned,
-                  commit=lambda live: _apply(world, live, sources, payload))
+                  commit=lambda live: _apply(world, live, sources, payload, points))
 
 
-def decompose_one(world, state, raw_id, count):
+def decompose_one(world, state, raw_id, count, idx=0):
     """Edit detached `state`; discard it unless the result is OK."""
     if type(count) is not int:
         return Result(BAD_COUNT)
-    return _decompose(world, state, [(raw_id, count)])
+    if type(idx) is not int:
+        return Result(BAD_INPUT)
+    return _decompose(world, state, [(raw_id, count)], idx)
 
 
 def decompose_many(world, state, raw_ids, counts=None):
